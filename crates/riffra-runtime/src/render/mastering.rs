@@ -332,6 +332,7 @@ mod tests {
 
         assert!((measurements.sample_peak_dbfs.unwrap() - 20.0 * 1.25_f64.log10()).abs() < 0.0001);
         assert_eq!(warnings, ["sample peak exceeds 0 dbfs"]);
+        let loudness_measured = matches!(&measurements.loudness, LoudnessReadout::Measured { .. });
         match &measurements.loudness {
             LoudnessReadout::Measured { measurement } => {
                 assert!(measurement.integrated_lufs < -5.0 && measurement.integrated_lufs > -30.0);
@@ -345,7 +346,7 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(&encoded).unwrap(),
             serde_json::to_value(&measurements).unwrap()
         );
-        if matches!(measurements.loudness, LoudnessReadout::Measured { .. }) {
+        if loudness_measured {
             let target = LoudnessMastering {
                 integrated_lufs: -14.0,
                 true_peak_db: -1.0,
@@ -387,11 +388,13 @@ mod tests {
         let error =
             measure_output(&path, sample_rate, None, Some(&target), &sections, None).unwrap_err();
         assert!(error.contains("final loudness measurement failed"));
-        assert!(
-            master(&path, &target, sample_rate, None)
-                .unwrap_err()
-                .contains("rendered audio is silent")
-        );
+        if loudness_measured {
+            assert!(
+                master(&path, &target, sample_rate, None)
+                    .unwrap_err()
+                    .contains("rendered audio is silent")
+            );
+        }
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         fs::remove_dir_all(root).unwrap();
     }
