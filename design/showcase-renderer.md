@@ -121,7 +121,7 @@ Desktop がファイル書き出しを経由せず `VisualSnapshot` をインメ
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `apps/desktop/src/native/api/project.ts`           | `ProjectApi` に `getVisualSnapshot(): Promise<VisualSnapshot \| null>` を追加（`dispatchControl({ command: 'project.visual-snapshot', params: {} })`） |
 | `apps/desktop/src/native/preview/preview-api.ts`   | `reads` に `getVisualSnapshot: async () => null` を追加                                                                                                |
-| `apps/desktop/src/test/support/fake-native-api.ts` | `getVisualSnapshot: vi.fn(async () => null)` を追加                                                                                                    |
+| `apps/desktop/src/test/support/fake-native-api.ts` | `getVisualSnapshot` の既定応答を `null` にして追加                                                                                                     |
 
 ---
 
@@ -147,8 +147,10 @@ packages/visual-renderer/
     │   └── studio-console/
     │       ├── index.ts
     │       ├── styles.ts
+    │       ├── palette.ts
     │       ├── chord-strip.ts
     │       ├── piano-roll.ts
+    │       ├── piano-roll-canvas.ts
     │       ├── circle-of-fifths.ts
     │       └── pulse-lane.ts
     └── __tests__/
@@ -188,6 +190,8 @@ export interface ViewState {
   showHeader?: boolean;
   /** ピアノロール等のクリックシークを親へ通知する任意のコールバック。 */
   onSeek?: (timeSec: number) => void;
+  /** テーマ内の色分け切替を親へ通知する任意のコールバック。 */
+  onColorModeChange?: (mode: ColorMode) => void;
 }
 
 export interface VisualTheme {
@@ -319,7 +323,7 @@ currentSeconds(timebase: ProjectTimebase): number;
 
 | 箇所                                                                                                                                | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [apps/desktop/src/app/layout/GlobalControlBar.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/layout/GlobalControlBar.tsx) | 上部バーに `Edit` / `Showcase` の切替コントロールを追加（`aria-pressed`、ツールチップ `Toggle Showcase (V)`）。表示切替は Host に依存しないため、Host 未接続・プロジェクト切替中も操作できる                                                                                                                                                                                                                                                                                                             |
+| [apps/desktop/src/app/layout/GlobalControlBar.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/layout/GlobalControlBar.tsx) | 上部バーに `Edit` / `Showcase` の切替コントロールを追加（`aria-pressed`、ツールチップに `V` を併記）。表示切替は Host に依存しないため、プロジェクト切替中も操作できる                                                                                                                                                                                                                                                                                                                                   |
 | [apps/desktop/src/app/AppShell.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/AppShell.tsx)                               | `viewMode === 'showcase'` のとき `AppBodyLayout` の代わりに `ProjectBoundRegion` 内の `ShowcaseWorkspace` を表示。Command Palette に `Switch to Showcase` / `Switch to Edit` を追加                                                                                                                                                                                                                                                                                                                      |
 | [apps/desktop/src/app/hooks/useAppShortcuts.ts](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/hooks/useAppShortcuts.ts)       | 修飾キーなし `V`（`!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && !typing`）で `state.workspace.toggleViewMode()` を実行。また `viewMode === 'showcase'` かつ `!event.defaultPrevented && !typing` の `Space` で `state.transport.togglePlayback()` を実行（Showcase 中は `EditorWorkspace` がアンマウントされるため）。フォーカス中の `button` / `a` / `input` / `select` / `textarea` / `[role="button"]` はブラウザの押下を優先し、Space を奪わない |
 
@@ -333,7 +337,7 @@ currentSeconds(timebase: ProjectTimebase): number;
 
 - `ShowcaseWorkspace.tsx`
 - `ShowcaseWorkspace.module.css`（Desktop 側クロームのみ。`tokens.css`・Stylelint 準拠）
-- `useVisualSnapshot.ts`
+- `hooks/useVisualSnapshot.ts`
 
 #### データ同期とライフサイクル
 
@@ -354,12 +358,12 @@ currentSeconds(timebase: ProjectTimebase): number;
 
 ### 7.1 テスト観点
 
-| 層               | 置き場所                                                            | 確かめること                                                                                                                                                                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rust Runtime     | `crates/riffra-runtime/src/visual/mod.rs` / `dispatcher/project.rs` | `VisualKey` に既知スケール・カスタム `scale_definitions` の `tonicPc` / `scalePcs` が出力され、スケール未指定時は `scalePcs` が空になること。`project.visual-snapshot` がクリップ有り Project で `Some`、空 Project で `None` を返すこと。`project.export-visual` は空 Project で従来どおりエラーになること                            |
-| レンダラー基盤   | `packages/visual-renderer/src/__tests__/`                           | `formatMusicSymbol` の臨時記号整形、`circleOfFifthsAngle` / `lerpAngle` / `expDecay` / `stepBounce` の境界値、二分探索クエリ（曲頭・曲末・コード空白・転調境界）、4/4・6/8・32分音符系のステップ変換、ドラムヒットの `bar` / `step` 保持、非ドラム曲のパルスレーン導出、同一入力での完全決定論性                                       |
-| `studio-console` | `packages/visual-renderer/src/__tests__/studio-console.test.ts`     | `mount` → `render`（複数時刻・色分けモード切替・`key` 欠落・`chords` 空）→ `unmount` が例外なく動き、リスナーが解放されること。スタイルシートが Desktop の CSS 変数を参照しないこと。ドラムヒットが Rust の `bar` / `step` に置かれ、拍子変更でパルスグリッドの拍頭区切りが更新されること                                              |
-| Desktop 統合     | `apps/desktop/src/test/features/showcase/`                          | `GlobalControlBar` ボタンと `V` キーでの `Edit ↔ Showcase` 切替、`Ctrl+V`・入力中・`defaultPrevented` 時は切り替わらないこと、Showcase 中の `Space` 再生トグル（フォーカス中のコントロールには譲る）、snapshot のキー変更中に前の描画を残さないこと、Showcase 表示時のみ `getVisualSnapshot` が呼ばれ `null` で Empty State が出ること |
+| 層               | 置き場所                                                            | 確かめること                                                                                                                                                                                                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rust Runtime     | `crates/riffra-runtime/src/visual/mod.rs` / `dispatcher/project.rs` | `VisualKey` に既知スケール・カスタム `scale_definitions` の `tonicPc` / `scalePcs` が出力され、スケール未指定時は `scalePcs` が空になること。`project.visual-snapshot` がクリップ有り Project で `Some`、空 Project で `None` を返すこと。`project.export-visual` は空 Project で従来どおりエラーになること                               |
+| レンダラー基盤   | `packages/visual-renderer/src/__tests__/`                           | `formatMusicSymbol` の臨時記号整形、`circleOfFifthsAngle` / `lerpAngle` / `expDecay` / `stepBounce` の境界値、二分探索クエリ（曲頭・曲末・コード空白・転調境界）、4/4・6/8・32分音符系のステップ変換、ドラムヒットの `bar` / `step` 保持、非ドラム曲のパルスレーン導出、同一入力での完全決定論性                                          |
+| `studio-console` | `packages/visual-renderer/src/__tests__/studio-console.test.ts`     | `mount` → `render`（複数時刻・色分けモード切替・`key` 欠落・`chords` 空）→ `unmount` が例外なく動き、リスナーが解放されること。スタイルシートが Desktop の CSS 変数を参照しないこと。ドラムヒットが Rust の `bar` / `step` に置かれ、拍子変更でパルスグリッドの拍頭区切りが更新されること。リサイズで Canvas の実ピクセルが更新されること |
+| Desktop 統合     | `apps/desktop/src/test/features/showcase/`                          | `GlobalControlBar` ボタンと `V` キーでの `Edit ↔ Showcase` 切替、`Ctrl+V`・入力中・`defaultPrevented` 時は切り替わらないこと、Showcase 中の `Space` 再生トグル（フォーカス中のコントロールには譲る）、snapshot のキー変更中に前の描画を残さないこと、Showcase 表示時のみ `getVisualSnapshot` が呼ばれ `null` で Empty State が出ること    |
 
 ### 7.2 検証コマンド
 

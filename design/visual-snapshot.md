@@ -150,7 +150,7 @@ interface VisualSnapshot {
 - `sections` は `arrangement.regions` の配列順（並べ替えない）。`occurrence` は `render/sections.rs` の `score_ranges` と同じく、配列順に同名を数える
 - `key` はリンク済み Score の form 出現から採る。名前と開始 Tick が一致する出現の `tonic` / `scale` を使い、一致が無い区間とリンクが無い Project では持たない。`tonicPc` は `tonic` のピッチクラスで、`tonic` が音名として読めるときだけ持つ
 - `scalePcs` は `tonicPc` と `scale` の両方があるとき、そのスケールの構成音をピッチクラスへ展開する。Score の既知 12 スケールの半音オフセットは `score/scale.rs` の定義を共有し、カスタム `scale_definitions` は度数配列を `score::syntax::degree` で変換する。`scale` が未指定のときは推測せず空（JSON 省略）とする
-- 突き合わせには `score_yaml/export.rs` の `Original` を使う。`Original` を `score_yaml/linked.rs` へ移して `LinkedScore` と改名し、`pub(crate) fn load(session: &CreativeSession) -> Option<LinkedScore>`（今の `original()`）、`pub(crate) fn occurrence`、`pub(crate) fn field`、`pub(crate) plan` をそこで定義する。Score 書き出しだけで使うメソッドは、`export.rs` の `impl LinkedScore` に残す
+- 突き合わせには `score_yaml/linked.rs` の `LinkedScore` を使う。`load` がリンク済み Score をコンパイルし、`occurrence` で form 出現を、`field` で生の宣言を引く。Score 書き出しだけが使うメソッドは `score_yaml/export.rs` に置く
 
 ### 4.3 コード
 
