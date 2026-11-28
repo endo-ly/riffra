@@ -2,7 +2,8 @@
 //!
 //! Mutation results may carry the full canonical session for GUI consumers.
 //! Agent adapters replace that heavyweight payload with the mutation receipt
-//! while leaving explicit whole-state deliveries untouched.
+//! while leaving explicit whole-state deliveries untouched. Stem jobs keep
+//! their per-section measurements in the Render's `render.json` only.
 
 use riffra_control::{CommandResult, ControlResponse};
 use serde_json::{Map, Value, json};
@@ -13,9 +14,12 @@ use serde_json::{Map, Value, json};
 /// Results that exist to deliver the canonical state (`session` and
 /// `hostBootstrap`) are returned unchanged.
 pub fn compact_agent_response(mut response: ControlResponse) -> ControlResponse {
-    let Some(result) = response.result.take() else {
+    let Some(mut result) = response.result.take() else {
         return response;
     };
+    if result.result_type == "job" {
+        omit_stem_section_measurements(&mut result.value);
+    }
     if !response.ok
         || matches!(result.result_type.as_str(), "session" | "hostBootstrap")
         || !carries_canonical_session(&result.value)
@@ -45,6 +49,25 @@ pub fn compact_agent_response(mut response: ControlResponse) -> ControlResponse 
         value: Value::Object(receipt),
     });
     response
+}
+
+/// Drops each stem's per-section measurements, which grow with Tracks times sections.
+fn omit_stem_section_measurements(job: &mut Value) {
+    if job.get("kind").and_then(Value::as_str) != Some("renderStems") {
+        return;
+    }
+    let Some(stems) = job
+        .pointer_mut("/result/stems")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for stem in stems {
+        if let Some(measurements) = stem.get_mut("measurements").and_then(Value::as_object_mut) {
+            measurements.remove("sections");
+            measurements.remove("scoreSections");
+        }
+    }
 }
 
 fn carries_canonical_session(value: &Value) -> bool {
@@ -106,6 +129,33 @@ mod tests {
             result.value,
             json!({"createdEntityIds": {"tracks": ["track:1"]}, "sequence": 7})
         );
+    }
+
+    #[test]
+    fn stem_jobs_keep_whole_file_measurements_only() {
+        // Arrange
+        let measurements = json!({
+            "samplePeakDbfs": -6.0,
+            "sections": [{"name": "A"}],
+            "scoreSections": [{"name": "verse"}],
+        });
+        let job = |kind: &str| {
+            response(
+                "job",
+                json!({"kind": kind, "result": {"stems": [{"measurements": measurements}]}}),
+            )
+        };
+
+        // Act
+        let stems = compact_agent_response(job("renderStems"));
+        let mixdown = compact_agent_response(job("render"));
+
+        // Assert
+        assert_eq!(
+            stems.result.unwrap().value["result"]["stems"][0]["measurements"],
+            json!({"samplePeakDbfs": -6.0})
+        );
+        assert_eq!(mixdown, job("render"));
     }
 
     #[test]

@@ -25,14 +25,25 @@ pub(super) fn master(
     let temporary = TemporaryDirectory(directory);
     let normalized = temporary.0.join("normalized.wav");
     let corrected = temporary.0.join("corrected.wav");
-    let input_measurement = measurement(&loudnorm(
+    let input_report = loudnorm(
         input,
         None,
         "loudnorm=print_format=json",
         sample_rate,
         &temporary.0,
         cancelled,
-    )?)?;
+    )?;
+    if input_report
+        .get("input_i")
+        .and_then(serde_json::Value::as_str)
+        == Some("-inf")
+    {
+        return Err(format!(
+            "rendered audio is silent, so it cannot be mastered to {} lufs",
+            target.integrated_lufs
+        ));
+    }
+    let input_measurement = measurement(&input_report)?;
     let oversampled_rate = sample_rate
         .checked_mul(4)
         .ok_or("oversampled sample rate overflows")?;
@@ -376,7 +387,11 @@ mod tests {
         let error =
             measure_output(&path, sample_rate, None, Some(&target), &sections, None).unwrap_err();
         assert!(error.contains("final loudness measurement failed"));
-        assert!(master(&path, &target, sample_rate, None).is_err());
+        assert!(
+            master(&path, &target, sample_rate, None)
+                .unwrap_err()
+                .contains("rendered audio is silent")
+        );
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         fs::remove_dir_all(root).unwrap();
     }

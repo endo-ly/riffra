@@ -123,6 +123,8 @@ pub struct AnalysisLevelWindow {
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderResult {
+    /// Managed Render ID that `render remix`, `render export`, and `analysis` accept.
+    pub render_id: String,
     pub measurements: AudioMeasurements,
     pub warnings: Vec<String>,
     pub mastering: Option<Box<MasteringReport>>,
@@ -176,6 +178,8 @@ pub struct RenderPacing {
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderStemsResult {
+    /// Managed Render ID that `render remix`, `render export`, and `analysis` accept.
+    pub render_id: String,
     /// Directory containing the WAV files and `render.json`.
     pub directory: String,
     /// External directory containing the copied stem WAVs, when requested.

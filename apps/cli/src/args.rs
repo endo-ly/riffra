@@ -442,6 +442,9 @@ pub enum MixerCommand {
         command: SendCommand,
     },
     /// Create, inspect, and edit Track-to-effect-device sidechain routes.
+    ///
+    /// A route feeds a Track into an effect's auxiliary input and lowers no level by itself.
+    /// Ducking is Track volume automation (`automation`, or `mix.automation` in a Score).
     Sidechain {
         #[command(subcommand)]
         command: SidechainCommand,
@@ -2921,7 +2924,7 @@ pub struct RenderRemixArgs {
     /// Wait for the Job to finish; failure or cancellation exits non-zero (requires --attach).
     #[arg(long)]
     pub wait: bool,
-    /// Stems Render ID from `render list`.
+    /// `renderId` of a stems Render, as its job result or `render list` reports it.
     #[arg(long)]
     pub from: String,
     /// Gain change in dB for one Track as `TRACK_ID=DB`; may be repeated.
@@ -2965,7 +2968,7 @@ pub struct RenderCaptureArgs {
 
 #[derive(Debug, Args)]
 pub struct RenderExportArgs {
-    /// Render directory name returned by render list.
+    /// `renderId` of a Render, as its job result or `render list` reports it.
     #[arg(long)]
     pub render_id: String,
     /// Absolute or working-directory-relative WAV path, or an existing directory for stems.

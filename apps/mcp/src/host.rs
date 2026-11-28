@@ -1,5 +1,6 @@
 //! Connection to one verified local Riffra Host.
 
+use riffra_control::transport::TransportError;
 use riffra_control::{
     ControlRequest, ControlResponse, ErrorCode, LocalHostClient, LocalHostClientError,
     LocalHostRegistry, ProtocolError,
@@ -7,21 +8,37 @@ use riffra_control::{
 use riffra_runtime::api::params::EmptyParams;
 use riffra_runtime::api::{CommandScope, ControlCommand};
 use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The Host selected for this server process.
 pub(crate) struct HostSelection {
     pub(crate) instance_id: String,
-    pub(crate) client: LocalHostClient,
+    data_root: PathBuf,
+    client: LocalHostClient,
 }
 
-/// Discovers one running Host and fixes the connection for this process.
+impl From<riffra_control::LocalHostDiscovery> for HostSelection {
+    fn from(discovery: riffra_control::LocalHostDiscovery) -> Self {
+        Self {
+            instance_id: discovery.registration.instance_id,
+            data_root: discovery.registration.data_root,
+            client: discovery.client,
+        }
+    }
+}
+
+/// Discovers one running Host and selects it for this process.
 ///
 /// Discovery verifies each registration with `host.status`, so a stale or
 /// unrelated endpoint is never selected.
 pub(crate) fn connect(requested: Option<&str>) -> Result<HostSelection, String> {
-    let registry = LocalHostRegistry::current_user();
-    let hosts = registry
+    select_host(discover()?, requested).map(HostSelection::from)
+}
+
+fn discover() -> Result<Vec<riffra_control::LocalHostDiscovery>, String> {
+    LocalHostRegistry::current_user()
         .discover(|registration| {
             ControlRequest::new(
                 format!("riffra-mcp-discovery-{}", registration.instance_id),
@@ -29,12 +46,22 @@ pub(crate) fn connect(requested: Option<&str>) -> Result<HostSelection, String> 
                 json!({}),
             )
         })
-        .map_err(|error| format!("Riffra Host discovery failed: {error}"))?;
-    let selected = select_host(hosts, requested)?;
-    Ok(HostSelection {
-        instance_id: selected.registration.instance_id,
-        client: selected.client,
-    })
+        .map_err(|error| format!("Riffra Host discovery failed: {error}"))
+}
+
+/// Finds the Host restarted on the exited Host's Data Root; one Data Root has one Host at a time.
+fn successor(exited: &HostSelection) -> Result<HostSelection, String> {
+    discover()?
+        .into_iter()
+        .find(|host| host.registration.data_root == exited.data_root)
+        .map(HostSelection::from)
+        .ok_or_else(|| {
+            format!(
+                "Riffra Host {} has exited and no Host is running on {}",
+                exited.instance_id,
+                exited.data_root.display()
+            )
+        })
 }
 
 fn select_host(
@@ -84,25 +111,19 @@ fn unavailable_message(requested: Option<&str>, candidates: &[String]) -> String
     message
 }
 
-/// Sends Control Commands to the selected Host.
+/// Sends Control Commands to the selected Host, following it across a restart on the same
+/// Data Root.
 pub(crate) struct HostBridge {
-    client: LocalHostClient,
-    instance_id: String,
+    host: Mutex<HostSelection>,
     next_request: AtomicU64,
 }
 
 impl HostBridge {
     pub(crate) fn new(selection: HostSelection) -> Self {
         Self {
-            client: selection.client,
-            instance_id: selection.instance_id,
+            host: Mutex::new(selection),
             next_request: AtomicU64::new(1),
         }
-    }
-
-    /// Returns the Host instance this process is fixed to.
-    pub(crate) fn instance_id(&self) -> &str {
-        &self.instance_id
     }
 
     /// Sends one decoded command, binding Project scope to the active Project
@@ -125,7 +146,39 @@ impl HostBridge {
             request_id = request.request_id,
             "control request"
         );
-        self.client.request(&request).map_err(host_error)
+        self.send(&request)
+    }
+
+    /// Resends to the successor only when the connection could not be opened, so the request
+    /// was never delivered.
+    fn send(&self, request: &ControlRequest) -> Result<ControlResponse, ProtocolError> {
+        let (instance_id, client) = {
+            let host = self.host.lock().expect("host selection lock was poisoned");
+            (host.instance_id.clone(), host.client.clone())
+        };
+        match client.request(request) {
+            Err(error) if host_exited(&error) => self
+                .replace(&instance_id)?
+                .request(request)
+                .map_err(host_error),
+            result => result.map_err(host_error),
+        }
+    }
+
+    /// Moves to the successor of the exited Host unless a concurrent request already has.
+    fn replace(&self, exited: &str) -> Result<LocalHostClient, ProtocolError> {
+        let mut host = self.host.lock().expect("host selection lock was poisoned");
+        if host.instance_id == exited {
+            let next = successor(&host)
+                .map_err(|message| ProtocolError::new(ErrorCode::HostUnavailable, message))?;
+            tracing::info!(
+                exited,
+                instance_id = next.instance_id,
+                "reconnected to the restarted Riffra Host"
+            );
+            *host = next;
+        }
+        Ok(host.client.clone())
     }
 
     fn active_project_id(&self) -> Result<String, ProtocolError> {
@@ -134,7 +187,7 @@ impl HostBridge {
         ))
         .into_request(self.request_id());
         request.expected_project_id = None;
-        let response = self.client.request(&request).map_err(host_error)?;
+        let response = self.send(&request)?;
         if !response.ok {
             return Err(response.error.unwrap_or_else(|| {
                 ProtocolError::new(
@@ -164,6 +217,18 @@ impl HostBridge {
             self.next_request.fetch_add(1, Ordering::Relaxed)
         )
     }
+}
+
+/// Whether the Host's endpoint no longer exists, which happens only after the Host exited.
+fn host_exited(error: &LocalHostClientError) -> bool {
+    matches!(
+        error,
+        LocalHostClientError::Transport(TransportError::Io(error))
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            )
+    )
 }
 
 fn host_error(error: LocalHostClientError) -> ProtocolError {

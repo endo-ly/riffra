@@ -522,6 +522,7 @@ mod tests {
         let promoted = Arc::new(AtomicBool::new(false));
         let promotion = Arc::clone(&promoted);
         let result = RenderStemsResult {
+            render_id: "render-1".into(),
             directory: "renders/render-1".into(),
             exported_directory: None,
             project_id: "project-1".into(),

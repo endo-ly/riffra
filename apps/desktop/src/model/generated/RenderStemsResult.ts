@@ -7,6 +7,10 @@ import type { RenderStem } from "./RenderStem";
  */
 export type RenderStemsResult = { 
 /**
+ * Managed Render ID that `render remix`, `render export`, and `analysis` accept.
+ */
+renderId: string, 
+/**
  * Directory containing the WAV files and `render.json`.
  */
 directory: string, 
