@@ -6,7 +6,7 @@ import {
 } from '@riffra/visual-renderer';
 import { secondsToTicks } from '@/model/timebase';
 import { useSession } from '@/session/session-context';
-import { useVisualSnapshot } from './useVisualSnapshot';
+import { useVisualSnapshot } from './hooks/useVisualSnapshot';
 import styles from './ShowcaseWorkspace.module.css';
 
 /** Fills the work area with the visualizer for the active Project. */
