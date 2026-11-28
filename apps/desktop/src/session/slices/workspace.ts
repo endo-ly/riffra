@@ -55,14 +55,17 @@ const initialLower = (): LowerAreaState => ({
   maximized: false,
   height: 360,
 });
+const initialPresentation = () => ({
+  viewMode: 'edit' as const,
+  showcaseColorMode: 'harmony' as const,
+});
+/** Editing state that belongs to the active Project; presentation preferences outlive it. */
 export function initialWorkspace() {
   return {
     selection: { kind: 'none' } as EditorSelection,
     focusedTrackId: null,
     browserOpen: false,
     inspectorOpen: false,
-    viewMode: 'edit' as const,
-    showcaseColorMode: 'harmony' as const,
     lower: initialLower(),
     automation: { trackTargets: {}, mixerTarget: null },
   };
@@ -120,6 +123,7 @@ export function createWorkspaceSlice(
 ): WorkspaceSlice {
   const lower = (patch: Partial<LowerAreaState>) => update({ lower: { ...get().lower, ...patch } });
   return {
+    ...initialPresentation(),
     ...initialWorkspace(),
     reset: () => update(initialWorkspace()),
     setSelection(selection) {

@@ -116,6 +116,29 @@ describe('Showcase integration', () => {
     expect(viewModeButton('Edit')).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('leaves Space to a focused control in Showcase mode', async () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    await user.click(viewModeButton('Showcase'));
+    await waitFor(() =>
+      expect(document.querySelector('[data-showcase-workspace]')).toBeInTheDocument(),
+    );
+    const playbackCalls = () => api.calls.filter((call) => call === 'playTimeline').length;
+    viewModeButton('Edit').focus();
+
+    // Act
+    await user.keyboard(' ');
+
+    // Assert
+    await waitFor(() =>
+      expect(document.querySelector('[data-arrange-workspace]')).toBeInTheDocument(),
+    );
+    expect(playbackCalls()).toBe(0);
+  });
+
   it('toggles playback with Space in Showcase mode', async () => {
     // Arrange
     const api = createFakeNativeApi();
@@ -162,6 +185,83 @@ describe('Showcase integration', () => {
     );
     expect(snapshotCalls(api)).toBe(1);
     expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument();
+  });
+
+  it('clears the previous snapshot while a newer one is loading', async () => {
+    // Arrange
+    const first = visualSnapshot();
+    let resolveSecond!: (snapshot: VisualSnapshot | null) => void;
+    let calls = 0;
+    const api = createFakeNativeApi({
+      responses: {
+        getVisualSnapshot: () => {
+          calls += 1;
+          return calls === 1
+            ? first
+            : new Promise<VisualSnapshot | null>((resolve) => {
+                resolveSecond = resolve;
+              });
+        },
+      },
+    });
+    renderApp(api);
+    await waitForShell();
+    fireEvent.keyDown(document.body, { key: 'v' });
+    await waitFor(() =>
+      expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
+    );
+
+    // Act
+    api.emitCanonicalStateChanged({
+      ...api.bootstrapState.canonical,
+      sequence: api.bootstrapState.canonical.sequence + 1,
+    });
+
+    // Assert
+    await waitFor(() =>
+      expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText('Preparing Showcase…')).toBeInTheDocument();
+    await waitFor(() => expect(calls).toBe(2));
+    resolveSecond(first);
+    await waitFor(() =>
+      expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
+    );
+  });
+
+  it('keeps the view mode switch available while a Project is switching', async () => {
+    // Arrange
+    const activeProjectId = '01900000-0000-7000-8000-000000000001';
+    const otherProjectId = '01900000-0000-7000-8000-000000000002';
+    const api = createFakeNativeApi({
+      bootstrapState: {
+        projectState: {
+          activeProjectId,
+          projects: [
+            { projectId: activeProjectId, name: 'Untitled Project', updatedAtMs: 2, error: null },
+            { projectId: otherProjectId, name: 'Other Project', updatedAtMs: 1, error: null },
+          ],
+        },
+      },
+    });
+    api.setResponse('openProject', () => new Promise(() => undefined));
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    await user.click(viewModeButton('Showcase'));
+    await waitFor(() =>
+      expect(document.querySelector('[data-showcase-workspace]')).toBeInTheDocument(),
+    );
+
+    // Act
+    await user.click(screen.getByRole('button', { name: /Project: Untitled Project/ }));
+    await user.click(screen.getByRole('button', { name: /Other Project/ }));
+
+    // Assert
+    const edit = viewModeButton('Edit');
+    await waitFor(() => expect(edit).toBeEnabled());
+    fireEvent.click(edit);
+    expect(document.querySelector('[data-arrange-workspace]')).toBeInTheDocument();
   });
 
   it('shows the empty state when the Project has nothing to visualize', async () => {

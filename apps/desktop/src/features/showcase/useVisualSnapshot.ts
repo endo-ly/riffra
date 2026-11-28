@@ -10,6 +10,10 @@ interface VisualSnapshotState {
   loading: boolean;
 }
 
+interface VisualSnapshotEntry extends VisualSnapshotState {
+  key: string;
+}
+
 const snapshotCaches = new WeakMap<object, Map<string, VisualSnapshot | null>>();
 
 function cacheFor(api: object): Map<string, VisualSnapshot | null> {
@@ -19,6 +23,12 @@ function cacheFor(api: object): Map<string, VisualSnapshot | null> {
     snapshotCaches.set(api, cache);
   }
   return cache;
+}
+
+function cachedEntry(api: object, key: string): VisualSnapshotEntry | null {
+  const cache = cacheFor(api);
+  if (!cache.has(key)) return null;
+  return { key, snapshot: cache.get(key) ?? null, loading: false };
 }
 
 /**
@@ -33,33 +43,35 @@ export function useVisualSnapshot(): VisualSnapshotState {
   const sequence = useSession((state) => state.project.boot?.canonical.sequence ?? 0);
   const cacheKey = `${hostGeneration}:${activeProjectId ?? ''}:${sequence}`;
 
-  const [state, setState] = useState<VisualSnapshotState>(() => {
-    const cache = cacheFor(api);
-    if (cache.has(cacheKey)) {
-      return { snapshot: cache.get(cacheKey) ?? null, loading: false };
-    }
-    return { snapshot: null, loading: true };
-  });
+  const [state, setState] = useState<VisualSnapshotEntry>(
+    () =>
+      cachedEntry(api, cacheKey) ?? {
+        key: cacheKey,
+        snapshot: null,
+        loading: true,
+      },
+  );
 
   useEffect(() => {
-    const cache = cacheFor(api);
-    if (cache.has(cacheKey)) {
-      setState({ snapshot: cache.get(cacheKey) ?? null, loading: false });
+    const cached = cachedEntry(api, cacheKey);
+    if (cached) {
+      setState(cached);
       return;
     }
 
     let cancelled = false;
-    setState((current) => ({ ...current, loading: true }));
+    setState({ key: cacheKey, snapshot: null, loading: true });
     void api.getVisualSnapshot().then(
       (snapshot) => {
         if (cancelled) return;
+        const cache = cacheFor(api);
         cache.clear();
         cache.set(cacheKey, snapshot);
-        setState({ snapshot, loading: false });
+        setState({ key: cacheKey, snapshot, loading: false });
       },
       (error: unknown) => {
         if (cancelled) return;
-        setState((current) => ({ ...current, loading: false }));
+        setState({ key: cacheKey, snapshot: null, loading: false });
         if (!(error instanceof HostConnectionChangedError))
           notify.error('Could not load the Showcase view', { cause: error });
       },
@@ -69,5 +81,5 @@ export function useVisualSnapshot(): VisualSnapshotState {
     };
   }, [api, cacheKey]);
 
-  return state;
+  return state.key === cacheKey ? state : { snapshot: null, loading: true };
 }

@@ -13,7 +13,7 @@
     "release:tauri": "node ../../scripts/release/release-desktop.mjs",
     "gen:types": "cargo test --manifest-path ../../Cargo.toml -p riffra-desktop export_types && node ../../scripts/gen-barrel.js",
     "check": "npm run build && npm run test",
-    "typecheck": "npm run build --workspace @riffra/visual-renderer && tsc -b"
+    "typecheck": "tsc -b"
   },
   "dependencies": {
     "@riffra/visual-renderer": "*",

@@ -101,24 +101,19 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
           <RigControl />
         </fieldset>
         <span className={styles.divider} aria-hidden="true" />
-        <fieldset
-          className={styles.projectHostBoundControls}
-          disabled={!props.hostConnected || props.projectSwitching}
-        >
-          <div className={styles.viewModeControls} role="group" aria-label="View mode">
-            {VIEW_MODES.map((option) => (
-              <button
-                key={option.mode}
-                type="button"
-                aria-pressed={props.viewMode === option.mode}
-                title="Toggle Showcase (V)"
-                onClick={() => props.onSetViewMode(option.mode)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </fieldset>
+        <div className={styles.viewModeControls} role="group" aria-label="View mode">
+          {VIEW_MODES.map((option) => (
+            <button
+              key={option.mode}
+              type="button"
+              aria-pressed={props.viewMode === option.mode}
+              title="Toggle Showcase (V)"
+              onClick={() => props.onSetViewMode(option.mode)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <fieldset

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { isEditableTypingTarget } from '@/shared/input';
+import { isEditableTypingTarget, isInteractiveControlTarget } from '@/shared/input';
 import { useSessionStore } from '@/session/session-context';
 import { selectHostReady, selectWorkspaceWaiting } from '@/session/selectors';
 
@@ -64,7 +64,8 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
         !event.metaKey &&
         !event.altKey &&
         !event.repeat &&
-        !typing
+        !typing &&
+        !isInteractiveControlTarget(event.target)
       ) {
         event.preventDefault();
         void state.transport.togglePlayback();
