@@ -19,8 +19,8 @@ export const STUDIO_CONSOLE_STYLES = `
   gap: 10px;
   padding: 12px;
   background:
-    radial-gradient(ellipse 85% 55% at 22% 0%, rgba(76, 215, 232, 0.065), transparent 65%),
-    radial-gradient(ellipse 70% 50% at 86% 18%, rgba(245, 185, 99, 0.06), transparent 62%),
+    radial-gradient(ellipse 85% 55% at 22% 0%, ${P.shade.chassisCyan}, transparent 65%),
+    radial-gradient(ellipse 70% 50% at 86% 18%, ${P.shade.chassisAmber}, transparent 62%),
     linear-gradient(180deg, ${P.surface.chassis} 0%, ${P.surface.chassisDeep} 100%);
   color: ${P.text.primary};
   font-family: ${P.typography.sans};
@@ -45,7 +45,7 @@ export const STUDIO_CONSOLE_STYLES = `
   border-radius: 10px;
   box-shadow:
     inset 0 1px 0 ${P.border.specular},
-    0 8px 24px rgba(0, 0, 0, 0.34);
+    0 8px 24px ${P.shade.panelShadow};
   overflow: hidden;
 }
 
@@ -55,7 +55,7 @@ export const STUDIO_CONSOLE_STYLES = `
   justify-content: space-between;
   gap: 12px;
   padding: 8px 14px;
-  background: linear-gradient(180deg, rgba(22, 29, 44, 0.92) 0%, rgba(14, 19, 29, 0.94) 100%);
+  background: linear-gradient(180deg, ${P.surface.headerTop} 0%, ${P.surface.headerBottom} 100%);
   border: 1px solid ${P.border.panel};
   border-radius: 10px;
   box-shadow: inset 0 1px 0 ${P.border.specular};
@@ -122,8 +122,8 @@ export const STUDIO_CONSOLE_STYLES = `
 
 .sc-meta-pill--accent {
   color: ${P.accent.amberBright};
-  border-color: rgba(245, 185, 99, 0.28);
-  background: rgba(245, 185, 99, 0.08);
+  border-color: ${P.shade.amberBorder};
+  background: ${P.shade.amberSurface};
 }
 
 /* Chord Progression Strip */
@@ -165,11 +165,15 @@ export const STUDIO_CONSOLE_STYLES = `
 
 .sc-chord-card[data-active="true"] {
   opacity: 1;
-  background: linear-gradient(180deg, #1d263a 0%, #121928 100%);
+  background: linear-gradient(
+    180deg,
+    ${P.surface.cardActiveTop} 0%,
+    ${P.surface.cardActiveBottom} 100%
+  );
   border-color: ${P.border.active};
   box-shadow:
-    inset 0 1px 0 rgba(255, 224, 170, 0.22),
-    0 0 26px rgba(245, 185, 99, 0.18);
+    inset 0 1px 0 ${P.shade.cardActiveSpecular},
+    0 0 26px ${P.shade.cardActiveGlow};
 }
 
 .sc-chord-primary {
@@ -187,7 +191,7 @@ export const STUDIO_CONSOLE_STYLES = `
 .sc-chord-card[data-active="true"] .sc-chord-primary {
   font-size: 23px;
   color: ${P.accent.amberBright};
-  text-shadow: 0 0 18px rgba(245, 185, 99, 0.42);
+  text-shadow: 0 0 18px ${P.accent.amberGlow};
 }
 
 .sc-chord-secondary {
@@ -216,7 +220,7 @@ export const STUDIO_CONSOLE_STYLES = `
   right: 0;
   bottom: 0;
   height: 4px;
-  background: rgba(182, 204, 240, 0.08);
+  background: ${P.border.subtle};
 }
 
 .sc-chord-progress-fill {
@@ -248,7 +252,7 @@ export const STUDIO_CONSOLE_STYLES = `
   gap: 8px;
   padding: 5px 11px;
   border-bottom: 1px solid ${P.border.subtle};
-  background: rgba(9, 13, 21, 0.42);
+  background: ${P.surface.panelHeader};
   flex-shrink: 0;
 }
 
@@ -285,7 +289,7 @@ export const STUDIO_CONSOLE_STYLES = `
   height: 26px;
   padding: 2px;
   border-radius: 4px;
-  background: var(--color-bg-surface, #151a21);
+  background: ${P.control.surface};
   flex-shrink: 0;
 }
 
@@ -297,7 +301,7 @@ export const STUDIO_CONSOLE_STYLES = `
   appearance: none;
   border: 0;
   background: transparent;
-  color: var(--color-text-secondary, #aeb9c3);
+  color: ${P.control.text};
   font-family: ${P.typography.sans};
   font-size: 11px;
   font-weight: 500;
@@ -309,17 +313,17 @@ export const STUDIO_CONSOLE_STYLES = `
 }
 
 .sc-mode-btn:hover {
-  color: var(--color-text-strong, #edf7f8);
-  background: rgba(219, 232, 236, 0.05);
+  color: ${P.control.textActive};
+  background: ${P.control.hover};
 }
 
 .sc-mode-btn[aria-pressed="true"] {
-  color: var(--color-text-strong, #edf7f8);
-  background: var(--color-control-active, #263942);
+  color: ${P.control.textActive};
+  background: ${P.control.active};
 }
 
 .sc-mode-btn[aria-pressed="true"]:hover {
-  background: var(--color-control-active-hover, #2d444e);
+  background: ${P.control.activeHover};
 }
 
 .sc-legend {
@@ -387,8 +391,8 @@ export const STUDIO_CONSOLE_STYLES = `
   color: ${P.accent.amberBright};
   padding: 2px 7px;
   border-radius: 5px;
-  background: rgba(245, 185, 99, 0.1);
-  border: 1px solid rgba(245, 185, 99, 0.24);
+  background: ${P.shade.sectionSurface};
+  border: 1px solid ${P.shade.sectionBorder};
   z-index: 1;
 }
 
@@ -420,7 +424,7 @@ export const STUDIO_CONSOLE_STYLES = `
   gap: 8px;
   padding: 6px 12px;
   border-top: 1px solid ${P.border.subtle};
-  background: rgba(9, 13, 21, 0.35);
+  background: ${P.surface.panelFooter};
   font-family: ${P.typography.mono};
   font-size: 11px;
   color: ${P.text.secondary};
@@ -464,7 +468,7 @@ export const STUDIO_CONSOLE_STYLES = `
   padding: 6px 12px 9px 12px;
   overflow-y: auto;
   scrollbar-width: thin;
-  scrollbar-color: rgba(182, 204, 240, 0.22) transparent;
+  scrollbar-color: ${P.border.scrollbar} transparent;
 }
 
 .sc-pulse-body::-webkit-scrollbar {
@@ -476,12 +480,12 @@ export const STUDIO_CONSOLE_STYLES = `
 }
 
 .sc-pulse-body::-webkit-scrollbar-thumb {
-  background: rgba(182, 204, 240, 0.2);
+  background: ${P.border.scrollbarThumb};
   border-radius: 3px;
 }
 
 .sc-pulse-body::-webkit-scrollbar-thumb:hover {
-  background: rgba(182, 204, 240, 0.36);
+  background: ${P.border.scrollbarThumbHover};
 }
 
 .sc-pulse-panel[data-compact="true"] .sc-pulse-body {
@@ -529,7 +533,7 @@ export const STUDIO_CONSOLE_STYLES = `
   height: 18px;
   padding: 3px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.018);
+  background: ${P.shade.pulseStep};
   border: 1px solid transparent;
   display: flex;
   align-items: center;
@@ -543,23 +547,23 @@ export const STUDIO_CONSOLE_STYLES = `
 }
 
 .sc-pulse-step[data-beat-group="odd"] {
-  background: rgba(255, 255, 255, 0.045);
+  background: ${P.shade.pulseStepOdd};
 }
 
 .sc-pulse-step[data-beat-start="true"] {
-  border-left: 1px solid rgba(182, 204, 240, 0.16);
+  border-left: 1px solid ${P.grid.octaveLine};
 }
 
 .sc-pulse-step[data-current="true"] {
-  background: rgba(245, 185, 99, 0.16);
-  border-color: rgba(245, 185, 99, 0.45);
+  background: ${P.shade.pulseCurrent};
+  border-color: ${P.shade.pulseCurrentBorder};
 }
 
 .sc-pulse-dot {
   width: 4px;
   height: 4px;
   border-radius: 999px;
-  background: rgba(182, 204, 240, 0.14);
+  background: ${P.shade.pulseDot};
 }
 
 .sc-pulse-step[data-hit="regular"] .sc-pulse-dot {

@@ -2,19 +2,10 @@ import type { VisualKey } from './generated';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
+/** Scale tokens whose display name differs from the title-cased fallback. */
 const SCALE_LABELS: Record<string, string> = {
   ionian: 'Major',
   aeolian: 'Minor',
-  dorian: 'Dorian',
-  phrygian: 'Phrygian',
-  lydian: 'Lydian',
-  mixolydian: 'Mixolydian',
-  locrian: 'Locrian',
-  harmonic_minor: 'Harmonic Minor',
-  melodic_minor: 'Melodic Minor',
-  major_pentatonic: 'Major Pentatonic',
-  minor_pentatonic: 'Minor Pentatonic',
-  whole_tone: 'Whole Tone',
 };
 
 /**

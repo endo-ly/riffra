@@ -18,4 +18,4 @@ export * from './format';
 export * from './math';
 export * from './query';
 export * from './types';
-export { createStudioConsoleTheme, studioConsoleTheme } from './themes/studio-console';
+export { createStudioConsoleTheme } from './themes/studio-console';

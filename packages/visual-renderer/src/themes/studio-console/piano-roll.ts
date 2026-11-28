@@ -252,8 +252,8 @@ export class PianoRollView {
         },
       );
     } else if (colorMode === 'velocity') {
-      for (const stop of STUDIO_PALETTE.velocityLegend) {
-        entries.push({ label: stop.label, color: stop.color });
+      for (const stop of STUDIO_PALETTE.velocityStops) {
+        entries.push({ label: stop.label, color: `rgb(${stop.rgb.join(', ')})` });
       }
     } else {
       for (let index = 0; index < Math.min(tracks.length, MAX_LEGEND_ITEMS); index += 1) {

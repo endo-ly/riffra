@@ -80,7 +80,7 @@ export class CircleOfFifthsView {
     innerRing.setAttribute('cx', String(C.center));
     innerRing.setAttribute('cy', String(C.center));
     innerRing.setAttribute('r', String(C.diatonicArcRadius));
-    innerRing.setAttribute('fill', 'rgba(7, 10, 16, 0.55)');
+    innerRing.setAttribute('fill', C.innerRing);
     innerRing.setAttribute('stroke', STUDIO_PALETTE.border.subtle);
     innerRing.setAttribute('stroke-width', '1');
 

@@ -240,7 +240,7 @@ export interface VisualTheme {
 ## 5. 第 1 号テーマ `studio-console`
 
 > [!IMPORTANT]
-> 本セクションは **情報要素・振る舞い・決定論的制約・描画品質** を定義する。**具体的な配色・発光強度・余白比率・線幅・タイポグラフィの細部は固定しない。** 実装者がスタジオ機材調の上質さと「見て気持ちいい」リッチな発光・軌跡表現を追求し、後から実画面を見て細部を調整しやすいよう、ビジュアル定数をテーマ内の一箇所（`styles.ts` / `palette.ts` 等）に集約すること。
+> 本セクションは **情報要素・振る舞い・決定論的制約・描画品質** を定義する。**具体的な配色・発光強度・余白比率・線幅・タイポグラフィの細部は固定しない。** 実装者がスタジオ機材調の上質さと「見て気持ちいい」リッチな発光・軌跡表現を追求し、後から実画面を見て細部を調整しやすいよう、ビジュアル定数をテーマ内の一箇所（`palette.ts`）に集約し、`styles.ts`・Canvas・SVG はそこを参照すること。テーマは Desktop の CSS 変数を参照せず、単体で同一の描画になるようにする。
 
 ### 5.1 必須コンポーネントと振る舞い
 
@@ -338,9 +338,10 @@ currentSeconds(timebase: ProjectTimebase): number;
 #### データ同期とライフサイクル
 
 - **Showcase 表示中のみ** `api.getVisualSnapshot()` を呼ぶ（Edit モード中の編集負荷を増やさない）。
-- 再取得トリガー: `hostGeneration`、`activeProjectId`、`canonical.sequence` の変化。
-- リクエスト世代番号（またはキャンセルフラグ）で古い応答の反映を防ぐ。
-- `cacheKey` が変わったら、新しい snapshot が届くまで前の snapshot を表示しない。
+- 再取得トリガー: `hostGeneration`、`activeProjectId`、`sessionId`、`canonical.sequence` の変化。
+- `useSessionRead` で scope 内の in-flight read を共有し、古い応答は反映しない。
+- 新しい snapshot が届くまで前の snapshot を表示しない。
+- Edit に戻ると snapshot は保持せず、次に Showcase を開いたときに取得する。
 - `snapshot === null` のとき: 空プロジェクト向けの英語 Empty State を表示する（エラー扱いにしない）。
 - テーマ制御:
   - 再生中（`transport.status?.state === 'playing'`）: `requestAnimationFrame` ループで毎フレーム `transport.currentSeconds(timebase)` を渡して `theme.render(snapshot, timeSec, viewState)` を呼ぶ。
@@ -357,7 +358,7 @@ currentSeconds(timebase: ProjectTimebase): number;
 | ---------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Rust Runtime     | `crates/riffra-runtime/src/visual/mod.rs` / `dispatcher/project.rs` | `VisualKey` に既知スケール・カスタム `scale_definitions` の `tonicPc` / `scalePcs` が出力され、スケール未指定時は `scalePcs` が空になること。`project.visual-snapshot` がクリップ有り Project で `Some`、空 Project で `None` を返すこと。`project.export-visual` は空 Project で従来どおりエラーになること                            |
 | レンダラー基盤   | `packages/visual-renderer/src/__tests__/`                           | `formatMusicSymbol` の臨時記号整形、`circleOfFifthsAngle` / `lerpAngle` / `expDecay` / `stepBounce` の境界値、二分探索クエリ（曲頭・曲末・コード空白・転調境界）、4/4・6/8 のステップ変換、非ドラム曲のパルスレーン導出、同一入力での完全決定論性                                                                                      |
-| `studio-console` | `packages/visual-renderer/src/__tests__/studio-console.test.ts`     | `mount` → `render`（複数時刻・色分けモード切替・`key` 欠落・`chords` 空）→ `unmount` が例外なく動き、リスナーが解放されること                                                                                                                                                                                                          |
+| `studio-console` | `packages/visual-renderer/src/__tests__/studio-console.test.ts`     | `mount` → `render`（複数時刻・色分けモード切替・`key` 欠落・`chords` 空）→ `unmount` が例外なく動き、リスナーが解放されること。スタイルシートが Desktop の CSS 変数を参照しないこと                                                                                                                                                    |
 | Desktop 統合     | `apps/desktop/src/test/features/showcase/`                          | `GlobalControlBar` ボタンと `V` キーでの `Edit ↔ Showcase` 切替、`Ctrl+V`・入力中・`defaultPrevented` 時は切り替わらないこと、Showcase 中の `Space` 再生トグル（フォーカス中のコントロールには譲る）、snapshot のキー変更中に前の描画を残さないこと、Showcase 表示時のみ `getVisualSnapshot` が呼ばれ `null` で Empty State が出ること |
 
 ### 7.2 検証コマンド

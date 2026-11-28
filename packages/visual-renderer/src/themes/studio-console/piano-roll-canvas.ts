@@ -50,7 +50,7 @@ export function drawPianoRollFrame(
   timeSec: number,
   colorMode: ColorMode,
 ): void {
-  const { pianoRoll, surface, grid, text, border, decay } = STUDIO_PALETTE;
+  const { pianoRoll, surface, grid, text, border, decay, shade } = STUDIO_PALETTE;
   const hasSustain = cache.sustains.length > 0;
   const sustainHeight = hasSustain
     ? Math.min(pianoRoll.sustainLaneHeight, Math.floor(height * 0.18))
@@ -72,7 +72,7 @@ export function drawPianoRollFrame(
   ctx.fillRect(0, 0, width, height);
 
   // Top bar ruler background
-  ctx.fillStyle = 'rgba(13, 18, 29, 0.85)';
+  ctx.fillStyle = surface.ruler;
   ctx.fillRect(rollLeft, 0, rollWidth, rollTop);
   ctx.strokeStyle = border.subtle;
   ctx.lineWidth = 1;
@@ -91,7 +91,7 @@ export function drawPianoRollFrame(
   const blackKeyX = keyBaseWidth - blackKeyWidth;
 
   // Solid white keyboard base from rollTop to rollBottom
-  ctx.fillStyle = '#c9d1d6';
+  ctx.fillStyle = surface.keyboardWhite;
   ctx.fillRect(0, rollTop, keyBaseWidth, rollHeight);
 
   for (let midi = cache.minMidi; midi <= cache.maxMidi; midi += 1) {
@@ -106,14 +106,14 @@ export function drawPianoRollFrame(
       // Black key overlay on the right 62% of the keyboard strip
       const bkTop = y + Math.max(0.5, rowHeight * 0.08);
       const bkHeight = Math.max(3, rowHeight * 0.8);
-      ctx.fillStyle = '#0b1115';
+      ctx.fillStyle = surface.keyboardBlack;
       fillLeftRoundedRect(ctx, blackKeyX, bkTop, blackKeyWidth, bkHeight, 2);
-      ctx.fillStyle = '#34424d';
+      ctx.fillStyle = surface.keyboardBlackEdge;
       ctx.fillRect(blackKeyX + 1, bkTop + bkHeight - 1.5, blackKeyWidth - 1, 1.5);
     } else {
       // Subtle white-key seam
       const seamY = Math.round(y + rowHeight) - 0.5;
-      ctx.strokeStyle = 'rgba(37, 52, 58, 0.22)';
+      ctx.strokeStyle = shade.keyboardSeam;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, seamY);
@@ -131,7 +131,7 @@ export function drawPianoRollFrame(
       ctx.stroke();
 
       const labelSize = Math.min(9.5, Math.max(7, rowHeight * 1.1));
-      ctx.fillStyle = '#25343a';
+      ctx.fillStyle = surface.keyboardLabel;
       ctx.font = `600 ${labelSize.toFixed(1)}px ${STUDIO_PALETTE.typography.mono}`;
       ctx.textBaseline = 'middle';
       ctx.fillText(midiToLabel(midi), 4, y + rowHeight / 2);
@@ -177,9 +177,9 @@ export function drawPianoRollFrame(
   // Atmospheric playhead wash
   const washWidth = Math.max(36, rollWidth * 0.08);
   const washGrad = ctx.createLinearGradient(playheadX - washWidth, 0, playheadX + 14, 0);
-  washGrad.addColorStop(0, 'rgba(245, 185, 99, 0)');
-  washGrad.addColorStop(0.82, 'rgba(245, 185, 99, 0.1)');
-  washGrad.addColorStop(1, 'rgba(245, 185, 99, 0)');
+  washGrad.addColorStop(0, grid.playheadWashEdge);
+  washGrad.addColorStop(0.82, grid.playheadWash);
+  washGrad.addColorStop(1, grid.playheadWashEdge);
   ctx.fillStyle = washGrad;
   ctx.fillRect(playheadX - washWidth, rollTop, washWidth + 14, rollHeight);
 
@@ -292,7 +292,7 @@ export function drawPianoRollFrame(
       const flare = ctx.createRadialGradient(playheadX, cy, 0.5, playheadX, cy, flareRadius);
       flare.addColorStop(0, paletteStyle.core);
       flare.addColorStop(0.4, paletteStyle.glow);
-      flare.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      flare.addColorStop(1, shade.flareEdge);
       ctx.fillStyle = flare;
       ctx.beginPath();
       ctx.arc(playheadX, cy, flareRadius, 0, Math.PI * 2);

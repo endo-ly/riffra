@@ -216,6 +216,3 @@ export function createStudioConsoleTheme(): VisualTheme {
     unmount,
   };
 }
-
-/** Default shared Studio Console theme instance. */
-export const studioConsoleTheme: VisualTheme = createStudioConsoleTheme();

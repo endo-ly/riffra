@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { VisualSnapshot } from '../generated';
 import { createStudioConsoleTheme } from '../themes/studio-console';
+import { STUDIO_CONSOLE_STYLES } from '../themes/studio-console/styles';
 import type { ColorMode, ViewState } from '../types';
 
 function buildFixture(overrides: Partial<VisualSnapshot> = {}): VisualSnapshot {
@@ -127,6 +128,10 @@ afterEach(() => {
 });
 
 describe('studio-console theme', () => {
+  it('keeps its stylesheet independent of Desktop theme variables', () => {
+    expect(STUDIO_CONSOLE_STYLES).not.toContain('var(--');
+  });
+
   it('mounts, renders across timestamps and color modes without recreating DOM, and cleans up on unmount', () => {
     // Arrange
     const container = document.createElement('div');
