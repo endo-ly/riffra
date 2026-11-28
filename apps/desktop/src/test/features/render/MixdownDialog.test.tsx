@@ -63,6 +63,7 @@ it.each(['measured', 'unavailable'] as const)(
     });
     api.setMixdown = setMixdown;
     const result: RenderResult = {
+      renderId: 'render-1',
       mastering:
         state === 'measured'
           ? {

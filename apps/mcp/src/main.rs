@@ -151,11 +151,11 @@ async fn main() {
         }
     };
     let selected: HostSelection = selection;
-    let bridge = Arc::new(HostBridge::new(selected));
     tracing::info!(
-        instance_id = bridge.instance_id(),
+        instance_id = selected.instance_id,
         "connected to Riffra Host"
     );
+    let bridge = Arc::new(HostBridge::new(selected));
     let server = match RiffraMcp::new(Arc::clone(&bridge)) {
         Ok(server) => server,
         Err(error) => {

@@ -1202,7 +1202,16 @@ pub(super) fn validate_output_file_path(path: &str) -> Result<PathBuf, String> {
             path.display()
         ));
     }
+    ensure_output_absent(&path)?;
     Ok(path)
+}
+
+/// Fails before rendering when an external copy destination already exists.
+pub(super) fn ensure_output_absent(path: &Path) -> Result<(), String> {
+    if path.exists() {
+        return Err(format!("render output already exists: {}", path.display()));
+    }
+    Ok(())
 }
 
 pub(super) fn validate_output_directory(path: &str) -> Result<PathBuf, String> {

@@ -411,6 +411,7 @@ fn render_timeline_pending(
     pending.register(rendered_asset_id.clone(), plan.output_path.clone());
 
     let mut result = RenderResult {
+        render_id: render_id(directory),
         measurements,
         warnings,
         mastering,
@@ -610,6 +611,15 @@ pub(crate) fn render_stems_with_cancellation(
     )
 }
 
+/// The ID of a managed Render is the name of its directory under `renders/`.
+fn render_id(directory: &Path) -> String {
+    directory
+        .file_name()
+        .expect("managed render has an id")
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn stem_filename(index: usize, name: &str) -> String {
     output_filename("stem", index, name)
 }
@@ -649,23 +659,30 @@ fn validate_capture_targets(
             return Err("capture targets must be unique".into());
         }
         match target {
-            CaptureTarget::Track { id }
-                if !id.trim().is_empty()
-                    && session
-                        .arrangement
-                        .tracks
-                        .iter()
-                        .any(|track| track.id == *id) => {}
-            CaptureTarget::Bus { id }
-                if !id.trim().is_empty()
-                    && session
-                        .arrangement
-                        .mixer
-                        .buses
-                        .iter()
-                        .any(|bus| bus.id == *id) => {}
+            CaptureTarget::Track { id } => {
+                if !session
+                    .arrangement
+                    .tracks
+                    .iter()
+                    .any(|track| track.id == *id)
+                {
+                    return Err(format!("capture Track '{id}' does not exist"));
+                }
+            }
+            CaptureTarget::Bus { id } => {
+                if !session
+                    .arrangement
+                    .mixer
+                    .buses
+                    .iter()
+                    .any(|bus| bus.id == *id)
+                {
+                    return Err(format!(
+                        "capture Bus '{id}' does not exist; Bus IDs are in mixer get"
+                    ));
+                }
+            }
             CaptureTarget::Master => {}
-            _ => return Err("capture target is empty or does not exist".into()),
         }
     }
     Ok(())
@@ -795,6 +812,13 @@ fn render_capture_pending(
             (target.clone(), name, bus_kind, path)
         })
         .collect::<Vec<_>>();
+    if let Some(external) = &external {
+        for (_, _, _, path) in &outputs {
+            history::ensure_output_absent(
+                &external.join(path.file_name().expect("capture output has a file name")),
+            )?;
+        }
+    }
     let request_outputs = outputs
         .iter()
         .map(|(target, _, _, path)| (target.clone(), path.clone()))
@@ -886,11 +910,7 @@ fn render_capture_pending(
         return Err("capture render was cancelled".into());
     }
     let mut result = RenderCaptureResult {
-        render_id: directory
-            .file_name()
-            .expect("managed render has an id")
-            .to_string_lossy()
-            .into_owned(),
+        render_id: render_id(&directory),
         project_id: project_id.to_owned(),
         created_at_ms,
         source_sequence,
@@ -987,6 +1007,13 @@ fn render_stems_pending(
                 .ok_or_else(|| format!("Track is not registered: {track_id}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if let Some(output_directory) = &output_directory {
+        for (index, track) in selected_tracks.iter().enumerate() {
+            history::ensure_output_absent(
+                &output_directory.join(stem_filename(index + 1, &track.name)),
+            )?;
+        }
+    }
 
     fs::create_dir_all(directory.parent().expect("render directory has a parent"))
         .and_then(|()| fs::create_dir(&directory))
@@ -1206,6 +1233,7 @@ fn render_stems_pending(
 
     let frames = frames.ok_or("No stems were rendered.")?;
     let mut result = RenderStemsResult {
+        render_id: render_id(&directory),
         directory: directory.to_string_lossy().into_owned(),
         exported_directory: None,
         project_id: project_id.to_owned(),
@@ -3724,10 +3752,7 @@ pub(super) mod tests {
                     ..RenderOptions::default()
                 },
             ),
-            |request| {
-                fs::write(request.destination(), wav(request.sample_rate, 128)).unwrap();
-                Ok(Vec::new())
-            },
+            |_| unreachable!("an existing output fails before rendering"),
             None,
         );
         assert!(
@@ -3831,12 +3856,7 @@ pub(super) mod tests {
                 range: RenderRange::EntireArrangement,
                 output_directory: Some(stem_directory.to_string_lossy().into_owned()),
             },
-            |request| {
-                for (_, path) in request.stem_outputs() {
-                    fs::write(path, wav(request.sample_rate, 128)).unwrap();
-                }
-                Ok(Vec::new())
-            },
+            |_| unreachable!("an existing stem fails before rendering"),
             None,
             |_, _| {},
         );

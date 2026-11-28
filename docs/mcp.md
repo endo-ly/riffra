@@ -6,7 +6,7 @@
 
 MCPサーバーはHostを自動起動しない。先にDesktopを起動するか、`riffra --data-root <path> serve` でLive Hostを起動しておく。MCPサーバーとHostは同じOSユーザーのローカル環境で動かす。WindowsのHostへ接続する場合はWindows用の`riffra-mcp.exe`を使う。
 
-サーバーは起動時にHostを1つ選び、そのinstance IDへ接続を固定する。Hostが終了した場合は`hostUnavailable`を返し、別のHostへ自動で切り替わらない。接続先を変えるときはMCPサーバーを再起動する。
+サーバーは起動時にHostを1つ選ぶ。そのHostが終了すると、同じDataRootで起動し直したHostへ接続し直す。別のDataRootのHostへは切り替わらず、該当するHostがなければ`hostUnavailable`を返す。接続先を変えるときはMCPサーバーを再起動する。
 
 | 状況                        | 動作                                         |
 | --------------------------- | -------------------------------------------- |
@@ -86,19 +86,21 @@ JSON値を持つフィールド `<field>` は、`<field>File`（例: `notesFile`
 
 失敗時は `isError: true` とし、`structuredContent.error` にHostの `code`、`message`、`details` をそのまま残す。主なコードは次のとおり。
 
-| code                 | 意味                                                |
-| -------------------- | --------------------------------------------------- |
-| `invalidRequest`     | 入力または要求が不正                                |
-| `conflict`           | Projectの前提または実行中の状態が要求時から変化した |
-| `commandFailed`      | コマンドの実行に失敗した                            |
-| `runtimeUnavailable` | Safe ModeなどでRuntime機能が使えない                |
-| `hostUnavailable`    | Hostへ接続できない、またはHostが終了した            |
+| code                 | 意味                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------ |
+| `invalidRequest`     | 入力または要求が不正                                                                       |
+| `conflict`           | Projectの前提または実行中の状態が要求時から変化した                                        |
+| `commandFailed`      | コマンドの実行に失敗した                                                                   |
+| `runtimeUnavailable` | Safe ModeなどでRuntime機能が使えない                                                       |
+| `hostUnavailable`    | Hostへ接続できない、Hostが終了した、または期限内に応答がない（命令は続いている場合がある） |
 
 存在しないツール名など、要求をツールへ振り分けられない失敗はJSON-RPCのプロトコルエラーになる。ツールが見つかった後の入力不正や実行失敗はツール結果のエラーになる。
 
 ## Job
 
 Render、ステム、分析の測定、非同期スキャンはJob IDを返す。`job` ツールの `get` で状態を読み、`cancel` で中止する。`wait` は `get` を100ms間隔で参照し、`completed`、`failed`、`cancelled` のいずれかで終了する。`timeoutMs` を指定すると待機だけを打ち切る。待機のタイムアウトやMCPクライアントからのキャンセルはJob本体を中止しないため、中止が必要なら `cancel` を呼ぶ。
+
+ステムのJobの結果には各Stemのファイル全体の測定だけが入り、セクションごとの測定は結果の `directory` の `render.json` に残る。
 
 `wait` が成功するのはJobが `completed` になったときだけである。`failed`、`cancelled`、Jobが見つからない場合、タイムアウト、Host切断はエラーとして返す。
 

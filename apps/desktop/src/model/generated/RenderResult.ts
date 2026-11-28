@@ -4,7 +4,11 @@ import type { AudioMeasurements } from "./AudioMeasurements";
 import type { MasteringReport } from "./MasteringReport";
 import type { RenderPacing } from "./RenderPacing";
 
-export type RenderResult = { measurements: AudioMeasurements, warnings: Array<string>, mastering: MasteringReport | null, assetId: AssetId, 
+export type RenderResult = { 
+/**
+ * Managed Render ID that `render remix`, `render export`, and `analysis` accept.
+ */
+renderId: string, measurements: AudioMeasurements, warnings: Array<string>, mastering: MasteringReport | null, assetId: AssetId, 
 /**
  * Project that supplied the canonical state, when rendered from a Project.
  */

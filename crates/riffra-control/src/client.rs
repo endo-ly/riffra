@@ -24,6 +24,9 @@ pub enum LocalHostClientError {
     InvalidRequest(String),
     #[error("local Host transport failed: {0}")]
     Transport(#[from] TransportError),
+    /// No response arrived before the deadline; the Host may still complete the command.
+    #[error("local Host did not answer {command} within {seconds} s; it may still be running")]
+    Unanswered { command: String, seconds: u64 },
     #[error("local Host handshake was rejected: {0}")]
     Handshake(String),
     #[error("local Host returned a response for request {actual}, expected {expected}")]
@@ -71,13 +74,20 @@ impl LocalHostClient {
             .map_err(|error| LocalHostClientError::InvalidRequest(error.message))?;
         let mut stream = self.open_command_stream()?;
         transport::write_frame(&mut *stream, request)?;
-        let response: ControlResponse = transport::read_frame_within(
-            &*stream,
-            match request.command.as_str() {
-                "plugin.state.patch" | "plugin.state.set" => Duration::from_secs(180),
-                _ => COMMAND_TIMEOUT,
-            },
-        )?;
+        let deadline = match request.command.as_str() {
+            "plugin.state.patch" | "plugin.state.set" => Duration::from_secs(180),
+            _ => COMMAND_TIMEOUT,
+        };
+        let response: ControlResponse =
+            transport::read_frame_within(&*stream, deadline).map_err(|error| match error {
+                TransportError::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => {
+                    LocalHostClientError::Unanswered {
+                        command: request.command.clone(),
+                        seconds: deadline.as_secs(),
+                    }
+                }
+                other => other.into(),
+            })?;
         if response.request_id != request.request_id {
             return Err(LocalHostClientError::ResponseMismatch {
                 expected: request.request_id.clone(),

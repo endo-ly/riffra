@@ -311,7 +311,7 @@ fn wait_and_write_job(
     if !waited.completed {
         return Err(RunFailure::Job(Box::new(waited.response)));
     }
-    write_response(&waited.response).map_err(RunFailure::Local)
+    write_response(&compact_agent_response(waited.response)).map_err(RunFailure::Local)
 }
 
 fn annotate_batch_error(
