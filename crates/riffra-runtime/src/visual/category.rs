@@ -169,7 +169,7 @@ mod tests {
         }
     }
 
-    fn linked() -> LinkedScore {
+    fn linked() -> std::sync::Arc<LinkedScore> {
         let mut session = CreativeSession::new(0);
         session.score_source = Some(ScoreSource {
             file_name: "score.yaml".into(),

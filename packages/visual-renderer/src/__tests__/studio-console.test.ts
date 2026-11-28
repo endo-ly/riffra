@@ -238,8 +238,8 @@ describe('studio-console theme', () => {
       toJSON: () => ({}),
     });
 
-    // Act: click at playhead ratio (28px key strip + 28% of 372 = 132.16px from left -> 2.0s) and past right edge (clamped to durationSec)
-    canvas.dispatchEvent(new MouseEvent('click', { clientX: 232.16, bubbles: true }));
+    // Act: click at playhead ratio (44px key strip + 28% of 356 = 143.68px from left -> 2.0s) and past right edge (clamped to durationSec)
+    canvas.dispatchEvent(new MouseEvent('click', { clientX: 243.68, bubbles: true }));
     canvas.dispatchEvent(new MouseEvent('click', { clientX: 1000, bubbles: true }));
     canvas.dispatchEvent(new MouseEvent('click', { clientX: 0, bubbles: true }));
 

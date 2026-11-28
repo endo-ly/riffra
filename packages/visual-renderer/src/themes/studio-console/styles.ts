@@ -226,28 +226,6 @@ export const STUDIO_CONSOLE_STYLES = `
   box-shadow: 0 0 10px ${P.accent.amberGlow};
 }
 
-.sc-chord-empty {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 62px;
-  padding: 10px 14px;
-  border-radius: 9px;
-  background: ${P.surface.slotEmpty};
-  border: 1px dashed ${P.border.subtle};
-  font-family: ${P.typography.mono};
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: ${P.text.muted};
-}
-
-.sc-chord-empty[hidden] {
-  display: none;
-}
-
 /* Main Stage (Piano Roll + Circle of Fifths) */
 .sc-main {
   flex: 1 1 0;
@@ -274,15 +252,6 @@ export const STUDIO_CONSOLE_STYLES = `
   flex-shrink: 0;
 }
 
-.sc-panel-title {
-  font-family: ${P.typography.mono};
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: ${P.text.muted};
-}
-
 .sc-panel-tag {
   font-family: ${P.typography.mono};
   font-size: 10px;
@@ -303,12 +272,63 @@ export const STUDIO_CONSOLE_STYLES = `
   min-height: 0;
 }
 
+.sc-piano-toolbar {
+  min-height: 30px;
+}
+
+.sc-mode-switch {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: stretch;
+  gap: 2px;
+  height: 26px;
+  padding: 2px;
+  border-radius: 4px;
+  background: var(--color-bg-surface, #151a21);
+  flex-shrink: 0;
+}
+
+.sc-mode-switch[hidden] {
+  display: none;
+}
+
+.sc-mode-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary, #aeb9c3);
+  font-family: ${P.typography.sans};
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 0 8px;
+  border-radius: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sc-mode-btn:hover {
+  color: var(--color-text-strong, #edf7f8);
+  background: rgba(219, 232, 236, 0.05);
+}
+
+.sc-mode-btn[aria-pressed="true"] {
+  color: var(--color-text-strong, #edf7f8);
+  background: var(--color-control-active, #263942);
+}
+
+.sc-mode-btn[aria-pressed="true"]:hover {
+  background: var(--color-control-active-hover, #2d444e);
+}
+
 .sc-legend {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   justify-content: flex-end;
+  margin-left: auto;
 }
 
 .sc-legend-item {
@@ -350,9 +370,30 @@ export const STUDIO_CONSOLE_STYLES = `
 
 /* Circle of Fifths */
 .sc-circle-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+.sc-circle-section {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  font-family: ${P.typography.mono};
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: ${P.accent.amberBright};
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(245, 185, 99, 0.1);
+  border: 1px solid rgba(245, 185, 99, 0.24);
+  z-index: 1;
+}
+
+.sc-circle-section[hidden] {
+  display: none;
 }
 
 .sc-circle-stage {
@@ -361,14 +402,14 @@ export const STUDIO_CONSOLE_STYLES = `
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 10px 14px;
+  padding: 12px 14px;
 }
 
 .sc-circle-svg {
   width: 100%;
   height: 100%;
-  max-width: 380px;
-  max-height: 380px;
+  max-width: 390px;
+  max-height: 390px;
   overflow: visible;
 }
 
@@ -379,7 +420,7 @@ export const STUDIO_CONSOLE_STYLES = `
   gap: 8px;
   padding: 6px 12px;
   border-top: 1px solid ${P.border.subtle};
-  background: rgba(9, 13, 21, 0.42);
+  background: rgba(9, 13, 21, 0.35);
   font-family: ${P.typography.mono};
   font-size: 11px;
   color: ${P.text.secondary};
@@ -409,12 +450,38 @@ export const STUDIO_CONSOLE_STYLES = `
   display: none;
 }
 
+.sc-pulse-meta {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px 0 12px;
+  flex-shrink: 0;
+}
+
 .sc-pulse-body {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 8px 12px 10px 12px;
+  padding: 6px 12px 9px 12px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(182, 204, 240, 0.22) transparent;
+}
+
+.sc-pulse-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sc-pulse-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sc-pulse-body::-webkit-scrollbar-thumb {
+  background: rgba(182, 204, 240, 0.2);
+  border-radius: 3px;
+}
+
+.sc-pulse-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(182, 204, 240, 0.36);
 }
 
 .sc-pulse-panel[data-compact="true"] .sc-pulse-body {
@@ -462,8 +529,8 @@ export const STUDIO_CONSOLE_STYLES = `
   height: 18px;
   padding: 3px;
   border-radius: 4px;
-  background: rgba(14, 20, 32, 0.85);
-  border: 1px solid ${P.border.subtle};
+  background: rgba(255, 255, 255, 0.018);
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -476,16 +543,16 @@ export const STUDIO_CONSOLE_STYLES = `
 }
 
 .sc-pulse-step[data-beat-group="odd"] {
-  background: rgba(20, 28, 44, 0.85);
+  background: rgba(255, 255, 255, 0.045);
 }
 
 .sc-pulse-step[data-beat-start="true"] {
-  border-left: 2px solid rgba(182, 204, 240, 0.28);
+  border-left: 1px solid rgba(182, 204, 240, 0.16);
 }
 
 .sc-pulse-step[data-current="true"] {
-  background: rgba(245, 185, 99, 0.18);
-  border-color: rgba(245, 185, 99, 0.55);
+  background: rgba(245, 185, 99, 0.16);
+  border-color: rgba(245, 185, 99, 0.45);
 }
 
 .sc-pulse-dot {
@@ -509,19 +576,5 @@ export const STUDIO_CONSOLE_STYLES = `
   border-radius: 2px;
   background: linear-gradient(180deg, ${P.accent.amberBright} 0%, ${P.accent.amber} 100%);
   box-shadow: 0 0 11px ${P.accent.amberGlow};
-}
-
-.sc-pulse-empty {
-  padding: 10px 0;
-  text-align: center;
-  font-family: ${P.typography.mono};
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: ${P.text.muted};
-}
-
-.sc-pulse-empty[hidden] {
-  display: none;
 }
 `;

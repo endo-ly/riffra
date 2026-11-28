@@ -9,12 +9,6 @@ import { useSession } from '@/session/session-context';
 import { useVisualSnapshot } from './useVisualSnapshot';
 import styles from './ShowcaseWorkspace.module.css';
 
-const COLOR_MODES: readonly { value: ColorMode; label: string }[] = [
-  { value: 'harmony', label: 'Harmony' },
-  { value: 'velocity', label: 'Velocity' },
-  { value: 'track', label: 'Track' },
-];
-
 /** Fills the work area with the visualizer for the active Project. */
 export function ShowcaseWorkspace() {
   const { snapshot, loading } = useVisualSnapshot();
@@ -23,22 +17,8 @@ export function ShowcaseWorkspace() {
 
   return (
     <section className={styles.showcase} aria-label="Showcase" data-showcase-workspace>
-      <div className={styles.controlsBar}>
-        <div className={styles.colorModeGroup} role="group" aria-label="Color Mode">
-          {COLOR_MODES.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={colorMode === option.value}
-              onClick={() => setColorMode(option.value)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      </div>
       {snapshot ? (
-        <ShowcaseStage snapshot={snapshot} colorMode={colorMode} />
+        <ShowcaseStage snapshot={snapshot} colorMode={colorMode} onColorModeChange={setColorMode} />
       ) : loading ? (
         <div className={styles.status} role="status" aria-live="polite">
           <span>Preparing Showcase…</span>
@@ -57,9 +37,11 @@ export function ShowcaseWorkspace() {
 function ShowcaseStage({
   snapshot,
   colorMode,
+  onColorModeChange,
 }: {
   snapshot: VisualSnapshot;
   colorMode: ColorMode;
+  onColorModeChange: (mode: ColorMode) => void;
 }) {
   const [theme] = useState(createStudioConsoleTheme);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -89,8 +71,9 @@ function ShowcaseStage({
       colorMode,
       showHeader: false,
       onSeek: (timeSec) => void seek(secondsToTicks(timeSec, timebase)),
+      onColorModeChange,
     });
-  }, [theme, snapshot, colorMode, currentSeconds, seek, timebase]);
+  }, [theme, snapshot, colorMode, currentSeconds, seek, timebase, onColorModeChange]);
 
   useEffect(() => {
     if (!playing) return;

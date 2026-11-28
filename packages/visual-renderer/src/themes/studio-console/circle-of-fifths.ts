@@ -11,7 +11,7 @@ import { findChordWindow, findRecentChordRoots, findSectionAt } from '../../quer
 import { STUDIO_PALETTE } from './palette';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const FIFTHS_LABELS = ['C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'D♭', 'A♭', 'E♭', 'B♭', 'F'] as const;
+const FIFTHS_LABELS = ['C', 'G', 'D', 'A', 'E', 'B', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F'] as const;
 const MAX_TRAIL_SEGMENTS = 3;
 
 interface VertexNodes {
@@ -53,19 +53,10 @@ export class CircleOfFifthsView {
     this.element.className = 'sc-panel sc-circle-panel';
     this.element.setAttribute('data-role', 'circle-of-fifths');
 
-    const header = doc.createElement('div');
-    header.className = 'sc-panel-header';
-
-    const title = doc.createElement('span');
-    title.className = 'sc-panel-title';
-    title.textContent = 'CIRCLE OF FIFTHS';
-
     this.sectionTag = doc.createElement('span');
-    this.sectionTag.className = 'sc-panel-tag';
+    this.sectionTag.className = 'sc-circle-section';
     this.sectionTag.setAttribute('data-role', 'circle-section');
     this.sectionTag.hidden = true;
-
-    header.append(title, this.sectionTag);
 
     const stage = doc.createElement('div');
     stage.className = 'sc-circle-stage';
@@ -218,7 +209,7 @@ export class CircleOfFifthsView {
 
     this.footer.append(this.keyReadout);
     this.footer.hidden = true;
-    this.element.append(header, stage, this.footer);
+    this.element.append(this.sectionTag, stage, this.footer);
   }
 
   render(snapshot: VisualSnapshot, timeSec: number): void {

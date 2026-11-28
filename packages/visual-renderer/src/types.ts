@@ -12,6 +12,8 @@ export interface ViewState {
   showHeader?: boolean;
   /** Reports a click position on the time axis so the host can seek. */
   onSeek?: (timeSec: number) => void;
+  /** Allows the user to switch the color mode directly inside the visualizer. */
+  onColorModeChange?: (mode: ColorMode) => void;
 }
 
 /** A self-contained renderer for one snapshot contract. */

@@ -103,7 +103,7 @@ mod tests {
         "kits":{"drums":{"source":{"vst3":{"plugin":"Drums"}}}}
     }"#;
 
-    fn linked() -> LinkedScore {
+    fn linked() -> std::sync::Arc<LinkedScore> {
         let mut session = CreativeSession::new(0);
         session.score_source = Some(ScoreSource {
             file_name: "score.yaml".into(),

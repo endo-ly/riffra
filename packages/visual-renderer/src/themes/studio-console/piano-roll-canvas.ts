@@ -6,7 +6,8 @@ import type { ColorMode } from '../../types';
 import { interpolateVelocityColor, STUDIO_PALETTE, type TrackColorStyle } from './palette';
 
 const BLACK_KEY_PCS = new Set([1, 3, 6, 8, 10]);
-const KEY_STRIP_WIDTH = 28;
+const KEY_STRIP_WIDTH = 44;
+const BLACK_KEY_RATIO = 0.62;
 const RULER_HEIGHT = 20;
 
 export interface IndexedNote {
@@ -80,10 +81,18 @@ export function drawPianoRollFrame(
   ctx.lineTo(width, rollTop + 0.5);
   ctx.stroke();
 
-  // Pitch grid & left piano key strip
+  // Pitch grid & left piano keyboard (matches Riffra's MIDI editor keyboard geometry:
+  // continuous white key base on the full width, black keys overlaid on the right 62%)
   const pitchCount = Math.max(1, cache.maxMidi - cache.minMidi + 1);
   const rowHeight = rollHeight / pitchCount;
   const midiToY = (midi: number) => rollBottom - (midi - cache.minMidi + 1) * rowHeight;
+  const keyBaseWidth = rollLeft - 1;
+  const blackKeyWidth = Math.round(keyBaseWidth * BLACK_KEY_RATIO);
+  const blackKeyX = keyBaseWidth - blackKeyWidth;
+
+  // Solid white keyboard base from rollTop to rollBottom
+  ctx.fillStyle = '#c9d1d6';
+  ctx.fillRect(0, rollTop, keyBaseWidth, rollHeight);
 
   for (let midi = cache.minMidi; midi <= cache.maxMidi; midi += 1) {
     const y = midiToY(midi);
@@ -93,11 +102,24 @@ export function drawPianoRollFrame(
     if (isBlack) {
       ctx.fillStyle = grid.blackKeyBand;
       ctx.fillRect(rollLeft, y, rollWidth, rowHeight);
-    }
 
-    // Left key strip cell
-    ctx.fillStyle = isBlack ? '#0b0f17' : 'rgba(182, 204, 240, 0.085)';
-    ctx.fillRect(0, y, rollLeft - 1, Math.max(1, rowHeight - 0.5));
+      // Black key overlay on the right 62% of the keyboard strip
+      const bkTop = y + Math.max(0.5, rowHeight * 0.08);
+      const bkHeight = Math.max(3, rowHeight * 0.8);
+      ctx.fillStyle = '#0b1115';
+      fillLeftRoundedRect(ctx, blackKeyX, bkTop, blackKeyWidth, bkHeight, 2);
+      ctx.fillStyle = '#34424d';
+      ctx.fillRect(blackKeyX + 1, bkTop + bkHeight - 1.5, blackKeyWidth - 1, 1.5);
+    } else {
+      // Subtle white-key seam
+      const seamY = Math.round(y + rowHeight) - 0.5;
+      ctx.strokeStyle = 'rgba(37, 52, 58, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, seamY);
+      ctx.lineTo(keyBaseWidth, seamY);
+      ctx.stroke();
+    }
 
     if (pc === 0) {
       const lineY = Math.round(y + rowHeight) + 0.5;
@@ -108,9 +130,12 @@ export function drawPianoRollFrame(
       ctx.lineTo(width, lineY);
       ctx.stroke();
 
-      ctx.fillStyle = text.secondary;
-      ctx.font = `600 9.5px ${STUDIO_PALETTE.typography.mono}`;
-      ctx.fillText(midiToLabel(midi), 4, Math.min(rollBottom - 2, lineY - 3));
+      const labelSize = Math.min(9.5, Math.max(7, rowHeight * 1.1));
+      ctx.fillStyle = '#25343a';
+      ctx.font = `600 ${labelSize.toFixed(1)}px ${STUDIO_PALETTE.typography.mono}`;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(midiToLabel(midi), 4, y + rowHeight / 2);
+      ctx.textBaseline = 'alphabetic';
     }
   }
 
@@ -384,6 +409,27 @@ function resolveNoteColor(
     return interpolateVelocityColor(note.velocity);
   }
   return STUDIO_PALETTE.tracks[trackIndex % STUDIO_PALETTE.tracks.length];
+}
+
+function fillLeftRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width, y);
+  ctx.lineTo(x + width, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+  ctx.fill();
 }
 
 function fillRoundedRect(

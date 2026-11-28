@@ -233,16 +233,29 @@ struct Source {
 }
 
 impl Source {
+    fn sorted_indices(&self) -> Vec<usize> {
+        let mut sorted: Vec<usize> = self.indices.values().copied().collect();
+        sorted.sort_unstable();
+        sorted.dedup();
+        sorted
+    }
+
     fn token_location(&self, path: &str, offset: usize, token: &str) -> Option<(usize, usize)> {
+        let sorted = self.sorted_indices();
+        self.token_location_with_indices(path, offset, token, &sorted)
+    }
+
+    fn token_location_with_indices(
+        &self,
+        path: &str,
+        offset: usize,
+        token: &str,
+        sorted_indices: &[usize],
+    ) -> Option<(usize, usize)> {
         let value = self.values.get(path)?.as_str()?;
         let start = *self.indices.get(path)?;
-        let end = self
-            .indices
-            .values()
-            .copied()
-            .filter(|index| *index > start)
-            .min()
-            .unwrap_or(self.text.len());
+        let next = sorted_indices.partition_point(|&index| index <= start);
+        let end = sorted_indices.get(next).copied().unwrap_or(self.text.len());
         let prefix = value.get(..offset)?;
         let occurrence = prefix.match_indices(token).count();
         let raw = self.text.get(start..end)?;
@@ -395,13 +408,7 @@ impl ScorePlan {
 }
 
 /// Parses a Score document into its YAML value without compiling it.
-///
-/// The value keeps the document's own text forms, including quantities that
-/// the reader stores as strings. Callers use it to retain declarations that
-/// the expanded plan does not carry.
-///
-/// # Errors
-/// Returns a source-located error for invalid syntax or structure.
+#[cfg(test)]
 pub(crate) fn parse_document(text: &str) -> Result<Value> {
     parse::parse(text, &mut Source::default())
 }
@@ -411,6 +418,15 @@ pub(crate) fn parse_document(text: &str) -> Result<Value> {
 /// # Errors
 /// Returns a source-located error for invalid syntax, structure, or musical content.
 pub(crate) fn compile(text: &str) -> Result<ScorePlan> {
+    compile_with_document(text).map(|(_, plan)| plan)
+}
+
+/// Parse, validate, and expand Score YAML, returning both the parsed document
+/// and the compiled musical plan without parsing twice.
+///
+/// # Errors
+/// Returns a source-located error for invalid syntax, structure, or musical content.
+pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
     let mut source = Source::default();
     let result = parse::parse(text, &mut source).and_then(|document| {
         reject_extensions(&document)?;
@@ -633,11 +649,12 @@ pub(crate) fn compile(text: &str) -> Result<ScorePlan> {
         }
         validate_kit_performance(&document, &plan, &source)?;
         production::mix::validate(&plan)?;
-        Ok(plan)
+        Ok((document, plan))
     });
     result
         .map_err(|error| error.locate(&source))
-        .map(|mut plan| {
+        .map(|(document, mut plan)| {
+            let sorted_indices = source.sorted_indices();
             for lane in &mut plan.lanes {
                 for origin in &mut lane.sources {
                     if let Some((section, occurrence, bar, step)) =
@@ -652,7 +669,12 @@ pub(crate) fn compile(text: &str) -> Result<ScorePlan> {
                         .token_offset
                         .zip(origin.spelling.as_deref())
                         .and_then(|(offset, token)| {
-                            source.token_location(&origin.path, offset, token)
+                            source.token_location_with_indices(
+                                &origin.path,
+                                offset,
+                                token,
+                                &sorted_indices,
+                            )
                         });
                     if let Some((line, column)) = token_location {
                         origin.line = line;
@@ -666,7 +688,7 @@ pub(crate) fn compile(text: &str) -> Result<ScorePlan> {
                 (control.line, control.column) = source_line(&control.path, &source);
             }
             plan.source = source;
-            plan
+            (document, plan)
         })
 }
 

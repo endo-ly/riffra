@@ -56,9 +56,9 @@ pub(crate) fn snapshot_optional(session: &CreativeSession) -> Option<VisualSnaps
     }
     let timebase = &session.arrangement.timebase;
     let linked = LinkedScore::load(session);
-    let sections = sections(session, linked.as_ref(), timebase);
+    let sections = sections(session, linked.as_deref(), timebase);
     let chords = harmony::chords(session, &sections, timebase);
-    let mut tracks = tracks(session, end_tick, timebase, linked.as_ref());
+    let mut tracks = tracks(session, end_tick, timebase, linked.as_deref());
     for track in &mut tracks {
         if track.category != TrackCategory::Drums {
             for note in &mut track.notes {
@@ -67,7 +67,7 @@ pub(crate) fn snapshot_optional(session: &CreativeSession) -> Option<VisualSnaps
         }
         harmony::mark_top(&mut track.notes);
     }
-    let drum_lanes = drums::lanes(&tracks, linked.as_ref(), timebase);
+    let drum_lanes = drums::lanes(&tracks, linked.as_deref(), timebase);
     Some(VisualSnapshot {
         schema_version: SCHEMA_VERSION,
         title: session.project_name.clone().unwrap_or_default(),

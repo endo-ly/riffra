@@ -31,7 +31,6 @@ export const STUDIO_PALETTE = {
     panelRecessed: '#0a0e16',
     card: '#111723',
     cardActive: '#192132',
-    slotEmpty: '#0c1018',
     sustainLane: '#080b11',
   },
   border: {
@@ -44,7 +43,6 @@ export const STUDIO_PALETTE = {
     primary: '#edf2fb',
     secondary: '#9aa8c4',
     muted: '#61708d',
-    dim: '#43506b',
   },
   accent: {
     amber: '#f5b963',
@@ -208,7 +206,6 @@ export const STUDIO_PALETTE = {
     defaultMinMidi: 48,
     defaultMaxMidi: 84,
     sustainLaneHeight: 28,
-    headerInsetTop: 18,
     noteCornerRadius: 3,
     soloVelocityThreshold: 104,
   },

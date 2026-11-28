@@ -213,7 +213,11 @@ pub(super) fn apply(
     if !drums.is_empty() {
         document.insert("drums".into(), Value::Object(drums));
     }
-    if let Some(transitions) = export.original.as_ref().and_then(LinkedScore::transitions) {
+    if let Some(transitions) = export
+        .original
+        .as_deref()
+        .and_then(LinkedScore::transitions)
+    {
         document.insert("transitions".into(), transitions.clone());
     }
     document.insert("sections".into(), Value::Object(sections));

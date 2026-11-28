@@ -8,7 +8,13 @@ import {
   type PianoRollSnapshotCache,
 } from './piano-roll-canvas';
 
-const MAX_LEGEND_ITEMS = 6;
+const MAX_LEGEND_ITEMS = 8;
+
+const COLOR_MODES: readonly { value: ColorMode; label: string }[] = [
+  { value: 'track', label: 'Track' },
+  { value: 'harmony', label: 'Harmony' },
+  { value: 'velocity', label: 'Velocity' },
+];
 
 interface LegendItemNodes {
   item: HTMLSpanElement;
@@ -16,14 +22,23 @@ interface LegendItemNodes {
   label: HTMLSpanElement;
 }
 
+interface ModeButtonNodes {
+  mode: ColorMode;
+  button: HTMLButtonElement;
+  onClick: () => void;
+}
+
 /**
- * Manages the Piano Roll panel DOM, snapshot indexing, legend, and click-to-seek,
- * delegating pure Canvas 2D frame rendering to `drawPianoRollFrame`.
+ * Manages the Piano Roll panel DOM, snapshot indexing, inline color-mode
+ * switcher, legend, and click-to-seek, delegating pure Canvas 2D rendering to
+ * `drawPianoRollFrame`.
  */
 export class PianoRollView {
   readonly element: HTMLElement;
   private readonly canvasWrap: HTMLDivElement;
   private readonly canvas: HTMLCanvasElement;
+  private readonly modeGroup: HTMLDivElement;
+  private readonly modeButtons: ModeButtonNodes[] = [];
   private readonly legendContainer: HTMLDivElement;
   private readonly legendItems: LegendItemNodes[] = [];
 
@@ -32,6 +47,7 @@ export class PianoRollView {
   private lastTimeSec = 0;
   private lastDurationSec = 0;
   private currentOnSeek: ((timeSec: number) => void) | undefined;
+  private currentOnColorModeChange: ((mode: ColorMode) => void) | undefined;
 
   private readonly handleClick: (event: MouseEvent) => void;
 
@@ -41,11 +57,27 @@ export class PianoRollView {
     this.element.setAttribute('data-role', 'piano-roll');
 
     const header = doc.createElement('div');
-    header.className = 'sc-panel-header';
+    header.className = 'sc-panel-header sc-piano-toolbar';
 
-    const title = doc.createElement('span');
-    title.className = 'sc-panel-title';
-    title.textContent = 'PIANO ROLL';
+    this.modeGroup = doc.createElement('div');
+    this.modeGroup.className = 'sc-mode-switch';
+    this.modeGroup.setAttribute('role', 'group');
+    this.modeGroup.setAttribute('aria-label', 'Color Mode');
+    this.modeGroup.hidden = true;
+
+    for (const option of COLOR_MODES) {
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'sc-mode-btn';
+      button.textContent = option.label;
+      button.setAttribute('aria-pressed', 'false');
+      const onClick = () => {
+        this.currentOnColorModeChange?.(option.value);
+      };
+      button.addEventListener('click', onClick);
+      this.modeGroup.appendChild(button);
+      this.modeButtons.push({ mode: option.value, button, onClick });
+    }
 
     this.legendContainer = doc.createElement('div');
     this.legendContainer.className = 'sc-legend';
@@ -65,7 +97,7 @@ export class PianoRollView {
       this.legendItems.push({ item, swatch, label });
     }
 
-    header.append(title, this.legendContainer);
+    header.append(this.modeGroup, this.legendContainer);
 
     this.canvasWrap = doc.createElement('div');
     this.canvasWrap.className = 'sc-piano-canvas-wrap';
@@ -155,7 +187,14 @@ export class PianoRollView {
     this.lastTimeSec = timeSec;
     this.lastDurationSec = snapshot.durationSec;
     this.currentOnSeek = state.onSeek;
+    this.currentOnColorModeChange = state.onColorModeChange;
     this.canvas.dataset.seekable = state.onSeek ? 'true' : 'false';
+
+    this.modeGroup.hidden = !state.onColorModeChange;
+    for (const entry of this.modeButtons) {
+      const active = entry.mode === state.colorMode;
+      entry.button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
 
     this.syncLegend(state.colorMode, cache.nonDrumTracks);
 
@@ -181,7 +220,11 @@ export class PianoRollView {
 
   unmount(): void {
     this.canvas.removeEventListener('click', this.handleClick);
+    for (const entry of this.modeButtons) {
+      entry.button.removeEventListener('click', entry.onClick);
+    }
     this.currentOnSeek = undefined;
+    this.currentOnColorModeChange = undefined;
     this.cache = null;
   }
 

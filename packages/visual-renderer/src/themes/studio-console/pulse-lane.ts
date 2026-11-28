@@ -38,10 +38,8 @@ interface IndexedLane {
 export class PulseLaneView {
   readonly element: HTMLElement;
   private readonly doc: Document;
-  private readonly titleEl: HTMLSpanElement;
   private readonly positionTag: HTMLSpanElement;
   private readonly body: HTMLDivElement;
-  private readonly emptyState: HTMLDivElement;
 
   private cachedSnapshot: VisualSnapshot | null = null;
   private indexedLanes: IndexedLane[] = [];
@@ -54,30 +52,20 @@ export class PulseLaneView {
     this.element.className = 'sc-panel sc-pulse-panel';
     this.element.setAttribute('data-role', 'pulse-lane');
 
-    const header = doc.createElement('div');
-    header.className = 'sc-panel-header';
-
-    this.titleEl = doc.createElement('span');
-    this.titleEl.className = 'sc-panel-title';
-    this.titleEl.textContent = 'RHYTHM / MIDI PULSE';
+    const metaBar = doc.createElement('div');
+    metaBar.className = 'sc-pulse-meta';
 
     this.positionTag = doc.createElement('span');
     this.positionTag.className = 'sc-panel-tag';
     this.positionTag.setAttribute('data-role', 'pulse-position');
     this.positionTag.textContent = 'BAR 1 · BEAT 1';
 
-    header.append(this.titleEl, this.positionTag);
+    metaBar.append(this.positionTag);
 
     this.body = doc.createElement('div');
     this.body.className = 'sc-pulse-body';
 
-    this.emptyState = doc.createElement('div');
-    this.emptyState.className = 'sc-pulse-empty';
-    this.emptyState.textContent = 'NO PULSE EVENTS';
-    this.emptyState.hidden = true;
-    this.body.appendChild(this.emptyState);
-
-    this.element.append(header, this.body);
+    this.element.append(metaBar, this.body);
   }
 
   updateSnapshot(snapshot: VisualSnapshot): void {
@@ -99,19 +87,16 @@ export class PulseLaneView {
     const meter = findMeterAt(snapshot, timeSec);
     const stepsPerBeat = Math.max(1, Math.round(16 / (meter?.denominator ?? 4)));
 
-    this.titleEl.textContent = `RHYTHM / MIDI PULSE (${pos.stepsPerBar}-STEP)`;
     this.positionTag.textContent = `BAR ${pos.bar} · BEAT ${pos.beat}`;
 
     if (this.indexedLanes.length === 0) {
       this.clearRows();
       this.element.hidden = true;
-      this.emptyState.hidden = false;
       return;
     }
 
     this.element.hidden = false;
     this.element.dataset.compact = this.indexedLanes.length > 4 ? 'true' : 'false';
-    this.emptyState.hidden = true;
     if (
       this.renderedStepsPerBar !== pos.stepsPerBar ||
       this.rows.length !== this.indexedLanes.length

@@ -21,8 +21,10 @@ pub(crate) struct ProjectCell {
 
 impl ProjectCell {
     pub(crate) fn new(project: OpenProject) -> Self {
+        let canonical = project.core.canonical_state();
+        crate::score_yaml::linked::LinkedScore::warm(&canonical.session);
         let published = Arc::new(ProjectSnapshot {
-            canonical: project.core.canonical_state(),
+            canonical,
             recovered_from_generation: project.recovered_from_generation,
         });
         Self {
@@ -102,7 +104,8 @@ impl ProjectWriter<'_> {
 
     pub(crate) fn replace(&mut self, next: OpenProject) {
         *self.project = next;
-        self.publish();
+        let snapshot = self.publish();
+        crate::score_yaml::linked::LinkedScore::warm(&snapshot.canonical.session);
     }
 
     fn publish(&self) -> Arc<ProjectSnapshot> {
