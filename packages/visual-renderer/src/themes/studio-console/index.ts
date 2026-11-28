@@ -22,7 +22,6 @@ interface MountedInstance {
   pianoRoll: PianoRollView;
   circleOfFifths: CircleOfFifthsView;
   pulseLane: PulseLaneView;
-  resizeObserver: ResizeObserver | null;
   lastRender: {
     snapshot: VisualSnapshot;
     timeSec: number;
@@ -89,9 +88,14 @@ export function createStudioConsoleTheme(): VisualTheme {
     instance.lastRender = { snapshot, timeSec, state };
   };
 
+  const renderLastFrame = (): void => {
+    if (!mounted?.lastRender) return;
+    const { snapshot, timeSec, state } = mounted.lastRender;
+    renderInto(mounted, snapshot, timeSec, state);
+  };
+
   const unmount = (): void => {
     if (!mounted) return;
-    mounted.resizeObserver?.disconnect();
     mounted.pianoRoll.unmount();
     mounted.root.remove();
     mounted.styleEl.remove();
@@ -159,7 +163,7 @@ export function createStudioConsoleTheme(): VisualTheme {
 
       // Subviews
       const chordStrip = new ChordStripView(doc);
-      const pianoRoll = new PianoRollView(doc);
+      const pianoRoll = new PianoRollView(doc, renderLastFrame);
       const circleOfFifths = new CircleOfFifthsView(doc);
       const pulseLane = new PulseLaneView(doc);
 
@@ -185,19 +189,8 @@ export function createStudioConsoleTheme(): VisualTheme {
         pianoRoll,
         circleOfFifths,
         pulseLane,
-        resizeObserver: null,
         lastRender: null,
       };
-
-      if (typeof ResizeObserver !== 'undefined') {
-        const observer = new ResizeObserver(() => {
-          if (mounted !== instance || !instance.lastRender) return;
-          const { snapshot: lastSnap, timeSec, state } = instance.lastRender;
-          renderInto(instance, lastSnap, timeSec, state);
-        });
-        observer.observe(root);
-        instance.resizeObserver = observer;
-      }
 
       mounted = instance;
     },

@@ -41,8 +41,11 @@ export class PianoRollView {
   private readonly modeButtons: ModeButtonNodes[] = [];
   private readonly legendContainer: HTMLDivElement;
   private readonly legendItems: LegendItemNodes[] = [];
+  private readonly requestRender: () => void;
+  private readonly resizeObserver: ResizeObserver | null;
 
   private cache: PianoRollSnapshotCache | null = null;
+  private canvasSize: { width: number; height: number } | null = null;
   private lastLegendKey = '';
   private lastTimeSec = 0;
   private lastDurationSec = 0;
@@ -51,7 +54,8 @@ export class PianoRollView {
 
   private readonly handleClick: (event: MouseEvent) => void;
 
-  constructor(doc: Document) {
+  constructor(doc: Document, requestRender: () => void) {
+    this.requestRender = requestRender;
     this.element = doc.createElement('section');
     this.element.className = 'sc-panel sc-piano-panel';
     this.element.setAttribute('data-role', 'piano-roll');
@@ -108,6 +112,20 @@ export class PianoRollView {
     this.canvasWrap.appendChild(this.canvas);
 
     this.element.append(header, this.canvasWrap);
+
+    this.resizeObserver =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver((entries) => {
+            const entry = entries[0];
+            if (!entry) return;
+            this.canvasSize = {
+              width: Math.max(1, Math.round(entry.contentRect.width)),
+              height: Math.max(1, Math.round(entry.contentRect.height)),
+            };
+            this.requestRender();
+          });
+    this.resizeObserver?.observe(this.canvasWrap);
 
     this.handleClick = (event: MouseEvent) => {
       const onSeek = this.currentOnSeek;
@@ -201,11 +219,10 @@ export class PianoRollView {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
 
-    const cssWidth = Math.max(1, Math.round(this.canvasWrap.clientWidth || 640));
-    const cssHeight = Math.max(1, Math.round(this.canvasWrap.clientHeight || 260));
-    const dpr = Math.max(1, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
-    const backingWidth = Math.round(cssWidth * dpr);
-    const backingHeight = Math.round(cssHeight * dpr);
+    const { width, height } = this.measureCanvas();
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const backingWidth = Math.round(width * dpr);
+    const backingHeight = Math.round(height * dpr);
 
     if (this.canvas.width !== backingWidth || this.canvas.height !== backingHeight) {
       this.canvas.width = backingWidth;
@@ -214,11 +231,12 @@ export class PianoRollView {
 
     ctx.save();
     ctx.scale(dpr, dpr);
-    drawPianoRollFrame(ctx, cssWidth, cssHeight, cache, timeSec, state.colorMode);
+    drawPianoRollFrame(ctx, width, height, cache, timeSec, state.colorMode);
     ctx.restore();
   }
 
   unmount(): void {
+    this.resizeObserver?.disconnect();
     this.canvas.removeEventListener('click', this.handleClick);
     for (const entry of this.modeButtons) {
       entry.button.removeEventListener('click', entry.onClick);
@@ -226,6 +244,15 @@ export class PianoRollView {
     this.currentOnSeek = undefined;
     this.currentOnColorModeChange = undefined;
     this.cache = null;
+  }
+
+  /** Returns the canvas size, measuring it once before the observer takes over. */
+  private measureCanvas(): { width: number; height: number } {
+    this.canvasSize ??= {
+      width: Math.max(1, Math.round(this.canvasWrap.clientWidth)),
+      height: Math.max(1, Math.round(this.canvasWrap.clientHeight)),
+    };
+    return this.canvasSize;
   }
 
   private syncLegend(colorMode: ColorMode, tracks: readonly VisualTrack[]): void {

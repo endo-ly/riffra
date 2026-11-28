@@ -5,6 +5,10 @@ import { createStudioConsoleTheme } from '../themes/studio-console';
 import { STUDIO_CONSOLE_STYLES } from '../themes/studio-console/styles';
 import type { ColorMode, ViewState } from '../types';
 
+interface ReportedSize {
+  contentRect: { width: number; height: number };
+}
+
 function buildFixture(overrides: Partial<VisualSnapshot> = {}): VisualSnapshot {
   return {
     schemaVersion: 1,
@@ -124,6 +128,7 @@ function createCanvasRecorder(): {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   document.body.innerHTML = '';
 });
 
@@ -257,6 +262,39 @@ describe('studio-console theme', () => {
     theme.unmount();
     expect(disconnectSpy).toHaveBeenCalledOnce();
     expect(container.children).toHaveLength(0);
+  });
+
+  it('draws the canvas at the size the resize observer reports', () => {
+    // Arrange
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const snapshot = buildFixture();
+    const theme = createStudioConsoleTheme();
+    const callbacks: ((sizes: ReportedSize[]) => void)[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        disconnect = vi.fn();
+        constructor(callback: (sizes: ReportedSize[]) => void) {
+          callbacks.push(callback);
+        }
+      },
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createCanvasRecorder().ctx);
+    theme.mount(container, snapshot);
+    theme.render(snapshot, 0, { colorMode: 'harmony' });
+
+    // Act
+    callbacks[0]?.([{ contentRect: { width: 320, height: 200 } }]);
+
+    // Assert
+    const devicePixelRatio = Math.max(1, window.devicePixelRatio || 1);
+    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    expect(canvas.width).toBe(Math.round(320 * devicePixelRatio));
+    expect(canvas.height).toBe(Math.round(200 * devicePixelRatio));
+
+    theme.unmount();
   });
 
   it('handles missing key, empty chords, and hidden header gracefully', () => {
