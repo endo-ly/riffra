@@ -2,7 +2,6 @@ import type { VisualSnapshot } from '../../generated';
 import { stepBounce } from '../../math';
 import {
   derivePulseLanes,
-  findMeterAt,
   resolveBeatGridPosition,
   type PulseHit,
   type PulseLane,
@@ -45,6 +44,7 @@ export class PulseLaneView {
   private indexedLanes: IndexedLane[] = [];
   private rows: LaneRowNodes[] = [];
   private renderedStepsPerBar = 0;
+  private renderedStepsPerBeat = 0;
 
   constructor(doc: Document) {
     this.doc = doc;
@@ -76,6 +76,7 @@ export class PulseLaneView {
       byBar: indexHitsByBar(snapshot, lane.hits),
     }));
     this.renderedStepsPerBar = 0;
+    this.renderedStepsPerBeat = 0;
   }
 
   render(snapshot: VisualSnapshot, timeSec: number): void {
@@ -84,8 +85,6 @@ export class PulseLaneView {
     }
 
     const pos = resolveBeatGridPosition(snapshot, timeSec);
-    const meter = findMeterAt(snapshot, timeSec);
-    const stepsPerBeat = Math.max(1, Math.round(16 / (meter?.denominator ?? 4)));
 
     this.positionTag.textContent = `BAR ${pos.bar} · BEAT ${pos.beat}`;
 
@@ -99,9 +98,10 @@ export class PulseLaneView {
     this.element.dataset.compact = this.indexedLanes.length > 4 ? 'true' : 'false';
     if (
       this.renderedStepsPerBar !== pos.stepsPerBar ||
+      this.renderedStepsPerBeat !== pos.stepsPerBeat ||
       this.rows.length !== this.indexedLanes.length
     ) {
-      this.rebuildGrid(pos.stepsPerBar, stepsPerBeat);
+      this.rebuildGrid(pos.stepsPerBar, pos.stepsPerBeat);
     }
 
     const bounceDuration = STUDIO_PALETTE.decay.pulseBounceDurationSec;
@@ -114,12 +114,8 @@ export class PulseLaneView {
       for (let step = 0; step < pos.stepsPerBar; step += 1) {
         const cellNodes = rowNodes.cells[step];
         const hit = barHits?.get(step);
-        const isCurrent = step === pos.step;
-        const beatGroup = Math.floor(step / stepsPerBeat) % 2 === 0 ? 'even' : 'odd';
 
-        cellNodes.cell.dataset.current = isCurrent ? 'true' : 'false';
-        cellNodes.cell.dataset.beatStart = step % stepsPerBeat === 0 ? 'true' : 'false';
-        cellNodes.cell.dataset.beatGroup = beatGroup;
+        cellNodes.cell.dataset.current = step === pos.step ? 'true' : 'false';
 
         if (!hit) {
           cellNodes.cell.dataset.hit = 'none';
@@ -147,11 +143,13 @@ export class PulseLaneView {
     }
     this.rows = [];
     this.renderedStepsPerBar = 0;
+    this.renderedStepsPerBeat = 0;
   }
 
   private rebuildGrid(stepsPerBar: number, stepsPerBeat: number): void {
     this.clearRows();
     this.renderedStepsPerBar = stepsPerBar;
+    this.renderedStepsPerBeat = stepsPerBeat;
 
     for (const indexed of this.indexedLanes) {
       const row = this.doc.createElement('div');
@@ -174,6 +172,7 @@ export class PulseLaneView {
         cell.dataset.current = 'false';
         cell.dataset.hit = 'none';
         cell.dataset.beatStart = step % stepsPerBeat === 0 ? 'true' : 'false';
+        cell.dataset.beatGroup = Math.floor(step / stepsPerBeat) % 2 === 0 ? 'even' : 'odd';
 
         const dot = this.doc.createElement('div');
         dot.className = 'sc-pulse-dot';
@@ -196,15 +195,15 @@ function indexHitsByBar(
 ): Map<number, Map<number, IndexedStepHit>> {
   const byBar = new Map<number, Map<number, IndexedStepHit>>();
   for (const hit of hits) {
-    const pos = resolveBeatGridPosition(snapshot, hit.t);
-    let steps = byBar.get(pos.bar);
+    const position = hit.position ?? resolveBeatGridPosition(snapshot, hit.t);
+    let steps = byBar.get(position.bar);
     if (!steps) {
       steps = new Map<number, IndexedStepHit>();
-      byBar.set(pos.bar, steps);
+      byBar.set(position.bar, steps);
     }
-    const existing = steps.get(pos.step);
+    const existing = steps.get(position.step);
     if (!existing || (hit.accent && !existing.accent)) {
-      steps.set(pos.step, { t: hit.t, accent: hit.accent });
+      steps.set(position.step, { t: hit.t, accent: hit.accent });
     }
   }
   return byBar;

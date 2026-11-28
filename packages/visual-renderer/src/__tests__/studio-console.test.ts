@@ -132,6 +132,74 @@ describe('studio-console theme', () => {
     expect(STUDIO_CONSOLE_STYLES).not.toContain('var(--');
   });
 
+  it('places drum hits at the bar and step supplied by the snapshot', () => {
+    // Arrange
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const snapshot = buildFixture({
+      drumLanes: [
+        {
+          trackId: 'drums',
+          pitch: 36,
+          label: 'kick',
+          hits: [{ t: 0, bar: 1, step: 5, velocity: 120, accent: true }],
+        },
+      ],
+    });
+    const theme = createStudioConsoleTheme();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createCanvasRecorder().ctx);
+
+    // Act
+    theme.mount(container, snapshot);
+    theme.render(snapshot, 0, { colorMode: 'harmony', layout: '16:9' });
+
+    // Assert
+    const steps = [...container.querySelectorAll('[data-role="pulse-lane"] .sc-pulse-step')];
+    expect(steps.findIndex((step) => step.getAttribute('data-hit') === 'accent')).toBe(5);
+  });
+
+  it('rebuilds the pulse grid when only the beat width changes', () => {
+    // Arrange
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const snapshot = buildFixture({
+      meters: [
+        { t: 0, bar: 1, numerator: 4, denominator: 4 },
+        { t: 2, bar: 2, numerator: 2, denominator: 2 },
+      ],
+      beats: [
+        { t: 0, bar: 1, beat: 1, downbeat: true },
+        { t: 0.5, bar: 1, beat: 2, downbeat: false },
+        { t: 1, bar: 1, beat: 3, downbeat: false },
+        { t: 1.5, bar: 1, beat: 4, downbeat: false },
+        { t: 2, bar: 2, beat: 1, downbeat: true },
+        { t: 3, bar: 2, beat: 2, downbeat: false },
+        { t: 4, bar: 3, beat: 1, downbeat: true },
+      ],
+      tracks: [
+        {
+          id: 'piano',
+          name: 'Grand Piano',
+          category: 'lead',
+          notes: [{ startSec: 0, endSec: 1, midi: 60, velocity: 100, top: true }],
+          sustain: [],
+        },
+      ],
+    });
+    const theme = createStudioConsoleTheme();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createCanvasRecorder().ctx);
+
+    // Act
+    theme.mount(container, snapshot);
+    theme.render(snapshot, 0, { colorMode: 'harmony', layout: '16:9' });
+    theme.render(snapshot, 2.5, { colorMode: 'harmony', layout: '16:9' });
+
+    // Assert
+    const steps = [...container.querySelectorAll('[data-role="pulse-lane"] .sc-pulse-step')];
+    expect(steps[4]?.getAttribute('data-beat-start')).toBe('false');
+    expect(steps[8]?.getAttribute('data-beat-start')).toBe('true');
+  });
+
   it('mounts, renders across timestamps and color modes without recreating DOM, and cleans up on unmount', () => {
     // Arrange
     const container = document.createElement('div');

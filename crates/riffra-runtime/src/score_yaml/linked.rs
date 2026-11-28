@@ -28,31 +28,6 @@ impl LinkedScore {
         load_yaml(yaml)
     }
 
-    /// Pre-compiles the linked Score on a background thread so read paths like
-    /// Showcase open without blocking on Score compilation.
-    pub(crate) fn warm(session: &CreativeSession) {
-        if cfg!(test) {
-            return;
-        }
-        let Some(yaml) = session
-            .score_source
-            .as_ref()
-            .map(|source| source.yaml.clone())
-        else {
-            return;
-        };
-        if let Ok(guard) = cache().lock()
-            && guard.as_ref().is_some_and(|(cached, _)| cached == &yaml)
-        {
-            return;
-        }
-        let _ = std::thread::Builder::new()
-            .name("linked-score-warm".into())
-            .spawn(move || {
-                let _ = load_yaml(&yaml);
-            });
-    }
-
     /// Returns the Score form occurrence matching one section start.
     pub(crate) fn occurrence(
         &self,

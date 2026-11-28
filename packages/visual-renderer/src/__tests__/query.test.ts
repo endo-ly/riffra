@@ -172,24 +172,28 @@ describe('resolveBeatGridPosition', () => {
       beat: 1,
       step: 0,
       stepsPerBar: 16,
+      stepsPerBeat: 4,
     });
     expect(resolveBeatGridPosition(fourFour, 0.75)).toEqual({
       bar: 1,
       beat: 2,
       step: 6,
       stepsPerBar: 16,
+      stepsPerBeat: 4,
     });
     expect(resolveBeatGridPosition(fourFour, 2)).toEqual({
       bar: 2,
       beat: 1,
       step: 0,
       stepsPerBar: 16,
+      stepsPerBeat: 4,
     });
     expect(resolveBeatGridPosition(fourFour, -1)).toEqual({
       bar: 1,
       beat: 1,
       step: 0,
       stepsPerBar: 16,
+      stepsPerBeat: 4,
     });
   });
 
@@ -213,12 +217,30 @@ describe('resolveBeatGridPosition', () => {
       beat: 5,
       step: 8,
       stepsPerBar: 12,
+      stepsPerBeat: 2,
     });
     expect(resolveBeatGridPosition(sixEight, 1.4)).toEqual({
       bar: 1,
       beat: 6,
       step: 11,
       stepsPerBar: 12,
+      stepsPerBeat: 2,
+    });
+  });
+
+  it('keeps the fractional step width of a 32nd-note meter', () => {
+    const threeThirtySeconds = snapshot({
+      tempos: [tempo(0, 120)],
+      meters: [meter(0, 1, 3, 32)],
+      beats: [beat(0, 1, 1), beat(0.0625, 1, 2), beat(0.125, 1, 3)],
+    });
+
+    expect(resolveBeatGridPosition(threeThirtySeconds, 0)).toEqual({
+      bar: 1,
+      beat: 1,
+      step: 0,
+      stepsPerBar: 2,
+      stepsPerBeat: 0.5,
     });
   });
 
@@ -234,6 +256,7 @@ describe('resolveBeatGridPosition', () => {
       beat: 1,
       step: 2,
       stepsPerBar: 16,
+      stepsPerBeat: 4,
     });
   });
 });
@@ -258,8 +281,16 @@ describe('derivePulseLanes', () => {
     });
 
     expect(derivePulseLanes(drums)).toEqual([
-      { id: 'kit:36', name: 'kick', hits: [{ t: 0, accent: true }] },
-      { id: 'kit:38', name: 'Drums D2', hits: [{ t: 0.5, accent: false }] },
+      {
+        id: 'kit:36',
+        name: 'kick',
+        hits: [{ t: 0, accent: true, position: { bar: 1, step: 0 } }],
+      },
+      {
+        id: 'kit:38',
+        name: 'Drums D2',
+        hits: [{ t: 0.5, accent: false, position: { bar: 1, step: 2 } }],
+      },
     ]);
   });
 

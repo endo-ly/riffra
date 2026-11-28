@@ -3,17 +3,17 @@
 //! Every instant is a second from the start of the song, so consumers never
 //! read the tempo map, the Score, or the canonical arrangement themselves.
 
-pub mod category;
+mod category;
 mod drums;
-pub mod harmony;
+mod harmony;
 
 use crate::api::output::VisualExport;
 use crate::api::params::ProjectExportVisualParams;
 use crate::render::entire_arrangement_end_tick;
 use crate::score::scale;
 use crate::score_yaml::linked::LinkedScore;
-use category::TrackCategory;
-use harmony::{ChordRole, VisualChord};
+pub use category::TrackCategory;
+pub use harmony::{ChordRole, VisualChord};
 use riffra_core::{
     CreativeSession, InstrumentControlEventKind, MidiClip, MidiEventKind, MusicalFraction,
     MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackKind,

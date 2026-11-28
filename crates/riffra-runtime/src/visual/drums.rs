@@ -1,6 +1,6 @@
 //! Drum lanes and their sixteen-step positions.
 
-use super::category::TrackCategory;
+use super::TrackCategory;
 use super::{TrackVisual, VisualDrumHit, VisualDrumLane, VisualNote};
 use crate::score::ScorePlan;
 use crate::score_yaml::linked::LinkedScore;

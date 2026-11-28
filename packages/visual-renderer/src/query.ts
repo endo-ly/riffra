@@ -32,6 +32,7 @@ export interface BeatGridPosition {
   beat: number;
   step: number;
   stepsPerBar: number;
+  stepsPerBeat: number;
 }
 
 /** One deterministic attack lane of the rhythm view. */
@@ -44,6 +45,8 @@ export interface PulseLane {
 export interface PulseHit {
   t: number;
   accent: boolean;
+  /** Grid position supplied by the snapshot contract for drum hits. */
+  position?: { bar: number; step: number };
 }
 
 /** Categories in the order non-drum pulse lanes are chosen. */
@@ -149,7 +152,13 @@ export function resolveBeatGridPosition(
   const index = lastIndexAtOrBefore(snapshot.beats, (beat) => beat.t, timeSec);
   if (index < 0) {
     const meter = findMeterAt(snapshot, timeSec);
-    return { bar: 1, beat: 1, step: 0, stepsPerBar: stepsPerBarOf(meter) };
+    return {
+      bar: 1,
+      beat: 1,
+      step: 0,
+      stepsPerBar: stepsPerBarOf(meter),
+      stepsPerBeat: stepsPerBeatOf(meter),
+    };
   }
   const beat = snapshot.beats[index];
   const meter = findMeterAt(snapshot, beat.t);
@@ -163,6 +172,7 @@ export function resolveBeatGridPosition(
     beat: beat.beat,
     step: Math.min(Math.max(step, 0), stepsPerBar - 1),
     stepsPerBar,
+    stepsPerBeat,
   };
 }
 
@@ -207,7 +217,11 @@ function drumPulseLanes(snapshot: VisualSnapshot): PulseLane[] {
     return {
       id: `${lane.trackId}:${lane.pitch}`,
       name: lane.label ?? fallback,
-      hits: lane.hits.map((hit) => ({ t: hit.t, accent: hit.accent })),
+      hits: lane.hits.map((hit) => ({
+        t: hit.t,
+        accent: hit.accent,
+        position: { bar: hit.bar, step: hit.step },
+      })),
     };
   });
 }
