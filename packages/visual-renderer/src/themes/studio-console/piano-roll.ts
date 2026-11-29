@@ -1,6 +1,7 @@
 import type { VisualSnapshot, VisualSustain, VisualTrack } from '../../generated';
-import type { ColorMode, ViewState } from '../../types';
-import { STUDIO_PALETTE } from './palette';
+import type { ViewState } from '../../types';
+import { indexDrumLanes } from './drum-lanes';
+import { TOKENS } from './tokens';
 import {
   canvasXToTimeSec,
   drawPianoRollFrame,
@@ -8,100 +9,30 @@ import {
   type PianoRollSnapshotCache,
 } from './piano-roll-canvas';
 
-const MAX_LEGEND_ITEMS = 8;
-
-const COLOR_MODES: readonly { value: ColorMode; label: string }[] = [
-  { value: 'track', label: 'Track' },
-  { value: 'harmony', label: 'Harmony' },
-  { value: 'velocity', label: 'Velocity' },
-];
-
-interface LegendItemNodes {
-  item: HTMLSpanElement;
-  swatch: HTMLSpanElement;
-  label: HTMLSpanElement;
-}
-
-interface ModeButtonNodes {
-  mode: ColorMode;
-  button: HTMLButtonElement;
-  onClick: () => void;
-}
-
 /**
- * Manages the Piano Roll panel DOM, snapshot indexing, inline color-mode
- * switcher, legend, and click-to-seek, delegating pure Canvas 2D rendering to
- * `drawPianoRollFrame`.
+ * Manages the timeline canvas DOM, snapshot indexing, and click-to-seek,
+ * delegating pure Canvas 2D rendering to `drawPianoRollFrame`.
  */
 export class PianoRollView {
   readonly element: HTMLElement;
   private readonly canvasWrap: HTMLDivElement;
   private readonly canvas: HTMLCanvasElement;
-  private readonly modeGroup: HTMLDivElement;
-  private readonly modeButtons: ModeButtonNodes[] = [];
-  private readonly legendContainer: HTMLDivElement;
-  private readonly legendItems: LegendItemNodes[] = [];
   private readonly requestRender: () => void;
   private readonly resizeObserver: ResizeObserver | null;
 
   private cache: PianoRollSnapshotCache | null = null;
   private canvasSize: { width: number; height: number } | null = null;
-  private lastLegendKey = '';
   private lastTimeSec = 0;
   private lastDurationSec = 0;
   private currentOnSeek: ((timeSec: number) => void) | undefined;
-  private currentOnColorModeChange: ((mode: ColorMode) => void) | undefined;
 
   private readonly handleClick: (event: MouseEvent) => void;
 
   constructor(doc: Document, requestRender: () => void) {
     this.requestRender = requestRender;
     this.element = doc.createElement('section');
-    this.element.className = 'sc-panel sc-piano-panel';
+    this.element.className = 'sc-piano-panel';
     this.element.setAttribute('data-role', 'piano-roll');
-
-    const header = doc.createElement('div');
-    header.className = 'sc-panel-header sc-piano-toolbar';
-
-    this.modeGroup = doc.createElement('div');
-    this.modeGroup.className = 'sc-mode-switch';
-    this.modeGroup.setAttribute('role', 'group');
-    this.modeGroup.setAttribute('aria-label', 'Color Mode');
-    this.modeGroup.hidden = true;
-
-    for (const option of COLOR_MODES) {
-      const button = doc.createElement('button');
-      button.type = 'button';
-      button.className = 'sc-mode-btn';
-      button.textContent = option.label;
-      button.setAttribute('aria-pressed', 'false');
-      const onClick = () => {
-        this.currentOnColorModeChange?.(option.value);
-      };
-      button.addEventListener('click', onClick);
-      this.modeGroup.appendChild(button);
-      this.modeButtons.push({ mode: option.value, button, onClick });
-    }
-
-    this.legendContainer = doc.createElement('div');
-    this.legendContainer.className = 'sc-legend';
-    this.legendContainer.setAttribute('data-role', 'piano-legend');
-
-    for (let index = 0; index < MAX_LEGEND_ITEMS; index += 1) {
-      const item = doc.createElement('span');
-      item.className = 'sc-legend-item';
-      item.hidden = true;
-
-      const swatch = doc.createElement('span');
-      swatch.className = 'sc-legend-swatch';
-
-      const label = doc.createElement('span');
-      item.append(swatch, label);
-      this.legendContainer.appendChild(item);
-      this.legendItems.push({ item, swatch, label });
-    }
-
-    header.append(this.modeGroup, this.legendContainer);
 
     this.canvasWrap = doc.createElement('div');
     this.canvasWrap.className = 'sc-piano-canvas-wrap';
@@ -111,7 +42,7 @@ export class PianoRollView {
     this.canvas.dataset.seekable = 'false';
     this.canvasWrap.appendChild(this.canvas);
 
-    this.element.append(header, this.canvasWrap);
+    this.element.append(this.canvasWrap);
 
     this.resizeObserver =
       typeof ResizeObserver === 'undefined'
@@ -146,7 +77,7 @@ export class PianoRollView {
   }
 
   updateSnapshot(snapshot: VisualSnapshot): void {
-    const nonDrumTracks = snapshot.tracks.filter((track) => track.category !== 'drums');
+    const nonDrumTracks = melodicTracks(snapshot);
     const notes: IndexedNote[] = [];
     const sustains: VisualSustain[] = [];
     let minNoteMidi = Number.POSITIVE_INFINITY;
@@ -164,7 +95,7 @@ export class PianoRollView {
       }
     }
 
-    const { defaultMinMidi, defaultMaxMidi, pitchPadding, minPitchSpan } = STUDIO_PALETTE.pianoRoll;
+    const { defaultMinMidi, defaultMaxMidi, pitchPadding, minPitchSpan } = TOKENS.timeline;
     let minMidi: number = defaultMinMidi;
     let maxMidi: number = defaultMaxMidi;
     if (notes.length > 0) {
@@ -185,14 +116,13 @@ export class PianoRollView {
 
     this.cache = {
       snapshot,
-      nonDrumTracks,
       notes,
       sustains,
+      drumLanes: indexDrumLanes(snapshot),
       minMidi,
       maxMidi,
       isSoloEmphasis,
     };
-    this.lastLegendKey = '';
   }
 
   render(snapshot: VisualSnapshot, timeSec: number, state: ViewState): void {
@@ -205,16 +135,7 @@ export class PianoRollView {
     this.lastTimeSec = timeSec;
     this.lastDurationSec = snapshot.durationSec;
     this.currentOnSeek = state.onSeek;
-    this.currentOnColorModeChange = state.onColorModeChange;
     this.canvas.dataset.seekable = state.onSeek ? 'true' : 'false';
-
-    this.modeGroup.hidden = !state.onColorModeChange;
-    for (const entry of this.modeButtons) {
-      const active = entry.mode === state.colorMode;
-      entry.button.setAttribute('aria-pressed', active ? 'true' : 'false');
-    }
-
-    this.syncLegend(state.colorMode, cache.nonDrumTracks);
 
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
@@ -238,11 +159,7 @@ export class PianoRollView {
   unmount(): void {
     this.resizeObserver?.disconnect();
     this.canvas.removeEventListener('click', this.handleClick);
-    for (const entry of this.modeButtons) {
-      entry.button.removeEventListener('click', entry.onClick);
-    }
     this.currentOnSeek = undefined;
-    this.currentOnColorModeChange = undefined;
     this.cache = null;
   }
 
@@ -254,51 +171,9 @@ export class PianoRollView {
     };
     return this.canvasSize;
   }
+}
 
-  private syncLegend(colorMode: ColorMode, tracks: readonly VisualTrack[]): void {
-    const trackNames = tracks
-      .slice(0, MAX_LEGEND_ITEMS)
-      .map((track) => track.name)
-      .join('|');
-    const key = `${colorMode}:${trackNames}`;
-    if (key === this.lastLegendKey) return;
-    this.lastLegendKey = key;
-
-    const entries: { label: string; color: string }[] = [];
-    if (colorMode === 'harmony') {
-      entries.push(
-        { label: STUDIO_PALETTE.harmony.root.label, color: STUDIO_PALETTE.harmony.root.fill },
-        {
-          label: STUDIO_PALETTE.harmony.chordTone.label,
-          color: STUDIO_PALETTE.harmony.chordTone.fill,
-        },
-        { label: STUDIO_PALETTE.harmony.tension.label, color: STUDIO_PALETTE.harmony.tension.fill },
-        {
-          label: STUDIO_PALETTE.harmony.nonChord.label,
-          color: STUDIO_PALETTE.harmony.nonChord.fill,
-        },
-      );
-    } else if (colorMode === 'velocity') {
-      for (const stop of STUDIO_PALETTE.velocityStops) {
-        entries.push({ label: stop.label, color: `rgb(${stop.rgb.join(', ')})` });
-      }
-    } else {
-      for (let index = 0; index < Math.min(tracks.length, MAX_LEGEND_ITEMS); index += 1) {
-        const style = STUDIO_PALETTE.tracks[index % STUDIO_PALETTE.tracks.length];
-        entries.push({ label: tracks[index].name, color: style.fill });
-      }
-    }
-
-    for (let index = 0; index < this.legendItems.length; index += 1) {
-      const node = this.legendItems[index];
-      const entry = entries[index];
-      if (!entry) {
-        node.item.hidden = true;
-        continue;
-      }
-      node.item.hidden = false;
-      node.swatch.style.backgroundColor = entry.color;
-      node.label.textContent = entry.label;
-    }
-  }
+/** Returns the tracks drawn on the piano roll, in the order that picks their colors. */
+export function melodicTracks(snapshot: VisualSnapshot): VisualTrack[] {
+  return snapshot.tracks.filter((track) => track.category !== 'drums');
 }

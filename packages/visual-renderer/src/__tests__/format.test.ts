@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatKeyLabel, formatMusicSymbol, midiToLabel } from '../format';
+import { formatMusicSymbol, formatScaleLabel, midiToLabel } from '../format';
 
 describe('formatMusicSymbol', () => {
   it('turns ASCII flats and sharps into glyphs', () => {
@@ -24,12 +24,11 @@ describe('midiToLabel', () => {
   });
 });
 
-describe('formatKeyLabel', () => {
-  it('formats known, custom, and unspecified scales cleanly', () => {
-    expect(formatKeyLabel({ tonic: 'F', scale: 'ionian' })).toBe('F Major');
-    expect(formatKeyLabel({ tonic: 'A', scale: 'aeolian' })).toBe('A Minor');
-    expect(formatKeyLabel({ tonic: 'Bb', scale: 'harmonic_minor' })).toBe('B♭ Harmonic Minor');
-    expect(formatKeyLabel({ tonic: 'D', scale: 'hirajoshi_mode' })).toBe('D Hirajoshi Mode');
-    expect(formatKeyLabel({ tonic: 'Eb' })).toBe('E♭');
+describe('formatScaleLabel', () => {
+  it('names known scales and title-cases custom ones', () => {
+    expect(formatScaleLabel('ionian')).toBe('Major');
+    expect(formatScaleLabel('aeolian')).toBe('Minor');
+    expect(formatScaleLabel('harmonic_minor')).toBe('Harmonic Minor');
+    expect(formatScaleLabel('hirajoshi_mode')).toBe('Hirajoshi Mode');
   });
 });

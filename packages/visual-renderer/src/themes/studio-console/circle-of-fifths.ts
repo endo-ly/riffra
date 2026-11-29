@@ -1,474 +1,410 @@
-import { formatKeyLabel, formatMusicSymbol } from '../../format';
-import type { VisualKey, VisualSnapshot } from '../../generated';
+import { formatMusicSymbol } from '../../format';
+import type { VisualChord, VisualKey, VisualSnapshot } from '../../generated';
 import {
   circleOfFifthsAngle,
   circleOfFifthsIndex,
   clamp01,
   easeOutCubic,
+  expDecay,
   lerpAngle,
+  shortestAngle,
 } from '../../math';
-import { findChordWindow, findRecentChordRoots, findSectionAt } from '../../query';
-import { STUDIO_PALETTE } from './palette';
+import { findChordIndexAt, findFirstAtOrAfter, findSectionAt } from '../../query';
+import { TOKENS } from './tokens';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const FIFTHS_LABELS = ['C', 'G', 'D', 'A', 'E', 'B', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F'] as const;
-const MAX_TRAIL_SEGMENTS = 3;
+const SLOT_ANGLE = Math.PI / 6;
+/** Widest the center chord label may grow, in view box units. */
+const CENTER_TEXT_WIDTH = 92;
+/** Gap below which two chords count as one continuous progression. */
+const CONTIGUOUS_GAP_SEC = 0.05;
 
-interface VertexNodes {
-  circle: SVGCircleElement;
-  halo: SVGCircleElement;
-  text: SVGTextElement;
-  slotIndex: number;
+interface SlotNodes {
+  wedge: SVGPathElement;
+  label: SVGTextElement;
 }
 
-interface TrailSegmentNodes {
-  glow: SVGLineElement;
-  line: SVGLineElement;
+/** One vertex of the chord shape. */
+interface ShapeVertex {
+  angle: number;
+  root: boolean;
 }
 
 /**
- * SVG Circle of Fifths renderer with C fixed at 12 o'clock, smoothly rotating
- * diatonic arc on modulation, and attenuating chord-root progression trails.
+ * SVG Circle of Fifths with C fixed at twelve o'clock.
  *
- * All SVG nodes are allocated once in the constructor and updated via
- * attributes and text content during `render()`.
+ * The ring stays quiet: wedges of the current key are only faintly lifted.
+ * The sounding chord is drawn as a shape inside the ring, its tones joined by
+ * lines in fifth order, so each chord quality has a recognizable geometry. The
+ * root is the vertex with the larger node and a ring. On a chord change the
+ * vertices glide from the previous chord's tones to the new ones; on a key
+ * change the key tint and the tonic mark glide to the new key. Every value is
+ * a pure function of `timeSec`. All nodes are allocated once and updated
+ * through attributes during `render()`.
  */
 export class CircleOfFifthsView {
   readonly element: HTMLElement;
-  private readonly diatonicGlow: SVGPathElement;
-  private readonly diatonicArc: SVGPathElement;
-  private readonly trails: TrailSegmentNodes[] = [];
-  private readonly trailHead: SVGCircleElement;
-  private readonly vertices: VertexNodes[] = [];
+  private readonly slots: SlotNodes[] = [];
+  private readonly tonicDot: SVGCircleElement;
+  private readonly shapeGlow: SVGPathElement;
+  private readonly shapeLine: SVGPathElement;
+  private readonly nodes: SVGCircleElement[] = [];
+  private readonly rootRing: SVGCircleElement;
+  private readonly rootRipple: SVGCircleElement;
   private readonly centerPrimary: SVGTextElement;
   private readonly centerSecondary: SVGTextElement;
-  private readonly sectionTag: HTMLSpanElement;
-  private readonly keyReadout: HTMLSpanElement;
-  private readonly footer: HTMLDivElement;
 
   constructor(doc: Document) {
-    const C = STUDIO_PALETTE.circle;
+    const C = TOKENS.circle;
+    const shape = C.shape;
 
-    this.element = doc.createElement('section');
-    this.element.className = 'sc-panel sc-circle-panel';
+    this.element = doc.createElement('div');
+    this.element.className = 'sc-circle';
     this.element.setAttribute('data-role', 'circle-of-fifths');
 
-    this.sectionTag = doc.createElement('span');
-    this.sectionTag.className = 'sc-circle-section';
-    this.sectionTag.setAttribute('data-role', 'circle-section');
-    this.sectionTag.hidden = true;
+    const svg = createSvg(doc, 'svg', {
+      class: 'sc-circle-svg',
+      viewBox: `0 0 ${C.viewBoxSize} ${C.viewBoxSize}`,
+      role: 'img',
+      'aria-label': 'Circle of Fifths',
+    });
 
-    const stage = doc.createElement('div');
-    stage.className = 'sc-circle-stage';
-
-    const svg = doc.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('class', 'sc-circle-svg');
-    svg.setAttribute('viewBox', `0 0 ${C.viewBoxSize} ${C.viewBoxSize}`);
-    svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', 'Circle of Fifths');
-
-    // Outer technical bezel rings
-    const outerRing = doc.createElementNS(SVG_NS, 'circle');
-    outerRing.setAttribute('cx', String(C.center));
-    outerRing.setAttribute('cy', String(C.center));
-    outerRing.setAttribute('r', String(C.outerRingRadius));
-    outerRing.setAttribute('fill', 'none');
-    outerRing.setAttribute('stroke', STUDIO_PALETTE.border.subtle);
-    outerRing.setAttribute('stroke-width', '1');
-
-    const innerRing = doc.createElementNS(SVG_NS, 'circle');
-    innerRing.setAttribute('cx', String(C.center));
-    innerRing.setAttribute('cy', String(C.center));
-    innerRing.setAttribute('r', String(C.diatonicArcRadius));
-    innerRing.setAttribute('fill', C.innerRing);
-    innerRing.setAttribute('stroke', STUDIO_PALETTE.border.subtle);
-    innerRing.setAttribute('stroke-width', '1');
-
-    svg.append(outerRing, innerRing);
-
-    // Diatonic arc + soft glow
-    this.diatonicGlow = doc.createElementNS(SVG_NS, 'path');
-    this.diatonicGlow.setAttribute('data-role', 'diatonic-arc-glow');
-    this.diatonicGlow.setAttribute('fill', 'none');
-    this.diatonicGlow.setAttribute('stroke', C.diatonicArcGlow);
-    this.diatonicGlow.setAttribute('stroke-width', String(C.arcGlowWidth));
-    this.diatonicGlow.setAttribute('stroke-linecap', 'round');
-    this.diatonicGlow.setAttribute('visibility', 'hidden');
-
-    this.diatonicArc = doc.createElementNS(SVG_NS, 'path');
-    this.diatonicArc.setAttribute('data-role', 'diatonic-arc');
-    this.diatonicArc.setAttribute('fill', 'none');
-    this.diatonicArc.setAttribute('stroke', C.diatonicArcColor);
-    this.diatonicArc.setAttribute('stroke-width', String(C.arcStrokeWidth));
-    this.diatonicArc.setAttribute('stroke-linecap', 'round');
-    this.diatonicArc.setAttribute('visibility', 'hidden');
-
-    svg.append(this.diatonicGlow, this.diatonicArc);
-
-    // Pre-allocated progression trail lines
-    for (let index = 0; index < MAX_TRAIL_SEGMENTS; index += 1) {
-      const glow = doc.createElementNS(SVG_NS, 'line');
-      glow.setAttribute('stroke', C.trailGlow);
-      glow.setAttribute('stroke-linecap', 'round');
-      glow.setAttribute('visibility', 'hidden');
-
-      const line = doc.createElementNS(SVG_NS, 'line');
-      line.setAttribute('data-role', 'trail-segment');
-      line.setAttribute('stroke', C.trailColor);
-      line.setAttribute('stroke-linecap', 'round');
-      line.setAttribute('visibility', 'hidden');
-
-      svg.append(glow, line);
-      this.trails.push({ glow, line });
-    }
-
-    this.trailHead = doc.createElementNS(SVG_NS, 'circle');
-    this.trailHead.setAttribute('r', '4.2');
-    this.trailHead.setAttribute('fill', STUDIO_PALETTE.accent.amberBright);
-    this.trailHead.setAttribute('stroke', STUDIO_PALETTE.accent.amber);
-    this.trailHead.setAttribute('stroke-width', '1.5');
-    this.trailHead.setAttribute('visibility', 'hidden');
-    svg.appendChild(this.trailHead);
-
-    // 12 fixed vertices (C at 12 o'clock)
     for (let slotIndex = 0; slotIndex < 12; slotIndex += 1) {
-      const angle = -Math.PI / 2 + slotIndex * (Math.PI / 6);
-      const x = C.center + Math.cos(angle) * C.nodeOrbitRadius;
-      const y = C.center + Math.sin(angle) * C.nodeOrbitRadius;
-
-      const group = doc.createElementNS(SVG_NS, 'g');
-      group.setAttribute('data-slot', String(slotIndex));
-
-      const halo = doc.createElementNS(SVG_NS, 'circle');
-      halo.setAttribute('cx', x.toFixed(2));
-      halo.setAttribute('cy', y.toFixed(2));
-      halo.setAttribute('r', String(C.tonicNodeRadius + 4));
-      halo.setAttribute('fill', 'none');
-      halo.setAttribute('stroke', 'none');
-      halo.setAttribute('stroke-width', '2');
-      halo.setAttribute('opacity', '0');
-
-      const circle = doc.createElementNS(SVG_NS, 'circle');
-      circle.setAttribute('cx', x.toFixed(2));
-      circle.setAttribute('cy', y.toFixed(2));
-      circle.setAttribute('r', String(C.nodeRadius));
-      circle.setAttribute('fill', C.inactiveNodeFill);
-      circle.setAttribute('stroke', C.inactiveNodeStroke);
-      circle.setAttribute('stroke-width', '1.25');
-
-      const text = doc.createElementNS(SVG_NS, 'text');
-      text.setAttribute('x', x.toFixed(2));
-      text.setAttribute('y', y.toFixed(2));
-      text.setAttribute('text-anchor', 'middle');
-      text.setAttribute('dominant-baseline', 'central');
-      text.setAttribute('fill', STUDIO_PALETTE.text.muted);
-      text.setAttribute('font-size', '11');
-      text.setAttribute('font-weight', '600');
-      text.setAttribute('font-family', STUDIO_PALETTE.typography.mono);
-      text.textContent = FIFTHS_LABELS[slotIndex];
-
-      group.append(halo, circle, text);
-      svg.appendChild(group);
-      this.vertices.push({ circle, halo, text, slotIndex });
+      const angle = slotAngle(slotIndex);
+      const wedge = createSvg(doc, 'path', { 'data-slot': slotIndex, d: describeWedge(angle) });
+      const [x, y] = pointAt(angle, C.labelRadius);
+      const label = createSvg(doc, 'text', {
+        x: x.toFixed(2),
+        y: y.toFixed(2),
+        'text-anchor': 'middle',
+        'dominant-baseline': 'central',
+        'font-size': 11.5,
+        'font-weight': 600,
+        'font-family': TOKENS.typography.sans,
+      });
+      label.textContent = FIFTHS_LABELS[slotIndex];
+      svg.append(wedge, label);
+      this.slots.push({ wedge, label });
     }
 
-    // Center current chord display
-    this.centerPrimary = doc.createElementNS(SVG_NS, 'text');
-    this.centerPrimary.setAttribute('data-role', 'circle-center-primary');
-    this.centerPrimary.setAttribute('x', String(C.center));
-    this.centerPrimary.setAttribute('y', String(C.center - 4));
-    this.centerPrimary.setAttribute('text-anchor', 'middle');
-    this.centerPrimary.setAttribute('dominant-baseline', 'central');
-    this.centerPrimary.setAttribute('fill', STUDIO_PALETTE.accent.amberBright);
-    this.centerPrimary.setAttribute('font-size', '18');
-    this.centerPrimary.setAttribute('font-weight', '700');
-    this.centerPrimary.setAttribute('font-family', STUDIO_PALETTE.typography.sans);
-    this.centerPrimary.textContent = '—';
+    this.tonicDot = createSvg(doc, 'circle', {
+      'data-role': 'circle-tonic',
+      r: C.tonicDotRadius,
+      fill: C.tonicDot,
+    });
+    this.shapeGlow = createSvg(doc, 'path', {
+      fill: 'none',
+      stroke: shape.glow,
+      'stroke-linejoin': 'round',
+      'stroke-linecap': 'round',
+    });
+    this.shapeLine = createSvg(doc, 'path', {
+      'data-role': 'chord-shape',
+      fill: shape.fill,
+      stroke: shape.stroke,
+      'stroke-linejoin': 'round',
+      'stroke-linecap': 'round',
+    });
+    this.rootRipple = createSvg(doc, 'circle', { fill: 'none', stroke: shape.stroke });
+    this.rootRing = createSvg(doc, 'circle', {
+      'data-role': 'chord-root',
+      fill: 'none',
+      stroke: shape.stroke,
+    });
+    svg.append(this.tonicDot, this.shapeGlow, this.shapeLine, this.rootRipple, this.rootRing);
 
-    this.centerSecondary = doc.createElementNS(SVG_NS, 'text');
-    this.centerSecondary.setAttribute('data-role', 'circle-center-secondary');
-    this.centerSecondary.setAttribute('x', String(C.center));
-    this.centerSecondary.setAttribute('y', String(C.center + 16));
-    this.centerSecondary.setAttribute('text-anchor', 'middle');
-    this.centerSecondary.setAttribute('dominant-baseline', 'central');
-    this.centerSecondary.setAttribute('fill', STUDIO_PALETTE.text.secondary);
-    this.centerSecondary.setAttribute('font-size', '11');
-    this.centerSecondary.setAttribute('font-weight', '500');
-    this.centerSecondary.setAttribute('font-family', STUDIO_PALETTE.typography.mono);
+    for (let index = 0; index < 12; index += 1) {
+      const node = createSvg(doc, 'circle', { 'data-role': 'chord-node', fill: shape.node });
+      svg.appendChild(node);
+      this.nodes.push(node);
+    }
 
+    this.centerPrimary = createCenterText(doc, C.center - 4, 700);
+    this.centerPrimary.setAttribute('data-role', 'circle-chord-primary');
+    this.centerPrimary.setAttribute('fill', C.centerText.primary);
+    this.centerSecondary = createCenterText(doc, C.center + 15, 500);
+    this.centerSecondary.setAttribute('data-role', 'circle-chord-secondary');
+    this.centerSecondary.setAttribute('font-size', '10.5');
+    this.centerSecondary.setAttribute('fill', C.centerText.secondary);
     svg.append(this.centerPrimary, this.centerSecondary);
-    stage.appendChild(svg);
 
-    // Bottom readout: current key
-    this.footer = doc.createElement('div');
-    this.footer.className = 'sc-circle-footer';
-
-    this.keyReadout = doc.createElement('span');
-    this.keyReadout.className = 'sc-circle-key';
-    this.keyReadout.setAttribute('data-role', 'circle-key');
-
-    this.footer.append(this.keyReadout);
-    this.footer.hidden = true;
-    this.element.append(this.sectionTag, stage, this.footer);
+    this.element.appendChild(svg);
   }
 
   render(snapshot: VisualSnapshot, timeSec: number): void {
-    const sectionWindow = findSectionAt(snapshot, timeSec);
-    const currentKey = sectionWindow.current?.key;
-    const previousKey = sectionWindow.previous?.key;
-    const chordWindow = findChordWindow(snapshot, timeSec, 4);
-    const activeChord =
-      chordWindow.current >= 0 ? chordWindow.chords[chordWindow.current] : undefined;
-    const recentRoots = findRecentChordRoots(snapshot, timeSec, MAX_TRAIL_SEGMENTS + 1);
+    const chordIndex = findChordIndexAt(snapshot, timeSec);
+    const chord = chordIndex < 0 ? undefined : snapshot.chords[chordIndex];
+    const sounding = chord !== undefined && timeSec < chord.endSec ? chord : undefined;
 
-    const sectionName = sectionWindow.current?.name;
-    if (sectionName) {
-      this.sectionTag.textContent = sectionName;
-      this.sectionTag.hidden = false;
-    } else {
-      this.sectionTag.textContent = '';
-      this.sectionTag.hidden = true;
-    }
-
-    this.updateDiatonicArc(currentKey, previousKey, sectionWindow.current?.startSec ?? 0, timeSec);
-    this.updateTrails(recentRoots);
-    this.updateVertices(currentKey, activeChord?.rootPc, activeChord?.tonesPc);
-    this.updateCenter(activeChord);
-    this.updateFooter(currentKey);
+    this.updateKey(snapshot, timeSec, sounding);
+    this.updateShape(snapshot, timeSec, chordIndex);
+    this.updateCenter(sounding);
   }
 
-  private updateDiatonicArc(
-    currentKey: VisualKey | undefined,
-    previousKey: VisualKey | undefined,
-    sectionStartSec: number,
+  /** Lifts the wedges of the key, gliding the tint and the tonic mark across a modulation. */
+  private updateKey(
+    snapshot: VisualSnapshot,
     timeSec: number,
+    chord: VisualChord | undefined,
   ): void {
-    const scalePcs = currentKey?.scalePcs;
-    if (!currentKey || !scalePcs || scalePcs.length === 0) {
-      this.diatonicArc.setAttribute('visibility', 'hidden');
-      this.diatonicArc.setAttribute('d', '');
-      this.diatonicGlow.setAttribute('visibility', 'hidden');
-      this.diatonicGlow.setAttribute('d', '');
+    const { wedge, label, motion } = TOKENS.circle;
+    const section = findSectionAt(snapshot, timeSec);
+    const key = section?.key;
+    const from = section ? (findSectionAt(snapshot, section.startSec - 1e-6)?.key ?? key) : key;
+    const progress = section ? easeOutCubic((timeSec - section.startSec) / motion.keyMorphSec) : 1;
+
+    const current = slotSet(key?.scalePcs ?? []);
+    const before = slotSet(from?.scalePcs ?? []);
+    const chordTones = slotSet(chord?.tonesPc ?? []);
+    this.slots.forEach((slot, slotIndex) => {
+      const membership =
+        (before.has(slotIndex) ? 1 - progress : 0) + (current.has(slotIndex) ? progress : 0);
+      // The out-of-key fill equals the key fill at 30% opacity, so the tint blends continuously.
+      slot.wedge.setAttribute('fill', wedge);
+      slot.wedge.setAttribute('fill-opacity', (0.3 + membership * 0.7).toFixed(3));
+      slot.label.setAttribute(
+        'fill',
+        chordTones.has(slotIndex)
+          ? label.chordTone
+          : membership >= 0.5
+            ? label.inKey
+            : label.outside,
+      );
+    });
+
+    this.updateTonic(key, from, progress);
+  }
+
+  private updateTonic(
+    key: VisualKey | undefined,
+    from: VisualKey | undefined,
+    progress: number,
+  ): void {
+    const C = TOKENS.circle;
+    if (key?.tonicPc === undefined) {
+      hide(this.tonicDot);
+      return;
+    }
+    const target = circleOfFifthsAngle(key.tonicPc);
+    const start = from?.tonicPc === undefined ? target : circleOfFifthsAngle(from.tonicPc);
+    const [x, y] = pointAt(lerpAngle(start, target, progress), C.tonicDotOrbit);
+    this.tonicDot.removeAttribute('visibility');
+    this.tonicDot.setAttribute('cx', x.toFixed(2));
+    this.tonicDot.setAttribute('cy', y.toFixed(2));
+    this.tonicDot.setAttribute('visibility', 'visible');
+  }
+
+  /** Draws the chord as a shape whose vertices glide in from the previous chord. */
+  private updateShape(snapshot: VisualSnapshot, timeSec: number, chordIndex: number): void {
+    const C = TOKENS.circle;
+    const { shape, motion } = C;
+    const chord = chordIndex < 0 ? undefined : snapshot.chords[chordIndex];
+    const presence = !chord
+      ? 0
+      : timeSec < chord.endSec
+        ? 1
+        : expDecay(timeSec - chord.endSec, motion.releaseRate);
+    if (!chord || presence < 0.01) {
+      this.hideShape();
       return;
     }
 
-    const anchorPc = currentKey.tonicPc ?? scalePcs[0];
-    const anchorSlot = circleOfFifthsIndex(anchorPc);
+    const previous = snapshot.chords[chordIndex - 1];
+    const contiguous =
+      previous !== undefined && chord.startSec - previous.endSec <= CONTIGUOUS_GAP_SEC;
+    const elapsed = timeSec - chord.startSec;
+    const morph = easeOutCubic(elapsed / motion.morphSec);
+    const attack = expDecay(elapsed, motion.attackRate);
+    const beatPulse = expDecay(timeSec - lastBeatTime(snapshot, timeSec), motion.beatPulseRate);
+    // A chord after silence grows out from the center instead of gliding.
+    const radius = C.chordRadius * (contiguous ? 1 : 0.55 + morph * 0.45);
 
-    let minDelta = 0;
-    let maxDelta = 0;
-    for (const pc of scalePcs) {
-      const slot = circleOfFifthsIndex(pc);
-      const delta = ((((slot - anchorSlot + 6) % 12) + 12) % 12) - 6;
-      if (delta < minDelta) minDelta = delta;
-      if (delta > maxDelta) maxDelta = delta;
+    const starts = contiguous ? chordVertices(previous).map((vertex) => vertex.angle) : [];
+    const vertices = chordVertices(chord).map((target) => ({
+      angle: lerpAngle(nearestAngle(starts, target.angle), target.angle, morph),
+      root: target.root,
+    }));
+    const points = vertices.map((vertex) => pointAt(vertex.angle, radius));
+
+    const path = describeShape(points);
+    this.shapeLine.removeAttribute('visibility');
+    this.shapeGlow.removeAttribute('visibility');
+    this.shapeLine.setAttribute('d', path);
+    this.shapeLine.setAttribute('stroke-width', (1.5 + attack * 1.3).toFixed(2));
+    this.shapeLine.setAttribute('opacity', presence.toFixed(3));
+    this.shapeLine.setAttribute('visibility', 'visible');
+    this.shapeGlow.setAttribute('d', path);
+    this.shapeGlow.setAttribute('stroke-width', (5 + attack * 9).toFixed(2));
+    this.shapeGlow.setAttribute('opacity', (presence * (0.18 + attack * 0.6)).toFixed(3));
+    this.shapeGlow.setAttribute('visibility', 'visible');
+
+    this.nodes.forEach((node, index) => {
+      const vertex = vertices[index];
+      if (!vertex) {
+        hide(node);
+        return;
+      }
+      const size = vertex.root ? shape.rootRadius : shape.nodeRadius;
+      setCircle(node, points[index], size * (1 + beatPulse * 0.3), presence);
+    });
+
+    const rootIndex = vertices.findIndex((vertex) => vertex.root);
+    if (rootIndex < 0) {
+      hide(this.rootRing);
+      hide(this.rootRipple);
+      return;
     }
-
-    let animatedAngle = circleOfFifthsAngle(anchorPc);
-    if (
-      previousKey?.tonicPc !== undefined &&
-      currentKey.tonicPc !== undefined &&
-      previousKey.tonicPc !== currentKey.tonicPc
-    ) {
-      const elapsed = Math.max(0, timeSec - sectionStartSec);
-      const progress = easeOutCubic(clamp01(elapsed / STUDIO_PALETTE.decay.modulationDurationSec));
-      animatedAngle = lerpAngle(
-        circleOfFifthsAngle(previousKey.tonicPc),
-        circleOfFifthsAngle(currentKey.tonicPc),
-        progress,
-      );
-    }
-
-    const stepRad = Math.PI / 6;
-    const padRad = stepRad * 0.28;
-    const startAngle = animatedAngle + minDelta * stepRad - padRad;
-    const endAngle = animatedAngle + maxDelta * stepRad + padRad;
-    const arcPath = describeArc(
-      STUDIO_PALETTE.circle.center,
-      STUDIO_PALETTE.circle.center,
-      STUDIO_PALETTE.circle.diatonicArcRadius,
-      startAngle,
-      endAngle,
+    // Each new root sends one ripple outward from its ring.
+    setCircle(this.rootRing, points[rootIndex], shape.rootRingRadius, presence * 0.7);
+    this.rootRing.setAttribute('stroke-width', '1.2');
+    setCircle(
+      this.rootRipple,
+      points[rootIndex],
+      shape.rootRingRadius * (1 + (1 - attack) * 1.4),
+      presence * attack * 0.85,
     );
-
-    this.diatonicArc.setAttribute('d', arcPath);
-    this.diatonicArc.setAttribute('visibility', 'visible');
-    this.diatonicGlow.setAttribute('d', arcPath);
-    this.diatonicGlow.setAttribute('visibility', 'visible');
+    this.rootRipple.setAttribute('stroke-width', (0.6 + attack * 1.6).toFixed(2));
   }
 
-  private updateTrails(roots: readonly number[]): void {
-    const C = STUDIO_PALETTE.circle;
-    const segmentCount = Math.max(0, roots.length - 1);
-
-    for (let index = 0; index < this.trails.length; index += 1) {
-      const segment = this.trails[index];
-      if (index >= segmentCount) {
-        segment.line.setAttribute('visibility', 'hidden');
-        segment.glow.setAttribute('visibility', 'hidden');
-        continue;
-      }
-
-      const fromPc = roots[index];
-      const toPc = roots[index + 1];
-      if (((fromPc % 12) + 12) % 12 === ((toPc % 12) + 12) % 12) {
-        segment.line.setAttribute('visibility', 'hidden');
-        segment.glow.setAttribute('visibility', 'hidden');
-        continue;
-      }
-
-      const fromAngle = circleOfFifthsAngle(fromPc);
-      const toAngle = circleOfFifthsAngle(toPc);
-      const x1 = C.center + Math.cos(fromAngle) * C.trailRadius;
-      const y1 = C.center + Math.sin(fromAngle) * C.trailRadius;
-      const x2 = C.center + Math.cos(toAngle) * C.trailRadius;
-      const y2 = C.center + Math.sin(toAngle) * C.trailRadius;
-
-      const recency = (index + 1) / segmentCount;
-      const opacity = 0.22 + recency * 0.72;
-      const width = C.trailWidthMin + (C.trailWidthMax - C.trailWidthMin) * recency;
-
-      segment.line.setAttribute('x1', x1.toFixed(2));
-      segment.line.setAttribute('y1', y1.toFixed(2));
-      segment.line.setAttribute('x2', x2.toFixed(2));
-      segment.line.setAttribute('y2', y2.toFixed(2));
-      segment.line.setAttribute('stroke-width', width.toFixed(2));
-      segment.line.setAttribute('opacity', opacity.toFixed(2));
-      segment.line.setAttribute('visibility', 'visible');
-
-      segment.glow.setAttribute('x1', x1.toFixed(2));
-      segment.glow.setAttribute('y1', y1.toFixed(2));
-      segment.glow.setAttribute('x2', x2.toFixed(2));
-      segment.glow.setAttribute('y2', y2.toFixed(2));
-      segment.glow.setAttribute('stroke-width', (width * 2.8).toFixed(2));
-      segment.glow.setAttribute('opacity', (opacity * 0.45).toFixed(2));
-      segment.glow.setAttribute('visibility', 'visible');
+  private hideShape(): void {
+    for (const element of [this.shapeLine, this.shapeGlow, this.rootRing, this.rootRipple]) {
+      hide(element);
     }
-
-    if (roots.length >= 2) {
-      const latestAngle = circleOfFifthsAngle(roots[roots.length - 1]);
-      this.trailHead.setAttribute(
-        'cx',
-        (C.center + Math.cos(latestAngle) * C.trailRadius).toFixed(2),
-      );
-      this.trailHead.setAttribute(
-        'cy',
-        (C.center + Math.sin(latestAngle) * C.trailRadius).toFixed(2),
-      );
-      this.trailHead.setAttribute('visibility', 'visible');
-    } else {
-      this.trailHead.setAttribute('visibility', 'hidden');
-    }
+    for (const node of this.nodes) hide(node);
   }
 
-  private updateVertices(
-    currentKey: VisualKey | undefined,
-    activeRootPc: number | undefined,
-    chordTonesPc: readonly number[] | undefined,
-  ): void {
-    const C = STUDIO_PALETTE.circle;
-    const diatonicSlots = new Set<number>();
-    if (currentKey?.scalePcs) {
-      for (const pc of currentKey.scalePcs) {
-        diatonicSlots.add(circleOfFifthsIndex(pc));
-      }
-    }
-    const tonicSlot =
-      currentKey?.tonicPc !== undefined ? circleOfFifthsIndex(currentKey.tonicPc) : -1;
-    const activeRootSlot = activeRootPc !== undefined ? circleOfFifthsIndex(activeRootPc) : -1;
-    const chordToneSlots = new Set<number>();
-    if (chordTonesPc) {
-      for (const pc of chordTonesPc) {
-        chordToneSlots.add(circleOfFifthsIndex(pc));
-      }
-    }
-
-    for (const vertex of this.vertices) {
-      const isRoot = vertex.slotIndex === activeRootSlot;
-      const isTonic = vertex.slotIndex === tonicSlot;
-      const isDiatonic = diatonicSlots.has(vertex.slotIndex);
-      const isChordTone = chordToneSlots.has(vertex.slotIndex);
-
-      if (isRoot) {
-        vertex.circle.setAttribute('r', String(C.tonicNodeRadius));
-        vertex.circle.setAttribute('fill', C.activeRootFill);
-        vertex.circle.setAttribute('stroke', C.activeRootStroke);
-        vertex.circle.setAttribute('stroke-width', '2');
-        vertex.halo.setAttribute('stroke', STUDIO_PALETTE.accent.amberGlow);
-        vertex.halo.setAttribute('opacity', '0.9');
-        vertex.text.setAttribute('fill', STUDIO_PALETTE.accent.amberBright);
-      } else if (isTonic) {
-        vertex.circle.setAttribute('r', String(C.tonicNodeRadius));
-        vertex.circle.setAttribute('fill', C.tonicNodeFill);
-        vertex.circle.setAttribute('stroke', C.tonicNodeStroke);
-        vertex.circle.setAttribute('stroke-width', '1.75');
-        vertex.halo.setAttribute('stroke', 'none');
-        vertex.halo.setAttribute('opacity', '0');
-        vertex.text.setAttribute('fill', STUDIO_PALETTE.text.primary);
-      } else if (isDiatonic || isChordTone) {
-        vertex.circle.setAttribute('r', String(C.nodeRadius));
-        vertex.circle.setAttribute('fill', C.diatonicNodeFill);
-        vertex.circle.setAttribute('stroke', C.diatonicNodeStroke);
-        vertex.circle.setAttribute('stroke-width', isChordTone ? '1.6' : '1.25');
-        vertex.halo.setAttribute('stroke', 'none');
-        vertex.halo.setAttribute('opacity', '0');
-        vertex.text.setAttribute('fill', STUDIO_PALETTE.text.primary);
-      } else {
-        vertex.circle.setAttribute('r', String(C.nodeRadius));
-        vertex.circle.setAttribute('fill', C.inactiveNodeFill);
-        vertex.circle.setAttribute('stroke', C.inactiveNodeStroke);
-        vertex.circle.setAttribute('stroke-width', '1.1');
-        vertex.halo.setAttribute('stroke', 'none');
-        vertex.halo.setAttribute('opacity', '0');
-        vertex.text.setAttribute('fill', STUDIO_PALETTE.text.muted);
-      }
-    }
-  }
-
-  private updateCenter(activeChord: { symbol: string; degree?: string } | undefined): void {
-    if (!activeChord) {
-      this.centerPrimary.textContent = '—';
-      this.centerSecondary.textContent = '';
-      return;
-    }
-
-    const formattedSymbol = formatMusicSymbol(activeChord.symbol);
-    if (activeChord.degree !== undefined && activeChord.degree.length > 0) {
-      this.centerPrimary.textContent = formatMusicSymbol(activeChord.degree);
-      this.centerSecondary.textContent = formattedSymbol;
-    } else {
-      this.centerPrimary.textContent = formattedSymbol;
-      this.centerSecondary.textContent = '';
-    }
-  }
-
-  private updateFooter(currentKey: VisualKey | undefined): void {
-    if (currentKey) {
-      this.keyReadout.textContent = formatKeyLabel(currentKey);
-      this.footer.hidden = false;
-    } else {
-      this.keyReadout.textContent = '';
-      this.footer.hidden = true;
-    }
+  private updateCenter(chord: VisualChord | undefined): void {
+    const symbol = chord ? formatMusicSymbol(chord.symbol) : '';
+    const degree = chord?.degree ? formatMusicSymbol(chord.degree) : '';
+    const primary = degree || symbol;
+    this.centerPrimary.textContent = primary;
+    this.centerPrimary.setAttribute('font-size', centerFontSize(primary));
+    this.centerSecondary.textContent = degree ? symbol : '';
   }
 }
 
-function describeArc(
-  cx: number,
-  cy: number,
-  radius: number,
-  startAngle: number,
-  endAngle: number,
-): string {
-  const span = endAngle - startAngle;
-  if (span >= Math.PI * 1.99) {
-    const mid = startAngle + Math.PI;
-    return `${describeArc(cx, cy, radius, startAngle, mid)} ${describeArc(cx, cy, radius, mid, endAngle)}`;
+/** The chord's distinct tones in fifth order, with its root marked. */
+function chordVertices(chord: VisualChord): ShapeVertex[] {
+  const slots = [...new Set(chord.tonesPc.map(circleOfFifthsIndex))].sort((a, b) => a - b);
+  const rootSlot = chord.rootPc === undefined ? -1 : circleOfFifthsIndex(chord.rootPc);
+  return slots.map((slot) => ({ angle: slotAngle(slot), root: slot === rootSlot }));
+}
+
+/** Returns the angle in `candidates` closest to `target`, or `target` when there is none. */
+function nearestAngle(candidates: readonly number[], target: number): number {
+  let best = target;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    const distance = Math.abs(shortestAngle(candidate, target));
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
   }
-  const x1 = cx + Math.cos(startAngle) * radius;
-  const y1 = cy + Math.sin(startAngle) * radius;
-  const x2 = cx + Math.cos(endAngle) * radius;
-  const y2 = cy + Math.sin(endAngle) * radius;
-  const largeArcFlag = span > Math.PI ? 1 : 0;
-  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${radius} ${radius} 0 ${largeArcFlag} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+  return best;
+}
+
+function lastBeatTime(snapshot: VisualSnapshot, timeSec: number): number {
+  const index = findFirstAtOrAfter(snapshot.beats, timeSec + 1e-9) - 1;
+  return index < 0 ? Number.NEGATIVE_INFINITY : snapshot.beats[index].t;
+}
+
+function slotAngle(slot: number): number {
+  return -Math.PI / 2 + slot * SLOT_ANGLE;
+}
+
+function pointAt(angle: number, radius: number): [number, number] {
+  const { center } = TOKENS.circle;
+  return [center + Math.cos(angle) * radius, center + Math.sin(angle) * radius];
+}
+
+function describeShape(points: readonly [number, number][]): string {
+  const path = points
+    .map(([x, y], index) => `${index === 0 ? 'M' : 'L'} ${x.toFixed(2)} ${y.toFixed(2)}`)
+    .join(' ');
+  return points.length > 2 ? `${path} Z` : path;
+}
+
+function setCircle(
+  circle: SVGCircleElement,
+  [x, y]: [number, number],
+  radius: number,
+  opacity: number,
+): void {
+  circle.removeAttribute('visibility');
+  circle.setAttribute('cx', x.toFixed(2));
+  circle.setAttribute('cy', y.toFixed(2));
+  circle.setAttribute('r', radius.toFixed(2));
+  circle.setAttribute('opacity', clamp01(opacity).toFixed(3));
+  circle.setAttribute('visibility', 'visible');
+}
+
+/**
+ * Hides an element and drops its per-frame attributes. Visible elements first
+ * drop `visibility` and set it last, so every frame writes attributes in the
+ * same order whatever the previous frame showed.
+ */
+function hide(element: SVGElement): void {
+  for (const name of ['d', 'cx', 'cy', 'r', 'opacity', 'stroke-width']) {
+    element.removeAttribute(name);
+  }
+  element.setAttribute('visibility', 'hidden');
+}
+
+function slotSet(pitchClasses: readonly number[]): Set<number> {
+  return new Set(pitchClasses.map(circleOfFifthsIndex));
+}
+
+/** Shrinks long chord names so they stay inside the chord shape's orbit. */
+function centerFontSize(text: string): string {
+  const fitted = CENTER_TEXT_WIDTH / (Math.max(1, text.length) * 0.68);
+  return Math.min(18, fitted).toFixed(1);
+}
+
+function createSvg<K extends keyof SVGElementTagNameMap>(
+  doc: Document,
+  tag: K,
+  attributes: Record<string, string | number>,
+): SVGElementTagNameMap[K] {
+  const element = doc.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    element.setAttribute(name, String(value));
+  }
+  return element;
+}
+
+/** Center text keeps a halo of the background so chord lines never cut through it. */
+function createCenterText(doc: Document, y: number, fontWeight: number): SVGTextElement {
+  const { center, centerText } = TOKENS.circle;
+  return createSvg(doc, 'text', {
+    x: center,
+    y,
+    'text-anchor': 'middle',
+    'dominant-baseline': 'central',
+    'font-weight': fontWeight,
+    'font-family': TOKENS.typography.sans,
+    stroke: centerText.halo,
+    'stroke-width': 4,
+    'stroke-linejoin': 'round',
+    'paint-order': 'stroke',
+  });
+}
+
+/** Describes the ring segment centered on `angle`, leaving a small gap to each neighbor. */
+function describeWedge(angle: number): string {
+  const { outerRadius, innerRadius, wedgeGapRad } = TOKENS.circle;
+  const start = angle - SLOT_ANGLE / 2 + wedgeGapRad;
+  const end = angle + SLOT_ANGLE / 2 - wedgeGapRad;
+  const point = (theta: number, radius: number) =>
+    pointAt(theta, radius)
+      .map((value) => value.toFixed(2))
+      .join(' ');
+  return [
+    `M ${point(start, outerRadius)}`,
+    `A ${outerRadius} ${outerRadius} 0 0 1 ${point(end, outerRadius)}`,
+    `L ${point(end, innerRadius)}`,
+    `A ${innerRadius} ${innerRadius} 0 0 0 ${point(start, innerRadius)}`,
+    'Z',
+  ].join(' ');
 }

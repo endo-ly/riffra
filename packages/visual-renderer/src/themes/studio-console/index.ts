@@ -1,11 +1,10 @@
-import { formatKeyLabel } from '../../format';
 import type { VisualSnapshot } from '../../generated';
 import { findSectionAt, findTempoAt } from '../../query';
 import type { ViewState, VisualLayout, VisualTheme } from '../../types';
-import { ChordStripView } from './chord-strip';
 import { CircleOfFifthsView } from './circle-of-fifths';
+import { ColorKeyView } from './color-key';
+import { KeyDisplayView } from './key-display';
 import { PianoRollView } from './piano-roll';
-import { PulseLaneView } from './pulse-lane';
 import { STUDIO_CONSOLE_STYLES } from './styles';
 
 const SUPPORTED_LAYOUTS: readonly VisualLayout[] = ['16:9', '9:16', 'free'];
@@ -16,12 +15,11 @@ interface MountedInstance {
   header: HTMLElement;
   titleEl: HTMLHeadingElement;
   sectionPill: HTMLSpanElement;
-  keyPill: HTMLSpanElement;
   bpmPill: HTMLSpanElement;
-  chordStrip: ChordStripView;
   pianoRoll: PianoRollView;
+  keyDisplay: KeyDisplayView;
   circleOfFifths: CircleOfFifthsView;
-  pulseLane: PulseLaneView;
+  colorKey: ColorKeyView;
   lastRender: {
     snapshot: VisualSnapshot;
     timeSec: number;
@@ -51,23 +49,14 @@ export function createStudioConsoleTheme(): VisualTheme {
     instance.header.hidden = !showHeader;
     if (showHeader) {
       instance.titleEl.textContent = snapshot.title || 'Untitled';
-      const sectionWindow = findSectionAt(snapshot, timeSec);
-      const sectionName = sectionWindow.current?.name;
+      const section = findSectionAt(snapshot, timeSec);
+      const sectionName = section?.name;
       if (sectionName) {
         instance.sectionPill.textContent = sectionName;
         instance.sectionPill.hidden = false;
       } else {
         instance.sectionPill.textContent = '';
         instance.sectionPill.hidden = true;
-      }
-
-      const key = sectionWindow.current?.key;
-      if (key) {
-        instance.keyPill.textContent = formatKeyLabel(key);
-        instance.keyPill.hidden = false;
-      } else {
-        instance.keyPill.textContent = '';
-        instance.keyPill.hidden = true;
       }
 
       const tempo = findTempoAt(snapshot, timeSec);
@@ -81,10 +70,10 @@ export function createStudioConsoleTheme(): VisualTheme {
       }
     }
 
-    instance.chordStrip.render(snapshot, timeSec);
     instance.pianoRoll.render(snapshot, timeSec, state);
+    instance.keyDisplay.render(snapshot, timeSec);
     instance.circleOfFifths.render(snapshot, timeSec);
-    instance.pulseLane.render(snapshot, timeSec);
+    instance.colorKey.render(snapshot, state);
     instance.lastRender = { snapshot, timeSec, state };
   };
 
@@ -97,6 +86,7 @@ export function createStudioConsoleTheme(): VisualTheme {
   const unmount = (): void => {
     if (!mounted) return;
     mounted.pianoRoll.unmount();
+    mounted.colorKey.unmount();
     mounted.root.remove();
     mounted.styleEl.remove();
     mounted = null;
@@ -106,7 +96,7 @@ export function createStudioConsoleTheme(): VisualTheme {
     id: 'studio-console',
     name: 'Studio Console',
     description:
-      'Hardware-inspired dark studio visualizer combining chord progression, scrolling piano roll with CC64 sustain, Circle of Fifths, and step pulse lanes.',
+      'Dark studio visualizer with one scrolling timeline of chords, notes, sustain, and rhythm beside a Circle of Fifths.',
     supportedLayouts: SUPPORTED_LAYOUTS,
 
     mount(container: HTMLElement, snapshot: VisualSnapshot): void {
@@ -127,18 +117,9 @@ export function createStudioConsoleTheme(): VisualTheme {
       header.className = 'sc-header';
       header.setAttribute('data-role', 'header');
 
-      const brand = doc.createElement('div');
-      brand.className = 'sc-header-brand';
-
-      const led = doc.createElement('span');
-      led.className = 'sc-status-led';
-      led.setAttribute('aria-hidden', 'true');
-
       const titleEl = doc.createElement('h1');
       titleEl.className = 'sc-title';
       titleEl.textContent = snapshot.title || 'Untitled';
-
-      brand.append(led, titleEl);
 
       const meta = doc.createElement('div');
       meta.className = 'sc-header-meta';
@@ -148,33 +129,30 @@ export function createStudioConsoleTheme(): VisualTheme {
       sectionPill.setAttribute('data-role', 'header-section');
       sectionPill.hidden = true;
 
-      const keyPill = doc.createElement('span');
-      keyPill.className = 'sc-meta-pill sc-meta-pill--accent';
-      keyPill.setAttribute('data-role', 'header-key');
-      keyPill.hidden = true;
-
       const bpmPill = doc.createElement('span');
       bpmPill.className = 'sc-meta-pill';
       bpmPill.setAttribute('data-role', 'header-bpm');
       bpmPill.hidden = true;
 
-      meta.append(sectionPill, keyPill, bpmPill);
-      header.append(brand, meta);
+      meta.append(sectionPill, bpmPill);
+      header.append(titleEl, meta);
 
       // Subviews
-      const chordStrip = new ChordStripView(doc);
       const pianoRoll = new PianoRollView(doc, renderLastFrame);
+      const keyDisplay = new KeyDisplayView(doc);
       const circleOfFifths = new CircleOfFifthsView(doc);
-      const pulseLane = new PulseLaneView(doc);
+      const colorKey = new ColorKeyView(doc);
 
       pianoRoll.updateSnapshot(snapshot);
-      pulseLane.updateSnapshot(snapshot);
 
       const main = doc.createElement('div');
       main.className = 'sc-main';
-      main.append(pianoRoll.element, circleOfFifths.element);
+      const side = doc.createElement('aside');
+      side.className = 'sc-side';
+      side.append(keyDisplay.element, circleOfFifths.element, colorKey.element);
+      main.append(pianoRoll.element, side);
 
-      root.append(header, chordStrip.element, main, pulseLane.element);
+      root.append(header, main);
       container.append(styleEl, root);
 
       const instance: MountedInstance = {
@@ -183,12 +161,11 @@ export function createStudioConsoleTheme(): VisualTheme {
         header,
         titleEl,
         sectionPill,
-        keyPill,
         bpmPill,
-        chordStrip,
         pianoRoll,
+        keyDisplay,
         circleOfFifths,
-        pulseLane,
+        colorKey,
         lastRender: null,
       };
 
@@ -198,7 +175,6 @@ export function createStudioConsoleTheme(): VisualTheme {
     updateSnapshot(snapshot: VisualSnapshot): void {
       if (!mounted) return;
       mounted.pianoRoll.updateSnapshot(snapshot);
-      mounted.pulseLane.updateSnapshot(snapshot);
     },
 
     render(snapshot: VisualSnapshot, timeSec: number, state: ViewState): void {

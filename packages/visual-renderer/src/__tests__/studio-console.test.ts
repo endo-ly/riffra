@@ -120,10 +120,21 @@ function createCanvasRecorder(): {
     fill: () => calls.push(`fill:${String(ctx.fillStyle)}`),
     stroke: () => calls.push(`stroke:${String(ctx.strokeStyle)}`),
     fillText: (text: string) => calls.push(`text:${text}`),
+    measureText: (text: string) => ({ width: text.length * 7 }),
     createLinearGradient: () => gradient,
     createRadialGradient: () => gradient,
   } as unknown as CanvasRenderingContext2D;
   return { ctx, calls };
+}
+
+function visibleCount(container: HTMLElement, role: string): number {
+  return [...container.querySelectorAll(`[data-role="${role}"]`)].filter(
+    (element) => element.getAttribute('visibility') === 'visible',
+  ).length;
+}
+
+function textOf(container: HTMLElement, role: string): string | null {
+  return container.querySelector(`[data-role="${role}"]`)?.textContent ?? null;
 }
 
 afterEach(() => {
@@ -137,7 +148,7 @@ describe('studio-console theme', () => {
     expect(STUDIO_CONSOLE_STYLES).not.toContain('var(--');
   });
 
-  it('places drum hits at the bar and step supplied by the snapshot', () => {
+  it('draws each rhythm row at the hit time on the timeline axis', () => {
     // Arrange
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -147,62 +158,38 @@ describe('studio-console theme', () => {
           trackId: 'drums',
           pitch: 36,
           label: 'kick',
-          hits: [{ t: 0, bar: 1, step: 5, velocity: 120, accent: true }],
+          hits: [{ t: 0, bar: 1, step: 0, velocity: 120, accent: true }],
         },
       ],
     });
+    let reportSize: ((sizes: ReportedSize[]) => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        disconnect = vi.fn();
+        constructor(callback: (sizes: ReportedSize[]) => void) {
+          reportSize = callback;
+        }
+      },
+    );
+    const recorder = createCanvasRecorder();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx);
     const theme = createStudioConsoleTheme();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createCanvasRecorder().ctx);
+    theme.mount(container, snapshot);
+    reportSize?.([{ contentRect: { width: 800, height: 400 } }]);
 
     // Act
-    theme.mount(container, snapshot);
-    theme.render(snapshot, 0, { colorMode: 'harmony', layout: '16:9' });
+    theme.render(snapshot, 0, { colorMode: 'harmony' });
 
-    // Assert
-    const steps = [...container.querySelectorAll('[data-role="pulse-lane"] .sc-pulse-step')];
-    expect(steps.findIndex((step) => step.getAttribute('data-hit') === 'accent')).toBe(5);
-  });
+    // Assert: the hit block starts on the playhead (64px gutter + 28% of 736px = 270.1px)
+    expect(recorder.calls).toContain('text:KICK');
+    const blockStarts = recorder.calls
+      .filter((call) => call.startsWith('moveTo:'))
+      .map((call) => Number(call.slice('moveTo:'.length).split(',')[0]));
+    expect(blockStarts.some((x) => x >= 270 && x <= 274)).toBe(true);
 
-  it('rebuilds the pulse grid when only the beat width changes', () => {
-    // Arrange
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const snapshot = buildFixture({
-      meters: [
-        { t: 0, bar: 1, numerator: 4, denominator: 4 },
-        { t: 2, bar: 2, numerator: 2, denominator: 2 },
-      ],
-      beats: [
-        { t: 0, bar: 1, beat: 1, downbeat: true },
-        { t: 0.5, bar: 1, beat: 2, downbeat: false },
-        { t: 1, bar: 1, beat: 3, downbeat: false },
-        { t: 1.5, bar: 1, beat: 4, downbeat: false },
-        { t: 2, bar: 2, beat: 1, downbeat: true },
-        { t: 3, bar: 2, beat: 2, downbeat: false },
-        { t: 4, bar: 3, beat: 1, downbeat: true },
-      ],
-      tracks: [
-        {
-          id: 'piano',
-          name: 'Grand Piano',
-          category: 'lead',
-          notes: [{ startSec: 0, endSec: 1, midi: 60, velocity: 100, top: true }],
-          sustain: [],
-        },
-      ],
-    });
-    const theme = createStudioConsoleTheme();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createCanvasRecorder().ctx);
-
-    // Act
-    theme.mount(container, snapshot);
-    theme.render(snapshot, 0, { colorMode: 'harmony', layout: '16:9' });
-    theme.render(snapshot, 2.5, { colorMode: 'harmony', layout: '16:9' });
-
-    // Assert
-    const steps = [...container.querySelectorAll('[data-role="pulse-lane"] .sc-pulse-step')];
-    expect(steps[4]?.getAttribute('data-beat-start')).toBe('false');
-    expect(steps[8]?.getAttribute('data-beat-start')).toBe('true');
+    theme.unmount();
   });
 
   it('mounts, renders across timestamps and color modes without recreating DOM, and cleans up on unmount', () => {
@@ -213,13 +200,16 @@ describe('studio-console theme', () => {
     const theme = createStudioConsoleTheme();
 
     const disconnectSpy = vi.fn();
-    const observeSpy = vi.fn();
+    let reportSize: ((sizes: ReportedSize[]) => void) | undefined;
     vi.stubGlobal(
       'ResizeObserver',
       class {
-        observe = observeSpy;
+        observe = vi.fn();
         unobserve = vi.fn();
         disconnect = disconnectSpy;
+        constructor(callback: (sizes: ReportedSize[]) => void) {
+          reportSize = callback;
+        }
       },
     );
 
@@ -228,19 +218,24 @@ describe('studio-console theme', () => {
 
     // Act
     theme.mount(container, snapshot);
+    reportSize?.([{ contentRect: { width: 800, height: 300 } }]);
     const rootBefore = container.querySelector('.sc-root');
-    const firstCardBefore = container.querySelector('.sc-chord-card');
-    const firstArcBefore = container.querySelector('[data-role="diatonic-arc"]');
+    const wedgeBefore = container.querySelector('[data-role="circle-of-fifths"] path');
 
     theme.render(snapshot, 2.5, { colorMode: 'harmony', layout: '16:9' });
 
-    // Assert: chord strip formats degree as primary and symbol as secondary
-    const activeCard = container.querySelector('.sc-chord-card[data-active="true"]');
-    expect(activeCard?.querySelector('.sc-chord-primary')?.textContent).toBe('♭VImaj7(♯11)');
-    expect(activeCard?.querySelector('.sc-chord-secondary')?.textContent).toBe('B♭maj7(♯11)');
+    // Assert: the chord lane labels the degree and the symbol, and the circle
+    // joins the five chord tones into one shape marked at its root
+    expect(recorder.calls).toContain('text:♭VImaj7(♯11)');
+    expect(recorder.calls).toContain('text:B♭maj7(♯11)');
     expect(container.querySelector('[data-role="header-section"]')?.textContent).toBe('Intro');
     expect(container.querySelector('[data-role="header-bpm"]')?.textContent).toBe('120 BPM');
-    expect(firstArcBefore?.getAttribute('visibility')).toBe('visible');
+    expect(visibleCount(container, 'chord-node')).toBe(5);
+    expect(visibleCount(container, 'chord-root')).toBe(1);
+    expect(textOf(container, 'circle-chord-primary')).toBe('♭VImaj7(♯11)');
+    expect(textOf(container, 'circle-chord-secondary')).toBe('B♭maj7(♯11)');
+    expect(textOf(container, 'key-tonic')).toBe('D');
+    expect(textOf(container, 'key-scale')).toBe('Minor');
 
     // Act: advance across modulation and switch through all 3 color modes
     const modes: ColorMode[] = ['harmony', 'velocity', 'track'];
@@ -248,15 +243,14 @@ describe('studio-console theme', () => {
       theme.render(snapshot, 4.2, { colorMode: mode, layout: '9:16' });
     }
 
-    // Assert: same DOM nodes reused, chord without degree promotes symbol to primary
+    // Assert: same DOM nodes reused, chord without degree is labeled by its symbol
     expect(container.querySelector('.sc-root')).toBe(rootBefore);
-    expect(container.querySelector('.sc-chord-card')).toBe(firstCardBefore);
-    expect(container.querySelector('[data-role="diatonic-arc"]')).toBe(firstArcBefore);
+    expect(container.querySelector('[data-role="circle-of-fifths"] path')).toBe(wedgeBefore);
     expect(container.querySelector('.sc-root')?.getAttribute('data-layout')).toBe('9:16');
-    expect(
-      container.querySelector('.sc-chord-card[data-active="true"] .sc-chord-primary')?.textContent,
-    ).toBe('Fmaj7');
-    expect(recorder.calls.length).toBeGreaterThan(0);
+    expect(recorder.calls).toContain('text:Fmaj7');
+    expect(textOf(container, 'circle-chord-primary')).toBe('Fmaj7');
+    expect(textOf(container, 'circle-chord-secondary')).toBe('');
+    expect(textOf(container, 'key-tonic')).toBe('F');
 
     // Act & Assert: unmount releases observer and removes DOM
     theme.unmount();
@@ -314,12 +308,39 @@ describe('studio-console theme', () => {
 
     // Assert
     expect((container.querySelector('[data-role="header"]') as HTMLElement).hidden).toBe(true);
-    expect((container.querySelector('[data-role="chord-strip"]') as HTMLElement).hidden).toBe(true);
-    expect(container.querySelector('[data-role="diatonic-arc"]')?.getAttribute('visibility')).toBe(
-      'hidden',
+    expect(visibleCount(container, 'chord-shape')).toBe(0);
+    expect(visibleCount(container, 'circle-tonic')).toBe(0);
+    expect((container.querySelector('[data-role="key"]') as HTMLElement).hidden).toBe(true);
+    expect(textOf(container, 'circle-chord-primary')).toBe('');
+
+    theme.unmount();
+  });
+
+  it('switches the color mode from the color key only when the host allows it', () => {
+    // Arrange
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const snapshot = buildFixture();
+    const theme = createStudioConsoleTheme();
+    const onColorModeChange = vi.fn();
+    theme.mount(container, snapshot);
+    const select = container.querySelector('select') as HTMLSelectElement;
+
+    // Act
+    theme.render(snapshot, 0, { colorMode: 'track' });
+    const hiddenWithoutHost = select.hidden;
+    theme.render(snapshot, 0, { colorMode: 'track', onColorModeChange });
+    select.value = 'velocity';
+    select.dispatchEvent(new Event('change'));
+
+    // Assert
+    expect(hiddenWithoutHost).toBe(true);
+    expect(select.hidden).toBe(false);
+    expect(onColorModeChange).toHaveBeenCalledWith('velocity');
+    expect(container.querySelector('.sc-legend-item span:last-child')?.textContent).toBe(
+      'Grand Piano',
     );
-    expect((container.querySelector('.sc-circle-footer') as HTMLElement).hidden).toBe(true);
-    expect(container.querySelector('[data-role="circle-section"]')?.textContent).toBe('Unkeyed');
 
     theme.unmount();
   });
@@ -349,8 +370,8 @@ describe('studio-console theme', () => {
       toJSON: () => ({}),
     });
 
-    // Act: click at playhead ratio (44px key strip + 28% of 356 = 143.68px from left -> 2.0s) and past right edge (clamped to durationSec)
-    canvas.dispatchEvent(new MouseEvent('click', { clientX: 243.68, bubbles: true }));
+    // Act: click at playhead ratio (64px gutter + 28% of 336 = 158.08px from left -> 2.0s) and past right edge (clamped to durationSec)
+    canvas.dispatchEvent(new MouseEvent('click', { clientX: 258.08, bubbles: true }));
     canvas.dispatchEvent(new MouseEvent('click', { clientX: 1000, bubbles: true }));
     canvas.dispatchEvent(new MouseEvent('click', { clientX: 0, bubbles: true }));
 

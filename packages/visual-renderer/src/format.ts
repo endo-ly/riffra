@@ -1,5 +1,3 @@
-import type { VisualKey } from './generated';
-
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
 /** Scale tokens whose display name differs from the title-cased fallback. */
@@ -46,16 +44,14 @@ export function midiToLabel(midi: number): string {
   return `${NOTE_NAMES[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`;
 }
 
-/** Formats a section key for display, e.g. `{ tonic: "F", scale: "ionian" }` → `"F Major"`. */
-export function formatKeyLabel(key: VisualKey): string {
-  const tonic = formatMusicSymbol(key.tonic);
-  if (!key.scale) return tonic;
-  const known = SCALE_LABELS[key.scale];
-  if (known) return `${tonic} ${known}`;
-  const titled = key.scale
-    .split('_')
-    .filter(Boolean)
-    .map((word) => word[0].toUpperCase() + word.slice(1))
-    .join(' ');
-  return `${tonic} ${titled}`;
+/** Formats a scale token for display, e.g. `"harmonic_minor"` → `"Harmonic Minor"`. */
+export function formatScaleLabel(scale: string): string {
+  return (
+    SCALE_LABELS[scale] ??
+    scale
+      .split('_')
+      .filter(Boolean)
+      .map((word) => word[0].toUpperCase() + word.slice(1))
+      .join(' ')
+  );
 }
