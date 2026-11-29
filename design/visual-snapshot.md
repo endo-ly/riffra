@@ -89,7 +89,7 @@ interface VisualSnapshot {
     occurrence: number;
     startSec: number;
     endSec: number;
-    key?: { tonic: string; scale?: string };
+    key?: { tonic: string; scale?: string; tonicPc?: number; scalePcs?: number[] };
   }>;
   chords: Array<{
     startSec: number;
@@ -124,16 +124,17 @@ interface VisualSnapshot {
 }
 ```
 
-| 項目                            | 意味                                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------------ |
-| `title`                         | `CreativeSession.project_name`                                                       |
-| `bar` / `beat`                  | 1 始まり                                                                             |
-| `sections[].occurrence`         | 同名区間の中での 1 始まりの順番                                                      |
-| `chords[].symbol` / `degree`    | 絶対表記（`Bbmaj7(#11)`）と度数表記（`bVImaj7(#11)`）。臨時記号は ASCII の `b` / `#` |
-| `rootPc` / `bassPc` / `tonesPc` | ピッチクラス（0 = C … 11 = B）。`tonesPc` は昇順・重複なし                           |
-| `notes[].midi`                  | 出力音高（§4.4）                                                                     |
-| `drumLanes[].pitch`             | 出力音高                                                                             |
-| `hits[].step`                   | 小節頭からの 16 分音符単位の位置（0 始まり）                                         |
+| 項目                            | 意味                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `title`                         | `CreativeSession.project_name`                                                                    |
+| `bar` / `beat`                  | 1 始まり                                                                                          |
+| `sections[].occurrence`         | 同名区間の中での 1 始まりの順番                                                                   |
+| `chords[].symbol` / `degree`    | 絶対表記（`Bbmaj7(#11)`）と度数表記（`bVImaj7(#11)`）。臨時記号は ASCII の `b` / `#`。§4.3 の表記 |
+| `rootPc` / `bassPc` / `tonesPc` | ピッチクラス（0 = C … 11 = B）。`tonesPc` は昇順・重複なし                                        |
+| `tonicPc` / `scalePcs`          | 主音とスケール構成音のピッチクラス。`scalePcs` は昇順・重複なしで、スケール未指定のときは省略     |
+| `notes[].midi`                  | 出力音高（§4.4）                                                                                  |
+| `drumLanes[].pitch`             | 出力音高                                                                                          |
+| `hits[].step`                   | 小節頭からの 16 分音符単位の位置（0 始まり）                                                      |
 
 ## 4. 生成規則
 
@@ -147,8 +148,9 @@ interface VisualSnapshot {
 ### 4.2 セクションと調
 
 - `sections` は `arrangement.regions` の配列順（並べ替えない）。`occurrence` は `render/sections.rs` の `score_ranges` と同じく、配列順に同名を数える
-- `key` はリンク済み Score の form 出現から採る。名前と開始 Tick が一致する出現の `tonic` / `scale` を使い、一致が無い区間とリンクが無い Project では持たない
-- 突き合わせには `score_yaml/export.rs` の `Original` を使う。`Original` を `score_yaml/linked.rs` へ移して `LinkedScore` と改名し、`pub(crate) fn load(session: &CreativeSession) -> Option<LinkedScore>`（今の `original()`）、`pub(crate) fn occurrence`、`pub(crate) fn field`、`pub(crate) plan` をそこで定義する。Score 書き出しだけで使うメソッドは、`export.rs` の `impl LinkedScore` に残す
+- `key` はリンク済み Score の form 出現から採る。名前と開始 Tick が一致する出現の `tonic` / `scale` を使い、一致が無い区間とリンクが無い Project では持たない。`tonicPc` は `tonic` のピッチクラスで、`tonic` が音名として読めるときだけ持つ
+- `scalePcs` は `tonicPc` と `scale` の両方があるとき、そのスケールの構成音をピッチクラスへ展開する。Score の既知 12 スケールの半音オフセットは `score/scale.rs` の定義を共有し、カスタム `scale_definitions` は度数配列を `score::syntax::degree` で変換する。`scale` が未指定のときは推測せず空（JSON 省略）とする
+- 突き合わせには `score_yaml/linked.rs` の `LinkedScore` を使う。`load` がリンク済み Score をコンパイルし、`occurrence` で form 出現を、`field` で生の宣言を引く。Score 書き出しだけが使うメソッドは `score_yaml/export.rs` に置く
 
 ### 4.3 コード
 
@@ -157,14 +159,31 @@ interface VisualSnapshot {
 - 区間の切り直し: すべてのイベントの開始・終了 Tick で時間軸を区切り、区切りごとに、その区切りを含むイベントのうち開始 Tick が最も遅いもの（同じなら ID が小さいもの）を採る。隣り合う区切りが同じイベントなら一つにまとめる
 - `tonesPc` / `rootPc` / `bassPc`: `HarmonyChord` の `tones` / `root` / `bass` のピッチクラス
 
-`degree` と `symbol` は、`HarmonyChord.name` が Score のコード記法として読めるか（`score::syntax::chord(name)` が `Ok(Some(_))`）で分ける。
+名前が Score 記法かコード記号として読めるコードの `symbol` と `degree` は、入力の経路によらず、`HarmonyChord` の `root` と綴り付きの `tones` から組み立てた同じ品質表記を使う（`visual/chord_name.rs`）。
 
-| 名前の種類                 | `degree`                                                                                                                                                                                                                       | `symbol`                                                         |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| Score 記法（`b6:maj7/5`）  | ルートの度数トークンをローマ数字にし（臨時記号はそのまま前に付ける。`b6` → `bVI`）、品質を付け、分数なら `/` と `/` の後の度数トークンのローマ数字を付ける。主音を問わず出す                                                   | `HarmonyChord.root` ＋品質＋（分数なら）`/`＋`HarmonyChord.bass` |
-| それ以外（`Dm9`、`Dm9/F`） | 区間に `key` があり、`root` があり、名前が `root` の表記で始まるときだけ出す。`rootPc - tonic` を下の表で度数にし、名前からルート表記と `/` 以降を除いた部分を品質とし、`bass` があれば `/` と `bassPc - tonic` の度数を付ける | `HarmonyChord.name`                                              |
+- 各構成音の音程は、`root` からの字母の段数（`MusicalNoteName::letter_steps_above`）と半音差で決める。綴りで 2 度と 3 度を区別するので、`D#` は `#9`、`Eb` は短 3 度になる
+- 品質の並びは「三和音・6 / 7 度・サス・付加音・括弧」。括弧の中は度数の低い順にカンマで区切る
 
-- 品質は Score 記法の `:` の後（`/` の前）の文字列。`maj` だけは空文字列として扱う（`1:maj` → `I` / `C`）
+| 構成                         | 表記                                    | 例                      |
+| ---------------------------- | --------------------------------------- | ----------------------- |
+| 長三和音 / 短三和音          | なし / `m`                              | `C`、`Cm`               |
+| 減三和音 / 増三和音          | `dim` / `aug`                           | `Cdim`、`Caug`、`Caug7` |
+| 減七                         | `dim7`                                  | `Cdim7`                 |
+| 短三和音＋減 5 度＋短 7 度   | `m7(b5)`                                | `Cm7(b5)`               |
+| 7 度                         | `7`、`maj7`（短三和音の長 7 度は `M7`） | `C7`、`Cmaj7`、`CmM7`   |
+| 3 度が無く 4 度 / 2 度がある | `sus4` / `sus2`                         | `Csus4`、`C7sus4`       |
+| 根音と 5 度だけ              | `5`                                     | `C5`                    |
+| 7 度が無い 6 度              | `6`                                     | `C6`、`Cm6`             |
+| 6 / 7 度が無い 9 度・11 度   | `add9` / `add11`                        | `Cadd9`、`Cmadd9`       |
+| テンション・変化した 5 度    | 括弧                                    | `C6(9)`、`C7(b9,#11)`   |
+| 3 度 / 5 度が無い            | 括弧に `omit3` / `omit5`                | `C7(omit5)`             |
+
+| 項目       | 規則                                                                                                                                                                                                                                                                          |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `symbol`   | `root` ＋品質＋（`bass` があれば）`/`＋`bass`                                                                                                                                                                                                                                 |
+| `degree`   | ルートとベースのローマ数字＋品質。Score 記法（`score::syntax::chord(name)` が `Ok(Some(_))`）は度数トークンをローマ数字にする（臨時記号はそのまま前に付ける。`b6` → `bVI`）。それ以外は区間に `key` があるときだけ、`rootPc - tonic` と `bassPc - tonic` を下の表で度数にする |
+| 名前のまま | 名前がコード記法でない自由なラベル（Score 記法としてもコード記号としても読めないもの。例: `A Blk`）、`root` が無いコード、品質表記で名付けられない音程を含むコードは、`symbol` を `HarmonyChord.name` のままにし、`degree` を持たない                                         |
+
 - 度数の表（主音からの半音差）: `0 I`, `1 bII`, `2 II`, `3 bIII`, `4 III`, `5 IV`, `6 #IV`, `7 V`, `8 bVI`, `9 VI`, `10 bVII`, `11 VII`
 - コードの開始・終了は、その区間のイベントのものではなく、切り直した区間の Tick を秒にしたもの
 
@@ -260,14 +279,15 @@ interface VisualSnapshot {
 
 ## 6. 置き場所
 
-`crates/riffra-runtime/src/visual/` に置く。リンク済み Score のコンパイル結果を使うため Runtime 層にする。すべて `pub(crate)` 以下。
+`crates/riffra-runtime/src/visual/` に置く。リンク済み Score のコンパイル結果を使うため Runtime 層にする。`VisualSnapshot` と配下の型は `ControlOutput::VisualSnapshot` として IPC に出るため `pub`、組み立てと書き出しは `pub(crate)` 以下。
 
-| ファイル      | 内容                                                                    |
-| ------------- | ----------------------------------------------------------------------- |
-| `mod.rs`      | `VisualSnapshot` の型、`export`、組み立て（時間軸・セクション・ノート） |
-| `harmony.rs`  | コードの切り直し、`degree` / `symbol`、`chordRole`                      |
-| `category.rs` | トラック分類                                                            |
-| `drums.rs`    | ドラムレーン                                                            |
+| ファイル        | 内容                                                                    |
+| --------------- | ----------------------------------------------------------------------- |
+| `mod.rs`        | `VisualSnapshot` の型、`export`、組み立て（時間軸・セクション・ノート） |
+| `harmony.rs`    | コードの切り直し、`degree` / `symbol`、`chordRole`                      |
+| `chord_name.rs` | 構成音からの品質表記                                                    |
+| `category.rs`   | トラック分類                                                            |
+| `drums.rs`      | ドラムレーン                                                            |
 
 単体テストは各ファイル内に置く。
 
@@ -280,7 +300,8 @@ interface VisualSnapshot {
 | 調                  | `visual/mod.rs`         | リンク済み Score の転調で区間ごとの `key` が変わり、リンクが無いと `key` を持たない                                                                                                        |
 | 実際に鳴る音        | `visual/mod.rs`         | ミュート・バイパス・キースイッチが除かれ、トランスポーズとループの繰り返しが反映される                                                                                                     |
 | サステイン          | `visual/mod.rs`         | Sustain Pedal と CC64 が区間になり、Clip の終わりで閉じる                                                                                                                                  |
-| コード              | `visual/harmony.rs`     | 重なるイベントが切り直される。Score 記法と絶対表記のそれぞれで `degree` / `symbol` が規則どおりになる                                                                                      |
+| コード              | `visual/harmony.rs`     | 重なるイベントが切り直される。Score 記法とコード記号の入力が同じ `degree` / `symbol` になる。自由なラベルと `root` が無いコードは名前のまま                                                |
+| 品質表記            | `visual/chord_name.rs`  | §4.3 の表の各行。綴りから音程を読み、名付けられない音程では表記しない                                                                                                                      |
 | `chordRole` / `top` | `visual/harmony.rs`     | §4.5 の表の各行。保持中の和音の上で始まる旋律が `top` になる                                                                                                                               |
 | 分類                | `visual/category.rs`    | 各カテゴリに当てはまる Track（`drums` はキット・トリガー演奏・全ノートがチャンネル 10 の 3 通り）と、一部のノートだけがチャンネル 10 で `drums` にならない Track、どれにも当たらない Track |
 | ドラム              | `visual/drums.rs`       | キットの Track が音高ごとのレーンになり `label` が入る。4/4 と 6/8 で `step` が正しく、`accent` が分かれる                                                                                 |

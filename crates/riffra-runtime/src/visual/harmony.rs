@@ -1,35 +1,40 @@
 //! Chord segmentation, roman-numeral naming, and note-level harmony meaning.
 
-use super::{Note, VisualSection};
+use super::{VisualNote, VisualSection, chord_name};
 use crate::score::syntax;
 use riffra_core::{CreativeSession, HarmonyChord, HarmonyEvent, ProjectTimebase};
-use serde::Serialize;
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// A chord sounding over a non-overlapping range of the arrangement.
-#[derive(Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Chord {
-    start_sec: f64,
-    end_sec: f64,
-    symbol: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    degree: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    root_pc: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    bass_pc: Option<u8>,
-    tones_pc: Vec<u8>,
+pub struct VisualChord {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub symbol: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub degree: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub root_pc: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bass_pc: Option<u8>,
+    pub tones_pc: Vec<u8>,
     #[serde(skip)]
-    start_tick: u64,
+    #[ts(skip)]
+    pub(crate) start_tick: u64,
     #[serde(skip)]
-    end_tick: u64,
+    #[ts(skip)]
+    pub(crate) end_tick: u64,
 }
 
 /// The role a note plays in the chord sounding when it starts.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum ChordRole {
+pub enum ChordRole {
     Root,
     ChordTone,
     Tension,
@@ -49,7 +54,7 @@ pub(super) fn chords(
     session: &CreativeSession,
     sections: &[VisualSection],
     timebase: &ProjectTimebase,
-) -> Vec<Chord> {
+) -> Vec<VisualChord> {
     let events = &session.arrangement.harmony_events;
     let mut boundaries: Vec<u64> = events
         .iter()
@@ -87,7 +92,7 @@ fn chord(
     event: &HarmonyEvent,
     sections: &[VisualSection],
     timebase: &ProjectTimebase,
-) -> Chord {
+) -> VisualChord {
     let harmony = &event.chord;
     let mut tones_pc = harmony
         .tones
@@ -97,7 +102,7 @@ fn chord(
     tones_pc.sort_unstable();
     tones_pc.dedup();
     let (degree, symbol) = naming(harmony, sections, start_tick);
-    Chord {
+    VisualChord {
         start_sec: timebase.ticks_to_seconds(start_tick),
         end_sec: timebase.ticks_to_seconds(end_tick),
         symbol,
@@ -111,52 +116,69 @@ fn chord(
 }
 
 /// Returns the roman-numeral degree and the absolute symbol of one chord.
+///
+/// A chord named in Score or chord-symbol notation is renamed with the
+/// conventional quality read from its tones, so both inputs read alike. A
+/// free label, a chord without a root, and a chord with a tone that notation
+/// cannot name keep their own name and no degree.
 fn naming(
     chord: &HarmonyChord,
     sections: &[VisualSection],
     start_tick: u64,
 ) -> (Option<String>, String) {
+    let notated = matches!(syntax::chord(&chord.name), Ok(Some(_)))
+        || HarmonyChord::resolve(&chord.name).is_ok();
+    let Some((root, quality)) = chord
+        .root
+        .filter(|_| notated)
+        .and_then(|root| Some((root, chord_name::quality(root, &chord.tones)?)))
+    else {
+        return (None, chord.name.clone());
+    };
+    let symbol = with_bass(
+        format!("{root}{quality}"),
+        chord.bass.map(|bass| bass.to_string()),
+    );
+    let degree = degree_names(chord, sections, start_tick)
+        .map(|(root, bass)| with_bass(format!("{root}{quality}"), bass));
+    (degree, symbol)
+}
+
+fn with_bass(mut name: String, bass: Option<String>) -> String {
+    if let Some(bass) = bass {
+        name.push('/');
+        name.push_str(&bass);
+    }
+    name
+}
+
+/// Returns the roman numerals of a chord's root and bass.
+///
+/// Score notation already names them relative to the key, keeping its
+/// accidentals; other chords are placed in the key of their section.
+fn degree_names(
+    chord: &HarmonyChord,
+    sections: &[VisualSection],
+    start_tick: u64,
+) -> Option<(String, Option<String>)> {
     if let Ok(Some(parsed)) = syntax::chord(&chord.name) {
-        let quality = score_quality(&chord.name);
-        let mut symbol = chord.root.map(|root| root.to_string()).unwrap_or_default();
-        symbol.push_str(quality);
-        if parsed.slash_bass
-            && let Some(bass) = chord.bass
-        {
-            symbol.push('/');
-            symbol.push_str(&bass.to_string());
-        }
-        return (score_degree(&chord.name, &parsed), symbol);
+        let root = roman(chord.name.split_once(':')?.0)?;
+        let bass = if parsed.slash_bass {
+            Some(roman(chord.name.split_once('/')?.1)?)
+        } else {
+            None
+        };
+        return Some((root, bass));
     }
-    (
-        absolute_degree(chord, sections, start_tick),
-        chord.name.clone(),
-    )
-}
-
-/// Returns the roman-numeral degree of a Score chord notation.
-fn score_degree(name: &str, parsed: &syntax::Chord) -> Option<String> {
-    let mut degree = roman(root_token(name))?;
-    degree.push_str(score_quality(name));
-    if parsed.slash_bass {
-        degree.push('/');
-        degree.push_str(&roman(name.split_once('/')?.1)?);
-    }
-    Some(degree)
-}
-
-/// Returns the part of a Score chord after its `:` and before its `/`.
-fn score_quality(name: &str) -> &str {
-    let quality = name.split_once(':').map_or(name, |(_, quality)| quality);
-    let quality = quality
-        .split_once('/')
-        .map_or(quality, |(quality, _)| quality);
-    if quality == "maj" { "" } else { quality }
-}
-
-/// Returns the degree token of a Score chord before its `:`.
-fn root_token(name: &str) -> &str {
-    name.split_once(':').map_or(name, |(root, _)| root)
+    let section = sections
+        .iter()
+        .find(|section| section.start_tick <= start_tick && start_tick < section.end_tick)?;
+    let tonic_pc = i32::from(section.key.as_ref()?.tonic_pc?);
+    let root = degrees_above(i32::from(chord.root?.pitch_class()), tonic_pc).to_owned();
+    let bass = chord
+        .bass
+        .map(|bass| degrees_above(i32::from(bass.pitch_class()), tonic_pc).to_owned());
+    Some((root, bass))
 }
 
 /// Turns a Score degree token into a roman numeral, keeping its accidentals.
@@ -176,43 +198,20 @@ fn roman(token: &str) -> Option<String> {
     None
 }
 
-/// Names a chord symbol whose degrees are relative to the section key.
-fn absolute_degree(
-    chord: &HarmonyChord,
-    sections: &[VisualSection],
-    start_tick: u64,
-) -> Option<String> {
-    let section = sections
-        .iter()
-        .find(|section| section.start_tick <= start_tick && start_tick < section.end_tick)?;
-    let tonic_pc = section.key.as_ref()?.tonic_pc?;
-    let root = chord.root?;
-    let rest = chord.name.strip_prefix(&root.to_string())?;
-    let mut degree = degrees_above(i32::from(root.pitch_class()), i32::from(tonic_pc)).to_owned();
-    degree.push_str(rest.split_once('/').map_or(rest, |(quality, _)| quality));
-    if let Some(bass) = chord.bass {
-        degree.push('/');
-        degree.push_str(degrees_above(
-            i32::from(bass.pitch_class()),
-            i32::from(tonic_pc),
-        ));
-    }
-    Some(degree)
-}
-
 fn degrees_above(pitch_class: i32, tonic_pc: i32) -> &'static str {
     DEGREES[usize::try_from((pitch_class - tonic_pc).rem_euclid(12)).expect("a pitch class index")]
 }
 
 /// Returns the role of a note in the chord sounding when the note starts.
-pub(super) fn chord_role(midi: u8, start_tick: u64, chords: &[Chord]) -> Option<ChordRole> {
-    let chord = chords
-        .iter()
-        .find(|chord| chord.start_tick <= start_tick && start_tick < chord.end_tick)?;
-    Some(chord.role(midi % 12))
+pub(super) fn chord_role(midi: u8, start_tick: u64, chords: &[VisualChord]) -> Option<ChordRole> {
+    let index = chords
+        .partition_point(|chord| chord.start_tick <= start_tick)
+        .checked_sub(1)?;
+    let chord = &chords[index];
+    (start_tick < chord.end_tick).then(|| chord.role(midi % 12))
 }
 
-impl Chord {
+impl VisualChord {
     fn role(&self, pitch_class: u8) -> ChordRole {
         let sounding = self.tones_pc.contains(&pitch_class);
         let Some(root_pc) = self.root_pc else {
@@ -229,16 +228,16 @@ impl Chord {
             return ChordRole::NonChord;
         }
         let interval = (12 + pitch_class - root_pc) % 12;
-        let intervals: BTreeSet<u8> = self
-            .tones_pc
-            .iter()
-            .map(|tone| (12 + tone - root_pc) % 12)
-            .collect();
+        let mut intervals_mask: u16 = 0;
+        for &tone in &self.tones_pc {
+            intervals_mask |= 1_u16 << ((12 + tone - root_pc) % 12);
+        }
+        let has = |semitones: u8| (intervals_mask & (1_u16 << semitones)) != 0;
         match interval {
             3 | 4 | 7 | 10 | 11 => ChordRole::ChordTone,
-            6 | 8 if intervals.contains(&7) => ChordRole::Tension,
+            6 | 8 if has(7) => ChordRole::Tension,
             6 | 8 => ChordRole::ChordTone,
-            9 if intervals.contains(&10) || intervals.contains(&11) => ChordRole::Tension,
+            9 if has(10) || has(11) => ChordRole::Tension,
             9 => ChordRole::ChordTone,
             _ => ChordRole::Tension,
         }
@@ -246,21 +245,36 @@ impl Chord {
 }
 
 /// Marks the notes that no other note sounding with them is higher than.
-pub(super) fn mark_top(notes: &mut [Note]) {
-    let tops = notes
-        .iter()
-        .enumerate()
-        .map(|(index, note)| {
-            notes.iter().enumerate().all(|(other, candidate)| {
-                other == index
-                    || !(candidate.start_tick <= note.start_tick
-                        && note.start_tick < candidate.end_tick)
-                    || candidate.midi <= note.midi
-            })
-        })
-        .collect::<Vec<_>>();
-    for (note, top) in notes.iter_mut().zip(tops) {
-        note.top = top;
+pub(super) fn mark_top(notes: &mut [VisualNote]) {
+    if notes.is_empty() {
+        return;
+    }
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    order.sort_by_key(|&index| notes[index].start_tick);
+
+    let mut active: Vec<(u64, u8)> = Vec::new();
+    let mut cursor = 0;
+    while cursor < order.len() {
+        let tick = notes[order[cursor]].start_tick;
+        let mut group_end = cursor + 1;
+        while group_end < order.len() && notes[order[group_end]].start_tick == tick {
+            group_end += 1;
+        }
+
+        active.retain(|&(end_tick, _)| end_tick > tick);
+        for &index in &order[cursor..group_end] {
+            let note = &notes[index];
+            if note.end_tick > tick {
+                active.push((note.end_tick, note.midi));
+            }
+        }
+
+        let highest = active.iter().map(|&(_, midi)| midi).max();
+        for &index in &order[cursor..group_end] {
+            notes[index].top = highest.is_none_or(|top_midi| notes[index].midi >= top_midi);
+        }
+
+        cursor = group_end;
     }
 }
 
@@ -307,14 +321,15 @@ mod tests {
                 tonic: tonic.into(),
                 scale: Some("ionian".into()),
                 tonic_pc: MusicalNoteName::new(tonic).ok().map(|n| n.pitch_class()),
+                scale_pcs: Vec::new(),
             }),
             start_tick,
             end_tick,
         }
     }
 
-    fn note(id: &str, midi: u8, start_tick: u64, end_tick: u64) -> Note {
-        Note {
+    fn note(id: &str, midi: u8, start_tick: u64, end_tick: u64) -> VisualNote {
+        VisualNote {
             start_sec: 0.0,
             end_sec: 0.0,
             midi,
@@ -367,7 +382,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 (0, 960, Some("IVmaj7/V"), "Bbmaj7/C"),
-                (960, 2880, Some("VIm9/I"), "Dm9/F"),
+                (960, 2880, Some("VIm7(9)/I"), "Dm7(9)/F"),
             ]
         );
         assert_eq!(
@@ -375,26 +390,44 @@ mod tests {
                 .iter()
                 .map(|chord| (chord.degree.as_deref(), chord.symbol.as_str()))
                 .collect::<Vec<_>>(),
-            [(Some("IVmaj7/V"), "Bbmaj7/C"), (None, "Dm9/F")]
+            [(Some("IVmaj7/V"), "Bbmaj7/C"), (None, "Dm7(9)/F")]
         );
     }
 
     #[test]
-    fn a_bare_major_quality_is_omitted_and_unknown_roots_keep_no_degree() {
+    fn symbol_input_and_score_notation_share_one_conventional_quality() {
+        // Arrange
+        let key = [section("verse", 0, 3840, "C")];
+        let typed = chord(&["Ab", "C", "E"], Some("Ab"), Some("Bb"), "Ab+/Bb");
+        let scored = chord(&["Ab", "C", "E"], Some("Ab"), Some("Bb"), "b6:aug/b7");
+
+        // Act
+        let named = [naming(&typed, &key, 0), naming(&scored, &key, 0)];
+
+        // Assert
+        for (degree, symbol) in named {
+            assert_eq!(
+                (degree.as_deref(), symbol.as_str()),
+                (Some("bVIaug/bVII"), "Abaug/Bb")
+            );
+        }
+    }
+
+    #[test]
+    fn a_bare_major_quality_is_omitted_and_rootless_or_labeled_chords_keep_their_name() {
         // Act
         let (degree, symbol) = naming(&chord(&["C", "E", "G"], Some("C"), None, "1:maj"), &[], 0);
+        let rootless = naming(&chord(&["C", "E", "G"], None, None, "C E G"), &[], 0);
+        let labeled = naming(
+            &chord(&["A", "B", "D#", "G"], Some("A"), Some("A"), "A Blk"),
+            &[section("verse", 0, 3840, "C")],
+            0,
+        );
 
         // Assert
         assert_eq!((degree.as_deref(), symbol.as_str()), (Some("I"), "C"));
-        assert_eq!(
-            naming(
-                &chord(&["A#", "D", "F"], Some("A#"), None, "Bbmaj7"),
-                &[section("verse", 0, 3840, "C")],
-                0
-            )
-            .0,
-            None
-        );
+        assert_eq!((rootless.0, rootless.1.as_str()), (None, "C E G"));
+        assert_eq!((labeled.0, labeled.1.as_str()), (None, "A Blk"));
     }
 
     fn role(tones: &[&str], root: Option<&str>, pitch_class: u8) -> ChordRole {

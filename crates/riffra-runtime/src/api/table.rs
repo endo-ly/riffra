@@ -433,6 +433,7 @@ control_commands! {
         ProjectExport = "project.export" (ProjectExportParams) -> ProjectExport, project;
         ProjectExportScore = "project.export-score" (ProjectExportScoreParams) -> ScoreExport, project;
         ProjectExportVisual = "project.export-visual" (ProjectExportVisualParams) -> VisualExport, project;
+        ProjectVisualSnapshot = "project.visual-snapshot" (EmptyParams) -> VisualSnapshot, project;
     }
     runtime {
         HostStatus = "host.status" (EmptyParams) -> HostStatus, host;

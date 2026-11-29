@@ -136,6 +136,14 @@ impl MusicalNoteName {
         u8::try_from(value).expect("pitch class is always within one octave")
     }
 
+    /// Returns how many letter steps this note sits above `other`, `0..7`.
+    ///
+    /// The spelling decides the interval number: `D#` is a second above `C`
+    /// while `Eb` is a third.
+    pub fn letter_steps_above(self, other: Self) -> u8 {
+        (self.letter.index() + 7 - other.letter.index()) % 7
+    }
+
     /// Adds an octave to this note name.
     ///
     /// # Errors
