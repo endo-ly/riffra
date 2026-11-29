@@ -1,12 +1,10 @@
-//! Conventional chord-quality notation built from a chord's spelled tones.
+//! Conventional chord-quality notation built from a chord's pitch classes.
 //!
 //! Chords reach the visual snapshot from Score notation and from chord-symbol
-//! input, whose stored names differ in style. Naming the quality from the
-//! canonical root and tones gives both the same notation: `aug`, `dim`,
-//! `m7(b5)`, `mM7`, `sus4`, `add9`, and tensions in parentheses such as
-//! `7(b9,#11)`.
-
-use riffra_core::MusicalNoteName;
+//! input, whose stored names differ in style, and their stored tones are not
+//! always spelled for the key. Naming the quality from the pitch classes above
+//! the root gives every chord the same notation: `aug`, `dim`, `m7(b5)`,
+//! `mM7`, `sus4`, `add9`, and tensions in parentheses such as `7(b9,#11)`.
 
 /// One chord tone, as the interval it forms above the root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,42 +27,41 @@ enum Tone {
 }
 
 /// Returns the conventional quality of a chord, without its root or bass.
-///
-/// Returns `None` when a tone does not fit any interval this notation names,
-/// so the caller can keep the chord's own name.
-pub(super) fn quality(root: MusicalNoteName, tones: &[MusicalNoteName]) -> Option<String> {
-    let mut set = Vec::new();
-    for &tone in tones {
-        if let Some(interval) = interval(root, tone)? {
-            set.push(interval);
-        }
-    }
-    Some(Quality::new(&set).render())
+pub(super) fn quality(root_pc: u8, tones_pc: &[u8]) -> String {
+    let semitones = tones_pc
+        .iter()
+        .map(|&tone| (12 + tone - root_pc) % 12)
+        .filter(|&semitones| semitones != 0)
+        .collect::<Vec<_>>();
+    let tones = semitones
+        .iter()
+        .map(|&interval| tone(interval, &semitones))
+        .collect::<Vec<_>>();
+    Quality::new(&tones).render()
 }
 
-/// Names the interval `tone` forms above `root`; `Some(None)` for the root itself.
-fn interval(root: MusicalNoteName, tone: MusicalNoteName) -> Option<Option<Tone>> {
-    let semitones = (12 + tone.pitch_class() - root.pitch_class()) % 12;
-    let tone = match (tone.letter_steps_above(root), semitones) {
-        (0, 0) => return Some(None),
-        (1, 1) => Tone::FlatNinth,
-        (1, 2) => Tone::Ninth,
-        (1, 3) => Tone::SharpNinth,
-        (2, 3) => Tone::MinorThird,
-        (2, 4) => Tone::MajorThird,
-        (3, 5) => Tone::Eleventh,
-        (3, 6) => Tone::SharpEleventh,
-        (4, 6) => Tone::FlatFifth,
-        (4, 7) => Tone::PerfectFifth,
-        (4, 8) => Tone::SharpFifth,
-        (5, 8) => Tone::FlatThirteenth,
-        (5, 9) => Tone::Thirteenth,
-        (6, 9) => Tone::DiminishedSeventh,
-        (6, 10) => Tone::MinorSeventh,
-        (6, 11) => Tone::MajorSeventh,
-        _ => return None,
-    };
-    Some(Some(tone))
+/// Names an interval by the other intervals of its chord, the way chord
+/// symbols are read: three semitones are a sharp nine beside a major third,
+/// six are a flat five unless a perfect fifth sounds, and so on.
+fn tone(interval: u8, chord: &[u8]) -> Tone {
+    let has = |semitones: u8| chord.contains(&semitones);
+    match interval {
+        1 => Tone::FlatNinth,
+        2 => Tone::Ninth,
+        3 if has(4) => Tone::SharpNinth,
+        3 => Tone::MinorThird,
+        4 => Tone::MajorThird,
+        5 => Tone::Eleventh,
+        6 if has(7) => Tone::SharpEleventh,
+        6 => Tone::FlatFifth,
+        7 => Tone::PerfectFifth,
+        8 if has(7) => Tone::FlatThirteenth,
+        8 => Tone::SharpFifth,
+        9 if has(3) && has(6) && !has(10) && !has(11) => Tone::DiminishedSeventh,
+        9 => Tone::Thirteenth,
+        10 => Tone::MinorSeventh,
+        _ => Tone::MajorSeventh,
+    }
 }
 
 /// The parts of a chord name, read from its tones.
@@ -197,14 +194,13 @@ const TENSION_ORDER: [&str; 9] = ["b5", "#5", "b9", "9", "#9", "11", "#11", "b13
 #[cfg(test)]
 mod tests {
     use super::*;
+    use riffra_core::MusicalNoteName;
 
-    fn name(root: &str, tones: &[&str]) -> Option<String> {
+    fn name(root: &str, tones: &[&str]) -> String {
+        let pc = |note: &str| MusicalNoteName::new(note).unwrap().pitch_class();
         quality(
-            MusicalNoteName::new(root).unwrap(),
-            &tones
-                .iter()
-                .map(|tone| MusicalNoteName::new(tone).unwrap())
-                .collect::<Vec<_>>(),
+            pc(root),
+            &tones.iter().map(|tone| pc(tone)).collect::<Vec<_>>(),
         )
     }
 
@@ -229,7 +225,7 @@ mod tests {
             (&["C", "E", "G", "A"], "6"),
             (&["C", "Eb", "G", "A"], "m6"),
         ] {
-            assert_eq!(name("C", tones).as_deref(), Some(expected), "{tones:?}");
+            assert_eq!(name("C", tones), expected, "{tones:?}");
         }
     }
 
@@ -246,18 +242,15 @@ mod tests {
             (&["C", "E", "Bb"], "7(omit5)"),
             (&["C", "Eb", "G", "Bb", "D", "F"], "m7(9,11)"),
         ] {
-            assert_eq!(name("C", tones).as_deref(), Some(expected), "{tones:?}");
+            assert_eq!(name("C", tones), expected, "{tones:?}");
         }
     }
 
     #[test]
-    fn reads_intervals_from_spelling_across_the_octave_and_rejects_unnamed_ones() {
-        // B major seventh flat nine wraps past C: the ninth is spelled C.
-        assert_eq!(
-            name("B", &["B", "D#", "F#", "A", "C"]).as_deref(),
-            Some("7(b9)")
-        );
-        // A doubly augmented second has no name in this notation.
-        assert_eq!(name("C", &["C", "D##", "G"]), None);
+    fn reads_the_quality_whatever_the_tones_are_spelled() {
+        // G half-diminished with its flats stored as sharps.
+        assert_eq!(name("G", &["G", "A#", "C#", "F"]), "m7(b5)");
+        // A sharp nine stored as a minor third still reads beside the major third.
+        assert_eq!(name("C", &["C", "Eb", "E", "G", "Bb"]), "7(#9)");
     }
 }
