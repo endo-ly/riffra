@@ -50,6 +50,7 @@ const verb: PluginEntry = {
   modifiedAtMs: null,
   scanState: 'validated',
   realtimeWarmUpSeconds: null,
+  playsOwnScore: false,
 };
 
 const synth: PluginEntry = { ...verb, id: 'plugin:synth', name: 'Wave Synth', role: 'instrument' };

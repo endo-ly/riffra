@@ -12,8 +12,8 @@ mod state;
 pub(crate) mod state_document;
 pub(crate) mod validation;
 pub(crate) use catalog::{
-    carry_realtime, load, reuse_cached_scan_results, save, selected_plugin_path, set_realtime,
-    validated_catalog_plugin, validated_entry_at_path, validated_plugin,
+    carry_marks, load, reuse_cached_scan_results, save, selected_plugin_path, set_own_score,
+    set_realtime, validated_catalog_plugin, validated_entry_at_path, validated_plugin,
 };
 pub(crate) use state::{PluginStateError, validate_plugin_state};
 pub(crate) use validation::{validate_report, validate_report_with_cancel};
@@ -159,6 +159,7 @@ fn plugin_entry(root: &Path, path: &Path, bundle: bool) -> PluginEntry {
             .map(epoch_ms),
         scan_state: PluginScanState::Discovered,
         realtime_warm_up_seconds: None,
+        plays_own_score: false,
     }
 }
 

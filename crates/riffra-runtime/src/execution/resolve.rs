@@ -10,6 +10,9 @@ pub(crate) struct ResolvedResources {
     pub(super) existing_plugin_paths: HashSet<String>,
     pub(super) built_in_base_dirs: HashMap<String, PathBuf>,
     pub(super) data_root: PathBuf,
+    /// Instrument plugin paths the catalog marks as singing from their own score; their Tracks
+    /// send them no MIDI clip notes.
+    pub(super) own_score_plugin_paths: HashSet<String>,
 }
 
 /// Resolves the plugin paths referenced by one effect chain.
@@ -23,6 +26,7 @@ pub(super) fn resolve_effects(effects: &[riffra_core::EffectDevice]) -> Resolved
         existing_plugin_paths,
         built_in_base_dirs: HashMap::new(),
         data_root: PathBuf::new(),
+        own_score_plugin_paths: HashSet::new(),
     }
 }
 
@@ -53,9 +57,22 @@ pub(crate) fn resolve(
         }
     }
 
+    let own_score_entries: Vec<_> = crate::plugins::load(data_root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.plays_own_score)
+        .collect();
+    let mut own_score_plugin_paths = HashSet::new();
     let mut existing_plugin_paths = HashSet::new();
     let mut built_in_base_dirs = HashMap::new();
     for track in &session.arrangement.tracks {
+        if let Some(plugin) = track.instrument.as_ref().and_then(TrackInstrument::as_vst3)
+            && own_score_entries
+                .iter()
+                .any(|entry| crate::plugins::catalog::same_plugin_path(&entry.path, &plugin.path))
+        {
+            own_score_plugin_paths.insert(plugin.path.clone());
+        }
         let plugins = track
             .effects
             .iter()
@@ -90,6 +107,7 @@ pub(crate) fn resolve(
         existing_plugin_paths,
         built_in_base_dirs,
         data_root: data_root.to_path_buf(),
+        own_score_plugin_paths,
     })
 }
 
@@ -106,6 +124,7 @@ impl ResolvedResources {
             existing_plugin_paths,
             built_in_base_dirs,
             data_root,
+            own_score_plugin_paths: HashSet::new(),
         }
     }
 }

@@ -4470,6 +4470,7 @@ mod tests {
                 modified_at_ms: None,
                 scan_state: PluginScanState::Validated,
                 realtime_warm_up_seconds: None,
+                plays_own_score: false,
             },
             plugin: Vst3Plugin::new(format!("/plugins/{name}.vst3")),
         }
@@ -4622,6 +4623,7 @@ mod tests {
                 modified_at_ms: None,
                 scan_state: PluginScanState::Validated,
                 realtime_warm_up_seconds: None,
+                plays_own_score: false,
             }],
         };
         crate::plugins::catalog::save(&root, &report).unwrap();
@@ -4909,6 +4911,7 @@ mod tests {
                     modified_at_ms: None,
                     scan_state: PluginScanState::Validated,
                     realtime_warm_up_seconds: None,
+                    plays_own_score: false,
                 }
             })
             .collect();
@@ -5798,6 +5801,7 @@ mod tests {
                 modified_at_ms: None,
                 scan_state: PluginScanState::Validated,
                 realtime_warm_up_seconds: None,
+                plays_own_score: false,
             }
         })
         .collect();
@@ -5955,6 +5959,7 @@ mod tests {
                     modified_at_ms: None,
                     scan_state: PluginScanState::Validated,
                     realtime_warm_up_seconds: None,
+                    plays_own_score: false,
                 }],
             },
         )

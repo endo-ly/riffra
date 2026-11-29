@@ -96,6 +96,7 @@ function plugin(name: string): PluginEntry {
     modifiedAtMs: null,
     scanState: 'validated',
     realtimeWarmUpSeconds: null,
+    playsOwnScore: false,
   };
 }
 

@@ -105,28 +105,19 @@ pub fn reuse_cached_scan_results(data_root: &Path, report: &mut ScanReport) {
     }
 }
 
-/// Plugins that synthesize in wall-clock time, by the name the scanner reports, with the warm-up
-/// a newly found one starts with.
-const REALTIME_DEFAULTS: [(&str, f64); 1] = [("Synthesizer V Studio 2 Plugin", 30.0)];
-
 /// Longest warm-up the audio engine accepts for a render.
 const MAX_REALTIME_WARM_UP_SECONDS: f64 = 60.0;
 
-/// Keeps each plugin's real-time setting across scans. A plugin class the stored catalog already
-/// lists keeps its setting; a newly found one starts from [`REALTIME_DEFAULTS`].
-pub(crate) fn carry_realtime(data_root: &Path, report: &mut ScanReport) {
+/// Keeps each plugin's marks (real-time synthesis, own score) across scans. A plugin class the
+/// stored catalog already lists keeps its marks; a newly found one starts unmarked.
+pub(crate) fn carry_marks(data_root: &Path, report: &mut ScanReport) {
     let stored = load(data_root).unwrap_or_default();
     for plugin in &mut report.plugins {
-        plugin.realtime_warm_up_seconds = match stored
+        let previous = stored
             .iter()
-            .find(|entry| entry.path == plugin.path && entry.identifier == plugin.identifier)
-        {
-            Some(entry) => entry.realtime_warm_up_seconds,
-            None => REALTIME_DEFAULTS
-                .iter()
-                .find(|(name, _)| *name == plugin.name)
-                .map(|(_, seconds)| *seconds),
-        };
+            .find(|entry| entry.path == plugin.path && entry.identifier == plugin.identifier);
+        plugin.realtime_warm_up_seconds = previous.and_then(|entry| entry.realtime_warm_up_seconds);
+        plugin.plays_own_score = previous.is_some_and(|entry| entry.plays_own_score);
     }
 }
 
@@ -149,6 +140,32 @@ pub(crate) fn set_realtime(
             "warm-up must be between 0 and {MAX_REALTIME_WARM_UP_SECONDS} seconds"
         ));
     }
+    update_entry(data_root, id, |entry| {
+        entry.realtime_warm_up_seconds = warm_up_seconds;
+    })
+}
+
+/// Marks the catalog plugin `id` as singing from the score in its own state, so Tracks hosting
+/// it send it no MIDI clip notes, or clears the mark, and returns the updated entry.
+///
+/// # Errors
+///
+/// Returns an error when the catalog cannot be read or saved, or no entry has `id`.
+pub(crate) fn set_own_score(
+    data_root: &Path,
+    id: &str,
+    plays_own_score: bool,
+) -> Result<PluginEntry, String> {
+    update_entry(data_root, id, |entry| {
+        entry.plays_own_score = plays_own_score
+    })
+}
+
+fn update_entry(
+    data_root: &Path,
+    id: &str,
+    change: impl FnOnce(&mut PluginEntry),
+) -> Result<PluginEntry, String> {
     let mut report = read_report(data_root)
         .map_err(|error| format!("plugin catalog could not be read: {error}"))?
         .ok_or_else(|| {
@@ -162,7 +179,7 @@ pub(crate) fn set_realtime(
     if matching.next().is_some() {
         return Err(format!("plugin ID is ambiguous: {id}"));
     }
-    entry.realtime_warm_up_seconds = warm_up_seconds;
+    change(entry);
     let updated = entry.clone();
     save(data_root, &report)
         .map_err(|error| format!("plugin catalog could not be saved: {error}"))?;
@@ -414,6 +431,7 @@ mod tests {
                 modified_at_ms: None,
                 scan_state: PluginScanState::Validated,
                 realtime_warm_up_seconds: None,
+                plays_own_score: false,
             }],
             issues: vec![],
         };
@@ -428,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn scans_keep_the_realtime_mark_and_mark_new_known_plugins() {
+    fn scans_keep_marks_and_leave_new_plugins_unmarked() {
         // Arrange
         let root = test_root();
         let entry = |id: &str, name: &str| PluginEntry {
@@ -444,6 +462,7 @@ mod tests {
             modified_at_ms: None,
             scan_state: PluginScanState::Validated,
             realtime_warm_up_seconds: None,
+            plays_own_score: false,
         };
         let synthv = "Synthesizer V Studio 2 Plugin";
         let report = |plugins| ScanReport {
@@ -460,6 +479,7 @@ mod tests {
         .unwrap();
         let rejected = set_realtime(&root, "vocal", Some(61.0));
         set_realtime(&root, "vocal", Some(12.0)).unwrap();
+        set_own_score(&root, "synthv-a", true).unwrap();
         let mut rescanned = report(vec![
             entry("vocal", "Vocal"),
             entry("synthv-a", synthv),
@@ -467,7 +487,7 @@ mod tests {
         ]);
 
         // Act
-        carry_realtime(&root, &mut rescanned);
+        carry_marks(&root, &mut rescanned);
 
         // Assert
         assert!(rejected.unwrap_err().contains("between 0 and 60"));
@@ -476,7 +496,13 @@ mod tests {
             .iter()
             .map(|plugin| plugin.realtime_warm_up_seconds)
             .collect();
-        assert_eq!(warm_ups, [Some(12.0), None, Some(30.0)]);
+        assert_eq!(warm_ups, [Some(12.0), None, None]);
+        let own_scores: Vec<_> = rescanned
+            .plugins
+            .iter()
+            .map(|plugin| plugin.plays_own_score)
+            .collect();
+        assert_eq!(own_scores, [false, true, false]);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -506,6 +532,7 @@ mod tests {
                 modified_at_ms: None,
                 scan_state: PluginScanState::Validated,
                 realtime_warm_up_seconds: None,
+                plays_own_score: false,
             }],
             issues: vec![],
         };
@@ -613,6 +640,7 @@ mod tests {
                 modified_at_ms: Some(1),
                 scan_state: PluginScanState::Validated,
                 realtime_warm_up_seconds: None,
+                plays_own_score: false,
             }],
             issues: vec![],
         };
@@ -665,6 +693,7 @@ mod tests {
                 modified_at_ms: Some(1),
                 scan_state: PluginScanState::Validated,
                 realtime_warm_up_seconds: None,
+                plays_own_score: false,
             }],
             issues: vec![],
         };

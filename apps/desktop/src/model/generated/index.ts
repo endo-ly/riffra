@@ -260,6 +260,7 @@ export type { PlayableNotes } from './PlayableNotes';
 export type { PluginAuditionParams } from './PluginAuditionParams';
 export type { PluginEntry } from './PluginEntry';
 export type { PluginFormat } from './PluginFormat';
+export type { PluginOwnScoreParams } from './PluginOwnScoreParams';
 export type { PluginPathParams } from './PluginPathParams';
 export type { PluginPresetInfo } from './PluginPresetInfo';
 export type { PluginPresetSetParams } from './PluginPresetSetParams';

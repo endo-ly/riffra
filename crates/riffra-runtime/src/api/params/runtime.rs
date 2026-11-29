@@ -136,6 +136,16 @@ pub struct PluginRealtimeParams {
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PluginOwnScoreParams {
+    /// Plugin ID from the DataRoot catalog.
+    pub plugin_id: String,
+    /// Whether the plugin sings from the score in its own state; Tracks hosting a marked plugin
+    /// send it no MIDI clip notes.
+    pub plays_own_score: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AudioChannelsProbeParams {
     pub driver: String,
     pub input_device: String,

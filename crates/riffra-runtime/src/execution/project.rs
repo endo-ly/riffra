@@ -80,6 +80,13 @@ pub(crate) fn project_graph(
                 })
                 .collect();
 
+            // A plugin that sings from its own score would play the notes as an audition sound;
+            // the clips still drive the Track, so they reach the engine without notes.
+            let sends_notes = !track
+                .instrument
+                .as_ref()
+                .and_then(TrackInstrument::as_vst3)
+                .is_some_and(|plugin| resources.own_score_plugin_paths.contains(&plugin.path));
             let midi_clips = arrangement
                 .midi_clips
                 .iter()
@@ -94,6 +101,7 @@ pub(crate) fn project_graph(
                     notes: clip
                         .notes
                         .iter()
+                        .filter(|_| sends_notes)
                         .map(|note| GraphMidiNote {
                             start_tick: note.start_tick.0,
                             duration_ticks: note.duration_ticks,
@@ -765,6 +773,14 @@ mod tests {
             graph.tracks[2].instrument,
             Some(GraphInstrument::Internal { .. })
         ));
+
+        let mut own_score_resources = projection_resources;
+        own_score_resources.own_score_plugin_paths = HashSet::from(["instrument.vst3".to_owned()]);
+        let (own_score, _) = project_graph(&session, &own_score_resources);
+        let clip = &own_score.tracks[1].midi_clips[0];
+        assert!(clip.notes.is_empty());
+        assert_eq!(clip.events.len(), 3);
+        assert_eq!(clip.duration_ticks, 960);
     }
 
     #[test]

@@ -54,6 +54,7 @@ function plugin(name: string, role: PluginEntry['role']): PluginEntry {
     modifiedAtMs: null,
     scanState: 'validated',
     realtimeWarmUpSeconds: null,
+    playsOwnScore: false,
   };
 }
 

@@ -534,6 +534,7 @@ mod tests {
                     modified_at_ms: None,
                     scan_state: PluginScanState::Validated,
                     realtime_warm_up_seconds: None,
+                    plays_own_score: false,
                 }],
                 issues: Vec::new(),
             },

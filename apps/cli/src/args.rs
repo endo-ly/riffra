@@ -2581,6 +2581,18 @@ pub enum PluginCatalogCommand {
     List,
     /// Mark a catalog plugin as synthesizing in wall-clock time, so any render whose signal path loads it runs at 1.0x after the warm-up, or clear the mark with --off; requires --attach. A scan keeps the mark.
     Realtime(PluginRealtimeArgs),
+    /// Mark a catalog plugin as singing from the score in its own state, so Tracks hosting it send it no MIDI clip notes, or clear the mark with --off; requires --attach. The notes stay in the Project. A scan keeps the mark. Open the Project again or run `audio projection retry` to apply it to playback.
+    OwnScore(PluginOwnScoreArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct PluginOwnScoreArgs {
+    /// Plugin ID from `plugin catalog list`.
+    #[arg(long)]
+    pub plugin_id: String,
+    /// Send MIDI clip notes to the plugin again.
+    #[arg(long)]
+    pub off: bool,
 }
 
 #[derive(Debug, Args)]
@@ -2877,7 +2889,7 @@ pub struct RenderStartArgs {
     /// Apply peak normalization to the rendered audio; defaults to false when omitted.
     #[arg(long)]
     pub normalize: Option<bool>,
-    /// Force the pacing for inspection. Without it Riffra decides from the plugins the rendered signal path loads: real-time (1.0x, with the longest warm-up) when the plugin catalog marks one of them as synthesizing in wall-clock time (`plugin catalog realtime`; a scan marks Synthesizer V when it first finds it), otherwise as fast as possible. `offline` on such a path is rejected; the result's `pacing` reports the mode, warm-up, and plugins.
+    /// Force the pacing for inspection. Without it Riffra decides from the plugins the rendered signal path loads: real-time (1.0x, with the longest warm-up) when the plugin catalog marks one of them as synthesizing in wall-clock time (`plugin catalog realtime`), otherwise as fast as possible. `offline` on such a path is rejected; the result's `pacing` reports the mode, warm-up, and plugins.
     #[arg(long, value_parser = ["offline", "realtime"])]
     pub render_mode: Option<String>,
     /// Render only this Track as a stem instead of the full mix.
@@ -4109,6 +4121,13 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                     Runtime::PluginCatalogRealtime(PluginRealtimeParams {
                         plugin_id: args.plugin_id,
                         warm_up_seconds: args.warm_up_seconds,
+                    })
+                    .into()
+                }
+                PluginCatalogCommand::OwnScore(args) => {
+                    Runtime::PluginCatalogOwnScore(PluginOwnScoreParams {
+                        plugin_id: args.plugin_id,
+                        plays_own_score: !args.off,
                     })
                     .into()
                 }

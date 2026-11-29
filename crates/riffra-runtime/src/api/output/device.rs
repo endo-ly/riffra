@@ -284,6 +284,10 @@ pub struct PluginEntry {
     /// Wall-clock seconds of warm-up when the plugin synthesizes in wall-clock time, so a render
     /// whose signal path loads it runs at 1.0x; `None` when it renders as fast as possible.
     pub realtime_warm_up_seconds: Option<f64>,
+    /// Whether the plugin sings from a score held in its own state, so its Track sends it no MIDI
+    /// clip notes; the plugin would otherwise play them as an audition sound during playback.
+    #[serde(default)]
+    pub plays_own_score: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]

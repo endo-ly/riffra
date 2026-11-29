@@ -38,6 +38,7 @@ const plugins = [
     modifiedAtMs: null,
     scanState: 'validated' as const,
     realtimeWarmUpSeconds: null,
+    playsOwnScore: false,
   },
   {
     id: 'plugin:reverb',
@@ -52,6 +53,7 @@ const plugins = [
     modifiedAtMs: null,
     scanState: 'validated' as const,
     realtimeWarmUpSeconds: null,
+    playsOwnScore: false,
   },
 ];
 

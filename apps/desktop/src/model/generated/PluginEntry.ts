@@ -16,4 +16,9 @@ role: PluginRole | null, path: string, bundle: boolean, modifiedAtMs: number | n
  * Wall-clock seconds of warm-up when the plugin synthesizes in wall-clock time, so a render
  * whose signal path loads it runs at 1.0x; `None` when it renders as fast as possible.
  */
-realtimeWarmUpSeconds: number | null, };
+realtimeWarmUpSeconds: number | null, 
+/**
+ * Whether the plugin sings from a score held in its own state, so its Track sends it no MIDI
+ * clip notes; the plugin would otherwise play them as an audition sound during playback.
+ */
+playsOwnScore: boolean, };

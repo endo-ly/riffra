@@ -3464,6 +3464,7 @@ pub(super) mod tests {
                     modified_at_ms: None,
                     scan_state: crate::api::output::PluginScanState::Validated,
                     realtime_warm_up_seconds: Some(30.0),
+                    plays_own_score: false,
                 }],
                 issues: Vec::new(),
             },
