@@ -20,9 +20,14 @@ interface GlobalControlBarProps {
   audioSettingsOpen: boolean;
 }
 
-const VIEW_MODES: readonly { mode: WorkspaceViewMode; label: string; title: string }[] = [
-  { mode: 'edit', label: 'Edit', title: 'Edit the arrangement (V)' },
-  { mode: 'showcase', label: 'Showcase', title: 'Watch in Showcase (V)' },
+const VIEW_MODES: readonly {
+  mode: WorkspaceViewMode;
+  label: string;
+  icon: string;
+  title: string;
+}[] = [
+  { mode: 'edit', label: 'Edit', icon: 'pencil', title: 'Edit the arrangement (V)' },
+  { mode: 'showcase', label: 'Showcase', icon: 'showcase', title: 'Watch in Showcase (V)' },
 ];
 
 export function GlobalControlBar(ui: GlobalControlBarProps) {
@@ -106,11 +111,12 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
             <button
               key={option.mode}
               type="button"
+              aria-label={option.label}
               aria-pressed={props.viewMode === option.mode}
               title={option.title}
               onClick={() => props.onSetViewMode(option.mode)}
             >
-              {option.label}
+              <Icon name={option.icon} />
             </button>
           ))}
         </div>

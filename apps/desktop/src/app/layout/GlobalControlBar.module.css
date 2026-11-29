@@ -65,13 +65,15 @@
   overflow: visible;
 }
 
-.historyControls {
+.historyControls,
+.viewModeControls {
   display: flex;
   flex: 0 0 auto;
   gap: var(--space-1);
 }
 
 .historyControls button,
+.viewModeControls button,
 .commandTrigger {
   width: var(--size-control-dense);
   height: var(--size-control-dense);
@@ -84,55 +86,18 @@
 }
 
 .historyControls button:hover:not(:disabled),
+.viewModeControls button:hover:not(:disabled),
 .commandTrigger:hover:not(:disabled) {
   color: var(--color-text-primary);
   background: var(--color-bg-hover);
 }
 
-.historyControls svg {
-  width: var(--size-icon-md);
-  height: var(--size-icon-md);
-}
-
-.viewModeControls {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  flex: 0 0 auto;
-  height: var(--size-control-dense);
-  padding: var(--space-0-5);
-  gap: var(--space-0-5);
-  background: var(--color-bg-surface);
-  border-radius: var(--radius-sm);
-}
-
 .viewModeControls button {
-  min-width: 0;
-  padding: 0 var(--space-2);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-small);
-  font-weight: 500;
-  white-space: nowrap;
-  background: transparent;
-  border: 0;
-  border-radius: 3px;
-  transition:
-    background-color var(--duration-fast),
-    color var(--duration-fast);
-}
-
-.viewModeControls button:hover:not(:disabled) {
-  color: var(--color-text-strong);
-  background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
+  color: var(--color-text-muted);
 }
 
 .viewModeControls button[aria-pressed='true'] {
-  color: var(--color-text-strong);
-  background: var(--color-control-active);
-}
-
-.viewModeControls button[aria-pressed='true']:hover:not(:disabled) {
-  background: var(--color-control-active-hover);
+  color: var(--color-accent);
 }
 
 .commandTrigger svg {
