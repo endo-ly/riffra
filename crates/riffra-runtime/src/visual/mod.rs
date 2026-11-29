@@ -4,6 +4,7 @@
 //! read the tempo map, the Score, or the canonical arrangement themselves.
 
 mod category;
+mod chord_name;
 mod drums;
 mod harmony;
 

@@ -1,6 +1,6 @@
 //! Chord segmentation, roman-numeral naming, and note-level harmony meaning.
 
-use super::{VisualNote, VisualSection};
+use super::{VisualNote, VisualSection, chord_name};
 use crate::score::syntax;
 use riffra_core::{CreativeSession, HarmonyChord, HarmonyEvent, ProjectTimebase};
 use serde::{Deserialize, Serialize};
@@ -116,52 +116,69 @@ fn chord(
 }
 
 /// Returns the roman-numeral degree and the absolute symbol of one chord.
+///
+/// A chord named in Score or chord-symbol notation is renamed with the
+/// conventional quality read from its tones, so both inputs read alike. A
+/// free label, a chord without a root, and a chord with a tone that notation
+/// cannot name keep their own name and no degree.
 fn naming(
     chord: &HarmonyChord,
     sections: &[VisualSection],
     start_tick: u64,
 ) -> (Option<String>, String) {
+    let notated = matches!(syntax::chord(&chord.name), Ok(Some(_)))
+        || HarmonyChord::resolve(&chord.name).is_ok();
+    let Some((root, quality)) = chord
+        .root
+        .filter(|_| notated)
+        .and_then(|root| Some((root, chord_name::quality(root, &chord.tones)?)))
+    else {
+        return (None, chord.name.clone());
+    };
+    let symbol = with_bass(
+        format!("{root}{quality}"),
+        chord.bass.map(|bass| bass.to_string()),
+    );
+    let degree = degree_names(chord, sections, start_tick)
+        .map(|(root, bass)| with_bass(format!("{root}{quality}"), bass));
+    (degree, symbol)
+}
+
+fn with_bass(mut name: String, bass: Option<String>) -> String {
+    if let Some(bass) = bass {
+        name.push('/');
+        name.push_str(&bass);
+    }
+    name
+}
+
+/// Returns the roman numerals of a chord's root and bass.
+///
+/// Score notation already names them relative to the key, keeping its
+/// accidentals; other chords are placed in the key of their section.
+fn degree_names(
+    chord: &HarmonyChord,
+    sections: &[VisualSection],
+    start_tick: u64,
+) -> Option<(String, Option<String>)> {
     if let Ok(Some(parsed)) = syntax::chord(&chord.name) {
-        let quality = score_quality(&chord.name);
-        let mut symbol = chord.root.map(|root| root.to_string()).unwrap_or_default();
-        symbol.push_str(quality);
-        if parsed.slash_bass
-            && let Some(bass) = chord.bass
-        {
-            symbol.push('/');
-            symbol.push_str(&bass.to_string());
-        }
-        return (score_degree(&chord.name, &parsed), symbol);
+        let root = roman(chord.name.split_once(':')?.0)?;
+        let bass = if parsed.slash_bass {
+            Some(roman(chord.name.split_once('/')?.1)?)
+        } else {
+            None
+        };
+        return Some((root, bass));
     }
-    (
-        absolute_degree(chord, sections, start_tick),
-        chord.name.clone(),
-    )
-}
-
-/// Returns the roman-numeral degree of a Score chord notation.
-fn score_degree(name: &str, parsed: &syntax::Chord) -> Option<String> {
-    let mut degree = roman(root_token(name))?;
-    degree.push_str(score_quality(name));
-    if parsed.slash_bass {
-        degree.push('/');
-        degree.push_str(&roman(name.split_once('/')?.1)?);
-    }
-    Some(degree)
-}
-
-/// Returns the part of a Score chord after its `:` and before its `/`.
-fn score_quality(name: &str) -> &str {
-    let quality = name.split_once(':').map_or(name, |(_, quality)| quality);
-    let quality = quality
-        .split_once('/')
-        .map_or(quality, |(quality, _)| quality);
-    if quality == "maj" { "" } else { quality }
-}
-
-/// Returns the degree token of a Score chord before its `:`.
-fn root_token(name: &str) -> &str {
-    name.split_once(':').map_or(name, |(root, _)| root)
+    let section = sections
+        .iter()
+        .find(|section| section.start_tick <= start_tick && start_tick < section.end_tick)?;
+    let tonic_pc = i32::from(section.key.as_ref()?.tonic_pc?);
+    let root = degrees_above(i32::from(chord.root?.pitch_class()), tonic_pc).to_owned();
+    let bass = chord
+        .bass
+        .map(|bass| degrees_above(i32::from(bass.pitch_class()), tonic_pc).to_owned());
+    Some((root, bass))
 }
 
 /// Turns a Score degree token into a roman numeral, keeping its accidentals.
@@ -179,30 +196,6 @@ fn roman(token: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// Names a chord symbol whose degrees are relative to the section key.
-fn absolute_degree(
-    chord: &HarmonyChord,
-    sections: &[VisualSection],
-    start_tick: u64,
-) -> Option<String> {
-    let section = sections
-        .iter()
-        .find(|section| section.start_tick <= start_tick && start_tick < section.end_tick)?;
-    let tonic_pc = section.key.as_ref()?.tonic_pc?;
-    let root = chord.root?;
-    let rest = chord.name.strip_prefix(&root.to_string())?;
-    let mut degree = degrees_above(i32::from(root.pitch_class()), i32::from(tonic_pc)).to_owned();
-    degree.push_str(rest.split_once('/').map_or(rest, |(quality, _)| quality));
-    if let Some(bass) = chord.bass {
-        degree.push('/');
-        degree.push_str(degrees_above(
-            i32::from(bass.pitch_class()),
-            i32::from(tonic_pc),
-        ));
-    }
-    Some(degree)
 }
 
 fn degrees_above(pitch_class: i32, tonic_pc: i32) -> &'static str {
@@ -389,7 +382,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 (0, 960, Some("IVmaj7/V"), "Bbmaj7/C"),
-                (960, 2880, Some("VIm9/I"), "Dm9/F"),
+                (960, 2880, Some("VIm7(9)/I"), "Dm7(9)/F"),
             ]
         );
         assert_eq!(
@@ -397,26 +390,44 @@ mod tests {
                 .iter()
                 .map(|chord| (chord.degree.as_deref(), chord.symbol.as_str()))
                 .collect::<Vec<_>>(),
-            [(Some("IVmaj7/V"), "Bbmaj7/C"), (None, "Dm9/F")]
+            [(Some("IVmaj7/V"), "Bbmaj7/C"), (None, "Dm7(9)/F")]
         );
     }
 
     #[test]
-    fn a_bare_major_quality_is_omitted_and_unknown_roots_keep_no_degree() {
+    fn symbol_input_and_score_notation_share_one_conventional_quality() {
+        // Arrange
+        let key = [section("verse", 0, 3840, "C")];
+        let typed = chord(&["Ab", "C", "E"], Some("Ab"), Some("Bb"), "Ab+/Bb");
+        let scored = chord(&["Ab", "C", "E"], Some("Ab"), Some("Bb"), "b6:aug/b7");
+
+        // Act
+        let named = [naming(&typed, &key, 0), naming(&scored, &key, 0)];
+
+        // Assert
+        for (degree, symbol) in named {
+            assert_eq!(
+                (degree.as_deref(), symbol.as_str()),
+                (Some("bVIaug/bVII"), "Abaug/Bb")
+            );
+        }
+    }
+
+    #[test]
+    fn a_bare_major_quality_is_omitted_and_rootless_or_labeled_chords_keep_their_name() {
         // Act
         let (degree, symbol) = naming(&chord(&["C", "E", "G"], Some("C"), None, "1:maj"), &[], 0);
+        let rootless = naming(&chord(&["C", "E", "G"], None, None, "C E G"), &[], 0);
+        let labeled = naming(
+            &chord(&["A", "B", "D#", "G"], Some("A"), Some("A"), "A Blk"),
+            &[section("verse", 0, 3840, "C")],
+            0,
+        );
 
         // Assert
         assert_eq!((degree.as_deref(), symbol.as_str()), (Some("I"), "C"));
-        assert_eq!(
-            naming(
-                &chord(&["A#", "D", "F"], Some("A#"), None, "Bbmaj7"),
-                &[section("verse", 0, 3840, "C")],
-                0
-            )
-            .0,
-            None
-        );
+        assert_eq!((rootless.0, rootless.1.as_str()), (None, "C E G"));
+        assert_eq!((labeled.0, labeled.1.as_str()), (None, "A Blk"));
     }
 
     fn role(tones: &[&str], root: Option<&str>, pitch_class: u8) -> ChordRole {
