@@ -58,4 +58,35 @@ describe('workspace', () => {
     expect(store.getState().workspace.lower.activeMidiClipId).toBeNull();
     expect(store.getState().workspace.lower.view).toBe('closed');
   });
+
+  it('keeps the presentation mode across workspace resets and Project changes', () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    const store = createSessionStore(api);
+    store.getState().project.acceptBootstrap(structuredClone(api.bootstrapState));
+    store.getState().workspace.setViewMode('showcase');
+    store.getState().workspace.setShowcaseColorMode('velocity');
+
+    // Act
+    store.getState().workspace.reset();
+
+    // Assert
+    expect(store.getState().workspace.viewMode).toBe('showcase');
+    expect(store.getState().workspace.showcaseColorMode).toBe('velocity');
+
+    // Act
+    const boot = structuredClone(store.getState().project.boot!);
+    boot.canonical.projectId = 'other-project';
+    boot.canonical.sequence += 1;
+    boot.projectState.activeProjectId = 'other-project';
+    store.getState().project.acceptActivation({
+      canonical: boot.canonical,
+      projectState: boot.projectState,
+      recovery: boot.recovery,
+    });
+
+    // Assert
+    expect(store.getState().workspace.viewMode).toBe('showcase');
+    expect(store.getState().workspace.showcaseColorMode).toBe('velocity');
+  });
 });

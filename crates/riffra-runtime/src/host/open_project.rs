@@ -21,8 +21,9 @@ pub(crate) struct ProjectCell {
 
 impl ProjectCell {
     pub(crate) fn new(project: OpenProject) -> Self {
+        let canonical = project.core.canonical_state();
         let published = Arc::new(ProjectSnapshot {
-            canonical: project.core.canonical_state(),
+            canonical,
             recovered_from_generation: project.recovered_from_generation,
         });
         Self {

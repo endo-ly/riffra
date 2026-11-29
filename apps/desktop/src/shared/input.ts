@@ -12,6 +12,16 @@ export function isEditableTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
+/** Returns whether the focused control owns the key press through its native activation. */
+export function isInteractiveControlTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  return Boolean(
+    element &&
+    typeof element.closest === 'function' &&
+    element.closest('button, a[href], input, select, textarea, [role="button"]'),
+  );
+}
+
 /** Wheel delta the WebView reports for one mouse-wheel notch. */
 const WHEEL_NOTCH_PIXELS = 100;
 

@@ -4,6 +4,15 @@ use crate::score;
 use crate::score_yaml::export::{ticks, to_quarters};
 use riffra_core::CreativeSession;
 use serde_json::Value;
+use std::sync::{Arc, Mutex, OnceLock};
+
+type LinkedCache = Mutex<Option<(String, Arc<LinkedScore>)>>;
+
+static LINKED_CACHE: OnceLock<LinkedCache> = OnceLock::new();
+
+fn cache() -> &'static LinkedCache {
+    LINKED_CACHE.get_or_init(|| Mutex::new(None))
+}
 
 /// Original Score declarations the Session cannot reconstruct.
 pub(crate) struct LinkedScore {
@@ -12,12 +21,11 @@ pub(crate) struct LinkedScore {
 }
 
 impl LinkedScore {
-    /// Compiles the Score document the Session is linked to.
-    pub(crate) fn load(session: &CreativeSession) -> Option<Self> {
-        let source = session.score_source.as_ref()?;
-        let plan = score::compile(&source.yaml).ok()?;
-        let document = score::parse_document(&source.yaml).ok()?;
-        Some(Self { document, plan })
+    /// Compiles the Score document the Session is linked to, reusing the
+    /// cached compilation when the Score YAML text is unchanged.
+    pub(crate) fn load(session: &CreativeSession) -> Option<Arc<Self>> {
+        let yaml = &session.score_source.as_ref()?.yaml;
+        load_yaml(yaml)
     }
 
     /// Returns the Score form occurrence matching one section start.
@@ -49,4 +57,19 @@ impl LinkedScore {
     pub(crate) fn plan(&self) -> &score::ScorePlan {
         &self.plan
     }
+}
+
+fn load_yaml(yaml: &str) -> Option<Arc<LinkedScore>> {
+    if let Ok(guard) = cache().lock()
+        && let Some((cached, linked)) = guard.as_ref()
+        && cached == yaml
+    {
+        return Some(Arc::clone(linked));
+    }
+    let (document, plan) = score::compile_with_document(yaml).ok()?;
+    let linked = Arc::new(LinkedScore { document, plan });
+    if let Ok(mut guard) = cache().lock() {
+        *guard = Some((yaml.to_owned(), Arc::clone(&linked)));
+    }
+    Some(linked)
 }

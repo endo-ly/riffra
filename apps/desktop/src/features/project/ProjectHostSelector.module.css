@@ -1,7 +1,7 @@
 .selector {
-  flex: 0 1 200px;
-  min-width: 148px;
-  max-width: 240px;
+  flex: 1 1 160px;
+  min-width: 72px;
+  max-width: 220px;
 }
 
 .trigger {

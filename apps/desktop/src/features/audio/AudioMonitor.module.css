@@ -84,7 +84,7 @@
   outline-offset: 2px;
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1280px) {
   .levelMeter {
     display: none;
   }

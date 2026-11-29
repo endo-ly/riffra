@@ -177,7 +177,7 @@ pub(super) struct Export<'a> {
     pub(super) sections: Vec<SongSection>,
     pub(super) tracks: Vec<ExportTrack<'a>>,
     pub(super) kits: BTreeMap<String, Vec<KitMember>>,
-    pub(super) original: Option<LinkedScore>,
+    pub(super) original: Option<std::sync::Arc<LinkedScore>>,
     pub(super) omissions: Vec<ScoreExportOmission>,
     /// Files of the song folder by their relative path, generated or copied at write time.
     pub(super) files: BTreeMap<String, ExportFile>,
@@ -256,7 +256,7 @@ pub(crate) fn plan(
     let clock = Clock::new(&session.arrangement.timebase);
     let song_end = song_end(session, &clock);
     let mut omissions = Vec::new();
-    let sections = clock.sections(session, song_end, original.as_ref(), &mut omissions);
+    let sections = clock.sections(session, song_end, original.as_deref(), &mut omissions);
     let (tracks, mut used) = resolve_tracks(session, &mut omissions);
     let mut export = Export {
         session,
