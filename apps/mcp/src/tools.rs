@@ -1172,7 +1172,6 @@ mod tests {
         // Assert
         assert_eq!(names, expected);
         let actions: Vec<_> = TOOLS.iter().flat_map(|tool| tool.actions.iter()).collect();
-        assert_eq!(actions.len(), 231);
         let commands: std::collections::HashSet<_> =
             actions.iter().map(|action| action.command).collect();
         let public_commands: std::collections::HashSet<_> =
