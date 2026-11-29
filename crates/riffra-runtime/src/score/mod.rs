@@ -2061,7 +2061,40 @@ mod tests {
         assert_eq!(error.path, "drums.beat.parts.drum");
         assert_eq!(
             error.message,
-            "section bars must be a multiple of drum phrase length"
+            "section bars must be a multiple of the phrase length"
+        );
+    }
+
+    #[test]
+    fn comp_and_arp_patterns_take_bar_phrases_and_overrides_like_drums() {
+        let mut doc = expression_document();
+        doc["form"][0]["bars"] = json!(4);
+        doc["sections"]["a"] = json!({"chords":["1:maj","1:maj","1:maj","1:maj"],
+        "comp":{"keys":"pulse"},"arp":{"instrument":"arp","pattern":"walk"}});
+        for id in ["keys", "arp"] {
+            doc["instruments"][id] = json!({"external":true});
+        }
+        doc["comp"] = json!({"pulse":{
+            "pattern":["x . . . | . . . . | . . . . | . . . .", ". . . . | x . . . | . . . . | . . . ."],
+            "overrides":[{"when":{"bars":["last"]},"pattern":". . . . | . . . . | x . . . | . . . ."}]}});
+        doc["arps"] = json!({"walk":{
+            "order":["0 . . . | . . . . | . . . . | . . . .", ". 1 . . | . . . . | . . . . | . . . ."],
+            "overrides":[{"when":{"every":4},"order":". . . . | . . . . | . . . . | 2 . . ."}]}});
+        let starts = |plan: &ScorePlan, id: &str| {
+            let mut starts: Vec<_> = notes(plan, id).into_iter().map(|n| n.0).collect();
+            starts.dedup();
+            starts
+        };
+        let plan = compile(&doc.to_string()).unwrap();
+        assert_eq!(starts(&plan, "keys"), [q(0, 1), q(5, 1), q(8, 1), q(14, 1)]);
+        assert_eq!(starts(&plan, "arp"), [q(0, 1), q(17, 4), q(8, 1), q(15, 1)]);
+        doc["form"][0]["bars"] = json!(3);
+        doc["sections"]["a"]["chords"] = json!(["1:maj", "1:maj", "1:maj"]);
+        let error = compile(&doc.to_string()).unwrap_err();
+        assert_eq!(error.path, "comp.pulse");
+        assert_eq!(
+            error.message,
+            "section bars must be a multiple of the phrase length"
         );
     }
 

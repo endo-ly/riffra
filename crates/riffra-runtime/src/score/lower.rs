@@ -1320,16 +1320,9 @@ impl Builder<'_> {
         for (i, length) in s.bars.iter().enumerate() {
             let mut parts = object(required(&groove, "parts", path)?, path)?.clone();
             for (id, part) in &mut parts {
-                if let Some(list) = part.as_array() {
-                    let p = format!("drums.{name}.parts.{id}");
-                    if list.is_empty() || !s.bars.len().is_multiple_of(list.len()) {
-                        return Err(Error::new(
-                            p,
-                            "section bars must be a multiple of drum phrase length",
-                        ));
-                    }
-                    *part = list[i % list.len()].clone();
-                }
+                let p = format!("drums.{name}.parts.{id}");
+                let bar = phrase_bar(part, i, s.bars.len(), &p)?.to_owned();
+                *part = Value::String(bar);
             }
             let mut overridden = BTreeSet::new();
             if let Some(overrides) = groove.get("overrides") {
@@ -1390,20 +1383,34 @@ impl Builder<'_> {
         let pattern = if name == "hold" {
             None
         } else {
-            Some(
-                self.doc["comp"]
-                    .get(name)
-                    .ok_or_else(|| Error::new(path, "undefined comp pattern"))?,
-            )
+            let material = self.doc["comp"]
+                .get(name)
+                .ok_or_else(|| Error::new(path, "undefined comp pattern"))?;
+            Some(if material.is_object() {
+                (
+                    required(material, "pattern", path)?,
+                    material.get("overrides"),
+                )
+            } else {
+                (material, None)
+            })
         };
         let floor = signed_int(self.instrument(id)?, "voicing_floor_midi", 48, path)?;
         let mut previous = None;
         let mut attacks = Vec::new();
         let mut cursor = s.start.clone();
-        for length in &s.bars {
-            if let Some(pattern) = &pattern {
+        for (i, length) in s.bars.iter().enumerate() {
+            if let Some((base, overrides)) = pattern {
+                let text = bar_pattern(
+                    base,
+                    overrides,
+                    "pattern",
+                    i,
+                    s.bars.len(),
+                    &format!("comp.{name}"),
+                )?;
                 let cells = self
-                    .grid(s, string(pattern, path)?, length, false, id)
+                    .grid(s, text, length, false, id)
                     .map_err(|e| e.at(path))?;
                 for span in spans(cells, path)? {
                     if span.token != "x" {
@@ -1477,8 +1484,9 @@ impl Builder<'_> {
     }
     fn arp(&mut self, s: &Section, v: &Value, velocity: i64, path: &str) -> Result<()> {
         let id = text_field(v, "instrument", path)?;
+        let name = text_field(v, "pattern", path)?;
         let pattern = self.doc["arps"]
-            .get(text_field(v, "pattern", path)?)
+            .get(name)
             .ok_or_else(|| Error::new(path, "undefined arp pattern"))?;
         let retrigger = pattern.get("retrigger_each_step").map_or(Ok(true), |v| {
             v.as_bool()
@@ -1490,11 +1498,20 @@ impl Builder<'_> {
             optional_int(self.instrument(id)?, "voicing_floor_midi", 48, path)?,
             path,
         )?;
+        let order = required(pattern, "order", path)?;
         let mut cursor = s.start.clone();
         let mut cells = Vec::new();
-        for length in &s.bars {
+        for (i, length) in s.bars.iter().enumerate() {
+            let text = bar_pattern(
+                order,
+                pattern.get("overrides"),
+                "order",
+                i,
+                s.bars.len(),
+                &format!("arps.{name}.order"),
+            )?;
             for (at, unit, token) in self
-                .grid(s, text_field(pattern, "order", path)?, length, false, id)
+                .grid(s, text, length, false, id)
                 .map_err(|e| e.at(path))?
             {
                 cells.push((&cursor + &at, unit, token));
@@ -2840,6 +2857,48 @@ fn bar_number(v: &Value, length: usize, path: &str) -> Result<usize> {
     }
     Ok(n)
 }
+/// Returns bar `bar` (0-based) of a bar pattern: one bar string that every
+/// bar repeats, or a list of N bar strings that repeats as an N-bar phrase.
+fn phrase_bar<'a>(value: &'a Value, bar: usize, bars: usize, path: &str) -> Result<&'a str> {
+    let Some(list) = value.as_array() else {
+        return string(value, path);
+    };
+    if list.is_empty() || !bars.is_multiple_of(list.len()) {
+        return Err(Error::new(
+            path,
+            "section bars must be a multiple of the phrase length",
+        ));
+    }
+    string(&list[bar % list.len()], path)
+}
+
+/// Returns bar `bar` of a comp or arp pattern, replaced by the `key` string
+/// of the one override whose `when` selects that bar.
+fn bar_pattern<'a>(
+    base: &'a Value,
+    overrides: Option<&'a Value>,
+    key: &str,
+    bar: usize,
+    bars: usize,
+    path: &str,
+) -> Result<&'a str> {
+    let mut selected = None;
+    for v in overrides
+        .map(|list| array(list, path))
+        .transpose()?
+        .into_iter()
+        .flatten()
+    {
+        if condition(&v["when"], bar + 1, bars, path)? {
+            if selected.is_some() {
+                return Err(Error::new(path, "multiple overrides target the same bar"));
+            }
+            selected = Some(text_field(v, key, path)?);
+        }
+    }
+    selected.map_or_else(|| phrase_bar(base, bar, bars, path), Ok)
+}
+
 fn condition(v: &Value, bar: usize, length: usize, path: &str) -> Result<bool> {
     let map = object(v, path)?;
     if map.len() != 1 {

@@ -350,7 +350,14 @@ pub(super) fn validate_structure(doc: &Value) -> Result<()> {
             if name == "hold" {
                 return Err(Error::new("comp.hold", "hold is a reserved comp pattern"));
             }
-            string(value, &format!("comp.{name}"))?;
+            let p = format!("comp.{name}");
+            if value.is_object() {
+                fields(value, &["pattern", "overrides"], &p)?;
+                bar_strings(required(value, "pattern", &p)?, &format!("{p}.pattern"))?;
+                validate_overrides(value, "pattern", &p)?;
+            } else {
+                bar_strings(value, &p)?;
+            }
         }
     }
     if let Some(melodies) = doc.get("melodies") {
@@ -930,7 +937,12 @@ fn validate_materials(doc: &Value) -> Result<()> {
     for (key, allowed) in [
         (
             "arps",
-            vec!["order", "voicing_floor_midi", "retrigger_each_step"],
+            vec![
+                "order",
+                "overrides",
+                "voicing_floor_midi",
+                "retrigger_each_step",
+            ],
         ),
         ("counters", vec!["when", "cell"]),
     ] {
@@ -1010,23 +1022,45 @@ fn material_ref(doc: &Value, category: &str, value: &Value, path: &str) -> Resul
 fn validate_parts(doc: &Value, parts: &Value, path: &str, phrases: bool) -> Result<()> {
     for (id, value) in object(parts, path)? {
         instrument_ref(doc, &Value::String(id.clone()), path)?;
-        if let Some(list) = value.as_array().filter(|_| phrases) {
-            if list.is_empty() {
-                return Err(Error::new(path, "drum phrase must not be empty"));
-            }
-            for item in list {
-                string(item, path)?;
-            }
+        if phrases {
+            bar_strings(value, path)?;
         } else {
             string(value, path)?;
         }
     }
     Ok(())
 }
+/// Checks a bar pattern: one bar string, or a non-empty list of bar strings.
+fn bar_strings(value: &Value, path: &str) -> Result<()> {
+    let Some(list) = value.as_array() else {
+        return string(value, path).map(|_| ());
+    };
+    if list.is_empty() {
+        return Err(Error::new(path, "phrase must not be empty"));
+    }
+    for item in list {
+        string(item, path)?;
+    }
+    Ok(())
+}
+/// Checks `overrides: [{when, <key>: <bar string>}]` on a comp or arp pattern.
+fn validate_overrides(value: &Value, key: &str, path: &str) -> Result<()> {
+    let Some(list) = value.get("overrides") else {
+        return Ok(());
+    };
+    for (i, v) in array(list, path)?.iter().enumerate() {
+        let p = format!("{path}.overrides[{i}]");
+        fields(v, &["when", key], &p)?;
+        string(required(v, key, &p)?, &p)?;
+        validate_bar_condition(required(v, "when", &p)?, &format!("{p}.when"))?;
+    }
+    Ok(())
+}
 fn validate_material(category: &str, value: &Value, path: &str) -> Result<()> {
     match category {
         "arps" => {
-            text_field(value, "order", path)?;
+            bar_strings(required(value, "order", path)?, &format!("{path}.order"))?;
+            validate_overrides(value, "order", path)?;
             if let Some(retrigger) = value.get("retrigger_each_step")
                 && !retrigger.is_boolean()
             {
