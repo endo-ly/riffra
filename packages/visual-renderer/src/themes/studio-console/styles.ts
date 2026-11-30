@@ -231,13 +231,19 @@ export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
   flex-shrink: 0;
 }
 
-/* 9:16: the whole theme is drawn at 1.5x so labels read on a phone, with the Circle of Fifths on top and the timeline filling the rest. */
+/*
+ * 9:16 draws the whole theme at 1.5x so labels read on a phone. The key, the
+ * Circle of Fifths, and the color key stand on one centered axis above the
+ * timeline. The top 168px and the bottom 240px of 1080 x 1920 stay clear for
+ * the status bar and the player's controls.
+ */
 .sc-root[data-layout="9:16"] {
   zoom: 1.5;
 }
 
 .sc-root[data-layout="9:16"] .sc-frame {
   margin-top: 8.75cqh;
+  margin-bottom: 12.5cqh;
 }
 
 .sc-root[data-layout="9:16"] .sc-main {
@@ -251,65 +257,36 @@ export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
 
 .sc-root[data-layout="9:16"] .sc-side {
   grid-row: 1;
-  display: grid;
-  grid-template-columns: 290px auto;
-  justify-content: center;
-  align-content: center;
-  column-gap: 40px;
-  row-gap: 0;
-  padding: 20px 32px;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 24px 20px;
   border-left: 0;
   border-bottom: 1px solid ${P.line.panel};
   overflow: hidden;
 }
 
-.sc-root[data-layout="9:16"] .sc-circle {
-  grid-column: 1;
-  grid-row: 1 / span 2;
+.sc-root[data-layout="9:16"] .sc-key-tonic {
+  font-size: 30px;
 }
 
 .sc-root[data-layout="9:16"] .sc-circle-svg {
-  width: 290px;
-  height: 290px;
-}
-
-.sc-root[data-layout="9:16"] .sc-key {
-  grid-column: 2;
-  grid-row: 1;
-  align-self: end;
-  align-items: flex-start;
-}
-
-.sc-root[data-layout="9:16"] .sc-key-tonic {
-  font-size: 48px;
-}
-
-.sc-root[data-layout="9:16"] .sc-key-scale {
-  font-size: 20px;
+  width: 270px;
+  height: 270px;
 }
 
 .sc-root[data-layout="9:16"] .sc-color-key {
-  grid-column: 2;
-  grid-row: 2;
-  align-self: start;
-  padding-top: 18px;
+  padding-top: 0;
   border-top: 0;
 }
 
 .sc-root[data-layout="9:16"] .sc-legend {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
+  flex-direction: row;
+  gap: 22px;
 }
 
 .sc-root[data-layout="9:16"] .sc-legend-item {
-  font-size: 16px;
-  line-height: 20px;
-  gap: 10px;
-}
-
-.sc-root[data-layout="9:16"] .sc-legend-swatch {
-  width: 10px;
-  height: 10px;
+  font-size: 13px;
+  line-height: 16px;
+  gap: 7px;
 }
 `;

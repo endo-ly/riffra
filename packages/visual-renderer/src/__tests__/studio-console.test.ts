@@ -158,7 +158,7 @@ describe('studio-console theme', () => {
     expect(STUDIO_CONSOLE_STYLES).not.toContain('var(--');
   });
 
-  it('bundles its three fonts and draws a 9:16 frame at 1.5x below a clear top band', () => {
+  it('bundles its three fonts and draws a 9:16 frame at 1.5x between clear top and bottom bands', () => {
     // Arrange
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -174,7 +174,7 @@ describe('studio-console theme', () => {
     }
     expect(STUDIO_CONSOLE_STYLES).toMatch(/\.sc-root\[data-layout="9:16"\] \{\s*zoom: 1\.5;/);
     expect(STUDIO_CONSOLE_STYLES).toMatch(
-      /\.sc-root\[data-layout="9:16"\] \.sc-frame \{\s*margin-top: 8\.75cqh;\s*\}/,
+      /\.sc-root\[data-layout="9:16"\] \.sc-frame \{\s*margin-top: 8\.75cqh;\s*margin-bottom: 12\.5cqh;\s*\}/,
     );
     expect(container.querySelector('.sc-root > .sc-frame > .sc-main')).not.toBeNull();
 
