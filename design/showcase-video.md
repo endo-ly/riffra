@@ -12,7 +12,7 @@ Riffra Desktop の Showcase を画面収録に使えるようにし、Showcase �
 
 1. **Showcase で見ている画面と、外部で作った動画を一致させる。** 同じレンダラー・同じフォント・同じ画面寸法で描けるようにする。
 2. **動画づくりに要る Riffra の成果物を、Riffra の形のまま渡す。** 可視化データ・それを描くレンダラー・完成 WAV を書き出す。どの動画ツールでどう組むかは Riffra は知らない。
-3. **Desktop で収録できる表示を用意する。** 画面枠（`Free` / `16:9` / `9:16`）とクリーン表示で、そのまま画面収録に使える。
+3. **Desktop で収録できる表示を用意する。** 画面枠（`Fit` / `16:9` / `9:16`）とクリーン表示で、そのまま画面収録に使える。
 
 ### 1.2 責務の境界
 
@@ -230,25 +230,27 @@ mount(container: HTMLElement, snapshot: VisualSnapshot): Promise<void>;
 
 解決前に `unmount` された場合も Promise は解決し、描画はしない。Desktop の `ShowcaseStage` は `void theme.mount(...)` として結果を待たない。
 
-### 4.3 `9:16` のセーフエリア
+### 4.3 `9:16` の構図
 
-縦型動画は、配信アプリが画面の上端と下部に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 168px と、1330px より下を空けて描く。
+縦型動画は、配信アプリが画面の上端に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 168px を空け、その下を使い切る。下部の配信アプリの表示の帯には、音符とリズムの点だけが描かれる。
 
-- `.sc-root` を `container-type: size` にし、ヘッダーと本体を新しい要素 `.sc-frame` で包む（`.sc-root > .sc-frame > header, main`）。
-- `.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 8.75cqh; margin-bottom: 30.73cqh;`（168 / 1920 と 590 / 1920）を与える。空けた領域はテーマの面の色のまま、何も描かない。
+- テーマ全体を `zoom: 1.5` で描く。スマートフォンの画面で文字が読める大きさになる。
+- 上に五度圏・調・色の凡例を置き、タイムラインを残りの高さいっぱい（画面の下端まで）に広げる。五度圏は左、調と凡例は右に並べる。
+- `.sc-root` を `container-type: size` にし、本体を新しい要素 `.sc-frame` で包む（`.sc-root > .sc-frame > main`）。`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 8.75cqh;`（168 / 1920）を与える。`zoom` した `.sc-root` の中で測るので、物理 168px が保たれる。空けた領域はテーマの面の色のまま、何も描かない。
+- タイムラインの Canvas は、実ピクセルの倍率を `devicePixelRatio × currentCSSZoom` にして、`zoom` しても鮮明に描く。
 - `16:9` と `free` の配置は変えない。
 
 ### 4.4 外部から使う API
 
 `dist/index.js` の公開 API はそのまま変えない。外部の動画ツールから使うのは次の 3 つである。
 
-| 用途            | API                                                                                                                                                   |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Showcase を描く | `createStudioConsoleTheme()` の `mount(container, snapshot)`（準備完了を待つ）と `render(snapshot, timeSec, { colorMode, layout, showHeader: true })` |
-| 時刻で引く      | `findSectionAt`・`findChordIndexAt`・`findTempoAt`・`findFirstAtOrAfter`・`derivePulseLanes`                                                          |
-| 表示を整える    | `formatMusicSymbol`・`formatScaleLabel`                                                                                                               |
+| 用途            | API                                                                                                                                 |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Showcase を描く | `createStudioConsoleTheme()` の `mount(container, snapshot)`（準備完了を待つ）と `render(snapshot, timeSec, { colorMode, layout })` |
+| 時刻で引く      | `findSectionAt`・`findChordIndexAt`・`findTempoAt`・`findFirstAtOrAfter`・`derivePulseLanes`                                        |
+| 表示を整える    | `formatMusicSymbol`・`formatScaleLabel`                                                                                             |
 
-`onSeek` と `onColorModeChange` を渡さなければ、クリックシークも色分けの選択欄も出ない。`render` は `timeSec` だけで決まるので、時刻を指定して 1 フレームずつ撮るツールからも呼べる。
+テーマはヘッダー（曲名・セクション・BPM）を持たない。`onSeek` と `onColorModeChange` を渡さなければ、クリックシークも色分けの選択欄も出ない。`render` は `timeSec` だけで決まるので、時刻を指定して 1 フレームずつ撮るツールからも呼べる。
 
 ---
 
@@ -299,20 +301,20 @@ Showcase では取り消し・やり直しを使わないので、その位置�
 
 ```text
 Edit     : [Project ▾] [↶ ↷]             | [Rig] | [✎ ▣] [Transport] [Audio]
-Showcase : [Project ▾] [▭ ▬ ▯] [⛶] [⇪]  | [Rig] | [✎ ▣] [Transport] [Audio]
-                       枠       クリーン 書き出し
+Showcase : [Project ▾] [Fit 16:9 9:16] [⛶] [⇪]  | [Rig] | [✎ ▣] [Transport] [Audio]
+                       枠（文字）     クリーン 書き出し
 ```
 
 新しいコンポーネント `apps/desktop/src/features/showcase/ShowcaseControls.tsx` を置く。`GlobalControlBar` は `viewMode === 'showcase'` のとき、`historyControls` の代わりにこれを出す。
 
-| ボタン                                          | `aria-label`             | `title`                                        | 動き                                                             |
-| ----------------------------------------------- | ------------------------ | ---------------------------------------------- | ---------------------------------------------------------------- |
-| 枠（3 つ、`role="group"` `aria-label="Frame"`） | `Free` / `16:9` / `9:16` | `Fit the window` / `16:9 frame` / `9:16 frame` | `setShowcaseFrame`。選んでいる枠が `aria-pressed` でアクセント色 |
-| クリーン表示                                    | `Clean display`          | `Clean display (H)`                            | `setShowcaseClean(true)`                                         |
-| 書き出し                                        | `Export for Video`       | `Export for Video`                             | §6.5                                                             |
+| ボタン                                                        | `aria-label`            | `title`                                        | 動き                                                             |
+| ------------------------------------------------------------- | ----------------------- | ---------------------------------------------- | ---------------------------------------------------------------- |
+| 枠（3 つ、`role="group"` `aria-label="Frame"`、文字のボタン） | `Fit` / `16:9` / `9:16` | `Fit the window` / `16:9 frame` / `9:16 frame` | `setShowcaseFrame`。選んでいる枠が `aria-pressed` でアクセント色 |
+| クリーン表示                                                  | `Clean display`         | `Clean display (H)`                            | `setShowcaseClean(true)`                                         |
+| 書き出し                                                      | `Export for Video`      | `Export for Video`                             | §6.5                                                             |
 
-- 見た目は既存の `historyControls` / `viewModeControls` と同じ密度のアイコンボタンにする。
-- `Icon.tsx` に `frameFree`・`frameLandscape`・`framePortrait`・`cleanDisplay`・`exportVideo` を足す。既存のアイコンと同じ 24 × 24 の塗りのパスで描く。
+- 見た目は既存の `historyControls` / `viewModeControls` と同じ密度のボタンにし、`GlobalControlBar.module.css` の同じ規則で整える。枠のボタンだけは、アイコンではなく短い文字（`Fit` / `16:9` / `9:16`）で、高さは `--size-control-dense`、文字は `--font-size-small` とする。
+- `Icon.tsx` に `cleanDisplay`・`exportVideo` を足す。既存のアイコンと同じ 24 × 24 の塗りのパスで描く。
 - 枠とクリーン表示は Host に依存しないので常に押せる。書き出しは、Host が使えないとき・Project の切替中・Background Job の実行中（`state.jobs.active` がある）に無効にする。
 
 ### 6.3 クリーン表示
@@ -320,7 +322,8 @@ Showcase : [Project ▾] [▭ ▬ ▯] [⛶] [⇪]  | [Rig] | [✎ ▣] [Transpo
 画面収録のために、Showcase 以外をすべて隠す。
 
 - `AppShell` は `selectShowcaseClean` が真のとき `GlobalControlBar` と `NoticeBar` を描かない。`.appShell` に `clean` クラスを付け、`grid-template-rows: minmax(0, 1fr)` と `grid-template-areas: 'body'` にする。`WorkspaceWait` と `ToastStack` は残す。
-- 戻すのは `H`（§6.6）と、`V` で Edit へ移ったとき（§6.1）。`Esc` は使わない。`Modal` の `Esc` 処理は開いたときに `window` へ登録されるため、アプリのショートカットより後に動く。`Esc` を使うと、Command Palette を閉じる操作でクリーン表示まで戻ってしまう。
+- 戻すのは、画面上の `Exit clean display` ボタン、`H`（§6.6）、`V` で Edit へ移ったとき（§6.1）。`Esc` は使わない。`Modal` の `Esc` 処理は開いたときに `window` へ登録されるため、アプリのショートカットより後に動く。`Esc` を使うと、Command Palette を閉じる操作でクリーン表示まで戻ってしまう。
+- `Exit clean display` ボタン（`apps/desktop/src/features/showcase/CleanDisplayExit.tsx`）は、クリーン表示のあいだ `ShowcaseWorkspace` の区画の右上（`--space-3` の余白）に置く。アイコン `close` と文字 `Exit clean display` を持ち、`aria-label` は `Exit clean display`、`title` は `Exit clean display (H)`、押すと `setShowcaseClean(false)`。収録に映らないよう、区画の上でポインターが動いたときだけ現れ、最後の動きから 2000 ms後と、ポインターが区画を出たときに隠れる。
 - Command Palette の `VIEW` に、Showcase のときだけ `Clean display`（説明 `Hide everything but the Showcase`、実行で `setShowcaseClean(true)`）を足す。
 
 ### 6.4 画面枠
@@ -335,7 +338,7 @@ Showcase : [Project ▾] [▭ ▬ ▯] [⛶] [⇪]  | [Rig] | [✎ ▣] [Transpo
 
 - 1920 × 1080 / 1080 × 1920 でテーマを組み、縮小して見せる。外部で同じ寸法の動画を作れば、文字の大きさと配置の比率が一致する。
 - 倍率は作業領域の `ResizeObserver` から求める。枠の外は `--color-bg-app`。
-- テーマへ渡す `ViewState` は `layout: showcaseFrame`、`showHeader: showcaseFrame !== 'free' || clean`。動画の枠で見るときと収録するときは、テーマのヘッダー（曲名・セクション・BPM）を出す。`free` の通常表示では、上部バーと重なるので出さない。
+- テーマへ渡す `ViewState` は `layout: showcaseFrame`。色分けの選択欄（`onColorModeChange`）は、`showcaseFrame === 'free' && !clean` のときだけ渡す。動画の枠とクリーン表示は凡例だけを出すので、選択欄が収録に映らず、フォーカスを持ち続けることもない。
 - クリックシークは変換後の矩形で位置を求めているので、縮小しても正しく働く。
 
 ### 6.5 `Export for Video`
@@ -361,7 +364,7 @@ Showcase : [Project ▾] [▭ ▬ ▯] [⛶] [⇪]  | [Rig] | [✎ ▣] [Transpo
 
 ### 6.6 ショートカット
 
-`apps/desktop/src/app/hooks/useAppShortcuts.ts` に、既存の `V` と同じ条件（`!event.defaultPrevented`・修飾キーなし・`!event.repeat`・入力中でない）で追加する。
+`apps/desktop/src/app/hooks/useAppShortcuts.ts` で、`V` と `H` を `onKey` の先頭（Host の準備と Workspace Wait の判定より前）で処理する。どちらも表示を変えるだけの操作で、ボタンと同じく Host の状態に左右されない。キーは `event.code`（`KeyV` / `KeyH`）で照合し、日本語 IME が有効で `event.key` が `Process` になっていても働く。条件は `!event.defaultPrevented`・修飾キーなし・`!event.repeat`・入力中でない。
 
 | キー | 条件                      | 動き                       |
 | ---- | ------------------------- | -------------------------- |
@@ -378,7 +381,7 @@ Showcase 中は PC キーボード演奏（`useLivePlay`）を持つ `EditorWork
 - `project export-visual <path>`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む。
 - 完成 WAV は `render start --output-path <path>/master.wav` で同じフォルダへ書き出せる。データと音がずれないよう、2 つの間に Project を編集しない。
 - 動画にするとき:
-  - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout, showHeader: true })` を呼ぶ。描画は `t` だけで決まる。
+  - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout })` を呼ぶ。描画は `t` だけで決まる。
   - Showcase と同じ見た目にするには、`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の要素に `mount` する。
   - 独自の映像を作るときは、`visual.json` の `beats`・`drumLanes` の打点・`sections` の境界・`chords` の区間・ノートの `lyric` を演出のきっかけに使える。時刻で引く関数（`findSectionAt` など）も同じモジュールから import できる。
 
@@ -399,15 +402,15 @@ Showcase 中は PC キーボード演奏（`useLivePlay`）を持つ `EditorWork
 
 ## 9. テスト観点
 
-| 層         | 置き場所                                                        | 確かめること                                                                                                                                                                                                                                                                                                                                                                            |
-| ---------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rust       | `crates/riffra-runtime/src/visual/mod.rs`                       | クリップのある Project で §3.1 のファイルが書かれ、`visual.json` が `snapshot_optional` と一致し、リソースのファイルがそのままコピーされること。既存のフォルダ・空の Project・リソースの欠落を、書き始める前に拒否して何も作らないこと                                                                                                                                                  |
-| Rust       | `crates/riffra-runtime/src/dispatcher/project.rs`               | 既存の `project.export-visual` のテストを、フォルダの書き出しに置き換える                                                                                                                                                                                                                                                                                                               |
-| CLI        | `apps/cli/src/args.rs`                                          | `project export-visual <path>` が `ProjectExportVisualParams { path }` に変換されること                                                                                                                                                                                                                                                                                                 |
-| CLI        | `apps/cli/src/resources.rs`                                     | `RIFFRA_SHOWCASE_RESOURCES_ROOT` の上書きと空文字の拒否、実行ファイルの隣の既定値                                                                                                                                                                                                                                                                                                       |
-| レンダラー | `packages/visual-renderer/src/__tests__/studio-console.test.ts` | `mount` の Promise がフォントの読み込みと最初の計測の後で解決すること、`9:16` で `.sc-frame` に上下の余白が付くこと、スタイルに 3 つの `@font-face` が入ること。jsdom には `document.fonts` が無いので、`load` を持つスタブを `document` に定義する                                                                                                                                     |
-| Desktop    | `apps/desktop/src/test/features/showcase/`                      | Showcase で上部バーに枠・クリーン表示・書き出しが出て、履歴のボタンが消えること。`H` でクリーン表示が切り替わり、上部バーと NoticeBar が消えること。`V` で Edit へ戻るとクリーン表示も戻ること。枠で `layout` と `showHeader` が変わること。書き出しが `exportVisual` の後に `master.wav` への `startRenderJob` を呼ぶこと。テーマを mount するので `document.fonts` のスタブを定義する |
-| Desktop    | `apps/desktop/src/test/shared/`                                 | `joinPath` が `\` と `/` の区切りを保ち、末尾の区切りを重ねないこと                                                                                                                                                                                                                                                                                                                     |
+| 層         | 置き場所                                                        | 確かめること                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rust       | `crates/riffra-runtime/src/visual/mod.rs`                       | クリップのある Project で §3.1 のファイルが書かれ、`visual.json` が `snapshot_optional` と一致し、リソースのファイルがそのままコピーされること。既存のフォルダ・空の Project・リソースの欠落を、書き始める前に拒否して何も作らないこと                                                                                                                                                                                                                                                        |
+| Rust       | `crates/riffra-runtime/src/dispatcher/project.rs`               | 既存の `project.export-visual` のテストを、フォルダの書き出しに置き換える                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| CLI        | `apps/cli/src/args.rs`                                          | `project export-visual <path>` が `ProjectExportVisualParams { path }` に変換されること                                                                                                                                                                                                                                                                                                                                                                                                       |
+| CLI        | `apps/cli/src/resources.rs`                                     | `RIFFRA_SHOWCASE_RESOURCES_ROOT` の上書きと空文字の拒否、実行ファイルの隣の既定値                                                                                                                                                                                                                                                                                                                                                                                                             |
+| レンダラー | `packages/visual-renderer/src/__tests__/studio-console.test.ts` | `mount` の Promise がフォントの読み込みと最初の計測の後で解決すること、`9:16` で `zoom` と `.sc-frame` の上の余白が付くこと、スタイルに 3 つの `@font-face` が入ること。jsdom には `document.fonts` が無いので、`load` を持つスタブを `document` に定義する                                                                                                                                                                                                                                   |
+| Desktop    | `apps/desktop/src/test/features/showcase/`                      | Showcase で上部バーに枠・クリーン表示・書き出しが出て、履歴のボタンが消えること。クリーン表示で上部バーと NoticeBar が消え、ポインターを動かすと現れる `Exit clean display` ボタン・`event.code` の `H`（IME 中の `key: 'Process'` を含む）・`V` で戻ること。枠で `layout` が変わり、色分けの選択欄が `Fit` のクリーン表示でないときだけ出ること。書き出しが `exportVisual` の後に `master.wav` への `startRenderJob` を呼ぶこと。テーマを mount するので `document.fonts` のスタブを定義する |
+| Desktop    | `apps/desktop/src/test/shared/`                                 | `joinPath` が `\` と `/` の区切りを保ち、末尾の区切りを重ねないこと                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 ---
 
@@ -432,6 +435,6 @@ Showcase 中は PC キーボード演奏（`useLivePlay`）を持つ `EditorWork
 
 見た目は部品単体ではなく、Desktop の全体 CSS を読み込んだ実アプリと実際の曲で確かめる。
 
-1. Desktop で実際の曲を開き、Showcase の `Free` / `16:9` / `9:16` とクリーン表示のスクリーンショットを撮る。`9:16` の上下の余白と、フォント（`♭` `♯` を含むコード名）を確かめる。
+1. Desktop で実際の曲を開き、Showcase の `Fit` / `16:9` / `9:16` とクリーン表示のスクリーンショットを撮る。`9:16` の上の余白と構図（五度圏が上、タイムラインが下端まで）、上部バーを狭めたときの重なりが無いことと、フォント（`♭` `♯` を含むコード名）を確かめる。
 2. 同じ曲を `Export for Video` で書き出し、`visual.json`・`visual-renderer.js`・`OFL-*.txt`・`master.wav` がそろうことを確かめる。
 3. リポジトリの外の作業用ディレクトリで、書き出したフォルダを使う最小の動画を外部の動画ツール（HyperFrames）で作る。`16:9` と `9:16` の両方で、コードの変わり目を含む 3 つの時刻のフレームが、1 の同じ時刻のスクリーンショットと同じ配置・同じ字形であることを確かめる。この動画のファイルはリポジトリに入れない。

@@ -183,7 +183,7 @@ Score YAML から Project を作ると、Project はそのファイルへリン�
 - `project export-visual <path>`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む
   - 完成 WAV は `render start --output-path <path>/master.wav` で同じフォルダへ書き出せる。データと音がずれないよう、2 つの間に Project を編集しない
   - 動画にするとき:
-    - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout, showHeader: true })` を呼ぶ。描画は `t` だけで決まる
+    - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout })` を呼ぶ。描画は `t` だけで決まる
     - Showcase と同じ見た目にするには、`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の要素に `mount` する
     - 独自の映像を作るときは、`visual.json` の `beats`・`drumLanes` の打点・`sections` の境界・`chords` の区間・ノートの `lyric` を演出のきっかけに使える。時刻で引く関数（`findSectionAt` など）も同じモジュールから import できる
 - `score validate <path>`: Project を作らずに文法・参照・音源・ミックス・オートメーション・音声を診断する。`--bind` を受け取る

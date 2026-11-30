@@ -191,8 +191,6 @@ export type VisualLayout = '16:9' | '9:16' | 'free';
 export interface ViewState {
   colorMode: ColorMode;
   layout?: VisualLayout;
-  /** ホストが曲名などを別に出しているときは false にできる。既定 true。 */
-  showHeader?: boolean;
   /** ピアノロール等のクリックシークを親へ通知する任意のコールバック。 */
   onSeek?: (timeSec: number) => void;
   /** テーマ内の色分け切替を親へ通知する任意のコールバック。 */
@@ -272,11 +270,9 @@ export interface VisualTheme {
 
 Inter と JetBrains Mono の Latin には `♭` `♯` が無いため、臨時記号は `Riffra Music` で描く。Latin 以外の文字は表示する環境の `sans-serif` / `monospace` に任せる。`mount` は、`document.fonts.load` で 3 つの読み込みを待ってからタイムラインを描き直し、最初の `ResizeObserver` の測定を待って解決する。解決前に `unmount` されても解決し、描画はしない。
 
-**`9:16` のセーフエリア**: 縦型動画は、配信アプリが画面の上端と下部に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 168px と 1330px より下を空ける。`.sc-root` は `container-type: size`、ヘッダーと本体は `.sc-frame` で包み、`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 8.75cqh; margin-bottom: 30.73cqh;` を与える。空けた領域はテーマの面の色のままにする。`16:9` と `free` の配置は変えない。
+**`9:16` の構図**: 縦型動画は、配信アプリが画面の上端に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 168px を空け、その下を使い切る。テーマ全体を `zoom: 1.5` で描いて文字をスマートフォンで読める大きさにし、上に五度圏（左）と調・色の凡例（右）、残りの高さいっぱいにタイムラインを置く。`.sc-root` は `container-type: size`、本体は `.sc-frame` で包み、`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 8.75cqh;` を与える（`zoom` した `.sc-root` の中で測るので物理 168px になる）。タイムラインの Canvas の実ピクセルは `devicePixelRatio × currentCSSZoom` で作る。空けた領域はテーマの面の色のままにする。`16:9` と `free` の配置は変えない。テーマはヘッダー（曲名・セクション・BPM）を持たない。
 
-1. **ヘッダー（`state.showHeader !== false` のとき）**
-   - 曲タイトル、現在セクション名、現在 BPM。調はサイドカラムの調の表示が示す。
-2. **タイムライン（Canvas 2D）**
+1. **タイムライン（Canvas 2D）**
    - 上から、小節番号のルーラー・コードレーン・ピアノロール・CC64 サブレーン・リズム行の帯を 1 枚の Canvas に重ね、すべて同じ時間軸で再生ヘッドを基準にスクロールさせる。小節線と拍線は全帯を貫く。
    - 左端の溝（ガター）に、ピアノロールの帯では鍵盤、リズム行の帯では行名を置く。
    - **コードレーン**: 各コードを `startSec`〜`endSec` の幅のブロックとして描く。小節線とコードの区切りが揃うので、コードの長さと小節の関係がそのまま見える。
@@ -292,12 +288,12 @@ Inter と JetBrains Mono の Latin には `♭` `♯` が無いため、臨時�
    - **CC64 サブレーン**: 非ドラムトラックの `sustain` 区間を描く。
    - **リズム行**: `derivePulseLanes` の各行を縦に並べ、打点を発音時刻の位置に置く。打点は 16 分音符幅を基本とし、縦より細くならないよう幅を確保する。16 分音符の間隔が詰まる表示幅では打点を縮めて、隣と重ならないようにする。`accent` は色と強調で区別する。行名はガターに置き、行を交互に淡く塗り分ける。
    - **クリックシーク**: `state.onSeek` が指定されているとき、クリック X 座標に対応する `timeSec`（`0..durationSec` へクランプ）を通知する。
-3. **サイドカラム**
-   - タイムラインの右にカラムを置き、上から調の表示・五度圏・色の凡例を並べる。カラムの幅はテーマ全体の幅に比例させ、文字が潰れない下限と、タイムラインを削りすぎない上限で止める。五度圏はカラムの幅いっぱいに描き、背の低い画面では凡例が収まるよう高さに合わせて縮める。`9:16` ではタイムラインの下に置き、左列に調の表示と五度圏、右列に色の凡例（2 列）を並べる。
+2. **サイドカラム**
+   - タイムラインの右にカラムを置き、上から調の表示・五度圏・色の凡例を並べる。カラムの幅はテーマ全体の幅に比例させ、文字が潰れない下限と、タイムラインを削りすぎない上限で止める。五度圏はカラムの幅いっぱいに描き、背の低い画面では凡例が収まるよう高さに合わせて縮める。`9:16` ではタイムラインの上に置き、左に五度圏、右に調の表示と色の凡例を並べる。
    - タイムラインとサイドカラムはパネルで囲まず、1 枚の面を細い線で区切る。テーマの要素はホストの全体スタイル（`svg` や `select` の既定寸法など）に左右されないよう、寸法をテーマのスタイルで明示する。
-4. **調の表示**
+3. **調の表示**
    - 鳴っているセクションの `key` を、主音（大きく）とスケール名で示す。`key` が無いセクションでは表示しない。
-5. **五度圏（Circle of Fifths）**
+4. **五度圏（Circle of Fifths）**
    - 12 枚の扇形を輪に並べ、`C` を常に 12 時に固定する（アルファベット表記）。
    - **調**: 現在キーのスケール音（`section.key.scalePcs`）の扇形を、無彩色でわずかに持ち上げるだけにとどめ、コードの形より目立たせない。主音（`tonicPc`）は輪の内側の小さな点で示す。
    - **コードの形**: 鳴っているコードの構成音（`tonesPc`）を輪の内側の頂点に置き、五度順に線で結んだ多角形として描く。コードの種類ごとに形が決まるので、形でコードの性格が読める。根音と構成音は色で分けず、根音の頂点だけを大きな点と輪で示す。構成音の音名は形と同じ色にする。
@@ -308,7 +304,7 @@ Inter と JetBrains Mono の Latin には `♭` `♯` が無いため、臨時�
      - 拍ごとに頂点がわずかに脈打つ（直前の拍からの経過の `expDecay`）。
      - コードが終わって次のコードが無いときは、形が減衰して消える。
      - 転調すると、調の扇形の持ち上げと主音の点が、`section.startSec` からの経過で新しい調へ移る。
-6. **色の凡例**
+5. **色の凡例**
    - 現在の色分けモードの凡例（`track` はトラック名、`harmony` は和声上の役割、`velocity` は強弱の段階）。
    - 見出しは色分けモードの選択欄を兼ねる。`state.onColorModeChange` が無いとき（動画書き出しなど）は選択欄を出さず、凡例だけを描く。
 
@@ -326,7 +322,7 @@ Inter と JetBrains Mono の Latin には `♭` `♯` が無いため、臨時�
 
 - **Edit モード**: 既存の `AppBodyLayout`（ブラウザー・タイムライン・インスペクター・下部の編集面）をそのまま維持する。
 - **Showcase モード**: `GlobalControlBar`・`NoticeBar`・`WorkspaceWait`・`CommandPalette`・`ToastStack` を残したまま、作業領域を全幅の `ShowcaseWorkspace` へ切り替える。`GlobalControlBar` では取り消し・やり直しの位置に枠・クリーン表示・書き出しの操作を置く。クリーン表示（`H`）のときは `GlobalControlBar` と `NoticeBar` も隠し、`WorkspaceWait` と `ToastStack` だけを残す。
-- **画面枠**: `Free` は作業領域いっぱいに描く。`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の寸法でテーマを組み、作業領域に収まる最大の倍率で `transform: scale()` して中央に置く。テーマの `layout` は枠に従い、`Free` 以外とクリーン表示のときはヘッダーを出す。
+- **画面枠**: `Fit` は作業領域いっぱいに描く。`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の寸法でテーマを組み、作業領域に収まる最大の倍率で `transform: scale()` して中央に置く。テーマの `layout` は枠に従う。色分けの選択欄は `Fit` のクリーン表示でないときだけ出す。クリーン表示を戻すのは画面右上の `Exit clean display` ボタン（ポインターが動いたときだけ現れる）・`H`・`V`。
 - Audio Engine・Transport は影響を受けないため、**再生を止めずに** `Edit ↔ Showcase` を往復できる。
 
 ### 6.2 状態管理
@@ -370,11 +366,11 @@ currentSeconds(timebase: ProjectTimebase): number;
 
 ### 6.3 UI 導線とショートカット
 
-| 箇所                                                                                                                                | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [apps/desktop/src/app/layout/GlobalControlBar.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/layout/GlobalControlBar.tsx) | 上部バーに `Edit` / `Showcase` の切替をアイコンボタン 2 つで追加（`aria-label`・`aria-pressed`、ツールチップに `V` を併記）。表示切替は Host に依存しないため、プロジェクト切替中も操作できる。Showcase のあいだは取り消し・やり直しの位置に `ShowcaseControls`（枠 `Free` / `16:9` / `9:16`・クリーン表示・`Export for Video`）を出す                                                                                                                                                                                                                                                                              |
-| [apps/desktop/src/app/AppShell.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/AppShell.tsx)                               | `viewMode === 'showcase'` のとき `AppBodyLayout` の代わりに `ProjectBoundRegion` 内の `ShowcaseWorkspace` を表示。Command Palette に `Switch to Showcase` / `Switch to Edit` と、Showcase のあいだだけ `Clean display` を追加。クリーン表示のときは `GlobalControlBar` と `NoticeBar` を描かない                                                                                                                                                                                                                                                                                                                    |
-| [apps/desktop/src/app/hooks/useAppShortcuts.ts](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/hooks/useAppShortcuts.ts)       | 修飾キーなし `V`（`!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && !typing`）で `state.workspace.toggleViewMode()` を実行。また `viewMode === 'showcase'` のとき、同じ条件の `H` で `showcaseClean` を反転する（`Esc` は使わない）。さらに `viewMode === 'showcase'` かつ `!event.defaultPrevented && !typing` の `Space` で `state.transport.togglePlayback()` を実行（Showcase 中は `EditorWorkspace` がアンマウントされるため）。フォーカス中の `button` / `a` / `input` / `select` / `textarea` / `[role="button"]` はブラウザの押下を優先し、Space を奪わない |
+| 箇所                                                                                                                                | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [apps/desktop/src/app/layout/GlobalControlBar.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/layout/GlobalControlBar.tsx) | 上部バーに `Edit` / `Showcase` の切替をアイコンボタン 2 つで追加（`aria-label`・`aria-pressed`、ツールチップに `V` を併記）。表示切替は Host に依存しないため、プロジェクト切替中も操作できる。Showcase のあいだは取り消し・やり直しの位置に `ShowcaseControls`（枠 `Fit` / `16:9` / `9:16`（文字のボタン）・クリーン表示・`Export for Video`）を出す。左の列は内容より狭まらず、プロジェクト選択が先に縮む                                                                                                                                                                                                                                                                                                                                                               |
+| [apps/desktop/src/app/AppShell.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/AppShell.tsx)                               | `viewMode === 'showcase'` のとき `AppBodyLayout` の代わりに `ProjectBoundRegion` 内の `ShowcaseWorkspace` を表示。Command Palette に `Switch to Showcase` / `Switch to Edit` と、Showcase のあいだだけ `Clean display` を追加。クリーン表示のときは `GlobalControlBar` と `NoticeBar` を描かない                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| [apps/desktop/src/app/hooks/useAppShortcuts.ts](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/hooks/useAppShortcuts.ts)       | `onKey` の先頭（Host の準備・Workspace Wait の判定より前）で、`event.code` が `KeyV` の修飾キーなし（`!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.repeat && !typing`）で `state.workspace.toggleViewMode()` を実行。また `viewMode === 'showcase'` のとき、同じ条件で `event.code` が `KeyH` なら `showcaseClean` を反転する（日本語 IME が有効でも働く。`Esc` は使わない）。さらに `viewMode === 'showcase'` かつ `!event.defaultPrevented && !typing` の `Space` で `state.transport.togglePlayback()` を実行（Showcase 中は `EditorWorkspace` がアンマウントされるため）。フォーカス中の `button` / `a` / `input` / `select` / `textarea` / `[role="button"]` はブラウザの押下を優先し、Space を奪わない |
 
 #### PC キーボード演奏との優先順位
 
@@ -414,7 +410,7 @@ currentSeconds(timebase: ProjectTimebase): number;
 | Rust Runtime     | `crates/riffra-runtime/src/visual/mod.rs` / `dispatcher/project.rs` | `VisualKey` に既知スケール・カスタム `scale_definitions` の `tonicPc` / `scalePcs` が出力され、スケール未指定時は `scalePcs` が空になること。`project.visual-snapshot` がクリップ有り Project で `Some`、空 Project で `None` を返すこと。`project.export-visual` が `visual.json` とリソースをフォルダへ書き出し、空 Project・既存のフォルダ・リソースの欠落を書き始める前に拒否すること                                                                                                                                                                                                                                                      |
 | レンダラー基盤   | `packages/visual-renderer/src/__tests__/`                           | `formatMusicSymbol` の臨時記号整形、`circleOfFifthsIndex` / `expDecay` / `lerpAngle` / `easeOutCubic` の境界値、二分探索クエリ（曲頭・曲末・コード空白・セクション境界）、非ドラム曲のリズム行導出                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `studio-console` | `packages/visual-renderer/src/__tests__/studio-console.test.ts`     | `mount` → `render`（複数時刻・色分けモード切替・`key` 欠落・`chords` 空）→ `unmount` が例外なく動き、リスナーが解放されること。スタイルシートが Desktop の CSS 変数を参照しないこと。コードレーンが度数と記号を描き、五度圏がコードの構成音を結んだ形と根音の印を描くこと。リズム行の打点が時刻どおりの位置に描かれること。色の選択欄がホストの許可時だけ出て切替を通知すること。リサイズで Canvas の実ピクセルが更新されること。`mount` の Promise がフォントの読み込みと最初の計測の後で解決すること、`9:16` で `.sc-frame` に上下の余白が付くこと、スタイルに 3 つの `@font-face` が入ること。同一入力で DOM と Canvas の出力が一致すること |
-| Desktop 統合     | `apps/desktop/src/test/features/showcase/`                          | `GlobalControlBar` ボタンと `V` キーでの `Edit ↔ Showcase` 切替、`Ctrl+V`・入力中・`defaultPrevented` 時は切り替わらないこと、Showcase 中の `Space` 再生トグル（フォーカス中のコントロールには譲る）、上部バーの枠・クリーン表示・書き出しと `H` / `V` によるクリーン表示の切替、枠に応じた `layout` とヘッダー、`Export for Video` が `exportVisual` の後に `master.wav` への `startRenderJob` を呼ぶこと、snapshot のキー変更中に前の描画を残さないこと、Showcase 表示時のみ `getVisualSnapshot` が呼ばれ `null` で Empty State が出ること                                                                                                   |
+| Desktop 統合     | `apps/desktop/src/test/features/showcase/`                          | `GlobalControlBar` ボタンと `V` キーでの `Edit ↔ Showcase` 切替、`Ctrl+V`・入力中・`defaultPrevented` 時は切り替わらないこと、Showcase 中の `Space` 再生トグル（フォーカス中のコントロールには譲る）、上部バーの枠・クリーン表示・書き出しと `H` / `V` によるクリーン表示の切替、枠に応じた `layout` と色分けの選択欄の出し分け、`Exit clean display` ボタン、IME 中の `H`、`Export for Video` が `exportVisual` の後に `master.wav` への `startRenderJob` を呼ぶこと、snapshot のキー変更中に前の描画を残さないこと、Showcase 表示時のみ `getVisualSnapshot` が呼ばれ `null` で Empty State が出ること                                        |
 
 ### 7.2 検証コマンド
 
