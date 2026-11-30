@@ -8,8 +8,6 @@ export type VisualLayout = '16:9' | '9:16' | 'free';
 export interface ViewState {
   colorMode: ColorMode;
   layout?: VisualLayout;
-  /** Hides the theme header when the host already shows this information. */
-  showHeader?: boolean;
   /** Reports a click position on the time axis so the host can seek. */
   onSeek?: (timeSec: number) => void;
   /** Allows the user to switch the color mode directly inside the visualizer. */

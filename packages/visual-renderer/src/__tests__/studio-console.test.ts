@@ -158,7 +158,7 @@ describe('studio-console theme', () => {
     expect(STUDIO_CONSOLE_STYLES).not.toContain('var(--');
   });
 
-  it('bundles its three fonts and leaves the top and bottom of a 9:16 frame empty', () => {
+  it('bundles its three fonts and draws a 9:16 frame at 1.5x below a clear top band', () => {
     // Arrange
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -172,12 +172,11 @@ describe('studio-console theme', () => {
     for (const family of ['Riffra Inter', 'Riffra JetBrains Mono', 'Riffra Music']) {
       expect(STUDIO_CONSOLE_STYLES).toContain(`font-family: '${family}'`);
     }
+    expect(STUDIO_CONSOLE_STYLES).toMatch(/\.sc-root\[data-layout="9:16"\] \{\s*zoom: 1\.5;/);
     expect(STUDIO_CONSOLE_STYLES).toMatch(
-      /\.sc-root\[data-layout="9:16"\] \.sc-frame \{\s*margin-top: 8\.75cqh;\s*margin-bottom: 30\.73cqh;/,
+      /\.sc-root\[data-layout="9:16"\] \.sc-frame \{\s*margin-top: 8\.75cqh;\s*\}/,
     );
-    const frame = container.querySelector('.sc-root > .sc-frame');
-    expect(frame?.querySelector(':scope > header')).not.toBeNull();
-    expect(frame?.querySelector(':scope > .sc-main')).not.toBeNull();
+    expect(container.querySelector('.sc-root > .sc-frame > .sc-main')).not.toBeNull();
 
     theme.unmount();
   });
@@ -332,8 +331,6 @@ describe('studio-console theme', () => {
     // joins the five chord tones into one shape marked at its root
     expect(recorder.calls).toContain('text:♭VImaj7(♯11)');
     expect(recorder.calls).toContain('text:B♭maj7(♯11)');
-    expect(container.querySelector('[data-role="header-section"]')?.textContent).toBe('Intro');
-    expect(container.querySelector('[data-role="header-bpm"]')?.textContent).toBe('120 BPM');
     expect(visibleCount(container, 'chord-node')).toBe(5);
     expect(visibleCount(container, 'chord-root')).toBe(1);
     expect(textOf(container, 'circle-chord-primary')).toBe('♭VImaj7(♯11)');
@@ -395,7 +392,7 @@ describe('studio-console theme', () => {
     theme.unmount();
   });
 
-  it('handles missing key, empty chords, and hidden header gracefully', () => {
+  it('handles missing key and empty chords gracefully', () => {
     // Arrange
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     const container = document.createElement('div');
@@ -408,10 +405,9 @@ describe('studio-console theme', () => {
 
     // Act
     void theme.mount(container, snapshot);
-    theme.render(snapshot, 1.0, { colorMode: 'harmony', showHeader: false });
+    theme.render(snapshot, 1.0, { colorMode: 'harmony' });
 
     // Assert
-    expect((container.querySelector('[data-role="header"]') as HTMLElement).hidden).toBe(true);
     expect(visibleCount(container, 'chord-shape')).toBe(0);
     expect(visibleCount(container, 'circle-tonic')).toBe(0);
     expect((container.querySelector('[data-role="key"]') as HTMLElement).hidden).toBe(true);

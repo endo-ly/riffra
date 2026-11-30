@@ -152,9 +152,10 @@ export class PianoRollView {
     if (!ctx) return;
 
     const { width, height } = this.measureCanvas();
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const backingWidth = Math.round(width * dpr);
-    const backingHeight = Math.round(height * dpr);
+    // The backing store follows the screen's pixels: device pixel ratio times any CSS zoom.
+    const scale = Math.max(1, window.devicePixelRatio || 1) * (this.canvas.currentCSSZoom || 1);
+    const backingWidth = Math.round(width * scale);
+    const backingHeight = Math.round(height * scale);
 
     if (this.canvas.width !== backingWidth || this.canvas.height !== backingHeight) {
       this.canvas.width = backingWidth;
@@ -162,7 +163,7 @@ export class PianoRollView {
     }
 
     ctx.save();
-    ctx.scale(dpr, dpr);
+    ctx.scale(scale, scale);
     drawPianoRollFrame(ctx, width, height, cache, timeSec, state.colorMode);
     ctx.restore();
   }
