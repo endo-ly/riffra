@@ -1,12 +1,13 @@
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -81,6 +82,30 @@ export function stageRiffraMcp({ configuration }) {
     join(repositoryRoot, `target/${release ? 'release' : 'debug'}/riffra-mcp${exeSuffix}`),
     stagingPath,
   );
+}
+
+/**
+ * Builds the Showcase renderer and stages it with the font licenses it bundles as the
+ * "riffra-resources/showcase" resource that `project export-visual` copies.
+ *
+ * The build takes seconds, so it runs every time instead of checking for changes.
+ */
+function stageShowcaseResources() {
+  execSync('npm run build --workspace @riffra/visual-renderer', {
+    cwd: repositoryRoot,
+    stdio: 'inherit',
+  });
+  const showcaseRoot = join(resourcesRoot, 'showcase');
+  mkdirSync(showcaseRoot, { recursive: true });
+  const files = [
+    ['packages/visual-renderer/dist/index.js', 'visual-renderer.js'],
+    ['node_modules/@fontsource-variable/inter/LICENSE', 'OFL-Inter.txt'],
+    ['node_modules/@fontsource-variable/jetbrains-mono/LICENSE', 'OFL-JetBrainsMono.txt'],
+    ['node_modules/@fontsource/noto-music/LICENSE', 'OFL-NotoMusic.txt'],
+  ];
+  for (const [source, name] of files) {
+    copyFileSync(join(repositoryRoot, source), join(showcaseRoot, name));
+  }
 }
 
 function sidecarPaths(targetTriple) {
@@ -328,6 +353,7 @@ function main() {
   const targetTriple = getRustHostTriple();
   stageRiffraCli({ configuration: 'dev' });
   stageRiffraMcp({ configuration: 'dev' });
+  stageShowcaseResources();
   const inputFingerprint = nativeInputFingerprint();
   const resources = inspectResources();
   const sidecars = inspectSidecars({ targetTriple, inputFingerprint });
