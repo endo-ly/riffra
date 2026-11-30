@@ -1,3 +1,4 @@
+import { STUDIO_CONSOLE_FONT_FACES } from './fonts';
 import { TOKENS } from './tokens';
 
 const P = TOKENS;
@@ -17,7 +18,7 @@ const CHEVRON = `url("data:image/svg+xml,${encodeURIComponent(
  * Intentionally contains no CSS transitions or keyframe animations so every
  * rendered frame is a pure function of `(snapshot, timeSec, state)`.
  */
-export const STUDIO_CONSOLE_STYLES = `
+export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
 .sc-root {
   box-sizing: border-box;
   width: 100%;
@@ -25,6 +26,7 @@ export const STUDIO_CONSOLE_STYLES = `
   min-height: 0;
   display: flex;
   flex-direction: column;
+  container-type: size;
   background: ${P.surface.base};
   color: ${P.text.primary};
   font-family: ${P.typography.sans};
@@ -36,6 +38,23 @@ export const STUDIO_CONSOLE_STYLES = `
 .sc-root *::before,
 .sc-root *::after {
   box-sizing: border-box;
+}
+
+/*
+ * Everything the theme draws sits in the frame. A vertical video leaves the
+ * top 168px and the bottom 590px of a 1080 x 1920 screen to the app that plays
+ * it, so the frame keeps those bands (as a share of the height) empty.
+ */
+.sc-root .sc-frame {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-root[data-layout="9:16"] .sc-frame {
+  margin-top: 8.75cqh;
+  margin-bottom: 30.73cqh;
 }
 
 /* Header */

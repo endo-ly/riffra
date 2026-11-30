@@ -22,7 +22,12 @@ export interface VisualTheme {
   readonly name: string;
   readonly description: string;
   readonly supportedLayouts: readonly VisualLayout[];
-  mount(container: HTMLElement, snapshot: VisualSnapshot): void;
+  /**
+   * Builds the theme inside `container`. The promise resolves once the fonts
+   * are loaded and the timeline has been measured, so the next `render` draws
+   * final pixels.
+   */
+  mount(container: HTMLElement, snapshot: VisualSnapshot): Promise<void>;
   updateSnapshot?(snapshot: VisualSnapshot): void;
   render(snapshot: VisualSnapshot, timeSec: number, state: ViewState): void;
   unmount(): void;

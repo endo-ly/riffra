@@ -15,10 +15,13 @@ import {
  */
 export class PianoRollView {
   readonly element: HTMLElement;
+  /** Resolves on the first size measurement, or once the view is unmounted. */
+  readonly measured: Promise<void>;
   private readonly canvasWrap: HTMLDivElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly requestRender: () => void;
   private readonly resizeObserver: ResizeObserver | null;
+  private markMeasured: () => void = () => undefined;
 
   private cache: PianoRollSnapshotCache | null = null;
   private canvasSize: { width: number; height: number } | null = null;
@@ -44,6 +47,9 @@ export class PianoRollView {
 
     this.element.append(this.canvasWrap);
 
+    this.measured = new Promise((resolve) => {
+      this.markMeasured = resolve;
+    });
     this.resizeObserver =
       typeof ResizeObserver === 'undefined'
         ? null
@@ -55,8 +61,13 @@ export class PianoRollView {
               height: Math.max(1, Math.round(entry.contentRect.height)),
             };
             this.requestRender();
+            this.markMeasured();
           });
-    this.resizeObserver?.observe(this.canvasWrap);
+    if (this.resizeObserver) {
+      this.resizeObserver.observe(this.canvasWrap);
+    } else {
+      this.markMeasured();
+    }
 
     this.handleClick = (event: MouseEvent) => {
       const onSeek = this.currentOnSeek;
@@ -158,6 +169,7 @@ export class PianoRollView {
 
   unmount(): void {
     this.resizeObserver?.disconnect();
+    this.markMeasured();
     this.canvas.removeEventListener('click', this.handleClick);
     this.currentOnSeek = undefined;
     this.cache = null;

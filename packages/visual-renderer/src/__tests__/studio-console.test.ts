@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VisualSnapshot } from '../generated';
 import { createStudioConsoleTheme } from '../themes/studio-console';
 import { STUDIO_CONSOLE_STYLES } from '../themes/studio-console/styles';
@@ -137,15 +137,119 @@ function textOf(container: HTMLElement, role: string): string | null {
   return container.querySelector(`[data-role="${role}"]`)?.textContent ?? null;
 }
 
+/** jsdom has no `document.fonts`, so the tests provide the part the theme uses. */
+function stubFontLoading(load: (font: string, text?: string) => Promise<unknown>): void {
+  Object.defineProperty(document, 'fonts', { configurable: true, value: { load } });
+}
+
+beforeEach(() => {
+  stubFontLoading(() => Promise.resolve([]));
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(document, 'fonts');
   document.body.innerHTML = '';
 });
 
 describe('studio-console theme', () => {
   it('keeps its stylesheet independent of Desktop theme variables', () => {
     expect(STUDIO_CONSOLE_STYLES).not.toContain('var(--');
+  });
+
+  it('bundles its three fonts and leaves the top and bottom of a 9:16 frame empty', () => {
+    // Arrange
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const theme = createStudioConsoleTheme();
+
+    // Act
+    void theme.mount(container, buildFixture());
+
+    // Assert
+    expect(STUDIO_CONSOLE_STYLES.match(/@font-face/g)).toHaveLength(3);
+    for (const family of ['Riffra Inter', 'Riffra JetBrains Mono', 'Riffra Music']) {
+      expect(STUDIO_CONSOLE_STYLES).toContain(`font-family: '${family}'`);
+    }
+    expect(STUDIO_CONSOLE_STYLES).toMatch(
+      /\.sc-root\[data-layout="9:16"\] \.sc-frame \{\s*margin-top: 8\.75cqh;\s*margin-bottom: 30\.73cqh;/,
+    );
+    const frame = container.querySelector('.sc-root > .sc-frame');
+    expect(frame?.querySelector(':scope > header')).not.toBeNull();
+    expect(frame?.querySelector(':scope > .sc-main')).not.toBeNull();
+
+    theme.unmount();
+  });
+
+  it('resolves mount once the fonts are loaded and the timeline is measured', async () => {
+    // Arrange
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const finishLoading: (() => void)[] = [];
+    const load = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishLoading.push(resolve);
+        }),
+    );
+    stubFontLoading(load);
+    let reportSize: ((sizes: ReportedSize[]) => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        disconnect = vi.fn();
+        constructor(callback: (sizes: ReportedSize[]) => void) {
+          reportSize = callback;
+        }
+      },
+    );
+    const theme = createStudioConsoleTheme();
+    const settled = vi.fn();
+
+    // Act
+    const mounted = theme.mount(container, buildFixture()).then(settled);
+    reportSize?.([{ contentRect: { width: 800, height: 400 } }]);
+    await Promise.resolve();
+    const settledBeforeFonts = settled.mock.calls.length;
+    finishLoading.forEach((finish) => finish());
+    await mounted;
+
+    // Assert
+    expect(load.mock.calls).toEqual([
+      ["600 13px 'Riffra Inter'", undefined],
+      ["500 10px 'Riffra JetBrains Mono'", undefined],
+      ["400 13px 'Riffra Music'", '♭♯'],
+    ]);
+    expect(settledBeforeFonts).toBe(0);
+    expect(settled).toHaveBeenCalledTimes(1);
+
+    theme.unmount();
+  });
+
+  it('resolves mount without drawing when it is unmounted before the fonts load', async () => {
+    // Arrange
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    stubFontLoading(() => Promise.resolve([]));
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+    const theme = createStudioConsoleTheme();
+
+    // Act
+    const mounted = theme.mount(container, buildFixture());
+    theme.unmount();
+    await mounted;
+
+    // Assert
+    expect(getContext).not.toHaveBeenCalled();
   });
 
   it('draws each rhythm row at the hit time on the timeline axis', () => {
@@ -176,7 +280,7 @@ describe('studio-console theme', () => {
     const recorder = createCanvasRecorder();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx);
     const theme = createStudioConsoleTheme();
-    theme.mount(container, snapshot);
+    void theme.mount(container, snapshot);
     reportSize?.([{ contentRect: { width: 800, height: 400 } }]);
 
     // Act
@@ -217,7 +321,7 @@ describe('studio-console theme', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(recorder.ctx);
 
     // Act
-    theme.mount(container, snapshot);
+    void theme.mount(container, snapshot);
     reportSize?.([{ contentRect: { width: 800, height: 300 } }]);
     const rootBefore = container.querySelector('.sc-root');
     const wedgeBefore = container.querySelector('[data-role="circle-of-fifths"] path');
@@ -276,7 +380,7 @@ describe('studio-console theme', () => {
       },
     );
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createCanvasRecorder().ctx);
-    theme.mount(container, snapshot);
+    void theme.mount(container, snapshot);
     theme.render(snapshot, 0, { colorMode: 'harmony' });
 
     // Act
@@ -303,7 +407,7 @@ describe('studio-console theme', () => {
     const theme = createStudioConsoleTheme();
 
     // Act
-    theme.mount(container, snapshot);
+    void theme.mount(container, snapshot);
     theme.render(snapshot, 1.0, { colorMode: 'harmony', showHeader: false });
 
     // Assert
@@ -324,7 +428,7 @@ describe('studio-console theme', () => {
     const snapshot = buildFixture();
     const theme = createStudioConsoleTheme();
     const onColorModeChange = vi.fn();
-    theme.mount(container, snapshot);
+    void theme.mount(container, snapshot);
     const select = container.querySelector('select') as HTMLSelectElement;
 
     // Act
@@ -354,7 +458,7 @@ describe('studio-console theme', () => {
     const theme = createStudioConsoleTheme();
     const onSeek = vi.fn();
 
-    theme.mount(container, snapshot);
+    void theme.mount(container, snapshot);
     theme.render(snapshot, 2.0, { colorMode: 'harmony', onSeek });
 
     const canvas = container.querySelector('canvas') as HTMLCanvasElement;
@@ -402,8 +506,8 @@ describe('studio-console theme', () => {
     const themeA = createStudioConsoleTheme();
     const themeB = createStudioConsoleTheme();
 
-    themeA.mount(containerA, snapshot);
-    themeB.mount(containerB, snapshot);
+    void themeA.mount(containerA, snapshot);
+    void themeB.mount(containerB, snapshot);
 
     const canvasA = containerA.querySelector('canvas') as HTMLCanvasElement;
     const canvasB = containerB.querySelector('canvas') as HTMLCanvasElement;

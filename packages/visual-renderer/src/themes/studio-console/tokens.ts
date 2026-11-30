@@ -131,8 +131,8 @@ const velocityStops: readonly { readonly at: number; readonly hue: Rgb }[] = [
 ];
 
 const typography = {
-  sans: "'Segoe UI Variable', 'SF Pro Text', -apple-system, 'Segoe UI', 'Noto Sans', sans-serif",
-  mono: "'JetBrains Mono', 'DM Mono', 'SF Mono', 'Cascadia Code', ui-monospace, monospace",
+  sans: "'Riffra Inter', 'Riffra Music', sans-serif",
+  mono: "'Riffra JetBrains Mono', 'Riffra Music', monospace",
 };
 
 // Tier 3: components.

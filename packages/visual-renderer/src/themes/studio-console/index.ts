@@ -3,6 +3,7 @@ import { findSectionAt, findTempoAt } from '../../query';
 import type { ViewState, VisualLayout, VisualTheme } from '../../types';
 import { CircleOfFifthsView } from './circle-of-fifths';
 import { ColorKeyView } from './color-key';
+import { STUDIO_CONSOLE_FONT_LOADS } from './fonts';
 import { KeyDisplayView } from './key-display';
 import { PianoRollView } from './piano-roll';
 import { STUDIO_CONSOLE_STYLES } from './styles';
@@ -99,7 +100,7 @@ export function createStudioConsoleTheme(): VisualTheme {
       'Dark studio visualizer with one scrolling timeline of chords, notes, sustain, and rhythm beside a Circle of Fifths.',
     supportedLayouts: SUPPORTED_LAYOUTS,
 
-    mount(container: HTMLElement, snapshot: VisualSnapshot): void {
+    mount(container: HTMLElement, snapshot: VisualSnapshot): Promise<void> {
       if (mounted) unmount();
 
       const doc = container.ownerDocument;
@@ -152,7 +153,10 @@ export function createStudioConsoleTheme(): VisualTheme {
       side.append(keyDisplay.element, circleOfFifths.element, colorKey.element);
       main.append(pianoRoll.element, side);
 
-      root.append(header, main);
+      const frame = doc.createElement('div');
+      frame.className = 'sc-frame';
+      frame.append(header, main);
+      root.append(frame);
       container.append(styleEl, root);
 
       const instance: MountedInstance = {
@@ -170,6 +174,14 @@ export function createStudioConsoleTheme(): VisualTheme {
       };
 
       mounted = instance;
+
+      const fontsLoaded = Promise.all(
+        STUDIO_CONSOLE_FONT_LOADS.map(({ font, text }) => doc.fonts.load(font, text)),
+      ).then(() => {
+        // Text drawn on the canvas before the fonts arrived is drawn again.
+        if (mounted === instance) renderLastFrame();
+      });
+      return Promise.all([fontsLoaded, pianoRoll.measured]).then(() => undefined);
     },
 
     updateSnapshot(snapshot: VisualSnapshot): void {
