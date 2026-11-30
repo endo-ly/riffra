@@ -174,7 +174,7 @@ describe('studio-console theme', () => {
     }
     expect(STUDIO_CONSOLE_STYLES).toMatch(/\.sc-root\[data-layout="9:16"\] \{\s*zoom: 1\.5;/);
     expect(STUDIO_CONSOLE_STYLES).toMatch(
-      /\.sc-root\[data-layout="9:16"\] \.sc-frame \{\s*margin-top: 8\.75cqh;\s*margin-bottom: 12\.5cqh;\s*\}/,
+      /\.sc-root\[data-layout="9:16"\] \.sc-frame \{\s*margin-top: 5cqh;\s*margin-bottom: 12\.5cqh;\s*\}/,
     );
     expect(container.querySelector('.sc-root > .sc-frame > .sc-main')).not.toBeNull();
 

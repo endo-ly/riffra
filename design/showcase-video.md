@@ -232,12 +232,12 @@ mount(container: HTMLElement, snapshot: VisualSnapshot): Promise<void>;
 
 ### 4.3 `9:16` の構図
 
-縦型動画は、配信アプリが画面の上端と下端に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 168px（ステータスバー）と下から 240px（再生の操作）を空け、その間を使い切る。
+縦型動画は、配信アプリが画面の上端と下端に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 96px（ステータスバー）と下から 240px（再生の操作）を空け、その間を使い切る。
 
 - テーマ全体を `zoom: 1.5` で描く。スマートフォンの画面で文字が読める大きさになる。
 - 上に、調・五度圏・色の凡例を中央の 1 本の軸に縦に並べる（調が見出し、五度圏が主役、凡例が注記）。凡例は横 1 列にする。その下にタイムラインを残りの高さいっぱいに広げる。
-- 値（`zoom` した CSS px）: 五度圏 270px、調の主音 30px、凡例 13px、要素の間 12px、上の帯の余白 18px 24px 20px。
-- `.sc-root` を `container-type: size` にし、本体を新しい要素 `.sc-frame` で包む（`.sc-root > .sc-frame > main`）。`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 8.75cqh; margin-bottom: 12.5cqh;`（168 / 1920 と 240 / 1920）を与える。`zoom` した `.sc-root` の中で測るので、物理の寸法が保たれる。空けた領域はテーマの面の色のまま、何も描かない。
+- 値（`zoom` した CSS px）: 五度圏 270px、調の主音 30px、凡例 13px、要素の間 10px、上の帯の余白 10px 24px 16px。
+- `.sc-root` を `container-type: size` にし、本体を新しい要素 `.sc-frame` で包む（`.sc-root > .sc-frame > main`）。`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 5cqh; margin-bottom: 12.5cqh;`（96 / 1920 と 240 / 1920）を与える。`zoom` した `.sc-root` の中で測るので、物理の寸法が保たれる。空けた領域はテーマの面の色のまま、何も描かない。
 - タイムラインの Canvas は、実ピクセルの倍率を `devicePixelRatio × currentCSSZoom` にして、`zoom` しても鮮明に描く。
 - `16:9` と `free` の配置は変えない。
 
@@ -314,7 +314,7 @@ Showcase : [Project ▾] [Fit|16:9|9:16] [⛶] [⇪]  | [Rig] | [✎ ▣] [Trans
 | クリーン表示                                                  | `Clean display`         | `Clean display (H)`                            | `setShowcaseClean(true)`                                         |
 | 書き出し                                                      | `Export for Video`      | `Export for Video`                             | §6.5                                                             |
 
-- 枠は選択の切替なので、共通の切替部品 `controls.segmented`（`shared/ui/controls.module.css`）で描く。クリーン表示と書き出しは操作なので、既存の `historyControls` / `viewModeControls` と同じアイコンボタンにし、`GlobalControlBar.module.css` の同じ規則（`.showcaseControls > button`）で整える。形の違いで、選ぶものと押すものを見分けられる。
+- 枠は選択の切替なので、共通の切替部品 `controls.segmented`（`shared/ui/controls.module.css`）で描く。上部バーでは、高さを隣のアイコンボタンと同じ `--size-control-dense` にし、3 つの幅を最も広いラベルにそろえる（`grid-auto-columns: 1fr`）。クリーン表示と書き出しは操作なので、既存の `historyControls` / `viewModeControls` と同じアイコンボタンにし、`GlobalControlBar.module.css` の同じ規則（`.showcaseControls > button`）で整える。形の違いで、選ぶものと押すものを見分けられる。
 - `Icon.tsx` に `cleanDisplay`・`exportVideo` を足す。既存のアイコンと同じ 24 × 24 の塗りのパスで描く。
 - 枠とクリーン表示は Host に依存しないので常に押せる。書き出しは、Host が使えないとき・Project の切替中・Background Job の実行中（`state.jobs.active` がある）に無効にする。
 

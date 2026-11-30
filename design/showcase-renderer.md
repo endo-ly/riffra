@@ -270,7 +270,7 @@ export interface VisualTheme {
 
 Inter と JetBrains Mono の Latin には `♭` `♯` が無いため、臨時記号は `Riffra Music` で描く。Latin 以外の文字は表示する環境の `sans-serif` / `monospace` に任せる。`mount` は、`document.fonts.load` で 3 つの読み込みを待ってからタイムラインを描き直し、最初の `ResizeObserver` の測定を待って解決する。解決前に `unmount` されても解決し、描画はしない。
 
-**`9:16` の構図**: 縦型動画は、配信アプリが画面の上端に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 168px と下から 240px を空け、その間を使い切る。テーマ全体を `zoom: 1.5` で描いて文字をスマートフォンで読める大きさにし、上に調・五度圏・色の凡例を中央の縦軸に並べ、残りの高さいっぱいにタイムラインを置く。`.sc-root` は `container-type: size`、本体は `.sc-frame` で包み、`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 8.75cqh; margin-bottom: 12.5cqh;` を与える（`zoom` した `.sc-root` の中で測るので物理の寸法になる）。タイムラインの Canvas の実ピクセルは `devicePixelRatio × currentCSSZoom` で作る。空けた領域はテーマの面の色のままにする。`16:9` と `free` の配置は変えない。テーマはヘッダー（曲名・セクション・BPM）を持たない。
+**`9:16` の構図**: 縦型動画は、配信アプリが画面の上端に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 96px と下から 240px を空け、その間を使い切る。テーマ全体を `zoom: 1.5` で描いて文字をスマートフォンで読める大きさにし、上に調・五度圏・色の凡例を中央の縦軸に並べ、残りの高さいっぱいにタイムラインを置く。`.sc-root` は `container-type: size`、本体は `.sc-frame` で包み、`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 5cqh; margin-bottom: 12.5cqh;` を与える（`zoom` した `.sc-root` の中で測るので物理の寸法になる）。タイムラインの Canvas の実ピクセルは `devicePixelRatio × currentCSSZoom` で作る。空けた領域はテーマの面の色のままにする。`16:9` と `free` の配置は変えない。テーマはヘッダー（曲名・セクション・BPM）を持たない。
 
 1. **タイムライン（Canvas 2D）**
    - 上から、小節番号のルーラー・コードレーン・ピアノロール・CC64 サブレーン・リズム行の帯を 1 枚の Canvas に重ね、すべて同じ時間軸で再生ヘッドを基準にスクロールさせる。小節線と拍線は全帯を貫く。

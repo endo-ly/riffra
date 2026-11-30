@@ -234,7 +234,7 @@ export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
 /*
  * 9:16 draws the whole theme at 1.5x so labels read on a phone. The key, the
  * Circle of Fifths, and the color key stand on one centered axis above the
- * timeline. The top 168px and the bottom 240px of 1080 x 1920 stay clear for
+ * timeline. The top 96px and the bottom 240px of 1080 x 1920 stay clear for
  * the status bar and the player's controls.
  */
 .sc-root[data-layout="9:16"] {
@@ -242,7 +242,7 @@ export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
 }
 
 .sc-root[data-layout="9:16"] .sc-frame {
-  margin-top: 8.75cqh;
+  margin-top: 5cqh;
   margin-bottom: 12.5cqh;
 }
 
@@ -258,8 +258,8 @@ export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
 .sc-root[data-layout="9:16"] .sc-side {
   grid-row: 1;
   align-items: center;
-  gap: 12px;
-  padding: 18px 24px 20px;
+  gap: 10px;
+  padding: 10px 24px 16px;
   border-left: 0;
   border-bottom: 1px solid ${P.line.panel};
   overflow: hidden;

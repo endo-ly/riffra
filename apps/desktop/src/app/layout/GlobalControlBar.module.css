@@ -74,8 +74,15 @@
   gap: var(--space-1);
 }
 
-/* The frame choice is a segmented control; the actions after it are icon buttons. */
+/*
+ * The frame choice is a segmented control as tall as the icon buttons after it,
+ * with every segment as wide as the widest label.
+ */
 .showcaseControls > [role='group'] {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  height: var(--size-control-dense);
   margin-right: var(--space-1);
 }
 
