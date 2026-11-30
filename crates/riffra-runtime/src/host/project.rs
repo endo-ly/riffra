@@ -32,7 +32,8 @@ pub(super) fn dispatch(
         )),
         ProjectCommand::ProjectExportVisual(params) => Ok((
             ControlOutput::VisualExport(
-                crate::visual::export(&current.session, &params).map_err(command_error)?,
+                crate::visual::export(&current.session, &state.showcase_resources_root, &params)
+                    .map_err(command_error)?,
             ),
             current.sequence,
         )),
@@ -823,6 +824,7 @@ mod tests {
         let host = DawHost::open(
             HostConfig {
                 data_root: data_root.clone(),
+                showcase_resources_root: data_root.clone(),
                 built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                     &data_root,
                 ),

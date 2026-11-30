@@ -45,6 +45,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let added = dispatcher
@@ -116,6 +117,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
 
@@ -181,6 +183,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
 

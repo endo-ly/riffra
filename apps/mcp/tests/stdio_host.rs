@@ -28,7 +28,7 @@ impl TestHost {
             br#"{"sourceRelease":"vtest","presets":[]}"#,
         )
         .expect("resource manifest should be written");
-        let mut config = HostConfig::new(root.path().to_path_buf(), resources)
+        let mut config = HostConfig::new(root.path().to_path_buf(), resources.clone(), resources)
             .expect("Host configuration should be created");
         config.safe_mode = true;
         let host =

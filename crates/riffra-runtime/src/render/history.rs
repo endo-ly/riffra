@@ -1444,6 +1444,7 @@ mod tests {
         let dispatcher = crate::Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         drop(dispatcher);

@@ -14,8 +14,12 @@ use std::time::Duration;
 /// Runs the foreground live Host until the process receives a termination
 /// signal.
 pub fn run(data_root: PathBuf, args: ServeArgs) -> Result<(), String> {
-    let mut config = HostConfig::new(data_root.clone(), resources::built_in_instruments_root()?)
-        .map_err(|error| format!("serve configuration could not be created: {error}"))?;
+    let mut config = HostConfig::new(
+        data_root.clone(),
+        resources::built_in_instruments_root()?,
+        resources::showcase_resources_root()?,
+    )
+    .map_err(|error| format!("serve configuration could not be created: {error}"))?;
     config.safe_mode = args.safe_mode;
     let host =
         DawHost::open(config, Arc::new(NoopHostEventSink)).map_err(|error| error.to_string())?;

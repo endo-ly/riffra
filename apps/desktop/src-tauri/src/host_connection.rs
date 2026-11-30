@@ -484,6 +484,7 @@ pub struct HostConnectionManager {
 pub struct EmbeddedHostSettings {
     pub data_root: PathBuf,
     pub built_in_instruments_root: PathBuf,
+    pub showcase_resources_root: PathBuf,
     pub safe_mode: bool,
     pub binaries: RuntimeBinaries,
 }
@@ -691,6 +692,7 @@ impl HostConnectionManager {
             HostConfig {
                 data_root: self.settings.data_root.clone(),
                 built_in_instruments_root: self.settings.built_in_instruments_root.clone(),
+                showcase_resources_root: self.settings.showcase_resources_root.clone(),
                 safe_mode: self.settings.safe_mode,
                 binaries: self.settings.binaries.clone(),
             },
@@ -1398,6 +1400,7 @@ mod tests {
             Arc::clone(&outlet) as Arc<dyn ConnectionEventOutlet>,
             EmbeddedHostSettings {
                 built_in_instruments_root: data_root.clone(),
+                showcase_resources_root: data_root.clone(),
                 data_root,
                 safe_mode: true,
                 binaries,
@@ -1415,6 +1418,7 @@ mod tests {
         DawHost::open(
             HostConfig {
                 data_root: root.clone(),
+                showcase_resources_root: root.clone(),
                 built_in_instruments_root: root.clone(),
                 safe_mode: true,
                 binaries,
@@ -1913,6 +1917,7 @@ mod tests {
         let reopened = DawHost::open(
             HostConfig {
                 data_root: root.clone(),
+                showcase_resources_root: root.clone(),
                 built_in_instruments_root: root.clone(),
                 safe_mode: true,
                 binaries: offline_binaries(&root),

@@ -70,6 +70,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let track = dispatcher
@@ -268,6 +269,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let track = dispatcher

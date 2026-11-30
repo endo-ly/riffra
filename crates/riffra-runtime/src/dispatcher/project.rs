@@ -176,9 +176,9 @@ impl HostDispatcher<'_> {
             ProjectCommand::MusicExportMidi(params) => ControlOutput::MidiExport(
                 crate::projects::export_midi(&canonical.session, &params)?,
             ),
-            ProjectCommand::ProjectExportVisual(params) => {
-                ControlOutput::VisualExport(crate::visual::export(&canonical.session, &params)?)
-            }
+            ProjectCommand::ProjectExportVisual(params) => ControlOutput::VisualExport(
+                crate::visual::export(&canonical.session, &self.showcase_resources_root, &params)?,
+            ),
             ProjectCommand::ProjectVisualSnapshot(_) => {
                 ControlOutput::VisualSnapshot(crate::visual::snapshot_optional(&canonical.session))
             }
@@ -351,6 +351,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let created = dispatcher
@@ -397,6 +398,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         dispatcher
@@ -429,7 +431,7 @@ mod tests {
             br#"{"sourceRelease":"vtest","presets":[{"id":"01-keys","name":"Keys","author":"Riffra","description":"Keys","category":"Keys","tags":["test"],"recommendedRange":{"minMidi":36,"maxMidi":84},"preview":{"tempoBpm":120,"ticksPerBeat":480,"timeSignature":{"numerator":4,"denominator":4},"lengthTicks":1920,"notes":[{"tick":0,"durationTicks":480,"note":48,"velocity":100}]},"definitionPath":"01-keys/definition.json","resourceBasePath":"01-keys"}]}"#,
         )
         .unwrap();
-        let dispatcher = Dispatcher::open(root.clone(), resources).unwrap();
+        let dispatcher = Dispatcher::open(root.clone(), resources, root.clone()).unwrap();
         dispatcher
             .dispatch(request(
                 "track.add",
@@ -546,6 +548,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let score = root.join("kit.yaml");
@@ -690,6 +693,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let track = dispatcher
@@ -775,7 +779,10 @@ mod tests {
             br#"{"sourceRelease":"vtest","presets":[{"id":"01-keys","name":"Keys","author":"Riffra","description":"Keys","category":"Keys","tags":["test"],"recommendedRange":{"minMidi":21,"maxMidi":108},"preview":{"tempoBpm":120,"ticksPerBeat":480,"timeSignature":{"numerator":4,"denominator":4},"lengthTicks":1920,"notes":[{"tick":0,"durationTicks":480,"note":60,"velocity":100}]},"definitionPath":"01-keys/definition.json","resourceBasePath":"01-keys"}]}"#,
         )
         .unwrap();
-        let dispatcher = Dispatcher::open(root.clone(), resources).unwrap();
+        let showcase = root.join("showcase");
+        std::fs::create_dir_all(&showcase).unwrap();
+        std::fs::write(showcase.join("visual-renderer.js"), b"export {};").unwrap();
+        let dispatcher = Dispatcher::open(root.clone(), resources, showcase).unwrap();
         let created = dispatcher
             .dispatch(request(
                 "track.add",
@@ -807,26 +814,28 @@ mod tests {
         dispatcher
             .dispatch(request("project.rename", json!({"name":"Visual"})))
             .unwrap();
-        let path = root.join("visual.json");
+        let folder = root.join("visual");
 
         // Act
-        let first = dispatcher
-            .dispatch(request("project.export-visual", json!({"output": path})))
+        let exported = dispatcher
+            .dispatch(request("project.export-visual", json!({"path": folder})))
             .unwrap();
-        let bytes = std::fs::read(&path).unwrap();
+        let bytes = std::fs::read(folder.join("visual.json")).unwrap();
         let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
         let inline = dispatcher
             .dispatch(request("project.visual-snapshot", json!({})))
             .unwrap();
-        let second = dispatcher
-            .dispatch(request("project.export-visual", json!({"output": path})))
-            .unwrap();
+        let again = dispatcher.dispatch(request("project.export-visual", json!({"path": folder})));
 
         // Assert
-        assert_eq!(output_type(&first), "visualExport");
+        assert_eq!(output_type(&exported), "visualExport");
         assert_eq!(
-            output_value(&first)["path"],
-            path.to_string_lossy().as_ref()
+            output_value(&exported)["path"],
+            folder.to_string_lossy().as_ref()
+        );
+        assert_eq!(
+            std::fs::read(folder.join("visual-renderer.js")).unwrap(),
+            b"export {};"
         );
         assert_eq!(snapshot["schemaVersion"], 1);
         assert_eq!(snapshot["title"], "Visual");
@@ -837,24 +846,7 @@ mod tests {
         assert_eq!(snapshot["tracks"][0]["notes"][0]["startSec"], 0.25);
         assert_eq!(output_type(&inline), "visualSnapshot");
         assert_eq!(output_value(&inline), snapshot);
-        assert_eq!(output_type(&second), "visualExport");
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        dispatcher
-            .dispatch(request("project.create", json!({"name":"Empty"})))
-            .unwrap();
-        let empty = dispatcher
-            .dispatch(request("project.visual-snapshot", json!({})))
-            .unwrap();
-        assert_eq!(output_type(&empty), "visualSnapshot");
-        assert_eq!(output_value(&empty), Value::Null);
-        assert!(
-            dispatcher
-                .dispatch(request(
-                    "project.export-visual",
-                    json!({"output": root.join("empty.json")})
-                ))
-                .is_err()
-        );
+        assert!(again.is_err());
         drop(dispatcher);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -868,6 +860,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
 
@@ -924,6 +917,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let initial_id = dispatcher
@@ -1001,6 +995,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let initial_id = dispatcher

@@ -1949,9 +1949,8 @@ pub struct ProjectExportArgs {
 
 #[derive(Debug, Args)]
 pub struct ProjectExportVisualArgs {
-    /// JSON file to write; an existing file is replaced.
-    #[arg(long)]
-    pub output: PathBuf,
+    /// Folder to create; it must not exist.
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -3845,10 +3844,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 .into()
             }
             ProjectCommand::ExportVisual(args) => {
-                Project::ProjectExportVisual(ProjectExportVisualParams {
-                    output: args.output,
-                })
-                .into()
+                Project::ProjectExportVisual(ProjectExportVisualParams { path: args.path }).into()
             }
             ProjectCommand::ImportScore(args) => {
                 let mut bindings = std::collections::BTreeMap::new();

@@ -269,7 +269,12 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
     }
     let data_root = data_root.ok_or_else(|| "--data-root is required".to_string())?;
     let built_in_instruments_root = resources::built_in_instruments_root()?;
-    let dispatcher = Dispatcher::open(data_root, built_in_instruments_root)?;
+    let showcase_resources_root = resources::showcase_resources_root()?;
+    let dispatcher = Dispatcher::open(
+        data_root,
+        built_in_instruments_root,
+        showcase_resources_root,
+    )?;
     if interactive {
         return run_interactive(&dispatcher).map_err(RunFailure::Local);
     }
@@ -539,7 +544,7 @@ mod tests {
             br#"{"sourceRelease":"vtest","presets":[]}"#,
         )
         .unwrap();
-        Dispatcher::open(root.clone(), root).unwrap()
+        Dispatcher::open(root.clone(), root.clone(), root).unwrap()
     }
 
     #[test]
@@ -771,7 +776,7 @@ mod tests {
             br#"{"sourceRelease":"vtest","presets":[{"id":"drum-kit","name":"Drum Kit","description":"Test drums","author":"Riffra","category":"Drums","tags":["test"],"recommendedRange":{"minMidi":36,"maxMidi":84},"preview":{"tempoBpm":120.0,"ticksPerBeat":480,"timeSignature":{"numerator":4,"denominator":4},"lengthTicks":1920,"notes":[{"tick":0,"durationTicks":480,"note":48,"velocity":100}]},"definitionPath":"drum-kit/definition.json","resourceBasePath":"drum-kit"}]}"#,
         )
         .unwrap();
-        let dispatcher = Dispatcher::open(root.clone(), resources).unwrap();
+        let dispatcher = Dispatcher::open(root.clone(), resources, root.clone()).unwrap();
 
         let lead = handle_request(
             &dispatcher,

@@ -375,6 +375,7 @@ impl HostState {
             &self.binaries.plugin_scan,
             &self.binaries.sonalloy,
             &self.built_in_instruments,
+            &self.showcase_resources_root,
         )
         .with_audio(&self.audio);
         let writer = context
@@ -417,6 +418,7 @@ impl HostState {
             &self.binaries.plugin_scan,
             &self.binaries.sonalloy,
             &self.built_in_instruments,
+            &self.showcase_resources_root,
         )
         .with_audio(&self.audio);
         let result = dispatcher
@@ -2147,6 +2149,7 @@ mod tests {
         .unwrap();
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: preset_root.parent().unwrap().to_path_buf(),
             safe_mode: true,
             binaries: RuntimeBinaries::new(
@@ -2251,6 +2254,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -2301,6 +2305,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -2384,6 +2389,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -2429,6 +2435,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -2514,6 +2521,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -2572,6 +2580,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -2678,6 +2687,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -2750,6 +2760,7 @@ mod tests {
         .unwrap();
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),

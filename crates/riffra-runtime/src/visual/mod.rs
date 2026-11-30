@@ -21,30 +21,68 @@ use riffra_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::Path;
 use ts_rs::TS;
 
 /// The version of the snapshot contract.
 const SCHEMA_VERSION: u32 = 1;
 
-/// Writes the active Project's visual snapshot as JSON.
+/// The file an export writes the snapshot to.
+const SNAPSHOT_FILE: &str = "visual.json";
+
+/// The Showcase renderer bundle an export requires among the shipped resources.
+const RENDERER_FILE: &str = "visual-renderer.js";
+
+/// Writes the active Project's visual snapshot and the Showcase renderer into a new folder.
 ///
 /// # Errors
 ///
-/// Returns an error when the Project has no clip to measure or when the file
-/// cannot be written.
+/// Returns an error when the folder exists, when the Project has no clip to
+/// measure, when the Showcase resources are missing, or when a file cannot be
+/// written.
 pub(crate) fn export(
     session: &CreativeSession,
+    showcase_resources_root: &Path,
     params: &ProjectExportVisualParams,
 ) -> Result<VisualExport, String> {
+    if params.path.exists() {
+        return Err(format!(
+            "visual export folder already exists: {}",
+            params.path.display()
+        ));
+    }
     let snapshot = snapshot_optional(session)
         .ok_or_else(|| "visual export requires a positive-duration clip".to_owned())?;
-    let bytes = serde_json::to_vec_pretty(&snapshot)
-        .map_err(|error| format!("could not write visual snapshot: {error}"))?;
-    std::fs::write(&params.output, bytes)
-        .map_err(|error| format!("could not write visual snapshot: {error}"))?;
+    if !showcase_resources_root.join(RENDERER_FILE).is_file() {
+        return Err(format!(
+            "showcase resources are missing: {}",
+            showcase_resources_root.display()
+        ));
+    }
+    write_export(&snapshot, showcase_resources_root, &params.path)
+        .map_err(|error| format!("could not write visual export: {error}"))?;
     Ok(VisualExport {
-        path: params.output.to_string_lossy().into_owned(),
+        path: params.path.to_string_lossy().into_owned(),
     })
+}
+
+fn write_export(
+    snapshot: &VisualSnapshot,
+    showcase_resources_root: &Path,
+    folder: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(folder)?;
+    std::fs::write(
+        folder.join(SNAPSHOT_FILE),
+        serde_json::to_vec_pretty(snapshot)?,
+    )?;
+    for entry in std::fs::read_dir(showcase_resources_root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), folder.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Builds the visual snapshot of the active Project.
@@ -945,5 +983,112 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(0.0, 0.25), (0.5, 0.625), (0.78125, 1.25)]
         );
+    }
+
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "riffra-visual-{label}-{}",
+            riffra_control::new_instance_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn session_with_a_clip() -> CreativeSession {
+        let mut session = CreativeSession::new(0);
+        session.arrangement.tracks = vec![track("keys", instrument(0, Vec::new()))];
+        let mut clip = clip("clip", "keys", 0, 1920);
+        clip.notes = vec![note("n", 60, 0, 480)];
+        session.arrangement.midi_clips = vec![clip];
+        session
+    }
+
+    fn export_params(path: &Path) -> ProjectExportVisualParams {
+        ProjectExportVisualParams {
+            path: path.to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn export_writes_the_snapshot_and_copies_the_showcase_resources() {
+        // Arrange
+        let root = temp_dir("export");
+        let resources = root.join("showcase");
+        std::fs::create_dir(&resources).unwrap();
+        std::fs::write(resources.join("visual-renderer.js"), b"export {};").unwrap();
+        std::fs::write(resources.join("OFL-Inter.txt"), b"license").unwrap();
+        let session = session_with_a_clip();
+        let folder = root.join("out");
+
+        // Act
+        let result = export(&session, &resources, &export_params(&folder)).unwrap();
+
+        // Assert
+        assert_eq!(result.path, folder.to_string_lossy());
+        assert_eq!(
+            std::fs::read(folder.join("visual.json")).unwrap(),
+            serde_json::to_vec_pretty(&snapshot_optional(&session).unwrap()).unwrap()
+        );
+        assert_eq!(
+            std::fs::read(folder.join("visual-renderer.js")).unwrap(),
+            b"export {};"
+        );
+        assert_eq!(
+            std::fs::read(folder.join("OFL-Inter.txt")).unwrap(),
+            b"license"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn export_rejects_before_writing_anything() {
+        // Arrange
+        let root = temp_dir("export-rejected");
+        let resources = root.join("showcase");
+        std::fs::create_dir(&resources).unwrap();
+        std::fs::write(resources.join("visual-renderer.js"), b"export {};").unwrap();
+        let existing = root.join("existing");
+        std::fs::create_dir(&existing).unwrap();
+        let missing_resources = root.join("no-resources");
+        let empty_folder = root.join("empty-out");
+        let incomplete_folder = root.join("incomplete-out");
+        let session = session_with_a_clip();
+
+        // Act
+        let on_existing = export(&session, &resources, &export_params(&existing));
+        let on_empty_project = export(
+            &CreativeSession::new(0),
+            &resources,
+            &export_params(&empty_folder),
+        );
+        let without_resources = export(
+            &session,
+            &missing_resources,
+            &export_params(&incomplete_folder),
+        );
+
+        // Assert
+        assert_eq!(
+            on_existing.unwrap_err(),
+            format!(
+                "visual export folder already exists: {}",
+                existing.display()
+            )
+        );
+        assert_eq!(
+            on_empty_project.unwrap_err(),
+            "visual export requires a positive-duration clip"
+        );
+        assert_eq!(
+            without_resources.unwrap_err(),
+            format!(
+                "showcase resources are missing: {}",
+                missing_resources.display()
+            )
+        );
+        assert!(!empty_folder.exists());
+        assert!(!incomplete_folder.exists());
+        assert_eq!(std::fs::read_dir(&existing).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

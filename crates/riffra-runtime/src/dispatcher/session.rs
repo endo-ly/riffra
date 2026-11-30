@@ -622,6 +622,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let before = dispatcher
@@ -698,6 +699,7 @@ mod tests {
             let dispatcher = Dispatcher::open(
                 root.clone(),
                 crate::test_support::prepare_built_in_resource_root(&root.join("built-ins")),
+                root.clone(),
             )
             .unwrap();
             let before = output_value(
@@ -739,6 +741,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let track = dispatcher
@@ -829,6 +832,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         dispatcher
@@ -879,7 +883,7 @@ mod tests {
             br#"{"sourceRelease":"vtest","presets":[{"id":"01-clean-sub-bass","name":"Clean Sub Bass","description":"Test preset","author":"Riffra","category":"Bass","tags":["test"],"recommendedRange":{"minMidi":36,"maxMidi":84},"preview":{"tempoBpm":120.0,"ticksPerBeat":480,"timeSignature":{"numerator":4,"denominator":4},"lengthTicks":1920,"notes":[{"tick":0,"durationTicks":480,"note":48,"velocity":100}]},"definitionPath":"01-clean-sub-bass/definition.json","resourceBasePath":"01-clean-sub-bass"}]}"#,
         )
         .unwrap();
-        let dispatcher = Dispatcher::open(root.clone(), resources).unwrap();
+        let dispatcher = Dispatcher::open(root.clone(), resources, root.clone()).unwrap();
 
         let listed = dispatcher
             .dispatch(command("instrument.list", json!({})))
@@ -977,7 +981,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let dispatcher = Dispatcher::open(root.clone(), resources).unwrap();
+        let dispatcher = Dispatcher::open(root.clone(), resources, root.clone()).unwrap();
 
         let first_track = dispatcher
             .dispatch(command(
@@ -1090,6 +1094,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
 
@@ -1187,6 +1192,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let created = dispatcher
@@ -1312,6 +1318,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
 
@@ -1371,7 +1378,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let dispatcher = Dispatcher::open(root.clone(), resources).unwrap();
+        let dispatcher = Dispatcher::open(root.clone(), resources, root.clone()).unwrap();
 
         let applied = dispatcher
             .dispatch(
@@ -1435,6 +1442,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         production_catalog(
@@ -1665,6 +1673,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
 
@@ -1770,6 +1779,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
 
@@ -1816,6 +1826,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
 
@@ -1917,6 +1928,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let track = dispatcher
@@ -1975,6 +1987,7 @@ mod tests {
         let mut dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         dispatcher.test_sidechain_capability =
@@ -2117,6 +2130,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let before = dispatcher
@@ -2175,6 +2189,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let error = dispatcher
@@ -2216,6 +2231,7 @@ mod tests {
         let mut dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let lead = dispatcher
