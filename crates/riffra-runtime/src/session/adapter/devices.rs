@@ -809,7 +809,8 @@ mod tests {
             "riffra-plugin-candidate-persistence-{}",
             riffra_host::now_ms()
         ));
-        std::fs::write(&root, b"not a directory").unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("projects"), b"not a directory").unwrap();
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
         let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();

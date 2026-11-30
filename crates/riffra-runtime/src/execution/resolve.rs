@@ -58,7 +58,7 @@ pub(crate) fn resolve(
     }
 
     let own_score_entries: Vec<_> = crate::plugins::load(data_root)
-        .unwrap_or_default()
+        .map_err(|error| format!("plugin catalog could not be read: {error}"))?
         .into_iter()
         .filter(|entry| entry.plays_own_score)
         .collect();
@@ -244,6 +244,12 @@ mod tests {
             resources.built_in_base_dirs.get("preset-1"),
             Some(&preset_root)
         );
+        fs::create_dir_all(root.0.join("plugins")).unwrap();
+        fs::write(root.0.join("plugins/catalog.json"), b"not a catalog").unwrap();
+        let Err(error) = resolve(&root.0, &catalog, &session) else {
+            panic!("a broken plugin catalog must fail the resolution");
+        };
+        assert!(error.contains("plugin catalog could not be read"));
         fs::remove_dir_all(root.0.join("library")).unwrap();
         fs::write(root.0.join("library"), b"not a directory").unwrap();
         assert!(resolve(&root.0, &catalog, &session).is_err());

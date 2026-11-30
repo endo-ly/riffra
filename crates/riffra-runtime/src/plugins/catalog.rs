@@ -110,8 +110,13 @@ const MAX_REALTIME_WARM_UP_SECONDS: f64 = 60.0;
 
 /// Keeps each plugin's marks (real-time synthesis, own score) across scans. A plugin class the
 /// stored catalog already lists keeps its marks; a newly found one starts unmarked.
-pub(crate) fn carry_marks(data_root: &Path, report: &mut ScanReport) {
-    let stored = load(data_root).unwrap_or_default();
+///
+/// # Errors
+///
+/// Returns an error when the stored catalog cannot be read or decoded.
+pub(crate) fn carry_marks(data_root: &Path, report: &mut ScanReport) -> Result<(), String> {
+    let stored =
+        load(data_root).map_err(|error| format!("plugin catalog could not be read: {error}"))?;
     for plugin in &mut report.plugins {
         let previous = stored
             .iter()
@@ -119,6 +124,7 @@ pub(crate) fn carry_marks(data_root: &Path, report: &mut ScanReport) {
         plugin.realtime_warm_up_seconds = previous.and_then(|entry| entry.realtime_warm_up_seconds);
         plugin.plays_own_score = previous.is_some_and(|entry| entry.plays_own_score);
     }
+    Ok(())
 }
 
 /// Marks the catalog plugin `id` as synthesizing in wall-clock time with `warm_up_seconds` of
@@ -487,7 +493,7 @@ mod tests {
         ]);
 
         // Act
-        carry_marks(&root, &mut rescanned);
+        carry_marks(&root, &mut rescanned).unwrap();
 
         // Assert
         assert!(rejected.unwrap_err().contains("between 0 and 60"));
@@ -503,6 +509,11 @@ mod tests {
             .map(|plugin| plugin.plays_own_score)
             .collect();
         assert_eq!(own_scores, [false, true, false]);
+        fs::write(root.join("plugins/catalog.json"), b"not a catalog").unwrap();
+        let error = carry_marks(&root, &mut rescanned).unwrap_err();
+        assert!(error.contains("plugin catalog could not be read"));
+        assert_eq!(rescanned.plugins[0].realtime_warm_up_seconds, Some(12.0));
+        assert!(rescanned.plugins[1].plays_own_score);
         let _ = fs::remove_dir_all(root);
     }
 
