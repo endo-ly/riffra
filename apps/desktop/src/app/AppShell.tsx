@@ -1,5 +1,6 @@
 import { useSession, useSessionContext } from '@/session/session-context';
-import { selectHostReady } from '@/session/selectors';
+import { selectHostReady, selectShowcaseClean } from '@/session/selectors';
+import clsx from 'clsx';
 import { useEffect, useState } from 'react';
 import { useAppShortcuts } from '@/app/hooks/useAppShortcuts';
 import { useSessionRuntime } from '@/session/hooks/useSessionRuntime';
@@ -36,6 +37,8 @@ export function AppShell() {
   const hostConnected = useSession(selectHostReady);
   const viewMode = useSession((state) => state.workspace.viewMode);
   const toggleViewMode = useSession((state) => state.workspace.toggleViewMode);
+  const setShowcaseClean = useSession((state) => state.workspace.setShowcaseClean);
+  const clean = useSession(selectShowcaseClean);
   const { placeAtPlayhead } = usePlaceBrowserItem(commit);
   const checkForUpdate = useSession((state) => state.appUpdate.checkNow);
   const checkForUpdateOnStartup = useSession((state) => state.appUpdate.checkOnStartup);
@@ -75,6 +78,16 @@ export function AppShell() {
           : 'Watch the arrangement perform full screen',
       run: toggleViewMode,
     },
+    ...(viewMode === 'showcase'
+      ? [
+          {
+            section: 'VIEW',
+            label: 'Clean display',
+            description: 'Hide everything but the Showcase',
+            run: () => setShowcaseClean(true),
+          },
+        ]
+      : []),
     {
       section: 'PROJECT',
       label: 'Import Project…',
@@ -101,18 +114,20 @@ export function AppShell() {
     },
   ];
   return (
-    <main className={shellStyles.appShell}>
-      <GlobalControlBar
-        onOpenCommand={() => setCommandOpen(true)}
-        onOpenAudioSettings={() => setAudioSettingsOpen(true)}
-        audioSettingsOpen={audioSettingsOpen}
-      />
+    <main className={clsx(shellStyles.appShell, clean && shellStyles.clean)}>
+      {!clean && (
+        <GlobalControlBar
+          onOpenCommand={() => setCommandOpen(true)}
+          onOpenAudioSettings={() => setAudioSettingsOpen(true)}
+          audioSettingsOpen={audioSettingsOpen}
+        />
+      )}
 
       {audioSettingsOpen && hostConnected && (
         <AudioSettingsDialog onClose={() => setAudioSettingsOpen(false)} />
       )}
 
-      <NoticeBar />
+      {!clean && <NoticeBar />}
 
       {viewMode === 'showcase' ? (
         <div className={shellStyles.showcaseBody}>

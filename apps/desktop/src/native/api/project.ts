@@ -4,6 +4,7 @@ import type {
   ProjectExport,
   ProjectState,
   ScoreRebuild,
+  VisualExport,
 } from '@/model/generated';
 import type { SessionSettingsPatch } from '@/model/generated';
 import type { VisualSnapshot } from '@riffra/visual-renderer';
@@ -24,6 +25,7 @@ export interface ProjectApi {
   importScore(path: string, bindings: Record<string, string>): Promise<ProjectActivationResult>;
   rebuildScore(path: string | undefined, bindings: Record<string, string>): Promise<ScoreRebuild>;
   getVisualSnapshot(): Promise<VisualSnapshot | null>;
+  exportVisual(path: string): Promise<VisualExport>;
 }
 
 async function undoSession(): Promise<ArrangementMutationResult> {
@@ -90,6 +92,10 @@ async function getVisualSnapshot(): Promise<VisualSnapshot | null> {
   return dispatchControl({ command: 'project.visual-snapshot', params: {} });
 }
 
+async function exportVisual(path: string): Promise<VisualExport> {
+  return dispatchControl({ command: 'project.export-visual', params: { path } });
+}
+
 export const projectApi: ProjectApi = {
   undoSession,
   redoSession,
@@ -105,4 +111,5 @@ export const projectApi: ProjectApi = {
   importScore,
   rebuildScore,
   getVisualSnapshot,
+  exportVisual,
 };

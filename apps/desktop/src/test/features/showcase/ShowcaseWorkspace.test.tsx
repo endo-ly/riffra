@@ -1,14 +1,25 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VisualSnapshot } from '@riffra/visual-renderer';
 import App from '@/app/App';
+import type * as Dialog from '@/native/dialog';
+import { saveVisualExportFolder } from '@/native/dialog';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 
+vi.mock('@/native/dialog', async (importOriginal) => ({
+  ...(await importOriginal<typeof Dialog>()),
+  saveVisualExportFolder: vi.fn(),
+}));
+
 beforeEach(() => {
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { load: () => Promise.resolve([]) },
+  });
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -20,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  Reflect.deleteProperty(document, 'fonts');
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -277,5 +289,140 @@ describe('Showcase integration', () => {
     await waitFor(() => expect(snapshotCalls(api)).toBe(1));
     expect(await screen.findByText('Nothing to visualize yet')).toBeInTheDocument();
     expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument();
+  });
+
+  it('replaces the history buttons with the frame, clean display, and export controls', async () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+
+    // Act
+    await user.click(viewModeButton('Showcase'));
+
+    // Assert
+    const frames = await screen.findByRole('group', { name: 'Frame' });
+    expect(
+      within(frames)
+        .getAllByRole('button')
+        .map((button) => button.ariaLabel),
+    ).toEqual(['Free', '16:9', '9:16']);
+    expect(within(frames).getByRole('button', { name: 'Free' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Clean display' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Export for Video' })).toBeEnabled(),
+    );
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Redo' })).not.toBeInTheDocument();
+  });
+
+  it('hides everything but the Showcase in clean display until H or V returns', async () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    await user.click(viewModeButton('Showcase'));
+    const controlBar = () => document.querySelector('[data-global-control-bar]');
+    await waitFor(() => expect(controlBar()).toBeInTheDocument());
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Clean display' }));
+
+    // Assert
+    expect(controlBar()).not.toBeInTheDocument();
+    expect(document.querySelector('[data-showcase-workspace]')).toBeInTheDocument();
+
+    // Act
+    await user.keyboard('h');
+
+    // Assert
+    expect(controlBar()).toBeInTheDocument();
+
+    // Act: V leaves clean display on its way back to Edit.
+    await user.keyboard('h');
+    expect(controlBar()).not.toBeInTheDocument();
+    await user.keyboard('v');
+    await user.keyboard('v');
+
+    // Assert
+    expect(document.querySelector('[data-showcase-workspace]')).toBeInTheDocument();
+    expect(controlBar()).toBeInTheDocument();
+  });
+
+  it('lays the theme out for the chosen frame and shows its header outside the free view', async () => {
+    // Arrange
+    const api = createFakeNativeApi({ responses: { getVisualSnapshot: () => visualSnapshot() } });
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    await user.click(viewModeButton('Showcase'));
+    const root = async () => {
+      const element = await screen.findByText('', { selector: '.sc-root' });
+      return {
+        layout: element.dataset.layout,
+        headerHidden: element.querySelector('header')?.hidden,
+      };
+    };
+    await waitFor(async () => expect(await root()).toEqual({ layout: 'free', headerHidden: true }));
+
+    // Act
+    await user.click(screen.getByRole('button', { name: '9:16' }));
+
+    // Assert
+    await waitFor(async () =>
+      expect(await root()).toEqual({ layout: '9:16', headerHidden: false }),
+    );
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Free' }));
+    await user.click(screen.getByRole('button', { name: 'Clean display' }));
+
+    // Assert
+    await waitFor(async () =>
+      expect(await root()).toEqual({ layout: 'free', headerHidden: false }),
+    );
+  });
+
+  it('exports the visual folder, then renders master.wav into it', async () => {
+    // Arrange
+    vi.mocked(saveVisualExportFolder).mockResolvedValue('C:\\exports\\song-visual');
+    const api = createFakeNativeApi();
+    const exportVisual = vi.spyOn(api, 'exportVisual');
+    const startRenderJob = vi.fn(async () => ({
+      kind: 'render' as const,
+      id: 'render-job',
+      state: 'completed' as const,
+      message: 'done',
+      result: {},
+    }));
+    api.startRenderJob = startRenderJob as unknown as FakeNativeApi['startRenderJob'];
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    await user.click(viewModeButton('Showcase'));
+
+    // Act
+    const exportButton = await screen.findByRole('button', { name: 'Export for Video' });
+    await waitFor(() => expect(exportButton).toBeEnabled());
+    await user.click(exportButton);
+
+    // Assert
+    expect(await screen.findByText('Exported for video')).toBeInTheDocument();
+    expect(exportVisual).toHaveBeenCalledWith('C:\\exports\\song-visual');
+    expect(startRenderJob).toHaveBeenCalledWith({
+      range: { kind: 'entireArrangement' },
+      trackId: null,
+      normalize: false,
+      outputPath: 'C:\\exports\\song-visual\\master.wav',
+    });
+    expect(exportVisual.mock.invocationCallOrder[0]).toBeLessThan(
+      startRenderJob.mock.invocationCallOrder[0],
+    );
   });
 });

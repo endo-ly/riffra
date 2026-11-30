@@ -12,6 +12,7 @@ import { Icon } from '@/shared/ui/Icon';
 import { preparationLabel } from '@/app/status/model/runtime-status';
 import { ProjectHostSelector } from '@/features/project/ProjectHostSelector';
 import { RigControl } from '@/features/rig/RigControl';
+import { ShowcaseControls } from '@/features/showcase/ShowcaseControls';
 import styles from './GlobalControlBar.module.css';
 
 interface GlobalControlBarProps {
@@ -73,31 +74,35 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
     >
       <div className={styles.projectControls}>
         <ProjectHostSelector />
-        <fieldset
-          className={styles.projectHostBoundControls}
-          disabled={!props.hostConnected || props.projectSwitching}
-        >
-          <div className={styles.historyControls} role="group" aria-label="History">
-            <button
-              type="button"
-              aria-label="Undo"
-              title="Undo (Ctrl+Z)"
-              disabled={!props.historyState.canUndo}
-              onClick={() => void props.onUndo()}
-            >
-              <Icon name="undo" />
-            </button>
-            <button
-              type="button"
-              aria-label="Redo"
-              title="Redo (Ctrl+Y)"
-              disabled={!props.historyState.canRedo}
-              onClick={() => void props.onRedo()}
-            >
-              <Icon name="redo" />
-            </button>
-          </div>
-        </fieldset>
+        {props.viewMode === 'showcase' ? (
+          <ShowcaseControls />
+        ) : (
+          <fieldset
+            className={styles.projectHostBoundControls}
+            disabled={!props.hostConnected || props.projectSwitching}
+          >
+            <div className={styles.historyControls} role="group" aria-label="History">
+              <button
+                type="button"
+                aria-label="Undo"
+                title="Undo (Ctrl+Z)"
+                disabled={!props.historyState.canUndo}
+                onClick={() => void props.onUndo()}
+              >
+                <Icon name="undo" />
+              </button>
+              <button
+                type="button"
+                aria-label="Redo"
+                title="Redo (Ctrl+Y)"
+                disabled={!props.historyState.canRedo}
+                onClick={() => void props.onRedo()}
+              >
+                <Icon name="redo" />
+              </button>
+            </div>
+          </fieldset>
+        )}
         <span className={styles.divider} aria-hidden="true" />
         <fieldset
           className={clsx(styles.rigControls, styles.hostBoundControls)}

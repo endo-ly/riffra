@@ -1,0 +1,27 @@
+.controls,
+.group {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.controls button {
+  width: var(--size-control-dense);
+  height: var(--size-control-dense);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--color-text-muted);
+  background: transparent;
+  border-radius: var(--radius-sm);
+}
+
+.controls button:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+
+.controls button[aria-pressed='true'] {
+  color: var(--color-accent);
+}

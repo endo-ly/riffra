@@ -57,6 +57,20 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
         return;
       }
       if (
+        !event.defaultPrevented &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.repeat &&
+        !typing &&
+        state.workspace.viewMode === 'showcase' &&
+        event.key.toLowerCase() === 'h'
+      ) {
+        state.workspace.setShowcaseClean(!state.workspace.showcaseClean);
+        return;
+      }
+      if (
         event.key === ' ' &&
         state.workspace.viewMode === 'showcase' &&
         !event.defaultPrevented &&

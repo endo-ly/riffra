@@ -38,6 +38,11 @@ export async function saveRenderWav(defaultName: string): Promise<string | null>
   return typeof result === 'string' ? result : null;
 }
 
+export async function saveVisualExportFolder(defaultName: string): Promise<string | null> {
+  const result = await save({ defaultPath: defaultName, title: 'Export for Video' });
+  return typeof result === 'string' ? result : null;
+}
+
 export async function saveProjectPackage(defaultName: string): Promise<string | null> {
   const result = await save({
     defaultPath: `${sanitizeProjectFileName(defaultName)}.riffra`,

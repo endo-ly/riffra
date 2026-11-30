@@ -598,6 +598,8 @@ class FakeNativeControls {
       }
       case 'getVisualSnapshot':
         return Promise.resolve(null);
+      case 'exportVisual':
+        return Promise.resolve({ path: String(arguments_[0]) });
       case 'listProjects':
       case 'renameProject':
         return Promise.resolve(this.bootstrapState.projectState);
