@@ -27,7 +27,7 @@ Riffra Desktop の Showcase を画面収録に使えるようにし、Showcase �
 | 層                 | 含めるもの                                                                                             |
 | ------------------ | ------------------------------------------------------------------------------------------------------ |
 | Rust Runtime / CLI | `project.export-visual` をフォルダの書き出しへ置き換える。Showcase 同梱リソースの場所の配線            |
-| レンダラー         | フォントの同梱、`mount` の準備完了通知、`9:16` のセーフエリア                                          |
+| レンダラー         | フォントの同梱、`mount` の準備完了通知、`9:16` の構図                                                  |
 | 同梱リソース       | レンダラーのビルド済みバンドルとフォントのライセンスを `riffra-resources/showcase/` として配布する準備 |
 | Desktop            | 画面枠、クリーン表示（`H`）、`Export for Video` ボタン                                                 |
 | 文書               | `docs/ui-design.md`、`README.md`、`agents/skills/riffra-headless/SKILL.md`、`design/` の関連箇所       |
@@ -352,7 +352,7 @@ Showcase : [Project ▾] [Fit|16:9|9:16] [⛶] [⇪]  | [Rig] | [✎ ▣] [Trans
    2. `api.startRenderJob({ range: { kind: 'entireArrangement' }, trackId: null, normalize: false, outputPath: joinPath(exported.path, 'master.wav') })`
    - 進行中は既存の `BackgroundJobNotice` が `Rendering` と進み具合を出し、取り消しもそこから行える。
    - 1 が成功して 2 が失敗すると、WAV の無いフォルダが残る。失敗の通知で知らせ、フォルダは消さない。
-3. 完了したら `notify.success('Exported for video', { message: exported.path })`。
+3. 完了したら `notify.success('Exported for video', { message: path })`。
 4. 失敗したら `notify.error('Could not export for video', { message })`。
 
 | 箇所                                               | 内容                                                                                                                                    |
@@ -409,7 +409,7 @@ Showcase 中は PC キーボード演奏（`useLivePlay`）を持つ `EditorWork
 | Rust       | `crates/riffra-runtime/src/dispatcher/project.rs`               | 既存の `project.export-visual` のテストを、フォルダの書き出しに置き換える                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | CLI        | `apps/cli/src/args.rs`                                          | `project export-visual <path>` が `ProjectExportVisualParams { path }` に変換されること                                                                                                                                                                                                                                                                                                                                                                                                       |
 | CLI        | `apps/cli/src/resources.rs`                                     | `RIFFRA_SHOWCASE_RESOURCES_ROOT` の上書きと空文字の拒否、実行ファイルの隣の既定値                                                                                                                                                                                                                                                                                                                                                                                                             |
-| レンダラー | `packages/visual-renderer/src/__tests__/studio-console.test.ts` | `mount` の Promise がフォントの読み込みと最初の計測の後で解決すること、`9:16` で `zoom` と `.sc-frame` の上の余白が付くこと、スタイルに 3 つの `@font-face` が入ること。jsdom には `document.fonts` が無いので、`load` を持つスタブを `document` に定義する                                                                                                                                                                                                                                   |
+| レンダラー | `packages/visual-renderer/src/__tests__/studio-console.test.ts` | `mount` の Promise がフォントの読み込みと最初の計測の後で解決し、計測の前に `unmount` されても解決すること。Canvas の実ピクセルが `devicePixelRatio × currentCSSZoom` に従うこと。スタイルに 3 つの `@font-face` が入ること。jsdom には `document.fonts` が無いので、`load` を持つスタブを `document` に定義する                                                                                                                                                                              |
 | Desktop    | `apps/desktop/src/test/features/showcase/`                      | Showcase で上部バーに枠・クリーン表示・書き出しが出て、履歴のボタンが消えること。クリーン表示で上部バーと NoticeBar が消え、ポインターを動かすと現れる `Exit clean display` ボタン・`event.code` の `H`（IME 中の `key: 'Process'` を含む）・`V` で戻ること。枠で `layout` が変わり、色分けの選択欄が `Fit` のクリーン表示でないときだけ出ること。書き出しが `exportVisual` の後に `master.wav` への `startRenderJob` を呼ぶこと。テーマを mount するので `document.fonts` のスタブを定義する |
 | Desktop    | `apps/desktop/src/test/shared/`                                 | `joinPath` が `\` と `/` の区切りを保ち、末尾の区切りを重ねないこと                                                                                                                                                                                                                                                                                                                                                                                                                           |
 

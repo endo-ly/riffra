@@ -248,7 +248,7 @@ flowchart LR
 
 - Riffra の Showcase 描画モジュールは、`project export-visual` が書き出す ES モジュール `visual-renderer.js`（フォント同梱）として渡す。HyperFrames の `index.html` から読み込む。
 - `mount` の完了を待ってから、HyperFrames のタイムライン更新フックで `theme.render(snapshot, currentTimeSec, viewState)` を呼ぶだけで、Riffra でプレビューしたそのままの画面を 1080p / 4K・60fps の MP4 として出力できる。
-- 16:9（YouTube 用、1920 × 1080）と 9:16（YouTube Shorts / TikTok 用、1080 × 1920）を切り替えられる。9:16 は配信アプリが重ねる表示のために、上端を空け、文字が読めるようテーマ全体を 1.5 倍で描く（調・五度圏・凡例を上の縦軸に、その下にタイムライン）。
+- 16:9（YouTube 用、1920 × 1080）と 9:16（YouTube Shorts / TikTok 用、1080 × 1920）を切り替えられる。9:16 は配信アプリが重ねる表示のために上端と下端を空け、文字が読めるようテーマ全体を 1.5 倍で描く（調・五度圏・凡例を上の縦軸に、その下にタイムライン）。
 
 ### パターン 2：`visual.json` 駆動のオリジナル音ハメ MV / リリックビデオ
 
