@@ -8,6 +8,7 @@ import { secondsToTicks } from '@/model/timebase';
 import { selectShowcaseClean } from '@/session/selectors';
 import { useSession } from '@/session/session-context';
 import type { ShowcaseFrame } from '@/session/slices/workspace';
+import { CleanDisplayExit } from './CleanDisplayExit';
 import { useVisualSnapshot } from './hooks/useVisualSnapshot';
 import styles from './ShowcaseWorkspace.module.css';
 
@@ -16,6 +17,7 @@ export function ShowcaseWorkspace() {
   const { snapshot, loading } = useVisualSnapshot();
   const colorMode = useSession((state) => state.workspace.showcaseColorMode);
   const setColorMode = useSession((state) => state.workspace.setShowcaseColorMode);
+  const clean = useSession(selectShowcaseClean);
 
   return (
     <section className={styles.showcase} aria-label="Showcase" data-showcase-workspace>
@@ -31,6 +33,7 @@ export function ShowcaseWorkspace() {
           <p>Add a clip to the arrangement, then return here to watch the music play.</p>
         </div>
       )}
+      {clean && <CleanDisplayExit />}
     </section>
   );
 }
@@ -111,9 +114,9 @@ function ShowcaseStage({
     theme.render(snapshot, currentSeconds(timebase), {
       colorMode,
       layout: showcaseFrame,
-      showHeader: showcaseFrame !== 'free' || clean,
       onSeek: (timeSec) => void seek(secondsToTicks(timeSec, timebase)),
-      onColorModeChange,
+      // Video frames and clean display show the legend alone, so no select can hold focus there.
+      onColorModeChange: showcaseFrame === 'free' && !clean ? onColorModeChange : undefined,
     });
   }, [
     theme,

@@ -5,10 +5,10 @@ import { Icon } from '@/shared/ui/Icon';
 import { useVisualExport } from './hooks/useVisualExport';
 import styles from './ShowcaseControls.module.css';
 
-const FRAMES: readonly { frame: ShowcaseFrame; icon: string; title: string }[] = [
-  { frame: 'free', icon: 'maximize', title: 'Fit the window' },
-  { frame: '16:9', icon: 'frameLandscape', title: '16:9 frame' },
-  { frame: '9:16', icon: 'framePortrait', title: '9:16 frame' },
+const FRAMES: readonly { frame: ShowcaseFrame; label: string; title: string }[] = [
+  { frame: 'free', label: 'Fit', title: 'Fit the window' },
+  { frame: '16:9', label: '16:9', title: '16:9 frame' },
+  { frame: '9:16', label: '9:16', title: '9:16 frame' },
 ];
 
 /** The top bar's Showcase controls (styled by the bar through `className`): the screen frame, clean display, and the video export. */
@@ -24,16 +24,16 @@ export function ShowcaseControls({ className }: { className: string }) {
   return (
     <div className={className}>
       <div className={styles.group} role="group" aria-label="Frame">
-        {FRAMES.map(({ frame, icon, title }) => (
+        {FRAMES.map(({ frame, label, title }) => (
           <button
             key={frame}
             type="button"
-            aria-label={frame === 'free' ? 'Free' : frame}
+            aria-label={label}
             aria-pressed={showcaseFrame === frame}
             title={title}
             onClick={() => setShowcaseFrame(frame)}
           >
-            <Icon name={icon} />
+            {label}
           </button>
         ))}
       </div>

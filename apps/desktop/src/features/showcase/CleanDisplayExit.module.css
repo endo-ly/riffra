@@ -1,0 +1,30 @@
+.exit {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: var(--z-region-raised);
+  height: var(--size-control-normal);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-small);
+  background: var(--color-bg-panel);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+}
+
+.exit[hidden] {
+  display: none;
+}
+
+.exit:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+
+.exit svg {
+  width: var(--size-icon-sm);
+  height: var(--size-icon-sm);
+}

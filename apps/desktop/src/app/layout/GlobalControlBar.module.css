@@ -2,8 +2,8 @@
   grid-area: global;
   min-width: 0;
   display: grid;
-  /* The audio side keeps its content width; the project side yields first. */
-  grid-template-columns: minmax(0, 1fr) max-content minmax(max-content, 1fr);
+  /* The audio side keeps its content width and the left column never shrinks below its content; the project selector yields first. */
+  grid-template-columns: minmax(min-content, 1fr) max-content minmax(max-content, 1fr);
   align-items: center;
   gap: var(--space-4);
   height: var(--size-global-control-bar);
@@ -103,6 +103,12 @@
 .viewModeControls button[aria-pressed='true'],
 .showcaseControls button[aria-pressed='true'] {
   color: var(--color-accent);
+}
+
+.showcaseControls [role='group'] button {
+  width: auto;
+  padding: 0 var(--space-1-5);
+  font-size: var(--font-size-small);
 }
 
 .commandTrigger svg {
@@ -227,7 +233,7 @@
 
 @media (max-width: 1480px) {
   .controlBar {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(min-content, 1fr) auto auto;
     gap: var(--space-2);
   }
 }

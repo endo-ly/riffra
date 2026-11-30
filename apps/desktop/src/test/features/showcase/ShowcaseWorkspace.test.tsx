@@ -105,7 +105,7 @@ describe('Showcase integration', () => {
     await waitForShell();
 
     // Act: modified keys belong to the browser or the operating system.
-    fireEvent.keyDown(document.body, { key: 'v', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV', ctrlKey: true });
 
     // Assert
     expect(viewModeButton('Edit')).toHaveAttribute('aria-pressed', 'true');
@@ -121,7 +121,7 @@ describe('Showcase integration', () => {
     await user.keyboard('{Escape}');
     const consume = (event: KeyboardEvent) => event.preventDefault();
     window.addEventListener('keydown', consume, true);
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
     window.removeEventListener('keydown', consume, true);
 
     // Assert
@@ -157,7 +157,7 @@ describe('Showcase integration', () => {
     const user = userEvent.setup();
     renderApp(api);
     await waitForShell();
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
     await waitFor(() =>
       expect(document.querySelector('[data-showcase-workspace]')).toBeInTheDocument(),
     );
@@ -180,7 +180,7 @@ describe('Showcase integration', () => {
     expect(snapshotCalls(api)).toBe(0);
 
     // Act
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
 
     // Assert
     await waitFor(() => expect(snapshotCalls(api)).toBe(1));
@@ -189,7 +189,7 @@ describe('Showcase integration', () => {
     );
 
     // Act
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
 
     // Assert
     await waitFor(() =>
@@ -218,7 +218,7 @@ describe('Showcase integration', () => {
     });
     renderApp(api);
     await waitForShell();
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
     await waitFor(() =>
       expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
     );
@@ -283,7 +283,7 @@ describe('Showcase integration', () => {
     await waitForShell();
 
     // Act
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
 
     // Assert
     await waitFor(() => expect(snapshotCalls(api)).toBe(1));
@@ -308,8 +308,8 @@ describe('Showcase integration', () => {
       within(frames)
         .getAllByRole('button')
         .map((button) => button.ariaLabel),
-    ).toEqual(['Free', '16:9', '9:16']);
-    expect(within(frames).getByRole('button', { name: 'Free' })).toHaveAttribute(
+    ).toEqual(['Fit', '16:9', '9:16']);
+    expect(within(frames).getByRole('button', { name: 'Fit' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -321,7 +321,7 @@ describe('Showcase integration', () => {
     expect(screen.queryByRole('button', { name: 'Redo' })).not.toBeInTheDocument();
   });
 
-  it('hides everything but the Showcase in clean display until H or V returns', async () => {
+  it('leaves clean display by the exit button, H on the physical key, and V', async () => {
     // Arrange
     const api = createFakeNativeApi();
     const user = userEvent.setup();
@@ -329,24 +329,31 @@ describe('Showcase integration', () => {
     await waitForShell();
     await user.click(viewModeButton('Showcase'));
     const controlBar = () => document.querySelector('[data-global-control-bar]');
+    const exitButton = () => screen.queryByRole('button', { name: 'Exit clean display' });
     await waitFor(() => expect(controlBar()).toBeInTheDocument());
 
     // Act
     await user.click(screen.getByRole('button', { name: 'Clean display' }));
 
-    // Assert
+    // Assert: only the Showcase remains, and the exit button waits for the pointer.
     expect(controlBar()).not.toBeInTheDocument();
     expect(document.querySelector('[data-showcase-workspace]')).toBeInTheDocument();
+    expect(exitButton()).not.toBeInTheDocument();
 
     // Act
-    await user.keyboard('h');
+    fireEvent.pointerMove(document.querySelector('[data-showcase-workspace]')!);
+    await user.click(screen.getByRole('button', { name: 'Exit clean display' }));
 
     // Assert
     expect(controlBar()).toBeInTheDocument();
 
-    // Act: V leaves clean display on its way back to Edit.
-    await user.keyboard('h');
+    // Act: H follows the physical key, so it works while an IME reports `Process`.
+    fireEvent.keyDown(window, { key: 'Process', code: 'KeyH' });
+
+    // Assert
     expect(controlBar()).not.toBeInTheDocument();
+
+    // Act: V leaves clean display on its way back to Edit.
     await user.keyboard('v');
     await user.keyboard('v');
 
@@ -355,7 +362,7 @@ describe('Showcase integration', () => {
     expect(controlBar()).toBeInTheDocument();
   });
 
-  it('lays the theme out for the chosen frame and shows its header outside the free view', async () => {
+  it('lays the theme out for the chosen frame and offers the color select only in the fit view', async () => {
     // Arrange
     const api = createFakeNativeApi({ responses: { getVisualSnapshot: () => visualSnapshot() } });
     const user = userEvent.setup();
@@ -366,26 +373,28 @@ describe('Showcase integration', () => {
       const element = await screen.findByText('', { selector: '.sc-root' });
       return {
         layout: element.dataset.layout,
-        headerHidden: element.querySelector('header')?.hidden,
+        colorSelectHidden: element.querySelector<HTMLElement>('.sc-color-mode')?.hidden,
       };
     };
-    await waitFor(async () => expect(await root()).toEqual({ layout: 'free', headerHidden: true }));
+    await waitFor(async () =>
+      expect(await root()).toEqual({ layout: 'free', colorSelectHidden: false }),
+    );
 
     // Act
     await user.click(screen.getByRole('button', { name: '9:16' }));
 
     // Assert
     await waitFor(async () =>
-      expect(await root()).toEqual({ layout: '9:16', headerHidden: false }),
+      expect(await root()).toEqual({ layout: '9:16', colorSelectHidden: true }),
     );
 
     // Act
-    await user.click(screen.getByRole('button', { name: 'Free' }));
+    await user.click(screen.getByRole('button', { name: 'Fit' }));
     await user.click(screen.getByRole('button', { name: 'Clean display' }));
 
     // Assert
     await waitFor(async () =>
-      expect(await root()).toEqual({ layout: 'free', headerHidden: false }),
+      expect(await root()).toEqual({ layout: 'free', colorSelectHidden: true }),
     );
   });
 
