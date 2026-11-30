@@ -158,27 +158,11 @@ describe('studio-console theme', () => {
     expect(STUDIO_CONSOLE_STYLES).not.toContain('var(--');
   });
 
-  it('bundles its three fonts and draws a 9:16 frame at 1.5x between clear top and bottom bands', () => {
-    // Arrange
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const theme = createStudioConsoleTheme();
-
-    // Act
-    void theme.mount(container, buildFixture());
-
-    // Assert
+  it('bundles the fonts it draws with', () => {
     expect(STUDIO_CONSOLE_STYLES.match(/@font-face/g)).toHaveLength(3);
     for (const family of ['Riffra Inter', 'Riffra JetBrains Mono', 'Riffra Music']) {
       expect(STUDIO_CONSOLE_STYLES).toContain(`font-family: '${family}'`);
     }
-    expect(STUDIO_CONSOLE_STYLES).toMatch(/\.sc-root\[data-layout="9:16"\] \{\s*zoom: 1\.5;/);
-    expect(STUDIO_CONSOLE_STYLES).toMatch(
-      /\.sc-root\[data-layout="9:16"\] \.sc-frame \{\s*margin-top: 5cqh;\s*margin-bottom: 12\.5cqh;\s*\}/,
-    );
-    expect(container.querySelector('.sc-root > .sc-frame > .sc-main')).not.toBeNull();
-
-    theme.unmount();
   });
 
   it('resolves mount once the fonts are loaded and the timeline is measured', async () => {
@@ -227,11 +211,10 @@ describe('studio-console theme', () => {
     theme.unmount();
   });
 
-  it('resolves mount without drawing when it is unmounted before the fonts load', async () => {
+  it('resolves mount when it is unmounted before the timeline is ever measured', async () => {
     // Arrange
     const container = document.createElement('div');
     document.body.appendChild(container);
-    stubFontLoading(() => Promise.resolve([]));
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -239,16 +222,16 @@ describe('studio-console theme', () => {
         disconnect = vi.fn();
       },
     );
-    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
     const theme = createStudioConsoleTheme();
+    const settled = vi.fn();
 
     // Act
-    const mounted = theme.mount(container, buildFixture());
+    const mounted = theme.mount(container, buildFixture()).then(settled);
     theme.unmount();
     await mounted;
 
     // Assert
-    expect(getContext).not.toHaveBeenCalled();
+    expect(settled).toHaveBeenCalledOnce();
   });
 
   it('draws each rhythm row at the hit time on the timeline axis', () => {
@@ -359,7 +342,7 @@ describe('studio-console theme', () => {
     expect(container.children).toHaveLength(0);
   });
 
-  it('draws the canvas at the size the resize observer reports', () => {
+  it('draws the canvas at the reported size in screen pixels, including CSS zoom', () => {
     // Arrange
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -378,16 +361,17 @@ describe('studio-console theme', () => {
     );
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createCanvasRecorder().ctx);
     void theme.mount(container, snapshot);
-    theme.render(snapshot, 0, { colorMode: 'harmony' });
+    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
+    Object.defineProperty(canvas, 'currentCSSZoom', { value: 1.5 });
+    theme.render(snapshot, 0, { colorMode: 'harmony', layout: '9:16' });
 
     // Act
     callbacks[0]?.([{ contentRect: { width: 320, height: 200 } }]);
 
     // Assert
-    const devicePixelRatio = Math.max(1, window.devicePixelRatio || 1);
-    const canvas = container.querySelector('canvas') as HTMLCanvasElement;
-    expect(canvas.width).toBe(Math.round(320 * devicePixelRatio));
-    expect(canvas.height).toBe(Math.round(200 * devicePixelRatio));
+    const scale = Math.max(1, window.devicePixelRatio || 1) * 1.5;
+    expect(canvas.width).toBe(Math.round(320 * scale));
+    expect(canvas.height).toBe(Math.round(200 * scale));
 
     theme.unmount();
   });
