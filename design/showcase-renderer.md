@@ -20,12 +20,12 @@
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | **Rust Runtime**<br>(`crates/riffra-runtime/src/visual/`) | 正準状態・Score からの秒展開、和声（`tonesPc` / `chordRole`）、調（`tonicPc` / `scalePcs`）、`top` 判定、トラック分類、ドラムレーン、`VisualSnapshot` の型正本（`ts-rs` で TS 型を生成） | UI レイアウト、色・発光・アニメーション、フレーム補間                                              |
 | **独立レンダラー**<br>(`packages/visual-renderer`)        | `VisualTheme` 契約、`VisualSnapshot` の時刻 `t` クエリ（二分探索）、決定論的減衰・補間、表示グリフ整形（`b`/`#` → `♭`/`♯`）、五度圏角度 `(pc * 7) % 12`、`studio-console` 描画           | 音名パース、スケール定義表、同時発音率などの音楽解析、React・Tauri・Desktop 内部モジュールへの依存 |
-| **Desktop シェル**<br>(`apps/desktop`)                    | `Edit ↔ Showcase` 切替、`V` / `Space` ショートカット、`project.visual-snapshot` の取得、再生ヘッドの 60fps 秒同期、クリックシークの橋渡し                                                | 音楽構造の解析、Canvas / SVG のテーマ固有描画                                                      |
+| **Desktop シェル**<br>(`apps/desktop`)                    | `Edit ↔ Showcase` 切替、画面枠・クリーン表示、`V` / `H` / `Space` ショートカット、`project.visual-snapshot` の取得、再生ヘッドの 60fps 秒同期、クリックシークの橋渡し                    | 音楽構造の解析、Canvas / SVG のテーマ固有描画                                                      |
 
 ### 1.3 範囲
 
-- **含めるもの**: `VisualKey` のピッチクラス出力、`project.visual-snapshot` 命令と `ts-rs` 型生成、独立パッケージ `packages/visual-renderer`（基盤＋`studio-console`）、Desktop の `Edit ↔ Showcase` 切替と 60fps 再生連動。
-- **含めないもの**: 多トラックの `Overlay / Multi-Lane` 切替・ミニアクティビティチップ・カテゴリ手動上書き、HyperFrames 書き出しフロー、2 号機以降のテーマ、クリーン表示（`H` キー）・16:9 / 9:16 プレビュー枠、既存 `MidiEditorPanel` の書き換え。
+- **含めるもの**: `VisualKey` のピッチクラス出力、`project.visual-snapshot` 命令と `ts-rs` 型生成、独立パッケージ `packages/visual-renderer`（基盤＋`studio-console`、同梱フォント、準備完了を返す `mount`、`9:16` のセーフエリア）、Desktop の `Edit ↔ Showcase` 切替と 60fps 再生連動、画面枠・クリーン表示・`Export for Video`（[showcase-video.md](showcase-video.md)）。
+- **含めないもの**: 多トラックの `Overlay / Multi-Lane` 切替・ミニアクティビティチップ・カテゴリ手動上書き、特定の動画ツール向けのファイル・関数・テンプレート、2 号機以降のテーマ、既存 `MidiEditorPanel` の書き換え。
 
 ---
 
@@ -131,7 +131,7 @@ Desktop がファイル書き出しを経由せず `VisualSnapshot` をインメ
 
 ```text
 packages/visual-renderer/
-├── package.json              # name: "@riffra/visual-renderer", type: "module"
+├── package.json              # name: "@riffra/visual-renderer", type: "module"。依存はフォント（fontsource）のみ
 ├── tsconfig.json             # strict, ES2023 + DOM, React なし
 ├── vite.config.ts            # ESM ライブラリビルド設定 + Vitest 設定
 └── src/
@@ -147,6 +147,7 @@ packages/visual-renderer/
     │   └── studio-console/
     │       ├── index.ts
     │       ├── styles.ts
+    │       ├── fonts.ts               # 同梱フォントの @font-face と読み込みの指定
     │       ├── tokens.ts              # デザイントークン（色相・基盤・部品の 3 層）
     │       ├── piano-roll.ts          # タイムライン Canvas の DOM・キャッシュ・クリックシーク
     │       ├── piano-roll-canvas.ts   # タイムライン 1 フレームの描画（帯の配置・鍵盤・ノート・CC64・再生ヘッド）
@@ -166,16 +167,16 @@ packages/visual-renderer/
 
 #### ルート設定との整合
 
-| ファイル                                                                                                      | 変更内容                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [package.json](file:///C:/svc/runtimes/riffra/package.json)                                                   | `"workspaces": ["apps/desktop", "packages/*"]`。`lint:ts` の対象に `packages/visual-renderer` を含め、`check` / `typecheck` / `test` で `@riffra/visual-renderer` も検証する                                                                    |
-| [apps/desktop/package.json](file:///C:/svc/runtimes/riffra/apps/desktop/package.json)                         | `dependencies` に `"@riffra/visual-renderer": "*"` を追加                                                                                                                                                                                       |
-| [packages/visual-renderer/package.json](file:///C:/svc/runtimes/riffra/packages/visual-renderer/package.json) | `main` / `types` / `exports` を `src/index.ts` に向け、Desktop の test / dev / typecheck がビルド済み `dist` に依存しないようにする。`npm run build` は HyperFrames など外部向けの ESM バンドルと型宣言を `dist` に生成する                     |
-| [eslint.config.js](file:///C:/svc/runtimes/riffra/eslint.config.js)                                           | `packages/visual-renderer/dist` と `packages/visual-renderer/src/generated` を `ignores` に追加。`packages/visual-renderer/src/**` に対して `react` / `react-dom` / `@tauri-apps/*` / `@/*` の import を禁止する `no-restricted-imports` を設定 |
-| [knip.json](file:///C:/svc/runtimes/riffra/knip.json)                                                         | `packages/visual-renderer/src/generated/**` を無視対象に追加し、workspace 構成が `npm run knip` を通る状態を維持                                                                                                                                |
+| ファイル                                                                                                      | 変更内容                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [package.json](file:///C:/svc/runtimes/riffra/package.json)                                                   | `"workspaces": ["apps/desktop", "packages/*"]`。`lint:ts` の対象に `packages/visual-renderer` を含め、`check` / `typecheck` / `test` で `@riffra/visual-renderer` も検証する                                                                                                                                                               |
+| [apps/desktop/package.json](file:///C:/svc/runtimes/riffra/apps/desktop/package.json)                         | `dependencies` に `"@riffra/visual-renderer": "*"` を追加                                                                                                                                                                                                                                                                                  |
+| [packages/visual-renderer/package.json](file:///C:/svc/runtimes/riffra/packages/visual-renderer/package.json) | `main` / `types` / `exports` を `src/index.ts` に向け、Desktop の test / dev / typecheck がビルド済み `dist` に依存しないようにする。`npm run build` は外部の動画ツールなど向けの ESM バンドルと型宣言を `dist` に生成する。フォントは `?url` で読み込んだものが `index.js` に埋め込まれ、実行ファイルは `dist/index.js` の 1 つで完結する |
+| [eslint.config.js](file:///C:/svc/runtimes/riffra/eslint.config.js)                                           | `packages/visual-renderer/dist` と `packages/visual-renderer/src/generated` を `ignores` に追加。`packages/visual-renderer/src/**` に対して `react` / `react-dom` / `@tauri-apps/*` / `@/*` の import を禁止する `no-restricted-imports` を設定                                                                                            |
+| [knip.json](file:///C:/svc/runtimes/riffra/knip.json)                                                         | `packages/visual-renderer/src/generated/**` を無視対象に追加し、workspace 構成が `npm run knip` を通る状態を維持                                                                                                                                                                                                                           |
 
 > [!NOTE]
-> `packages/visual-renderer` のスタイルは HyperFrames 単体読み込みでも動作するよう Desktop の `tokens.css` に依存させず、テーマ内のスコープ付き `<style>`（または Shadow DOM）として自己完結させる。Desktop 側の UI クローム（切替バー・Empty State 等）のみが `tokens.css` と [stylelint.config.js](file:///C:/svc/runtimes/riffra/stylelint.config.js) に従う。
+> `packages/visual-renderer` のスタイルは外部の動画ツール単体の読み込みでも動作するよう Desktop の `tokens.css` に依存させず、テーマ内のスコープ付き `<style>`（または Shadow DOM）として自己完結させる。Desktop 側の UI クローム（切替バー・Empty State 等）のみが `tokens.css` と [stylelint.config.js](file:///C:/svc/runtimes/riffra/stylelint.config.js) に従う。
 
 ### 4.2 公開インターフェース（`types.ts`）
 
@@ -190,7 +191,7 @@ export type VisualLayout = '16:9' | '9:16' | 'free';
 export interface ViewState {
   colorMode: ColorMode;
   layout?: VisualLayout;
-  /** Desktop 統合時は GlobalControlBar と役割重複を避けるため false にできる。既定 true。 */
+  /** ホストが曲名などを別に出しているときは false にできる。既定 true。 */
   showHeader?: boolean;
   /** ピアノロール等のクリックシークを親へ通知する任意のコールバック。 */
   onSeek?: (timeSec: number) => void;
@@ -203,7 +204,12 @@ export interface VisualTheme {
   readonly name: string;
   readonly description: string;
   readonly supportedLayouts: readonly VisualLayout[];
-  mount(container: HTMLElement, snapshot: VisualSnapshot): void;
+  /**
+   * Builds the theme inside `container`. The promise resolves once the fonts
+   * are loaded and the timeline has been measured, so the next `render` draws
+   * final pixels.
+   */
+  mount(container: HTMLElement, snapshot: VisualSnapshot): Promise<void>;
   updateSnapshot?(snapshot: VisualSnapshot): void;
   render(snapshot: VisualSnapshot, timeSec: number, state: ViewState): void;
   unmount(): void;
@@ -256,6 +262,18 @@ export interface VisualTheme {
 
 ### 5.1 必須コンポーネントと振る舞い
 
+**フォント**: Desktop と外部の動画ツールで同じ字形にするため、テーマが使うフォントをレンダラーに同梱する（`fonts.ts`）。名前は利用者の環境の同名のフォントと衝突しないよう `Riffra` を前に付ける。
+
+| ファミリー名            | 元                                                             | 範囲             |
+| ----------------------- | -------------------------------------------------------------- | ---------------- |
+| `Riffra Inter`          | `@fontsource-variable/inter`（Latin、weight 100–900）          | 本文・ラベル     |
+| `Riffra JetBrains Mono` | `@fontsource-variable/jetbrains-mono`（Latin、weight 100–800） | 数値・鍵盤ラベル |
+| `Riffra Music`          | `@fontsource/noto-music`（`U+2669-266F`）                      | `♭` `♮` `♯`      |
+
+Inter と JetBrains Mono の Latin には `♭` `♯` が無いため、臨時記号は `Riffra Music` で描く。Latin 以外の文字は表示する環境の `sans-serif` / `monospace` に任せる。`mount` は、`document.fonts.load` で 3 つの読み込みを待ってからタイムラインを描き直し、最初の `ResizeObserver` の測定を待って解決する。解決前に `unmount` されても解決し、描画はしない。
+
+**`9:16` のセーフエリア**: 縦型動画は、配信アプリが画面の上端と下部に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 168px と 1330px より下を空ける。`.sc-root` は `container-type: size`、ヘッダーと本体は `.sc-frame` で包み、`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 8.75cqh; margin-bottom: 30.73cqh;` を与える。空けた領域はテーマの面の色のままにする。`16:9` と `free` の配置は変えない。
+
 1. **ヘッダー（`state.showHeader !== false` のとき）**
    - 曲タイトル、現在セクション名、現在 BPM。調はサイドカラムの調の表示が示す。
 2. **タイムライン（Canvas 2D）**
@@ -307,7 +325,8 @@ export interface VisualTheme {
 ### 6.1 モード切替とレイアウト
 
 - **Edit モード**: 既存の `AppBodyLayout`（ブラウザー・タイムライン・インスペクター・下部の編集面）をそのまま維持する。
-- **Showcase モード**: `GlobalControlBar`・`NoticeBar`・`WorkspaceWait`・`CommandPalette`・`ToastStack` を残したまま、作業領域を全幅の `ShowcaseWorkspace` へ切り替える。
+- **Showcase モード**: `GlobalControlBar`・`NoticeBar`・`WorkspaceWait`・`CommandPalette`・`ToastStack` を残したまま、作業領域を全幅の `ShowcaseWorkspace` へ切り替える。`GlobalControlBar` では取り消し・やり直しの位置に枠・クリーン表示・書き出しの操作を置く。クリーン表示（`H`）のときは `GlobalControlBar` と `NoticeBar` も隠し、`WorkspaceWait` と `ToastStack` だけを残す。
+- **画面枠**: `Free` は作業領域いっぱいに描く。`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の寸法でテーマを組み、作業領域に収まる最大の倍率で `transform: scale()` して中央に置く。テーマの `layout` は枠に従い、`Free` 以外とクリーン表示のときはヘッダーを出す。
 - Audio Engine・Transport は影響を受けないため、**再生を止めずに** `Edit ↔ Showcase` を往復できる。
 
 ### 6.2 状態管理
@@ -318,15 +337,23 @@ export interface VisualTheme {
 export type WorkspaceViewMode = 'edit' | 'showcase';
 ```
 
-`WorkspaceSlice` に追加（初期値: `viewMode: 'edit'`, `showcaseColorMode: 'harmony'`）:
+```ts
+export type ShowcaseFrame = 'free' | '16:9' | '9:16';
+```
+
+`WorkspaceSlice` に追加（初期値: `viewMode: 'edit'`, `showcaseColorMode: 'harmony'`, `showcaseFrame: 'free'`, `showcaseClean: false`）:
 
 - `viewMode: WorkspaceViewMode`
 - `showcaseColorMode: ColorMode`
-- `setViewMode(mode: WorkspaceViewMode): void`
+- `showcaseFrame: ShowcaseFrame`
+- `showcaseClean: boolean`
+- `setViewMode(mode: WorkspaceViewMode): void`（`edit` へ移るとき `showcaseClean` も `false` にする）
 - `toggleViewMode(): void`
 - `setShowcaseColorMode(mode: ColorMode): void`
+- `setShowcaseFrame(frame: ShowcaseFrame): void`
+- `setShowcaseClean(clean: boolean): void`
 
-初期値は上記のとおりだが、一度切り替えた後は Host 再接続・Project 切替・`workspace.reset()` で初期化しない。ユーザーが Edit へ戻る（または色分けを変える）まで表示設定を維持する。
+一度切り替えた後は Host 再接続・Project 切替・`workspace.reset()` で初期化しない。ユーザーが表示設定を変えるまで維持する。クリーン表示が効いているかは `selectShowcaseClean`（`viewMode === 'showcase' && showcaseClean`）の 1 か所で判定する。
 
 #### `apps/desktop/src/session/slices/transport.ts`
 
@@ -343,11 +370,11 @@ currentSeconds(timebase: ProjectTimebase): number;
 
 ### 6.3 UI 導線とショートカット
 
-| 箇所                                                                                                                                | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [apps/desktop/src/app/layout/GlobalControlBar.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/layout/GlobalControlBar.tsx) | 上部バーに `Edit` / `Showcase` の切替をアイコンボタン 2 つで追加（`aria-label`・`aria-pressed`、ツールチップに `V` を併記）。表示切替は Host に依存しないため、プロジェクト切替中も操作できる                                                                                                                                                                                                                                                                                                            |
-| [apps/desktop/src/app/AppShell.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/AppShell.tsx)                               | `viewMode === 'showcase'` のとき `AppBodyLayout` の代わりに `ProjectBoundRegion` 内の `ShowcaseWorkspace` を表示。Command Palette に `Switch to Showcase` / `Switch to Edit` を追加                                                                                                                                                                                                                                                                                                                      |
-| [apps/desktop/src/app/hooks/useAppShortcuts.ts](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/hooks/useAppShortcuts.ts)       | 修飾キーなし `V`（`!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && !typing`）で `state.workspace.toggleViewMode()` を実行。また `viewMode === 'showcase'` かつ `!event.defaultPrevented && !typing` の `Space` で `state.transport.togglePlayback()` を実行（Showcase 中は `EditorWorkspace` がアンマウントされるため）。フォーカス中の `button` / `a` / `input` / `select` / `textarea` / `[role="button"]` はブラウザの押下を優先し、Space を奪わない |
+| 箇所                                                                                                                                | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [apps/desktop/src/app/layout/GlobalControlBar.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/layout/GlobalControlBar.tsx) | 上部バーに `Edit` / `Showcase` の切替をアイコンボタン 2 つで追加（`aria-label`・`aria-pressed`、ツールチップに `V` を併記）。表示切替は Host に依存しないため、プロジェクト切替中も操作できる。Showcase のあいだは取り消し・やり直しの位置に `ShowcaseControls`（枠 `Free` / `16:9` / `9:16`・クリーン表示・`Export for Video`）を出す                                                                                                                                                                                                                                                                              |
+| [apps/desktop/src/app/AppShell.tsx](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/AppShell.tsx)                               | `viewMode === 'showcase'` のとき `AppBodyLayout` の代わりに `ProjectBoundRegion` 内の `ShowcaseWorkspace` を表示。Command Palette に `Switch to Showcase` / `Switch to Edit` と、Showcase のあいだだけ `Clean display` を追加。クリーン表示のときは `GlobalControlBar` と `NoticeBar` を描かない                                                                                                                                                                                                                                                                                                                    |
+| [apps/desktop/src/app/hooks/useAppShortcuts.ts](file:///C:/svc/runtimes/riffra/apps/desktop/src/app/hooks/useAppShortcuts.ts)       | 修飾キーなし `V`（`!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat && !typing`）で `state.workspace.toggleViewMode()` を実行。また `viewMode === 'showcase'` のとき、同じ条件の `H` で `showcaseClean` を反転する（`Esc` は使わない）。さらに `viewMode === 'showcase'` かつ `!event.defaultPrevented && !typing` の `Space` で `state.transport.togglePlayback()` を実行（Showcase 中は `EditorWorkspace` がアンマウントされるため）。フォーカス中の `button` / `a` / `input` / `select` / `textarea` / `[role="button"]` はブラウザの押下を優先し、Space を奪わない |
 
 #### PC キーボード演奏との優先順位
 
@@ -359,7 +386,9 @@ currentSeconds(timebase: ProjectTimebase): number;
 
 - `ShowcaseWorkspace.tsx`
 - `ShowcaseWorkspace.module.css`（Desktop 側クロームのみ。`tokens.css`・Stylelint 準拠）
+- `ShowcaseControls.tsx` / `ShowcaseControls.module.css`（上部バーの枠・クリーン表示・書き出し）
 - `hooks/useVisualSnapshot.ts`
+- `hooks/useVisualExport.ts`（`Export for Video` の処理）
 
 #### データ同期とライフサイクル
 
@@ -380,12 +409,12 @@ currentSeconds(timebase: ProjectTimebase): number;
 
 ### 7.1 テスト観点
 
-| 層               | 置き場所                                                            | 確かめること                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Rust Runtime     | `crates/riffra-runtime/src/visual/mod.rs` / `dispatcher/project.rs` | `VisualKey` に既知スケール・カスタム `scale_definitions` の `tonicPc` / `scalePcs` が出力され、スケール未指定時は `scalePcs` が空になること。`project.visual-snapshot` がクリップ有り Project で `Some`、空 Project で `None` を返すこと。`project.export-visual` は空 Project で従来どおりエラーになること                                                                                                                                                                    |
-| レンダラー基盤   | `packages/visual-renderer/src/__tests__/`                           | `formatMusicSymbol` の臨時記号整形、`circleOfFifthsIndex` / `expDecay` / `lerpAngle` / `easeOutCubic` の境界値、二分探索クエリ（曲頭・曲末・コード空白・セクション境界）、非ドラム曲のリズム行導出                                                                                                                                                                                                                                                                             |
-| `studio-console` | `packages/visual-renderer/src/__tests__/studio-console.test.ts`     | `mount` → `render`（複数時刻・色分けモード切替・`key` 欠落・`chords` 空）→ `unmount` が例外なく動き、リスナーが解放されること。スタイルシートが Desktop の CSS 変数を参照しないこと。コードレーンが度数と記号を描き、五度圏がコードの構成音を結んだ形と根音の印を描くこと。リズム行の打点が時刻どおりの位置に描かれること。色の選択欄がホストの許可時だけ出て切替を通知すること。リサイズで Canvas の実ピクセルが更新されること。同一入力で DOM と Canvas の出力が一致すること |
-| Desktop 統合     | `apps/desktop/src/test/features/showcase/`                          | `GlobalControlBar` ボタンと `V` キーでの `Edit ↔ Showcase` 切替、`Ctrl+V`・入力中・`defaultPrevented` 時は切り替わらないこと、Showcase 中の `Space` 再生トグル（フォーカス中のコントロールには譲る）、snapshot のキー変更中に前の描画を残さないこと、Showcase 表示時のみ `getVisualSnapshot` が呼ばれ `null` で Empty State が出ること                                                                                                                                         |
+| 層               | 置き場所                                                            | 確かめること                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rust Runtime     | `crates/riffra-runtime/src/visual/mod.rs` / `dispatcher/project.rs` | `VisualKey` に既知スケール・カスタム `scale_definitions` の `tonicPc` / `scalePcs` が出力され、スケール未指定時は `scalePcs` が空になること。`project.visual-snapshot` がクリップ有り Project で `Some`、空 Project で `None` を返すこと。`project.export-visual` が `visual.json` とリソースをフォルダへ書き出し、空 Project・既存のフォルダ・リソースの欠落を書き始める前に拒否すること                                                                                                                                                                                                                                                      |
+| レンダラー基盤   | `packages/visual-renderer/src/__tests__/`                           | `formatMusicSymbol` の臨時記号整形、`circleOfFifthsIndex` / `expDecay` / `lerpAngle` / `easeOutCubic` の境界値、二分探索クエリ（曲頭・曲末・コード空白・セクション境界）、非ドラム曲のリズム行導出                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `studio-console` | `packages/visual-renderer/src/__tests__/studio-console.test.ts`     | `mount` → `render`（複数時刻・色分けモード切替・`key` 欠落・`chords` 空）→ `unmount` が例外なく動き、リスナーが解放されること。スタイルシートが Desktop の CSS 変数を参照しないこと。コードレーンが度数と記号を描き、五度圏がコードの構成音を結んだ形と根音の印を描くこと。リズム行の打点が時刻どおりの位置に描かれること。色の選択欄がホストの許可時だけ出て切替を通知すること。リサイズで Canvas の実ピクセルが更新されること。`mount` の Promise がフォントの読み込みと最初の計測の後で解決すること、`9:16` で `.sc-frame` に上下の余白が付くこと、スタイルに 3 つの `@font-face` が入ること。同一入力で DOM と Canvas の出力が一致すること |
+| Desktop 統合     | `apps/desktop/src/test/features/showcase/`                          | `GlobalControlBar` ボタンと `V` キーでの `Edit ↔ Showcase` 切替、`Ctrl+V`・入力中・`defaultPrevented` 時は切り替わらないこと、Showcase 中の `Space` 再生トグル（フォーカス中のコントロールには譲る）、上部バーの枠・クリーン表示・書き出しと `H` / `V` によるクリーン表示の切替、枠に応じた `layout` とヘッダー、`Export for Video` が `exportVisual` の後に `master.wav` への `startRenderJob` を呼ぶこと、snapshot のキー変更中に前の描画を残さないこと、Showcase 表示時のみ `getVisualSnapshot` が呼ばれ `null` で Empty State が出ること                                                                                                   |
 
 ### 7.2 検証コマンド
 

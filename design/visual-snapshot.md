@@ -19,7 +19,7 @@ Project の正準状態から、時刻同期された可視化データ `VisualS
 
 ### 2.1 命令
 
-`music.export-midi` と同じく、Project を変えずにファイルを書く `project` 群の命令とする。
+`music.export-midi` と同じく、Project を変えずにファイルを書く `project` 群の命令とする。可視化データ `visual.json` と、それを描くレンダラーを新しいフォルダへ書く。
 
 `api/table.rs` の `ProjectExportScore` の次の行:
 
@@ -30,47 +30,58 @@ ProjectExportVisual = "project.export-visual" (ProjectExportVisualParams) -> Vis
 `api/params/project.rs`（`ProjectExportParams` の次）:
 
 ```rust
-/// Writes the active Project's visual snapshot as JSON.
+/// Writes the active Project's visual snapshot and the renderer that draws it.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProjectExportVisualParams {
-    /// JSON file to write; an existing file is replaced.
-    pub output: PathBuf,
+    /// Folder to create; it must not exist.
+    pub path: PathBuf,
 }
 ```
 
 `api/output/project.rs`（`MidiExport` の次）と、`ControlOutput` の `VisualExport(VisualExport)`:
 
 ```rust
-/// Result of exporting a visual snapshot.
+/// Result of exporting a visual snapshot and its renderer.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualExport {
-    /// Path of the written JSON file.
+    /// Folder the visual export was written to.
     pub path: String,
 }
 ```
 
-| 箇所                                        | 内容                                                                                                                 |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `api/client.rs`                             | `ProjectCommand::ProjectExportVisual(params) => resolve_path(&mut params.output)?`                                   |
-| `dispatcher/project.rs` / `host/project.rs` | `MusicExportMidi` と同じ形で `crate::visual::export(&session, &params)` を呼ぶ                                       |
-| `crate::visual::export`                     | `Result<VisualExport, String>`。書き込み失敗は `could not write visual snapshot: {error}`                            |
-| 書き込み                                    | `serde_json::to_vec_pretty` の結果を `std::fs::write` で書く。既存ファイルは置き換える（`music.export-midi` と同じ） |
-| TypeScript                                  | `npm run gen:types` で `VisualExport` と `ControlOutput` を再生成する                                                |
+| 箇所                                        | 内容                                                                                                                                                                                                                                                                 |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api/client.rs`                             | `ProjectCommand::ProjectExportVisual(params) => resolve_path(&mut params.path)?`                                                                                                                                                                                     |
+| `dispatcher/project.rs` / `host/project.rs` | `crate::visual::export(&session, &showcase_resources_root, &params)` を呼ぶ。`showcase_resources_root` は Host と standalone の Dispatcher が持つ Showcase 同梱リソースの場所                                                                                        |
+| `crate::visual::export`                     | `Result<VisualExport, String>`。フォルダが存在する（`visual export folder already exists: {path}`）、クリップが無い、リソースが無い（`showcase resources are missing: {path}`）ときは、何も作らずに拒否する。書き込み失敗は `could not write visual export: {error}` |
+| 書き込み                                    | `path` を作り、`serde_json::to_vec_pretty` の結果を `visual.json` に書き、Showcase 同梱リソースのファイルをそのままコピーする。`master.wav` はこの命令では書かない                                                                                                   |
+| TypeScript                                  | `npm run gen:types` で `VisualExport` と `ControlOutput` を再生成する                                                                                                                                                                                                |
+
+書き出すフォルダの構成:
+
+```text
+<path>/
+├── visual.json
+├── visual-renderer.js
+└── OFL-*.txt
+```
+
+完成 WAV は `render start --output-path <path>/master.wav` で同じフォルダへ書き出せる。
 
 ### 2.2 CLI・MCP・スキル
 
 ```bash
-riffra project export-visual --output ./visual.json
-riffra --attach project export-visual --output ./visual.json
+riffra --attach project export-visual ./my-song-visual
+riffra --attach render start --output-path ./my-song-visual/master.wav --wait
 ```
 
-| 箇所                                     | 内容                                                                                                                                                                                         |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/cli/src/args.rs`                   | `ProjectCommand::ExportVisual(ProjectExportVisualArgs)`。doc comment は `Write the active project's visual snapshot as JSON.`。引数は `project export` と同じ `#[arg(long)] output: PathBuf` |
-| `apps/mcp/src/tools.rs`                  | `project` ツールに `action("export_visual", "project.export-visual")` を足し、説明文に `export_visual writes the active Project's visual snapshot as JSON` を加える                          |
-| `agents/skills/riffra-headless/SKILL.md` | `project export-score` の行の次に `project export-visual --output <path>` の行を足す                                                                                                         |
+| 箇所                                     | 内容                                                                                                                                                                                                                                                                        |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/cli/src/args.rs`                   | `ProjectCommand::ExportVisual(ProjectExportVisualArgs)`。引数は位置引数 `path: PathBuf`（`Folder to create; it must not exist.`）                                                                                                                                           |
+| `apps/mcp/src/tools.rs`                  | `project` ツールの `action("export_visual", "project.export-visual")`。説明文は `export_visual writes the active Project's visual snapshot and the renderer that draws it into a new folder; render the master audio into the same folder with render start and outputPath` |
+| `agents/skills/riffra-headless/SKILL.md` | `project export-score` の行の次に `project export-visual <path>` の行がある                                                                                                                                                                                                 |
 
 ## 3. データ契約
 
