@@ -111,6 +111,7 @@ impl DawHost {
             project_store,
             runtime,
             built_in_instruments: Arc::new(built_in_instruments),
+            showcase_resources_root: config.showcase_resources_root.clone(),
             events,
             event_hub,
             binaries: config.binaries.clone(),
@@ -315,6 +316,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -345,6 +347,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -409,6 +412,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),
@@ -477,6 +481,7 @@ mod tests {
         ));
         let config = HostConfig {
             data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
             built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
                 &data_root,
             ),

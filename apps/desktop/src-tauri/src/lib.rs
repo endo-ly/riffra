@@ -97,19 +97,20 @@ pub fn run() {
                 .audio_dir()
                 .map_err(|error| format!("User Music folder is unavailable: {error}"))?
                 .join("Riffra");
-            let built_in_instruments_root = app
+            let resources_root = app
                 .path()
                 .resource_dir()
                 .map_err(|error| format!("Application resources are unavailable: {error}"))?
-                .join("riffra-resources")
-                .join("instruments")
-                .join("builtin");
+                .join("riffra-resources");
+            let built_in_instruments_root = resources_root.join("instruments").join("builtin");
+            let showcase_resources_root = resources_root.join("showcase");
             let binaries = RuntimeBinaries::beside_current_executable()?;
             let host_connection = HostConnectionManager::open(
                 app.handle().clone(),
                 EmbeddedHostSettings {
                     data_root,
                     built_in_instruments_root,
+                    showcase_resources_root,
                     safe_mode,
                     binaries,
                 },

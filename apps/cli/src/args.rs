@@ -1801,7 +1801,7 @@ pub enum ProjectCommand {
     Export(ProjectExportArgs),
     /// Write the active project as a Score YAML song folder.
     ExportScore(ProjectExportScoreArgs),
-    /// Write the active project's visual snapshot as JSON.
+    /// Write the active project's visual snapshot and the renderer that draws it into a new folder.
     ExportVisual(ProjectExportVisualArgs),
     /// Import a project file from disk and make it active.
     Import(ProjectImportArgs),
@@ -1949,9 +1949,8 @@ pub struct ProjectExportArgs {
 
 #[derive(Debug, Args)]
 pub struct ProjectExportVisualArgs {
-    /// JSON file to write; an existing file is replaced.
-    #[arg(long)]
-    pub output: PathBuf,
+    /// Folder to create; it must not exist.
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Args)]
@@ -3845,10 +3844,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 .into()
             }
             ProjectCommand::ExportVisual(args) => {
-                Project::ProjectExportVisual(ProjectExportVisualParams {
-                    output: args.output,
-                })
-                .into()
+                Project::ProjectExportVisual(ProjectExportVisualParams { path: args.path }).into()
             }
             ProjectCommand::ImportScore(args) => {
                 let mut bindings = std::collections::BTreeMap::new();
@@ -4795,6 +4791,27 @@ mod tests {
     struct Wire {
         name: String,
         params: Value,
+    }
+
+    #[test]
+    fn export_visual_takes_the_folder_as_a_positional_path() {
+        // Arrange
+        let folder = std::env::temp_dir().join("my-song-visual");
+
+        // Act
+        let export = wire(
+            Cli::try_parse_from([
+                "riffra",
+                "project",
+                "export-visual",
+                folder.to_str().unwrap(),
+            ])
+            .unwrap(),
+        );
+
+        // Assert
+        assert_eq!(export.name, "project.export-visual");
+        assert_eq!(export.params, json!({"path": folder}));
     }
 
     #[test]

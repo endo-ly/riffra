@@ -6,6 +6,8 @@ import type { ColorMode } from '@riffra/visual-renderer';
 export type LowerPanelView = 'midiEditor' | 'devices' | 'mixer' | 'playSurface';
 export type WorkspaceLowerView = 'closed' | LowerPanelView;
 export type WorkspaceViewMode = 'edit' | 'showcase';
+/** The screen shape Showcase draws in: the work area, or a fixed video frame. */
+export type ShowcaseFrame = 'free' | '16:9' | '9:16';
 export interface LowerAreaState {
   activeMidiClipId: string | null;
   view: WorkspaceLowerView;
@@ -20,6 +22,9 @@ export interface WorkspaceSlice {
   inspectorOpen: boolean;
   viewMode: WorkspaceViewMode;
   showcaseColorMode: ColorMode;
+  showcaseFrame: ShowcaseFrame;
+  /** Hides everything but Showcase so the screen can be recorded. */
+  showcaseClean: boolean;
   lower: LowerAreaState;
   automation: {
     trackTargets: Partial<Record<string, AutomationTarget>>;
@@ -35,6 +40,8 @@ export interface WorkspaceSlice {
   setViewMode(mode: WorkspaceViewMode): void;
   toggleViewMode(): void;
   setShowcaseColorMode(mode: ColorMode): void;
+  setShowcaseFrame(frame: ShowcaseFrame): void;
+  setShowcaseClean(clean: boolean): void;
   openMidiEditor(id: string): void;
   keepMidiClipVisible(id: string): void;
   openDevices(): void;
@@ -58,6 +65,8 @@ const initialLower = (): LowerAreaState => ({
 const initialPresentation = () => ({
   viewMode: 'edit' as const,
   showcaseColorMode: 'harmony' as const,
+  showcaseFrame: 'free' as const,
+  showcaseClean: false,
 });
 /** Editing state that belongs to the active Project; presentation preferences outlive it. */
 export function initialWorkspace() {
@@ -144,9 +153,12 @@ export function createWorkspaceSlice(
     toggleBrowser: () => update({ browserOpen: !get().browserOpen }),
     setInspectorOpen: (inspectorOpen) => update({ inspectorOpen }),
     toggleInspector: () => update({ inspectorOpen: !get().inspectorOpen }),
-    setViewMode: (viewMode) => update({ viewMode }),
-    toggleViewMode: () => update({ viewMode: get().viewMode === 'edit' ? 'showcase' : 'edit' }),
+    setViewMode: (viewMode) =>
+      update(viewMode === 'edit' ? { viewMode, showcaseClean: false } : { viewMode }),
+    toggleViewMode: () => get().setViewMode(get().viewMode === 'edit' ? 'showcase' : 'edit'),
     setShowcaseColorMode: (showcaseColorMode) => update({ showcaseColorMode }),
+    setShowcaseFrame: (showcaseFrame) => update({ showcaseFrame }),
+    setShowcaseClean: (showcaseClean) => update({ showcaseClean }),
     openMidiEditor(id) {
       update({
         selection: { kind: 'clips', clipIds: [id] },

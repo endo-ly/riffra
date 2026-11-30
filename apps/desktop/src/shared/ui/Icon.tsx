@@ -17,6 +17,9 @@ export function Icon({ name, className }: { name: string; className?: string }) 
     pencil:
       'm4 16.8-.8 3.8 3.8-.8L18.7 8.1l-3-3L4 16.8Zm12.4-13.1 3 3 1.1-1.1a1.4 1.4 0 0 0 0-2l-1-1a1.4 1.4 0 0 0-2 0l-1.1 1.1Z',
     showcase: 'M3 4h18v13H3V4Zm2 2v9h14V6H5Zm5 1.5v6l5-3-5-3ZM8 19h8v2H8v-2Z',
+    cleanDisplay:
+      'M4 4h6v2H7.4l3.3 3.3-1.4 1.4L6 7.4V10H4V4Zm10 0h6v6h-2V7.4l-3.3 3.3-1.4-1.4L16.6 6H14V4ZM4 14h2v2.6l3.3-3.3 1.4 1.4L7.4 18H10v2H4v-6Zm14 0h2v6h-6v-2h2.6l-3.3-3.3 1.4-1.4 3.3 3.3V14Z',
+    exportVideo: 'M11 15V6.8L8.4 9.4 7 8l5-5 5 5-1.4 1.4L13 6.8V15h-2Zm-6 2h14v2H5v-2Z',
     scissors:
       'M8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm0 2a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm0 6a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm0 2a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm2-4 10-6v2l-8 5 8 5v2l-10-6v-2Z',
     zoomOut: 'M5 11h14v2H5v-2Z',

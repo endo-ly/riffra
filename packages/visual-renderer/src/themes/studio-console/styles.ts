@@ -1,3 +1,4 @@
+import { STUDIO_CONSOLE_FONT_FACES } from './fonts';
 import { TOKENS } from './tokens';
 
 const P = TOKENS;
@@ -17,7 +18,7 @@ const CHEVRON = `url("data:image/svg+xml,${encodeURIComponent(
  * Intentionally contains no CSS transitions or keyframe animations so every
  * rendered frame is a pure function of `(snapshot, timeSec, state)`.
  */
-export const STUDIO_CONSOLE_STYLES = `
+export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
 .sc-root {
   box-sizing: border-box;
   width: 100%;
@@ -25,6 +26,7 @@ export const STUDIO_CONSOLE_STYLES = `
   min-height: 0;
   display: flex;
   flex-direction: column;
+  container-type: size;
   background: ${P.surface.base};
   color: ${P.text.primary};
   font-family: ${P.typography.sans};
@@ -38,46 +40,17 @@ export const STUDIO_CONSOLE_STYLES = `
   box-sizing: border-box;
 }
 
-/* Header */
-.sc-root .sc-header {
+/*
+ * Everything the theme draws sits in the frame. A vertical video keeps the top
+ * 168px of a 1080 x 1920 screen clear for the status bar. The timeline may run
+ * under the platform's bottom overlay, since below that band only notes and
+ * rhythm dots are drawn.
+ */
+.sc-root .sc-frame {
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 20px 12px;
-  border-bottom: 1px solid ${P.line.panel};
-}
-
-.sc-root .sc-header[hidden] {
-  display: none;
-}
-
-.sc-root .sc-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: ${P.text.primary};
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sc-root .sc-header-meta {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  flex-shrink: 0;
-}
-
-.sc-root .sc-meta-pill {
-  font-size: 12px;
-  font-weight: 500;
-  color: ${P.text.secondary};
-  font-variant-numeric: tabular-nums;
-}
-
-.sc-root .sc-meta-pill[hidden] {
-  display: none;
+  flex-direction: column;
 }
 
 /* Main: timeline + side column */
@@ -86,11 +59,6 @@ export const STUDIO_CONSOLE_STYLES = `
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(260px, 22%, 420px);
-}
-
-.sc-root[data-layout="9:16"] .sc-main {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
 }
 
 .sc-root .sc-piano-panel {
@@ -133,18 +101,6 @@ export const STUDIO_CONSOLE_STYLES = `
   container-type: size;
 }
 
-.sc-root[data-layout="9:16"] .sc-side {
-  display: grid;
-  grid-template-columns: 176px minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  column-gap: 24px;
-  row-gap: 12px;
-  padding: 16px 20px;
-  border-left: 0;
-  border-top: 1px solid ${P.line.panel};
-  overflow: hidden;
-}
-
 /* Key */
 .sc-root .sc-key {
   display: flex;
@@ -180,10 +136,6 @@ export const STUDIO_CONSOLE_STYLES = `
   font-size: clamp(28px, 12cqw, 44px);
 }
 
-.sc-root[data-layout="9:16"] .sc-key-tonic {
-  font-size: 26px;
-}
-
 /* Circle of Fifths */
 .sc-root .sc-circle {
   display: flex;
@@ -191,10 +143,6 @@ export const STUDIO_CONSOLE_STYLES = `
   align-items: center;
   gap: 16px;
   flex-shrink: 0;
-}
-
-.sc-root[data-layout="9:16"] .sc-circle {
-  grid-column: 1;
 }
 
 .sc-root .sc-circle-svg {
@@ -212,11 +160,6 @@ export const STUDIO_CONSOLE_STYLES = `
   aspect-ratio: 1;
 }
 
-.sc-root[data-layout="9:16"] .sc-circle-svg {
-  width: 168px;
-  height: 168px;
-}
-
 /* Color key */
 .sc-root .sc-color-key {
   display: flex;
@@ -225,13 +168,6 @@ export const STUDIO_CONSOLE_STYLES = `
   min-width: 0;
   padding-top: 20px;
   border-top: 1px solid ${P.line.panel};
-}
-
-.sc-root[data-layout="9:16"] .sc-color-key {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  padding-top: 0;
-  border-top: 0;
 }
 
 .sc-root .sc-color-mode {
@@ -268,12 +204,6 @@ export const STUDIO_CONSOLE_STYLES = `
   list-style: none;
 }
 
-.sc-root[data-layout="9:16"] .sc-legend {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 16px;
-}
-
 .sc-root .sc-legend-item {
   display: flex;
   align-items: center;
@@ -299,5 +229,64 @@ export const STUDIO_CONSOLE_STYLES = `
   height: 8px;
   border-radius: 2px;
   flex-shrink: 0;
+}
+
+/*
+ * 9:16 draws the whole theme at 1.5x so labels read on a phone. The key, the
+ * Circle of Fifths, and the color key stand on one centered axis above the
+ * timeline. The top 96px and the bottom 240px of 1080 x 1920 stay clear for
+ * the status bar and the player's controls.
+ */
+.sc-root[data-layout="9:16"] {
+  zoom: 1.5;
+}
+
+.sc-root[data-layout="9:16"] .sc-frame {
+  margin-top: 5cqh;
+  margin-bottom: 12.5cqh;
+}
+
+.sc-root[data-layout="9:16"] .sc-main {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.sc-root[data-layout="9:16"] .sc-piano-panel {
+  grid-row: 2;
+}
+
+.sc-root[data-layout="9:16"] .sc-side {
+  grid-row: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 24px 26px;
+  border-left: 0;
+  border-bottom: 1px solid ${P.line.panel};
+  overflow: hidden;
+}
+
+.sc-root[data-layout="9:16"] .sc-key-tonic {
+  font-size: 30px;
+}
+
+.sc-root[data-layout="9:16"] .sc-circle-svg {
+  width: 270px;
+  height: 270px;
+}
+
+.sc-root[data-layout="9:16"] .sc-color-key {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.sc-root[data-layout="9:16"] .sc-legend {
+  flex-direction: row;
+  gap: 22px;
+}
+
+.sc-root[data-layout="9:16"] .sc-legend-item {
+  font-size: 13px;
+  line-height: 16px;
+  gap: 7px;
 }
 `;

@@ -10,6 +10,25 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
     const onKey = (event: KeyboardEvent) => {
       const state = store.getState();
       const { project, audio } = state;
+      const typing = isEditableTypingTarget(event.target);
+      // The view only changes what is shown, so these work whatever the Host is doing,
+      // and they follow the physical key so an active IME cannot hide them.
+      const plainKey =
+        !event.defaultPrevented &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.repeat &&
+        !typing;
+      if (plainKey && event.code === 'KeyV') {
+        state.workspace.toggleViewMode();
+        return;
+      }
+      if (plainKey && event.code === 'KeyH' && state.workspace.viewMode === 'showcase') {
+        state.workspace.setShowcaseClean(!state.workspace.showcaseClean);
+        return;
+      }
       if (!selectHostReady(state)) return;
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'm') {
         event.preventDefault();
@@ -22,7 +41,6 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
         return;
       }
       if (selectWorkspaceWaiting(state)) return;
-      const typing = isEditableTypingTarget(event.target);
       if (event.ctrlKey && !event.shiftKey && !typing && event.key.toLowerCase() === 'b') {
         event.preventDefault();
         state.workspace.toggleBrowser();
@@ -41,19 +59,6 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
       if (event.ctrlKey && !typing && event.key.toLowerCase() === 'y') {
         event.preventDefault();
         void project.redo();
-        return;
-      }
-      if (
-        !event.defaultPrevented &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
-        !event.shiftKey &&
-        !event.repeat &&
-        !typing &&
-        event.key.toLowerCase() === 'v'
-      ) {
-        state.workspace.toggleViewMode();
         return;
       }
       if (

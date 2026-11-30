@@ -128,12 +128,12 @@ pub struct ProjectExportParams {
     pub output: PathBuf,
 }
 
-/// Writes the active Project's visual snapshot as JSON.
+/// Writes the active Project's visual snapshot and the renderer that draws it.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProjectExportVisualParams {
-    /// JSON file to write; an existing file is replaced.
-    pub output: PathBuf,
+    /// Folder to create; it must not exist.
+    pub path: PathBuf,
 }
 
 /// Writes the active Project as a Score song folder.

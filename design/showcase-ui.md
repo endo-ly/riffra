@@ -54,7 +54,7 @@ renderFrame(target, snapshot: VisualSnapshot, timeSec: number, viewState: ViewSt
 - **コード表記**: ローマ数字のディグリー表記（例: `♭VImaj7(#11)`）を主役とし、アルファベット表記（例: `B♭maj7(#11)`）を補足として併記する。
 - **五度圏**: どのキーでも **常に `C` を一番上（12 時位置）に固定** し、各頂点はアルファベット表記とする。
 - **余計な説明文を入れない**: 計器・オーディオ機材のように、音楽の構造そのものが語るミニマルな情報設計にする。
-- **縦型（9:16）対応時のセーフエリア**: ショート動画用に画面下端付近（UI で隠れる領域）に重要コンテンツを置かない。
+- **縦型（9:16）対応時のセーフエリア**: ショート動画用に、配信アプリが重ねる画面の上端と下端（1080 × 1920 の上 96px と下 240px）を空ける。
 
 ---
 
@@ -191,11 +191,11 @@ Riffra の UI と HyperFrames の両方から共通で消費する JSON。型・
 ### 書き出し
 
 ```bash
-riffra project export-visual --output ./visual.json
-riffra --attach project export-visual --output ./visual.json
+riffra --attach project export-visual ./my-song-visual
+riffra --attach render start --output-path ./my-song-visual/master.wav --wait
 ```
 
-Riffra Desktop 側ではインメモリで同じ構造体を受け取り、HyperFrames 連携時はこのコマンド（または UI の「HyperFrames 用に書き出し」ボタン）で `visual.json` ＋ 完成 WAV をまとめて出力する。
+`project export-visual` は、新しいフォルダへ `visual.json`・レンダラー（`visual-renderer.js`）・同梱フォントのライセンス（`OFL-*.txt`）を書く。完成 WAV は既存の `render start` で同じフォルダへ書く。Riffra Desktop 側ではインメモリで同じ構造体を受け取り、UI の `Export for Video` がこの 2 つを続けて呼ぶ。Riffra は、外部の動画ツールの作品フォルダの構成・設定ファイル・コンポジションの規約を知らない。書き出したフォルダを作品のどこに置くかは動画を作る側が決める。詳細は [showcase-video.md](showcase-video.md)。
 
 ---
 
@@ -209,7 +209,7 @@ export interface VisualTheme {
   name: string; // 表示名
   description: string;
   supportedLayouts: Array<'16:9' | '9:16' | 'free'>;
-  mount(container: HTMLElement, snapshot: VisualSnapshot): void;
+  mount(container: HTMLElement, snapshot: VisualSnapshot): Promise<void>; // フォントの読み込みと最初の計測の後で解決する
   render(snapshot: VisualSnapshot, timeSec: number, state: ViewState): void;
   unmount(): void;
 }
@@ -246,9 +246,9 @@ flowchart LR
 
 ### パターン 1：Riffra Showcase UI をそのまま動画化
 
-- Riffra の Showcase 描画モジュールを独立した ES モジュール／バンドルとして用意し、HyperFrames の `index.html` から読み込む。
-- HyperFrames のタイムライン更新フックから `theme.render(snapshot, currentTimeSec, viewState)` を呼ぶだけで、Riffra でプレビューしたそのままの画面を 1080p / 4K・60fps の MP4 として出力できる。
-- 16:9（YouTube 用）と 9:16（YouTube Shorts / TikTok 用、下端セーフエリア確保）を切り替えられる。
+- Riffra の Showcase 描画モジュールは、`project export-visual` が書き出す ES モジュール `visual-renderer.js`（フォント同梱）として渡す。HyperFrames の `index.html` から読み込む。
+- `mount` の完了を待ってから、HyperFrames のタイムライン更新フックで `theme.render(snapshot, currentTimeSec, viewState)` を呼ぶだけで、Riffra でプレビューしたそのままの画面を 1080p / 4K・60fps の MP4 として出力できる。
+- 16:9（YouTube 用、1920 × 1080）と 9:16（YouTube Shorts / TikTok 用、1080 × 1920）を切り替えられる。9:16 は配信アプリが重ねる表示のために上端と下端を空け、文字が読めるようテーマ全体を 1.5 倍で描く（調・五度圏・凡例を上の縦軸に、その下にタイムライン）。
 
 ### パターン 2：`visual.json` 駆動のオリジナル音ハメ MV / リリックビデオ
 

@@ -1,14 +1,25 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VisualSnapshot } from '@riffra/visual-renderer';
 import App from '@/app/App';
+import type * as Dialog from '@/native/dialog';
+import { saveVisualExportFolder } from '@/native/dialog';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 
+vi.mock('@/native/dialog', async (importOriginal) => ({
+  ...(await importOriginal<typeof Dialog>()),
+  saveVisualExportFolder: vi.fn(),
+}));
+
 beforeEach(() => {
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { load: () => Promise.resolve([]) },
+  });
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -20,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  Reflect.deleteProperty(document, 'fonts');
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -93,7 +105,7 @@ describe('Showcase integration', () => {
     await waitForShell();
 
     // Act: modified keys belong to the browser or the operating system.
-    fireEvent.keyDown(document.body, { key: 'v', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV', ctrlKey: true });
 
     // Assert
     expect(viewModeButton('Edit')).toHaveAttribute('aria-pressed', 'true');
@@ -109,7 +121,7 @@ describe('Showcase integration', () => {
     await user.keyboard('{Escape}');
     const consume = (event: KeyboardEvent) => event.preventDefault();
     window.addEventListener('keydown', consume, true);
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
     window.removeEventListener('keydown', consume, true);
 
     // Assert
@@ -145,7 +157,7 @@ describe('Showcase integration', () => {
     const user = userEvent.setup();
     renderApp(api);
     await waitForShell();
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
     await waitFor(() =>
       expect(document.querySelector('[data-showcase-workspace]')).toBeInTheDocument(),
     );
@@ -168,7 +180,7 @@ describe('Showcase integration', () => {
     expect(snapshotCalls(api)).toBe(0);
 
     // Act
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
 
     // Assert
     await waitFor(() => expect(snapshotCalls(api)).toBe(1));
@@ -177,7 +189,7 @@ describe('Showcase integration', () => {
     );
 
     // Act
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
 
     // Assert
     await waitFor(() =>
@@ -206,7 +218,7 @@ describe('Showcase integration', () => {
     });
     renderApp(api);
     await waitForShell();
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
     await waitFor(() =>
       expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),
     );
@@ -271,11 +283,155 @@ describe('Showcase integration', () => {
     await waitForShell();
 
     // Act
-    fireEvent.keyDown(document.body, { key: 'v' });
+    fireEvent.keyDown(document.body, { key: 'v', code: 'KeyV' });
 
     // Assert
     await waitFor(() => expect(snapshotCalls(api)).toBe(1));
     expect(await screen.findByText('Nothing to visualize yet')).toBeInTheDocument();
     expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument();
+  });
+
+  it('replaces the history buttons with the frame, clean display, and export controls', async () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+
+    // Act
+    await user.click(viewModeButton('Showcase'));
+
+    // Assert
+    const frames = await screen.findByRole('group', { name: 'Frame' });
+    expect(
+      within(frames)
+        .getAllByRole('button')
+        .map((button) => button.ariaLabel),
+    ).toEqual(['Fit', '16:9', '9:16']);
+    expect(within(frames).getByRole('button', { name: 'Fit' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Clean display' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Export for Video' })).toBeEnabled(),
+    );
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Redo' })).not.toBeInTheDocument();
+  });
+
+  it('leaves clean display by the exit button, H on the physical key, and V', async () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    await user.click(viewModeButton('Showcase'));
+    const controlBar = () => document.querySelector('[data-global-control-bar]');
+    const exitButton = () => screen.queryByRole('button', { name: 'Exit clean display' });
+    await waitFor(() => expect(controlBar()).toBeInTheDocument());
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Clean display' }));
+
+    // Assert: only the Showcase remains, and the exit button waits for the pointer.
+    expect(controlBar()).not.toBeInTheDocument();
+    expect(document.querySelector('[data-showcase-workspace]')).toBeInTheDocument();
+    expect(exitButton()).not.toBeInTheDocument();
+
+    // Act
+    fireEvent.pointerMove(document.querySelector('[data-showcase-workspace]')!);
+    await user.click(screen.getByRole('button', { name: 'Exit clean display' }));
+
+    // Assert
+    expect(controlBar()).toBeInTheDocument();
+
+    // Act: H follows the physical key, so it works while an IME reports `Process`.
+    fireEvent.keyDown(window, { key: 'Process', code: 'KeyH' });
+
+    // Assert
+    expect(controlBar()).not.toBeInTheDocument();
+
+    // Act: V leaves clean display on its way back to Edit.
+    await user.keyboard('v');
+    await user.keyboard('v');
+
+    // Assert
+    expect(document.querySelector('[data-showcase-workspace]')).toBeInTheDocument();
+    expect(controlBar()).toBeInTheDocument();
+  });
+
+  it('lays the theme out for the chosen frame and offers the color select only in the fit view', async () => {
+    // Arrange
+    const api = createFakeNativeApi({ responses: { getVisualSnapshot: () => visualSnapshot() } });
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    await user.click(viewModeButton('Showcase'));
+    const root = async () => {
+      const element = await screen.findByText('', { selector: '.sc-root' });
+      return {
+        layout: element.dataset.layout,
+        colorSelectHidden: element.querySelector<HTMLElement>('.sc-color-mode')?.hidden,
+      };
+    };
+    await waitFor(async () =>
+      expect(await root()).toEqual({ layout: 'free', colorSelectHidden: false }),
+    );
+
+    // Act
+    await user.click(screen.getByRole('button', { name: '9:16' }));
+
+    // Assert
+    await waitFor(async () =>
+      expect(await root()).toEqual({ layout: '9:16', colorSelectHidden: true }),
+    );
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Fit' }));
+    await user.click(screen.getByRole('button', { name: 'Clean display' }));
+
+    // Assert
+    await waitFor(async () =>
+      expect(await root()).toEqual({ layout: 'free', colorSelectHidden: true }),
+    );
+  });
+
+  it('exports the visual folder, then renders master.wav into it', async () => {
+    // Arrange
+    vi.mocked(saveVisualExportFolder).mockResolvedValue('C:\\exports\\song-visual');
+    const api = createFakeNativeApi();
+    const exportVisual = vi.spyOn(api, 'exportVisual');
+    const startRenderJob = vi.fn(async () => ({
+      kind: 'render' as const,
+      id: 'render-job',
+      state: 'completed' as const,
+      message: 'done',
+      result: {},
+    }));
+    api.startRenderJob = startRenderJob as unknown as FakeNativeApi['startRenderJob'];
+    const user = userEvent.setup();
+    renderApp(api);
+    await waitForShell();
+    await user.click(viewModeButton('Showcase'));
+
+    // Act
+    const exportButton = await screen.findByRole('button', { name: 'Export for Video' });
+    await waitFor(() => expect(exportButton).toBeEnabled());
+    await user.click(exportButton);
+
+    // Assert
+    expect(await screen.findByText('Exported for video')).toBeInTheDocument();
+    expect(exportVisual).toHaveBeenCalledWith('C:\\exports\\song-visual');
+    expect(startRenderJob).toHaveBeenCalledWith({
+      range: { kind: 'entireArrangement' },
+      trackId: null,
+      normalize: false,
+      outputPath: 'C:\\exports\\song-visual\\master.wav',
+    });
+    expect(exportVisual.mock.invocationCallOrder[0]).toBeLessThan(
+      startRenderJob.mock.invocationCallOrder[0],
+    );
   });
 });

@@ -101,7 +101,7 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "project",
-        description: "List, create, open, rename, or export Riffra Projects, or import a `.riffra` package or a Score YAML file as a new Project. Open switches the Host's active Project; rebuild_score reapplies the active Project's linked Score file and its library, state, and audio dependencies to the same Project; export_score writes the active Project as a Score YAML song folder and can link the Project to it; export_visual writes the active Project's visual snapshot as JSON.",
+        description: "List, create, open, rename, or export Riffra Projects, or import a `.riffra` package or a Score YAML file as a new Project. Open switches the Host's active Project; rebuild_score reapplies the active Project's linked Score file and its library, state, and audio dependencies to the same Project; export_score writes the active Project as a Score YAML song folder and can link the Project to it; export_visual writes the active Project's visual snapshot and the renderer that draws it into a new folder; render the master audio into the same folder with render start and outputPath.",
         actions: &[
             action("list", "project.list"),
             action("create", "project.create"),

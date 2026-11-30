@@ -45,6 +45,7 @@
     ],
     "resources": {
       "resources/instruments/builtin": "riffra-resources/instruments/builtin",
+      "resources/showcase": "riffra-resources/showcase",
       "resources/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "resources/LICENSE-MIT": "LICENSE-MIT",
       "resources/LICENSE-APACHE": "LICENSE-APACHE"

@@ -53,6 +53,8 @@ pub struct HostConfig {
     pub data_root: PathBuf,
     /// Resource root containing the shipped built-in instrument presets.
     pub built_in_instruments_root: PathBuf,
+    /// Resource root containing the shipped Showcase renderer and its font licenses.
+    pub showcase_resources_root: PathBuf,
     /// Whether external audio, MIDI, and plugin processes remain offline.
     pub safe_mode: bool,
     /// Explicit native executable paths.
@@ -61,10 +63,15 @@ pub struct HostConfig {
 
 impl HostConfig {
     /// Creates a normal-mode configuration using executables beside `riffra`.
-    pub fn new(data_root: PathBuf, built_in_instruments_root: PathBuf) -> Result<Self, String> {
+    pub fn new(
+        data_root: PathBuf,
+        built_in_instruments_root: PathBuf,
+        showcase_resources_root: PathBuf,
+    ) -> Result<Self, String> {
         Ok(Self {
             data_root,
             built_in_instruments_root,
+            showcase_resources_root,
             safe_mode: false,
             binaries: RuntimeBinaries::beside_current_executable()?,
         })

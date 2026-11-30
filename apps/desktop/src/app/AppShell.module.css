@@ -13,6 +13,11 @@
   background: var(--color-bg-app);
 }
 
+.appShell.clean {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: 'body';
+}
+
 .appBody {
   grid-area: body;
   min-width: 0;

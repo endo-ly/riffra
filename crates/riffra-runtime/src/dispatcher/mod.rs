@@ -235,6 +235,7 @@ pub struct HostDispatcher<'a> {
     plugin_scan: PathBuf,
     sonalloy: PathBuf,
     built_in_instruments: Arc<BuiltInInstrumentCatalog>,
+    showcase_resources_root: PathBuf,
     validate_plugin_roles: bool,
     audio: Option<&'a crate::audio::AudioSupervisor>,
     #[cfg(test)]
@@ -269,7 +270,11 @@ fn validate_dispatch_preconditions(
 
 impl HostDispatcher<'static> {
     /// Opens the standalone canonical editing dispatcher.
-    pub fn open(data_root: PathBuf, built_in_instruments_root: PathBuf) -> Result<Self, String> {
+    pub fn open(
+        data_root: PathBuf,
+        built_in_instruments_root: PathBuf,
+        showcase_resources_root: PathBuf,
+    ) -> Result<Self, String> {
         let lease = DataRootLease::acquire(&data_root)
             .map_err(|error| format!("data root could not be opened: {error}"))?;
         let built_in_instruments =
@@ -293,6 +298,7 @@ impl HostDispatcher<'static> {
             plugin_scan: binaries.plugin_scan,
             sonalloy: binaries.sonalloy,
             built_in_instruments,
+            showcase_resources_root,
             validate_plugin_roles: false,
             audio: None,
             #[cfg(test)]
@@ -393,6 +399,7 @@ impl<'a> HostDispatcher<'a> {
         plugin_scan: &'a Path,
         sonalloy: &'a Path,
         built_in_instruments: &'a Arc<BuiltInInstrumentCatalog>,
+        showcase_resources_root: &'a Path,
     ) -> Self {
         Self {
             _lease: None,
@@ -402,6 +409,7 @@ impl<'a> HostDispatcher<'a> {
             plugin_scan: plugin_scan.to_path_buf(),
             sonalloy: sonalloy.to_path_buf(),
             built_in_instruments: Arc::clone(built_in_instruments),
+            showcase_resources_root: showcase_resources_root.to_path_buf(),
             validate_plugin_roles: true,
             audio: None,
             #[cfg(test)]
@@ -545,6 +553,7 @@ mod tests {
         let dispatcher = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         (dispatcher, root)
@@ -795,6 +804,7 @@ mod tests {
         let reopened = Dispatcher::open(
             root.clone(),
             crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
         )
         .unwrap();
         let session = output_value(
@@ -887,6 +897,7 @@ mod tests {
             &plugin_scan,
             &sonalloy,
             &built_in_instruments,
+            &root,
         );
         let execute = |name: &str, params: serde_json::Value| {
             let command = command(name, params);

@@ -67,10 +67,10 @@ pub struct MidiExport {
     pub note_count: usize,
 }
 
-/// Result of exporting a visual snapshot.
+/// Result of exporting a visual snapshot and its renderer.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualExport {
-    /// Path of the written JSON file.
+    /// Folder the visual export was written to.
     pub path: String,
 }

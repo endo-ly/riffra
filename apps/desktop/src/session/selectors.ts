@@ -8,6 +8,9 @@ export const selectTrack = (state: SessionState, id: string | null) =>
   id === null ? null : (state.readModel?.tracksById.get(id) ?? null);
 export const selectMidiClip = (state: SessionState, id: string | null) =>
   id === null ? null : (state.readModel?.midiClipsById.get(id) ?? null);
+/** Whether Showcase is shown with everything else hidden. */
+export const selectShowcaseClean = (state: SessionState) =>
+  state.workspace.viewMode === 'showcase' && state.workspace.showcaseClean;
 export const selectHostReady = (state: SessionState) =>
   state.host.connection.mode !== 'disconnected' && !state.host.switching;
 /**
