@@ -831,7 +831,7 @@ mod tests {
                 .is_empty()
         );
         assert_eq!(driver.loaded.lock().unwrap().as_slice(), [1, 0]);
-        let _ = std::fs::remove_file(&root);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
