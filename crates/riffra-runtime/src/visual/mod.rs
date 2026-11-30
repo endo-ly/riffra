@@ -70,11 +70,11 @@ fn write_export(
     snapshot: &VisualSnapshot,
     showcase_resources_root: &Path,
     folder: &Path,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     std::fs::write(
         folder.join(SNAPSHOT_FILE),
-        serde_json::to_vec_pretty(snapshot)?,
+        serde_json::to_vec_pretty(snapshot).map_err(std::io::Error::other)?,
     )?;
     for entry in std::fs::read_dir(showcase_resources_root)? {
         let entry = entry?;

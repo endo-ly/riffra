@@ -6,13 +6,13 @@ import { useVisualExport } from './hooks/useVisualExport';
 import styles from './ShowcaseControls.module.css';
 
 const FRAMES: readonly { frame: ShowcaseFrame; icon: string; title: string }[] = [
-  { frame: 'free', icon: 'frameFree', title: 'Fit the window' },
+  { frame: 'free', icon: 'maximize', title: 'Fit the window' },
   { frame: '16:9', icon: 'frameLandscape', title: '16:9 frame' },
   { frame: '9:16', icon: 'framePortrait', title: '9:16 frame' },
 ];
 
-/** The top bar's Showcase controls: the screen frame, clean display, and the video export. */
-export function ShowcaseControls() {
+/** The top bar's Showcase controls (styled by the bar through `className`): the screen frame, clean display, and the video export. */
+export function ShowcaseControls({ className }: { className: string }) {
   const showcaseFrame = useSession((state) => state.workspace.showcaseFrame);
   const setShowcaseFrame = useSession((state) => state.workspace.setShowcaseFrame);
   const setShowcaseClean = useSession((state) => state.workspace.setShowcaseClean);
@@ -22,7 +22,7 @@ export function ShowcaseControls() {
   const exportForVideo = useVisualExport();
 
   return (
-    <div className={styles.controls}>
+    <div className={className}>
       <div className={styles.group} role="group" aria-label="Frame">
         {FRAMES.map(({ frame, icon, title }) => (
           <button

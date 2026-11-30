@@ -66,7 +66,8 @@
 }
 
 .historyControls,
-.viewModeControls {
+.viewModeControls,
+.showcaseControls {
   display: flex;
   flex: 0 0 auto;
   gap: var(--space-1);
@@ -74,6 +75,7 @@
 
 .historyControls button,
 .viewModeControls button,
+.showcaseControls button,
 .commandTrigger {
   width: var(--size-control-dense);
   height: var(--size-control-dense);
@@ -87,16 +89,19 @@
 
 .historyControls button:hover:not(:disabled),
 .viewModeControls button:hover:not(:disabled),
+.showcaseControls button:hover:not(:disabled),
 .commandTrigger:hover:not(:disabled) {
   color: var(--color-text-primary);
   background: var(--color-bg-hover);
 }
 
-.viewModeControls button {
+.viewModeControls button,
+.showcaseControls button {
   color: var(--color-text-muted);
 }
 
-.viewModeControls button[aria-pressed='true'] {
+.viewModeControls button[aria-pressed='true'],
+.showcaseControls button[aria-pressed='true'] {
   color: var(--color-accent);
 }
 

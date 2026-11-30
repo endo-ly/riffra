@@ -17,7 +17,6 @@ export function Icon({ name, className }: { name: string; className?: string }) 
     pencil:
       'm4 16.8-.8 3.8 3.8-.8L18.7 8.1l-3-3L4 16.8Zm12.4-13.1 3 3 1.1-1.1a1.4 1.4 0 0 0 0-2l-1-1a1.4 1.4 0 0 0-2 0l-1.1 1.1Z',
     showcase: 'M3 4h18v13H3V4Zm2 2v9h14V6H5Zm5 1.5v6l5-3-5-3ZM8 19h8v2H8v-2Z',
-    frameFree: 'M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm14 0h2v6h-6v-2h4v-4Z',
     frameLandscape: 'M3 6h18v12H3V6Zm2 2v8h14V8H5Z',
     framePortrait: 'M6 3h12v18H6V3Zm2 2v14h8V5H8Z',
     cleanDisplay:

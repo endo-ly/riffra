@@ -847,6 +847,14 @@ mod tests {
         assert_eq!(output_type(&inline), "visualSnapshot");
         assert_eq!(output_value(&inline), snapshot);
         assert!(again.is_err());
+        dispatcher
+            .dispatch(request("project.create", json!({"name":"Empty"})))
+            .unwrap();
+        let empty = dispatcher
+            .dispatch(request("project.visual-snapshot", json!({})))
+            .unwrap();
+        assert_eq!(output_type(&empty), "visualSnapshot");
+        assert_eq!(output_value(&empty), Value::Null);
         drop(dispatcher);
         let _ = std::fs::remove_dir_all(root);
     }

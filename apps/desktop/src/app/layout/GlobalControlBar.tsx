@@ -75,7 +75,7 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
       <div className={styles.projectControls}>
         <ProjectHostSelector />
         {props.viewMode === 'showcase' ? (
-          <ShowcaseControls />
+          <ShowcaseControls className={styles.showcaseControls} />
         ) : (
           <fieldset
             className={styles.projectHostBoundControls}

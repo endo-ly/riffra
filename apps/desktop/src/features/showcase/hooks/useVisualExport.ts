@@ -24,12 +24,9 @@ export function useVisualExport(): () => Promise<void> {
       return;
     }
     if (!path) return;
-    const folder = path;
-    let exportedPath = folder;
     await runJob(
       async () => {
-        const exported = await api.exportVisual(folder);
-        exportedPath = exported.path;
+        const exported = await api.exportVisual(path);
         return api.startRenderJob({
           range: { kind: 'entireArrangement' },
           trackId: null,
@@ -37,7 +34,7 @@ export function useVisualExport(): () => Promise<void> {
           outputPath: joinPath(exported.path, 'master.wav'),
         });
       },
-      () => notify.success('Exported for video', { message: exportedPath }),
+      () => notify.success('Exported for video', { message: path }),
       (message) => notify.error('Could not export for video', { message }),
     );
   }, [api, runJob, defaultName]);
