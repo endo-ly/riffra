@@ -236,7 +236,7 @@ mount(container: HTMLElement, snapshot: VisualSnapshot): Promise<void>;
 
 - テーマ全体を `zoom: 1.5` で描く。スマートフォンの画面で文字が読める大きさになる。
 - 上に、調・五度圏・色の凡例を中央の 1 本の軸に縦に並べる（調が見出し、五度圏が主役、凡例が注記）。凡例は横 1 列にする。その下にタイムラインを残りの高さいっぱいに広げる。
-- 値（`zoom` した CSS px）: 五度圏 270px、調の主音 30px、凡例 13px、要素の間 10px、上の帯の余白 10px 24px 16px。
+- 値（`zoom` した CSS px）: 五度圏 270px、調の主音 30px、凡例 13px、要素の間 10px、上の帯の余白 10px 24px 26px。
 - `.sc-root` を `container-type: size` にし、本体を新しい要素 `.sc-frame` で包む（`.sc-root > .sc-frame > main`）。`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 5cqh; margin-bottom: 12.5cqh;`（96 / 1920 と 240 / 1920）を与える。`zoom` した `.sc-root` の中で測るので、物理の寸法が保たれる。空けた領域はテーマの面の色のまま、何も描かない。
 - タイムラインの Canvas は、実ピクセルの倍率を `devicePixelRatio × currentCSSZoom` にして、`zoom` しても鮮明に描く。
 - `16:9` と `free` の配置は変えない。

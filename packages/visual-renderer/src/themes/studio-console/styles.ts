@@ -259,7 +259,7 @@ export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
   grid-row: 1;
   align-items: center;
   gap: 10px;
-  padding: 10px 24px 16px;
+  padding: 10px 24px 26px;
   border-left: 0;
   border-bottom: 1px solid ${P.line.panel};
   overflow: hidden;
