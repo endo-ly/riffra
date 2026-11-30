@@ -232,11 +232,12 @@ mount(container: HTMLElement, snapshot: VisualSnapshot): Promise<void>;
 
 ### 4.3 `9:16` の構図
 
-縦型動画は、配信アプリが画面の上端に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 168px を空け、その下を使い切る。下部の配信アプリの表示の帯には、音符とリズムの点だけが描かれる。
+縦型動画は、配信アプリが画面の上端と下端に自分の表示を重ねる。`9:16` では 1080 × 1920 を基準に、上から 168px（ステータスバー）と下から 240px（再生の操作）を空け、その間を使い切る。
 
 - テーマ全体を `zoom: 1.5` で描く。スマートフォンの画面で文字が読める大きさになる。
-- 上に五度圏・調・色の凡例を置き、タイムラインを残りの高さいっぱい（画面の下端まで）に広げる。五度圏は左、調と凡例は右に並べる。
-- `.sc-root` を `container-type: size` にし、本体を新しい要素 `.sc-frame` で包む（`.sc-root > .sc-frame > main`）。`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 8.75cqh;`（168 / 1920）を与える。`zoom` した `.sc-root` の中で測るので、物理 168px が保たれる。空けた領域はテーマの面の色のまま、何も描かない。
+- 上に、調・五度圏・色の凡例を中央の 1 本の軸に縦に並べる（調が見出し、五度圏が主役、凡例が注記）。凡例は横 1 列にする。その下にタイムラインを残りの高さいっぱいに広げる。
+- 値（`zoom` した CSS px）: 五度圏 270px、調の主音 30px、凡例 13px、要素の間 12px、上の帯の余白 18px 24px 20px。
+- `.sc-root` を `container-type: size` にし、本体を新しい要素 `.sc-frame` で包む（`.sc-root > .sc-frame > main`）。`.sc-root[data-layout="9:16"] .sc-frame` に `margin-top: 8.75cqh; margin-bottom: 12.5cqh;`（168 / 1920 と 240 / 1920）を与える。`zoom` した `.sc-root` の中で測るので、物理の寸法が保たれる。空けた領域はテーマの面の色のまま、何も描かない。
 - タイムラインの Canvas は、実ピクセルの倍率を `devicePixelRatio × currentCSSZoom` にして、`zoom` しても鮮明に描く。
 - `16:9` と `free` の配置は変えない。
 
@@ -301,19 +302,19 @@ Showcase では取り消し・やり直しを使わないので、その位置�
 
 ```text
 Edit     : [Project ▾] [↶ ↷]             | [Rig] | [✎ ▣] [Transport] [Audio]
-Showcase : [Project ▾] [Fit 16:9 9:16] [⛶] [⇪]  | [Rig] | [✎ ▣] [Transport] [Audio]
-                       枠（文字）     クリーン 書き出し
+Showcase : [Project ▾] [Fit|16:9|9:16] [⛶] [⇪]  | [Rig] | [✎ ▣] [Transport] [Audio]
+                       枠（切替）      クリーン 書き出し
 ```
 
 新しいコンポーネント `apps/desktop/src/features/showcase/ShowcaseControls.tsx` を置く。`GlobalControlBar` は `viewMode === 'showcase'` のとき、`historyControls` の代わりにこれを出す。
 
 | ボタン                                                        | `aria-label`            | `title`                                        | 動き                                                             |
 | ------------------------------------------------------------- | ----------------------- | ---------------------------------------------- | ---------------------------------------------------------------- |
-| 枠（3 つ、`role="group"` `aria-label="Frame"`、文字のボタン） | `Fit` / `16:9` / `9:16` | `Fit the window` / `16:9 frame` / `9:16 frame` | `setShowcaseFrame`。選んでいる枠が `aria-pressed` でアクセント色 |
+| 枠（3 つ、`role="group"` `aria-label="Frame"`、文字のボタン） | `Fit` / `16:9` / `9:16` | `Fit the window` / `16:9 frame` / `9:16 frame` | `setShowcaseFrame`。選んでいる枠が `aria-pressed` で面の色を持つ |
 | クリーン表示                                                  | `Clean display`         | `Clean display (H)`                            | `setShowcaseClean(true)`                                         |
 | 書き出し                                                      | `Export for Video`      | `Export for Video`                             | §6.5                                                             |
 
-- 見た目は既存の `historyControls` / `viewModeControls` と同じ密度のボタンにし、`GlobalControlBar.module.css` の同じ規則で整える。枠のボタンだけは、アイコンではなく短い文字（`Fit` / `16:9` / `9:16`）で、高さは `--size-control-dense`、文字は `--font-size-small` とする。
+- 枠は選択の切替なので、共通の切替部品 `controls.segmented`（`shared/ui/controls.module.css`）で描く。クリーン表示と書き出しは操作なので、既存の `historyControls` / `viewModeControls` と同じアイコンボタンにし、`GlobalControlBar.module.css` の同じ規則（`.showcaseControls > button`）で整える。形の違いで、選ぶものと押すものを見分けられる。
 - `Icon.tsx` に `cleanDisplay`・`exportVideo` を足す。既存のアイコンと同じ 24 × 24 の塗りのパスで描く。
 - 枠とクリーン表示は Host に依存しないので常に押せる。書き出しは、Host が使えないとき・Project の切替中・Background Job の実行中（`state.jobs.active` がある）に無効にする。
 
@@ -435,6 +436,6 @@ Showcase 中は PC キーボード演奏（`useLivePlay`）を持つ `EditorWork
 
 見た目は部品単体ではなく、Desktop の全体 CSS を読み込んだ実アプリと実際の曲で確かめる。
 
-1. Desktop で実際の曲を開き、Showcase の `Fit` / `16:9` / `9:16` とクリーン表示のスクリーンショットを撮る。`9:16` の上の余白と構図（五度圏が上、タイムラインが下端まで）、上部バーを狭めたときの重なりが無いことと、フォント（`♭` `♯` を含むコード名）を確かめる。
+1. Desktop で実際の曲を開き、Showcase の `Fit` / `16:9` / `9:16` とクリーン表示のスクリーンショットを撮る。`9:16` の上の余白と構図（上に調・五度圏・凡例の縦軸、下 240px の空き）、上部バーを狭めたときの重なりが無いことと、フォント（`♭` `♯` を含むコード名）を確かめる。
 2. 同じ曲を `Export for Video` で書き出し、`visual.json`・`visual-renderer.js`・`OFL-*.txt`・`master.wav` がそろうことを確かめる。
 3. リポジトリの外の作業用ディレクトリで、書き出したフォルダを使う最小の動画を外部の動画ツール（HyperFrames）で作る。`16:9` と `9:16` の両方で、コードの変わり目を含む 3 つの時刻のフレームが、1 の同じ時刻のスクリーンショットと同じ配置・同じ字形であることを確かめる。この動画のファイルはリポジトリに入れない。

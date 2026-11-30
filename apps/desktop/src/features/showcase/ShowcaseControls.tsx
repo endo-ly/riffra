@@ -1,9 +1,9 @@
 import { selectHostReady } from '@/session/selectors';
 import { useSession } from '@/session/session-context';
 import type { ShowcaseFrame } from '@/session/slices/workspace';
+import controls from '@/shared/ui/controls.module.css';
 import { Icon } from '@/shared/ui/Icon';
 import { useVisualExport } from './hooks/useVisualExport';
-import styles from './ShowcaseControls.module.css';
 
 const FRAMES: readonly { frame: ShowcaseFrame; label: string; title: string }[] = [
   { frame: 'free', label: 'Fit', title: 'Fit the window' },
@@ -23,7 +23,7 @@ export function ShowcaseControls({ className }: { className: string }) {
 
   return (
     <div className={className}>
-      <div className={styles.group} role="group" aria-label="Frame">
+      <div className={controls.segmented} role="group" aria-label="Frame">
         {FRAMES.map(({ frame, label, title }) => (
           <button
             key={frame}
