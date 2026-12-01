@@ -3,4 +3,8 @@
 /**
  * Result of copying an existing Render without changing its internal files.
  */
-export type RenderExportResult = { renderId: string, sourcePath: string, outputPath: string, fileCount: number, };
+export type RenderExportResult = { renderId: string, sourcePath: string, outputPath: string, 
+/**
+ * Number of files copied, including `render.json` for stems and captures.
+ */
+fileCount: number, };

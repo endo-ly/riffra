@@ -18,6 +18,7 @@ trackIds: Array<string>,
  */
 range: RenderRange, 
 /**
- * Absolute directory for completed WAV copies outside Riffra's render store.
+ * Absolute directory outside Riffra's render store for the completed WAVs and `render.json`;
+ * it is created when missing.
  */
 outputDirectory?: string | null, };

@@ -5,4 +5,9 @@ import type { RenderRange } from "./RenderRange";
 /**
  * Captures selected outputs from one canonical arrangement render.
  */
-export type RenderCaptureParams = { targets: Array<CaptureTarget>, range: RenderRange, outputDirectory?: string | null, };
+export type RenderCaptureParams = { targets: Array<CaptureTarget>, range: RenderRange, 
+/**
+ * Absolute directory outside Riffra's render store for the completed WAVs and `render.json`;
+ * it is created when missing.
+ */
+outputDirectory?: string | null, };

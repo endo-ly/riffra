@@ -382,7 +382,7 @@ riffra --attach render start --section walk --occurrence 2 --wait
 riffra --attach render stems --all-tracks --section walk --occurrence 2 --wait
 ```
 
-完成WAVをDataRootの外へ出すときは、Mixが `render start --output-path`、Stemが `render stems --output-directory` で出力先を指定する。保存済みRenderの取り出しは `render export --render-id --output-path`、削除は `render delete --render-id` で行う。
+完成WAVをDataRootの外へ出すときは、Mixが `render start --output-path`、Stem と Capture が `--output-directory` で出力先を指定する。出力先のフォルダがなければ作られる。Stem と Capture の出力先には WAV と `render.json` がコピーされ、その `render.json` は保存済みRenderの内容で、中のパスはDataRoot内を指す。保存済みRenderの取り出しは `render export --render-id --output-path`、削除は `render delete --render-id` で行う。
 
 ミックスの往復（音量を少し変えて測り直す）は、書き出し済みの stems から、その結果の `renderId` を使って `render remix --from <render-id> --track <track-id>=<dB> [--pan <track-id>=<値>] --wait` で行う。ステムを元のトラックの代わりに置いて、プラグインを読み込まずオフラインで書き出し、通常のRenderとして履歴に残る（測定は `render start` と同じ）。`--track <id>=0` はステムそのままで、dB は stems に含まれるゲインへの差分である。プリフェーダーのSend・パンの変更（既にパンされたステムへのバランス）・Sidechainの検出元は近似になる。stems を書き出し直すと基準が変わる。
 

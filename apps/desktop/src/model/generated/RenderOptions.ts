@@ -11,6 +11,7 @@ export type RenderOptions = { range: RenderRange, normalize: boolean, trackId?: 
  */
 renderMode?: RenderMode | null, 
 /**
- * Absolute path for a completed WAV copy outside Riffra's render store.
+ * Absolute path for a completed WAV copy outside Riffra's render store; missing parent
+ * directories are created.
  */
 outputPath?: string | null, };

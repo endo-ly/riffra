@@ -14,6 +14,7 @@ renderId: string,
  */
 tracks: Array<RemixTrackChange>, 
 /**
- * Absolute path for a completed WAV copy outside Riffra's render store.
+ * Absolute path for a completed WAV copy outside Riffra's render store; missing parent
+ * directories are created.
  */
 outputPath?: string | null, };

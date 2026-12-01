@@ -182,7 +182,7 @@ pub struct RenderStemsResult {
     pub render_id: String,
     /// Directory containing the WAV files and `render.json`.
     pub directory: String,
-    /// External directory containing the copied stem WAVs, when requested.
+    /// External directory containing the copied stem WAVs and `render.json`, when requested.
     #[serde(default)]
     pub exported_directory: Option<String>,
     /// Project that supplied the rendered canonical state.
@@ -241,6 +241,7 @@ pub struct RenderCaptureResult {
     pub end_tick: u64,
     pub frames: u64,
     pub captures: Vec<RenderCapture>,
+    /// External directory containing the copied capture WAVs and `render.json`, when requested.
     pub exported_directory: Option<String>,
     pub pacing: RenderPacing,
 }
@@ -252,6 +253,7 @@ pub struct RenderExportResult {
     pub render_id: String,
     pub source_path: String,
     pub output_path: String,
+    /// Number of files copied, including `render.json` for stems and captures.
     pub file_count: usize,
 }
 

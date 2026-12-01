@@ -390,7 +390,7 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "mixer_sidechain",
-        description: "List, add, update, remove, or preview sidechain routes to a device. A route feeds a Track into an effect's auxiliary input and lowers no level by itself; ducking is Track volume automation (automation tool).",
+        description: "List, add, update, remove, or preview sidechain routes to a device. A route feeds a Track into an effect's auxiliary input and lowers no level by itself; ducking is Track volume automation (automation tool, or mix.ducking in a Score).",
         actions: &[
             action("list", "mixer.sidechain.list"),
             action("add", "mixer.sidechain.add"),

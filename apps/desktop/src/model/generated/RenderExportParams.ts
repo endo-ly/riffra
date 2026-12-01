@@ -5,6 +5,7 @@
  */
 export type RenderExportParams = { renderId: string, 
 /**
- * Absolute WAV path, or an existing directory for a stem render.
+ * Absolute WAV path, or a directory for a stem or capture render; missing directories are
+ * created.
  */
 outputPath: string, };

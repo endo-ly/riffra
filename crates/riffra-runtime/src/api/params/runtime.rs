@@ -57,7 +57,8 @@ pub struct RenderOptions {
     /// Pacing for this job; overrides the Project's Mixdown settings when present.
     #[serde(default)]
     pub render_mode: Option<riffra_core::RenderMode>,
-    /// Absolute path for a completed WAV copy outside Riffra's render store.
+    /// Absolute path for a completed WAV copy outside Riffra's render store; missing parent
+    /// directories are created.
     pub output_path: Option<String>,
 }
 
@@ -200,7 +201,8 @@ pub struct RenderStemsParams {
     /// Shared arrangement range for every stem.
     #[serde(default)]
     pub range: RenderRange,
-    /// Absolute directory for completed WAV copies outside Riffra's render store.
+    /// Absolute directory outside Riffra's render store for the completed WAVs and `render.json`;
+    /// it is created when missing.
     pub output_directory: Option<String>,
 }
 
@@ -215,7 +217,8 @@ pub struct RenderRemixParams {
     /// Tracks of the stems Render to change; every other stem plays unchanged.
     #[schemars(length(min = 1))]
     pub tracks: Vec<RemixTrackChange>,
-    /// Absolute path for a completed WAV copy outside Riffra's render store.
+    /// Absolute path for a completed WAV copy outside Riffra's render store; missing parent
+    /// directories are created.
     pub output_path: Option<String>,
 }
 
@@ -260,6 +263,8 @@ pub struct RenderCaptureParams {
     pub targets: Vec<CaptureTarget>,
     #[serde(default)]
     pub range: RenderRange,
+    /// Absolute directory outside Riffra's render store for the completed WAVs and `render.json`;
+    /// it is created when missing.
     pub output_directory: Option<String>,
 }
 
@@ -305,7 +310,8 @@ pub struct AnalysisLevelsParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RenderExportParams {
     pub render_id: String,
-    /// Absolute WAV path, or an existing directory for a stem render.
+    /// Absolute WAV path, or a directory for a stem or capture render; missing directories are
+    /// created.
     pub output_path: String,
 }
 

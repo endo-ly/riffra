@@ -63,7 +63,7 @@ const TOPICS: &[TopicMeta] = &[
         topic: ScoreSpecTopic::Mix,
         slug: "mix",
         heading: "## 9. ミックスとオートメーション",
-        summary: "mix.tracks・buses・sidechain・master・automation",
+        summary: "mix.tracks・buses・sidechain・master・automation・ducking",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Diagnostics,

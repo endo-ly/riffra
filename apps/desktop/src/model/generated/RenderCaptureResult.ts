@@ -5,4 +5,8 @@ import type { RenderPacing } from "./RenderPacing";
 /**
  * Aligned post-processing outputs from one canonical arrangement snapshot.
  */
-export type RenderCaptureResult = { renderId: string, projectId: string, createdAtMs: number, sourceSequence: number, sampleRate: number, startTick: number, endTick: number, frames: number, captures: Array<RenderCapture>, exportedDirectory: string | null, pacing: RenderPacing, };
+export type RenderCaptureResult = { renderId: string, projectId: string, createdAtMs: number, sourceSequence: number, sampleRate: number, startTick: number, endTick: number, frames: number, captures: Array<RenderCapture>, 
+/**
+ * External directory containing the copied capture WAVs and `render.json`, when requested.
+ */
+exportedDirectory: string | null, pacing: RenderPacing, };

@@ -581,6 +581,7 @@ pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
                     .iter()
                     .flat_map(|lane| lane.points.iter().map(|point| point.at.offset.clone())),
             );
+            additional_times.extend(mix.ducking.iter().map(|item| item.release_quarters.clone()));
         }
         let control_sources = lower::ControlSources {
             articulations: sources
@@ -648,6 +649,7 @@ pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
             ));
         }
         validate_kit_performance(&document, &plan, &source)?;
+        production::mix::expand_ducking(&mut plan)?;
         production::mix::validate(&plan)?;
         Ok((document, plan))
     });
@@ -2988,6 +2990,92 @@ mod tests {
             compile(&yaml(&doc)).unwrap_err().path,
             "mix.automation[0].occurrence"
         );
+    }
+
+    #[test]
+    fn ducking_dips_the_track_gain_at_each_trigger_note() {
+        let mut doc = document();
+        doc["instruments"]["part"]["gain_db"] = json!(-3);
+        doc["instruments"]["kick"] = json!({"kit":"drums", "trigger_note_midi":36});
+        doc["kits"] = json!({"drums":{"source":{"vst3":{"plugin":"drum-kit"}}}});
+        doc["drums"] = json!({"beat":{"parts":{"kick":"x...x..........."}}});
+        doc["sections"]["phrase"]["drums"] = json!("beat");
+        doc["mix"] = json!({"ducking":[
+            {"from":"kick", "to":"part", "depth_db":-6, "release_quarters":"1/2"}
+        ]});
+        let points = |doc: &serde_json::Value| {
+            let plan = compile(&yaml(doc)).unwrap();
+            let lane = &plan.mix.as_ref().unwrap().automation[0];
+            lane.points
+                .iter()
+                .map(|point| {
+                    let production::ParameterValue::Normalized(value) = point.value else {
+                        panic!("ducking writes dB values");
+                    };
+                    (plan.position_tick(&plan.sections[0], &point.at), value)
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            points(&doc),
+            [
+                (0, -9.0),
+                (240, -3.0),
+                (479, -3.0),
+                (480, -9.0),
+                (720, -3.0)
+            ]
+        );
+        doc["mix"]["ducking"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from":"kick", "to":"part", "section":"phrase", "depth_db":-2, "release_quarters":"1/2"}));
+        assert_eq!(points(&doc)[0], (0, -5.0));
+
+        // A release that completes at the next trigger still recovers before it dips again.
+        doc["mix"]["ducking"] =
+            json!([{"from":"kick", "to":"part", "depth_db":-6, "release_quarters":"1"}]);
+        let overlapping = points(&doc);
+        assert_eq!(
+            overlapping
+                .iter()
+                .map(|(tick, _)| *tick)
+                .collect::<Vec<_>>(),
+            [0, 479, 480, 960]
+        );
+        assert!((-9.0..-3.0).contains(&overlapping[1].1));
+        assert_eq!(overlapping[2], (480, -9.0));
+        assert_eq!(overlapping[3], (960, -3.0));
+
+        // The base is the track gain, so line and placement gains move the curve with it.
+        doc["mix"]["ducking"] =
+            json!([{"from":"kick", "to":"part", "depth_db":-6, "release_quarters":"1/2"}]);
+        doc["sections"]["phrase"]["lines"]["main"]["gain_db"] = json!(-4);
+        assert_eq!(
+            points(&doc),
+            [
+                (0, -13.0),
+                (240, -7.0),
+                (479, -7.0),
+                (480, -13.0),
+                (720, -7.0)
+            ]
+        );
+
+        // One curve cannot carry the different gain of each lane.
+        doc["sections"]["phrase"]["lines"]["alt"] =
+            json!({"instrument":"part", "melody":"phrase", "gain_db":0});
+        let error = compile(&yaml(&doc)).unwrap_err();
+        assert_eq!(error.path, "mix.ducking[0].to");
+        assert_eq!(error.message, "ducking target has multiple gain lanes");
+        doc["sections"]["phrase"]["lines"]
+            .as_object_mut()
+            .unwrap()
+            .remove("alt");
+
+        doc["mix"]["automation"] = json!([{"target":{"instrument":"part", "parameter":"volume"},"section":"phrase", "points":[{"at":{"bar":1,"step":1},"value":-1}]}]);
+        assert_eq!(compile(&yaml(&doc)).unwrap_err().path, "mix.ducking[0].to");
     }
 
     #[test]

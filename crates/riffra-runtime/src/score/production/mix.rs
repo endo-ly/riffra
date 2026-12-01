@@ -1,10 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use num_bigint::BigInt;
+use num_rational::BigRational;
 use serde_json::Value;
 
-use super::{EffectSpec, ParameterValue, Position, optional_string, parse_effects, position};
+use super::{Bar, EffectSpec, ParameterValue, Position, optional_string, parse_effects, position};
 use crate::score::{
-    Error, Result, array, fields, integer, number, object, optional_number, required, string,
+    Error, MusicalEvent, Result, ScorePlan, array, fields, integer, number, object,
+    optional_number, required, string, time,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,12 +116,24 @@ pub(crate) struct Automation {
     pub(crate) points: Vec<Point>,
 }
 
+/// A Track volume dip at every note of a trigger instrument, recovering linearly.
 #[derive(Debug, Clone)]
+pub(in crate::score) struct Ducking {
+    from: String,
+    to: String,
+    section: Option<String>,
+    occurrence: Option<usize>,
+    depth_db: f64,
+    pub(in crate::score) release_quarters: BigRational,
+}
+
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Mix {
     pub(crate) tracks: BTreeMap<String, TrackMix>,
     pub(crate) buses: BTreeMap<String, Bus>,
     pub(crate) sidechain: Vec<Sidechain>,
     pub(crate) automation: Vec<Automation>,
+    pub(in crate::score) ducking: Vec<Ducking>,
     pub(crate) master_gain_db: f64,
     pub(crate) master_effects: Vec<EffectSpec>,
 }
@@ -224,7 +239,14 @@ fn owner(value: &Value, path: &str, id_key: &str) -> Result<EffectRef> {
 pub(in crate::score) fn parse(value: &Value) -> Result<Mix> {
     fields(
         value,
-        &["tracks", "buses", "sidechain", "automation", "master"],
+        &[
+            "tracks",
+            "buses",
+            "sidechain",
+            "automation",
+            "ducking",
+            "master",
+        ],
         "mix",
     )?;
     let mut buses = BTreeMap::new();
@@ -341,11 +363,17 @@ pub(in crate::score) fn parse(value: &Value) -> Result<Mix> {
         .map(parse_automation)
         .transpose()?
         .unwrap_or_default();
+    let ducking = value
+        .get("ducking")
+        .map(parse_ducking)
+        .transpose()?
+        .unwrap_or_default();
     Ok(Mix {
         tracks,
         buses,
         sidechain,
         automation,
+        ducking,
         master_gain_db,
         master_effects,
     })
@@ -472,6 +500,69 @@ fn target(value: &Value, path: &str) -> Result<AutomationTarget> {
     Ok(result)
 }
 
+fn occurrence(value: &Value, path: &str) -> Result<Option<usize>> {
+    value
+        .get("occurrence")
+        .map(|value| {
+            usize::try_from(integer(value, &format!("{path}.occurrence"))?)
+                .ok()
+                .filter(|value| *value > 0)
+                .ok_or_else(|| {
+                    Error::new(format!("{path}.occurrence"), "occurrence must be positive")
+                })
+        })
+        .transpose()
+}
+
+fn parse_ducking(value: &Value) -> Result<Vec<Ducking>> {
+    array(value, "mix.ducking")?
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let path = format!("mix.ducking[{index}]");
+            fields(
+                value,
+                &[
+                    "from",
+                    "to",
+                    "section",
+                    "occurrence",
+                    "depth_db",
+                    "release_quarters",
+                ],
+                &path,
+            )?;
+            let section = optional_string(value, "section", &path)?;
+            let occurrence = occurrence(value, &path)?;
+            if occurrence.is_some() && section.is_none() {
+                return Err(Error::new(
+                    format!("{path}.occurrence"),
+                    "occurrence requires a section",
+                ));
+            }
+            let depth_path = format!("{path}.depth_db");
+            let depth_db = number(required(value, "depth_db", &path)?, &depth_path)?;
+            if depth_db >= 0.0 {
+                return Err(Error::new(depth_path, "ducking depth must be negative"));
+            }
+            let release_path = format!("{path}.release_quarters");
+            let release_quarters =
+                time::rational(required(value, "release_quarters", &path)?, &release_path)?;
+            if release_quarters <= BigRational::from_integer(BigInt::from(0)) {
+                return Err(Error::new(release_path, "release must be positive"));
+            }
+            Ok(Ducking {
+                from: text(value, "from", &path)?,
+                to: text(value, "to", &path)?,
+                section,
+                occurrence,
+                depth_db,
+                release_quarters,
+            })
+        })
+        .collect()
+}
+
 fn parse_automation(value: &Value) -> Result<Vec<Automation>> {
     let mut automations = Vec::new();
     for (index, value) in array(value, "mix.automation")?.iter().enumerate() {
@@ -483,17 +574,7 @@ fn parse_automation(value: &Value) -> Result<Vec<Automation>> {
         )?;
         let target = target(required(value, "target", &path)?, &format!("{path}.target"))?;
         let section = text(value, "section", &path)?;
-        let occurrence = value
-            .get("occurrence")
-            .map(|value| {
-                usize::try_from(integer(value, &format!("{path}.occurrence"))?)
-                    .ok()
-                    .filter(|value| *value > 0)
-                    .ok_or_else(|| {
-                        Error::new(format!("{path}.occurrence"), "occurrence must be positive")
-                    })
-            })
-            .transpose()?;
+        let occurrence = occurrence(value, &path)?;
         let interpolation = match value
             .get("interpolation")
             .map(|v| string(v, &format!("{path}.interpolation")))
@@ -565,7 +646,280 @@ fn parse_automation(value: &Value) -> Result<Vec<Automation>> {
     Ok(automations)
 }
 
-pub(in crate::score) fn validate(plan: &crate::score::ScorePlan) -> Result<()> {
+/// Expands `mix.ducking` into Track volume automation of each ducked track.
+///
+/// Every trigger note drops the track from its own gain by `depth_db` and
+/// returns linearly over `release_quarters`; a note during a release drops
+/// again from the current position of the curve.
+///
+/// # Errors
+/// Returns an error for undefined tracks or sections, conflicting
+/// declarations, or a target that already has volume automation or
+/// `part_gains`.
+pub(in crate::score) fn expand_ducking(plan: &mut ScorePlan) -> Result<()> {
+    let Some(mix) = &plan.mix else {
+        return Ok(());
+    };
+    let targets: BTreeSet<&str> = mix.ducking.iter().map(|item| item.to.as_str()).collect();
+    let mut lanes = Vec::new();
+    for target in targets {
+        let entries: Vec<(usize, &Ducking)> = mix
+            .ducking
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.to == target)
+            .collect();
+        validate_ducking(plan, mix, &entries)?;
+        lanes.extend(ducking_lanes(plan, mix, &entries)?);
+    }
+    plan.mix
+        .as_mut()
+        .expect("ducking comes from the mix")
+        .automation
+        .extend(lanes);
+    Ok(())
+}
+
+fn validate_ducking(plan: &ScorePlan, mix: &Mix, entries: &[(usize, &Ducking)]) -> Result<()> {
+    let trigger = &entries[0].1.from;
+    let mut scopes = BTreeSet::new();
+    for (index, item) in entries {
+        let path = format!("mix.ducking[{index}]");
+        let to = &item.to;
+        if !plan.kits.contains_key(to)
+            && (!plan.instruments.contains_key(to) || plan.kit_members.contains_key(to))
+        {
+            return Err(Error::new(
+                format!("{path}.to"),
+                "undefined ducking target track",
+            ));
+        }
+        if !plan.instruments.contains_key(&item.from) {
+            return Err(Error::new(
+                format!("{path}.from"),
+                "undefined ducking trigger instrument",
+            ));
+        }
+        if plan.audio_instruments.contains(&item.from) {
+            return Err(Error::new(
+                format!("{path}.from"),
+                "ducking trigger cannot be an audio instrument",
+            ));
+        }
+        if plan.lanes.iter().filter(|lane| lane.id == *to).count() > 1 {
+            return Err(Error::new(
+                format!("{path}.to"),
+                "ducking target has multiple gain lanes",
+            ));
+        }
+        if item.from == *to || plan.kit_members.get(&item.from) == Some(to) {
+            return Err(Error::new(
+                format!("{path}.from"),
+                "ducking trigger and target cannot be the same track",
+            ));
+        }
+        if item.from != *trigger {
+            return Err(Error::new(
+                format!("{path}.from"),
+                "a track ducks from one trigger instrument",
+            ));
+        }
+        if let Some(section) = &item.section {
+            let count = plan
+                .sections
+                .iter()
+                .filter(|occurrence| occurrence.section == *section)
+                .count();
+            if count == 0 {
+                return Err(Error::new(
+                    format!("{path}.section"),
+                    "section does not occur in form",
+                ));
+            }
+            if item.occurrence.is_some_and(|n| n > count) {
+                return Err(Error::new(
+                    format!("{path}.occurrence"),
+                    "section occurrence is outside form",
+                ));
+            }
+        }
+        if !scopes.insert((item.section.as_deref(), item.occurrence)) {
+            return Err(Error::new(path, "duplicate ducking scope for the track"));
+        }
+        if plan
+            .sections
+            .iter()
+            .any(|occurrence| occurrence.part_gains.contains_key(to))
+        {
+            return Err(Error::new(
+                format!("{path}.to"),
+                "ducking conflicts with part_gains",
+            ));
+        }
+        if mix.automation.iter().any(|lane| {
+            matches!(&lane.target, AutomationTarget::Track {
+                owner: Owner::Instrument(id) | Owner::Kit(id),
+                parameter,
+            } if id == to && parameter == "volume")
+        }) {
+            return Err(Error::new(
+                format!("{path}.to"),
+                "ducking target already has volume automation",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The 1-based occurrence number of every section in form order.
+fn occurrence_numbers(plan: &ScorePlan) -> Vec<usize> {
+    let mut counts = BTreeMap::<&str, usize>::new();
+    plan.sections
+        .iter()
+        .map(|occurrence| {
+            let count = counts.entry(occurrence.section.as_str()).or_default();
+            *count += 1;
+            *count
+        })
+        .collect()
+}
+
+fn ducking_lanes(
+    plan: &ScorePlan,
+    mix: &Mix,
+    entries: &[(usize, &Ducking)],
+) -> Result<Vec<Automation>> {
+    let first = entries[0].1;
+    let base = if plan.kits.contains_key(&first.to) {
+        mix.tracks.get(&first.to).and_then(|track| track.gain_db)
+    } else {
+        plan.lanes
+            .iter()
+            .find(|lane| lane.id == first.to)
+            .map(|lane| lane.gain_db)
+            .or_else(|| {
+                plan.instruments[&first.to]
+                    .get("gain_db")
+                    .and_then(Value::as_f64)
+            })
+    }
+    .unwrap_or(0.0);
+    let owner = if plan.kits.contains_key(&first.to) {
+        Owner::Kit(first.to.clone())
+    } else {
+        Owner::Instrument(first.to.clone())
+    };
+    let numbers = occurrence_numbers(plan);
+    // A declaration naming the occurrence wins over its section, which wins over the whole song.
+    let scopes: Vec<_> = plan
+        .sections
+        .iter()
+        .zip(&numbers)
+        .map(|(occurrence, number)| {
+            entries
+                .iter()
+                .filter(|(_, item)| {
+                    item.section
+                        .as_ref()
+                        .is_none_or(|section| *section == occurrence.section)
+                        && item.occurrence.is_none_or(|n| n == *number)
+                })
+                .max_by_key(|(_, item)| (item.section.is_some(), item.occurrence.is_some()))
+                .copied()
+        })
+        .collect();
+    let mut triggers: Vec<u64> = plan
+        .lanes
+        .iter()
+        .filter(|lane| lane.id == first.from)
+        .flat_map(|lane| &lane.pattern.events)
+        .filter_map(|event| match event {
+            MusicalEvent::Note { tick, .. } => Some(*tick),
+            _ => None,
+        })
+        .collect();
+    triggers.sort_unstable();
+    triggers.dedup();
+
+    let mut points: Vec<(u64, f64)> = Vec::new();
+    // The trigger, its dipped value, and the tick where its release completes.
+    let mut previous: Option<(u64, f64, u64)> = None;
+    for tick in triggers {
+        let Some((index, item)) = plan
+            .sections
+            .iter()
+            .position(|occurrence| (occurrence.start_tick..occurrence.end_tick).contains(&tick))
+            .and_then(|section| scopes[section])
+        else {
+            continue;
+        };
+        let ducked = gain(
+            base + item.depth_db,
+            &format!("mix.ducking[{index}].depth_db"),
+        )?;
+        if let Some((previous_tick, previous_value, previous_end)) = previous {
+            if previous_end < tick {
+                points.push((previous_end, base));
+                if previous_end < tick - 1 {
+                    points.push((tick - 1, base));
+                }
+            } else if tick - 1 > previous_tick {
+                let ratio =
+                    (tick - 1 - previous_tick) as f64 / (previous_end - previous_tick) as f64;
+                points.push((tick - 1, previous_value + (base - previous_value) * ratio));
+            }
+        } else if tick > 0 {
+            points.push((tick - 1, base));
+        }
+        points.push((tick, ducked));
+        previous = Some((
+            tick,
+            ducked,
+            tick + time::tick(&item.release_quarters, plan.ticks_per_beat)?,
+        ));
+    }
+    if let Some((_, _, end)) = previous.filter(|(_, _, end)| *end < plan.length_ticks) {
+        points.push((end, base));
+    }
+
+    let ppq = BigInt::from(plan.ticks_per_beat);
+    Ok(plan
+        .sections
+        .iter()
+        .zip(numbers)
+        .filter_map(|(occurrence, number)| {
+            let points: Vec<_> = points
+                .iter()
+                .filter(|(tick, _)| (occurrence.start_tick..occurrence.end_tick).contains(tick))
+                .map(|(tick, value)| {
+                    let bar = occurrence
+                        .bar_start_ticks
+                        .partition_point(|start| start <= tick);
+                    let start = occurrence.bar_start_ticks[bar - 1];
+                    Point {
+                        at: Position {
+                            bar: Bar::Number(bar),
+                            offset: BigRational::new(BigInt::from(tick - start), ppq.clone()),
+                        },
+                        value: ParameterValue::Normalized(*value),
+                    }
+                })
+                .collect();
+            (!points.is_empty()).then(|| Automation {
+                target: AutomationTarget::Track {
+                    owner: owner.clone(),
+                    parameter: "volume".to_owned(),
+                },
+                section: occurrence.section.clone(),
+                occurrence: Some(number),
+                interpolation: Interpolation::Linear,
+                points,
+            })
+        })
+        .collect())
+}
+
+pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
     let Some(mix) = &plan.mix else {
         return Ok(());
     };
