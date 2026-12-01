@@ -444,7 +444,7 @@ pub enum MixerCommand {
     /// Create, inspect, and edit Track-to-effect-device sidechain routes.
     ///
     /// A route feeds a Track into an effect's auxiliary input and lowers no level by itself.
-    /// Ducking is Track volume automation (`automation`, or `mix.automation` in a Score).
+    /// Ducking is Track volume automation (`automation`, or `mix.ducking` in a Score).
     Sidechain {
         #[command(subcommand)]
         command: SidechainCommand,
@@ -2857,7 +2857,7 @@ pub enum RenderCommand {
     Remix(RenderRemixArgs),
     /// Capture selected Track, Bus and Master outputs together without changing routing.
     Capture(RenderCaptureArgs),
-    /// Copy a completed Render to a WAV path, or copy all stems to an existing directory.
+    /// Copy a completed Render to a WAV path, or copy all its WAVs and `render.json` to a directory.
     Export(RenderExportArgs),
     /// List Renders stored in the managed Render history.
     List,
@@ -2894,7 +2894,7 @@ pub struct RenderStartArgs {
     /// Render only this Track as a stem instead of the full mix.
     #[arg(long)]
     pub track_id: Option<String>,
-    /// Copy the completed WAV to this path without replacing an existing file.
+    /// Copy the completed WAV to this path without replacing an existing file; missing parent directories are created.
     #[arg(long)]
     pub output_path: Option<PathBuf>,
 }
@@ -2925,7 +2925,7 @@ pub struct RenderStemsArgs {
     /// One-based occurrence of --section among Score regions with the same name.
     #[arg(long)]
     pub occurrence: Option<u32>,
-    /// Copy completed stem WAVs to this existing directory without replacing files.
+    /// Copy completed stem WAVs and `render.json` to this directory without replacing files.
     #[arg(long)]
     pub output_directory: Option<PathBuf>,
 }
@@ -2944,7 +2944,7 @@ pub struct RenderRemixArgs {
     /// Balance from -1 to 1 for one Track as `TRACK_ID=PAN`, applied to its already panned stem; may be repeated.
     #[arg(long = "pan", value_name = "TRACK_ID=PAN")]
     pub pans: Vec<String>,
-    /// Copy the completed WAV to this path without replacing an existing file.
+    /// Copy the completed WAV to this path without replacing an existing file; missing parent directories are created.
     #[arg(long)]
     pub output_path: Option<PathBuf>,
 }
@@ -2972,7 +2972,7 @@ pub struct RenderCaptureArgs {
     /// Exclusive time-selection end in bar:beat notation; requires --start.
     #[arg(long)]
     pub end: Option<String>,
-    /// Copy completed WAVs to this existing directory without replacing files.
+    /// Copy completed WAVs and `render.json` to this directory, creating it when missing and never replacing files.
     #[arg(long)]
     pub output_directory: Option<PathBuf>,
 }
@@ -2982,7 +2982,7 @@ pub struct RenderExportArgs {
     /// `renderId` of a Render, as its job result or `render list` reports it.
     #[arg(long)]
     pub render_id: String,
-    /// Absolute or working-directory-relative WAV path, or an existing directory for stems.
+    /// Absolute or working-directory-relative WAV path, or a directory for stems or captures; missing directories are created.
     #[arg(long)]
     pub output_path: PathBuf,
 }

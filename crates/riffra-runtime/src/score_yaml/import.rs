@@ -3662,14 +3662,7 @@ fn build_mixer(
     instrument_tracks: &BTreeMap<String, Vec<String>>,
     kit_tracks: &BTreeMap<String, String>,
 ) -> Result<Mixer, ImportError> {
-    let empty = score::production::mix::Mix {
-        tracks: BTreeMap::new(),
-        buses: BTreeMap::new(),
-        sidechain: Vec::new(),
-        automation: Vec::new(),
-        master_gain_db: 0.0,
-        master_effects: Vec::new(),
-    };
+    let empty = score::production::mix::Mix::default();
     let mix = plan.mix.as_ref().unwrap_or(&empty);
     let mut buses = BTreeMap::<String, MixBus>::new();
     let mut bus_ids = BTreeMap::<String, String>::new();

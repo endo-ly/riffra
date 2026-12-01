@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// File name of the manifest that describes a Render beside its WAVs.
+pub(super) const MANIFEST: &str = "render.json";
+
 /// The files a managed Render owns, read from its `render.json`.
 ///
 /// Only the ownership facts are part of the stored contract. Measurements are
@@ -169,14 +172,11 @@ pub(crate) fn export_render(
     output_path: &str,
 ) -> Result<RenderExportResult, String> {
     let source_directory = managed_render_directory(data_root, render_id)?;
-    let manifest_path = source_directory.join("render.json");
+    let manifest_path = source_directory.join(MANIFEST);
     let (sources, source_path, destination) = match read_render_manifest(&manifest_path)? {
         StoredRender::Timeline(render) => {
             let destination = validate_output_file_path(output_path)?;
-            let source = managed_render_file(&source_directory, &render.path)?;
-            if !source.is_file() {
-                return Err(format!("render WAV is missing: {}", source.display()));
-            }
+            let source = managed_wav(&source_directory, &render.path)?;
             (
                 vec![(source.clone(), destination.clone())],
                 source,
@@ -185,37 +185,29 @@ pub(crate) fn export_render(
         }
         StoredRender::Stems(render) => {
             let destination_directory = validate_output_directory(output_path)?;
-            let mut sources = Vec::with_capacity(render.stems.len());
-            for stem in render.stems {
-                let source = managed_render_file(&source_directory, &stem.path)?;
-                if !source.is_file() {
-                    return Err(format!("render stem WAV is missing: {}", source.display()));
-                }
-                let name = source
-                    .file_name()
-                    .ok_or_else(|| {
-                        format!("render stem path has no file name: {}", source.display())
-                    })?
-                    .to_os_string();
-                sources.push((source, destination_directory.join(name)));
-            }
-            (sources, source_directory, destination_directory)
+            let files = render
+                .stems
+                .iter()
+                .map(|stem| managed_wav(&source_directory, &stem.path))
+                .collect::<Result<Vec<_>, _>>()?;
+            (
+                external_copies(&source_directory, files, &destination_directory)?,
+                source_directory,
+                destination_directory,
+            )
         }
         StoredRender::Capture(render) => {
             let destination_directory = validate_output_directory(output_path)?;
-            let mut sources = Vec::with_capacity(render.captures.len());
-            for capture in render.captures {
-                let source = managed_render_file(&source_directory, &capture.path)?;
-                if !source.is_file() {
-                    return Err(format!("capture WAV is missing: {}", source.display()));
-                }
-                let name = source
-                    .file_name()
-                    .ok_or_else(|| format!("capture path has no file name: {}", source.display()))?
-                    .to_os_string();
-                sources.push((source, destination_directory.join(name)));
-            }
-            (sources, source_directory, destination_directory)
+            let files = render
+                .captures
+                .iter()
+                .map(|capture| managed_wav(&source_directory, &capture.path))
+                .collect::<Result<Vec<_>, _>>()?;
+            (
+                external_copies(&source_directory, files, &destination_directory)?,
+                source_directory,
+                destination_directory,
+            )
         }
     };
     copy_files_no_clobber(&sources)?;
@@ -227,12 +219,21 @@ pub(crate) fn export_render(
     })
 }
 
+/// Resolves a WAV listed in a Render manifest and requires it to still exist.
+fn managed_wav(directory: &Path, stored_path: &str) -> Result<PathBuf, String> {
+    let source = managed_render_file(directory, stored_path)?;
+    if !source.is_file() {
+        return Err(format!("render WAV is missing: {}", source.display()));
+    }
+    Ok(source)
+}
+
 pub(crate) fn resolve_measurement_sources(
     data_root: &Path,
     render_id: &str,
 ) -> Result<Vec<crate::analysis::MeasurementSource>, String> {
     let directory = managed_render_directory(data_root, render_id)?;
-    let manifest = read_render_manifest(&directory.join("render.json"))?;
+    let manifest = read_render_manifest(&directory.join(MANIFEST))?;
     match manifest {
         StoredRender::Timeline(render) => Ok(vec![crate::analysis::MeasurementSource {
             path: managed_render_file(&directory, &render.path)?,
@@ -295,7 +296,7 @@ pub(crate) fn resolve_remix_source(
     render_id: &str,
 ) -> Result<RemixSource, String> {
     let directory = managed_render_directory(data_root, render_id)?;
-    let StoredRender::Stems(render) = read_render_manifest(&directory.join("render.json"))? else {
+    let StoredRender::Stems(render) = read_render_manifest(&directory.join(MANIFEST))? else {
         return Err(format!("render {render_id} is not a stems render"));
     };
     let outdated = || {
@@ -339,7 +340,7 @@ pub(crate) fn resolve_levels_render(
 ) -> Result<LevelsRender, String> {
     use crate::api::params::{CaptureTarget, LevelSource};
     let directory = managed_render_directory(data_root, render_id)?;
-    let manifest = read_render_manifest(&directory.join("render.json"))?;
+    let manifest = read_render_manifest(&directory.join(MANIFEST))?;
     let (range, sample_rate, frames, sources) = match manifest {
         StoredRender::Timeline(render) => (
             render.musical_range,
@@ -488,7 +489,7 @@ fn read_render_history_entry(
     directory: &Path,
     render_id: &str,
 ) -> RenderHistoryEntry {
-    let manifest_path = directory.join("render.json");
+    let manifest_path = directory.join(MANIFEST);
     let parse = read_render_manifest(&manifest_path);
     let mut entry = RenderHistoryEntry {
         render_id: render_id.to_owned(),
@@ -690,7 +691,7 @@ pub(crate) fn delete_render<'a>(
     if !directory.is_dir() {
         return Err(format!("render is not registered: {render_id}"));
     }
-    let manifest_path = directory.join("render.json");
+    let manifest_path = directory.join(MANIFEST);
     let manifest = read_render_manifest(&manifest_path)?;
     let file_assets = manifest_file_assets(manifest);
     let files = verify_owned_render_directory(data_root, &directory, &manifest_path, &file_assets)?;
@@ -1214,11 +1215,12 @@ pub(super) fn ensure_output_absent(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolves an external copy directory; missing directories are created when the copy runs.
 pub(super) fn validate_output_directory(path: &str) -> Result<PathBuf, String> {
     let path = validate_output_path(Path::new(path))?;
-    if !path.is_dir() {
+    if path.exists() && !path.is_dir() {
         return Err(format!(
-            "render output directory does not exist: {}",
+            "render output path is not a directory: {}",
             path.display()
         ));
     }
@@ -1239,16 +1241,49 @@ fn validate_output_path(path: &Path) -> Result<PathBuf, String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("render output path has no parent: {}", path.display()))?;
-    if !parent.is_dir() {
-        return Err(format!(
-            "render output directory does not exist: {}",
-            parent.display()
-        ));
+    Ok(resolve_output_directory(parent)?.join(file_name))
+}
+
+/// Canonicalizes the deepest existing ancestor and appends the missing components.
+fn resolve_output_directory(path: &Path) -> Result<PathBuf, String> {
+    match path.canonicalize() {
+        Ok(resolved) if resolved.is_dir() => Ok(resolved),
+        Ok(_) => Err(format!(
+            "render output parent is not a directory: {}",
+            path.display()
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let name = path.file_name().ok_or_else(|| {
+                format!("render output path has no file name: {}", path.display())
+            })?;
+            let parent = path
+                .parent()
+                .ok_or_else(|| format!("render output path has no parent: {}", path.display()))?;
+            Ok(resolve_output_directory(parent)?.join(name))
+        }
+        Err(error) => Err(format!(
+            "render output directory could not be resolved: {error}"
+        )),
     }
-    let resolved_parent = parent
-        .canonicalize()
-        .map_err(|error| format!("render output directory could not be resolved: {error}"))?;
-    Ok(resolved_parent.join(file_name))
+}
+
+/// Pairs the rendered WAVs and the Render manifest with their copies in `external`.
+pub(super) fn external_copies(
+    directory: &Path,
+    files: impl IntoIterator<Item = PathBuf>,
+    external: &Path,
+) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    files
+        .into_iter()
+        .chain([directory.join(MANIFEST)])
+        .map(|source| {
+            let name = source
+                .file_name()
+                .ok_or_else(|| format!("render file has no file name: {}", source.display()))?
+                .to_os_string();
+            Ok((source, external.join(name)))
+        })
+        .collect()
 }
 
 pub(super) fn copy_files_no_clobber(copies: &[(PathBuf, PathBuf)]) -> Result<(), String> {
@@ -1261,12 +1296,12 @@ pub(super) fn copy_files_no_clobber(copies: &[(PathBuf, PathBuf)]) -> Result<(),
                     destination.display()
                 )
             })?;
-            if !parent.is_dir() {
-                return Err(format!(
-                    "render output directory does not exist: {}",
+            fs::create_dir_all(parent).map_err(|error| {
+                format!(
+                    "render output directory could not be created at {}: {error}",
                     parent.display()
-                ));
-            }
+                )
+            })?;
             let mut source_file = fs::File::open(source).map_err(|error| {
                 format!(
                     "render source could not be opened at {}: {error}",
@@ -1436,10 +1471,7 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let manifest_path = Path::new(&render.path)
-            .parent()
-            .unwrap()
-            .join("render.json");
+        let manifest_path = Path::new(&render.path).parent().unwrap().join(MANIFEST);
         let original = fs::read(&manifest_path).unwrap();
         let dispatcher = crate::Dispatcher::open(
             root.clone(),
@@ -1511,11 +1543,7 @@ mod tests {
         jobs.mark_cancelled(&analysis_id);
         let malformed_directory = root.join("renders").join("render-32-damaged");
         fs::create_dir(&malformed_directory).unwrap();
-        fs::write(
-            malformed_directory.join("render.json"),
-            b"not a render manifest",
-        )
-        .unwrap();
+        fs::write(malformed_directory.join(MANIFEST), b"not a render manifest").unwrap();
         let listed = list_renders(&root).unwrap();
         let damaged = listed
             .iter()
@@ -1525,7 +1553,7 @@ mod tests {
         assert_eq!(damaged.created_at_ms, Some(32));
         assert_eq!(damaged.diagnostics.len(), 1);
         assert_eq!(
-            fs::read(malformed_directory.join("render.json")).unwrap(),
+            fs::read(malformed_directory.join(MANIFEST)).unwrap(),
             b"not a render manifest"
         );
 

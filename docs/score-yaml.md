@@ -659,7 +659,7 @@ mix:
 - `sends` のキーは Return Bus。値は dB 数値（`post`、`enabled: true`）または `{level_db, position, enabled}`（`position: pre | post` 既定 `post`、`enabled` 既定 `true`）。
 - 複数ゲインレーンの通常楽器では、同じ出力と Send を全レーンへ適用する。
 - `mix.buses.<id>` は `{kind: group | return, gain_db: 0, pan: 0, effects: []}`。Bus の主出力は Master 固定（Bus→Bus、Group→Return、Bus からの Send は不可）。
-- `mix.sidechain[]` は `{from, to, level_db, position, enabled}`。`from` は楽器またはキット、`to` は `{instrument, effect}` / `{kit, effect}` / `{bus, effect}` / `{master: true, effect}`。宛先が sidechain 非対応、または送り元と宛先が同一トラックの場合はエラー。
+- `mix.sidechain[]` は `{from, to, level_db, position, enabled}`。`from` は楽器またはキット、`to` は `{instrument, effect}` / `{kit, effect}` / `{bus, effect}` / `{master: true, effect}`。宛先が sidechain 非対応、または送り元と宛先が同一トラックの場合はエラー。sidechain は信号の配線で、それ自体は音量を下げない。キックに合わせて音量を下げるのはダッキングで書く。
 - `mix.master.gain_db` は `-90..=0` dB。`mix.master.effects` はマスターのエフェクトチェイン。
 
 ### 9.2 オートメーション (`mix.automation`)
@@ -689,8 +689,21 @@ mix:
 - `interpolation` は `linear | step`（既定 `linear`）。正規化値は 0〜1、表示値文字列は VST3 の `DeviceParameter` のみ許可、離散パラメーターは `step` 必須。
 - 同対象への複数指定は補間一致時のみ統合し、同 Tick に異なる値を与える指定はエラー。`source.vst3.params` は初期値であり、同パラメーターをオートメーションできる。
 - `part_gains` がある楽器への Track 音量オートメーションはエラー。なければ明示的音量オートメーションを優先する。
-- ダッキングは Track 音量のオートメーションで書く。値は dB で、下げる位置に下げた値、戻す位置に元の値を置く（例: `points: [{at: {bar: 1, step: 1}, value: -12}, {at: {bar: 1, step: 3}, value: -3}]`）。`mix.sidechain` はエフェクトの補助入力へ送る配線で、それ自体は音量を下げない。
 - 複数ゲインレーンでは Track Mix・Send・Sidechain を全レーンへ適用する。宛先エフェクトが一意に選べない場合はエラー。
+
+### 9.3 ダッキング (`mix.ducking`)
+
+```yaml
+mix:
+  ducking:
+    - { from: kick, to: bass, depth_db: -8, release_quarters: '3/8' }
+    - { from: kick, to: bass, section: verse, depth_db: -3, release_quarters: '3/8' }
+```
+
+- `from` の楽器（キット部品を含む）が音符を鳴らすたびに、`to` のトラックの音量を、そのトラックの `gain_db`（ラインや配置のゲインを含む）から `depth_db` 下げ、`release_quarters` かけて直線で戻す。戻りきる前に次の音符が来たら、その位置から下げ直す。
+- `section`（と `occurrence`）付きの指定は、その範囲で範囲なしの指定より優先する。範囲に当てはまる指定がないセクションでは下げない。
+- 展開結果は `to` の Track 音量オートメーションで、`score inspect` の `automation` に出る。プラグインを使わないため、補助入力を持つエフェクトは要らない。
+- 1 トラックの `from` は 1 つ。同じ範囲の重複、`to` への音量オートメーションや `part_gains` との併用、対象の楽器が複数ゲインレーンを持つ場合はエラー。`from` には音符を鳴らす楽器を指定する。
 
 ## 10. 解析・診断・フィールド契約
 
@@ -739,7 +752,8 @@ mix:
 | `instruments.<id>.articulations`                         | `accent{velocity}`, `staccato{gate,velocity}`, `tenuto{gate,velocity}`                                                                                                                                                                                                                           | 奏法記号の効き方                                                                        |
 | `kits.<id>`                                              | `source,effects`                                                                                                                                                                                                                                                                                 | ドラム部品を集約する VST3 キット                                                        |
 | `effects[]`                                              | `id,vst3,bypassed`                                                                                                                                                                                                                                                                               | Track / Bus / Master / Kit の VST3 エフェクト                                           |
-| `mix`                                                    | `tracks,buses,sidechain,master,automation`                                                                                                                                                                                                                                                       | ミキシングとオートメーション                                                            |
+| `mix`                                                    | `tracks,buses,sidechain,master,automation,ducking`                                                                                                                                                                                                                                               | ミキシングとオートメーション                                                            |
+| `mix.ducking[]`                                          | `from,to,section,occurrence,depth_db,release_quarters`                                                                                                                                                                                                                                           | トリガーの音符ごとに下げる Track 音量                                                   |
 | `placements[]`                                           | `instrument,at,melody/degree/chord,velocity,duration_steps,duration_quarters,transpose,gain_db,tonic,register,mark,slice_steps,take_notes,voicing,voicing_floor_midi,add_root_degree`                                                                                                            | 明示的発音                                                                              |
 | `add_placements[]`                                       | `placements[]` と同じ                                                                                                                                                                                                                                                                            | 継承時に配置リスト末尾へ追記                                                            |
 | `events[] / macros.<name>`                               | `kind/macro,at,instrument,instruments,duration_*,parameter,control,name,number,native_value,from_value,to_value,from,to,down,value,velocity,degree,except_instruments,bars,bar,from_step,through_step,velocity_from,velocity_to,early_hits_per_beat,final_hits_per_beat,last_bar_end_beat,riser` | 演奏・制御・演出（`breath,voice_dynamics,voice_style` は未実装拡張）                    |

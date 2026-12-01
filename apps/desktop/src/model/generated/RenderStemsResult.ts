@@ -15,7 +15,7 @@ renderId: string,
  */
 directory: string, 
 /**
- * External directory containing the copied stem WAVs, when requested.
+ * External directory containing the copied stem WAVs and `render.json`, when requested.
  */
 exportedDirectory: string | null, 
 /**

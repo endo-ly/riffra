@@ -447,7 +447,7 @@ fn render_timeline_pending(
         .output_path
         .parent()
         .expect("render output always has a parent")
-        .join("render.json");
+        .join(history::MANIFEST);
     fs::write(
         manifest,
         serde_json::to_vec_pretty(&RenderManifest {
@@ -818,6 +818,7 @@ fn render_capture_pending(
                 &external.join(path.file_name().expect("capture output has a file name")),
             )?;
         }
+        history::ensure_output_absent(&external.join(history::MANIFEST))?;
     }
     let request_outputs = outputs
         .iter()
@@ -922,28 +923,11 @@ fn render_capture_pending(
         exported_directory: None,
         pacing: plan.pacing,
     };
-    if let Some(external) = external {
-        let copies = result
-            .captures
-            .iter()
-            .map(|capture| {
-                let source = PathBuf::from(&capture.path);
-                let name = source
-                    .file_name()
-                    .ok_or("capture path has no filename")?
-                    .to_os_string();
-                Ok((source, external.join(name)))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        history::copy_files_no_clobber(&copies)?;
-        pending.external_files = copies
-            .into_iter()
-            .map(|(_, destination)| destination)
-            .collect();
+    if let Some(external) = &external {
         result.exported_directory = Some(external.to_string_lossy().into_owned());
     }
     fs::write(
-        directory.join("render.json"),
+        directory.join(history::MANIFEST),
         serde_json::to_vec_pretty(&RenderManifest {
             result: &result,
             musical_range: RenderTimebase {
@@ -955,6 +939,21 @@ fn render_capture_pending(
         .map_err(|error| format!("render manifest could not be encoded: {error}"))?,
     )
     .map_err(|error| format!("render manifest could not be saved: {error}"))?;
+    if let Some(external) = &external {
+        let copies = history::external_copies(
+            &directory,
+            result
+                .captures
+                .iter()
+                .map(|capture| PathBuf::from(&capture.path)),
+            external,
+        )?;
+        history::copy_files_no_clobber(&copies)?;
+        pending.external_files = copies
+            .into_iter()
+            .map(|(_, destination)| destination)
+            .collect();
+    }
     Ok(PendingRenderCapture {
         result,
         output: pending,
@@ -1013,6 +1012,7 @@ fn render_stems_pending(
                 &output_directory.join(stem_filename(index + 1, &track.name)),
             )?;
         }
+        history::ensure_output_absent(&output_directory.join(history::MANIFEST))?;
     }
 
     fs::create_dir_all(directory.parent().expect("render directory has a parent"))
@@ -1253,30 +1253,11 @@ fn render_stems_pending(
     if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
         return Err("Timeline render was cancelled.".into());
     }
-    if let Some(output_directory) = output_directory {
-        let copies = result
-            .stems
-            .iter()
-            .map(|stem| {
-                let source = PathBuf::from(&stem.path);
-                let name = source
-                    .file_name()
-                    .ok_or_else(|| {
-                        format!("render stem path has no file name: {}", source.display())
-                    })?
-                    .to_os_string();
-                Ok((source, output_directory.join(name)))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        history::copy_files_no_clobber(&copies)?;
-        pending.external_files = copies
-            .into_iter()
-            .map(|(_, destination)| destination)
-            .collect();
+    if let Some(output_directory) = &output_directory {
         result.exported_directory = Some(output_directory.to_string_lossy().into_owned());
     }
     fs::write(
-        directory.join("render.json"),
+        directory.join(history::MANIFEST),
         serde_json::to_vec_pretty(&RenderManifest {
             result: &result,
             musical_range: RenderTimebase {
@@ -1288,6 +1269,18 @@ fn render_stems_pending(
         .map_err(|error| format!("Render manifest could not be encoded: {error}"))?,
     )
     .map_err(|error| format!("Render manifest could not be saved: {error}"))?;
+    if let Some(output_directory) = &output_directory {
+        let copies = history::external_copies(
+            &directory,
+            result.stems.iter().map(|stem| PathBuf::from(&stem.path)),
+            output_directory,
+        )?;
+        history::copy_files_no_clobber(&copies)?;
+        pending.external_files = copies
+            .into_iter()
+            .map(|(_, destination)| destination)
+            .collect();
+    }
     Ok(PendingRenderStems {
         result,
         output: pending,
@@ -1946,8 +1939,7 @@ pub(super) mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].kind, crate::api::output::RenderKind::Capture);
         assert_eq!(entries[0].file_count, 2);
-        let exported = root.join("exports");
-        fs::create_dir_all(&exported).unwrap();
+        let exported = root.join("exports").join("copies");
         assert_eq!(
             history::export_render(
                 &root,
@@ -1956,8 +1948,9 @@ pub(super) mod tests {
             )
             .unwrap()
             .file_count,
-            2
+            3
         );
+        assert!(exported.join(history::MANIFEST).is_file());
         let ids = pending
             .result
             .captures
@@ -2542,7 +2535,7 @@ pub(super) mod tests {
             assert_eq!(registered.content_location, stem.path);
         }
         let manifest: serde_json::Value = serde_json::from_slice(
-            &fs::read(pending.output.directory.join("render.json")).unwrap(),
+            &fs::read(pending.output.directory.join(history::MANIFEST)).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -2943,7 +2936,7 @@ pub(super) mod tests {
             );
         }
         let manifest: serde_json::Value = serde_json::from_slice(
-            &fs::read(pending.result.directory.clone() + "/render.json").unwrap(),
+            &fs::read(Path::new(&pending.result.directory).join(history::MANIFEST)).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -3697,7 +3690,7 @@ pub(super) mod tests {
                 Path::new(&rendered.path)
                     .parent()
                     .unwrap()
-                    .join("render.json"),
+                    .join(history::MANIFEST),
             )
             .unwrap(),
         )
@@ -3793,8 +3786,7 @@ pub(super) mod tests {
                 })
         );
 
-        let stem_directory = exports.join("stems");
-        fs::create_dir(&stem_directory).unwrap();
+        let stem_directory = exports.join("new").join("stems");
         let selection = select_stem_tracks(&session, true, &[]).unwrap();
         let mut stems = render_stems_pending(
             StemRenderContext {
@@ -3824,12 +3816,16 @@ pub(super) mod tests {
                 .unwrap(),
             stem_directory.canonicalize().unwrap()
         );
-        assert_eq!(fs::read_dir(&stem_directory).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&stem_directory).unwrap().count(), 2);
         let internal_stem = PathBuf::from(&stems.result.stems[0].path);
         let exported_stem = stem_directory.join(internal_stem.file_name().unwrap());
         assert_eq!(
             fs::read(exported_stem).unwrap(),
             fs::read(&internal_stem).unwrap()
+        );
+        assert_eq!(
+            fs::read(stem_directory.join(history::MANIFEST)).unwrap(),
+            fs::read(internal_stem.parent().unwrap().join(history::MANIFEST)).unwrap()
         );
         stems.output.commit();
 
