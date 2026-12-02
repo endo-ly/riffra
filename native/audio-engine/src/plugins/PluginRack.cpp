@@ -59,6 +59,31 @@ std::uint64_t PluginRack::PendingMidi::droppedEvents() const noexcept {
 
 namespace {
 
+/// Process-wide plugin formats, registered once and shared by every rack.
+struct SharedPluginFormats final {
+    SharedPluginFormats() { juce::addDefaultFormatsToManager(formats); }
+
+    juce::AudioPluginFormatManager formats;
+};
+
+juce::AudioPluginFormatManager& sharedPluginFormatManager() {
+    static SharedPluginFormats shared;
+    return shared.formats;
+}
+
+/// Describing a VST3 bundle reads its metadata only, so one shared format serves every scan.
+juce::VST3PluginFormat& sharedVst3Format() {
+    static juce::VST3PluginFormat format;
+    return format;
+}
+
+/// JUCE keeps loaded VST3 modules in process-wide containers without locking, so scanning
+/// and instantiation are serialized while their state preparation stays parallel.
+juce::CriticalSection& vst3ModuleLock() {
+    static juce::CriticalSection lock;
+    return lock;
+}
+
 struct PluginDescriptionCacheEntry final {
     juce::String path;
     juce::Time lastModificationTime;
@@ -66,8 +91,20 @@ struct PluginDescriptionCacheEntry final {
     juce::PluginDescription description;
 };
 
+juce::File pluginDescriptionCacheFile() {
+    const auto overridePath =
+        juce::SystemStats::getEnvironmentVariable("RIFFRA_PLUGIN_DESC_CACHE_PATH", {});
+    if (overridePath.isNotEmpty()) return juce::File(overridePath);
+    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("Riffra")
+        .getChildFile("vst3-description-cache.xml");
+}
+
+/// Descriptions cached across processes so a cold start only describes new or changed bundles.
 class PluginDescriptionCache final {
 public:
+    PluginDescriptionCache() : cacheFile(pluginDescriptionCacheFile()) { load(); }
+
     std::optional<juce::PluginDescription> findOrDescribe(const juce::File& file,
                                                           const juce::String& path) {
         FaultInjection::before(FaultStage::discovery);
@@ -82,28 +119,66 @@ public:
             if (found != entries.end()) return found->description;
         }
 
-        juce::VST3PluginFormat format;
         juce::OwnedArray<juce::PluginDescription> descriptions;
-        format.findAllTypesForFile(descriptions, path);
+        {
+            const juce::ScopedLock guard(vst3ModuleLock());
+            sharedVst3Format().findAllTypesForFile(descriptions, path);
+        }
         if (descriptions.isEmpty()) return std::nullopt;
 
-        PluginDescriptionCacheEntry entry{
+        const PluginDescriptionCacheEntry entry{
             path,
             lastModificationTime,
             fileSize,
             *descriptions[0],
         };
-        {
-            const juce::ScopedLock guard(lock);
-            entries.erase(std::remove_if(entries.begin(), entries.end(),
-                                         [&](const auto& current) { return current.path == path; }),
-                          entries.end());
-            entries.push_back(entry);
-        }
+        const juce::ScopedLock guard(lock);
+        entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                     [&](const auto& current) { return current.path == path; }),
+                      entries.end());
+        entries.push_back(entry);
+        store();
         return entry.description;
     }
 
 private:
+    void load() {
+        const auto xml = juce::XmlDocument::parse(cacheFile);
+        if (xml == nullptr) return;
+        for (auto* element = xml->getFirstChildElement(); element != nullptr;
+             element = element->getNextElement()) {
+            if (!element->hasTagName("ENTRY")) continue;
+            const auto* description = element->getFirstChildElement();
+            PluginDescriptionCacheEntry entry;
+            entry.path = element->getStringAttribute("path");
+            entry.lastModificationTime =
+                juce::Time(element->getStringAttribute("lastModificationTime").getLargeIntValue());
+            entry.fileSize = element->getStringAttribute("fileSize").getLargeIntValue();
+            if (description == nullptr || entry.path.isEmpty() ||
+                !entry.description.loadFromXml(*description))
+                continue;
+            entries.push_back(std::move(entry));
+        }
+    }
+
+    void store() const {
+        juce::XmlElement root("VST3_DESCRIPTION_CACHE");
+        for (const auto& entry : entries) {
+            auto* element = root.createNewChildElement("ENTRY");
+            element->setAttribute("path", entry.path);
+            element->setAttribute("lastModificationTime",
+                                  juce::String(entry.lastModificationTime.toMilliseconds()));
+            element->setAttribute("fileSize", juce::String(entry.fileSize));
+            if (auto description = entry.description.createXml())
+                element->addChildElement(description.release());
+        }
+        cacheFile.getParentDirectory().createDirectory();
+        const juce::TemporaryFile temporary(cacheFile);
+        if (!temporary.getFile().replaceWithText(root.toString())) return;
+        temporary.overwriteTargetFileWithTemporary();
+    }
+
+    const juce::File cacheFile;
     juce::CriticalSection lock;
     std::vector<PluginDescriptionCacheEntry> entries;
 };
@@ -143,8 +218,6 @@ std::optional<PluginLoadError> PluginRack::load(const juce::String& path, const 
             "VST3 bundle or file does not exist: " + path,
         };
     }
-    if (formatManager.getNumFormats() == 0) juce::addDefaultFormatsToManager(formatManager);
-
     if (observer) observer(LoadPhase::creating);
     const auto description = pluginDescriptionCache().findOrDescribe(file, path);
     if (!description.has_value()) {
@@ -158,8 +231,11 @@ std::optional<PluginLoadError> PluginRack::load(const juce::String& path, const 
     std::unique_ptr<juce::AudioPluginInstance> candidate;
     try {
         FaultInjection::before(FaultStage::create);
-        candidate =
-            formatManager.createPluginInstance(*description, sampleRate, blockSize, instanceError);
+        {
+            const juce::ScopedLock guard(vst3ModuleLock());
+            candidate = sharedPluginFormatManager().createPluginInstance(*description, sampleRate,
+                                                                         blockSize, instanceError);
+        }
     } catch (const std::exception& exception) {
         return PluginLoadError{
             "pluginInstance",
@@ -208,42 +284,52 @@ std::optional<PluginLoadError> PluginRack::load(const juce::String& path, const 
     pendingMidi.reset();
     const auto inputChannels = candidate->getMainBusNumInputChannels();
     const auto outputChannels = candidate->getMainBusNumOutputChannels();
-    const juce::SpinLock::ScopedLockType lock(pluginLock);
-    juce::String parameterQueueError;
-    if (!allocateParameterQueue(candidateParameterCount, parameterQueueError))
-        return PluginLoadError{"parameterQueue", parameterQueueError};
-    if (plugin != nullptr) plugin->releaseResources();
-    plugin = std::move(candidate);
-    staticState.reset();
-    staticStateDirty.store(true, std::memory_order_release);
-    automationActive.store(false, std::memory_order_release);
-    adoptProcessorLayout(layout, blockSize);
-    controlBuffer.setSize(processChannelCount, blockSize);
-    preparedLatencySamples = std::max(0, plugin->getLatencySamples());
-    const auto tailSeconds = plugin->getTailLengthSeconds();
-    preparedTailSamples =
-        std::isfinite(tailSeconds) && tailSeconds > 0.0
-            ? static_cast<int>(std::min(sampleRate * 30.0, std::ceil(tailSeconds * sampleRate)))
-            : 0;
+    std::unique_ptr<juce::AudioProcessor> previous;
     {
-        const juce::ScopedLock statusGuard(statusLock);
-        pluginPath = path;
-        pluginName = description->name;
+        const juce::SpinLock::ScopedLockType lock(pluginLock);
+        juce::String parameterQueueError;
+        if (!allocateParameterQueue(candidateParameterCount, parameterQueueError))
+            return PluginLoadError{"parameterQueue", parameterQueueError};
+        previous = std::move(plugin);
+        plugin = std::move(candidate);
+        staticState.reset();
+        staticStateDirty.store(true, std::memory_order_release);
+        staticParameterValuesLoaded = true;
+        automationActive.store(false, std::memory_order_release);
+        adoptProcessorLayout(layout, blockSize);
+        controlBuffer.setSize(processChannelCount, blockSize);
+        preparedLatencySamples = std::max(0, plugin->getLatencySamples());
+        const auto tailSeconds = plugin->getTailLengthSeconds();
+        preparedTailSamples =
+            std::isfinite(tailSeconds) && tailSeconds > 0.0
+                ? static_cast<int>(std::min(sampleRate * 30.0, std::ceil(tailSeconds * sampleRate)))
+                : 0;
+        {
+            const juce::ScopedLock statusGuard(statusLock);
+            pluginPath = path;
+            pluginName = description->name;
+        }
+        preparedSampleRate.store(sampleRate, std::memory_order_release);
+        preparedBlockSize.store(blockSize, std::memory_order_release);
+        pluginInputChannels.store(inputChannels, std::memory_order_release);
+        pluginOutputChannels.store(outputChannels, std::memory_order_release);
+        pluginIsInstrument.store(description->isInstrument, std::memory_order_release);
+        cachedProgramCount.store(candidateProgramCount, std::memory_order_release);
+        cachedHasEditor.store(candidateHasEditor, std::memory_order_release);
+        bypassed.store(false, std::memory_order_release);
+        panicPending.store(true, std::memory_order_release);
+        bypassedBlocks.store(0, std::memory_order_release);
+        processedBlocks.store(0, std::memory_order_release);
+        transitionBlocks.store(0, std::memory_order_release);
+        loaded.store(true, std::memory_order_release);
+        loadCount.fetch_add(1, std::memory_order_relaxed);
     }
-    preparedSampleRate.store(sampleRate, std::memory_order_release);
-    preparedBlockSize.store(blockSize, std::memory_order_release);
-    pluginInputChannels.store(inputChannels, std::memory_order_release);
-    pluginOutputChannels.store(outputChannels, std::memory_order_release);
-    pluginIsInstrument.store(description->isInstrument, std::memory_order_release);
-    cachedProgramCount.store(candidateProgramCount, std::memory_order_release);
-    cachedHasEditor.store(candidateHasEditor, std::memory_order_release);
-    bypassed.store(false, std::memory_order_release);
-    panicPending.store(true, std::memory_order_release);
-    bypassedBlocks.store(0, std::memory_order_release);
-    processedBlocks.store(0, std::memory_order_release);
-    transitionBlocks.store(0, std::memory_order_release);
-    loaded.store(true, std::memory_order_release);
-    loadCount.fetch_add(1, std::memory_order_relaxed);
+    if (previous != nullptr) {
+        previous->releaseResources();
+        // Dropping the previous instance may release its entry in JUCE's VST3 module registry.
+        const juce::ScopedLock moduleGuard(vst3ModuleLock());
+        previous.reset();
+    }
     return std::nullopt;
 }
 
@@ -254,6 +340,9 @@ PluginRack::~PluginRack() {
         plugin->releaseResources();
     } catch (...) {
     }
+    // Destroying a VST3 instance may release its entry in JUCE's VST3 module registry.
+    const juce::ScopedLock moduleGuard(vst3ModuleLock());
+    plugin.reset();
 }
 
 std::optional<PluginLoadError> PluginRack::configureProcessor(

@@ -1,6 +1,9 @@
 #include "Vst3InstrumentRuntime.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 namespace riffra {
@@ -22,22 +25,28 @@ std::unique_ptr<Vst3InstrumentRuntime> Vst3InstrumentRuntime::create(
         return nullptr;
     }
     if (!rack->applyPersistedState(persistedState, error, observer)) return nullptr;
-    auto runtime =
-        std::unique_ptr<Vst3InstrumentRuntime>(new Vst3InstrumentRuntime(std::move(rack)));
-    if (mode == PluginProcessingMode::realtime) {
-        if (observer) observer(LoadPhase::preparing);
-        constexpr double warmUpSeconds = 2.0;
-        const auto blockCount =
-            static_cast<std::int64_t>(std::ceil(sampleRate / blockSize * warmUpSeconds));
-        juce::AudioBuffer<float> scratch(2, blockSize);
-        InstrumentProcessContext stopped;
-        stopped.transport.sampleRate = sampleRate;
-        juce::ScopedNoDenormals noDenormals;
-        for (std::int64_t block = 0; block < blockCount; ++block)
-            runtime->process(scratch.getArrayOfWritePointers(), 2, blockSize, nullptr, stopped);
+    return std::unique_ptr<Vst3InstrumentRuntime>(new Vst3InstrumentRuntime(std::move(rack)));
+}
+
+void Vst3InstrumentRuntime::warmUp(const double sampleRate, const int blockSize) noexcept {
+    if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || blockSize <= 0 || !isLoaded()) return;
+    // A slow plugin must not stall project loading, so warm-up stops once the realtime
+    // budget is spent while still guaranteeing a few blocks for lazy initialization.
+    constexpr auto minimumBlocks = std::int64_t{4};
+    constexpr auto timeBudget = std::chrono::milliseconds{100};
+    const auto blockCount = std::max(
+        minimumBlocks,
+        static_cast<std::int64_t>(std::ceil(sampleRate / static_cast<double>(blockSize) * 2.0)));
+    juce::AudioBuffer<float> scratch(2, blockSize);
+    InstrumentProcessContext stopped;
+    stopped.transport.sampleRate = sampleRate;
+    juce::ScopedNoDenormals noDenormals;
+    const auto started = std::chrono::steady_clock::now();
+    for (std::int64_t block = 0; block < blockCount; ++block) {
+        if (block >= minimumBlocks && std::chrono::steady_clock::now() - started >= timeBudget)
+            break;
+        process(scratch.getArrayOfWritePointers(), 2, blockSize, nullptr, stopped);
     }
-    if (observer) observer(LoadPhase::deviceReady);
-    return runtime;
 }
 
 std::unique_ptr<Vst3InstrumentRuntime> Vst3InstrumentRuntime::fromRack(
