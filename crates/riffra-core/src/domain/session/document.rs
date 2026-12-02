@@ -1,15 +1,28 @@
 //! The persisted form of a [`CreativeSession`].
 //!
-//! A session document is `{"schemaVersion": 2, "session": {...}}`. The version
+//! A session document is `{"schemaVersion": 3, "session": {...}}`. The version
 //! is read before the session, so a document written in another format is
 //! reported as such instead of as a corrupt session.
+//!
+//! Version 3 moved plugin state out of the document into content-addressed
+//! blobs. A build that predates it must reject the document instead of handing
+//! a reference to a plugin, so the version is written even though the JSON
+//! shape is otherwise unchanged.
 
 use super::CreativeSession;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// The current session document schema written by this build.
-pub const SESSION_SCHEMA_VERSION: u32 = 2;
+pub const SESSION_SCHEMA_VERSION: u32 = 3;
+
+/// The oldest session document schema this build still reads.
+pub const MIN_SESSION_SCHEMA_VERSION: u32 = 2;
+
+/// Whether a document of `version` can be read by this build.
+pub fn is_supported_schema_version(version: u32) -> bool {
+    (MIN_SESSION_SCHEMA_VERSION..=SESSION_SCHEMA_VERSION).contains(&version)
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,7 +82,7 @@ pub fn deserialize_session_document(
 ) -> Result<CreativeSession, SessionDocumentError> {
     let version = serde_json::from_slice::<SessionDocumentVersion>(payload)?.schema_version;
     match version {
-        Some(SESSION_SCHEMA_VERSION) => {
+        Some(version) if is_supported_schema_version(version) => {
             Ok(serde_json::from_slice::<OwnedSessionDocument>(payload)?.session)
         }
         _ => Err(SessionDocumentError::UnsupportedSchemaVersion {
@@ -123,20 +136,21 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_different_version_is_unsupported() {
+    fn a_missing_or_unsupported_version_is_rejected() {
         // Arrange
         let session = serde_json::to_value(CreativeSession::new(1_000)).unwrap();
+        let future = SESSION_SCHEMA_VERSION + 1;
         let cases = [
-            (serde_json::json!(session), None, "none"),
+            (serde_json::json!(session), None, "none".to_owned()),
             (
                 serde_json::json!({"schemaVersion": 1, "session": session}),
                 Some(1),
-                "1",
+                "1".to_owned(),
             ),
             (
-                serde_json::json!({"schemaVersion": 3, "session": session}),
-                Some(3),
-                "3",
+                serde_json::json!({"schemaVersion": future, "session": session}),
+                Some(future),
+                future.to_string(),
             ),
         ];
 
@@ -148,13 +162,34 @@ mod tests {
             // Assert
             assert!(matches!(
                 error,
-                SessionDocumentError::UnsupportedSchemaVersion { found: actual, expected: 2 }
-                    if actual == found
+                SessionDocumentError::UnsupportedSchemaVersion { found: actual, expected }
+                    if actual == found && expected == SESSION_SCHEMA_VERSION
             ));
             assert_eq!(
                 error.to_string(),
-                format!("unsupported session schema version: found {shown}, expected 2")
+                format!(
+                    "unsupported session schema version: found {shown}, expected {SESSION_SCHEMA_VERSION}"
+                )
             );
+        }
+    }
+
+    #[test]
+    fn an_older_supported_version_is_read() {
+        // Arrange
+        let session = CreativeSession::new(1_000);
+        for version in MIN_SESSION_SCHEMA_VERSION..SESSION_SCHEMA_VERSION {
+            let document = serde_json::json!({
+                "schemaVersion": version,
+                "session": serde_json::to_value(&session).unwrap(),
+            });
+
+            // Act
+            let loaded =
+                deserialize_session_document(&serde_json::to_vec(&document).unwrap()).unwrap();
+
+            // Assert
+            assert_eq!(loaded, session);
         }
     }
 

@@ -151,7 +151,7 @@ impl HostDispatcher<'_> {
             }
         }
 
-        let candidate_session = candidate.snapshot().session.clone();
+        let candidate_session = (*candidate.snapshot().session).clone();
         let referenced_snapshots = candidate_session
             .arrangement
             .tracks

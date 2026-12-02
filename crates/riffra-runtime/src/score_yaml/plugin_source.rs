@@ -68,12 +68,13 @@ pub(super) fn resolve_plugin(
                 })?;
         }
         plugin.parameter_values = snapshot.parameter_values;
-        plugin.state_data = snapshot.state_data;
+        plugin.state_data = snapshot.state_data.map(Into::into);
     }
     if !vst3.patch.is_empty() {
         plugin.state_data = Some(
             crate::plugins::state_document::patch(plugin.state_data.as_deref(), &vst3.patch)
-                .map_err(|error| ResolveError::new("patch", error))?,
+                .map_err(|error| ResolveError::new("patch", error))?
+                .into(),
         );
     }
     Ok(ResolvedPlugin { entry, plugin })

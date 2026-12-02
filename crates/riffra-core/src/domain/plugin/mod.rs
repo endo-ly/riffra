@@ -6,10 +6,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::sync::Arc;
 use ts_rs::TS;
 
 const MAX_CHANNEL_EFFECTS: usize = 256;
-const MAX_STATE_DATA_CHARS: usize = 4_000_000;
 
 /// The persisted state of one VST3 plugin, shared by effects and VST3
 /// instruments.
@@ -18,9 +18,11 @@ const MAX_STATE_DATA_CHARS: usize = 4_000_000;
 pub struct Vst3Plugin {
     pub path: String,
     pub parameter_values: Vec<f32>,
+    /// Opaque plugin state. Shared so that a Session clone does not copy
+    /// the state of every device; a sampler's state is megabytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub state_data: Option<String>,
+    #[ts(optional, type = "string")]
+    pub state_data: Option<Arc<str>>,
     /// Whether the user disabled this plugin after it was found missing.
     pub disabled_placeholder: bool,
 }
@@ -70,25 +72,14 @@ impl Vst3Plugin {
         }
     }
 
-    /// Validates the plugin path and normalizes parameter values and state
-    /// data.
+    /// Validates the plugin path and normalizes parameter values.
     ///
     /// # Errors
     ///
-    /// Returns a description when the plugin path is empty or the state data
-    /// exceeds the supported size.
+    /// Returns a description when the plugin path is empty.
     pub(crate) fn validate_and_normalize(&mut self) -> Result<(), String> {
         if self.path.trim().is_empty() {
             return Err("VST3 plugin path must not be empty".into());
-        }
-        if self
-            .state_data
-            .as_ref()
-            .is_some_and(|state| state.chars().count() > MAX_STATE_DATA_CHARS)
-        {
-            return Err(format!(
-                "vst3 plugin state data exceeds the maximum of {MAX_STATE_DATA_CHARS} characters"
-            ));
         }
         self.path = self.path.trim().to_owned();
         for value in &mut self.parameter_values {
@@ -151,7 +142,7 @@ pub(crate) fn apply_plugin_state(
         .into_iter()
         .map(|value| value.clamp(0.0, 1.0))
         .collect();
-    plugin.state_data = state_data.filter(|value| !value.is_empty());
+    plugin.state_data = state_data.filter(|value| !value.is_empty()).map(Arc::from);
     Ok(())
 }
 

@@ -785,7 +785,7 @@ fn resolve_production(
                     |values| {
                         probe.parameter_values = values;
                         let next = describe(scanner, &probe, &pending.displays)?;
-                        probe.state_data.clone_from(&next.state_data);
+                        probe.state_data = next.state_data.clone().map(Into::into);
                         Ok(next)
                     },
                 )
@@ -801,7 +801,7 @@ fn resolve_production(
             // Automation targets the parameters the settled configuration exposes.
             let (exposed, conversions) = match &reconfigured {
                 Some(settled) => {
-                    plugin.state_data.clone_from(&settled.state_data);
+                    plugin.state_data = settled.state_data.clone().map(Into::into);
                     (&settled.parameters, settled.conversions.as_slice())
                 }
                 None => (

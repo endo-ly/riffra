@@ -380,7 +380,7 @@ fn plugin_state(
         return None;
     }
     Some(GraphPluginState {
-        state_data: plugin.state_data.clone(),
+        state_data: plugin.state_data.as_deref().map(str::to_owned),
         parameter_values: plugin.parameter_values.clone(),
         bypassed: false,
     })

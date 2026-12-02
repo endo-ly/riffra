@@ -493,7 +493,7 @@ fn state_file(
         plugin_identifier: identifier,
         plugin_path: entry.path.clone(),
         parameter_values: plugin.parameter_values.clone(),
-        state_data: plugin.state_data.clone(),
+        state_data: plugin.state_data.as_deref().map(str::to_owned),
     };
     let bytes = serde_json::to_vec_pretty(&snapshot)
         .map_err(|error| ExportError::new(format!("plugin state could not be encoded: {error}")))?;

@@ -186,7 +186,7 @@ impl TrackEffectSummary {
             name: device.name.clone(),
             path: device.plugin.path.clone(),
             bypassed: device.bypassed,
-            state_data: device.plugin.state_data.clone(),
+            state_data: device.plugin.state_data.as_deref().map(str::to_owned),
             disabled_placeholder: device.plugin.disabled_placeholder,
         }
     }

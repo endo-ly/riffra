@@ -117,7 +117,7 @@ impl HostState {
         Ok(crate::startup::StartupTarget {
             project_id: snapshot.canonical.project_id.clone(),
             canonical: riffra_core::CanonicalSnapshot {
-                session: snapshot.canonical.session.clone(),
+                session: Arc::new(snapshot.canonical.session.clone()),
                 sequence: snapshot.canonical.sequence,
             },
         })

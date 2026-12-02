@@ -10,8 +10,38 @@ mod document;
 pub use document::*;
 
 use crate::domain::arrangement::*;
+use crate::domain::instrument::TrackInstrument;
+use crate::domain::plugin::Vst3Plugin;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+impl CreativeSession {
+    /// Visits the persisted plugin of every VST3 device in the Session:
+    /// Track instruments, Track effects, Bus effects, and Master effects.
+    pub fn for_each_plugin_mut(&mut self, mut visit: impl FnMut(&mut Vst3Plugin)) {
+        let mixer = &mut self.arrangement.mixer;
+        for bus in &mut mixer.buses {
+            for effect in &mut bus.effects {
+                visit(&mut effect.plugin);
+            }
+        }
+        for effect in &mut mixer.master_effects {
+            visit(&mut effect.plugin);
+        }
+        for track in &mut self.arrangement.tracks {
+            if let Some(plugin) = track
+                .instrument
+                .as_mut()
+                .and_then(TrackInstrument::as_vst3_mut)
+            {
+                visit(plugin);
+            }
+            for effect in &mut track.effects {
+                visit(&mut effect.plugin);
+            }
+        }
+    }
+}
 
 /// Session-wide settings that are not clip or track structure.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

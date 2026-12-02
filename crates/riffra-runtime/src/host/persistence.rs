@@ -630,9 +630,9 @@ fn flush_plugin_changes(
                 pending.rig.insert(key, change);
             }
             Err(RigChangeError::Failed(error)) => {
+                // This value can never be committed; the next edit will.
                 tracing::warn!(%error, "Host rig plugin state persistence failed");
                 failed_targets.insert(target);
-                pending.rig.insert(key, change);
                 failure.get_or_insert(error);
             }
         }
@@ -649,18 +649,24 @@ fn flush_plugin_changes(
             None => return failure.map_or(Ok(()), Err),
         }
     };
+    let active_project = writer.project().core.project_id().to_owned();
     let mut project_changes = pending.project.drain().collect::<Vec<_>>();
     project_changes.sort_by_key(|(_, change)| change.order);
     for (key, change) in project_changes {
+        // Not the open Project: keep it queued and attempt nothing.
+        if change.project_id != active_project {
+            pending.project.insert(key, change);
+            continue;
+        }
         let target = change.target();
         if failed_targets.contains(&target) {
             pending.project.insert(key, change);
             continue;
         }
         if let Err(error) = state.apply_plugin_change(&mut writer, &change, true) {
+            // This value can never be committed; the next edit will.
             tracing::warn!(%error, "Host plugin state persistence failed");
             failed_targets.insert(target);
-            pending.project.insert(key, change);
             failure.get_or_insert(error);
         }
     }
@@ -887,7 +893,9 @@ mod tests {
             &mut order,
         );
 
-        assert!(flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).is_err());
+        // The change belongs to a Project that is not open: it stays queued
+        // for that Project instead of failing on every flush.
+        assert!(flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).is_ok());
         assert_eq!(pending.project.len(), 1);
         assert!(events.try_recv().is_err());
         drop(state);

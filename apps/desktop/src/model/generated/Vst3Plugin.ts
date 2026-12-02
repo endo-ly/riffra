@@ -4,7 +4,12 @@
  * The persisted state of one VST3 plugin, shared by effects and VST3
  * instruments.
  */
-export type Vst3Plugin = { path: string, parameterValues: Array<number>, stateData?: string, 
+export type Vst3Plugin = { path: string, parameterValues: Array<number>, 
+/**
+ * Opaque plugin state. Shared so that a Session clone does not copy
+ * the state of every device; a sampler's state is megabytes.
+ */
+stateData?: string, 
 /**
  * Whether the user disabled this plugin after it was found missing.
  */

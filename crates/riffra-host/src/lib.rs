@@ -8,6 +8,7 @@ mod asset;
 mod audio_file;
 mod data_root;
 mod midi_file;
+mod plugin_state_store;
 mod project;
 mod project_store;
 mod rig_store;

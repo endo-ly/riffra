@@ -12,8 +12,9 @@ use ts_rs::TS;
 /// A consistent canonical session snapshot and its Core projection sequence.
 #[derive(Clone, Debug)]
 pub struct CanonicalSnapshot {
-    /// Canonical production state at the capture boundary.
-    pub session: CreativeSession,
+    /// Canonical production state at the capture boundary, shared with the
+    /// Undo entries and published states that still hold it.
+    pub session: Arc<CreativeSession>,
     /// Sequence assigned by the Core commit boundary.
     pub sequence: u64,
 }
@@ -48,7 +49,7 @@ impl PreparedSession {
         snapshot: &CanonicalSnapshot,
         edit: impl FnOnce(&mut CreativeSession) -> Result<(), ApplicationError>,
     ) -> Result<Self, ApplicationError> {
-        let mut session = snapshot.session.clone();
+        let mut session = (*snapshot.session).clone();
         edit(&mut session)?;
         let session = session
             .validate_and_normalize()
@@ -96,7 +97,10 @@ impl AppCore {
     pub fn new(project_id: String, session: CreativeSession, sequence: u64) -> Self {
         Self {
             project_id,
-            snapshot: Arc::new(CanonicalSnapshot { session, sequence }),
+            snapshot: Arc::new(CanonicalSnapshot {
+                session: Arc::new(session),
+                sequence,
+            }),
             history: History::default(),
         }
     }
@@ -115,7 +119,7 @@ impl AppCore {
     pub fn canonical_state(&self) -> CanonicalState {
         CanonicalState {
             project_id: self.project_id.clone(),
-            session: self.snapshot.session.clone(),
+            session: (*self.snapshot.session).clone(),
             sequence: self.snapshot.sequence,
             history: self.history_state(),
         }
@@ -126,7 +130,7 @@ impl AppCore {
         storage: &S,
         edit: impl FnOnce(&mut CreativeSession) -> Result<(), ApplicationError>,
     ) -> Result<CreativeSession, ApplicationError> {
-        let mut candidate = self.snapshot.session.clone();
+        let mut candidate = (*self.snapshot.session).clone();
         edit(&mut candidate)?;
         self.commit_candidate(storage, candidate)
     }
@@ -154,7 +158,7 @@ impl AppCore {
             .validate_and_normalize()
             .map_err(ApplicationError::InvalidSession)?;
         if self.is_unchanged(&mut candidate) {
-            return Ok(self.snapshot.session.clone());
+            return Ok((*self.snapshot.session).clone());
         }
         self.ensure_score_owned(&candidate)?;
         candidate.updated_at_ms =
@@ -162,7 +166,7 @@ impl AppCore {
         storage
             .save(&candidate)
             .map_err(application_error_from_port)?;
-        self.history.record(self.snapshot.session.clone());
+        self.history.record(Arc::clone(&self.snapshot.session));
         self.exchange(candidate.clone());
         Ok(candidate)
     }
@@ -183,7 +187,7 @@ impl AppCore {
             .validate_and_normalize()
             .map_err(ApplicationError::InvalidSession)?;
         if self.is_unchanged(&mut candidate) {
-            return Ok(self.snapshot.session.clone());
+            return Ok((*self.snapshot.session).clone());
         }
         candidate.updated_at_ms =
             next_update_timestamp(self.snapshot.session.updated_at_ms, candidate.updated_at_ms);
@@ -203,7 +207,7 @@ impl AppCore {
     fn is_unchanged(&self, candidate: &mut CreativeSession) -> bool {
         let revision = candidate.arrangement.revision;
         candidate.arrangement.revision = self.snapshot.session.arrangement.revision;
-        let unchanged = *candidate == self.snapshot.session;
+        let unchanged = *candidate == *self.snapshot.session;
         candidate.arrangement.revision = revision;
         unchanged
     }
@@ -270,7 +274,7 @@ impl AppCore {
             self.history.take_redo()
         }
         .ok_or(ApplicationError::HistoryEmpty)?;
-        let result = entry
+        let result = (*entry)
             .clone()
             .validate_and_normalize()
             .map_err(ApplicationError::InvalidSession)
@@ -294,7 +298,7 @@ impl AppCore {
                 return Err(error);
             }
         };
-        let current = self.snapshot.session.clone();
+        let current = Arc::clone(&self.snapshot.session);
         if undo {
             self.history.push_redo(current);
         } else {
@@ -306,7 +310,7 @@ impl AppCore {
 
     fn exchange(&mut self, session: CreativeSession) {
         self.snapshot = Arc::new(CanonicalSnapshot {
-            session,
+            session: Arc::new(session),
             sequence: self.snapshot.sequence + 1,
         });
     }
@@ -1227,7 +1231,7 @@ mod tests {
     fn stale_merge_uses_latest_canonical_state() {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
-        let base = core.snapshot().session.clone();
+        let base = (*core.snapshot().session).clone();
         core.application(&storage)
             .add_track_with_created_ids("Current", TrackKind::Audio)
             .unwrap();

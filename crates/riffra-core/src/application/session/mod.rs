@@ -31,7 +31,7 @@ where
 
     /// Returns the canonical production snapshot.
     pub fn get_session(&self) -> Result<CreativeSession, ApplicationError> {
-        Ok(self.core.snapshot().session.clone())
+        Ok((*self.core.snapshot().session).clone())
     }
 
     /// Restores a complete project generation through the canonical commit

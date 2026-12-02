@@ -1,6 +1,7 @@
+use crate::plugin_state_store::PluginStateStore;
 use riffra_core::{
-    CreativeSession, PortError, SESSION_SCHEMA_VERSION, SessionStorage,
-    deserialize_session_document, serialize_session_document,
+    CreativeSession, PortError, SessionStorage, deserialize_session_document,
+    is_supported_schema_version, serialize_session_document,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -78,6 +79,10 @@ impl SessionStore {
         Ok(self.project_dir()?.join("generations"))
     }
 
+    fn plugin_states(&self) -> io::Result<PluginStateStore> {
+        Ok(PluginStateStore::new(&self.project_dir()?))
+    }
+
     fn current_path(&self) -> io::Result<PathBuf> {
         Ok(self.project_dir()?.join("session.json"))
     }
@@ -134,8 +139,11 @@ impl SessionStore {
     /// Reads and validates the active session without touching the original on failure.
     fn read_active(&self, path: &Path) -> Result<CreativeSession, io::Error> {
         let payload = fs::read(path)?;
-        let session = deserialize_session_document(&payload)
+        let mut session = deserialize_session_document(&payload)
             .map_err(|error| corrupt_io_error(&format!("current session is invalid: {error}")))?;
+        self.plugin_states()?
+            .hydrate(&mut session)
+            .map_err(|error| corrupt_io_error(&error.to_string()))?;
         let session = session
             .validate_and_normalize()
             .map_err(|error| corrupt_io_error(&error))?;
@@ -157,7 +165,10 @@ impl SessionStore {
     /// session the app cannot open.
     fn read_generation(&self, path: &Path) -> io::Result<CreativeSession> {
         let payload = fs::read(path)?;
-        let session = deserialize_session_document(&payload).map_err(invalid_data)?;
+        let mut session = deserialize_session_document(&payload).map_err(invalid_data)?;
+        self.plugin_states()?
+            .hydrate(&mut session)
+            .map_err(invalid_data)?;
         let session = session.validate_and_normalize().map_err(invalid_data)?;
         crate::asset::validate_session_references(&self.data_root, &session)
             .map_err(invalid_data)?;
@@ -176,13 +187,15 @@ impl SessionStore {
             .get_or_init(|| Mutex::new(()))
             .lock()
             .map_err(|error| io::Error::other(format!("session save lock poisoned: {error}")))?;
-        let normalized = session
+        let mut normalized = session
             .clone()
             .validate_and_normalize()
             .map_err(invalid_data)?;
         crate::asset::validate_session_references(&self.data_root, &normalized)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         self.ensure_layout()?;
+        let plugin_states = self.plugin_states()?;
+        plugin_states.externalize(&mut normalized)?;
         let current = self.current_path()?;
         let payload = serialize_session_document(&normalized)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -210,7 +223,23 @@ impl SessionStore {
         }
 
         replace_file(&temporary, &current)?;
-        self.prune_generations()
+        self.prune_generations()?;
+        // Collection is housekeeping the next save repeats; it must not fail
+        // a stored Session.
+        if let Err(error) = self.collect_unreferenced_plugin_states(&plugin_states, &current) {
+            tracing::warn!(%error, "unreferenced plugin state could not be collected");
+        }
+        Ok(())
+    }
+
+    fn collect_unreferenced_plugin_states(
+        &self,
+        plugin_states: &PluginStateStore,
+        current: &Path,
+    ) -> io::Result<()> {
+        let mut documents = self.generation_files_newest_first()?;
+        documents.push(current.to_path_buf());
+        plugin_states.remove_unreferenced(&documents)
     }
 
     /// Lists readable generation metadata from newest to oldest.
@@ -408,7 +437,7 @@ fn parse_summary_head(bytes: &[u8]) -> Option<SessionSummaryFields> {
     document.push_str("  }\n}\n");
 
     let head: SessionSummaryHead = serde_json::from_str(&document).ok()?;
-    (head.schema_version == SESSION_SCHEMA_VERSION).then_some(head.session)
+    is_supported_schema_version(head.schema_version).then_some(head.session)
 }
 
 fn line_has_json_key(line: &str, key: &str) -> bool {
@@ -802,7 +831,8 @@ mod tests {
             production_inputs: Default::default(),
         });
         let legacy_order = format!(
-            "{{\n  \"schemaVersion\": {SESSION_SCHEMA_VERSION},\n  \"session\": {{\n    \"scoreSource\": {},\n    \"sessionId\": {},\n    \"updatedAtMs\": {},\n    \"projectName\": {},\n    \"arrangement\": {},\n    \"settings\": {}\n  }}\n}}\n",
+            "{{\n  \"schemaVersion\": {},\n  \"session\": {{\n    \"scoreSource\": {},\n    \"sessionId\": {},\n    \"updatedAtMs\": {},\n    \"projectName\": {},\n    \"arrangement\": {},\n    \"settings\": {}\n  }}\n}}\n",
+            riffra_core::SESSION_SCHEMA_VERSION,
             serde_json::to_string(&session.score_source).unwrap(),
             serde_json::to_string(&session.session_id).unwrap(),
             session.updated_at_ms,
