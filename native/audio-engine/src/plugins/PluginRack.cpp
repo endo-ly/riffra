@@ -59,23 +59,28 @@ std::uint64_t PluginRack::PendingMidi::droppedEvents() const noexcept {
 
 namespace {
 
-/// Process-wide plugin formats, registered once and shared by every rack.
+/// Process-wide VST3 format, registered once and shared by every rack and description scan.
 struct SharedPluginFormats final {
-    SharedPluginFormats() { juce::addDefaultFormatsToManager(formats); }
+    SharedPluginFormats() {
+        auto format = std::make_unique<juce::VST3PluginFormat>();
+        vst3 = format.get();
+        formats.addFormat(std::move(format));
+    }
 
     juce::AudioPluginFormatManager formats;
+    juce::VST3PluginFormat* vst3 = nullptr;
 };
 
-juce::AudioPluginFormatManager& sharedPluginFormatManager() {
+SharedPluginFormats& sharedPluginFormats() {
     static SharedPluginFormats shared;
-    return shared.formats;
+    return shared;
 }
 
-/// Describing a VST3 bundle reads its metadata only, so one shared format serves every scan.
-juce::VST3PluginFormat& sharedVst3Format() {
-    static juce::VST3PluginFormat format;
-    return format;
+juce::AudioPluginFormatManager& sharedPluginFormatManager() {
+    return sharedPluginFormats().formats;
 }
+
+juce::VST3PluginFormat& sharedVst3Format() { return *sharedPluginFormats().vst3; }
 
 /// JUCE keeps loaded VST3 modules in process-wide containers without locking, so scanning
 /// and instantiation are serialized while their state preparation stays parallel.

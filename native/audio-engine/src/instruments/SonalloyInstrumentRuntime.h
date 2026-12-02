@@ -73,6 +73,8 @@ public:
 
         /// One compilation in progress that every waiting thread shares.
         struct CompileJob final {
+            juce::String definition;
+            juce::String directory;
             std::mutex mutex;
             std::condition_variable completed;
             std::shared_ptr<SonalloyCompiledInstrument> compiled;

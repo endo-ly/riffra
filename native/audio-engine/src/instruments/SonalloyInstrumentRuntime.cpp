@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <utility>
 
@@ -112,21 +113,35 @@ std::shared_ptr<SonalloyCompiledInstrument> SonalloyInstrumentRuntime::CompiledC
             return found->second.compiled;
         }
         if (const auto pending = inFlight.find(key); pending != inFlight.end()) {
-            job = pending->second;
+            if (pending->second->definition == definitionJson &&
+                pending->second->directory == definitionBaseDir) {
+                job = pending->second;
+            }
         } else {
             job = std::make_shared<CompileJob>();
+            job->definition = definitionJson;
+            job->directory = definitionBaseDir;
             inFlight.emplace(key, job);
             leading = true;
         }
     }
+    if (job == nullptr)
+        return compileDefinition(definitionJson, definitionBaseDir, sampleRate, blockSize, error);
     if (!leading) {
         std::unique_lock guard(job->mutex);
         job->completed.wait(guard, [&job] { return job->done; });
         if (job->compiled == nullptr) error = job->error;
         return job->compiled;
     }
-    const auto compiled =
-        compileDefinition(definitionJson, definitionBaseDir, sampleRate, blockSize, error);
+    std::shared_ptr<SonalloyCompiledInstrument> compiled;
+    std::exception_ptr exception;
+    try {
+        compiled =
+            compileDefinition(definitionJson, definitionBaseDir, sampleRate, blockSize, error);
+    } catch (...) {
+        exception = std::current_exception();
+        if (error.isEmpty()) error = "Instrument compilation raised an unexpected exception.";
+    }
     {
         const std::lock_guard lock(mutex);
         inFlight.erase(key);
@@ -143,6 +158,7 @@ std::shared_ptr<SonalloyCompiledInstrument> SonalloyInstrumentRuntime::CompiledC
         job->done = true;
     }
     job->completed.notify_all();
+    if (exception != nullptr) std::rethrow_exception(exception);
     return compiled;
 }
 

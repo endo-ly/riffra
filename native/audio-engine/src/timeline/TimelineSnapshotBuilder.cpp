@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -64,14 +65,23 @@ void parallelFor(const std::size_t count, Body&& body) {
         return;
     }
     std::atomic<std::size_t> next{0};
-    const auto work = [&body, &next, count] {
-        for (auto index = next.fetch_add(1); index < count; index = next.fetch_add(1)) body(index);
+    std::mutex exceptionMutex;
+    std::exception_ptr firstException;
+    const auto work = [&body, &next, &exceptionMutex, &firstException, count] {
+        try {
+            for (auto index = next.fetch_add(1); index < count; index = next.fetch_add(1))
+                body(index);
+        } catch (...) {
+            const std::lock_guard lock(exceptionMutex);
+            if (firstException == nullptr) firstException = std::current_exception();
+        }
     };
     std::vector<std::thread> workers;
     workers.reserve(workerCount - 1);
     for (std::size_t worker = 1; worker < workerCount; ++worker) workers.emplace_back(work);
     work();
     for (auto& worker : workers) worker.join();
+    if (firstException != nullptr) std::rethrow_exception(firstException);
 }
 
 juce::String instrumentFailure(const juce::String& trackId, const juce::String& deviceId,
@@ -677,9 +687,16 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     // run in parallel while the audio thread still processes the committed graph.
     const auto sourcesStart = Clock::now();
     const ClipSources clipSources{formats, engine.readAheadThread, engine.offlineMode};
+    std::vector<std::size_t> sourceTrackIndices;
+    sourceTrackIndices.reserve(prepared->tracks.size());
+    for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
+        if (!graph.tracks[index].midiClips.empty() || !graph.tracks[index].audioClips.empty())
+            sourceTrackIndices.push_back(index);
+    }
     FirstFailure sourceFailure(error);
-    parallelFor(prepared->tracks.size(), [&](const std::size_t index) {
+    parallelFor(sourceTrackIndices.size(), [&](const std::size_t slot) {
         if (sourceFailure.failed()) return;
+        const auto index = sourceTrackIndices[slot];
         auto& track = *prepared->tracks[index];
         juce::String detail;
         if (!prepareTrackMidi(graph.tracks[index], *prepared, *track.runtime, detail) ||
@@ -727,18 +744,24 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     // The cache compiles a definition once per process specification, so tracks
     // sharing a preset wait for one compilation instead of repeating it.
     const auto instrumentsStart = Clock::now();
+    std::vector<std::size_t> internalTrackIndices;
+    for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
+        const auto& track = *prepared->tracks[index];
+        if (!reuseInstrument[index] && track.instrument.has_value() &&
+            std::holds_alternative<InternalInstrumentSpec>(*track.instrument))
+            internalTrackIndices.push_back(index);
+    }
     FirstFailure instrumentErrors(error);
-    parallelFor(prepared->tracks.size(), [&](const std::size_t index) {
+    parallelFor(internalTrackIndices.size(), [&](const std::size_t slot) {
         if (instrumentErrors.failed()) return;
+        const auto index = internalTrackIndices[slot];
         auto& track = *prepared->tracks[index];
-        if (reuseInstrument[index] || !track.instrument.has_value()) return;
-        const auto* internal = std::get_if<InternalInstrumentSpec>(&*track.instrument);
-        if (internal == nullptr) return;
+        const auto& internal = std::get<InternalInstrumentSpec>(*track.instrument);
         report(track.id, track.instrumentDeviceId, {}, LoadPhase::creating);
         juce::String detail;
         auto runtime = SonalloyInstrumentRuntime::create(
-            internal->definitionJson, internal->definitionBaseDir, outputSampleRate,
-            maximumBlockSize, detail, &engine.instrumentCache);
+            internal.definitionJson, internal.definitionBaseDir, outputSampleRate, maximumBlockSize,
+            detail, &engine.instrumentCache);
         if (runtime == nullptr) {
             instrumentErrors.record(instrumentFailure(track.id, track.instrumentDeviceId, detail));
             return;
