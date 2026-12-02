@@ -42,9 +42,6 @@ juce::String diagnosticText(const SonalloyStringView value) {
 
 }  // namespace
 
-SonalloyInstrumentRuntime::CompiledCache::CompiledCache(const std::size_t maximumUnused)
-    : maximumUnused(maximumUnused) {}
-
 void SonalloyInstrumentRuntime::CompiledCache::trim() {
     const std::lock_guard lock(mutex);
     trimLocked();
@@ -87,16 +84,15 @@ bool SonalloyInstrumentRuntime::CompiledCache::matches(const Entry& entry,
 }
 
 void SonalloyInstrumentRuntime::CompiledCache::trimLocked() {
-    using EntryIterator = EntryMap::iterator;
-    std::vector<EntryIterator> unused;
-    for (auto entry = entries.begin(); entry != entries.end(); ++entry)
-        if (entry->second.compiled.use_count() == 1) unused.push_back(entry);
-    if (unused.size() <= maximumUnused) return;
-    std::sort(unused.begin(), unused.end(), [](const auto& left, const auto& right) {
-        return left->second.lastUsed < right->second.lastUsed;
-    });
-    for (std::size_t index = 0; index + maximumUnused < unused.size(); ++index)
-        entries.erase(unused[index]);
+    if (activeSampleRate <= 0.0 || activeBlockSize <= 0) return;
+    for (auto entry = entries.begin(); entry != entries.end();) {
+        const auto staleEnvironment = entry->first.sampleRate != activeSampleRate ||
+                                      entry->first.blockSize != activeBlockSize;
+        if (staleEnvironment && entry->second.compiled.use_count() == 1)
+            entry = entries.erase(entry);
+        else
+            ++entry;
+    }
 }
 
 std::shared_ptr<SonalloyCompiledInstrument> SonalloyInstrumentRuntime::CompiledCache::compileOrGet(
@@ -107,11 +103,11 @@ std::shared_ptr<SonalloyCompiledInstrument> SonalloyInstrumentRuntime::CompiledC
     bool leading = false;
     {
         const std::lock_guard lock(mutex);
+        activeSampleRate = sampleRate;
+        activeBlockSize = blockSize;
         const auto found = entries.find(key);
-        if (found != entries.end() && matches(found->second, definitionJson, definitionBaseDir)) {
-            found->second.lastUsed = ++useCounter;
+        if (found != entries.end() && matches(found->second, definitionJson, definitionBaseDir))
             return found->second.compiled;
-        }
         if (const auto pending = inFlight.find(key); pending != inFlight.end()) {
             if (pending->second->definition == definitionJson &&
                 pending->second->directory == definitionBaseDir) {
@@ -146,8 +142,7 @@ std::shared_ptr<SonalloyCompiledInstrument> SonalloyInstrumentRuntime::CompiledC
         const std::lock_guard lock(mutex);
         inFlight.erase(key);
         if (compiled != nullptr) {
-            entries.insert_or_assign(
-                key, Entry{definitionJson, definitionBaseDir, compiled, ++useCounter});
+            entries.insert_or_assign(key, Entry{definitionJson, definitionBaseDir, compiled});
             trimLocked();
         }
     }

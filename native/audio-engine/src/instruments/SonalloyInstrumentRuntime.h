@@ -27,12 +27,6 @@ public:
     /// at the same process specification.
     class CompiledCache final {
     public:
-        /// Compiled instruments retained while no runtime holds them.
-        static constexpr std::size_t kDefaultMaximumUnused = 64;
-
-        /// Creates a cache that retains `maximumUnused` unreferenced compilations.
-        explicit CompiledCache(std::size_t maximumUnused = kDefaultMaximumUnused);
-
         /// Returns the shared compiled instrument for one process specification,
         /// compiling it once even when several threads miss it at the same time.
         ///
@@ -41,7 +35,7 @@ public:
             const juce::String& definitionJson, const juce::String& definitionBaseDir,
             double sampleRate, int blockSize, juce::String& error);
 
-        /// Drops unreferenced compilations beyond the retained limit.
+        /// Drops unreferenced compilations built for older audio environments.
         void trim();
 
         /// Number of retained compiled instruments.
@@ -68,7 +62,6 @@ public:
             juce::String definition;
             juce::String directory;
             std::shared_ptr<SonalloyCompiledInstrument> compiled;
-            std::uint64_t lastUsed = 0;
         };
 
         /// One compilation in progress that every waiting thread shares.
@@ -90,14 +83,14 @@ public:
                                          int blockSize) noexcept;
         [[nodiscard]] static bool matches(const Entry& entry, const juce::String& definitionJson,
                                           const juce::String& definitionBaseDir);
-        /// Drops unreferenced compilations beyond the retained limit. Requires the lock.
+        /// Drops unreferenced compilations built for older audio environments. Requires the lock.
         void trimLocked();
 
         mutable std::mutex mutex;
         EntryMap entries;
         JobMap inFlight;
-        std::uint64_t useCounter = 0;
-        std::size_t maximumUnused;
+        double activeSampleRate = 0.0;
+        int activeBlockSize = 0;
     };
     [[nodiscard]] static std::unique_ptr<SonalloyInstrumentRuntime> create(
         const juce::String& definitionJson, const juce::String& definitionBaseDir,

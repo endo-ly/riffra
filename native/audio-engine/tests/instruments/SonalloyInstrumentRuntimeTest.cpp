@@ -530,31 +530,36 @@ TEST(SonalloyInstrumentRuntimeTest, ResolvesNativeParameterValuesAndRejectsStale
     EXPECT_FLOAT_EQ(maximumMagnitude(output), 0.0f);
 }
 
-TEST(SonalloyInstrumentRuntimeTest, RetainsLiveCompiledInstrumentsWhenTrimmingUnusedEntries) {
+TEST(SonalloyInstrumentRuntimeTest, RetainsLiveCompiledInstrumentsWhenTrimmingStaleEnvironments) {
     // Arrange
     const auto directory = test::builtInPresetDirectory("BASS-001");
     const auto definition = directory.getChildFile("definition.json").loadFileAsString();
-    SonalloyInstrumentRuntime::CompiledCache cache(2);
+    SonalloyInstrumentRuntime::CompiledCache cache;
     juce::String error;
-    auto active = SonalloyInstrumentRuntime::create(definition, directory.getFullPathName(), 48'000,
-                                                    256, error, &cache);
-    ASSERT_NE(active, nullptr) << error;
-    for (int index = 1; index <= 3; ++index) {
-        auto runtime = SonalloyInstrumentRuntime::create(
-            definition + juce::String::repeatedString(" ", index), directory.getFullPathName(),
-            48'000, 256, error, &cache);
-        ASSERT_NE(runtime, nullptr) << error;
+    auto staleLive = SonalloyInstrumentRuntime::create(definition, directory.getFullPathName(),
+                                                       44'100, 256, error, &cache);
+    ASSERT_NE(staleLive, nullptr) << error;
+    {
+        auto staleUnused = SonalloyInstrumentRuntime::create(
+            definition + " ", directory.getFullPathName(), 44'100, 256, error, &cache);
+        ASSERT_NE(staleUnused, nullptr) << error;
+    }
+    {
+        auto currentUnused = SonalloyInstrumentRuntime::create(
+            definition, directory.getFullPathName(), 48'000, 256, error, &cache);
+        ASSERT_NE(currentUnused, nullptr) << error;
     }
 
     // Act
     cache.trim();
 
-    // Assert: unused compilations shrink to the retained limit while in-use ones stay.
-    EXPECT_EQ(cache.size(), 3u);
-    EXPECT_TRUE(active->isLoaded());
-    active.reset();
-    cache.trim();
+    // Assert: unreferenced entries from the old environment are dropped while live and current
+    // environment entries stay.
     EXPECT_EQ(cache.size(), 2u);
+    EXPECT_TRUE(staleLive->isLoaded());
+    staleLive.reset();
+    cache.trim();
+    EXPECT_EQ(cache.size(), 1u);
 }
 
 TEST(SonalloyInstrumentRuntimeTest, CompilesOneDefinitionForConcurrentRuntimes) {

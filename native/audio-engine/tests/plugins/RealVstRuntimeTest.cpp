@@ -57,8 +57,8 @@ int main(int argc, char** argv) {
             return 1;
         }
         instrument->warmUp(44'100.0, 64);
-        if (instrument->vst3Rack()->status().processedBlocks < 4) {
-            std::cerr << "realtime instrument warm-up processed no block\n";
+        if (instrument->vst3Rack()->status().processedBlocks != 8) {
+            std::cerr << "realtime instrument warm-up processed unexpected block count\n";
             return 1;
         }
     }

@@ -97,9 +97,6 @@ struct PluginDescriptionCacheEntry final {
 };
 
 juce::File pluginDescriptionCacheFile() {
-    const auto overridePath =
-        juce::SystemStats::getEnvironmentVariable("RIFFRA_PLUGIN_DESC_CACHE_PATH", {});
-    if (overridePath.isNotEmpty()) return juce::File(overridePath);
     return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
         .getChildFile("Riffra")
         .getChildFile("vst3-description-cache.xml");
