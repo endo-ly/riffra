@@ -680,15 +680,28 @@ pub(in crate::score) fn expand_ducking(plan: &mut ScorePlan) -> Result<()> {
     Ok(())
 }
 
+/// Whether `id` names a kit track.
+fn is_kit(plan: &ScorePlan, id: &str) -> bool {
+    plan.kits.contains_key(id)
+}
+
+/// Whether `id` names an instrument track, i.e. an instrument outside every kit.
+fn is_instrument_track(plan: &ScorePlan, id: &str) -> bool {
+    plan.instruments.contains_key(id) && !plan.kit_members.contains_key(id)
+}
+
+/// Whether `id` names a track of the Score: a kit or an instrument track.
+fn is_track(plan: &ScorePlan, id: &str) -> bool {
+    is_kit(plan, id) || is_instrument_track(plan, id)
+}
+
 fn validate_ducking(plan: &ScorePlan, mix: &Mix, entries: &[(usize, &Ducking)]) -> Result<()> {
     let trigger = &entries[0].1.from;
     let mut scopes = BTreeSet::new();
     for (index, item) in entries {
         let path = format!("mix.ducking[{index}]");
         let to = &item.to;
-        if !plan.kits.contains_key(to)
-            && (!plan.instruments.contains_key(to) || plan.kit_members.contains_key(to))
-        {
+        if !is_track(plan, to) {
             return Err(Error::new(
                 format!("{path}.to"),
                 "undefined ducking target track",
@@ -790,7 +803,7 @@ fn ducking_lanes(
     entries: &[(usize, &Ducking)],
 ) -> Result<Vec<Automation>> {
     let first = entries[0].1;
-    let base = if plan.kits.contains_key(&first.to) {
+    let base = if is_kit(plan, &first.to) {
         mix.tracks.get(&first.to).and_then(|track| track.gain_db)
     } else {
         plan.lanes
@@ -804,7 +817,7 @@ fn ducking_lanes(
             })
     }
     .unwrap_or(0.0);
-    let owner = if plan.kits.contains_key(&first.to) {
+    let owner = if is_kit(plan, &first.to) {
         Owner::Kit(first.to.clone())
     } else {
         Owner::Instrument(first.to.clone())
@@ -929,16 +942,10 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
             "master gain must be between -90 and 0 dB",
         ));
     }
-    let is_track = |id: &str| {
-        plan.kits.contains_key(id)
-            || (plan.instruments.contains_key(id) && !plan.kit_members.contains_key(id))
-    };
     let validate_owner = |owner: &Owner, path: &str| -> Result<()> {
         let exists = match owner {
-            Owner::Instrument(id) => {
-                plan.instruments.contains_key(id) && !plan.kit_members.contains_key(id)
-            }
-            Owner::Kit(id) => plan.kits.contains_key(id),
+            Owner::Instrument(id) => is_instrument_track(plan, id),
+            Owner::Kit(id) => is_kit(plan, id),
             Owner::Bus(id) => mix.buses.contains_key(id),
             Owner::Master => true,
         };
@@ -971,10 +978,10 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
     };
     for (id, track) in &mix.tracks {
         let path = format!("mix.tracks.{id}");
-        if !is_track(id) {
+        if !is_track(plan, id) {
             return Err(Error::new(&path, "undefined mix track"));
         }
-        if !plan.kits.contains_key(id) && (track.gain_db.is_some() || track.pan.is_some()) {
+        if !is_kit(plan, id) && (track.gain_db.is_some() || track.pan.is_some()) {
             return Err(Error::new(
                 &path,
                 "gain and pan for an instrument must be specified on the instrument",
@@ -1008,7 +1015,7 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
     let mut sidechains = std::collections::BTreeSet::new();
     for (index, item) in mix.sidechain.iter().enumerate() {
         let path = format!("mix.sidechain[{index}]");
-        if !is_track(&item.from) {
+        if !is_track(plan, &item.from) {
             return Err(Error::new(
                 format!("{path}.from"),
                 "undefined sidechain source track",
