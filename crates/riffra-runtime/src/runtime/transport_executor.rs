@@ -97,7 +97,7 @@ impl<D: TransportDriver> TransportExecutor<D> {
         Ok(())
     }
 
-    pub(crate) fn stop_for_audio_environment(&self) -> Result<(), RuntimeError> {
+    pub(crate) fn stop_and_discard_play_intent(&self) -> Result<(), RuntimeError> {
         let lease = self.acquire()?;
         lease.invalidate_play_intent()?;
         lease.stop()
@@ -141,7 +141,7 @@ impl<D: TransportDriver> TransportExecutionLease<'_, D> {
     pub(crate) fn invalidate_play_intent(&self) -> Result<(), RuntimeError> {
         self.executor
             .lock_controller()
-            .map(|mut controller| controller.invalidate_for_audio_environment())
+            .map(|mut controller| controller.invalidate_play_intent())
     }
 
     pub(crate) fn play_if_current(

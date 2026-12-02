@@ -203,6 +203,12 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
         self.projection.status()
     }
 
+    /// Records a projection that failed before the native runtime was asked to
+    /// prepare it, so the status reports the same failure as the command.
+    pub(crate) fn fail_projection(&self, message: String) {
+        self.projection.mark_failed(message);
+    }
+
     /// Invalidates the active graph after the native audio device environment
     /// changes, so the canonical Session is prepared with the new sample rate
     /// and block size.
@@ -210,10 +216,10 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
         self.projection.advance_audio_environment()
     }
 
-    /// Stops transport and clears the pending Play intent before an audio
-    /// device environment is changed.
-    pub fn stop_for_audio_environment(&self) -> Result<(), RuntimeError> {
-        self.transport.stop_for_audio_environment()
+    /// Stops transport and discards the pending Play intent before the
+    /// active graph is replaced.
+    pub fn stop_and_discard_play_intent(&self) -> Result<(), RuntimeError> {
+        self.transport.stop_and_discard_play_intent()
     }
 
     pub fn apply_and_wait(

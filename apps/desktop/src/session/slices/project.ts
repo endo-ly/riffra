@@ -189,13 +189,7 @@ export function createProjectSlice(
       }
       return next;
     } catch (error) {
-      if (current === generation)
-        update({
-          error:
-            error instanceof NativeCommandError && error.isProjectSwitchFailure
-              ? error.message
-              : `${label} failed: ${errorText(error)}`,
-        });
+      if (current === generation) update({ error: `${label} failed: ${errorText(error)}` });
       return null;
     } finally {
       if (current === generation) {

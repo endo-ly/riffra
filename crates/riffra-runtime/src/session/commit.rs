@@ -35,6 +35,7 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
     ) {
         Ok(projected) => projected,
         Err(message) => {
+            runtime.fail_projection(message.clone());
             return ArrangementMutationResult {
                 canonical,
                 projection: ArrangementProjectionOutcome::Failed { message },

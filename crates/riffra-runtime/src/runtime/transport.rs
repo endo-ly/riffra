@@ -152,7 +152,7 @@ impl TransportController {
         true
     }
 
-    pub(crate) fn invalidate_for_audio_environment(&mut self) {
+    pub(crate) fn invalidate_play_intent(&mut self) {
         self.operation = self.operation.next();
         self.intent = TransportIntent::Stopped;
     }
@@ -216,11 +216,11 @@ mod tests {
     }
 
     #[test]
-    fn audio_environment_change_invalidates_the_current_play_intent() {
+    fn invalidation_clears_the_current_play_intent() {
         let mut controller = TransportController::default();
         let play = controller.request_play(None);
 
-        controller.invalidate_for_audio_environment();
+        controller.invalidate_play_intent();
 
         assert!(!controller.is_play_requested(play.operation));
     }

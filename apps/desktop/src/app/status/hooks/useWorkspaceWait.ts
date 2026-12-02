@@ -24,8 +24,8 @@ function loadingProgress(
 /**
  * Describes why editing waits. The reason comes from an update install, the
  * Host connection, an opening Project, or the device load, in that order; the
- * device load also reports its progress inside an opening Project, because
- * opening one returns only after its instruments are loaded.
+ * device load also reports its progress while a Project opens, because the new
+ * Project's graph is projected after the switch is committed.
  */
 export function useWorkspaceWait(): WaitCardProps | null {
   const installingUpdate = useSession((state) => state.appUpdate.installing);
