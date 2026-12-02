@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -67,6 +68,8 @@ private:
     TimelineEngine& engine;
     LoadObserver observer;
     LoadProgressSpec progress;
+    /// Guards progress reports while parallel preparation reports device progress.
+    std::mutex progressMutex;
 };
 
 }  // namespace riffra

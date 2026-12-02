@@ -1,11 +1,18 @@
 #include "TimelineSnapshotBuilder.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <sstream>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include "ArrangementGraph.h"
 #include "MidiScheduler.h"
@@ -23,6 +30,61 @@ constexpr std::size_t kSharedDeviceMidiCapacity = 256;
 
 /// Enabled sidechain connections grouped by target device.
 using SidechainTargetMap = std::map<juce::String, std::vector<const SidechainSendSpec*>>;
+
+/// Records the first failure of a parallel phase; later failures are dropped.
+class FirstFailure final {
+public:
+    explicit FirstFailure(juce::String& error) : error(error) {}
+
+    [[nodiscard]] bool failed() const noexcept {
+        return failedFlag.load(std::memory_order_acquire);
+    }
+
+    void record(const juce::String& message) {
+        const std::lock_guard lock(mutex);
+        if (failedFlag.load(std::memory_order_relaxed)) return;
+        error = message;
+        failedFlag.store(true, std::memory_order_release);
+    }
+
+private:
+    std::mutex mutex;
+    std::atomic<bool> failedFlag{false};
+    juce::String& error;
+};
+
+/// Runs `body` for every index in [0, count) with as many threads as the machine offers.
+template <typename Body>
+void parallelFor(const std::size_t count, Body&& body) {
+    if (count == 0) return;
+    const auto workerCount =
+        std::min<std::size_t>(count, std::max<std::size_t>(1, std::thread::hardware_concurrency()));
+    if (workerCount <= 1) {
+        for (std::size_t index = 0; index < count; ++index) body(index);
+        return;
+    }
+    std::atomic<std::size_t> next{0};
+    const auto work = [&body, &next, count] {
+        for (auto index = next.fetch_add(1); index < count; index = next.fetch_add(1)) body(index);
+    };
+    std::vector<std::thread> workers;
+    workers.reserve(workerCount - 1);
+    for (std::size_t worker = 1; worker < workerCount; ++worker) workers.emplace_back(work);
+    work();
+    for (auto& worker : workers) worker.join();
+}
+
+juce::String instrumentFailure(const juce::String& trackId, const juce::String& deviceId,
+                               const juce::String& detail) {
+    return trackId + " device " + deviceId + " failed at instrument: " + detail;
+}
+
+/// Audio sources every Track's clips are opened against.
+struct ClipSources final {
+    juce::AudioFormatManager& formats;
+    juce::TimeSliceThread& readAheadThread;
+    bool offline = false;
+};
 
 /// Per-device sidechain alignment inside one prepared effect chain.
 struct SidechainAlignment final {
@@ -290,6 +352,171 @@ bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prep
     return true;
 }
 
+/// Compiles one Track's timeline MIDI and prepares its scheduler capacity.
+bool prepareTrackMidi(const TrackSpec& spec, const PreparedTimeline& prepared,
+                      TrackRuntime& runtime, juce::String& error) {
+    const auto directInstrumentEvents =
+        spec.instrument.has_value() &&
+        std::holds_alternative<InternalInstrumentSpec>(*spec.instrument);
+    std::uint64_t noteIdStride = 0;
+    for (const auto& clip : spec.midiClips) noteIdStride += clip.notes.size();
+    std::uint64_t nextTimelineNoteId = 0;
+    for (const auto& clipSpec : spec.midiClips) {
+        MidiCompileOptions options;
+        options.startTick = clipSpec.startTick;
+        options.directInstrumentEvents = directInstrumentEvents;
+        options.noteIdBase = nextTimelineNoteId;
+        nextTimelineNoteId += clipSpec.notes.size();
+        const auto originalStart = options.startTick;
+        const auto originalNoteBase = options.noteIdBase;
+        const auto lastTempoTick = prepared.timebase.tempoChanges.back().tick;
+        std::uint64_t iteration = 0;
+        do {
+            options.loop = clipSpec.loopEnabled && options.startTick >= lastTempoTick;
+            options.noteIdBase = originalNoteBase + iteration * noteIdStride;
+            MidiScheduler::CompiledMidiClip compiled;
+            if (!MidiScheduler::compile(clipSpec, options, prepared.timebase,
+                                        prepared.outputSampleRate, compiled, error,
+                                        &runtime.midiNoteTransform))
+                return false;
+            compiled.noteIdStride = noteIdStride;
+            runtime.midiClips.push_back(std::move(compiled));
+            if (!clipSpec.loopEnabled || options.loop) break;
+            if (++iteration > 100'000 ||
+                iteration > (std::numeric_limits<std::uint64_t>::max() - originalStart) /
+                                clipSpec.durationTicks) {
+                error = "Timeline loop preparation exceeds the supported event range.";
+                return false;
+            }
+            options.startTick = originalStart + iteration * clipSpec.durationTicks;
+        } while (true);
+    }
+    std::size_t controlCapacity = 0;
+    std::size_t restorationCapacity = 0;
+    for (const auto& clip : runtime.midiClips)
+        for (const auto& event : clip.events) {
+            if (event.instrumentEvent &&
+                event.instrumentEvent->event_type != SONALLOY_EVENT_NOTE_ON &&
+                event.instrumentEvent->event_type != SONALLOY_EVENT_NOTE_OFF)
+                ++controlCapacity;
+            if (event.controlKind != MidiControlKind::none) ++restorationCapacity;
+        }
+    if (restorationCapacity > 0) ++restorationCapacity;
+    runtime.midiEventCapacity =
+        MidiScheduler::maximumEventsPerBlock(runtime.midiClips, prepared.preparedBlockSize) +
+        controlCapacity + restorationCapacity;
+    runtime.instrumentEvents.resize(runtime.midiEventCapacity);
+    runtime.instrumentEventOrdering.resize(runtime.midiEventCapacity);
+    runtime.midiScheduleRefs.reserve(runtime.midiEventCapacity);
+    if (!MidiScheduler::prepareBuffer(runtime.midiBuffer, runtime.midiEventCapacity)) {
+        error = "Timeline MIDI requires an audio buffer larger than the native runtime allows.";
+        return false;
+    }
+    return true;
+}
+
+/// Opens one Track's audio clips and primes their read-ahead buffers.
+bool prepareTrackClips(const TrackSpec& spec, const PreparedTimeline& prepared,
+                       const ClipSources& sources, PreparedTimeline::Track& track,
+                       juce::String& error) {
+    for (const auto& clipSpec : spec.audioClips) {
+        const auto path = clipSpec.path;
+        auto reader = std::unique_ptr<juce::AudioFormatReader>(
+            sources.formats.createReaderFor(juce::File(path)));
+        if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0) {
+            error = "Timeline source could not be opened: " + path;
+            return false;
+        }
+        if (std::abs(static_cast<double>(clipSpec.sourceSampleRate) - reader->sampleRate) > 0.5 ||
+            clipSpec.sourceEndFrame > static_cast<std::uint64_t>(reader->lengthInSamples)) {
+            error = "Timeline source metadata does not match the audio file: " + path;
+            return false;
+        }
+        auto clip = std::make_unique<PreparedTimeline::Clip>();
+        clip->id = clipSpec.id;
+        clip->processingStage = clipSpec.takeVariant == TakeVariantSpec::processed
+                                    ? ProcessingStage::PostEffects
+                                    : ProcessingStage::PreEffects;
+        clip->sourceSampleRate = reader->sampleRate;
+        clip->sourceStartFrame = static_cast<std::int64_t>(clipSpec.sourceStartFrame);
+        clip->sourceEndFrame = static_cast<std::int64_t>(clipSpec.sourceEndFrame);
+        clip->startSample =
+            prepared.timebase.tickToSample(clipSpec.startTick, prepared.outputSampleRate);
+        clip->durationSamples = static_cast<std::int64_t>(
+            std::llround(static_cast<double>(clipSpec.durationFrames) * prepared.outputSampleRate /
+                         clipSpec.durationSampleRate));
+        clip->fadeInSamples = static_cast<std::int64_t>(
+            std::llround(static_cast<double>(clipSpec.fadeInFrames) * prepared.outputSampleRate /
+                         clipSpec.durationSampleRate));
+        clip->fadeOutSamples = static_cast<std::int64_t>(
+            std::llround(static_cast<double>(clipSpec.fadeOutFrames) * prepared.outputSampleRate /
+                         clipSpec.durationSampleRate));
+        clip->fadeShape = static_cast<int>(clipSpec.fadeShape);
+        clip->gain = juce::Decibels::decibelsToGain(static_cast<float>(clipSpec.gainDb));
+        clip->pan = static_cast<float>(clipSpec.pan);
+        const auto panAngle = (clip->pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+        clip->leftGain = clip->gain * std::cos(panAngle);
+        clip->rightGain = clip->gain * std::sin(panAngle);
+        clip->loop = clipSpec.loopEnabled;
+        clip->muted = clipSpec.muted;
+        if (!sources.offline) {
+            const auto readAheadSamples =
+                std::ceil(static_cast<double>(prepared.preparedBlockSize) * clip->sourceSampleRate /
+                          prepared.outputSampleRate) +
+                64.0;
+            if (!std::isfinite(readAheadSamples) ||
+                readAheadSamples >= static_cast<double>(std::numeric_limits<int>::max() - 2055)) {
+                error = "Timeline source sample rate requires an unsupported buffer size.";
+                return false;
+            }
+            auto buffered = std::make_unique<TimelineReadAheadSource>(
+                std::move(reader), sources.readAheadThread,
+                std::max(kReadAheadSamples, static_cast<int>(readAheadSamples) + 8));
+            clip->bufferingSource = buffered.get();
+            clip->bufferingSource->setNextReadPosition(clip->sourceStartFrame);
+            const auto primed = static_cast<int>(
+                std::min<std::int64_t>(static_cast<std::int64_t>(readAheadSamples),
+                                       clip->sourceEndFrame - clip->sourceStartFrame));
+            if (!buffered->primeInitial(primed)) {
+                error = "Timeline source could not be read: " + clip->id;
+                return false;
+            }
+            clip->readerSource = std::move(buffered);
+        } else {
+            clip->readerSource =
+                std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
+        }
+        clip->positionableSource = clip->readerSource.get();
+        clip->resamplingSource =
+            std::make_unique<juce::ResamplingAudioSource>(clip->positionableSource, false, 2);
+        clip->resamplingSource->setResamplingRatio(clip->sourceSampleRate /
+                                                   prepared.outputSampleRate);
+        clip->resamplingSource->prepareToPlay(prepared.preparedBlockSize,
+                                              prepared.outputSampleRate);
+        clip->scratch.setSize(2, prepared.preparedBlockSize, false, true, false);
+        track.clips.push_back(std::move(clip));
+    }
+    return true;
+}
+
+/// Resolves the timeline parameter events of a Sonalloy instrument.
+bool prepareSonalloyParameters(InstrumentRuntime& instrument,
+                               std::vector<MidiScheduler::CompiledMidiClip>& clips,
+                               juce::String& error) {
+    auto* sonalloy = dynamic_cast<SonalloyInstrumentRuntime*>(&instrument);
+    if (sonalloy == nullptr) return true;
+    for (auto& clip : clips)
+        for (auto& event : clip.events) {
+            if (!event.instrumentEvent) continue;
+            const auto type = event.instrumentEvent->event_type;
+            if (type != SONALLOY_EVENT_PARAMETER_CHANGE && type != SONALLOY_EVENT_PARAMETER_RAMP)
+                continue;
+            if (!sonalloy->prepareParameterEvent(*event.instrumentEvent, event.parameter, error))
+                return false;
+        }
+    return true;
+}
+
 }  // namespace
 
 TimelineSnapshotBuilder::TimelineSnapshotBuilder(TimelineEngine& engine, LoadObserver observer)
@@ -297,6 +524,7 @@ TimelineSnapshotBuilder::TimelineSnapshotBuilder(TimelineEngine& engine, LoadObs
 
 void TimelineSnapshotBuilder::report(const juce::String& owner, const juce::String& device,
                                      const juce::String& path, const LoadPhase phase) {
+    const std::lock_guard lock(progressMutex);
     progress.phase = phase;
     progress.ownerId = owner;
     progress.deviceId = device;
@@ -322,9 +550,10 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                                     const double outputSampleRate, const int maximumBlockSize,
                                     std::unique_ptr<PreparedTimeline>& prepared,
                                     juce::String& error) {
-    using Clip = PreparedTimeline::Clip;
     using Track = PreparedTimeline::Track;
+    using Clock = std::chrono::steady_clock;
 
+    const auto buildStart = Clock::now();
     prepared.reset();
     if (!std::isfinite(outputSampleRate) || outputSampleRate <= 0.0 || maximumBlockSize <= 0) {
         error = "Timeline snapshot requires an active audio device.";
@@ -388,6 +617,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         prepared->punchEnabled = true;
     }
 
+    const auto structureStart = Clock::now();
     for (const auto& trackSpec : graph.tracks) {
         auto track = std::make_unique<Track>();
         track->runtime = std::make_unique<TrackRuntime>();
@@ -429,231 +659,160 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                 [](const auto& instrument) { return MidiNoteTransform(instrument.midi); },
                 *track->instrument);
         }
-
-        std::uint64_t nextTimelineNoteId = 0;
-        std::uint64_t noteIdStride = 0;
-        for (const auto& clip : trackSpec.midiClips) noteIdStride += clip.notes.size();
-        for (const auto& clipSpec : trackSpec.midiClips) {
-            MidiCompileOptions options;
-            options.startTick = clipSpec.startTick;
-            options.directInstrumentEvents =
-                trackSpec.instrument.has_value() &&
-                std::holds_alternative<InternalInstrumentSpec>(*trackSpec.instrument);
-            options.noteIdBase = nextTimelineNoteId;
-            nextTimelineNoteId += clipSpec.notes.size();
-            const auto originalStart = options.startTick;
-            const auto originalNoteBase = options.noteIdBase;
-            std::uint64_t iteration = 0;
-            do {
-                const auto lastTempoTick = prepared->timebase.tempoChanges.back().tick;
-                options.loop = clipSpec.loopEnabled && options.startTick >= lastTempoTick;
-                options.noteIdBase = originalNoteBase + iteration * noteIdStride;
-                MidiScheduler::CompiledMidiClip compiled;
-                if (!MidiScheduler::compile(clipSpec, options, prepared->timebase, outputSampleRate,
-                                            compiled, error, &track->runtime->midiNoteTransform))
-                    return false;
-                compiled.noteIdStride = noteIdStride;
-                track->runtime->midiClips.push_back(std::move(compiled));
-                if (!clipSpec.loopEnabled || options.loop) break;
-                if (++iteration > 100'000 ||
-                    iteration > (std::numeric_limits<std::uint64_t>::max() - originalStart) /
-                                    clipSpec.durationTicks) {
-                    error = "Timeline loop preparation exceeds the supported event range.";
-                    return false;
-                }
-                options.startTick = originalStart + iteration * clipSpec.durationTicks;
-            } while (true);
-        }
-        track->runtime->midiEventCapacity =
-            MidiScheduler::maximumEventsPerBlock(track->runtime->midiClips, maximumBlockSize);
-        std::size_t controlCapacity = 0;
-        for (const auto& clip : track->runtime->midiClips)
-            for (const auto& event : clip.events)
-                if (event.instrumentEvent &&
-                    event.instrumentEvent->event_type != SONALLOY_EVENT_NOTE_ON &&
-                    event.instrumentEvent->event_type != SONALLOY_EVENT_NOTE_OFF)
-                    ++controlCapacity;
-        track->runtime->midiEventCapacity += controlCapacity;
-        std::size_t restorationCapacity = 0;
-        for (const auto& clip : track->runtime->midiClips)
-            for (const auto& event : clip.events)
-                if (event.controlKind != MidiControlKind::none) ++restorationCapacity;
-        if (restorationCapacity > 0) ++restorationCapacity;
-        track->runtime->midiEventCapacity += restorationCapacity;
-        track->runtime->instrumentEvents.resize(track->runtime->midiEventCapacity);
-        track->runtime->instrumentEventOrdering.resize(track->runtime->midiEventCapacity);
-        track->runtime->midiScheduleRefs.reserve(track->runtime->midiEventCapacity);
-        if (!MidiScheduler::prepareBuffer(track->runtime->midiBuffer,
-                                          track->runtime->midiEventCapacity)) {
-            error = "Timeline MIDI requires an audio buffer larger than the native runtime allows.";
-            return false;
-        }
-
-        // Device instances already published are shared, never prepared again:
-        // the audio thread may be processing them. The effect chain and the
-        // instrument are shared independently, so dropping or restoring one
-        // never rebuilds the other.
-        bool reuseInstrument = false;
-        engine.graphRegistry.access([&track, &graph,
-                                     &reuseInstrument](ControlGraphRegistry::State& graphs) {
-            if (graphs.devicesNeedReprepare || graphs.latestCommitted == nullptr) return;
-            const auto* existing = graphs.latestCommitted->findTrack(track->id);
-            if (existing == nullptr ||
-                existing->runtime->outputSampleRate != track->runtime->outputSampleRate ||
-                existing->runtime->preparedBlockSize != track->runtime->preparedBlockSize)
-                return;
-            if (sameEffectTopology(existing->effects, track->effects) &&
-                existing->runtime->effects().usesSameSidechainTargets(graph.mixer.sidechainSends)) {
-                track->reuseEffects = existing->effects == track->effects;
-                if (track->reuseEffects) track->runtime->shareEffectsWith(*existing->runtime);
-            }
-            if (sameInstrumentTopology(existing->instrument, track->instrument)) {
-                reuseInstrument =
-                    sameInstrumentRuntime(existing->instrument, track->instrument) &&
-                    existing->runtime->timelineMidiCapacity() >= track->runtime->midiEventCapacity;
-                if (reuseInstrument) track->runtime->shareInstrumentWith(*existing->runtime);
-            }
-        });
-        if (track->reuseEffects) applyProjectedBypass(track->runtime->effects(), track->effects);
-        if (reuseInstrument) applyProjectedBypass(track->runtime->instrument(), track->instrument);
-        if (!track->reuseEffects &&
-            !track->runtime->effects().load(
-                track->effects, graph.mixer.sidechainSends, outputSampleRate, maximumBlockSize,
-                processingMode, error, track->id + "/track-effect", deviceObserver(track->id)))
-            return false;
-        if (track->reuseEffects)
-            for (const auto& spec : track->effects)
-                report(track->id, spec.id, spec.path, LoadPhase::deviceReady);
-        if (reuseInstrument)
-            report(track->id, track->instrumentDeviceId, {}, LoadPhase::deviceReady);
-        if (track->instrument.has_value() && !reuseInstrument) {
-            const auto roleError = [&track, &error](const juce::String& role,
-                                                    const juce::String& detail) {
-                error = track->id + " device " + track->instrumentDeviceId + " failed at " + role +
-                        ": " + detail;
-                return false;
-            };
-            if (const auto* vst3 = std::get_if<Vst3InstrumentSpec>(&*track->instrument)) {
-                juce::String runtimeError;
-                track->runtime->setInstrument(Vst3InstrumentRuntime::create(
-                    vst3->path, outputSampleRate, maximumBlockSize, processingMode, vst3->state,
-                    runtimeError,
-                    pluginObserver(track->id, track->instrumentDeviceId, vst3->path)));
-                if (track->runtime->instrument() == nullptr)
-                    return roleError("instrument", runtimeError);
-            } else {
-                const auto& internal = std::get<InternalInstrumentSpec>(*track->instrument);
-                juce::String runtimeError;
-                report(track->id, track->instrumentDeviceId, {}, LoadPhase::creating);
-                track->runtime->setInstrument(SonalloyInstrumentRuntime::create(
-                    internal.definitionJson, internal.definitionBaseDir, outputSampleRate,
-                    maximumBlockSize, runtimeError, &engine.instrumentCache));
-                if (track->runtime->instrument() == nullptr)
-                    return roleError("instrument", runtimeError);
-                report(track->id, track->instrumentDeviceId, {}, LoadPhase::deviceReady);
-            }
-        }
-        if (!reuseInstrument &&
-            !track->runtime->prepareTimelineMidiCapacity(
-                std::max(track->runtime->midiEventCapacity, kSharedDeviceMidiCapacity), error))
-            return false;
-        if (auto* sonalloy =
-                dynamic_cast<SonalloyInstrumentRuntime*>(track->runtime->instrument())) {
-            for (auto& clip : track->runtime->midiClips) {
-                for (auto& event : clip.events) {
-                    if (event.instrumentEvent &&
-                        (event.instrumentEvent->event_type == SONALLOY_EVENT_PARAMETER_CHANGE ||
-                         event.instrumentEvent->event_type == SONALLOY_EVENT_PARAMETER_RAMP) &&
-                        !sonalloy->prepareParameterEvent(*event.instrumentEvent, event.parameter,
-                                                         error)) {
-                        error = track->id + ": " + error;
-                        return false;
-                    }
-                }
-            }
-        }
-        track->runtime->pluginTailSamples = track->runtime->totalPluginTailSamples();
-
-        for (const auto& clipSpec : trackSpec.audioClips) {
-            const auto path = clipSpec.path;
-            auto reader =
-                std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(juce::File(path)));
-            if (reader == nullptr || reader->lengthInSamples <= 0 || reader->sampleRate <= 0.0) {
-                error = "Timeline source could not be opened: " + path;
-                return false;
-            }
-            if (std::abs(static_cast<double>(clipSpec.sourceSampleRate) - reader->sampleRate) >
-                    0.5 ||
-                clipSpec.sourceEndFrame > static_cast<std::uint64_t>(reader->lengthInSamples)) {
-                error = "Timeline source metadata does not match the audio file: " + path;
-                return false;
-            }
-            auto clip = std::make_unique<Clip>();
-            clip->id = clipSpec.id;
-            clip->processingStage = clipSpec.takeVariant == TakeVariantSpec::processed
-                                        ? ProcessingStage::PostEffects
-                                        : ProcessingStage::PreEffects;
-            clip->sourceSampleRate = reader->sampleRate;
-            clip->sourceStartFrame = static_cast<std::int64_t>(clipSpec.sourceStartFrame);
-            clip->sourceEndFrame = static_cast<std::int64_t>(clipSpec.sourceEndFrame);
-            clip->startSample =
-                prepared->timebase.tickToSample(clipSpec.startTick, outputSampleRate);
-            clip->durationSamples = static_cast<std::int64_t>(
-                std::llround(static_cast<double>(clipSpec.durationFrames) * outputSampleRate /
-                             clipSpec.durationSampleRate));
-            clip->fadeInSamples = static_cast<std::int64_t>(
-                std::llround(static_cast<double>(clipSpec.fadeInFrames) * outputSampleRate /
-                             clipSpec.durationSampleRate));
-            clip->fadeOutSamples = static_cast<std::int64_t>(
-                std::llround(static_cast<double>(clipSpec.fadeOutFrames) * outputSampleRate /
-                             clipSpec.durationSampleRate));
-            clip->fadeShape = static_cast<int>(clipSpec.fadeShape);
-            clip->gain = juce::Decibels::decibelsToGain(static_cast<float>(clipSpec.gainDb));
-            clip->pan = static_cast<float>(clipSpec.pan);
-            const auto panAngle = (clip->pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-            clip->leftGain = clip->gain * std::cos(panAngle);
-            clip->rightGain = clip->gain * std::sin(panAngle);
-            clip->loop = clipSpec.loopEnabled;
-            clip->muted = clipSpec.muted;
-            if (!engine.offlineMode) {
-                const auto inputSamples = std::ceil(static_cast<double>(maximumBlockSize) *
-                                                    clip->sourceSampleRate / outputSampleRate) +
-                                          64.0;
-                if (!std::isfinite(inputSamples) ||
-                    inputSamples >= static_cast<double>(std::numeric_limits<int>::max() - 2055)) {
-                    error = "Timeline source sample rate requires an unsupported buffer size.";
-                    return false;
-                }
-                auto buffered = std::make_unique<TimelineReadAheadSource>(
-                    std::move(reader), engine.readAheadThread,
-                    std::max(kReadAheadSamples, static_cast<int>(inputSamples) + 8));
-                clip->bufferingSource = buffered.get();
-                clip->bufferingSource->setNextReadPosition(clip->sourceStartFrame);
-                clip->readerSource = std::move(buffered);
-            } else
-                clip->readerSource =
-                    std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
-            clip->positionableSource = clip->readerSource.get();
-            clip->resamplingSource =
-                std::make_unique<juce::ResamplingAudioSource>(clip->positionableSource, false, 2);
-            clip->resamplingSource->setResamplingRatio(clip->sourceSampleRate / outputSampleRate);
-            clip->resamplingSource->prepareToPlay(maximumBlockSize, outputSampleRate);
-            clip->scratch.setSize(2, maximumBlockSize, false, true, false);
-            track->clips.push_back(std::move(clip));
-        }
-
+        track->runtime->linearBalance = trackSpec.panLaw == "linearBalance";
+        track->runtime->unityCenterStereo = trackSpec.panLaw == "unityCenterStereo";
         track->runtime->mixBuffer.setSize(2, maximumBlockSize, false, true, false);
         track->runtime->processedBuffer.setSize(2, maximumBlockSize, false, true, false);
         track->runtime->trackOutputBuffer.setSize(2, maximumBlockSize, false, true, false);
         track->runtime->routedOutputBuffer.setSize(2, maximumBlockSize, false, true, false);
         track->runtime->preFaderOutputBuffer.setSize(2, maximumBlockSize, false, true, false);
-        track->runtime->linearBalance = trackSpec.panLaw == "linearBalance";
         track->runtime->externalInputBuffer.setSize(2, maximumBlockSize);
-        track->runtime->unityCenterStereo = trackSpec.panLaw == "unityCenterStereo";
         track->runtime->postEffectClipBuffer.setSize(2, maximumBlockSize, false, true, false);
         track->runtime->liveInputBuffer.setSize(2, maximumBlockSize, false, true, false);
         prepared->tracks.push_back(std::move(track));
     }
+    const auto structureEnd = Clock::now();
+
+    // MIDI compilation and clip read-ahead only touch their own Track, so they
+    // run in parallel while the audio thread still processes the committed graph.
+    const auto sourcesStart = Clock::now();
+    const ClipSources clipSources{formats, engine.readAheadThread, engine.offlineMode};
+    FirstFailure sourceFailure(error);
+    parallelFor(prepared->tracks.size(), [&](const std::size_t index) {
+        if (sourceFailure.failed()) return;
+        auto& track = *prepared->tracks[index];
+        juce::String detail;
+        if (!prepareTrackMidi(graph.tracks[index], *prepared, *track.runtime, detail) ||
+            !prepareTrackClips(graph.tracks[index], *prepared, clipSources, track, detail))
+            sourceFailure.record(detail);
+    });
+    if (sourceFailure.failed()) return false;
+    const auto sourcesEnd = Clock::now();
+
+    // Device instances already published are shared, never prepared again:
+    // the audio thread may be processing them. The effect chain and the
+    // instrument are shared independently, so dropping or restoring one
+    // never rebuilds the other.
+    std::vector<bool> reuseInstrument(prepared->tracks.size(), false);
+    engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
+        if (graphs.devicesNeedReprepare || graphs.latestCommitted == nullptr) return;
+        for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
+            auto& track = *prepared->tracks[index];
+            const auto* existing = graphs.latestCommitted->findTrack(track.id);
+            if (existing == nullptr ||
+                existing->runtime->outputSampleRate != track.runtime->outputSampleRate ||
+                existing->runtime->preparedBlockSize != track.runtime->preparedBlockSize)
+                continue;
+            if (sameEffectTopology(existing->effects, track.effects) &&
+                existing->runtime->effects().usesSameSidechainTargets(graph.mixer.sidechainSends)) {
+                track.reuseEffects = existing->effects == track.effects;
+                if (track.reuseEffects) track.runtime->shareEffectsWith(*existing->runtime);
+            }
+            if (!track.instrument.has_value() ||
+                !sameInstrumentTopology(existing->instrument, track.instrument) ||
+                !sameInstrumentRuntime(existing->instrument, track.instrument) ||
+                existing->runtime->timelineMidiCapacity() < track.runtime->midiEventCapacity)
+                continue;
+            reuseInstrument[index] = true;
+            track.runtime->shareInstrumentWith(*existing->runtime);
+        }
+    });
+    for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
+        auto& track = *prepared->tracks[index];
+        if (track.reuseEffects) applyProjectedBypass(track.runtime->effects(), track.effects);
+        if (reuseInstrument[index])
+            applyProjectedBypass(track.runtime->instrument(), track.instrument);
+    }
+
+    // The cache compiles a definition once per process specification, so tracks
+    // sharing a preset wait for one compilation instead of repeating it.
+    const auto instrumentsStart = Clock::now();
+    FirstFailure instrumentErrors(error);
+    parallelFor(prepared->tracks.size(), [&](const std::size_t index) {
+        if (instrumentErrors.failed()) return;
+        auto& track = *prepared->tracks[index];
+        if (reuseInstrument[index] || !track.instrument.has_value()) return;
+        const auto* internal = std::get_if<InternalInstrumentSpec>(&*track.instrument);
+        if (internal == nullptr) return;
+        report(track.id, track.instrumentDeviceId, {}, LoadPhase::creating);
+        juce::String detail;
+        auto runtime = SonalloyInstrumentRuntime::create(
+            internal->definitionJson, internal->definitionBaseDir, outputSampleRate,
+            maximumBlockSize, detail, &engine.instrumentCache);
+        if (runtime == nullptr) {
+            instrumentErrors.record(instrumentFailure(track.id, track.instrumentDeviceId, detail));
+            return;
+        }
+        if (!prepareSonalloyParameters(*runtime, track.runtime->midiClips, detail)) {
+            instrumentErrors.record(track.id + ": " + detail);
+            return;
+        }
+        track.runtime->setInstrument(std::move(runtime));
+        report(track.id, track.instrumentDeviceId, {}, LoadPhase::deviceReady);
+    });
+    if (instrumentErrors.failed()) return false;
+    const auto instrumentsEnd = Clock::now();
+    const auto chainsStart = Clock::now();
+
+    // An instrument whose startup work is rendered before the graph is published.
+    struct WarmUpTarget final {
+        juce::String ownerId;
+        juce::String deviceId;
+        juce::String path;
+        Vst3InstrumentRuntime* runtime = nullptr;
+    };
+    std::vector<WarmUpTarget> warmUpTargets;
+    for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
+        auto& track = *prepared->tracks[index];
+        if (!track.reuseEffects &&
+            !track.runtime->effects().load(
+                track.effects, graph.mixer.sidechainSends, outputSampleRate, maximumBlockSize,
+                processingMode, error, track.id + "/track-effect", deviceObserver(track.id)))
+            return false;
+        if (track.reuseEffects)
+            for (const auto& spec : track.effects)
+                report(track.id, spec.id, spec.path, LoadPhase::deviceReady);
+        if (reuseInstrument[index]) {
+            report(track.id, track.instrumentDeviceId, {}, LoadPhase::deviceReady);
+        } else {
+            const auto* vst3 = track.instrument.has_value()
+                                   ? std::get_if<Vst3InstrumentSpec>(&*track.instrument)
+                                   : nullptr;
+            if (vst3 != nullptr) {
+                juce::String detail;
+                auto runtime = Vst3InstrumentRuntime::create(
+                    vst3->path, outputSampleRate, maximumBlockSize, processingMode, vst3->state,
+                    detail, pluginObserver(track.id, track.instrumentDeviceId, vst3->path));
+                if (runtime == nullptr) {
+                    error = instrumentFailure(track.id, track.instrumentDeviceId, detail);
+                    return false;
+                }
+                auto* created = runtime.get();
+                track.runtime->setInstrument(std::move(runtime));
+                if (processingMode == PluginProcessingMode::realtime)
+                    warmUpTargets.push_back(
+                        {track.id, track.instrumentDeviceId, vst3->path, created});
+                else
+                    report(track.id, track.instrumentDeviceId, {}, LoadPhase::deviceReady);
+            }
+            if (!track.runtime->prepareTimelineMidiCapacity(
+                    std::max(track.runtime->midiEventCapacity, kSharedDeviceMidiCapacity), error))
+                return false;
+        }
+        track.runtime->pluginTailSamples = track.runtime->totalPluginTailSamples();
+    }
+    const auto chainsEnd = Clock::now();
+
+    // Startup rendering of one instrument overlaps the others.
+    const auto warmUpStart = Clock::now();
+    parallelFor(warmUpTargets.size(), [&](const std::size_t index) {
+        const auto& target = warmUpTargets[index];
+        report(target.ownerId, target.deviceId, target.path, LoadPhase::preparing);
+        target.runtime->warmUp(outputSampleRate, maximumBlockSize);
+        report(target.ownerId, target.deviceId, target.path, LoadPhase::deviceReady);
+    });
+    const auto warmUpEnd = Clock::now();
+    const auto routingStart = Clock::now();
 
     std::vector<int> levels(prepared->tracks.size(), -1);
     std::vector<std::vector<const TrackRuntime*>> trackDependencies(prepared->tracks.size());
@@ -797,41 +956,24 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         error = "Mix fade duration exceeds the final mix duration.";
         return false;
     }
-    if (!engine.offlineMode) {
-        std::vector<Clip*> pending;
-        for (auto& track : prepared->tracks)
-            for (auto& clip : track->clips) pending.push_back(clip.get());
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        while (!pending.empty()) {
-            for (auto it = pending.begin(); it != pending.end();) {
-                auto* clip = *it;
-                if (clip->bufferingSource->failed()) {
-                    error = "Timeline source could not be read: " + clip->id;
-                    return false;
-                }
-                const auto requested =
-                    static_cast<int>(std::ceil(static_cast<double>(maximumBlockSize) *
-                                               clip->sourceSampleRate / outputSampleRate)) +
-                    64;
-                const auto samples = static_cast<int>(std::min<std::int64_t>(
-                    requested, clip->sourceEndFrame - clip->sourceStartFrame));
-                if (clip->bufferingSource->ready(samples)) {
-                    if (clip->bufferingSource->failed()) {
-                        error = "Timeline source could not be read: " + clip->id;
-                        return false;
-                    }
-                    it = pending.erase(it);
-                } else
-                    ++it;
-            }
-            if (pending.empty()) break;
-            if (std::chrono::steady_clock::now() >= deadline) {
-                error = "Timeline source read-ahead timed out.";
-                return false;
-            }
-            juce::Thread::sleep(1);
-        }
-    }
+    const auto elapsed = [](const Clock::time_point start, const Clock::time_point end) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+    };
+    const auto buildEnd = Clock::now();
+    std::size_t audioClipCount = 0;
+    for (const auto& track : prepared->tracks) audioClipCount += track->clips.size();
+    std::ostringstream log;
+    log << "timeline-build total=" << elapsed(buildStart, buildEnd) << "ms"
+        << " structure=" << elapsed(structureStart, structureEnd) << "ms"
+        << " sources=" << elapsed(sourcesStart, sourcesEnd) << "ms"
+        << " instruments=" << elapsed(instrumentsStart, instrumentsEnd) << "ms"
+        << " messageThread=" << elapsed(chainsStart, chainsEnd) << "ms"
+        << " warmUp=" << elapsed(warmUpStart, warmUpEnd) << "ms"
+        << " routing=" << elapsed(routingStart, buildEnd) << "ms"
+        << " tracks=" << prepared->tracks.size() << " audioClips=" << audioClipCount
+        << " instrumentRuntimes=" << prepared->summary.instrumentRuntimeCount
+        << " devices=" << progress.totalDevices << " warmedUp=" << warmUpTargets.size();
+    std::cerr << log.str() << std::endl;
     report({}, {}, {}, LoadPhase::prepared);
     return true;
 }

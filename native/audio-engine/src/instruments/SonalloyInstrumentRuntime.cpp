@@ -25,6 +25,12 @@ const char* diagnosticSeverityName(const std::uint32_t severity) noexcept {
     }
 }
 
+std::string_view rawTextView(const juce::String& value) noexcept {
+    const auto bytes = value.getNumBytesAsUTF8();
+    return bytes > 0 ? std::string_view(value.toRawUTF8(), static_cast<std::size_t>(bytes))
+                     : std::string_view();
+}
+
 juce::String diagnosticText(const SonalloyStringView value) {
     if (value.data == nullptr || value.length == 0) return {};
     constexpr int kMaximumDiagnosticText = 512;
@@ -35,17 +41,109 @@ juce::String diagnosticText(const SonalloyStringView value) {
 
 }  // namespace
 
+SonalloyInstrumentRuntime::CompiledCache::CompiledCache(const std::size_t maximumUnused)
+    : maximumUnused(maximumUnused) {}
+
 void SonalloyInstrumentRuntime::CompiledCache::trim() {
-    auto unused = std::count_if(entries.begin(), entries.end(),
-                                [](const auto& entry) { return entry.compiled.use_count() == 1; });
-    for (auto it = entries.begin(); it != entries.end() && unused > 8;) {
-        if (it->compiled.use_count() == 1) {
-            it = entries.erase(it);
-            --unused;
+    const std::lock_guard lock(mutex);
+    trimLocked();
+}
+
+std::size_t SonalloyInstrumentRuntime::CompiledCache::size() const {
+    const std::lock_guard lock(mutex);
+    return entries.size();
+}
+
+std::size_t SonalloyInstrumentRuntime::CompiledCache::KeyHash::operator()(
+    const Key& key) const noexcept {
+    auto hash = key.definitionHash;
+    const auto combine = [&hash](const std::size_t value) {
+        hash ^= value + static_cast<std::size_t>(0x9e3779b9u) + (hash << 6) + (hash >> 2);
+    };
+    combine(key.definitionBytes);
+    combine(key.directoryHash);
+    combine(std::hash<double>{}(key.sampleRate));
+    combine(std::hash<int>{}(key.blockSize));
+    return hash;
+}
+
+SonalloyInstrumentRuntime::CompiledCache::Key SonalloyInstrumentRuntime::CompiledCache::makeKey(
+    const juce::String& definitionJson, const juce::String& definitionBaseDir,
+    const double sampleRate, const int blockSize) noexcept {
+    return {
+        std::hash<std::string_view>{}(rawTextView(definitionJson)),
+        static_cast<std::size_t>(definitionJson.getNumBytesAsUTF8()),
+        std::hash<std::string_view>{}(rawTextView(definitionBaseDir)),
+        sampleRate,
+        blockSize,
+    };
+}
+
+bool SonalloyInstrumentRuntime::CompiledCache::matches(const Entry& entry,
+                                                       const juce::String& definitionJson,
+                                                       const juce::String& definitionBaseDir) {
+    return entry.definition == definitionJson && entry.directory == definitionBaseDir;
+}
+
+void SonalloyInstrumentRuntime::CompiledCache::trimLocked() {
+    using EntryIterator = EntryMap::iterator;
+    std::vector<EntryIterator> unused;
+    for (auto entry = entries.begin(); entry != entries.end(); ++entry)
+        if (entry->second.compiled.use_count() == 1) unused.push_back(entry);
+    if (unused.size() <= maximumUnused) return;
+    std::sort(unused.begin(), unused.end(), [](const auto& left, const auto& right) {
+        return left->second.lastUsed < right->second.lastUsed;
+    });
+    for (std::size_t index = 0; index + maximumUnused < unused.size(); ++index)
+        entries.erase(unused[index]);
+}
+
+std::shared_ptr<SonalloyCompiledInstrument> SonalloyInstrumentRuntime::CompiledCache::compileOrGet(
+    const juce::String& definitionJson, const juce::String& definitionBaseDir,
+    const double sampleRate, const int blockSize, juce::String& error) {
+    const auto key = makeKey(definitionJson, definitionBaseDir, sampleRate, blockSize);
+    std::shared_ptr<CompileJob> job;
+    bool leading = false;
+    {
+        const std::lock_guard lock(mutex);
+        const auto found = entries.find(key);
+        if (found != entries.end() && matches(found->second, definitionJson, definitionBaseDir)) {
+            found->second.lastUsed = ++useCounter;
+            return found->second.compiled;
+        }
+        if (const auto pending = inFlight.find(key); pending != inFlight.end()) {
+            job = pending->second;
         } else {
-            ++it;
+            job = std::make_shared<CompileJob>();
+            inFlight.emplace(key, job);
+            leading = true;
         }
     }
+    if (!leading) {
+        std::unique_lock guard(job->mutex);
+        job->completed.wait(guard, [&job] { return job->done; });
+        if (job->compiled == nullptr) error = job->error;
+        return job->compiled;
+    }
+    const auto compiled =
+        compileDefinition(definitionJson, definitionBaseDir, sampleRate, blockSize, error);
+    {
+        const std::lock_guard lock(mutex);
+        inFlight.erase(key);
+        if (compiled != nullptr) {
+            entries.insert_or_assign(
+                key, Entry{definitionJson, definitionBaseDir, compiled, ++useCounter});
+            trimLocked();
+        }
+    }
+    {
+        const std::lock_guard lock(job->mutex);
+        job->compiled = compiled;
+        if (compiled == nullptr) job->error = error;
+        job->done = true;
+    }
+    job->completed.notify_all();
+    return compiled;
 }
 
 void SonalloyInstrumentRuntime::CompiledDeleter::operator()(
@@ -75,66 +173,11 @@ SonalloyInstrumentRuntime::SonalloyInstrumentRuntime(CompiledPtr compiled, Runti
 std::unique_ptr<SonalloyInstrumentRuntime> SonalloyInstrumentRuntime::create(
     const juce::String& definitionJson, const juce::String& definitionBaseDir,
     const double sampleRate, const int blockSize, juce::String& error, CompiledCache* cache) {
-    if (definitionJson.isEmpty() || definitionBaseDir.isEmpty() || !std::isfinite(sampleRate) ||
-        sampleRate <= 0.0 || blockSize <= 0) {
-        error = "Instrument definition or process specification is invalid.";
-        return nullptr;
-    }
-    CompiledPtr compiled;
-    if (cache != nullptr) {
-        auto found =
-            std::find_if(cache->entries.begin(), cache->entries.end(), [&](const auto& entry) {
-                return entry.definition == definitionJson && entry.directory == definitionBaseDir &&
-                       entry.sampleRate == sampleRate && entry.blockSize == blockSize;
-            });
-        if (found != cache->entries.end()) {
-            auto entry = std::move(*found);
-            cache->entries.erase(found);
-            compiled = entry.compiled;
-            cache->entries.push_back(std::move(entry));
-        }
-    }
-    if (compiled == nullptr) {
-        SonalloyDefinitionInfo definitionInfo{};
-        SonalloyDiagnostics* inspectDiagnosticsRaw = nullptr;
-        const auto inspectResult =
-            sonalloy_inspect_json(stringView(definitionJson), stringView(definitionBaseDir),
-                                  &definitionInfo, &inspectDiagnosticsRaw);
-        std::unique_ptr<SonalloyDiagnostics, DiagnosticsDeleter> inspectDiagnostics(
-            inspectDiagnosticsRaw);
-        if (inspectResult != SONALLOY_OK) {
-            error = diagnosticsSummary(inspectDiagnostics.get(), inspectResult);
-            return nullptr;
-        }
-        if (!acceptsRequiredInputChannels(definitionInfo.required_input_channels)) {
-            error =
-                "This instrument requires an audio input route that Riffra does not support yet.";
-            return nullptr;
-        }
-
-        const SonalloyProcessSpec compileSpec{
-            sampleRate,
-            static_cast<std::uint32_t>(blockSize),
-            definitionInfo.required_input_channels,
-            2,
-        };
-        SonalloyCompiledInstrument* compiledRaw = nullptr;
-        SonalloyDiagnostics* diagnosticsRaw = nullptr;
-        const auto result =
-            sonalloy_compile_json(stringView(definitionJson), stringView(definitionBaseDir),
-                                  compileSpec, &compiledRaw, &diagnosticsRaw);
-        std::unique_ptr<SonalloyDiagnostics, DiagnosticsDeleter> diagnostics(diagnosticsRaw);
-        compiled = CompiledPtr(compiledRaw, CompiledDeleter{});
-        if (result != SONALLOY_OK || compiled == nullptr) {
-            error = diagnosticsSummary(diagnostics.get(), result);
-            return nullptr;
-        }
-        if (cache != nullptr) {
-            cache->entries.push_back(
-                {definitionJson, definitionBaseDir, sampleRate, blockSize, compiled});
-            cache->trim();
-        }
-    }
+    const auto compiled =
+        cache != nullptr
+            ? cache->compileOrGet(definitionJson, definitionBaseDir, sampleRate, blockSize, error)
+            : compileDefinition(definitionJson, definitionBaseDir, sampleRate, blockSize, error);
+    if (compiled == nullptr) return nullptr;
     const SonalloyProcessSpec spec{sampleRate, static_cast<std::uint32_t>(blockSize),
                                    sonalloy_compiled_required_input_channels(compiled.get()), 2};
     const auto latency = static_cast<int>(
@@ -159,6 +202,45 @@ std::unique_ptr<SonalloyInstrumentRuntime> SonalloyInstrumentRuntime::create(
     }
     return std::unique_ptr<SonalloyInstrumentRuntime>(
         new SonalloyInstrumentRuntime(std::move(compiled), std::move(runtime), blockSize, latency));
+}
+
+SonalloyInstrumentRuntime::CompiledPtr SonalloyInstrumentRuntime::compileDefinition(
+    const juce::String& definitionJson, const juce::String& definitionBaseDir,
+    const double sampleRate, const int blockSize, juce::String& error) {
+    if (definitionJson.isEmpty() || definitionBaseDir.isEmpty() || !std::isfinite(sampleRate) ||
+        sampleRate <= 0.0 || blockSize <= 0) {
+        error = "Instrument definition or process specification is invalid.";
+        return nullptr;
+    }
+    SonalloyDefinitionInfo definitionInfo{};
+    SonalloyDiagnostics* inspectDiagnosticsRaw = nullptr;
+    const auto inspectResult =
+        sonalloy_inspect_json(stringView(definitionJson), stringView(definitionBaseDir),
+                              &definitionInfo, &inspectDiagnosticsRaw);
+    std::unique_ptr<SonalloyDiagnostics, DiagnosticsDeleter> inspectDiagnostics(
+        inspectDiagnosticsRaw);
+    if (inspectResult != SONALLOY_OK) {
+        error = diagnosticsSummary(inspectDiagnostics.get(), inspectResult);
+        return nullptr;
+    }
+    if (!acceptsRequiredInputChannels(definitionInfo.required_input_channels)) {
+        error = "This instrument requires an audio input route that Riffra does not support yet.";
+        return nullptr;
+    }
+    const SonalloyProcessSpec compileSpec{sampleRate, static_cast<std::uint32_t>(blockSize),
+                                          definitionInfo.required_input_channels, 2};
+    SonalloyCompiledInstrument* compiledRaw = nullptr;
+    SonalloyDiagnostics* diagnosticsRaw = nullptr;
+    const auto result =
+        sonalloy_compile_json(stringView(definitionJson), stringView(definitionBaseDir),
+                              compileSpec, &compiledRaw, &diagnosticsRaw);
+    std::unique_ptr<SonalloyDiagnostics, DiagnosticsDeleter> diagnostics(diagnosticsRaw);
+    CompiledPtr compiled(compiledRaw, CompiledDeleter{});
+    if (result != SONALLOY_OK || compiled == nullptr) {
+        error = diagnosticsSummary(diagnostics.get(), result);
+        return nullptr;
+    }
+    return compiled;
 }
 
 juce::String SonalloyInstrumentRuntime::diagnosticsSummary(
