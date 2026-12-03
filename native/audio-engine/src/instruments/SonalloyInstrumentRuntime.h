@@ -4,9 +4,15 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "InstrumentRuntime.h"
@@ -17,17 +23,74 @@ namespace riffra {
 /// Runs a compiled Riffra Sonalloy instrument through the pinned C API.
 class SonalloyInstrumentRuntime final : public InstrumentRuntime {
 public:
+    /// Compiled instruments shared by every runtime that uses the same definition
+    /// at the same process specification.
     class CompiledCache final {
     public:
+        /// Returns the shared compiled instrument for one process specification,
+        /// compiling it once even when several threads miss it at the same time.
+        ///
+        /// `error` receives the diagnostics of an invalid or failed definition.
+        [[nodiscard]] std::shared_ptr<SonalloyCompiledInstrument> compileOrGet(
+            const juce::String& definitionJson, const juce::String& definitionBaseDir,
+            double sampleRate, int blockSize, juce::String& error);
+
+        /// Drops unreferenced compilations built for older audio environments.
+        void trim();
+
+        /// Number of retained compiled instruments.
+        [[nodiscard]] std::size_t size() const;
+
+    private:
+        /// Identity of one compilation. Equality covers every field, so a hash
+        /// collision is verified against the definition text before it is reused.
+        struct Key final {
+            std::size_t definitionHash = 0;
+            std::size_t definitionBytes = 0;
+            std::size_t directoryHash = 0;
+            double sampleRate = 0.0;
+            int blockSize = 0;
+
+            bool operator==(const Key&) const noexcept = default;
+        };
+
+        struct KeyHash final {
+            [[nodiscard]] std::size_t operator()(const Key& key) const noexcept;
+        };
+
         struct Entry final {
             juce::String definition;
             juce::String directory;
-            double sampleRate;
-            int blockSize;
             std::shared_ptr<SonalloyCompiledInstrument> compiled;
         };
-        std::vector<Entry> entries;
-        void trim();
+
+        /// One compilation in progress that every waiting thread shares.
+        struct CompileJob final {
+            juce::String definition;
+            juce::String directory;
+            std::mutex mutex;
+            std::condition_variable completed;
+            std::shared_ptr<SonalloyCompiledInstrument> compiled;
+            juce::String error;
+            bool done = false;
+        };
+
+        using EntryMap = std::unordered_map<Key, Entry, KeyHash>;
+        using JobMap = std::unordered_map<Key, std::shared_ptr<CompileJob>, KeyHash>;
+
+        [[nodiscard]] static Key makeKey(const juce::String& definitionJson,
+                                         const juce::String& definitionBaseDir, double sampleRate,
+                                         int blockSize) noexcept;
+        [[nodiscard]] static bool matches(const Entry& entry, const juce::String& definitionJson,
+                                          const juce::String& definitionBaseDir);
+        /// Drops unreferenced compilations built for older audio environments. Requires the lock.
+        void trimLocked();
+
+        mutable std::mutex mutex;
+        EntryMap entries;
+        JobMap inFlight;
+        double activeSampleRate = 0.0;
+        int activeBlockSize = 0;
     };
     [[nodiscard]] static std::unique_ptr<SonalloyInstrumentRuntime> create(
         const juce::String& definitionJson, const juce::String& definitionBaseDir,
@@ -102,6 +165,10 @@ private:
     SonalloyInstrumentRuntime(CompiledPtr compiled, RuntimePtr runtime, int blockSize,
                               int latencySamples);
 
+    [[nodiscard]] static CompiledPtr compileDefinition(const juce::String& definitionJson,
+                                                       const juce::String& definitionBaseDir,
+                                                       double sampleRate, int blockSize,
+                                                       juce::String& error);
     [[nodiscard]] static juce::String diagnosticsSummary(const SonalloyDiagnostics* diagnostics,
                                                          SonalloyResult result);
     [[nodiscard]] bool appendMidiBytes(const std::uint8_t* data, std::size_t size,

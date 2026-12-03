@@ -20,6 +20,9 @@ public:
     [[nodiscard]] static std::unique_ptr<Vst3InstrumentRuntime> fromRack(
         std::unique_ptr<PluginRack> rack) noexcept;
 
+    /// Runs silent warm-up blocks to settle lazy DSP initialization before realtime playback.
+    void warmUp(double sampleRate, int blockSize) noexcept;
+
     ~Vst3InstrumentRuntime() override = default;
 
     [[nodiscard]] bool isLoaded() const noexcept override;

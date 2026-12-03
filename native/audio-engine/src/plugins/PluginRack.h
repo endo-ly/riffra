@@ -241,6 +241,8 @@ private:
         PluginProcessingMode mode, bool sidechainInput, ProcessorLayout& layout);
     void adoptProcessorLayout(const ProcessorLayout& layout, int blockSize) noexcept;
     bool applyStateData(const juce::String& base64, juce::String& error) noexcept;
+    /// Reads the current normalized value of every parameter. The caller holds pluginLock.
+    [[nodiscard]] std::vector<float> currentParameterValues() const;
     void applyQueuedParameterChanges() noexcept;
     void applyAutomation(std::span<PluginParameterAutomation> bindings, std::int64_t timelineSample,
                          bool playing) noexcept;
@@ -290,7 +292,6 @@ private:
         juce::Optional<PositionInfo> getPosition() const override { return position; }
         PositionInfo position;
     } playHead;
-    juce::AudioPluginFormatManager formatManager;
     std::unique_ptr<juce::AudioProcessor> plugin;
     std::unique_ptr<ParameterQueue> parameterQueue;
     juce::AudioBuffer<float> auxInputBuffer;
@@ -332,6 +333,9 @@ private:
     std::size_t activeBindingCount = 0;
     mutable std::optional<PluginStateSpec> staticState;
     mutable std::atomic<bool> staticStateDirty{true};
+    /// False while the retained static projection was restored from opaque state and its
+    /// parameter values have not been read back from the plugin yet.
+    mutable bool staticParameterValuesLoaded = true;
 };
 
 /// Captures the persisted state of one prepared rack on the Message Thread,

@@ -117,13 +117,13 @@ pub(super) fn dispatch(
                 .project_store
                 .create(params.name)
                 .map_err(|error| command_error(error.to_string()))?;
-            activate_project(state, writer, &summary.project_id, ProjectOperation::Create)
+            activate_project(state, writer, &summary.project_id)
         }
         ProjectCommand::ProjectOpen(params) => {
             let writer = writer.as_mut().expect("project mutation holds the writer");
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
-            activate_project(state, writer, &params.project_id, ProjectOperation::Open)
+            activate_project(state, writer, &params.project_id)
         }
         ProjectCommand::ProjectDelete(params) => {
             state
@@ -180,12 +180,7 @@ pub(super) fn dispatch(
                 .project_store
                 .create_from_session(&imported.session)
                 .map_err(|error| command_error(error.to_string()))?;
-            let result = activate_project(
-                state,
-                writer,
-                &summary.project_id,
-                ProjectOperation::ImportScore,
-            );
+            let result = activate_project(state, writer, &summary.project_id);
             if result.is_ok() {
                 imported.retain();
             } else if let Err(error) = state.project_store.delete(&summary.project_id) {
@@ -208,35 +203,7 @@ pub(super) fn dispatch(
                 .project_store
                 .create_from_session(&session)
                 .map_err(|error| command_error(error.to_string()))?;
-            activate_project(state, writer, &summary.project_id, ProjectOperation::Import)
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ProjectOperation {
-    Create,
-    Open,
-    Import,
-    ImportScore,
-}
-
-impl ProjectOperation {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Create => "Project creation",
-            Self::Open => "Project opening",
-            Self::Import => "Project import",
-            Self::ImportScore => "Score import",
-        }
-    }
-
-    const fn command(self) -> &'static str {
-        match self {
-            Self::Create => "project.create",
-            Self::Open => "project.open",
-            Self::Import => "project.import",
-            Self::ImportScore => "project.import-score",
+            activate_project(state, writer, &summary.project_id)
         }
     }
 }
@@ -257,23 +224,17 @@ fn ensure_switch_allowed(state: &HostState) -> Result<(), ProtocolError> {
     Ok(())
 }
 
+/// Switches the active Project without waiting for its audio graph.
+///
+/// Playback stops so the previous Project cannot keep sounding, then the new
+/// canonical state is published and its graph is projected asynchronously.
+/// Progress and failure of that projection travel through
+/// `RuntimeProjectionStatus`, and the previous graph stays active until the new
+/// one is promoted.
 fn activate_project(
     state: &HostState,
     writer: &mut super::open_project::ProjectWriter<'_>,
     project_id: &str,
-    operation: ProjectOperation,
-) -> Result<(ControlOutput, u64), ProtocolError> {
-    if state.safe_mode {
-        return activate_project_inner(state, writer, project_id, operation);
-    }
-    state.run_audio_transition(|state| activate_project_inner(state, writer, project_id, operation))
-}
-
-fn activate_project_inner(
-    state: &HostState,
-    writer: &mut super::open_project::ProjectWriter<'_>,
-    project_id: &str,
-    operation: ProjectOperation,
 ) -> Result<(ControlOutput, u64), ProtocolError> {
     if !state.safe_mode {
         state
@@ -283,68 +244,26 @@ fn activate_project_inner(
     }
     state.take_closing_plugin_changes(writer)?;
     let prepared = projects::prepare(&state.project_store, project_id).map_err(command_error)?;
-    let previous_canonical = writer.project().core.canonical_state();
-    let previous_project_id = previous_canonical.project_id.clone();
-
-    let candidate_key = if state.safe_mode {
-        None
-    } else {
-        let candidate_key =
-            project_projection_key(previous_canonical.sequence, &prepared.loaded.session);
-        if let Err(error) = apply_project_runtime_candidate(
-            state,
-            project_id,
-            &prepared.loaded.session,
-            candidate_key,
-        ) {
-            return Err(project_switch_failure(
-                state,
-                &previous_project_id,
-                &previous_canonical,
-                project_id,
-                error,
-                operation,
-            ));
-        }
-        Some(candidate_key)
-    };
-
-    let previous_canonical = writer.project().core.canonical_state();
-
-    if let Some(candidate_key) = candidate_key
-        && let Err(error) = state.runtime.commit_candidate_as_canonical(candidate_key)
-    {
-        return Err(project_switch_failure(
-            state,
-            &previous_project_id,
-            &previous_canonical,
-            project_id,
-            super::audio::graph_failed(format!(
-                "Project runtime candidate could not be committed: {error}"
-            )),
-            operation,
-        ));
+    if !state.safe_mode {
+        state
+            .runtime
+            .stop_and_discard_play_intent()
+            .map_err(super::control::runtime_error)?;
     }
-
+    let previous_sequence = writer.project().core.canonical_state().sequence;
     let next = super::open_project::OpenProject {
         storage: prepared.storage,
         core: riffra_core::AppCore::new(
             project_id.to_owned(),
             prepared.loaded.session,
-            previous_canonical.sequence + 1,
+            previous_sequence + 1,
         ),
         recovered_from_generation: prepared.loaded.recovered_from_generation,
     };
-    if let Err(error) = state.project_store.write_workspace(project_id) {
-        return Err(project_switch_failure(
-            state,
-            &previous_project_id,
-            &previous_canonical,
-            project_id,
-            command_error(error.to_string()),
-            operation,
-        ));
-    }
+    state
+        .project_store
+        .write_workspace(project_id)
+        .map_err(|error| command_error(error.to_string()))?;
     writer.replace(next);
     let snapshot = state.project.read();
     let activation = ProjectActivationResult {
@@ -619,54 +538,6 @@ fn ensure_recording_idle(state: &HostState) -> Result<(), ProtocolError> {
     Ok(())
 }
 
-fn project_switch_failure(
-    state: &HostState,
-    previous_project_id: &str,
-    previous_canonical: &CanonicalState,
-    failed_project_id: &str,
-    failure: ProtocolError,
-    operation: ProjectOperation,
-) -> ProtocolError {
-    let cause = serde_json::to_value(&failure).unwrap_or(Value::Null);
-    match apply_project_runtime_transition(state, previous_canonical, previous_project_id) {
-        Ok(()) => {
-            let details = serde_json::json!({
-                "domain": "project",
-                "kind": "projectSwitchFailed",
-                "operation": operation.command(),
-                "projectId": failed_project_id,
-                "restoredProjectId": previous_project_id,
-                "cause": cause,
-            });
-            ProtocolError::new(
-                ErrorCode::CommandFailed,
-                format!("{} failed: {}", operation.label(), failure.message),
-            )
-            .with_details(details)
-        }
-        Err(restore_error) => {
-            let message = format!(
-                "{} failed: {}; previous Project audio could not be restored: {}",
-                operation.label(),
-                failure.message,
-                restore_error.message,
-            );
-            super::audio::graph_failed(message.clone()).with_details(serde_json::json!({
-                "domain": "audioRuntime",
-                "kind": "graphFailed",
-                "message": message,
-                "operation": operation.command(),
-                "projectSwitch": {
-                    "projectId": failed_project_id,
-                    "restoredProjectId": previous_project_id,
-                },
-                "cause": cause,
-                "restoreError": serde_json::to_value(restore_error).unwrap_or(Value::Null),
-            }))
-        }
-    }
-}
-
 pub(super) fn apply_project_runtime_transition(
     state: &HostState,
     canonical: &CanonicalState,
@@ -791,13 +662,7 @@ mod tests {
             },
         ));
 
-        super::activate_project_inner(
-            &state,
-            &mut writer,
-            &project_id,
-            super::ProjectOperation::Open,
-        )
-        .unwrap();
+        super::activate_project(&state, &mut writer, &project_id).unwrap();
         let plugin = &writer
             .project()
             .core

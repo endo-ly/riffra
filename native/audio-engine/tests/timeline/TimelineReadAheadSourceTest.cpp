@@ -26,6 +26,30 @@ TEST(TimelineReadAheadSourceTest, ReportsReadFailures) {
     EXPECT_FALSE(source.ready(128));
 }
 
+TEST(TimelineReadAheadSourceTest, PrimesTheFirstBlockBeforeTheWorkerStarts) {
+    // Arrange
+    test::TemporaryDirectory directory;
+    const auto path = directory.get().getChildFile("primed.wav");
+    ASSERT_TRUE(writePcmWave(path, 48'000, 1, 96'000, 8'000));
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    auto reader = std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(path));
+    ASSERT_NE(reader, nullptr);
+    juce::TimeSliceThread worker("test read ahead");
+    TimelineReadAheadSource source(std::move(reader), worker, 4096);
+    source.setNextReadPosition(2048);
+
+    // Act
+    ASSERT_TRUE(source.primeInitial(1024));
+
+    // Assert
+    EXPECT_TRUE(source.ready(1024));
+    EXPECT_FALSE(source.failed());
+    juce::AudioBuffer<float> block(2, 1024);
+    source.getNextAudioBlock({&block, 0, 1024});
+    EXPECT_GT(block.findMinMax(0, 0, 1024).getStart(), 0.2f);
+}
+
 TEST(TimelineReadAheadSourceTest, StreamsHighRateAudioWithoutDroppingBlocks) {
     test::TemporaryDirectory directory;
     const auto path = directory.get().getChildFile("high-rate.wav");

@@ -129,20 +129,14 @@ describe('project', () => {
     expect(result.current.session?.projectName).toBe('Next');
   });
 
-  it('reports a Project operation failure with its native context', async () => {
+  it('reports a Project operation failure with its label and native message', async () => {
     const api = createFakeNativeApi();
     const initialBoot: BootstrapState = {
       ...api.bootstrapState,
       projectState: defaultProjectState(),
     };
-    const structuredMessage = 'Project opening failed: audio definition schema is unsupported.';
-    api.setFailure(
-      'openProject',
-      new NativeCommandError({
-        message: structuredMessage,
-        details: { kind: 'projectSwitchFailed', operation: 'project.open' },
-      }),
-    );
+    const nativeMessage = 'audio definition schema is unsupported.';
+    api.setFailure('openProject', new NativeCommandError({ message: nativeMessage }));
     api.setFailure('createProject', new NativeCommandError({ message: 'disk full' }));
     const { result } = renderHook(() => {
       return useTestProject(api, initialBoot);
@@ -153,7 +147,7 @@ describe('project', () => {
         result.current.openProject('01900000-0000-7000-8000-000000000002'),
       ).resolves.toBeNull();
     });
-    expect(result.current.projectError).toBe(structuredMessage);
+    expect(result.current.projectError).toBe(`Project opening failed: ${nativeMessage}`);
 
     await act(async () => {
       await expect(result.current.createProject()).resolves.toBeNull();

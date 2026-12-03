@@ -203,6 +203,19 @@ bool PluginRack::applyStateData(const juce::String& base64, juce::String& error)
     return true;
 }
 
+std::vector<float> PluginRack::currentParameterValues() const {
+    const auto& parameters = plugin->getParameters();
+    std::vector<float> values;
+    values.reserve(static_cast<std::size_t>(parameters.size()));
+    for (int index = 0; index < parameters.size(); ++index) {
+        const auto* parameter = parameters[index];
+        values.push_back(parameter != nullptr
+                             ? latestParameterValue(static_cast<std::size_t>(index), *parameter)
+                             : 0.0f);
+    }
+    return values;
+}
+
 bool PluginRack::applyPersistedState(const PluginStateSpec& state, juce::String& error,
                                      const PluginLoadObserver& observer) noexcept {
     if (isAutomationActive()) {
@@ -273,27 +286,15 @@ bool PluginRack::applyPersistedState(const PluginStateSpec& state, juce::String&
         }
     }
     setBypassed(state.bypassed);
-    try {
+    {
         const juce::SpinLock::ScopedLockType lock(pluginLock);
-        if (restoresOpaqueState) {
-            const auto& parameters = plugin->getParameters();
-            staticProjection.parameterValues.clear();
-            staticProjection.parameterValues.reserve(static_cast<std::size_t>(parameters.size()));
-            for (int index = 0; index < parameters.size(); ++index) {
-                const auto* parameter = parameters[index];
-                staticProjection.parameterValues.push_back(
-                    parameter != nullptr
-                        ? latestParameterValue(static_cast<std::size_t>(index), *parameter)
-                        : 0.0f);
-            }
-        }
         staticState = std::move(staticProjection);
         // A plugin may omit restore inputs when serializing its state. Retain
         // the restored opaque data until an edit requires a new capture.
         staticStateDirty.store(!restoresOpaqueState, std::memory_order_release);
-    } catch (...) {
-        error = "plugin static state projection could not be retained";
-        return false;
+        // Opaque restoration already applied the values, so they are read back on first
+        // demand rather than walking thousands of parameter automation hooks on load.
+        staticParameterValuesLoaded = !restoresOpaqueState;
     }
     return true;
 }
@@ -306,6 +307,17 @@ std::optional<PluginStateSpec> PluginRack::persistedState(juce::String& error) c
     }
     if (staticState &&
         (!staticStateDirty.load(std::memory_order_acquire) || isAutomationActive())) {
+        // Reading parameters under automation would capture transient lane values, so a
+        // restored projection is materialized only outside automation read.
+        if (!staticParameterValuesLoaded && !isAutomationActive()) {
+            try {
+                staticState->parameterValues = currentParameterValues();
+                staticParameterValuesLoaded = true;
+            } catch (...) {
+                error = "VST3 parameter state capture failed.";
+                return std::nullopt;
+            }
+        }
         auto result = *staticState;
         result.bypassed = bypassed.load(std::memory_order_acquire);
         return result;
@@ -316,6 +328,7 @@ std::optional<PluginStateSpec> PluginRack::persistedState(juce::String& error) c
         plugin->getStateInformation(state);
         if (!state.isEmpty())
             result.stateData = juce::Base64::toBase64(state.getData(), state.getSize());
+        result.parameterValues = currentParameterValues();
     } catch (const std::exception& exception) {
         error = "VST3 state capture raised an exception: " + juce::String(exception.what());
         return std::nullopt;
@@ -323,18 +336,11 @@ std::optional<PluginStateSpec> PluginRack::persistedState(juce::String& error) c
         error = "VST3 state capture failed with an unknown exception.";
         return std::nullopt;
     }
-    const auto& parameters = plugin->getParameters();
-    result.parameterValues.reserve(static_cast<std::size_t>(parameters.size()));
-    for (int index = 0; index < parameters.size(); ++index) {
-        const auto* parameter = parameters[index];
-        result.parameterValues.push_back(
-            parameter != nullptr ? latestParameterValue(static_cast<std::size_t>(index), *parameter)
-                                 : 0.0f);
-    }
     result.bypassed = bypassed.load(std::memory_order_acquire);
     if (staticState) {
         staticState = result;
         staticStateDirty.store(false, std::memory_order_release);
+        staticParameterValuesLoaded = true;
     }
     return result;
 }

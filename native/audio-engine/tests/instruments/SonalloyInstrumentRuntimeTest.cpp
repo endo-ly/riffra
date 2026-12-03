@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <thread>
 #include <vector>
 
 #if defined(_MSC_VER) && defined(_DEBUG)
@@ -528,26 +530,62 @@ TEST(SonalloyInstrumentRuntimeTest, ResolvesNativeParameterValuesAndRejectsStale
     EXPECT_FLOAT_EQ(maximumMagnitude(output), 0.0f);
 }
 
-TEST(SonalloyInstrumentRuntimeTest, RetainsLiveCompiledInstrumentsWhenEvictingUnusedEntries) {
+TEST(SonalloyInstrumentRuntimeTest, RetainsLiveCompiledInstrumentsWhenTrimmingStaleEnvironments) {
+    // Arrange
     const auto directory = test::builtInPresetDirectory("BASS-001");
     const auto definition = directory.getChildFile("definition.json").loadFileAsString();
     SonalloyInstrumentRuntime::CompiledCache cache;
     juce::String error;
-    auto active = SonalloyInstrumentRuntime::create(definition, directory.getFullPathName(), 48'000,
-                                                    256, error, &cache);
-    ASSERT_NE(active, nullptr) << error;
-    for (int index = 1; index <= 10; ++index) {
-        auto runtime = SonalloyInstrumentRuntime::create(
-            definition + juce::String::repeatedString(" ", index), directory.getFullPathName(),
-            48'000, 256, error, &cache);
-        ASSERT_NE(runtime, nullptr) << error;
+    auto staleLive = SonalloyInstrumentRuntime::create(definition, directory.getFullPathName(),
+                                                       44'100, 256, error, &cache);
+    ASSERT_NE(staleLive, nullptr) << error;
+    {
+        auto staleUnused = SonalloyInstrumentRuntime::create(
+            definition + " ", directory.getFullPathName(), 44'100, 256, error, &cache);
+        ASSERT_NE(staleUnused, nullptr) << error;
     }
+    {
+        auto currentUnused = SonalloyInstrumentRuntime::create(
+            definition, directory.getFullPathName(), 48'000, 256, error, &cache);
+        ASSERT_NE(currentUnused, nullptr) << error;
+    }
+
+    // Act
     cache.trim();
-    EXPECT_EQ(cache.entries.size(), 9u);
-    EXPECT_TRUE(active->isLoaded());
-    active.reset();
+
+    // Assert: unreferenced entries from the old environment are dropped while live and current
+    // environment entries stay.
+    EXPECT_EQ(cache.size(), 2u);
+    EXPECT_TRUE(staleLive->isLoaded());
+    staleLive.reset();
     cache.trim();
-    EXPECT_EQ(cache.entries.size(), 8u);
+    EXPECT_EQ(cache.size(), 1u);
+}
+
+TEST(SonalloyInstrumentRuntimeTest, CompilesOneDefinitionForConcurrentRuntimes) {
+    // Arrange
+    const auto directory = test::builtInPresetDirectory("BASS-001");
+    const auto definition = directory.getChildFile("definition.json").loadFileAsString();
+    SonalloyInstrumentRuntime::CompiledCache cache;
+    std::vector<std::unique_ptr<SonalloyInstrumentRuntime>> runtimes(8);
+    std::vector<juce::String> errors(8);
+    std::vector<std::thread> workers;
+    workers.reserve(runtimes.size());
+
+    // Act
+    for (std::size_t slot = 0; slot < runtimes.size(); ++slot)
+        workers.emplace_back([&, slot] {
+            runtimes[slot] = SonalloyInstrumentRuntime::create(
+                definition, directory.getFullPathName(), 48'000, 256, errors[slot], &cache);
+        });
+    for (auto& worker : workers) worker.join();
+
+    // Assert
+    for (std::size_t slot = 0; slot < runtimes.size(); ++slot) {
+        ASSERT_NE(runtimes[slot], nullptr) << errors[slot];
+        EXPECT_TRUE(runtimes[slot]->isLoaded());
+    }
+    EXPECT_EQ(cache.size(), 1u);
 }
 
 TEST(SonalloyInstrumentRuntimeTest, AveragesStereoExternalInputForMonoWithoutOutputAliasing) {
@@ -572,11 +610,11 @@ TEST(SonalloyInstrumentRuntimeTest, AveragesStereoExternalInputForMonoWithoutOut
     ASSERT_NE(averaged, nullptr) << error;
     ASSERT_NE(silent, nullptr) << error;
     ASSERT_NE(driven, nullptr) << error;
-    ASSERT_EQ(cache.entries.size(), 1u);
+    ASSERT_EQ(cache.size(), 1u);
     auto differentBlockSize = SonalloyInstrumentRuntime::create(text, directory.getFullPathName(),
                                                                 48'000, 512, error, &cache);
     ASSERT_NE(differentBlockSize, nullptr) << error;
-    ASSERT_EQ(cache.entries.size(), 2u);
+    ASSERT_EQ(cache.size(), 2u);
     ASSERT_EQ(averaged->requiredInputChannels(), 1u);
     juce::AudioBuffer<float> input(2, 256), zero(2, 256), coherent(2, 256);
     for (int sample = 0; sample < 256; ++sample) {

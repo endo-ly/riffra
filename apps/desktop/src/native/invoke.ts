@@ -32,26 +32,6 @@ export class NativeCommandError extends Error {
         : 'commandFailed';
     this.details = payload ? (payload as NativeCommandErrorPayload).details : undefined;
   }
-
-  get kind(): string | undefined {
-    if (typeof this.details !== 'object' || this.details === null) return undefined;
-    const kind = (this.details as { kind?: unknown }).kind;
-    return typeof kind === 'string' ? kind : undefined;
-  }
-
-  get isProjectSwitchFailure(): boolean {
-    if (typeof this.details !== 'object' || this.details === null) return false;
-    const details = this.details as {
-      kind?: unknown;
-      projectSwitch?: unknown;
-    };
-    return (
-      details.kind === 'projectSwitchFailed' ||
-      (details.kind === 'graphFailed' &&
-        typeof details.projectSwitch === 'object' &&
-        details.projectSwitch !== null)
-    );
-  }
 }
 
 export async function invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {

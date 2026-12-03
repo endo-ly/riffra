@@ -106,20 +106,20 @@ Hostに頼める操作(Control Command)は、`riffra-runtime` の `api` モジ�
 
 DesktopのActive Projectは初期bootstrapと `ProjectActivationResult` で確定する。`ProjectState` の一覧応答と名称更新イベントは一覧情報を更新し、現在のActive Project IDを維持する。
 
-| イベント                    | ペイロード                | 意味                                                                                                                        |
-| --------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `runtime-startup-finished`  | `RuntimeStartupFinished`  | スタートアップ時のランタイム初期化完了(セーフモードでは即通知)                                                              |
-| `audio-status`              | `AudioStatus`             | デバイス、コールバック、安全ミュート理由、MIDI、Preview、音声診断の状態                                                     |
-| `audio-meters`              | `AudioMeterFrame`         | Project ID、入力・出力ピーク、無効サンプル数、ミュート理由(高頻度)                                                          |
-| `transport-status`          | `TransportStatus`         | Transportの状態と再生位置、audio clock、現役グラフのsample rate、適用済み命令番号、録音状態、armed track、instrument faults |
-| `runtime-projection-status` | `RuntimeProjectionStatus` | 非同期のランタイム投影状態、現役投影の診断、エラーコード、世代・音声環境revision(queued / preparing / active / failed)      |
-| `runtime-restarted`         | `RuntimeRestarted`        | サイドカー再起動(世代番号)。RustがCoreの最新スナップショットを再投影する                                                    |
-| `canonical-state-changed`   | `CanonicalState`          | GUI以外のHost操作を含む正準セッション、シーケンス、履歴の変更                                                               |
-| `recording-finalized`       | `RecordingFinalized`      | Native処理後の録音Asset登録とArrangement確定の完了結果                                                                      |
-| `project-state-changed`     | `ProjectState`            | Projectの作成・改名・Importによる一覧の変更                                                                                 |
-| `project-activated`         | `ProjectActivationResult` | Project切替の完了。Active Projectの一覧、CanonicalState、RecoveryStateを一括で通知する                                      |
-| `score-sync-status-changed` | `ScoreSyncStatus`         | リンクされたScore YAMLの同期状態(未リンク / 正常 / 読み込み中 / 失敗)、対象Projectとパス、受理したsequence、最新の診断      |
-| `rig-state-changed`         | `RigState`                | Host所有のリグ一覧、演奏中のリグ、最後に鳴らしたリグ。Projectの正準状態とは独立して変更される                               |
+| イベント                    | ペイロード                | 意味                                                                                                                                                                                          |
+| --------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime-startup-finished`  | `RuntimeStartupFinished`  | スタートアップ時のランタイム初期化完了(セーフモードでは即通知)                                                                                                                                |
+| `audio-status`              | `AudioStatus`             | デバイス、コールバック、安全ミュート理由、MIDI、Preview、音声診断の状態                                                                                                                       |
+| `audio-meters`              | `AudioMeterFrame`         | Project ID、入力・出力ピーク、無効サンプル数、ミュート理由(高頻度)                                                                                                                            |
+| `transport-status`          | `TransportStatus`         | Transportの状態と再生位置、audio clock、現役グラフのsample rate、適用済み命令番号、録音状態、armed track、instrument faults                                                                   |
+| `runtime-projection-status` | `RuntimeProjectionStatus` | 非同期のランタイム投影状態、現役投影の診断、エラーコード、世代・音声環境revision(queued / preparing / active / failed)                                                                        |
+| `runtime-restarted`         | `RuntimeRestarted`        | サイドカー再起動(世代番号)。RustがCoreの最新スナップショットを再投影する                                                                                                                      |
+| `canonical-state-changed`   | `CanonicalState`          | GUI以外のHost操作を含む正準セッション、シーケンス、履歴の変更                                                                                                                                 |
+| `recording-finalized`       | `RecordingFinalized`      | Native処理後の録音Asset登録とArrangement確定の完了結果                                                                                                                                        |
+| `project-state-changed`     | `ProjectState`            | Projectの作成・改名・Importによる一覧の変更                                                                                                                                                   |
+| `project-activated`         | `ProjectActivationResult` | Project切替の確定。Active Projectの一覧、CanonicalState、RecoveryStateを一括で通知する。音声グラフの投影はこの通知を待たずに非同期で進み、進捗と成否は `runtime-projection-status` で通知する |
+| `score-sync-status-changed` | `ScoreSyncStatus`         | リンクされたScore YAMLの同期状態(未リンク / 正常 / 読み込み中 / 失敗)、対象Projectとパス、受理したsequence、最新の診断                                                                        |
+| `rig-state-changed`         | `RigState`                | Host所有のリグ一覧、演奏中のリグ、最後に鳴らしたリグ。Projectの正準状態とは独立して変更される                                                                                                 |
 
 `audio-meters` はRuntime投影が属する `projectId`、`outputPeakLeft` / `outputPeakRight`、`trackMeters` と `busMeters`(チャンネルID、左右Peak/RMS)を含む。Desktopは現在のActive Projectと `projectId` が一致するframeだけを採用し、Project切替後は旧Projectの値が描画状態へ戻ることがない。高頻度メーターのTrackデータは、低頻度 `audio-status` の到着でも保持される。
 

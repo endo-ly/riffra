@@ -128,7 +128,7 @@ impl HostState {
         self.audio
             .set_engine_transition_mute(true)
             .map_err(|error| format!("audio transition could not be muted: {error}"))?;
-        if let Err(error) = self.runtime.stop_for_audio_environment() {
+        if let Err(error) = self.runtime.stop_and_discard_play_intent() {
             let finish_error = self.end_audio_transition().err();
             return Err(match finish_error {
                 Some(finish_error) => format!(

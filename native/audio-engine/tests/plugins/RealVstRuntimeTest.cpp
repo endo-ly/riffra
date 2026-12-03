@@ -48,8 +48,17 @@ int main(int argc, char** argv) {
         juce::String error;
         const auto instrument = riffra::Vst3InstrumentRuntime::create(
             argv[2], 44'100.0, 64, riffra::PluginProcessingMode::realtime, {}, error);
-        if (!instrument || instrument->vst3Rack()->status().processedBlocks * 64 < 88'200) {
-            std::cerr << "realtime instrument warm-up did not complete: " << error << '\n';
+        if (!instrument) {
+            std::cerr << "realtime instrument did not load: " << error << '\n';
+            return 1;
+        }
+        if (instrument->vst3Rack()->status().processedBlocks != 0) {
+            std::cerr << "instrument processed audio before warm-up\n";
+            return 1;
+        }
+        instrument->warmUp(44'100.0, 64);
+        if (instrument->vst3Rack()->status().processedBlocks != 8) {
+            std::cerr << "realtime instrument warm-up processed unexpected block count\n";
             return 1;
         }
     }

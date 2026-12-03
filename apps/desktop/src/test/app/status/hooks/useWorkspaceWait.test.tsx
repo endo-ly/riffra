@@ -31,7 +31,7 @@ function restoring(api: ReturnType<typeof createFakeNativeApi>): RuntimeProjecti
 
 describe('useWorkspaceWait', () => {
   it('reports the instrument load while a Project is still opening', () => {
-    // Arrange: opening a Project returns only after its instruments are loaded.
+    // Arrange: the Project's graph is projected after its switch is committed.
     const api = createFakeNativeApi();
     api.setResponse('openProject', new Promise<ProjectActivationResult>(() => undefined));
     const store = createTestSessionStore(api);
