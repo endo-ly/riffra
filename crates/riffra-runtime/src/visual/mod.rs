@@ -10,6 +10,7 @@ mod harmony;
 
 use crate::api::output::VisualExport;
 use crate::api::params::ProjectExportVisualParams;
+use crate::fs_atomic;
 use crate::render::entire_arrangement_end_tick;
 use crate::score::scale;
 use crate::score_yaml::linked::LinkedScore;
@@ -21,7 +22,7 @@ use riffra_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use ts_rs::TS;
 
 /// The version of the snapshot contract.
@@ -29,6 +30,9 @@ const SCHEMA_VERSION: u32 = 1;
 
 /// The file an export writes the snapshot to.
 const SNAPSHOT_FILE: &str = "visual.json";
+
+/// The prefix of the hidden staging directory an export writes into before publishing.
+const STAGING_PREFIX: &str = ".riffra-visual-export-";
 
 /// The Showcase renderer bundle an export requires among the shipped resources.
 const RENDERER_FILE: &str = "visual-renderer.js";
@@ -59,30 +63,109 @@ pub(crate) fn export(
             showcase_resources_root.display()
         ));
     }
-    write_export(&snapshot, showcase_resources_root, &params.path)
-        .map_err(|error| format!("could not write visual export: {error}"))?;
+    match write_export(&snapshot, showcase_resources_root, &params.path) {
+        Ok(()) => {}
+        Err(WriteExportError::DestinationExists) => {
+            return Err(format!(
+                "visual export folder already exists: {}",
+                params.path.display()
+            ));
+        }
+        Err(WriteExportError::Io(error)) => {
+            return Err(format!("could not write visual export: {error}"));
+        }
+    }
     Ok(VisualExport {
         path: params.path.to_string_lossy().into_owned(),
     })
+}
+
+enum WriteExportError {
+    DestinationExists,
+    Io(std::io::Error),
+}
+
+impl From<std::io::Error> for WriteExportError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
 }
 
 fn write_export(
     snapshot: &VisualSnapshot,
     showcase_resources_root: &Path,
     folder: &Path,
-) -> std::io::Result<()> {
-    std::fs::create_dir_all(folder)?;
+) -> Result<(), WriteExportError> {
+    let destination = folder.components().collect::<PathBuf>();
+    let parent = match destination.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    std::fs::create_dir_all(parent)?;
+    let staging = StagingExport::create(parent)?;
     std::fs::write(
-        folder.join(SNAPSHOT_FILE),
+        staging.path.join(SNAPSHOT_FILE),
         serde_json::to_vec_pretty(snapshot).map_err(std::io::Error::other)?,
     )?;
     for entry in std::fs::read_dir(showcase_resources_root)? {
         let entry = entry?;
         if entry.file_type()?.is_file() {
-            std::fs::copy(entry.path(), folder.join(entry.file_name()))?;
+            std::fs::copy(entry.path(), staging.path.join(entry.file_name()))?;
         }
     }
+    staging.publish(&destination).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            WriteExportError::DestinationExists
+        } else {
+            WriteExportError::Io(error)
+        }
+    })?;
     Ok(())
+}
+
+/// A hidden directory an export fills before renaming it into place.
+struct StagingExport {
+    path: PathBuf,
+    published: bool,
+}
+
+impl StagingExport {
+    fn create(parent: &Path) -> std::io::Result<Self> {
+        loop {
+            let path = parent.join(format!("{STAGING_PREFIX}{}.tmp", uuid::Uuid::now_v7()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => {
+                    return Ok(Self {
+                        path,
+                        published: false,
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn publish(mut self, destination: &Path) -> std::io::Result<()> {
+        fs_atomic::rename_without_replace(&self.path, destination)?;
+        self.published = true;
+        Ok(())
+    }
+}
+
+impl Drop for StagingExport {
+    fn drop(&mut self) {
+        if !self.published
+            && let Err(error) = std::fs::remove_dir_all(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::error!(
+                %error,
+                path = %self.path.display(),
+                "visual export staging directory cleanup failed"
+            );
+        }
+    }
 }
 
 /// Builds the visual snapshot of the active Project.
@@ -1037,6 +1120,26 @@ mod tests {
             std::fs::read(folder.join("OFL-Inter.txt")).unwrap(),
             b"license"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn staging_publish_failure_keeps_the_destination_and_removes_the_staging_directory() {
+        // Arrange
+        let root = temp_dir("export-publish");
+        let destination = root.join("out");
+        std::fs::write(&destination, b"occupied").unwrap();
+        let staging = StagingExport::create(&root).unwrap();
+        let staging_path = staging.path.clone();
+        std::fs::write(staging_path.join(SNAPSHOT_FILE), b"staged").unwrap();
+
+        // Act
+        let result = staging.publish(&destination);
+
+        // Assert
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&destination).unwrap(), b"occupied");
+        assert!(!staging_path.exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

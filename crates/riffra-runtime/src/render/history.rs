@@ -3,6 +3,7 @@ use crate::api::output::{
     RenderHistoryEntry, RenderKind,
 };
 use crate::asset;
+use crate::fs_atomic;
 use riffra_core::{AssetId, CreativeSession};
 use std::{
     collections::BTreeSet,
@@ -1389,7 +1390,7 @@ impl TemporaryRenderExport {
 
     fn publish(mut self, destination: &Path) -> io::Result<()> {
         drop(self.file.take());
-        rename_without_replace(&self.path, destination)?;
+        fs_atomic::rename_without_replace(&self.path, destination)?;
         self.published = true;
         Ok(())
     }
@@ -1406,50 +1407,6 @@ impl Drop for TemporaryRenderExport {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn rename_without_replace(source: &Path, destination: &Path) -> io::Result<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
-
-    renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE).map_err(io::Error::from)
-}
-
-#[cfg(windows)]
-fn rename_without_replace(source: &Path, destination: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-
-    let source = source.as_os_str().encode_wide().collect::<Vec<_>>();
-    let destination = destination.as_os_str().encode_wide().collect::<Vec<_>>();
-    if source.contains(&0) || destination.contains(&0) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "render output path contains a null character",
-        ));
-    }
-    let source = source
-        .into_iter()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let destination = destination
-        .into_iter()
-        .chain(std::iter::once(0))
-        .collect::<Vec<_>>();
-    let moved = unsafe {
-        windows_sys::Win32::Storage::FileSystem::MoveFileW(source.as_ptr(), destination.as_ptr())
-    };
-    if moved == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn rename_without_replace(_source: &Path, _destination: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "atomic no-replace file finalization is unavailable on this platform",
-    ))
-}
 #[cfg(test)]
 mod tests {
     use super::*;
