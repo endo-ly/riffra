@@ -306,6 +306,12 @@ int PluginChain::tailSamples() const noexcept {
 
 int PluginChain::size() const noexcept { return static_cast<int>(devices.size()); }
 
+bool PluginChain::hasPendingActivity() const noexcept {
+    for (const auto& device : devices)
+        if (device.rack->hasPendingActivity()) return true;
+    return false;
+}
+
 PluginRack* PluginChain::findDevice(const juce::String& deviceId) noexcept {
     const auto found = std::find_if(devices.begin(), devices.end(),
                                     [&](const Device& device) { return device.id == deviceId; });

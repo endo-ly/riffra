@@ -264,6 +264,65 @@ public:
                (instrumentBlock->runtime != nullptr ? instrumentBlock->runtime->tailSamples() : 0);
     }
 
+    /// Silence a realtime Track renders, without input, before it suspends its
+    /// instrument and effect chain.
+    static constexpr double idleSuspendHoldSeconds = 0.5;
+
+    /// Longest plugin tail a suspension decision waits for. A plugin may report
+    /// a far longer tail than it actually decays for, so the tail only extends
+    /// the hold up to this limit.
+    static constexpr double idleSuspendTailLimitSeconds = 2.0;
+
+    /// Peak at or below which a processed playback block counts as silent.
+    static constexpr float idleSuspendSilencePeak = 1.0e-6f;
+
+    /// Derives the observed silence a suspension waits for from the plugin
+    /// tails this Track prepared with.
+    void prepareIdleSuspension() noexcept {
+        const auto sampleRate = std::max(1.0, outputSampleRate);
+        const auto hold = static_cast<std::int64_t>(std::ceil(idleSuspendHoldSeconds * sampleRate));
+        const auto tailLimit =
+            static_cast<std::int64_t>(std::ceil(idleSuspendTailLimitSeconds * sampleRate));
+        idleSuspendSilentSamples = hold + std::clamp<std::int64_t>(pluginTailSamples, 0, tailLimit);
+    }
+
+    /// Clears the suspension state after a playback discontinuity and when a
+    /// suspended Track receives input again.
+    void resetIdleSuspension() noexcept {
+        idleSuspended = false;
+        idleSilentSamples = 0;
+    }
+
+    /// True when a realtime playback block carries input the instrument or
+    /// effect chain has to observe, so an idle suspension cannot hold.
+    [[nodiscard]] bool playbackInputActive(const int sampleCount) const noexcept {
+        if (effectChain->hasSidechainInput() || effectChain->hasPendingActivity() ||
+            !deviceAutomation.empty())
+            return true;
+        if (instrumentTrack) {
+            if (!midiBuffer.isEmpty() || instrumentEventCount > 0 || liveMidiActive() ||
+                !externalAudioSources.empty())
+                return true;
+            const auto* rack = instrument() != nullptr ? instrument()->vst3Rack() : nullptr;
+            return rack != nullptr && rack->hasPendingActivity();
+        }
+        if (monitorInput && audioInputChannel >= 0) return true;
+        // The input delay line still holds signal until the bypass settles.
+        if (timelineInputDelaySamples > 0 && lowLatencyPdcBypassActive()) return true;
+        return carriesSignal(mixBuffer, sampleCount);
+    }
+
+    /// Suspends the Track once it rendered `idleSuspendSilentSamples` of
+    /// input-free, inaudible playback blocks.
+    void observeProcessedPlayback(const int sampleCount, const bool inputActive) noexcept {
+        if (inputActive || carriesSignal(processedBuffer, sampleCount)) {
+            idleSilentSamples = 0;
+            return;
+        }
+        idleSilentSamples += std::max(0, sampleCount);
+        idleSuspended = idleSilentSamples >= idleSuspendSilentSamples;
+    }
+
     // Prepared timeline state. The snapshot builder allocates these buffers;
     // realtime code only clears and processes their existing storage.
     std::vector<MidiScheduler::CompiledMidiClip> midiClips;
@@ -283,6 +342,11 @@ public:
     /// Whether a processed take reaches `postEffectClipBuffer`.
     bool hasPostEffectClips = false;
     bool mainOutputAudible = true;
+    /// Whether realtime playback skips the instrument and effect chain because
+    /// the Track received no input and rendered silence long enough.
+    bool idleSuspended = false;
+    std::int64_t idleSilentSamples = 0;
+    std::int64_t idleSuspendSilentSamples = 0;
     std::int64_t routeLatencySamples = 0;
     struct ExternalInput final {
         TrackRuntime* source = nullptr;
@@ -343,6 +407,19 @@ public:
     bool restoreInstrumentControls = true;
 
 private:
+    /// Peak above the suspension silence threshold in either channel.
+    [[nodiscard]] static bool carriesSignal(const juce::AudioBuffer<float>& buffer,
+                                            const int sampleCount) noexcept {
+        if (sampleCount <= 0) return false;
+        const auto channels = std::min(2, buffer.getNumChannels());
+        for (int channel = 0; channel < channels; ++channel) {
+            const auto range = juce::FloatVectorOperations::findMinAndMax(
+                buffer.getReadPointer(channel), sampleCount);
+            if (std::max(-range.getStart(), range.getEnd()) > idleSuspendSilencePeak) return true;
+        }
+        return false;
+    }
+
     void updateLiveActivity(const juce::MidiMessage& message) noexcept {
         if (message.isNoteOn()) {
             heldNotes.fetch_add(1, std::memory_order_relaxed);

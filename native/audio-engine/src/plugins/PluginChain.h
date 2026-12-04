@@ -77,6 +77,11 @@ public:
     [[nodiscard]] int latencySamples() const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;
     [[nodiscard]] int size() const noexcept;
+    /// True when the prepared chain receives sidechain input from another source.
+    [[nodiscard]] bool hasSidechainInput() const noexcept { return !sidechainTargets.empty(); }
+    /// True when a device holds live MIDI, a panic, or a queued parameter change
+    /// for its next processed block.
+    [[nodiscard]] bool hasPendingActivity() const noexcept;
     /// True when the enabled sidechain connections resolve to the same device targets as the
     /// prepared chain, so its auxiliary inputs stay valid.
     [[nodiscard]] bool usesSameSidechainTargets(

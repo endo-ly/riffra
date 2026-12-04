@@ -830,6 +830,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                 return false;
         }
         track.runtime->pluginTailSamples = track.runtime->totalPluginTailSamples();
+        track.runtime->prepareIdleSuspension();
     }
     const auto chainsEnd = Clock::now();
 

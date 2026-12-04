@@ -274,19 +274,29 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
                                               runtime.lowLatencyPdcBypassActive());
             TimelineEngine::mergeTimelineAndLiveInput(track, job.sampleCount);
         }
-        if (runtime.instrumentTrack)
-            TimelineEngine::processInstrumentTrack(*job.graph, track, job.sampleCount,
-                                                   &runtime.midiBuffer, job.rangeStart);
-        else {
-            const auto position = job.graph->transportAt(
-                job.rangeStart - runtime.routeLatencySamples + runtime.effectLatencySamples(),
-                true);
-            runtime.effects().process(
-                runtime.mixBuffer.getArrayOfReadPointers(), 2,
-                runtime.processedBuffer.getArrayOfWritePointers(), 2, job.sampleCount, nullptr,
-                runtime.deviceAutomation,
-                job.rangeStart - runtime.routeLatencySamples + runtime.effectLatencySamples(), true,
-                &runtime.effectAlignment, &position);
+        const auto inputActive =
+            job.allowIdleSuspend && runtime.playbackInputActive(job.sampleCount);
+        // A suspended Track wakes on the block its input returns; until then it
+        // keeps deriving its outputs from the silent take without running DSP.
+        const auto skipProcessing = job.allowIdleSuspend && runtime.idleSuspended && !inputActive;
+        if (!skipProcessing) {
+            if (runtime.idleSuspended) runtime.resetIdleSuspension();
+            if (runtime.instrumentTrack)
+                TimelineEngine::processInstrumentTrack(*job.graph, track, job.sampleCount,
+                                                       &runtime.midiBuffer, job.rangeStart);
+            else {
+                const auto position = job.graph->transportAt(
+                    job.rangeStart - runtime.routeLatencySamples + runtime.effectLatencySamples(),
+                    true);
+                runtime.effects().process(
+                    runtime.mixBuffer.getArrayOfReadPointers(), 2,
+                    runtime.processedBuffer.getArrayOfWritePointers(), 2, job.sampleCount, nullptr,
+                    runtime.deviceAutomation,
+                    job.rangeStart - runtime.routeLatencySamples + runtime.effectLatencySamples(),
+                    true, &runtime.effectAlignment, &position);
+            }
+            if (job.allowIdleSuspend)
+                runtime.observeProcessedPlayback(job.sampleCount, inputActive);
         }
     } else if (runtime.instrumentTrack) {
         TimelineEngine::processLiveInstrumentTrack(*job.graph, track, job.sampleCount,

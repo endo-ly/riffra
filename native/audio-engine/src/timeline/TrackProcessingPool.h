@@ -27,6 +27,9 @@ struct TrackStageJob final {
     float transportGainStart;
     float transportGainStep;
     bool playing;
+    /// Whether a Track that stayed silent and input-free may skip its instrument
+    /// and effect chain. Offline rendering keeps it false so every block renders.
+    bool allowIdleSuspend = false;
 };
 
 void processTrackStage(Track& track, const TrackStageJob& job) noexcept;

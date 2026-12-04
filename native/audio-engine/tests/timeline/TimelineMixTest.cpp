@@ -1,10 +1,37 @@
 #include <gtest/gtest.h>
 
+#include <array>
+#include <memory>
 #include <tuple>
+#include <vector>
 
 #include "support/TimelineTestSupport.h"
 
 namespace riffra {
+
+namespace {
+
+/// Loads one Instrument Track whose test instrument and effect chain only make
+/// sound while their input reaches them.
+bool installSilentInstrumentTrack(TimelineEngine& engine, juce::AudioFormatManager& formats,
+                                  const juce::String& trackId, const int blockSamples,
+                                  InstrumentTrace& instrumentTrace, std::vector<int>& effectOrder,
+                                  juce::String& error) {
+    if (!loadTestSnapshot(engine, makeInstrumentSnapshot(trackId), formats, 48'000.0, blockSamples,
+                          error))
+        return false;
+    auto rack = PluginRackTestPeer::installInstrument(
+        std::make_unique<TestInstrumentProcessor>(instrumentTrace), 48'000.0, blockSamples, error);
+    if (rack == nullptr || !TimelineEngineTestPeer::installTrackInstrument(
+                               engine, trackId, "instrument:idle", std::move(rack)))
+        return false;
+    return TimelineEngineTestPeer::installTrackChainDevice(
+        engine, trackId, "effect:idle",
+        std::make_unique<TestChainProcessor>(1, 1.0f, 0, effectOrder), 48'000.0, blockSamples,
+        error);
+}
+
+}  // namespace
 
 TEST(TimelineEngineTest, FadeShapeEnvelopeMatchesTheRustContract) {
     // Arrange
@@ -949,6 +976,97 @@ TEST(TimelineEngineTest, ReadsTheRequestedPositionAfterASeekOutsideReadAhead) {
         if (!reached) juce::Thread::sleep(1);
     }
     EXPECT_TRUE(reached);
+}
+
+TEST(TimelineEngineTest, SuspendsSilentRealtimeTrackAndWakesOnMidi) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    constexpr int kBlockSamples = 256;
+    constexpr double kHoldSamples = TrackRuntime::idleSuspendHoldSeconds * 48'000.0;
+    constexpr int kHoldBlocks = static_cast<int>(kHoldSamples / kBlockSamples) + 1;
+    TimelineEngine engine;
+    juce::String error;
+    InstrumentTrace instrumentTrace;
+    std::vector<int> effectOrder;
+    ASSERT_TRUE(installSilentInstrumentTrack(engine, formats, "track:idle", kBlockSamples,
+                                             instrumentTrace, effectOrder, error))
+        << error.toStdString();
+    std::array<float, kBlockSamples> left{};
+    std::array<float, kBlockSamples> right{};
+    const std::array<float*, 2> outputChannels{left.data(), right.data()};
+    const auto mixSilence = [&] {
+        left.fill(0.0f);
+        right.fill(0.0f);
+        engine.mix(outputChannels.data(), 2, kBlockSamples);
+    };
+
+    // Act: render silence past the hold window.
+    ASSERT_TRUE(engine.play());
+    auto firstSuspendedBlock = -1;
+    for (int block = 0; block < kHoldBlocks + 8; ++block) {
+        const auto processedEffects = effectOrder.size();
+        mixSilence();
+        if (firstSuspendedBlock < 0 && effectOrder.size() == processedEffects)
+            firstSuspendedBlock = block;
+    }
+    const auto suspendedEffectBlocks = effectOrder.size();
+    const auto suspendedInstrumentBlocks = instrumentTrace.processBlockCount;
+    mixSilence();
+
+    // Assert: the chain rendered the hold window and then stayed untouched, while
+    // the Track kept contributing silence.
+    ASSERT_GE(firstSuspendedBlock, 1);
+    EXPECT_GE(suspendedEffectBlocks, static_cast<std::size_t>(kHoldBlocks));
+    EXPECT_EQ(effectOrder.size(), suspendedEffectBlocks);
+    EXPECT_EQ(instrumentTrace.processBlockCount, suspendedInstrumentBlocks);
+    EXPECT_LT(juce::FloatVectorOperations::findMaximum(left.data(), kBlockSamples), 1.0e-6f);
+
+    // Act: a Play Surface note reaches the suspended Instrument Track.
+    ASSERT_EQ(
+        engine.enqueueTargetedMidi("track:idle", juce::MidiMessage::noteOn(1, 60, 0.8f), error),
+        RealtimeRequest::accepted)
+        << error.toStdString();
+    mixSilence();
+
+    // Assert: that block renders the instrument and the chain again.
+    EXPECT_EQ(effectOrder.size(), suspendedEffectBlocks + 1);
+    EXPECT_EQ(instrumentTrace.processBlockCount, suspendedInstrumentBlocks + 1);
+    ASSERT_FALSE(instrumentTrace.midiMessages.empty());
+    EXPECT_EQ(instrumentTrace.midiMessages.back().getNoteNumber(), 60);
+    EXPECT_GT(juce::FloatVectorOperations::findMaximum(left.data(), kBlockSamples), 0.01f);
+}
+
+TEST(TimelineEngineTest, RendersEveryIdleOfflineBlockWithoutSuspending) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    constexpr int kBlockSamples = 256;
+    constexpr double kHoldSamples = TrackRuntime::idleSuspendHoldSeconds * 48'000.0;
+    constexpr int kHoldBlocks = static_cast<int>(kHoldSamples / kBlockSamples) + 1;
+    constexpr int kBlocks = kHoldBlocks + 16;
+    TimelineEngine engine(true);
+    juce::String error;
+    InstrumentTrace instrumentTrace;
+    std::vector<int> effectOrder;
+    ASSERT_TRUE(installSilentInstrumentTrack(engine, formats, "track:idle", kBlockSamples,
+                                             instrumentTrace, effectOrder, error))
+        << error.toStdString();
+    std::array<float, kBlockSamples> left{};
+    std::array<float, kBlockSamples> right{};
+    const std::array<float*, 2> outputChannels{left.data(), right.data()};
+
+    // Act: render silence past the realtime hold window.
+    ASSERT_TRUE(engine.play());
+    for (int block = 0; block < kBlocks; ++block) {
+        left.fill(0.0f);
+        right.fill(0.0f);
+        engine.mix(outputChannels.data(), 2, kBlockSamples);
+    }
+
+    // Assert: an offline render keeps every block so its output stays reproducible.
+    EXPECT_EQ(effectOrder.size(), static_cast<std::size_t>(kBlocks));
+    EXPECT_EQ(instrumentTrace.processBlockCount, kBlocks);
 }
 
 }  // namespace riffra

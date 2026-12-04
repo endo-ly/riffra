@@ -161,6 +161,9 @@ public:
     [[nodiscard]] bool isInstrument() const noexcept;
     [[nodiscard]] int latencySamples() const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;
+    /// True when a live MIDI event, a panic, or a queued parameter change still
+    /// waits for the next processed block.
+    [[nodiscard]] bool hasPendingActivity() const noexcept;
     [[nodiscard]] std::uint64_t droppedMidiEvents() const noexcept;
     [[nodiscard]] PluginRackStatus status() const;
     [[nodiscard]] std::vector<PluginParameterInfo> parameters() const;
@@ -279,6 +282,12 @@ private:
         void appendTo(juce::MidiBuffer& destination, int sampleCount) noexcept;
         void recordDropped() noexcept;
         [[nodiscard]] std::uint64_t droppedEvents() const noexcept;
+        /// True while live MIDI awaits the next processed block. The count covers
+        /// an event before its push becomes visible, so a reader either sees it or
+        /// picks it up on the following block.
+        [[nodiscard]] bool hasPending() const noexcept {
+            return pendingCount.load(std::memory_order_acquire) > 0;
+        }
 
     private:
         struct Event final {
@@ -287,6 +296,7 @@ private:
         };
 
         BoundedMpmcQueue<Event, kCapacity> messages;
+        std::atomic<std::size_t> pendingCount{0};
         std::atomic<std::uint64_t> droppedEventsCount{0};
     };
 

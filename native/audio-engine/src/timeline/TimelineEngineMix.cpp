@@ -295,7 +295,7 @@ void TimelineEngine::processTracks(PreparedTimeline& prepared,
     for (std::size_t stageIndex = 0; stageIndex < prepared.processingStages.size(); ++stageIndex) {
         pool->run(prepared.processingStages[stageIndex],
                   {TrackStageKind::playback, &prepared, rangeStart, destinationStart, sampleCount,
-                   transportGainStart, transportGainStep, true});
+                   transportGainStart, transportGainStep, true, !offlineMode});
         mixSidechainStage(prepared, static_cast<int>(stageIndex), rangeStart, sampleCount, true);
     }
     for (auto& capture : outputCaptures) {
@@ -678,6 +678,7 @@ void TimelineEngine::clearPlaybackTrackState(PreparedTimeline& prepared) noexcep
         runtime.postEffectDelayWritePosition = 0;
         runtime.postEffectLowLatencyBypassActive = false;
         runtime.resetTimelineInputDelay();
+        runtime.resetIdleSuspension();
         runtime.effects().resetSidechainState();
         runtime.effectAlignment.reset();
     }
