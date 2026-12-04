@@ -231,7 +231,6 @@ void PluginChain::process(const float* const* inputChannels, const int inputChan
     for (std::size_t index = 0; index < devices.size(); ++index) {
         const auto last = index + 1 == devices.size();
         auto& device = devices[index];
-        // Every device but the last keeps its result in the scratch buffer it processes in place.
         auto* const* targetChannels = last ? outputChannels : scratchChannels;
         const auto targetCount = last ? outputChannelCount : scratchChannelCount;
         auto deviceAutomation = std::span<PluginParameterAutomation>{};

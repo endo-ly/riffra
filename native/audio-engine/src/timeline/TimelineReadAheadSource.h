@@ -85,8 +85,6 @@ public:
             const auto chunkOffset = static_cast<int>(frame % kChunkSamples);
             const auto count = std::min(available - offset, kChunkSamples - chunkOffset);
             const auto slot = static_cast<int>(chunk % (capacity / kChunkSamples));
-            // SeqLock: the tag bookends the copy, so the chunk is only used when the writer
-            // did not invalidate the slot while its samples were being read.
             if (tags[slot].load(std::memory_order_acquire) == chunk) {
                 auto* const left = info.buffer->getWritePointer(0, info.startSample + offset);
                 auto* const right = hasRightChannel

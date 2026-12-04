@@ -26,12 +26,6 @@ ChannelMeter measureChannel(const float* samples, const int sampleCount) noexcep
             static_cast<float>(std::sqrt(sumSquares / static_cast<double>(sampleCount)))};
 }
 
-/// Mixes one Track block whose mix gains do not change across it.
-///
-/// Sums the processed take into the fader input and derives the routed and
-/// Track outputs from it. The routed output carries the fader gain without the
-/// transport gain, the Track output carries both, and the pre-fader output
-/// only the transport gain. Buffers that no route reads stay untouched.
 void mixTrackBlock(TrackRuntime& runtime, const MixAutomationCursor::Gains gains,
                    const int sampleCount, const float transportGain) noexcept {
     auto& routed = runtime.routedOutputBuffer;
@@ -535,13 +529,9 @@ void TimelineEngine::mixTrackOutput(Track& track, const std::int64_t rangeStart,
         sampleCount, runtime.gainDb.load(std::memory_order_acquire),
         runtime.pan.load(std::memory_order_acquire), runtime.unityCenterStereo, playing,
         gainPreview, panPreview, runtime.linearBalance);
-    /// The cursor varies its gains only while it follows a prepared lane; a
-    /// preview value fixes them for the whole block.
     const auto automatedGains =
         playing && ((!gainPreview.has_value() && !runtime.volumeAutomation.empty()) ||
                     (!panPreview.has_value() && !runtime.panAutomation.empty()));
-    // A processed take is read from the compensation line only while the line
-    // delays it; a zero delay passes the take through unchanged.
     const auto delayed = postEffectDelay > 0 && postEffectDelaySize > 0;
     if (!automatedGains && !delayed && transportGainStep == 0.0f) {
         mixTrackBlock(runtime, mixCursor.next(), sampleCount,

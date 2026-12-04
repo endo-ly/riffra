@@ -39,8 +39,6 @@ bool PluginRack::PendingMidi::add(const juce::MidiMessage& message) noexcept {
     Event event;
     event.size = static_cast<std::uint16_t>(size);
     std::copy_n(message.getRawData(), size, event.bytes.begin());
-    // The count covers the event before it becomes visible, so a reader never
-    // pops an event it did not count.
     pendingCount.fetch_add(1, std::memory_order_release);
     if (!messages.tryPush(event)) {
         pendingCount.fetch_sub(1, std::memory_order_release);
@@ -53,10 +51,12 @@ void PluginRack::PendingMidi::appendTo(juce::MidiBuffer& destination,
                                        const int sampleCount) noexcept {
     Event event;
     const auto sample = juce::jlimit(0, std::max(0, sampleCount - 1), 0);
+    std::size_t popped = 0;
     while (messages.tryPop(event)) {
-        pendingCount.fetch_sub(1, std::memory_order_release);
+        ++popped;
         if (!destination.addEvent(event.bytes.data(), event.size, sample)) recordDropped();
     }
+    if (popped > 0) pendingCount.fetch_sub(popped, std::memory_order_release);
 }
 
 void PluginRack::PendingMidi::recordDropped() noexcept {

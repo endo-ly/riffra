@@ -22,12 +22,9 @@ namespace riffra {
 
 namespace {
 
-/// Poll iterations a joined stage spins before yielding its time slice to a
-/// stage processor that is still running.
 constexpr std::size_t kPausesPerYield = 1024;
+constexpr std::size_t kPausesPerClockCheck = 32;
 
-/// Releases the pipeline slot of the core while polling a flag another thread
-/// writes, so the poll does not starve the thread that has to set it.
 void cpuRelax() noexcept {
 #if JUCE_MSVC && JUCE_ARM
     __yield();
@@ -42,9 +39,6 @@ void cpuRelax() noexcept {
 #endif
 }
 
-/// Registers the calling thread with the Multimedia Class Scheduler as a
-/// "Pro Audio" task, so a stage wake-up preempts other work on the machine.
-/// avrt.dll is loaded on demand because only Windows provides the scheduler.
 class ScopedProAudioPriority final {
 public:
     ScopedProAudioPriority() noexcept {
@@ -109,8 +103,6 @@ public:
     }
 
     void finishStage() noexcept {
-        // The caller cannot continue before this thread finished the stage, so it
-        // polls instead of parking in the kernel.
         for (auto pauses = std::size_t{0}; state.load(std::memory_order_acquire) == State::running;
              ++pauses) {
             cpuRelax();
@@ -126,12 +118,11 @@ public:
 private:
     enum class State { idle, ready, running, stopping };
 
-    /// Waits for the next stage. A finished stage processor polls for the poll
-    /// budget, so a stage that follows within it is claimed without a kernel
-    /// round trip, and parks after it. Only a ready-to-running claim starts a
-    /// stage, so a spurious wake-up never reads a half-written stage request.
     [[nodiscard]] bool awaitStage() noexcept {
-        const auto deadline = std::chrono::steady_clock::now() + owner.stagePollBudget;
+        const auto poll = owner.stagePollBudget > std::chrono::microseconds::zero();
+        const auto deadline = poll ? std::chrono::steady_clock::now() + owner.stagePollBudget
+                                   : std::chrono::steady_clock::time_point{};
+        std::size_t pauses = 0;
         for (;;) {
             const auto current = state.load(std::memory_order_acquire);
             if (current == State::ready) {
@@ -142,7 +133,8 @@ private:
                 continue;
             }
             if (current == State::stopping) return false;
-            if (std::chrono::steady_clock::now() >= deadline) {
+            if (!poll || (++pauses % kPausesPerClockCheck == 0 &&
+                          std::chrono::steady_clock::now() >= deadline)) {
                 state.wait(State::idle, std::memory_order_relaxed);
                 continue;
             }
@@ -180,10 +172,6 @@ TrackProcessingPool::~TrackProcessingPool() {
     for (auto& worker : workers) worker->waitForThreadToExit(-1);
 }
 
-/// Orders one stage by the processing cost its Tracks reported in the previous
-/// load window. A Track costs as much as its heaviest recent block, so a plugin
-/// chain that spikes still starts early. Runs in the audio callback and only
-/// writes the preallocated dispatch array.
 void TrackProcessingPool::prepareDispatchOrder(const std::span<Track* const> stage) noexcept {
     dispatch = {};
     if (stage.size() < 2 || stage.size() > dispatchOrder.size()) return;
@@ -265,6 +253,7 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
     runtime.trackOutputBuffer.clear(0, job.sampleCount);
     if (runtime.needsPreFaderOutput) runtime.preFaderOutputBuffer.clear(0, job.sampleCount);
     if (runtime.needsRoutedOutput) runtime.routedOutputBuffer.clear(0, job.sampleCount);
+    bool skipMixOutput = false;
     if (job.kind == TrackStageKind::playback) {
         TimelineEngine::mixRange(track, job.rangeStart, 0, job.sampleCount);
         TimelineEngine::scheduleMidi(*job.graph, track, job.rangeStart, job.sampleCount);
@@ -276,8 +265,6 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
         }
         const auto inputActive =
             job.allowIdleSuspend && runtime.playbackInputActive(job.sampleCount);
-        // A suspended Track wakes on the block its input returns; until then it
-        // keeps deriving its outputs from the silent take without running DSP.
         const auto skipProcessing = job.allowIdleSuspend && runtime.idleSuspended && !inputActive;
         if (!skipProcessing) {
             if (runtime.idleSuspended) runtime.resetIdleSuspension();
@@ -297,6 +284,8 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
             }
             if (job.allowIdleSuspend)
                 runtime.observeProcessedPlayback(job.sampleCount, inputActive);
+        } else if (!runtime.hasPostEffectClips) {
+            skipMixOutput = true;
         }
     } else if (runtime.instrumentTrack) {
         TimelineEngine::processLiveInstrumentTrack(*job.graph, track, job.sampleCount,
@@ -310,8 +299,9 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
                                   job.sampleCount, nullptr, runtime.deviceAutomation,
                                   job.rangeStart, false, &runtime.effectAlignment, &position);
     }
-    TimelineEngine::mixTrackOutput(track, job.rangeStart, job.sampleCount, job.transportGainStart,
-                                   job.transportGainStep, job.playing);
+    if (!skipMixOutput)
+        TimelineEngine::mixTrackOutput(track, job.rangeStart, job.sampleCount,
+                                       job.transportGainStart, job.transportGainStep, job.playing);
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
                              std::chrono::steady_clock::now() - started)
                              .count();

@@ -387,8 +387,6 @@ void PluginRack::applyQueuedParameterChanges() noexcept {
     auto* queue = parameterQueue.get();
     if (processor == nullptr || queue == nullptr) return;
     if (!queue->hasDirty.load(std::memory_order_acquire)) return;
-    // Clearing through an exchange makes every change queued before this hand-off visible to
-    // the scan below; a change queued during the scan raises the flag again for the next block.
     if (!queue->hasDirty.exchange(false, std::memory_order_acq_rel)) return;
     const auto& parameters = processor->getParameters();
     const auto count = std::min(static_cast<std::size_t>(parameters.size()), queue->capacity);

@@ -105,8 +105,6 @@ struct PreparedTimeline final {
     std::vector<std::int64_t> timebaseChangeSamples;
     bool recording = false;
 
-    /// Sets the loop range and caches the transport positions that
-    /// `transportAt()` reports for it.
     void setLoopRange(const std::int64_t startSample, const std::int64_t endSample) noexcept {
         const auto ppq = static_cast<double>(timebase.ppq);
         loopStartSample = startSample;
@@ -160,8 +158,6 @@ struct PreparedTimeline final {
     }
 
 private:
-    /// Transport positions of `loopStartSample` and `loopEndSample`, which the
-    /// audio thread reports on every processed block.
     double loopStartPpq = 0.0;
     double loopEndPpq = 0.0;
 };
