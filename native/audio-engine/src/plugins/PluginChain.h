@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -22,9 +23,11 @@ public:
     void reset() noexcept;
     [[nodiscard]] int delaySamples(const juce::String& deviceId) const noexcept;
     [[nodiscard]] int latencySamples() const noexcept { return totalDelaySamples; }
-    [[nodiscard]] const float* const* delayDeviceInput(const juce::String& deviceId,
-                                                       const float* const* channels,
-                                                       int channelCount, int sampleCount) noexcept;
+    [[nodiscard]] bool hasDelays() const noexcept { return !delays.empty(); }
+    [[nodiscard]] const float* const* delayedDeviceInput(std::size_t deviceIndex,
+                                                         const float* const* channels,
+                                                         int channelCount,
+                                                         int sampleCount) noexcept;
 
 private:
     struct Delay final {
@@ -35,6 +38,7 @@ private:
     };
 
     std::vector<Delay> delays;
+    std::vector<int> deviceDelayIndices;
     juce::AudioBuffer<float> delayedInputBuffer;
     int totalDelaySamples = 0;
 };
@@ -65,6 +69,8 @@ public:
     [[nodiscard]] int latencySamples() const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;
     [[nodiscard]] int size() const noexcept;
+    [[nodiscard]] bool hasSidechainInput() const noexcept { return !sidechainTargets.empty(); }
+    [[nodiscard]] bool hasPendingActivity() const noexcept;
     /// True when the enabled sidechain connections resolve to the same device targets as the
     /// prepared chain, so its auxiliary inputs stay valid.
     [[nodiscard]] bool usesSameSidechainTargets(
@@ -98,8 +104,7 @@ private:
         const std::vector<SidechainSendSpec>& sidechainSends);
     std::vector<Device> devices;
     std::vector<juce::String> sidechainTargets;
-    juce::AudioBuffer<float> firstBuffer;
-    juce::AudioBuffer<float> secondBuffer;
+    juce::AudioBuffer<float> scratchBuffer;
 };
 
 }  // namespace riffra

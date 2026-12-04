@@ -161,6 +161,7 @@ public:
     [[nodiscard]] bool isInstrument() const noexcept;
     [[nodiscard]] int latencySamples() const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;
+    [[nodiscard]] bool hasPendingActivity() const noexcept;
     [[nodiscard]] std::uint64_t droppedMidiEvents() const noexcept;
     [[nodiscard]] PluginRackStatus status() const;
     [[nodiscard]] std::vector<PluginParameterInfo> parameters() const;
@@ -224,6 +225,7 @@ private:
         std::unique_ptr<std::atomic<float>[]> values;
         std::unique_ptr<std::atomic<DirtyWord>[]> dirtyWords;
         std::unique_ptr<AutomationPreviewValue[]> automationPreview;
+        std::atomic<bool> hasDirty{false};
     };
 
     void updateParameterCount(juce::AudioProcessor& processor);
@@ -276,6 +278,9 @@ private:
         void appendTo(juce::MidiBuffer& destination, int sampleCount) noexcept;
         void recordDropped() noexcept;
         [[nodiscard]] std::uint64_t droppedEvents() const noexcept;
+        [[nodiscard]] bool hasPending() const noexcept {
+            return pendingCount.load(std::memory_order_acquire) > 0;
+        }
 
     private:
         struct Event final {
@@ -284,6 +289,7 @@ private:
         };
 
         BoundedMpmcQueue<Event, kCapacity> messages;
+        std::atomic<std::size_t> pendingCount{0};
         std::atomic<std::uint64_t> droppedEventsCount{0};
     };
 

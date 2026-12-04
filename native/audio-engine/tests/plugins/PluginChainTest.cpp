@@ -126,7 +126,9 @@ TEST(PluginChainTest, DelaysDeviceMainInputsWithGraphOwnedAlignmentState) {
         << error;
 
     PluginChainAlignment alignment;
+    EXPECT_FALSE(alignment.hasDelays());
     ASSERT_TRUE(alignment.prepare({"device-1"}, {{"device-1", 4}}, kBlockSize, error)) << error;
+    EXPECT_TRUE(alignment.hasDelays());
     EXPECT_EQ(alignment.delaySamples("device-1"), 4);
     EXPECT_EQ(alignment.latencySamples(), 4);
     EXPECT_EQ(chain.latencySamples(), 0);
@@ -149,6 +151,26 @@ TEST(PluginChainTest, DelaysDeviceMainInputsWithGraphOwnedAlignmentState) {
     PluginChainAlignment unknown;
     EXPECT_FALSE(unknown.prepare({"device-1"}, {{"device-2", 1}}, kBlockSize, error));
     EXPECT_EQ(error, "Plugin Chain main input delay references an unknown device.");
+}
+
+TEST(PluginChainTest, DelaysMainInputsOnlyAtTheirPreparedDeviceIndex) {
+    juce::String error;
+    PluginChainAlignment alignment;
+    ASSERT_TRUE(alignment.prepare({"device-a", "device-b"}, {{"device-b", 2}}, kBlockSize, error))
+        << error;
+
+    std::array<float, 4> left{1.0f, 2.0f, 3.0f, 4.0f};
+    std::array<float, 4> right{5.0f, 6.0f, 7.0f, 8.0f};
+    const std::array<const float*, 2> inputs{left.data(), right.data()};
+
+    EXPECT_EQ(alignment.delayedDeviceInput(0, inputs.data(), 2, 4), nullptr);
+    const auto* delayed = alignment.delayedDeviceInput(1, inputs.data(), 2, 4);
+    ASSERT_NE(delayed, nullptr);
+    EXPECT_FLOAT_EQ(delayed[0][0], 0.0f);
+    EXPECT_FLOAT_EQ(delayed[1][0], 0.0f);
+    EXPECT_FLOAT_EQ(delayed[0][2], 1.0f);
+    EXPECT_FLOAT_EQ(delayed[1][2], 5.0f);
+    EXPECT_EQ(alignment.delayedDeviceInput(2, inputs.data(), 2, 4), nullptr);
 }
 
 TEST(PluginChainTest, MirrorsPersistedStateAndQueuedParameters) {

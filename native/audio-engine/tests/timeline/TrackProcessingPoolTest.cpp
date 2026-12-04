@@ -1,32 +1,67 @@
 #include <gtest/gtest.h>
 
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <thread>
+#include <vector>
+
 #include "support/TimelineTestSupport.h"
 #include "timeline/TrackProcessingPool.h"
 
 namespace riffra {
+namespace {
+
+constexpr int kStageBlockSize = 32;
+
+/// Gives the graph a transport a stage entry can query.
+void prepareStageGraph(PreparedTimeline& graph) {
+    graph.timebase = {960, {{0, 120.0}}, {{0, 4, 4}}};
+    graph.outputSampleRate = 48'000.0;
+}
+
+/// A monitored Audio Track with the buffers one live stage entry processes.
+Track* addMonitoredTrack(PreparedTimeline& graph) {
+    auto track = std::make_unique<Track>();
+    track->id = "track:" + juce::String(static_cast<int>(graph.tracks.size()));
+    track->runtime = std::make_unique<TrackRuntime>();
+    auto& runtime = *track->runtime;
+    runtime.monitorInput = true;
+    runtime.audioInputChannel = 0;
+    runtime.liveInputBuffer.setSize(2, kStageBlockSize);
+    runtime.liveInputBuffer.clear();
+    runtime.processedBuffer.setSize(2, kStageBlockSize);
+    runtime.postEffectClipBuffer.setSize(2, kStageBlockSize);
+    runtime.postEffectClipBuffer.clear();
+    runtime.trackOutputBuffer.setSize(2, kStageBlockSize);
+    runtime.preFaderOutputBuffer.setSize(2, kStageBlockSize);
+    runtime.routedOutputBuffer.setSize(2, kStageBlockSize);
+    auto* raw = track.get();
+    graph.tracks.push_back(std::move(track));
+    return raw;
+}
+
+bool addTestProcessor(Track& track, ProcessorTrace& trace, juce::String& error) {
+    return TimelineEngineTestPeer::addChainDevice(track.runtime->effects(), "effect:test",
+                                                  std::make_unique<TestProcessor>(trace), 48'000.0,
+                                                  kStageBlockSize, error);
+}
+
+TrackStageJob liveStageJob(const PreparedTimeline& graph) {
+    return {TrackStageKind::live, &graph, 0, 0, kStageBlockSize, 1.0f, 0.0f, false};
+}
+
+}  // namespace
 
 TEST(TrackProcessingPoolTest, ProcessesEveryTrackOnceForEachWorkerCount) {
     // Arrange
     PreparedTimeline graph;
+    prepareStageGraph(graph);
     std::vector<Track*> processingTracks;
-    for (int index = 0; index < 31; ++index) {
-        auto track = std::make_unique<Track>();
-        track->runtime = std::make_unique<TrackRuntime>();
-        auto& runtime = *track->runtime;
-        runtime.monitorInput = true;
-        runtime.audioInputChannel = 0;
-        runtime.liveInputBuffer.setSize(2, 32);
-        runtime.liveInputBuffer.clear();
-        runtime.processedBuffer.setSize(2, 32);
-        runtime.postEffectClipBuffer.setSize(2, 32);
-        runtime.postEffectClipBuffer.clear();
-        runtime.trackOutputBuffer.setSize(2, 32);
-        runtime.preFaderOutputBuffer.setSize(2, 32);
-        runtime.routedOutputBuffer.setSize(2, 32);
-        processingTracks.push_back(track.get());
-        graph.tracks.push_back(std::move(track));
-    }
-    const TrackStageJob job{TrackStageKind::live, &graph, 0, 0, 32, 1.0f, 0.0f, false};
+    for (int index = 0; index < 31; ++index) processingTracks.push_back(addMonitoredTrack(graph));
+    const auto job = liveStageJob(graph);
 
     for (const int workerCount : {0, 1, 7}) {
         TrackProcessingPool pool(workerCount);
@@ -46,6 +81,78 @@ TEST(TrackProcessingPoolTest, ProcessesEveryTrackOnceForEachWorkerCount) {
                 << workerCount << " workers, track " << index;
         }
     }
+}
+
+TEST(TrackProcessingPoolTest, DispatchesTheHeaviestTracksOfAStageFirst) {
+    // Arrange
+    PreparedTimeline graph;
+    prepareStageGraph(graph);
+    const std::array<std::uint32_t, 4> averageUs{12, 90, 40, 65};
+    const std::array<std::uint32_t, 4> maximumUs{140, 10, 20, 30};
+    std::array<ProcessorTrace, averageUs.size()> traces;
+    std::vector<Track*> stage;
+    std::vector<std::size_t> processed;
+    for (std::size_t index = 0; index < averageUs.size(); ++index) {
+        auto* track = addMonitoredTrack(graph);
+        track->runtime->windowAverageUs.store(averageUs[index]);
+        track->runtime->windowMaximumUs.store(maximumUs[index]);
+        juce::String error;
+        ASSERT_TRUE(addTestProcessor(*track, traces[index], error)) << error;
+        traces[index].onProcess = [&processed, index] { processed.push_back(index); };
+        stage.push_back(track);
+    }
+    const auto job = liveStageJob(graph);
+
+    // Act
+    TrackProcessingPool pool(0);
+    pool.run(stage, job);
+
+    // Assert
+    // Cost is max(average, maximum) per Track: {0: 140, 1: 90, 2: 40, 3: 65}.
+    EXPECT_EQ(processed, (std::vector<std::size_t>{0, 1, 3, 2}));
+}
+
+TEST(TrackProcessingPoolTest, JoinsEveryStageEntryBeforeReturning) {
+    // Arrange
+    PreparedTimeline graph;
+    prepareStageGraph(graph);
+    std::array<ProcessorTrace, 4> traces;
+    std::vector<Track*> stage;
+    for (std::size_t index = 0; index < traces.size(); ++index) {
+        auto* track = addMonitoredTrack(graph);
+        juce::String error;
+        ASSERT_TRUE(addTestProcessor(*track, traces[index], error)) << error;
+        traces[index].onProcess = [] { std::this_thread::sleep_for(std::chrono::milliseconds(2)); };
+        stage.push_back(track);
+    }
+    const auto job = liveStageJob(graph);
+
+    // Act
+    TrackProcessingPool pool(3);
+    pool.run(stage, job);
+
+    // Assert
+    for (std::size_t index = 0; index < stage.size(); ++index) {
+        EXPECT_EQ(stage[index]->runtime->windowProcessingCount, 1u);
+        EXPECT_EQ(traces[index].processBlockCount, 1);
+    }
+}
+
+TEST(TrackProcessingPoolTest, ProcessesAStageLargerThanTheDispatchOrder) {
+    // Arrange
+    PreparedTimeline graph;
+    prepareStageGraph(graph);
+    std::vector<Track*> stage;
+    for (std::size_t index = 0; index <= TrackProcessingPool::maximumDispatchOrder; ++index)
+        stage.push_back(addMonitoredTrack(graph));
+    const auto job = liveStageJob(graph);
+
+    // Act
+    TrackProcessingPool pool(0);
+    pool.run(stage, job);
+
+    // Assert
+    for (const auto* track : stage) EXPECT_EQ(track->runtime->windowProcessingCount, 1u);
 }
 
 TEST(TrackProcessingPoolTest, ReportsClosedWindowLoadsInGraphOrder) {

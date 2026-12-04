@@ -211,6 +211,7 @@ public:
     void panic() noexcept {
         if (instrumentBlock->runtime != nullptr) instrumentBlock->runtime->allNotesOff();
         effectChain->allNotesOff();
+        resetIdleSuspension();
         heldNotes.store(0, std::memory_order_release);
         sustain.store(false, std::memory_order_release);
         liveTailRemainingSamples.store(std::max<std::int64_t>(1, pluginTailSamples),
@@ -264,6 +265,49 @@ public:
                (instrumentBlock->runtime != nullptr ? instrumentBlock->runtime->tailSamples() : 0);
     }
 
+    static constexpr double idleSuspendHoldSeconds = 0.5;
+    static constexpr double idleSuspendTailLimitSeconds = 2.0;
+    static constexpr float idleSuspendSilencePeak = 1.0e-6f;
+
+    void prepareIdleSuspension() noexcept {
+        const auto sampleRate = std::max(1.0, outputSampleRate);
+        const auto hold = static_cast<std::int64_t>(std::ceil(idleSuspendHoldSeconds * sampleRate));
+        const auto tailLimit =
+            static_cast<std::int64_t>(std::ceil(idleSuspendTailLimitSeconds * sampleRate));
+        idleSuspendSilentSamples = hold + std::clamp<std::int64_t>(pluginTailSamples, 0, tailLimit);
+    }
+
+    void resetIdleSuspension() noexcept {
+        idleSuspended = false;
+        idleSilentSamples = 0;
+    }
+
+    [[nodiscard]] bool playbackInputActive(const int sampleCount) const noexcept {
+        if (effectChain->hasSidechainInput() || effectChain->hasPendingActivity() ||
+            !deviceAutomation.empty())
+            return true;
+        if (instrumentTrack) {
+            if (!midiBuffer.isEmpty() || instrumentEventCount > 0 || liveMidiActive() ||
+                !externalAudioSources.empty())
+                return true;
+            const auto* rack = instrument() != nullptr ? instrument()->vst3Rack() : nullptr;
+            return rack != nullptr && rack->hasPendingActivity();
+        }
+        if (monitorInput && audioInputChannel >= 0) return true;
+        if (timelineInputDelaySamples > 0 && lowLatencyPdcBypassActive()) return true;
+        return carriesSignal(mixBuffer, sampleCount);
+    }
+
+    void observeProcessedPlayback(const int sampleCount, const bool inputActive) noexcept {
+        if (idleSuspendSilentSamples <= 0 || inputActive ||
+            carriesSignal(processedBuffer, sampleCount)) {
+            idleSilentSamples = 0;
+            return;
+        }
+        idleSilentSamples += std::max(0, sampleCount);
+        idleSuspended = idleSilentSamples >= idleSuspendSilentSamples;
+    }
+
     // Prepared timeline state. The snapshot builder allocates these buffers;
     // realtime code only clears and processes their existing storage.
     std::vector<MidiScheduler::CompiledMidiClip> midiClips;
@@ -276,7 +320,13 @@ public:
     juce::AudioBuffer<float> trackOutputBuffer;
     juce::AudioBuffer<float> routedOutputBuffer;
     juce::AudioBuffer<float> preFaderOutputBuffer;
+    bool needsRoutedOutput = false;
+    bool needsPreFaderOutput = false;
+    bool hasPostEffectClips = false;
     bool mainOutputAudible = true;
+    bool idleSuspended = false;
+    std::int64_t idleSilentSamples = 0;
+    std::int64_t idleSuspendSilentSamples = 0;
     std::int64_t routeLatencySamples = 0;
     struct ExternalInput final {
         TrackRuntime* source = nullptr;
@@ -337,6 +387,18 @@ public:
     bool restoreInstrumentControls = true;
 
 private:
+    [[nodiscard]] static bool carriesSignal(const juce::AudioBuffer<float>& buffer,
+                                            const int sampleCount) noexcept {
+        if (sampleCount <= 0) return false;
+        const auto channels = std::min(2, buffer.getNumChannels());
+        for (int channel = 0; channel < channels; ++channel) {
+            const auto range = juce::FloatVectorOperations::findMinAndMax(
+                buffer.getReadPointer(channel), sampleCount);
+            if (std::max(-range.getStart(), range.getEnd()) > idleSuspendSilencePeak) return true;
+        }
+        return false;
+    }
+
     void updateLiveActivity(const juce::MidiMessage& message) noexcept {
         if (message.isNoteOn()) {
             heldNotes.fetch_add(1, std::memory_order_relaxed);

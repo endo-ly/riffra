@@ -14,10 +14,12 @@ bool PluginChainAlignment::prepare(const std::vector<juce::String>& deviceIds,
         return false;
     }
     delays.clear();
+    deviceDelayIndices.assign(deviceIds.size(), -1);
     totalDelaySamples = 0;
     for (const auto& [deviceId, samples] : requestedDelays) {
         if (samples <= 0) continue;
-        if (std::find(deviceIds.begin(), deviceIds.end(), deviceId) == deviceIds.end()) {
+        const auto device = std::find(deviceIds.begin(), deviceIds.end(), deviceId);
+        if (device == deviceIds.end()) {
             error = "Plugin Chain main input delay references an unknown device.";
             return false;
         }
@@ -31,6 +33,8 @@ bool PluginChainAlignment::prepare(const std::vector<juce::String>& deviceIds,
         delay.ring.setSize(2, samples + 1, false, true, false);
         delay.ring.clear();
         totalDelaySamples += samples;
+        deviceDelayIndices[static_cast<std::size_t>(device - deviceIds.begin())] =
+            static_cast<int>(delays.size());
         delays.push_back(std::move(delay));
     }
     if (!delays.empty()) delayedInputBuffer.setSize(2, blockSize, false, true, false);
@@ -50,14 +54,14 @@ int PluginChainAlignment::delaySamples(const juce::String& deviceId) const noexc
     return found != delays.end() ? found->samples : 0;
 }
 
-const float* const* PluginChainAlignment::delayDeviceInput(const juce::String& deviceId,
-                                                           const float* const* channels,
-                                                           const int channelCount,
-                                                           const int sampleCount) noexcept {
-    const auto found = std::find_if(delays.begin(), delays.end(),
-                                    [&](const Delay& delay) { return delay.deviceId == deviceId; });
-    if (found == delays.end()) return channels;
-    auto& delay = *found;
+const float* const* PluginChainAlignment::delayedDeviceInput(const std::size_t deviceIndex,
+                                                             const float* const* channels,
+                                                             const int channelCount,
+                                                             const int sampleCount) noexcept {
+    if (deviceIndex >= deviceDelayIndices.size()) return nullptr;
+    const auto delayIndex = deviceDelayIndices[deviceIndex];
+    if (delayIndex < 0) return nullptr;
+    auto& delay = delays[static_cast<std::size_t>(delayIndex)];
     const auto ringSize = delay.ring.getNumSamples();
     for (int sample = 0; sample < sampleCount; ++sample) {
         const auto read = (delay.position + 1) % ringSize;
@@ -151,9 +155,7 @@ void PluginChain::prepareSidechainInput(Device& device, const int blockSize) noe
 }
 
 void PluginChain::prepareBuffers(const int blockSize) noexcept {
-    const auto channels = 2;
-    firstBuffer.setSize(channels, std::max(1, blockSize), false, true, false);
-    secondBuffer.setSize(channels, std::max(1, blockSize), false, true, false);
+    scratchBuffer.setSize(2, std::max(1, blockSize), false, true, false);
 }
 
 juce::AudioBuffer<float>* PluginChain::sidechainBuffer(const juce::String& deviceId) noexcept {
@@ -223,40 +225,42 @@ void PluginChain::process(const float* const* inputChannels, const int inputChan
         }
         return;
     }
-    const float* const* currentInput = inputChannels;
-    auto currentInputCount = inputChannelCount;
+    auto* const* const scratchChannels = scratchBuffer.getArrayOfWritePointers();
+    const auto scratchChannelCount = scratchBuffer.getNumChannels();
+    const auto alignInputs = inputAlignment != nullptr && inputAlignment->hasDelays();
     for (std::size_t index = 0; index < devices.size(); ++index) {
         const auto last = index + 1 == devices.size();
         auto& device = devices[index];
-        auto& target = index % 2 == 0 ? firstBuffer : secondBuffer;
-        auto* const* targetChannels = last ? outputChannels : target.getArrayOfWritePointers();
-        const auto targetCount = last ? outputChannelCount : target.getNumChannels();
-        auto first =
-            std::lower_bound(automation.begin(), automation.end(), device.rack.get(),
-                             [](const PluginParameterAutomation& binding, const PluginRack* rack) {
-                                 return std::less<const PluginRack*>{}(binding.rack, rack);
-                             });
-        auto lastBinding = first;
-        while (lastBinding != automation.end() && lastBinding->rack == device.rack.get())
-            ++lastBinding;
-        const auto deviceAutomation = std::span<PluginParameterAutomation>(
-            first, static_cast<std::size_t>(std::distance(first, lastBinding)));
+        auto* const* targetChannels = last ? outputChannels : scratchChannels;
+        const auto targetCount = last ? outputChannelCount : scratchChannelCount;
+        auto deviceAutomation = std::span<PluginParameterAutomation>{};
+        if (!automation.empty()) {
+            const auto first = std::lower_bound(
+                automation.begin(), automation.end(), device.rack.get(),
+                [](const PluginParameterAutomation& binding, const PluginRack* rack) {
+                    return std::less<const PluginRack*>{}(binding.rack, rack);
+                });
+            auto lastBinding = first;
+            while (lastBinding != automation.end() && lastBinding->rack == device.rack.get())
+                ++lastBinding;
+            deviceAutomation = std::span<PluginParameterAutomation>(
+                first, static_cast<std::size_t>(std::distance(first, lastBinding)));
+        }
         const auto auxChannelCount = device.sidechainBuffer.getNumChannels();
         const auto* const* auxChannels =
             auxChannelCount > 0 ? device.sidechainBuffer.getArrayOfReadPointers() : nullptr;
-        const auto* const* deviceInput = currentInput;
-        auto deviceInputCount = currentInputCount;
-        if (inputAlignment != nullptr && currentInputCount > 0 &&
-            inputAlignment->delaySamples(device.id) > 0) {
-            deviceInput = inputAlignment->delayDeviceInput(device.id, currentInput,
-                                                           currentInputCount, sampleCount);
-            deviceInputCount = 2;
+        const auto* const* deviceInput = index == 0 ? inputChannels : scratchChannels;
+        auto deviceInputCount = index == 0 ? inputChannelCount : scratchChannelCount;
+        if (alignInputs && deviceInputCount > 0) {
+            if (const auto* delayed = inputAlignment->delayedDeviceInput(
+                    index, deviceInput, deviceInputCount, sampleCount)) {
+                deviceInput = delayed;
+                deviceInputCount = 2;
+            }
         }
         device.rack->process(deviceInput, deviceInputCount, auxChannels, auxChannelCount,
                              targetChannels, targetCount, sampleCount, index == 0 ? midi : nullptr,
                              deviceAutomation, timelineSample, playing, transport);
-        currentInput = last ? nullptr : target.getArrayOfReadPointers();
-        currentInputCount = targetCount;
     }
 }
 
@@ -300,6 +304,12 @@ int PluginChain::tailSamples() const noexcept {
 }
 
 int PluginChain::size() const noexcept { return static_cast<int>(devices.size()); }
+
+bool PluginChain::hasPendingActivity() const noexcept {
+    for (const auto& device : devices)
+        if (device.rack->hasPendingActivity()) return true;
+    return false;
+}
 
 PluginRack* PluginChain::findDevice(const juce::String& deviceId) noexcept {
     const auto found = std::find_if(devices.begin(), devices.end(),

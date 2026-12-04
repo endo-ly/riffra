@@ -78,6 +78,7 @@ public:
         const auto position = getNextReadPosition();
         const auto available = static_cast<int>(std::min<juce::int64>(
             info.numSamples, std::max<juce::int64>(0, reader->lengthInSamples - position)));
+        const auto hasRightChannel = info.buffer->getNumChannels() > 1;
         for (int offset = 0; offset < available;) {
             const auto frame = position + offset;
             const auto chunk = frame / kChunkSamples;
@@ -85,18 +86,19 @@ public:
             const auto count = std::min(available - offset, kChunkSamples - chunkOffset);
             const auto slot = static_cast<int>(chunk % (capacity / kChunkSamples));
             if (tags[slot].load(std::memory_order_acquire) == chunk) {
+                auto* const left = info.buffer->getWritePointer(0, info.startSample + offset);
+                auto* const right = hasRightChannel
+                                        ? info.buffer->getWritePointer(1, info.startSample + offset)
+                                        : nullptr;
+                const auto* const packed = samples.get() + slot * kChunkSamples + chunkOffset;
                 for (int i = 0; i < count; ++i) {
-                    const auto packed = samples[slot * kChunkSamples + chunkOffset + i].load(
-                        std::memory_order_acquire);
-                    info.buffer->setSample(
-                        0, info.startSample + offset + i,
-                        std::bit_cast<float>(static_cast<std::uint32_t>(packed)));
-                    if (info.buffer->getNumChannels() > 1)
-                        info.buffer->setSample(
-                            1, info.startSample + offset + i,
-                            std::bit_cast<float>(static_cast<std::uint32_t>(packed >> 32)));
+                    const auto value = packed[i].load(std::memory_order_relaxed);
+                    left[i] = std::bit_cast<float>(static_cast<std::uint32_t>(value));
+                    if (right != nullptr)
+                        right[i] = std::bit_cast<float>(static_cast<std::uint32_t>(value >> 32));
                 }
-                if (tags[slot].load(std::memory_order_acquire) != chunk)
+                std::atomic_thread_fence(std::memory_order_acquire);
+                if (tags[slot].load(std::memory_order_relaxed) != chunk)
                     info.buffer->clear(info.startSample + offset, count);
             }
             offset += count;
@@ -167,11 +169,13 @@ private:
             const auto chunk = readStart / kChunkSamples;
             const auto slot = static_cast<int>(chunk % (capacity / kChunkSamples));
             tags[slot].store(-1, std::memory_order_release);
+            // Keep the invalidation visible before the sample rewrites.
+            std::atomic_thread_fence(std::memory_order_release);
             for (int i = 0; i < count; ++i) {
                 const auto left = std::bit_cast<std::uint32_t>(staging.getSample(0, i));
                 const auto right = std::bit_cast<std::uint32_t>(staging.getSample(1, i));
                 samples[slot * kChunkSamples + i].store(
-                    (static_cast<std::uint64_t>(right) << 32) | left, std::memory_order_release);
+                    (static_cast<std::uint64_t>(right) << 32) | left, std::memory_order_relaxed);
             }
             tags[slot].store(chunk, std::memory_order_release);
             bufferEnd = readStart + count;

@@ -33,6 +33,7 @@ void PluginRack::queueParameterValue(const int index, const float value) noexcep
     queue->values[offset].store(normalized, std::memory_order_release);
     queue->dirtyWords[offset / ParameterQueue::kBitsPerWord].fetch_or(
         ParameterQueue::dirtyBit(offset), std::memory_order_release);
+    queue->hasDirty.store(true, std::memory_order_release);
 }
 
 void PluginRack::enqueueParameterChange(const int index, const float value) noexcept {
@@ -194,6 +195,7 @@ bool PluginRack::applyStateData(const juce::String& base64, juce::String& error)
     output.flush();
     // Restoring opaque state supersedes edits queued for the previous state.
     if (parameterQueue != nullptr) {
+        parameterQueue->hasDirty.store(false, std::memory_order_release);
         for (std::size_t word = 0; word < parameterQueue->dirtyWordCount; ++word)
             parameterQueue->dirtyWords[word].store(0, std::memory_order_release);
     }
@@ -384,6 +386,8 @@ void PluginRack::applyQueuedParameterChanges() noexcept {
     auto* processor = plugin.get();
     auto* queue = parameterQueue.get();
     if (processor == nullptr || queue == nullptr) return;
+    if (!queue->hasDirty.load(std::memory_order_acquire)) return;
+    if (!queue->hasDirty.exchange(false, std::memory_order_acq_rel)) return;
     const auto& parameters = processor->getParameters();
     const auto count = std::min(static_cast<std::size_t>(parameters.size()), queue->capacity);
     for (std::size_t base = 0; base < count; base += ParameterQueue::kBitsPerWord) {

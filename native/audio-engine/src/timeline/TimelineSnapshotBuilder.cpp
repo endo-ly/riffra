@@ -215,19 +215,20 @@ bool appendSidechainRoutes(const ExecutionGraph& graph, PreparedTimeline& prepar
     for (const auto& entry : entries) {
         auto* destination = chain.sidechainBuffer(entry.deviceId);
         for (const auto* send : entry.sends) {
-            auto* source = prepared.findTrack(send->sourceTrackId)->runtime.get();
+            auto& source = *prepared.findTrack(send->sourceTrackId)->runtime;
             auto route = std::make_unique<MixerRoute>();
             route->sendId = send->id;
-            route->track = source;
+            route->track = &source;
+            if (send->position == SendPositionSpec::preFader) source.needsPreFaderOutput = true;
             route->source = send->position == SendPositionSpec::preFader
-                                ? &source->preFaderOutputBuffer
-                                : &source->trackOutputBuffer;
+                                ? &source.preFaderOutputBuffer
+                                : &source.trackOutputBuffer;
             route->destination = destination;
             route->gain.store(juce::Decibels::decibelsToGain(static_cast<float>(send->levelDb)));
-            route->audible = !source->muted;
+            route->audible = !source.muted;
             route->levelAutomation = prepareAutomation(
                 graph, prepared, AutomationTargetKind::sidechainSendLevel, send->id);
-            if (!prepareRouteDelay(route->delay, entry.alignedLatency - source->routeLatencySamples,
+            if (!prepareRouteDelay(route->delay, entry.alignedLatency - source.routeLatencySamples,
                                    error))
                 return false;
             prepared.mixer.sidechainRoutes.push_back(std::move(route));
@@ -497,13 +498,20 @@ bool prepareTrackClips(const TrackSpec& spec, const PreparedTimeline& prepared,
                 std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
         }
         clip->positionableSource = clip->readerSource.get();
-        clip->resamplingSource =
-            std::make_unique<juce::ResamplingAudioSource>(clip->positionableSource, false, 2);
-        clip->resamplingSource->setResamplingRatio(clip->sourceSampleRate /
-                                                   prepared.outputSampleRate);
-        clip->resamplingSource->prepareToPlay(prepared.preparedBlockSize,
-                                              prepared.outputSampleRate);
+        if (clip->sourceSampleRate != prepared.outputSampleRate) {
+            clip->resamplingSource =
+                std::make_unique<juce::ResamplingAudioSource>(clip->positionableSource, false, 2);
+            clip->resamplingSource->setResamplingRatio(clip->sourceSampleRate /
+                                                       prepared.outputSampleRate);
+            clip->resamplingSource->prepareToPlay(prepared.preparedBlockSize,
+                                                  prepared.outputSampleRate);
+        } else {
+            clip->positionableSource->prepareToPlay(prepared.preparedBlockSize,
+                                                    prepared.outputSampleRate);
+        }
         clip->scratch.setSize(2, prepared.preparedBlockSize, false, true, false);
+        track.runtime->hasPostEffectClips = track.runtime->hasPostEffectClips ||
+                                            clip->processingStage == ProcessingStage::PostEffects;
         track.clips.push_back(std::move(clip));
     }
     return true;
@@ -615,10 +623,9 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     if (graph.metronomeEnabled)
         prepared->metronome = renderMetronomeClicks(graph.metronomeSound, outputSampleRate);
     prepared->loopEnabled = graph.loopRange.enabled;
-    prepared->loopStartSample =
-        prepared->timebase.tickToSample(graph.loopRange.startTick, outputSampleRate);
-    prepared->loopEndSample =
-        prepared->timebase.tickToSample(graph.loopRange.endTick, outputSampleRate);
+    prepared->setLoopRange(
+        prepared->timebase.tickToSample(graph.loopRange.startTick, outputSampleRate),
+        prepared->timebase.tickToSample(graph.loopRange.endTick, outputSampleRate));
     if (graph.punchRange.has_value()) {
         prepared->punchStartSample =
             prepared->timebase.tickToSample(graph.punchRange->startTick, outputSampleRate);
@@ -823,6 +830,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                 return false;
         }
         track.runtime->pluginTailSamples = track.runtime->totalPluginTailSamples();
+        track.runtime->prepareIdleSuspension();
     }
     const auto chainsEnd = Clock::now();
 
@@ -1099,6 +1107,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         auto route = std::make_unique<MixerRoute>();
         route->track = &track;
         route->destinationBus = destination;
+        if (preFader) track.needsPreFaderOutput = true;
         route->source = preFader ? &track.preFaderOutputBuffer : &track.trackOutputBuffer;
         route->destination = destination != nullptr ? &destination->input : &mixer.masterInput;
         route->gain.store(gain);
@@ -1147,6 +1156,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
                             return track.effects().sidechainBuffer(effect.id) != nullptr;
                         });
         const auto mainSelected = audibility.mainRoute(spec.solo, group != nullptr && group->solo);
+        track.needsRoutedOutput = hasExternalAudioDependents;
         track.mainOutputAudible =
             mainSelected && !spec.muted && (group == nullptr || !group->muted);
         const auto lowLatencyPdcCandidate =

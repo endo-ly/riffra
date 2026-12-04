@@ -27,6 +27,7 @@ void PluginRack::PendingMidi::reset() {
     Event ignored;
     while (messages.tryPopNonRealtime(ignored)) {
     }
+    pendingCount.store(0, std::memory_order_release);
 }
 
 bool PluginRack::PendingMidi::add(const juce::MidiMessage& message) noexcept {
@@ -38,15 +39,24 @@ bool PluginRack::PendingMidi::add(const juce::MidiMessage& message) noexcept {
     Event event;
     event.size = static_cast<std::uint16_t>(size);
     std::copy_n(message.getRawData(), size, event.bytes.begin());
-    return messages.tryPush(event);
+    pendingCount.fetch_add(1, std::memory_order_release);
+    if (!messages.tryPush(event)) {
+        pendingCount.fetch_sub(1, std::memory_order_release);
+        return false;
+    }
+    return true;
 }
 
 void PluginRack::PendingMidi::appendTo(juce::MidiBuffer& destination,
                                        const int sampleCount) noexcept {
     Event event;
     const auto sample = juce::jlimit(0, std::max(0, sampleCount - 1), 0);
-    while (messages.tryPop(event))
+    std::size_t popped = 0;
+    while (messages.tryPop(event)) {
+        ++popped;
         if (!destination.addEvent(event.bytes.data(), event.size, sample)) recordDropped();
+    }
+    if (popped > 0) pendingCount.fetch_sub(popped, std::memory_order_release);
 }
 
 void PluginRack::PendingMidi::recordDropped() noexcept {
@@ -535,6 +545,12 @@ int PluginRack::latencySamples() const noexcept {
 
 int PluginRack::tailSamples() const noexcept { return preparedTailSamples; }
 
+bool PluginRack::hasPendingActivity() const noexcept {
+    const auto* queue = parameterQueue.get();
+    return panicPending.load(std::memory_order_acquire) || pendingMidi.hasPending() ||
+           (queue != nullptr && queue->hasDirty.load(std::memory_order_acquire));
+}
+
 std::uint64_t PluginRack::droppedMidiEvents() const noexcept { return pendingMidi.droppedEvents(); }
 
 bool PluginRack::processControlBlock() noexcept {
@@ -561,6 +577,7 @@ void PluginRack::process(const float* const* inputChannelData, const int numInpu
         if (output == nullptr) continue;
         const auto inputIndex = numInputChannels == 1 ? 0 : channel;
         const auto* input = inputIndex < numInputChannels ? inputChannelData[inputIndex] : nullptr;
+        if (input == output) continue;
         if (input != nullptr)
             juce::FloatVectorOperations::copy(output, input, numSamples);
         else

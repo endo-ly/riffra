@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <functional>
 
 #include "support/TestAudioProcessor.h"
 
@@ -15,6 +16,26 @@ std::unique_ptr<PluginRack> makeRack(ProcessorTrace& trace, juce::String& error)
     return PluginRackTestPeer::install(std::make_unique<TestProcessor>(trace), kSampleRate,
                                        kBlockSize, error);
 }
+
+/// Parameter that queues a follow-up edit while the audio thread applies its value, so a change
+/// queued for a parameter the scan already passed only lands in the next block.
+class ReentrantParameter final : public juce::AudioParameterFloat {
+public:
+    ReentrantParameter(const juce::String& id, std::function<void()>& appliedHook)
+        : juce::AudioParameterFloat(juce::ParameterID{id, 1}, id,
+                                    juce::NormalisableRange<float>{0.0f, 1.0f}, 0.5f),
+          hook(appliedHook) {}
+
+protected:
+    void valueChanged(float) override {
+        if (!hook) return;
+        const auto resume = std::move(hook);
+        resume();
+    }
+
+private:
+    std::function<void()>& hook;
+};
 
 }  // namespace
 
@@ -147,6 +168,34 @@ TEST(PluginRackTest, AppliesLatestQueuedValuesAcrossDirtyWordBoundary) {
     EXPECT_FLOAT_EQ(parameters[63]->getValue(), 0.125f);
     EXPECT_FLOAT_EQ(parameters[64]->getValue(), 0.75f);
     EXPECT_FLOAT_EQ(parameters[65]->getValue(), 0.5f);
+}
+
+TEST(PluginRackTest, AppliesParametersQueuedDuringTheParameterScan) {
+    // Arrange
+    ProcessorTrace trace;
+    std::function<void()> onApplied;
+    auto processor = std::make_unique<TestProcessor>(trace);
+    juce::AudioProcessorParameter* queued = new juce::AudioParameterFloat(
+        juce::ParameterID{"queued", 1}, "Queued", juce::NormalisableRange<float>{0.0f, 1.0f}, 0.5f);
+    processor->addParameter(queued);
+    processor->addParameter(new ReentrantParameter("reentrant", onApplied));
+    juce::String error;
+    auto rack = PluginRackTestPeer::install(std::move(processor), kSampleRate, kBlockSize, error);
+    ASSERT_NE(rack, nullptr) << error;
+    onApplied = [rack = rack.get()] { rack->enqueueParameterChange(0, 0.75f); };
+    rack->enqueueParameterChange(0, 0.25f);
+    rack->enqueueParameterChange(1, 1.0f);
+    std::array<float, kBlockSize> left{}, right{};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+
+    // Act
+    rack->process(nullptr, 0, nullptr, 0, outputs.data(), 2, kBlockSize);
+    const auto afterFirstBlock = queued->getValue();
+    rack->process(nullptr, 0, nullptr, 0, outputs.data(), 2, kBlockSize);
+
+    // Assert
+    EXPECT_FLOAT_EQ(afterFirstBlock, 0.25f);
+    EXPECT_FLOAT_EQ(queued->getValue(), 0.75f);
 }
 
 TEST(PluginRackTest, RestoresParameterValuesWithoutGeneratingDisplayText) {
