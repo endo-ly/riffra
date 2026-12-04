@@ -263,8 +263,8 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
     auto& runtime = *track.runtime;
     const auto started = std::chrono::steady_clock::now();
     runtime.trackOutputBuffer.clear(0, job.sampleCount);
-    runtime.preFaderOutputBuffer.clear(0, job.sampleCount);
-    runtime.routedOutputBuffer.clear(0, job.sampleCount);
+    if (runtime.needsPreFaderOutput) runtime.preFaderOutputBuffer.clear(0, job.sampleCount);
+    if (runtime.needsRoutedOutput) runtime.routedOutputBuffer.clear(0, job.sampleCount);
     if (job.kind == TrackStageKind::playback) {
         TimelineEngine::mixRange(track, job.rangeStart, 0, job.sampleCount);
         TimelineEngine::scheduleMidi(*job.graph, track, job.rangeStart, job.sampleCount);
