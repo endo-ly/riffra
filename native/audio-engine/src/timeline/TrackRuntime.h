@@ -276,6 +276,12 @@ public:
     juce::AudioBuffer<float> trackOutputBuffer;
     juce::AudioBuffer<float> routedOutputBuffer;
     juce::AudioBuffer<float> preFaderOutputBuffer;
+    /// Whether a route reads the buffer, so a Track writes only the mix outputs
+    /// its routes consume.
+    bool needsRoutedOutput = false;
+    bool needsPreFaderOutput = false;
+    /// Whether a processed take reaches `postEffectClipBuffer`.
+    bool hasPostEffectClips = false;
     bool mainOutputAudible = true;
     std::int64_t routeLatencySamples = 0;
     struct ExternalInput final {

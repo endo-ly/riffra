@@ -105,6 +105,16 @@ struct PreparedTimeline final {
     std::vector<std::int64_t> timebaseChangeSamples;
     bool recording = false;
 
+    /// Sets the loop range and caches the transport positions that
+    /// `transportAt()` reports for it.
+    void setLoopRange(const std::int64_t startSample, const std::int64_t endSample) noexcept {
+        const auto ppq = static_cast<double>(timebase.ppq);
+        loopStartSample = startSample;
+        loopEndSample = endSample;
+        loopStartPpq = timebase.sampleToExactTick(loopStartSample, outputSampleRate) / ppq;
+        loopEndPpq = timebase.sampleToExactTick(loopEndSample, outputSampleRate) / ppq;
+    }
+
     [[nodiscard]] PluginTransportPosition transportAt(std::int64_t sample,
                                                       bool playing) const noexcept {
         sample = std::max<std::int64_t>(0, sample);
@@ -121,8 +131,8 @@ struct PreparedTimeline final {
                 playing,
                 playing && recording,
                 loopEnabled,
-                timebase.sampleToExactTick(loopStartSample, outputSampleRate) / ppq,
-                timebase.sampleToExactTick(loopEndSample, outputSampleRate) / ppq};
+                loopStartPpq,
+                loopEndPpq};
     }
 
     void beginAutomationRead() noexcept {
@@ -148,6 +158,12 @@ struct PreparedTimeline final {
             if (track->id == trackId) return track.get();
         return nullptr;
     }
+
+private:
+    /// Transport positions of `loopStartSample` and `loopEndSample`, which the
+    /// audio thread reports on every processed block.
+    double loopStartPpq = 0.0;
+    double loopEndPpq = 0.0;
 };
 
 }  // namespace riffra

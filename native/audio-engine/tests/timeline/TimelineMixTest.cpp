@@ -377,6 +377,175 @@ TEST(TimelineEngineTest, TrackAutomationOverridesStaticMixPreview) {
     EXPECT_GT(rampLeft[490] + rampRight[490], (rampLeft[20] + rampRight[20]) * 4.0f);
 }
 
+TEST(TimelineEngineTest, MatchesTheAutomatedGainPathForAFixedMix) {
+    // Arrange: one Track renders a fixed gain and pan, once as constant mix
+    // values and once as constant automation lanes.
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    struct Rendered final {
+        juce::AudioBuffer<float> output{2, 64};
+        std::vector<TrackMeterSpec> meters;
+    };
+    const auto render = [&formats](const bool automated) {
+        auto snapshot = makeAudioTrackSnapshot(1, true, false);
+        auto& track = snapshot.graph.tracks.front();
+        track.panLaw = "unityCenterStereo";
+        track.gainDb = -6.0;
+        track.pan = -0.5;
+        if (automated) {
+            snapshot.graph.automation.push_back({AutomationTargetKind::trackVolume,
+                                                 track.id,
+                                                 {},
+                                                 AutomationInterpolationSpec::linear,
+                                                 {{0, -6.0}, {960, -6.0}}});
+            snapshot.graph.automation.push_back({AutomationTargetKind::trackPan,
+                                                 track.id,
+                                                 {},
+                                                 AutomationInterpolationSpec::linear,
+                                                 {{0, -0.5}, {960, -0.5}}});
+        }
+        TimelineEngine engine(true);
+        juce::String error;
+        EXPECT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 64, error)) << error;
+        EXPECT_TRUE(engine.play());
+        std::array<float, 64> input{};
+        input.fill(0.25f);
+        const std::array<const float*, 1> inputs{input.data()};
+        Rendered rendered;
+        for (int block = 0; block < 2; ++block) {
+            rendered.output.clear();
+            engine.mix(inputs.data(), 1, rendered.output.getArrayOfWritePointers(), 2, 64);
+        }
+        rendered.meters = engine.meterSnapshot();
+        return rendered;
+    };
+
+    // Act
+    const auto fixed = render(false);
+    const auto automated = render(true);
+
+    // Assert: both paths apply the same gains, meter, and audio.
+    for (int channel = 0; channel < 2; ++channel)
+        for (int sample = 0; sample < fixed.output.getNumSamples(); ++sample)
+            EXPECT_FLOAT_EQ(fixed.output.getSample(channel, sample),
+                            automated.output.getSample(channel, sample));
+    ASSERT_EQ(fixed.meters.size(), 1u);
+    ASSERT_EQ(automated.meters.size(), 1u);
+    EXPECT_DOUBLE_EQ(fixed.meters[0].peakLeft, automated.meters[0].peakLeft);
+    EXPECT_DOUBLE_EQ(fixed.meters[0].peakRight, automated.meters[0].peakRight);
+    EXPECT_DOUBLE_EQ(fixed.meters[0].rmsLeft, automated.meters[0].rmsLeft);
+    EXPECT_DOUBLE_EQ(fixed.meters[0].rmsRight, automated.meters[0].rmsRight);
+    EXPECT_GT(fixed.meters[0].peakLeft, fixed.meters[0].peakRight);
+}
+
+TEST(TimelineEngineTest, WritesOnlyTheTrackOutputsThatRoutesRead) {
+    // Arrange: a monitored Track that feeds Master directly.
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::array<float, 32> input{};
+    std::array<float, 32> left{};
+    std::array<float, 32> right{};
+    input.fill(0.25f);
+    const std::array<const float*, 1> inputs{input.data()};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+    const auto mixBlock = [&](TimelineEngine& engine) {
+        left.fill(0.0f);
+        right.fill(0.0f);
+        engine.mix(inputs.data(), 1, outputs.data(), 2, static_cast<int>(input.size()));
+    };
+    {
+        TimelineEngine engine(true);
+        juce::String error;
+        ASSERT_TRUE(loadTestSnapshot(engine, makeAudioTrackSnapshot(1, true, false), formats,
+                                     48'000.0, 32, error))
+            << error;
+        const auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+        ASSERT_NE(graph, nullptr);
+        const auto& runtime = *graph->tracks.front()->runtime;
+
+        // Act
+        mixBlock(engine);
+
+        // Assert: no route reads the intermediate outputs, so they stay silent.
+        EXPECT_FALSE(runtime.needsPreFaderOutput);
+        EXPECT_FALSE(runtime.needsRoutedOutput);
+        EXPECT_EQ(runtime.preFaderOutputBuffer.getMagnitude(0, 32), 0.0f);
+        EXPECT_EQ(runtime.routedOutputBuffer.getMagnitude(0, 32), 0.0f);
+        EXPECT_GT(runtime.trackOutputBuffer.getMagnitude(0, 32), 0.1f);
+    }
+    {
+        // Arrange: the same Track feeding a Return through a pre-fader send.
+        auto snapshot = makeAudioTrackSnapshot(1, true, false);
+        const auto trackId = snapshot.graph.tracks.front().id;
+        snapshot.graph.mixer.buses = {
+            {"return", MixBusKindSpec::returnBus, 0.0, 0.0, "unityCenterStereo", false, false, {}}};
+        snapshot.graph.mixer.sends = {
+            {"send", trackId, "return", 0.0, SendPositionSpec::preFader, true}};
+        TimelineEngine engine(true);
+        juce::String error;
+        ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 32, error)) << error;
+        const auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+        ASSERT_NE(graph, nullptr);
+        const auto& runtime = *graph->tracks.front()->runtime;
+
+        // Act
+        mixBlock(engine);
+
+        // Assert: the send reads the pre-fader signal, which bypasses the fader.
+        EXPECT_TRUE(runtime.needsPreFaderOutput);
+        EXPECT_FALSE(runtime.needsRoutedOutput);
+        EXPECT_FLOAT_EQ(runtime.preFaderOutputBuffer.getSample(0, 0), 0.25f);
+        EXPECT_EQ(runtime.routedOutputBuffer.getMagnitude(0, 32), 0.0f);
+    }
+    {
+        // Arrange: a pre-fader sidechain send to an effect of another Track.
+        auto snapshot = makeAudioTrackSnapshot(1, true, false);
+        const auto trackId = snapshot.graph.tracks.front().id;
+        auto target = makeAudioTrack("track:target");
+        target.effects.push_back({"fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+        snapshot.graph.tracks.push_back(std::move(target));
+        snapshot.graph.mixer.sidechainSends = {
+            {"send:sidechain", trackId, "fx:target", 0.0, SendPositionSpec::preFader, true}};
+        TimelineEngine engine(true);
+        juce::String error;
+
+        // Act
+        ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 32, error)) << error;
+        const auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+        ASSERT_NE(graph, nullptr);
+        const auto* source = graph->findTrack(trackId);
+        ASSERT_NE(source, nullptr);
+
+        // Assert: the sidechain route also reads the pre-fader output.
+        EXPECT_FALSE(graph->mixer.sidechainRoutes.empty());
+        EXPECT_TRUE(source->runtime->needsPreFaderOutput);
+    }
+}
+
+TEST(TimelineEngineTest, CachesLoopTransportPositionsWhenPreparingTheGraph) {
+    // Arrange: a loop range that spans a tempo change.
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    auto snapshot = makeTestSnapshot();
+    snapshot.graph.timebase.tempoChanges = {{0, 120.0}, {1440, 60.0}};
+    snapshot.graph.loopRange = {true, 960, 1920};
+    snapshot.graph.tracks.push_back(makeAudioTrack("track:loop"));
+    TimelineEngine engine(true);
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 64, error)) << error;
+    const auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(graph, nullptr);
+
+    // Act
+    const auto position = graph->transportAt(960, true);
+
+    // Assert
+    EXPECT_DOUBLE_EQ(position.loopStartPpq, 1.0);
+    EXPECT_DOUBLE_EQ(position.loopEndPpq, 2.0);
+    EXPECT_TRUE(position.looping);
+}
+
 TEST(TimelineEngineTest, PreparedAmplitudeAutomationHandlesOverlappingTransitions) {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
@@ -672,6 +841,62 @@ TEST(TimelineEngineTest, PreparesManyShortClips) {
     const std::array<float*, 2> outputs{left.data(), right.data()};
     engine.mix(outputs.data(), 2, 128);
     EXPECT_GT(*std::max_element(left.begin(), left.end()), 0.1f);
+}
+
+TEST(TimelineEngineTest, ReadsSameSampleRateClipsWithoutResampling) {
+    // Arrange: one clip matches the output sample rate, one does not.
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    test::TemporaryDirectory directory;
+    const auto sameRate = directory.get().getChildFile("same-rate.wav");
+    const auto otherRate = directory.get().getChildFile("other-rate.wav");
+    constexpr std::uint64_t kFrames = 8'192;
+    ASSERT_TRUE(writePcmWave(sameRate, 48'000, 1, kFrames, 8'000));
+    ASSERT_TRUE(writePcmWave(otherRate, 44'100, 1, kFrames, 8'000));
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    auto snapshot = makeTestSnapshot();
+    auto direct = makeAudioTrack("track:direct");
+    direct.panLaw = "linearBalance";
+    direct.audioClips.push_back({"clip:direct", sameRate.getFullPathName(), 48'000, 0, kFrames,
+                                 kFrames, 48'000, 0, 0, 0, FadeShapeSpec::linear, 0.0, 0.0,
+                                 TakeVariantSpec::raw, false, false});
+    auto resampled = makeAudioTrack("track:resampled");
+    resampled.audioClips.push_back({"clip:resampled", otherRate.getFullPathName(), 44'100, 0,
+                                    kFrames, kFrames, 44'100, 0, 0, 0, FadeShapeSpec::linear, 0.0,
+                                    0.0, TakeVariantSpec::raw, false, true});
+    snapshot.graph.tracks = {direct, resampled};
+    TimelineEngine engine(true);
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 64, error)) << error;
+    const auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(graph, nullptr);
+    ASSERT_EQ(graph->tracks.size(), 2u);
+    ASSERT_EQ(graph->tracks[0]->clips.size(), 1u);
+    ASSERT_EQ(graph->tracks[1]->clips.size(), 1u);
+
+    // Assert: only the clip that changes rate carries a resampler.
+    const auto& clip = *graph->tracks[0]->clips.front();
+    EXPECT_EQ(clip.resamplingSource, nullptr);
+    EXPECT_NE(graph->tracks[1]->clips.front()->resamplingSource, nullptr);
+    const auto expected = (8'000.0f / 32'768.0f) * clip.leftGain;
+    ASSERT_TRUE(engine.play());
+    std::array<float, 64> left{};
+    std::array<float, 64> right{};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+    auto difference = 0.0f;
+
+    // Act
+    for (int block = 0; block < 16; ++block) {
+        left.fill(0.0f);
+        right.fill(0.0f);
+        engine.mix(outputs.data(), 2, static_cast<int>(left.size()));
+        for (std::size_t sample = 0; sample < left.size(); ++sample)
+            difference = std::max({difference, std::abs(left[sample] - expected),
+                                   std::abs(right[sample] - expected)});
+    }
+
+    // Assert: every block carries the source samples the clip reads directly.
+    EXPECT_FLOAT_EQ(difference, 0.0f);
 }
 
 TEST(TimelineEngineTest, ReadsTheRequestedPositionAfterASeekOutsideReadAhead) {

@@ -12,6 +12,62 @@ namespace {
 
 constexpr double kTransportFadeSeconds = 0.005;
 
+struct ChannelMeter final {
+    float peak = 0.0f;
+    float rms = 0.0f;
+};
+
+ChannelMeter measureChannel(const float* samples, const int sampleCount) noexcept {
+    const auto range = juce::FloatVectorOperations::findMinAndMax(samples, sampleCount);
+    auto sumSquares = 0.0;
+    for (int index = 0; index < sampleCount; ++index)
+        sumSquares += static_cast<double>(samples[index]) * samples[index];
+    return {std::max(-range.getStart(), range.getEnd()),
+            static_cast<float>(std::sqrt(sumSquares / static_cast<double>(sampleCount)))};
+}
+
+/// Mixes one Track block whose mix gains do not change across it.
+///
+/// Sums the processed take into the fader input and derives the routed and
+/// Track outputs from it. The routed output bypasses the fader and the
+/// transport gain, the Track output carries both, and the pre-fader output
+/// only the transport gain. Buffers that no route reads stay untouched.
+void mixTrackBlock(TrackRuntime& runtime, const MixAutomationCursor::Gains gains,
+                   const int sampleCount, const float transportGain) noexcept {
+    auto& routed = runtime.routedOutputBuffer;
+    auto& output = runtime.trackOutputBuffer;
+    auto& faderInput = runtime.needsPreFaderOutput ? runtime.preFaderOutputBuffer : output;
+    const auto faderInputIsOutput = &faderInput == &output;
+    for (int channel = 0; channel < 2; ++channel) {
+        const auto gain = channel == 0 ? gains.left : gains.right;
+        auto* mixed = faderInput.getWritePointer(channel);
+        juce::FloatVectorOperations::copy(mixed, runtime.processedBuffer.getReadPointer(channel),
+                                          sampleCount);
+        if (runtime.hasPostEffectClips)
+            juce::FloatVectorOperations::add(
+                mixed, runtime.postEffectClipBuffer.getReadPointer(channel), sampleCount);
+        auto* outputChannel = output.getWritePointer(channel);
+        if (runtime.needsRoutedOutput) {
+            auto* routedChannel = routed.getWritePointer(channel);
+            juce::FloatVectorOperations::copyWithMultiply(routedChannel, mixed, gain, sampleCount);
+            juce::FloatVectorOperations::copy(outputChannel, routedChannel, sampleCount);
+        } else if (faderInputIsOutput) {
+            juce::FloatVectorOperations::multiply(mixed, gain, sampleCount);
+        } else {
+            juce::FloatVectorOperations::copyWithMultiply(outputChannel, mixed, gain, sampleCount);
+        }
+        if (transportGain != 1.0f) {
+            juce::FloatVectorOperations::multiply(outputChannel, transportGain, sampleCount);
+            if (runtime.needsPreFaderOutput)
+                juce::FloatVectorOperations::multiply(mixed, transportGain, sampleCount);
+        }
+    }
+    if (!runtime.mainOutputAudible || sampleCount <= 0) return;
+    const auto left = measureChannel(output.getReadPointer(0), sampleCount);
+    const auto right = measureChannel(output.getReadPointer(1), sampleCount);
+    runtime.meter.recordBlock(left.peak, right.peak, left.rms, right.rms);
+}
+
 }  // namespace
 
 void TimelineEngine::applyMasterGain(float* const* outputChannels, const int channelCount,
@@ -165,11 +221,14 @@ void TimelineEngine::mixRange(Track& track, const std::int64_t rangeStart,
             if (clip.expectedSourceFrame < 0 ||
                 std::abs(clip.expectedSourceFrame - sourceFrame) > 2) {
                 clip.positionableSource->setNextReadPosition(sourceFrame);
-                clip.resamplingSource->flushBuffers();
+                if (clip.resamplingSource != nullptr) clip.resamplingSource->flushBuffers();
             }
             clip.scratch.clear();
-            clip.resamplingSource->getNextAudioBlock(
-                juce::AudioSourceChannelInfo(&clip.scratch, 0, chunk));
+            const juce::AudioSourceChannelInfo sourceInfo(&clip.scratch, 0, chunk);
+            if (clip.resamplingSource != nullptr)
+                clip.resamplingSource->getNextAudioBlock(sourceInfo);
+            else
+                clip.positionableSource->getNextAudioBlock(sourceInfo);
             for (int sample = 0; sample < chunk; ++sample) {
                 const auto position = localSample + sample;
                 auto envelope = 1.0f;
@@ -469,11 +528,26 @@ void TimelineEngine::mixTrackOutput(Track& track, const std::int64_t rangeStart,
         0, runtime.postEffectCompensationDelaySamples +
                (lowLatencyPdcBypassActive ? runtime.timelinePdcDelaySamples : 0));
     const auto postEffectDelaySize = runtime.postEffectDelayBuffer.getNumSamples();
+    const auto gainPreview = runtime.gainPreview.current();
+    const auto panPreview = runtime.panPreview.current();
     MixAutomationCursor mixCursor(
         runtime.volumeAutomation, runtime.panAutomation, rangeStart - runtime.routeLatencySamples,
         sampleCount, runtime.gainDb.load(std::memory_order_acquire),
         runtime.pan.load(std::memory_order_acquire), runtime.unityCenterStereo, playing,
-        runtime.gainPreview.current(), runtime.panPreview.current(), runtime.linearBalance);
+        gainPreview, panPreview, runtime.linearBalance);
+    /// The cursor varies its gains only while it follows a prepared lane; a
+    /// preview value fixes them for the whole block.
+    const auto automatedGains =
+        playing && ((!gainPreview.has_value() && !runtime.volumeAutomation.empty()) ||
+                    (!panPreview.has_value() && !runtime.panAutomation.empty()));
+    // A processed take is read from the compensation line only while the line
+    // delays it; a zero delay passes the take through unchanged.
+    const auto delayed = postEffectDelay > 0 && postEffectDelaySize > 0;
+    if (!automatedGains && !delayed && transportGainStep == 0.0f) {
+        mixTrackBlock(runtime, mixCursor.next(), sampleCount,
+                      juce::jlimit(0.0f, 1.0f, transportGainStart));
+        return;
+    }
     float peakLeft = 0.0f;
     float peakRight = 0.0f;
     double sumSquaresLeft = 0.0;
@@ -503,12 +577,16 @@ void TimelineEngine::mixTrackOutput(Track& track, const std::int64_t rangeStart,
         right += postEffectRight;
         const auto sampleGain =
             juce::jlimit(0.0f, 1.0f, transportGainStart + transportGainStep * processed);
-        runtime.preFaderOutputBuffer.setSample(0, processed, left * sampleGain);
-        runtime.preFaderOutputBuffer.setSample(1, processed, right * sampleGain);
-        runtime.routedOutputBuffer.setSample(0, processed, left * leftGain);
-        runtime.routedOutputBuffer.setSample(1, processed, right * rightGain);
-        auto masterLeft = left * leftGain;
-        auto masterRight = right * rightGain;
+        if (runtime.needsPreFaderOutput) {
+            runtime.preFaderOutputBuffer.setSample(0, processed, left * sampleGain);
+            runtime.preFaderOutputBuffer.setSample(1, processed, right * sampleGain);
+        }
+        const auto masterLeft = left * leftGain;
+        const auto masterRight = right * rightGain;
+        if (runtime.needsRoutedOutput) {
+            runtime.routedOutputBuffer.setSample(0, processed, masterLeft);
+            runtime.routedOutputBuffer.setSample(1, processed, masterRight);
+        }
         const auto postFaderLeft = masterLeft * sampleGain;
         const auto postFaderRight = masterRight * sampleGain;
         runtime.trackOutputBuffer.setSample(0, processed, postFaderLeft);
