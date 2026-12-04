@@ -29,7 +29,7 @@ ChannelMeter measureChannel(const float* samples, const int sampleCount) noexcep
 /// Mixes one Track block whose mix gains do not change across it.
 ///
 /// Sums the processed take into the fader input and derives the routed and
-/// Track outputs from it. The routed output bypasses the fader and the
+/// Track outputs from it. The routed output carries the fader gain without the
 /// transport gain, the Track output carries both, and the pre-fader output
 /// only the transport gain. Buffers that no route reads stay untouched.
 void mixTrackBlock(TrackRuntime& runtime, const MixAutomationCursor::Gains gains,
