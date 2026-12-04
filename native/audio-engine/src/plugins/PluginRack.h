@@ -224,6 +224,9 @@ private:
         std::unique_ptr<std::atomic<float>[]> values;
         std::unique_ptr<std::atomic<DirtyWord>[]> dirtyWords;
         std::unique_ptr<AutomationPreviewValue[]> automationPreview;
+        /// Raised once a dirty word holds an unapplied change. The audio block clears it before
+        /// scanning the words, so it only ever short-circuits an otherwise idle scan.
+        std::atomic<bool> hasDirty{false};
     };
 
     void updateParameterCount(juce::AudioProcessor& processor);

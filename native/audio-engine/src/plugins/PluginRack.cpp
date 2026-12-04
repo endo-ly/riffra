@@ -561,6 +561,7 @@ void PluginRack::process(const float* const* inputChannelData, const int numInpu
         if (output == nullptr) continue;
         const auto inputIndex = numInputChannels == 1 ? 0 : channel;
         const auto* input = inputIndex < numInputChannels ? inputChannelData[inputIndex] : nullptr;
+        if (input == output) continue;
         if (input != nullptr)
             juce::FloatVectorOperations::copy(output, input, numSamples);
         else

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -16,15 +17,24 @@ class TimelineEngineTestPeer;
 /// Graph-owned main-input delays required to align an effect chain's sidechain inputs.
 class PluginChainAlignment final {
 public:
+    /// Builds the delays of one chain.
+    ///
+    /// deviceIds is the chain's device order, which the per-block lookup keys on, so it must
+    /// stay identical to the order the chain was loaded with.
     bool prepare(const std::vector<juce::String>& deviceIds,
                  const std::vector<std::pair<juce::String, int>>& delays, int blockSize,
                  juce::String& error);
     void reset() noexcept;
     [[nodiscard]] int delaySamples(const juce::String& deviceId) const noexcept;
     [[nodiscard]] int latencySamples() const noexcept { return totalDelaySamples; }
-    [[nodiscard]] const float* const* delayDeviceInput(const juce::String& deviceId,
-                                                       const float* const* channels,
-                                                       int channelCount, int sampleCount) noexcept;
+    /// True when at least one prepared device delays its main input.
+    [[nodiscard]] bool hasDelays() const noexcept { return !delays.empty(); }
+    /// Delays the main input of the prepared device at deviceIndex and returns the delayed
+    /// channels, or nullptr when that device has no prepared delay.
+    [[nodiscard]] const float* const* delayedDeviceInput(std::size_t deviceIndex,
+                                                         const float* const* channels,
+                                                         int channelCount,
+                                                         int sampleCount) noexcept;
 
 private:
     struct Delay final {
@@ -35,6 +45,8 @@ private:
     };
 
     std::vector<Delay> delays;
+    /// Index into delays per prepared device index, or -1 for a device without a delay.
+    std::vector<int> deviceDelayIndices;
     juce::AudioBuffer<float> delayedInputBuffer;
     int totalDelaySamples = 0;
 };
@@ -98,8 +110,8 @@ private:
         const std::vector<SidechainSendSpec>& sidechainSends);
     std::vector<Device> devices;
     std::vector<juce::String> sidechainTargets;
-    juce::AudioBuffer<float> firstBuffer;
-    juce::AudioBuffer<float> secondBuffer;
+    /// Intermediate chain signal, processed in place by every device except the last.
+    juce::AudioBuffer<float> scratchBuffer;
 };
 
 }  // namespace riffra
