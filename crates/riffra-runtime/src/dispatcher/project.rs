@@ -815,6 +815,13 @@ mod tests {
             .dispatch(request("project.rename", json!({"name":"Visual"})))
             .unwrap();
         let folder = root.join("visual");
+        let staging_leftovers = || {
+            std::fs::read_dir(&root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .filter(|name| name.to_string_lossy().starts_with(".riffra-visual-export-"))
+                .collect::<Vec<_>>()
+        };
 
         // Act
         let exported = dispatcher
@@ -825,6 +832,7 @@ mod tests {
         let inline = dispatcher
             .dispatch(request("project.visual-snapshot", json!({})))
             .unwrap();
+        assert!(staging_leftovers().is_empty());
         let again = dispatcher.dispatch(request("project.export-visual", json!({"path": folder})));
 
         // Assert
@@ -847,6 +855,8 @@ mod tests {
         assert_eq!(output_type(&inline), "visualSnapshot");
         assert_eq!(output_value(&inline), snapshot);
         assert!(again.is_err());
+        assert_eq!(std::fs::read(folder.join("visual.json")).unwrap(), bytes);
+        assert!(staging_leftovers().is_empty());
         dispatcher
             .dispatch(request("project.create", json!({"name":"Empty"})))
             .unwrap();

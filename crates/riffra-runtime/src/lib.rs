@@ -12,6 +12,7 @@ mod binaries;
 mod control;
 mod dispatcher;
 mod execution;
+mod fs_atomic;
 mod host;
 mod instrument;
 mod jobs;
