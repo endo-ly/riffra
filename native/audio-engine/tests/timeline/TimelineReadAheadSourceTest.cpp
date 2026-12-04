@@ -145,7 +145,8 @@ TEST(TimelineReadAheadSourceTest, CopiesStereoChannelsIntoTheActiveRegion) {
                 .withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
         ASSERT_NE(writer, nullptr);
         juce::AudioBuffer<float> samples(2, 4096);
-        juce::FloatVectorOperations::fill(samples.getWritePointer(0), 0.5f, samples.getNumSamples());
+        juce::FloatVectorOperations::fill(samples.getWritePointer(0), 0.5f,
+                                          samples.getNumSamples());
         juce::FloatVectorOperations::fill(samples.getWritePointer(1), -0.25f,
                                           samples.getNumSamples());
         ASSERT_TRUE(writer->writeFromAudioSampleBuffer(samples, 0, samples.getNumSamples()));
