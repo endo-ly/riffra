@@ -1,28 +1,100 @@
 #include "TrackProcessingPool.h"
 
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 #include <thread>
+
+#if JUCE_MSVC
+#include <intrin.h>
+#endif
+
+#if JUCE_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "TimelineEngine.h"
 
 namespace riffra {
+
+namespace {
+
+/// Poll iterations a joined stage spins before yielding its time slice to a
+/// stage processor that is still running.
+constexpr std::size_t kPausesPerYield = 1024;
+
+/// Releases the pipeline slot of the core while polling a flag another thread
+/// writes, so the poll does not starve the thread that has to set it.
+void cpuRelax() noexcept {
+#if JUCE_MSVC && JUCE_ARM
+    __yield();
+#elif JUCE_MSVC
+    _mm_pause();
+#elif JUCE_INTEL
+    __builtin_ia32_pause();
+#elif JUCE_ARM && defined(__clang__)
+    __builtin_arm_yield();
+#else
+    std::this_thread::yield();
+#endif
+}
+
+/// Registers the calling thread with the Multimedia Class Scheduler as a
+/// "Pro Audio" task, so a stage wake-up preempts other work on the machine.
+/// avrt.dll is loaded on demand because only Windows provides the scheduler.
+class ScopedProAudioPriority final {
+public:
+    ScopedProAudioPriority() noexcept {
+#if JUCE_WINDOWS
+        library = LoadLibraryW(L"avrt.dll");
+        if (library == nullptr) return;
+        const auto setCharacteristics = reinterpret_cast<SetCharacteristics>(
+            GetProcAddress(library, "AvSetMmThreadCharacteristicsW"));
+        revertCharacteristics = reinterpret_cast<RevertCharacteristics>(
+            GetProcAddress(library, "AvRevertMmThreadCharacteristics"));
+        if (setCharacteristics == nullptr || revertCharacteristics == nullptr) return;
+        taskIndex = 0;
+        characteristics = setCharacteristics(L"Pro Audio", &taskIndex);
+#endif
+    }
+
+    ~ScopedProAudioPriority() {
+#if JUCE_WINDOWS
+        if (characteristics != nullptr) revertCharacteristics(characteristics);
+        if (library != nullptr) FreeLibrary(library);
+#endif
+    }
+
+    ScopedProAudioPriority(const ScopedProAudioPriority&) = delete;
+    ScopedProAudioPriority& operator=(const ScopedProAudioPriority&) = delete;
+
+private:
+#if JUCE_WINDOWS
+    using SetCharacteristics = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);
+    using RevertCharacteristics = BOOL(WINAPI*)(HANDLE);
+
+    HMODULE library = nullptr;
+    HANDLE characteristics = nullptr;
+    DWORD taskIndex = 0;
+    RevertCharacteristics revertCharacteristics = nullptr;
+#endif
+};
+
+}  // namespace
 
 class TrackProcessingPool::Worker final : public juce::Thread {
 public:
     explicit Worker(TrackProcessingPool& pool) : Thread("Riffra track processing"), owner(pool) {}
 
     void run() override {
+        const ScopedProAudioPriority priority;
         for (;;) {
-            state.wait(State::idle, std::memory_order_relaxed);
-            auto expected = State::ready;
-            if (state.compare_exchange_strong(expected, State::running,
-                                              std::memory_order_acquire)) {
-                owner.processAvailableTracks();
-                state.store(State::idle, std::memory_order_release);
-            } else if (expected == State::stopping) {
-                return;
-            }
+            if (!awaitStage()) return;
+            owner.processAvailableTracks();
+            state.store(State::idle, std::memory_order_release);
         }
     }
 
@@ -37,9 +109,12 @@ public:
     }
 
     void finishStage() noexcept {
-        std::size_t spins = 0;
-        while (state.load(std::memory_order_acquire) == State::running) {
-            if (++spins % 64 == 0) std::this_thread::yield();
+        // The caller cannot continue before this thread finished the stage, so it
+        // polls instead of parking in the kernel.
+        for (auto pauses = std::size_t{0}; state.load(std::memory_order_acquire) == State::running;
+             ++pauses) {
+            cpuRelax();
+            if (pauses % kPausesPerYield == kPausesPerYield - 1) std::this_thread::yield();
         }
     }
 
@@ -50,14 +125,44 @@ public:
 
 private:
     enum class State { idle, ready, running, stopping };
+
+    /// Waits for the next stage. A finished stage processor polls for the poll
+    /// budget, so a stage that follows within it is claimed without a kernel
+    /// round trip, and parks after it. Only a ready-to-running claim starts a
+    /// stage, so a spurious wake-up never reads a half-written stage request.
+    [[nodiscard]] bool awaitStage() noexcept {
+        const auto deadline = std::chrono::steady_clock::now() + owner.stagePollBudget;
+        for (;;) {
+            const auto current = state.load(std::memory_order_acquire);
+            if (current == State::ready) {
+                auto expected = State::ready;
+                if (state.compare_exchange_strong(expected, State::running,
+                                                  std::memory_order_acquire))
+                    return true;
+                continue;
+            }
+            if (current == State::stopping) return false;
+            if (std::chrono::steady_clock::now() >= deadline) {
+                state.wait(State::idle, std::memory_order_relaxed);
+                continue;
+            }
+            cpuRelax();
+        }
+    }
+
     TrackProcessingPool& owner;
-    std::atomic<State> state{State::idle};
+    alignas(64) std::atomic<State> state{State::idle};
 };
 
-TrackProcessingPool::TrackProcessingPool(const int workerCount) {
-    workers.reserve(static_cast<std::size_t>(std::clamp(workerCount, 0, 7)));
+TrackProcessingPool::TrackProcessingPool(const int workerCount,
+                                         const std::chrono::microseconds pollBudget)
+    : stagePollBudget(pollBudget) {
+    const auto limit = std::max(1u, std::thread::hardware_concurrency());
+    const auto count = std::min(static_cast<std::size_t>(std::max(0, workerCount)),
+                                static_cast<std::size_t>(limit));
+    workers.reserve(count);
     try {
-        for (int index = 0; index < std::clamp(workerCount, 0, 7); ++index) {
+        for (std::size_t index = 0; index < count; ++index) {
             auto worker = std::make_unique<Worker>(*this);
             if (!worker->startRealtimeThread(juce::Thread::RealtimeOptions{}))
                 throw std::runtime_error("could not start realtime track worker");
@@ -75,15 +180,39 @@ TrackProcessingPool::~TrackProcessingPool() {
     for (auto& worker : workers) worker->waitForThreadToExit(-1);
 }
 
+/// Orders one stage by the processing cost its Tracks reported in the previous
+/// load window. A Track costs as much as its heaviest recent block, so a plugin
+/// chain that spikes still starts early. Runs in the audio callback and only
+/// writes the preallocated dispatch array.
+void TrackProcessingPool::prepareDispatchOrder(const std::span<Track* const> stage) noexcept {
+    dispatch = {};
+    if (stage.size() < 2 || stage.size() > dispatchOrder.size()) return;
+    for (std::size_t index = 0; index < stage.size(); ++index) {
+        const auto& runtime = *stage[index]->runtime;
+        dispatchOrder[index] = {std::max(runtime.windowAverageUs.load(std::memory_order_relaxed),
+                                         runtime.windowMaximumUs.load(std::memory_order_relaxed)),
+                                index};
+    }
+    const auto entries = std::span(dispatchOrder).first(stage.size());
+    std::sort(entries.begin(), entries.end(),
+              [](const DispatchEntry& left, const DispatchEntry& right) {
+                  return left.costUs != right.costUs ? left.costUs > right.costUs
+                                                     : left.index < right.index;
+              });
+    dispatch = entries;
+}
+
 void TrackProcessingPool::processAvailableTracks() noexcept {
     juce::ScopedNoDenormals noDenormals;
     const auto currentTracks = tracks;
     const auto currentChannels = channels;
     const auto currentJob = job;
+    const auto currentDispatch = dispatch;
     const auto count = currentChannels.empty() ? currentTracks.size() : currentChannels.size();
     for (;;) {
-        const auto index = nextTrack.fetch_add(1, std::memory_order_relaxed);
-        if (index >= count) return;
+        const auto rank = nextTrack.fetch_add(1, std::memory_order_relaxed);
+        if (rank >= count) return;
+        const auto index = currentDispatch.empty() ? rank : currentDispatch[rank].index;
         if (currentChannels.empty())
             processTrackStage(*currentTracks[index], currentJob);
         else {
@@ -102,6 +231,7 @@ void TrackProcessingPool::run(const std::span<Track* const> currentTracks,
     tracks = currentTracks;
     channels = {};
     job = currentJob;
+    prepareDispatchOrder(currentTracks);
     execute(currentTracks.size());
 }
 
@@ -111,6 +241,7 @@ void TrackProcessingPool::runMixer(const std::span<MixerChannel* const> currentC
     if (currentChannels.empty()) return;
     tracks = {};
     channels = currentChannels;
+    dispatch = {};
     job.sampleCount = sampleCount;
     job.rangeStart = rangeStart;
     job.playing = playing;

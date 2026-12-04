@@ -23,8 +23,11 @@ float fadeEnvelope(const float progress, const int fadeShape) noexcept {
 
 TimelineEngine::TimelineEngine(const bool offline)
     : offlineMode(offline),
+      // One logical processor stays with the audio callback and one with the rest
+      // of the system.
       pool(std::make_unique<TrackProcessingPool>(
-          std::clamp(static_cast<int>(std::thread::hardware_concurrency()) - 2, 0, 7))),
+          std::max(0, static_cast<int>(std::thread::hardware_concurrency()) - 2),
+          offline ? std::chrono::microseconds{0} : TrackProcessingPool::realtimeStagePollBudget)),
       recordingCapture(std::make_unique<RecordingCaptureRuntime>()) {
     if (!offlineMode) readAheadThread.startThread();
     publishFrame(realtime);
