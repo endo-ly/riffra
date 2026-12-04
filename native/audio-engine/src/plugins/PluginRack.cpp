@@ -546,8 +546,9 @@ int PluginRack::latencySamples() const noexcept {
 int PluginRack::tailSamples() const noexcept { return preparedTailSamples; }
 
 bool PluginRack::hasPendingActivity() const noexcept {
+    const auto* queue = parameterQueue.get();
     return panicPending.load(std::memory_order_acquire) || pendingMidi.hasPending() ||
-           hasQueuedParameterChanges();
+           (queue != nullptr && queue->hasDirty.load(std::memory_order_acquire));
 }
 
 std::uint64_t PluginRack::droppedMidiEvents() const noexcept { return pendingMidi.droppedEvents(); }

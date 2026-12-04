@@ -315,7 +315,8 @@ public:
     /// Suspends the Track once it rendered `idleSuspendSilentSamples` of
     /// input-free, inaudible playback blocks.
     void observeProcessedPlayback(const int sampleCount, const bool inputActive) noexcept {
-        if (inputActive || carriesSignal(processedBuffer, sampleCount)) {
+        if (idleSuspendSilentSamples <= 0 || inputActive ||
+            carriesSignal(processedBuffer, sampleCount)) {
             idleSilentSamples = 0;
             return;
         }
