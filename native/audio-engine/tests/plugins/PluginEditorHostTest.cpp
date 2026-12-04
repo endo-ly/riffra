@@ -70,4 +70,17 @@ TEST(PluginEditorHostTest, DefersClosingCaptureUntilAutomationRestoresStaticValu
     EXPECT_TRUE(retained.expired());
 }
 
+TEST(PluginEditorHostTest, ComputesEditorWindowPositionCenteredAndClampedToDisplay) {
+    const juce::Rectangle<int> secondaryDisplay(-1920, 0, 1920, 1040);
+
+    EXPECT_EQ(computeEditorWindowPosition({-960, 520}, 800, 600, secondaryDisplay),
+              juce::Point<int>(-1360, 220));
+    EXPECT_EQ(computeEditorWindowPosition({-1850, 50}, 800, 600, secondaryDisplay),
+              juce::Point<int>(-1920, 0));
+    EXPECT_EQ(computeEditorWindowPosition({-50, 990}, 800, 600, secondaryDisplay),
+              juce::Point<int>(-800, 440));
+    EXPECT_EQ(computeEditorWindowPosition({-960, 520}, 2200, 1200, secondaryDisplay),
+              juce::Point<int>(-1920, 0));
+}
+
 }  // namespace riffra

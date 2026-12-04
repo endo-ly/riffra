@@ -167,6 +167,7 @@ fn command_samples() -> Vec<SidecarCommand> {
             project_id: "project-1".into(),
             owner: riffra_core::EffectOwner::Track { id: track() },
             device_id: device(),
+            window_anchor: Some(crate::api::params::EditorWindowAnchor { x: 1920, y: 540 }),
         },
         SidecarCommand::ClosePluginEditor { timeout_ms: 30_000 },
         SidecarCommand::PreviewSample {
@@ -198,6 +199,7 @@ fn command_samples() -> Vec<SidecarCommand> {
         SidecarCommand::StopPreview,
         SidecarCommand::OpenPluginAudition {
             path: "plugins/Synth.vst3".into(),
+            window_anchor: None,
         },
         SidecarCommand::OpenRig {
             projection: crate::execution::RigProjection {
@@ -211,6 +213,7 @@ fn command_samples() -> Vec<SidecarCommand> {
         SidecarCommand::CloseRig,
         SidecarCommand::OpenRigEditor {
             device_id: device(),
+            window_anchor: Some(crate::api::params::EditorWindowAnchor { x: -640, y: 400 }),
         },
         SidecarCommand::CloseRigEditor { timeout_ms: 30_000 },
         SidecarCommand::StopInstrumentPreview,

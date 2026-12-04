@@ -7,6 +7,10 @@
       "kind": "track",
       "id": "track-1"
     },
-    "deviceId": "device-1"
+    "deviceId": "device-1",
+    "windowAnchor": {
+      "x": 1920,
+      "y": 540
+    }
   }
 }

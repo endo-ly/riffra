@@ -2,6 +2,7 @@
   "requestId": 1,
   "command": {
     "type": "openPluginAudition",
-    "path": "plugins/Synth.vst3"
+    "path": "plugins/Synth.vst3",
+    "windowAnchor": null
   }
 }

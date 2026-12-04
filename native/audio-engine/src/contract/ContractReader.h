@@ -17,12 +17,14 @@ public:
 
     [[nodiscard]] bool value(const char* key, juce::var& output);
     [[nodiscard]] bool object(const char* key, juce::var& output);
+    [[nodiscard]] bool optionalObject(const char* key, std::optional<juce::var>& output);
     [[nodiscard]] bool array(const char* key, juce::Array<juce::var>& output);
     [[nodiscard]] bool string(const char* key, juce::String& output);
     [[nodiscard]] bool optionalString(const char* key, std::optional<juce::String>& output);
     [[nodiscard]] bool boolean(const char* key, bool& output);
     [[nodiscard]] bool number(const char* key, double& output);
     [[nodiscard]] bool optionalNumber(const char* key, std::optional<double>& output);
+    [[nodiscard]] bool signed32(const char* key, std::int32_t& output);
     [[nodiscard]] bool unsignedInteger(const char* key, std::uint64_t& output);
     [[nodiscard]] bool optionalUnsignedInteger(const char* key,
                                                std::optional<std::uint64_t>& output);

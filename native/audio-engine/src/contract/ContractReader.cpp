@@ -44,6 +44,18 @@ bool ContractReader::object(const char* key, juce::var& output) {
     return output.isObject() || fail(key, "expected object");
 }
 
+bool ContractReader::optionalObject(const char* key, std::optional<juce::var>& output) {
+    juce::var item;
+    if (!read(key, item)) return false;
+    if (item.isVoid()) {
+        output.reset();
+        return true;
+    }
+    if (!item.isObject()) return fail(key, "expected object or null");
+    output = item;
+    return true;
+}
+
 bool ContractReader::array(const char* key, juce::Array<juce::var>& output) {
     juce::var item;
     if (!read(key, item)) return false;
@@ -99,6 +111,18 @@ bool ContractReader::optionalNumber(const char* key, std::optional<double>& outp
     double value = 0.0;
     if (!number(key, value)) return false;
     output = value;
+    return true;
+}
+
+bool ContractReader::signed32(const char* key, std::int32_t& output) {
+    juce::var item;
+    if (!read(key, item)) return false;
+    if (!item.isInt() && !item.isInt64()) return fail(key, "expected integer");
+    const auto numberValue = static_cast<juce::int64>(item);
+    if (numberValue < std::numeric_limits<std::int32_t>::min() ||
+        numberValue > std::numeric_limits<std::int32_t>::max())
+        return fail(key, "integer is outside i32 range");
+    output = static_cast<std::int32_t>(numberValue);
     return true;
 }
 

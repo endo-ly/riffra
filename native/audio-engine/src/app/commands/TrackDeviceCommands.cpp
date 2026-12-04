@@ -276,7 +276,7 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
             juce::String editorError;
             bool opened = false;
             try {
-                opened = trackPluginEditor->open(editorError);
+                opened = trackPluginEditor->open(editorError, command.windowAnchor);
             } catch (const std::exception& exception) {
                 editorError = "Track VST3 editor opening raised an exception: " +
                               juce::String(exception.what());

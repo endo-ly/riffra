@@ -78,11 +78,11 @@ void AudioCommandDispatcher::handle(const OpenPluginAuditionCommand& command,
     const auto pending = std::make_shared<CommandResponder>(std::move(responder));
     timelineOperationRunning.store(true, std::memory_order_release);
     const auto submitted = context.runtimeLifecycle.submit(
-        [this, path = command.path, pending] {
+        [this, path = command.path, windowAnchor = command.windowAnchor, pending] {
             juce::String error;
             bool opened = false;
             try {
-                opened = openPluginAudition(path, error);
+                opened = openPluginAudition(path, windowAnchor, error);
             } catch (const std::exception& exception) {
                 error = "Opening the VST3 raised an exception: " + juce::String(exception.what());
             } catch (...) {
@@ -104,7 +104,9 @@ void AudioCommandDispatcher::handle(const OpenPluginAuditionCommand& command,
     }
 }
 
-bool AudioCommandDispatcher::openPluginAudition(const juce::String& path, juce::String& error) {
+bool AudioCommandDispatcher::openPluginAudition(
+    const juce::String& path, const std::optional<EditorWindowAnchorSpec> windowAnchor,
+    juce::String& error) {
     auto& audition = context.pipeline.audition();
     const auto sampleRate = context.pipeline.getSampleRate();
     const auto blockSize = context.pipeline.getBlockSize();
@@ -112,7 +114,7 @@ bool AudioCommandDispatcher::openPluginAudition(const juce::String& path, juce::
         const auto status = current->status();
         // An instance prepared for an earlier device format stays silent, so it is reloaded.
         if (status.path == path && status.sampleRate == sampleRate && status.blockSize == blockSize)
-            return auditionEditor->open(error);
+            return auditionEditor->open(error, windowAnchor);
     }
     closePluginAudition();
 
@@ -140,7 +142,7 @@ bool AudioCommandDispatcher::openPluginAudition(const juce::String& path, juce::
                 },
                 kPluginAuditionTimeout);
         });
-    return auditionEditor->open(error);
+    return auditionEditor->open(error, windowAnchor);
 }
 
 void AudioCommandDispatcher::closePluginAudition() {

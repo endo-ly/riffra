@@ -480,7 +480,7 @@ control_commands! {
         PluginCatalogOwnScore = "plugin.catalog.own-score" (PluginOwnScoreParams) -> Plugin, host;
         PluginScan = "plugin.scan" (PluginScanParams) -> PluginScan, host;
         PluginScanStart = "plugin.scan.start" (PluginScanParams) -> Job, host;
-        PluginEditorOpen = "plugin.editor.open" (DeviceParams) -> Ok, project;
+        PluginEditorOpen = "plugin.editor.open" (PluginEditorOpenParams) -> Ok, project;
         PluginAuditionOpen = "plugin.audition.open" (PluginAuditionParams) -> AudioStatus, host;
 
         RigList = "rig.list" (EmptyParams) -> RigState, host;
@@ -494,7 +494,7 @@ control_commands! {
         RigEffectUpdate = "rig.effect.update" (RigDeviceBypassParams) -> RigState, host;
         RigStart = "rig.start" (RigIdParams) -> RigState, host;
         RigStop = "rig.stop" (EmptyParams) -> RigState, host;
-        RigEditorOpen = "rig.editor.open" (RigDeviceParams) -> Ok, host;
+        RigEditorOpen = "rig.editor.open" (RigEditorOpenParams) -> Ok, host;
         DeviceInspect = "device.inspect" (DeviceParams) -> DeviceInspection, project;
         DeviceParameterList = "device.parameter.list" (DeviceParams) -> DeviceParameters, project;
         DeviceParameterGet = "device.parameter.get" (DeviceParameterGetParams) -> DeviceParameter, project;

@@ -116,7 +116,9 @@ private:
     void handle(const OpenPluginAuditionCommand& command, CommandResponder responder);
     /// Shows the editor of the plug-in at `path`, loading it unless it is
     /// already the auditioned one. Lifecycle thread only.
-    [[nodiscard]] bool openPluginAudition(const juce::String& path, juce::String& error);
+    [[nodiscard]] bool openPluginAudition(const juce::String& path,
+                                          std::optional<EditorWindowAnchorSpec> windowAnchor,
+                                          juce::String& error);
     void handle(const OpenRigCommand& command, CommandResponder responder);
     void handle(const CloseRigCommand&, CommandResponder responder);
     void handle(const OpenRigEditorCommand& command, CommandResponder responder);

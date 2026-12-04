@@ -123,6 +123,7 @@ pub(crate) enum SidecarCommand {
         project_id: String,
         owner: riffra_core::EffectOwner,
         device_id: String,
+        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
     },
     ClosePluginEditor {
         timeout_ms: u64,
@@ -144,6 +145,7 @@ pub(crate) enum SidecarCommand {
     StopInstrumentPreview,
     OpenPluginAudition {
         path: String,
+        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
     },
     OpenRig {
         projection: RigProjection,
@@ -151,6 +153,7 @@ pub(crate) enum SidecarCommand {
     CloseRig,
     OpenRigEditor {
         device_id: String,
+        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
     },
     CloseRigEditor {
         timeout_ms: u64,

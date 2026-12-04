@@ -47,6 +47,17 @@ pub struct RigDeviceParams {
     pub device_id: String,
 }
 
+/// Opens the native editor of one effect in the playing rig.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct RigEditorOpenParams {
+    pub rig_id: String,
+    pub device_id: String,
+    #[serde(default)]
+    pub window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+}
+
 /// Reorders every effect of one rig.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

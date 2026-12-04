@@ -10,6 +10,25 @@
 
 namespace riffra {
 
+juce::Point<int> computeEditorWindowPosition(const juce::Point<int> logicalCenter,
+                                             const int windowWidth, const int windowHeight,
+                                             const juce::Rectangle<int>& displayArea) noexcept {
+    auto x = logicalCenter.x - windowWidth / 2;
+    auto y = logicalCenter.y - windowHeight / 2;
+    if (!displayArea.isEmpty()) {
+        if (windowWidth <= displayArea.getWidth())
+            x = juce::jlimit(displayArea.getX(), displayArea.getRight() - windowWidth, x);
+        else
+            x = displayArea.getX();
+
+        if (windowHeight <= displayArea.getHeight())
+            y = juce::jlimit(displayArea.getY(), displayArea.getBottom() - windowHeight, y);
+        else
+            y = displayArea.getY();
+    }
+    return {x, y};
+}
+
 class PluginEditorHost::ProcessorListener final : public juce::AudioProcessorListener {
 public:
     explicit ProcessorListener(PluginEditorHost& target) : host(target) {}
@@ -36,14 +55,28 @@ private:
 class PluginEditorHost::EditorWindow final : public juce::DocumentWindow {
 public:
     EditorWindow(const juce::String& title, std::unique_ptr<juce::AudioProcessorEditor> editor,
-                 PluginEditorHost& owner)
+                 PluginEditorHost& owner, const std::optional<EditorWindowAnchorSpec> windowAnchor)
         : DocumentWindow(title, juce::Colours::black, juce::DocumentWindow::closeButton),
           host(owner) {
         auto* editorView = editor.get();
         setUsingNativeTitleBar(true);
         setContentOwned(editor.release(), true);
         setResizable(editorView->isResizable(), false);
-        centreWithSize(getWidth(), getHeight());
+        if (windowAnchor.has_value()) {
+            const auto& displays = juce::Desktop::getInstance().getDisplays();
+            const juce::Point<int> physicalPoint(windowAnchor->x, windowAnchor->y);
+            const auto* display = displays.getDisplayForPoint(physicalPoint, true);
+            if (display == nullptr) display = displays.getPrimaryDisplay();
+            if (display != nullptr) {
+                const auto logicalCenter = displays.physicalToLogical(physicalPoint, display);
+                setTopLeftPosition(computeEditorWindowPosition(logicalCenter, getWidth(),
+                                                               getHeight(), display->userArea));
+            } else {
+                centreWithSize(getWidth(), getHeight());
+            }
+        } else {
+            centreWithSize(getWidth(), getHeight());
+        }
         setVisible(true);
     }
 
@@ -90,10 +123,13 @@ PluginEditorHost::~PluginEditorHost() {
     if (window != nullptr) std::_Exit(125);
 }
 
-bool PluginEditorHost::open(juce::String& error) {
+bool PluginEditorHost::open(juce::String& error,
+                            const std::optional<EditorWindowAnchorSpec> windowAnchor) {
     const auto result = std::make_shared<juce::String>();
     const auto self = shared_from_this();
-    if (!runOnMessageThread([self, result] { self->openOnMessageThread(*result); }, error))
+    if (!runOnMessageThread(
+            [self, result, windowAnchor] { self->openOnMessageThread(*result, windowAnchor); },
+            error))
         return false;
     error = *result;
     return error.isEmpty();
@@ -167,7 +203,8 @@ bool PluginEditorHost::runOnMessageThread(std::function<void()> operation, juce:
     return true;
 }
 
-void PluginEditorHost::openOnMessageThread(juce::String& error) {
+void PluginEditorHost::openOnMessageThread(
+    juce::String& error, const std::optional<EditorWindowAnchorSpec> windowAnchor) {
     jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
     if (window != nullptr) {
         window->toFront(true);
@@ -181,7 +218,8 @@ void PluginEditorHost::openOnMessageThread(juce::String& error) {
         return;
     }
     try {
-        window = std::make_unique<EditorWindow>(rack.currentPluginName(), std::move(editor), *this);
+        window = std::make_unique<EditorWindow>(rack.currentPluginName(), std::move(editor), *this,
+                                                windowAnchor);
         rack.addProcessorListener(*listener);
         stateTimer.start();
     } catch (const std::exception& exception) {

@@ -8,8 +8,13 @@
 #include <optional>
 
 #include "PluginRack.h"
+#include "contract/SidecarCommands.h"
 
 namespace riffra {
+
+[[nodiscard]] juce::Point<int> computeEditorWindowPosition(
+    juce::Point<int> logicalCenter, int windowWidth, int windowHeight,
+    const juce::Rectangle<int>& displayArea) noexcept;
 
 class PluginEditorHost final : public std::enable_shared_from_this<PluginEditorHost> {
 public:
@@ -29,7 +34,8 @@ public:
                               std::shared_ptr<PluginRack> rackOwner = {});
     ~PluginEditorHost();
 
-    bool open(juce::String& error);
+    bool open(juce::String& error,
+              std::optional<EditorWindowAnchorSpec> windowAnchor = std::nullopt);
     bool close();
     /// Waits for the closing snapshot after the audio owner restores automation.
     [[nodiscard]] bool waitForClosingState(int timeoutMs) const;
@@ -41,7 +47,8 @@ private:
     class ProcessorListener;
 
     bool runOnMessageThread(std::function<void()> operation, juce::String& error);
-    void openOnMessageThread(juce::String& error);
+    void openOnMessageThread(juce::String& error,
+                             std::optional<EditorWindowAnchorSpec> windowAnchor);
     bool closeOnMessageThread();
     void queueParameterChange(int index, float value) noexcept;
     void markOpaqueStateDirty() noexcept;

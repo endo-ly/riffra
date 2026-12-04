@@ -24,11 +24,33 @@ pub struct EffectAddParams {
     pub plugin_id: Option<String>,
 }
 
+/// Screen point in physical pixels that a native plugin editor window centers on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct EditorWindowAnchor {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Opens the native editor of one plugin device on its canonical channel.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct PluginEditorOpenParams {
+    pub owner: riffra_core::EffectOwner,
+    pub device_id: String,
+    #[serde(default)]
+    pub window_anchor: Option<EditorWindowAnchor>,
+}
+
 /// Opens a validated VST3 outside the Project.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
 pub struct PluginAuditionParams {
     pub plugin_path: String,
+    #[serde(default)]
+    pub window_anchor: Option<EditorWindowAnchor>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]

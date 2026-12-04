@@ -502,12 +502,14 @@ impl AudioSupervisor {
         project_id: &str,
         owner: &riffra_core::EffectOwner,
         device_id: &str,
+        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
     ) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::OpenPluginEditor {
                 project_id: project_id.into(),
                 owner: owner.clone(),
                 device_id: device_id.into(),
+                window_anchor,
             },
             TRACK_DEVICE_COMMAND_TIMEOUT,
         )
@@ -642,10 +644,15 @@ impl AudioSupervisor {
     /// # Errors
     ///
     /// Returns an error when the sidecar cannot load the plug-in or show its editor.
-    pub fn open_plugin_audition(&self, path: &Path) -> NativeAudioResult<AudioStatus> {
+    pub fn open_plugin_audition(
+        &self,
+        path: &Path,
+        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+    ) -> NativeAudioResult<AudioStatus> {
         self.request_status(
             SidecarCommand::OpenPluginAudition {
                 path: path.to_string_lossy().into_owned(),
+                window_anchor,
             },
             "",
             PLUGIN_AUDITION_TIMEOUT,
@@ -694,10 +701,15 @@ impl AudioSupervisor {
     /// # Errors
     ///
     /// Returns an error when the sidecar cannot open the editor.
-    pub(crate) fn open_rig_editor(&self, device_id: &str) -> NativeAudioResult<()> {
+    pub(crate) fn open_rig_editor(
+        &self,
+        device_id: &str,
+        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+    ) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::OpenRigEditor {
                 device_id: device_id.into(),
+                window_anchor,
             },
             TRACK_DEVICE_COMMAND_TIMEOUT,
         )

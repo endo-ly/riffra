@@ -2,9 +2,45 @@ use super::*;
 use crate::host_connection::{
     HostConnectionBootstrap, HostConnectionState, HostTarget, LocalHostInfo,
 };
-use riffra_runtime::api::ControlCommand;
+use riffra_runtime::api::params::EditorWindowAnchor;
+use riffra_runtime::api::{ControlCommand, RuntimeCommand};
 use serde_json::Value;
 use tauri::State;
+
+fn window_center_anchor(x: i32, y: i32, width: u32, height: u32) -> Option<EditorWindowAnchor> {
+    let half_width = i32::try_from(width / 2).ok()?;
+    let half_height = i32::try_from(height / 2).ok()?;
+    Some(EditorWindowAnchor {
+        x: x.saturating_add(half_width),
+        y: y.saturating_add(half_height),
+    })
+}
+
+fn main_window_anchor(app: &AppHandle) -> Option<EditorWindowAnchor> {
+    let window = app.get_webview_window("main")?;
+    if window.is_minimized().unwrap_or(false) {
+        return None;
+    }
+    let position = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    window_center_anchor(position.x, position.y, size.width, size.height)
+}
+
+fn attach_editor_window_anchor(command: &mut ControlCommand, app: &AppHandle) {
+    let anchor = match command {
+        ControlCommand::Runtime(RuntimeCommand::PluginEditorOpen(params)) => {
+            &mut params.window_anchor
+        }
+        ControlCommand::Runtime(RuntimeCommand::PluginAuditionOpen(params)) => {
+            &mut params.window_anchor
+        }
+        ControlCommand::Runtime(RuntimeCommand::RigEditorOpen(params)) => &mut params.window_anchor,
+        _ => return,
+    };
+    if anchor.is_none() {
+        *anchor = main_window_anchor(app);
+    }
+}
 
 /// Runs a synchronous Host operation without blocking the async worker pool.
 async fn run_blocking<T, F>(app: AppHandle, operation: F) -> Result<T, NativeCommandError>
@@ -40,8 +76,9 @@ pub(crate) async fn dispatch_control(
     params: Value,
     app: AppHandle,
 ) -> Result<Value, NativeCommandError> {
+    let mut command = ControlCommand::decode(&command, params)?;
+    attach_editor_window_anchor(&mut command, &app);
     run_blocking(app, move |state| {
-        let command = ControlCommand::decode(&command, params)?;
         let output = state.host_connection.dispatch(command)?;
         let mut result = serde_json::to_value(output)
             .map_err(|error| NativeCommandError::command_failed(error.to_string()))?;
@@ -98,4 +135,16 @@ pub(crate) async fn reconnect_host(
             NativeCommandError::command_failed(format!("Host reconnect failed: {error}"))
         })?
         .map_err(|error| NativeCommandError::host_unavailable(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_center_anchor_handles_negative_secondary_monitor_coordinates() {
+        let anchor = window_center_anchor(-1920, -120, 1440, 900);
+
+        assert_eq!(anchor, Some(EditorWindowAnchor { x: -1200, y: 330 }));
+    }
 }

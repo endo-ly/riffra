@@ -9,8 +9,8 @@ use super::*;
 use crate::api::ControlOutput;
 use crate::api::output::RigState;
 use crate::api::params::{
-    RigCreateParams, RigDeviceBypassParams, RigDeviceParams, RigEffectAddParams,
-    RigEffectReorderParams, RigUpdateParams,
+    RigCreateParams, RigDeviceBypassParams, RigDeviceParams, RigEditorOpenParams,
+    RigEffectAddParams, RigEffectReorderParams, RigUpdateParams,
 };
 use crate::execution::{RigProjection, project_rig};
 use riffra_core::{Rig, RigPatch};
@@ -417,7 +417,7 @@ impl HostState {
 
     pub(super) fn open_rig_editor(
         &self,
-        params: RigDeviceParams,
+        params: RigEditorOpenParams,
     ) -> Result<ControlOutput, ProtocolError> {
         if self.safe_mode {
             return Err(ProtocolError::new(
@@ -443,7 +443,7 @@ impl HostState {
             return Err(invalid_rig_request("a bypassed rig effect has no editor"));
         }
         self.audio
-            .open_rig_editor(&params.device_id)
+            .open_rig_editor(&params.device_id, params.window_anchor)
             .map_err(audio_error)?;
         Ok(ControlOutput::Ok(()))
     }

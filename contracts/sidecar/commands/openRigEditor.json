@@ -2,6 +2,10 @@
   "requestId": 1,
   "command": {
     "type": "openRigEditor",
-    "deviceId": "device-1"
+    "deviceId": "device-1",
+    "windowAnchor": {
+      "x": -640,
+      "y": 400
+    }
   }
 }

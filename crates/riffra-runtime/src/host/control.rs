@@ -753,7 +753,7 @@ impl HostState {
                     std::path::Path::new(&params.plugin_path),
                 )
                 .map_err(command_error)?;
-                audio_status(self.audio.open_plugin_audition(&path))?
+                audio_status(self.audio.open_plugin_audition(&path, params.window_anchor))?
             }
 
             RuntimeCommand::RigList(_) => ControlOutput::RigState(self.rig_state()?),
@@ -837,8 +837,13 @@ impl HostState {
             }
             RuntimeCommand::PluginEditorOpen(params) => {
                 let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
-                session_adapter::open_plugin_editor(&mut context, &params.owner, &params.device_id)
-                    .map_err(|error| error.protocol_error())?;
+                session_adapter::open_plugin_editor(
+                    &mut context,
+                    &params.owner,
+                    &params.device_id,
+                    params.window_anchor,
+                )
+                .map_err(|error| error.protocol_error())?;
                 ControlOutput::Ok(())
             }
             RuntimeCommand::DeviceInspect(params) => {

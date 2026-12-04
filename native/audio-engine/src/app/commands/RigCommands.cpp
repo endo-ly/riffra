@@ -167,7 +167,7 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
             juce::String editorError;
             bool opened = false;
             try {
-                opened = rigEditor->open(editorError);
+                opened = rigEditor->open(editorError, command.windowAnchor);
             } catch (const std::exception& exception) {
                 editorError = "Rig VST3 editor opening raised an exception: " +
                               juce::String(exception.what());

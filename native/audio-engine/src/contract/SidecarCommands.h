@@ -133,10 +133,17 @@ struct SetDeviceProgramCommand final {
     std::uint32_t programIndex = 0;
 };
 
+/// Screen point in physical pixels that a native plugin editor window centers on.
+struct EditorWindowAnchorSpec final {
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+};
+
 struct OpenPluginEditorCommand final {
     juce::String projectId;
     EffectOwnerSpec owner;
     juce::String deviceId;
+    std::optional<EditorWindowAnchorSpec> windowAnchor;
 };
 
 /// Closes the open Track Device editor and captures its closing state.
@@ -165,6 +172,7 @@ struct StopInstrumentPreviewCommand final {};
 /// Opens a VST3's editor outside the Project, played live like its standalone application.
 struct OpenPluginAuditionCommand final {
     juce::String path;
+    std::optional<EditorWindowAnchorSpec> windowAnchor;
 };
 
 /// Replaces the whole playing rig.
@@ -178,6 +186,7 @@ struct CloseRigCommand final {};
 /// Opens the editor of one effect in the playing rig.
 struct OpenRigEditorCommand final {
     juce::String deviceId;
+    std::optional<EditorWindowAnchorSpec> windowAnchor;
 };
 
 /// Captures the closing state of the playing rig's editor.

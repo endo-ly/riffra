@@ -59,6 +59,23 @@ bool decodeDevice(ContractReader& reader, EffectOwnerSpec& owner, juce::String& 
     return decodeOwner(reader, owner, error) && reader.string("deviceId", deviceId);
 }
 
+bool decodeOptionalWindowAnchor(ContractReader& reader,
+                                std::optional<EditorWindowAnchorSpec>& output,
+                                juce::String& error) {
+    std::optional<juce::var> value;
+    if (!reader.optionalObject("windowAnchor", value)) return false;
+    if (!value.has_value()) {
+        output.reset();
+        return true;
+    }
+    ContractReader fields(*value, field("windowAnchor"), {"x", "y"}, error);
+    EditorWindowAnchorSpec anchor;
+    if (!fields.signed32("x", anchor.x) || !fields.signed32("y", anchor.y) || !fields.finish())
+        return false;
+    output = anchor;
+    return true;
+}
+
 bool decodeMidiMessage(const juce::Array<juce::var>& bytes, juce::MidiMessage& message,
                        juce::String& error) {
     if (bytes.isEmpty() || bytes.size() > 3)
@@ -472,10 +489,11 @@ bool decodeCommand(const juce::var& value, SidecarCommandSpec& output, juce::Str
         return true;
     }
     if (type == "openPluginEditor") {
-        auto fields = reader({"type", "projectId", "owner", "deviceId"});
+        auto fields = reader({"type", "projectId", "owner", "deviceId", "windowAnchor"});
         OpenPluginEditorCommand command;
         if (!fields.string("type", ignoredType) || !fields.string("projectId", command.projectId) ||
-            !decodeDevice(fields, command.owner, command.deviceId, error) || !fields.finish())
+            !decodeDevice(fields, command.owner, command.deviceId, error) ||
+            !decodeOptionalWindowAnchor(fields, command.windowAnchor, error) || !fields.finish())
             return false;
         output = command;
         return true;
@@ -519,10 +537,10 @@ bool decodeCommand(const juce::var& value, SidecarCommandSpec& output, juce::Str
     if (type == "stopInstrumentPreview")
         return decodeEmpty<StopInstrumentPreviewCommand>(value, output, error);
     if (type == "openPluginAudition") {
-        auto fields = reader({"type", "path"});
+        auto fields = reader({"type", "path", "windowAnchor"});
         OpenPluginAuditionCommand command;
         if (!fields.string("type", ignoredType) || !fields.string("path", command.path) ||
-            !fields.finish())
+            !decodeOptionalWindowAnchor(fields, command.windowAnchor, error) || !fields.finish())
             return false;
         output = command;
         return true;
@@ -542,10 +560,10 @@ bool decodeCommand(const juce::var& value, SidecarCommandSpec& output, juce::Str
     }
     if (type == "closeRig") return decodeEmpty<CloseRigCommand>(value, output, error);
     if (type == "openRigEditor") {
-        auto fields = reader({"type", "deviceId"});
+        auto fields = reader({"type", "deviceId", "windowAnchor"});
         OpenRigEditorCommand command;
         if (!fields.string("type", ignoredType) || !fields.string("deviceId", command.deviceId) ||
-            !fields.finish())
+            !decodeOptionalWindowAnchor(fields, command.windowAnchor, error) || !fields.finish())
             return false;
         if (command.deviceId.isEmpty()) return fail(error, field("deviceId"), "must not be empty");
         output = command;

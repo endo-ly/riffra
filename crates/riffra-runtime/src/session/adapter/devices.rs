@@ -407,6 +407,7 @@ pub fn open_plugin_editor(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
     device_id: &str,
+    window_anchor: Option<crate::api::params::EditorWindowAnchor>,
 ) -> Result<(), AdapterError> {
     let session = current_session(context)?;
     let device = session
@@ -426,7 +427,7 @@ pub fn open_plugin_editor(
         .map_err(|error| AdapterError::runtime(error.to_string()))?;
     context
         .audio
-        .open_plugin_editor(&project_id, owner, device_id)?;
+        .open_plugin_editor(&project_id, owner, device_id, window_anchor)?;
     Ok(())
 }
 
