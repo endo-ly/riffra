@@ -74,6 +74,8 @@ pub enum ControlOutput {
     ScoreRebuild(ScoreRebuild),
     ScoreExport(ScoreExport),
     ScoreRestore(ScoreRestore),
+    ScoreFileWritten(ScoreFileWritten),
+    ScoreAudioWritten(ScoreAudioWritten),
     ScoreValidation(ScoreValidation),
     ScoreInspection(ScoreInspection),
     ScoreSpec(ScoreSpec),

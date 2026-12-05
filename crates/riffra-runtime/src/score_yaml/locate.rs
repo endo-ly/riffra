@@ -60,6 +60,12 @@ pub(crate) fn locate_changes(
         .collect()
 }
 
+/// Returns where a tick of `session` falls in its Score form.
+pub(crate) fn position_of_tick(session: &CreativeSession, tick: u64) -> Option<ScorePosition> {
+    let score = LinkedScore::load(session)?;
+    position_of(score.plan(), tick, session.arrangement.timebase.ppq)
+}
+
 /// Returns where a tick of the diff falls in a compiled Score.
 fn position_of(plan: &ScorePlan, tick: u64, diff_ppq: u32) -> Option<ScorePosition> {
     let (section, occurrence, bar, step) = score::tick_position(

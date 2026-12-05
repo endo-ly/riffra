@@ -1183,6 +1183,8 @@ mod tests {
                 "clip.midi.note.clear",
                 "clip.midi.note.update",
                 "instrument.list",
+                "project.score.write-audio",
+                "project.score.write-plugin-state",
                 "project.visual-snapshot",
                 "rig.create",
                 "rig.delete",

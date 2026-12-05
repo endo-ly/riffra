@@ -1,5 +1,6 @@
 //! Score document results.
 
+use crate::score_yaml::locate::ScorePosition;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -317,6 +318,31 @@ pub struct ScoreRestore {
     pub path: String,
     /// Revision that became the score base.
     pub revision: riffra_core::RevisionNumber,
+}
+
+/// Result of writing a plugin state into the linked song folder.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreFileWritten {
+    /// The path to write in the Score, relative to the song folder.
+    pub path: String,
+}
+
+/// Result of writing an audio clip into the linked song folder.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreAudioWritten {
+    /// The path to write in the Score, relative to the song folder.
+    pub path: String,
+    /// Placement of the clip in the Score form; absent outside the form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub at: Option<ScorePosition>,
+    pub offset_seconds: f64,
+    pub duration_seconds: f64,
+    pub gain_db: f64,
+    pub fade_in_seconds: f64,
+    pub fade_out_seconds: f64,
 }
 
 /// Whether the active Project is synchronized with its linked Score file.

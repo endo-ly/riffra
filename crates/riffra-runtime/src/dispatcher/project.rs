@@ -201,6 +201,24 @@ impl HostDispatcher<'_> {
                     .map_err(|error| error.to_string())?;
                 return self.activate_project(writer, &summary.project_id);
             }
+            ProjectCommand::ProjectScoreWritePluginState(params) => {
+                ControlOutput::ScoreFileWritten(
+                    crate::score_yaml::song_folder::write_plugin_state(
+                        &canonical.session,
+                        &self.data_root,
+                        &params,
+                    )
+                    .map_err(song_file_error)?,
+                )
+            }
+            ProjectCommand::ProjectScoreWriteAudio(params) => ControlOutput::ScoreAudioWritten(
+                crate::score_yaml::song_folder::write_audio(
+                    &canonical.session,
+                    &self.data_root,
+                    &params,
+                )
+                .map_err(song_file_error)?,
+            ),
             ProjectCommand::MusicExportMidi(params) => ControlOutput::MidiExport(
                 crate::projects::export_midi(&canonical.session, &params)?,
             ),
@@ -455,6 +473,19 @@ fn already_linked_error() -> DispatchError {
 
 fn export_error(error: crate::score_yaml::export::ExportError) -> DispatchError {
     DispatchError::invalid_request_with_details(error.message, error.details)
+}
+
+/// Maps a refused or failed Score file write to a command result.
+fn song_file_error(error: crate::score_yaml::song_folder::SongFileError) -> DispatchError {
+    let details = error
+        .kind()
+        .map(|kind| serde_json::json!({"domain": "score", "kind": kind}));
+    let message = error.to_string();
+    if error.is_refusal() {
+        DispatchError::InvalidRequest { message, details }
+    } else {
+        DispatchError::CommandFailed(message)
+    }
 }
 
 fn restore_refused(kind: &str, message: &str, path: Option<&str>) -> DispatchError {

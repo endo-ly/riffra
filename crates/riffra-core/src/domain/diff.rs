@@ -6,7 +6,7 @@
 //! matches notes by their ids.
 
 use crate::domain::arrangement::{
-    AudioClip, AutomationLane, AutomationTarget, InstrumentControlEventKind, MidiClip,
+    AudioClip, AutomationLane, AutomationTarget, EffectOwner, InstrumentControlEventKind, MidiClip,
     MidiEventKind, MixBus, TimelineRegion, Track,
 };
 use crate::domain::instrument::{
@@ -134,7 +134,7 @@ pub enum ChangeSubject {
 }
 
 /// The channel that hosts a device.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS, schemars::JsonSchema)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -148,6 +148,29 @@ pub enum DeviceOwner {
     Bus { bus_id: String },
     /// The master channel.
     Master,
+}
+
+impl DeviceOwner {
+    /// Returns the effect chain owner of this channel.
+    pub fn effect_owner(&self) -> EffectOwner {
+        match self {
+            Self::Track { track_id } => EffectOwner::Track {
+                id: track_id.clone(),
+            },
+            Self::Bus { bus_id } => EffectOwner::Bus { id: bus_id.clone() },
+            Self::Master => EffectOwner::Master,
+        }
+    }
+}
+
+impl From<EffectOwner> for DeviceOwner {
+    fn from(owner: EffectOwner) -> Self {
+        match owner {
+            EffectOwner::Track { id } => Self::Track { track_id: id },
+            EffectOwner::Bus { id } => Self::Bus { bus_id: id },
+            EffectOwner::Master => Self::Master,
+        }
+    }
 }
 
 /// One note in absolute ticks of the diff's PPQ.

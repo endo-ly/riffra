@@ -478,17 +478,67 @@ fn state_file(
         return Ok(None);
     };
     let relative = format!("states/{scope}/{device}.json");
-    let snapshot = PluginStateSnapshot {
-        schema_version: 2,
-        plugin_identifier: identifier,
-        plugin_path: entry.path.clone(),
-        parameter_values: plugin.parameter_values.clone(),
-        state_data: plugin.state_data.as_deref().map(str::to_owned),
-    };
-    let bytes = serde_json::to_vec_pretty(&snapshot)
+    let bytes = plugin_state_bytes(plugin, &identifier, entry)
         .map_err(|error| ExportError::new(format!("plugin state could not be encoded: {error}")))?;
     add_file(export, relative.clone(), ExportFile::Bytes(bytes))?;
     Ok(Some(relative))
+}
+
+/// Writes the state of one plugin into a song folder.
+///
+/// # Errors
+/// Returns an error when the catalog entry has no stable identifier, the state
+/// cannot be encoded, or the file cannot be written.
+pub(crate) fn write_plugin_state_file(
+    plugin: &riffra_core::Vst3Plugin,
+    entry: &crate::api::output::PluginEntry,
+    path: &std::path::Path,
+) -> Result<(), PluginStateWriteError> {
+    let identifier = entry
+        .identifier
+        .as_deref()
+        .ok_or_else(|| PluginStateWriteError::MissingIdentifier(entry.name.clone()))?;
+    let bytes =
+        plugin_state_bytes(plugin, identifier, entry).map_err(PluginStateWriteError::Encode)?;
+    riffra_host::write_atomic(path, &bytes).map_err(|error| PluginStateWriteError::Write {
+        path: path.display().to_string(),
+        error,
+    })
+}
+
+/// Encodes one plugin state in the form a Score stores beside its document.
+fn plugin_state_bytes(
+    plugin: &riffra_core::Vst3Plugin,
+    identifier: &str,
+    entry: &crate::api::output::PluginEntry,
+) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec_pretty(&PluginStateSnapshot {
+        schema_version: 2,
+        plugin_identifier: identifier.to_owned(),
+        plugin_path: entry.path.clone(),
+        parameter_values: plugin.parameter_values.clone(),
+        state_data: plugin.state_data.as_deref().map(str::to_owned),
+    })
+}
+
+/// Why a plugin state file could not be written into a song folder.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PluginStateWriteError {
+    /// The catalog cannot name the plugin in a state file.
+    #[error(
+        "the plugin \"{0}\" has no stable identifier in the catalog, so its state cannot be stored"
+    )]
+    MissingIdentifier(String),
+    /// The state could not be encoded.
+    #[error("plugin state could not be encoded: {0}")]
+    Encode(serde_json::Error),
+    /// The state file could not be written.
+    #[error("plugin state could not be written to {path}: {error}")]
+    Write {
+        path: String,
+        #[source]
+        error: std::io::Error,
+    },
 }
 
 /// Assigns the Score ID of every effect in one chain, in order.

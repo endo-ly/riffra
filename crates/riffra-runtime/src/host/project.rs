@@ -228,6 +228,28 @@ pub(super) fn dispatch(
                 mutation.canonical.sequence,
             ))
         }
+        ProjectCommand::ProjectScoreWritePluginState(params) => Ok((
+            ControlOutput::ScoreFileWritten(
+                crate::score_yaml::song_folder::write_plugin_state(
+                    &current.session,
+                    &state.data_root,
+                    &params,
+                )
+                .map_err(song_file_error)?,
+            ),
+            current.sequence,
+        )),
+        ProjectCommand::ProjectScoreWriteAudio(params) => Ok((
+            ControlOutput::ScoreAudioWritten(
+                crate::score_yaml::song_folder::write_audio(
+                    &current.session,
+                    &state.data_root,
+                    &params,
+                )
+                .map_err(song_file_error)?,
+            ),
+            current.sequence,
+        )),
         ProjectCommand::ProjectImport(params) => {
             let writer = writer.as_mut().expect("project mutation holds the writer");
             ensure_switch_allowed(state)?;
@@ -702,6 +724,21 @@ fn linked(session: &CreativeSession) -> bool {
 
 fn export_error(error: crate::score_yaml::export::ExportError) -> ProtocolError {
     command_error(error.message).with_details(error.details)
+}
+
+/// Maps a refused or failed Score file write to a command result.
+fn song_file_error(error: crate::score_yaml::song_folder::SongFileError) -> ProtocolError {
+    let code = if error.is_refusal() {
+        ErrorCode::InvalidRequest
+    } else {
+        ErrorCode::CommandFailed
+    };
+    let kind = error.kind();
+    let error = ProtocolError::new(code, error.to_string());
+    match kind {
+        Some(kind) => error.with_details(serde_json::json!({"domain": "score", "kind": kind})),
+        None => error,
+    }
 }
 
 fn omissions_error(omissions: &[crate::api::output::ScoreExportOmission]) -> ProtocolError {
@@ -1376,12 +1413,12 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let _ = std::fs::remove_dir_all(data_root);
     }
 
-    fn linked_score_with_state(first_degree: &str) -> String {
+    fn linked_score_with_state(first_degree: &str, state: &str) -> String {
         format!(
             r#"{{
                 "meta":{{"title":"Linked","bpm":120,"meter":"4/4","tuning":"12edo","gate":1}},
                 "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
-                "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass","state":"bass-state.json"}}}}}}}},
+                "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass","state":"{state}"}}}}}}}},
                 "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
                 "melodies":{{"theme":["{first_degree} - - - | 3 - - - | 5 - - - | 1' - - -"]}}
             }}"#
@@ -1395,7 +1432,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
                 "schemaVersion": 2,
                 "pluginIdentifier": "bass-class",
                 "pluginPath": data_root.join("Bass.vst3").to_string_lossy(),
-                "parameterValues": [],
+                "parameterValues": [0.25, 0.5],
                 "stateData": state_data,
             }))
             .unwrap(),
@@ -1410,7 +1447,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         register_bass_plugin(&data_root);
         write_bass_state(&data_root, None);
         let score = data_root.join("linked.score.yaml");
-        std::fs::write(&score, linked_score_with_state("1")).unwrap();
+        std::fs::write(&score, linked_score_with_state("1", "bass-state.json")).unwrap();
         let request = |command: &str, params| {
             let project_id = host.bootstrap().unwrap().project_state.active_project_id;
             host.dispatch_control(
@@ -1436,7 +1473,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         assert!(request("project.import-score", json!({"path": score})).ok);
         let synced = request("project.restore-score", json!({}));
         assert_eq!(refused_kind(&synced).as_deref(), Some("scoreAlreadySynced"));
-        std::fs::write(&score, linked_score_with_state("2")).unwrap();
+        std::fs::write(&score, linked_score_with_state("2", "bass-state.json")).unwrap();
         assert!(request("project.rebuild-score", json!({})).ok);
 
         // Act and assert: a linked revision restored by a person is not from the Score
@@ -1452,12 +1489,12 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         assert!(request("history.undo", json!({})).ok);
 
         // Act and assert: the file changed outside Riffra
-        std::fs::write(&score, linked_score_with_state("3")).unwrap();
+        std::fs::write(&score, linked_score_with_state("3", "bass-state.json")).unwrap();
         let changed = request("project.restore-score", json!({}));
         assert_eq!(refused_kind(&changed).as_deref(), Some("scoreFileChanged"));
 
         // Act and assert: a referenced plugin state changed since the revision
-        std::fs::write(&score, linked_score_with_state("2")).unwrap();
+        std::fs::write(&score, linked_score_with_state("2", "bass-state.json")).unwrap();
         write_bass_state(&data_root, Some("c2NvcmU="));
         let dependencies = request("project.restore-score", json!({}));
         assert_eq!(
@@ -1466,7 +1503,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         );
         assert_eq!(
             std::fs::read_to_string(&score).unwrap(),
-            linked_score_with_state("2")
+            linked_score_with_state("2", "bass-state.json")
         );
         assert_eq!(host.canonical_state().unwrap().history.head.number, 1);
 
@@ -1541,6 +1578,173 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         assert_eq!(
             wait_for_score_state(&host, ScoreSyncState::Synced, Some(canonical.sequence)),
             canonical.sequence
+        );
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn a_written_plugin_state_rebuilds_the_same_state_from_the_score() {
+        use crate::api::output::ScoreFileWritten;
+
+        // Arrange
+        let (host, data_root) = open_safe_host("write-plugin-state");
+        register_bass_plugin(&data_root);
+        write_bass_state(&data_root, Some("c3RhdGU="));
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(&score, linked_score_with_state("1", "bass-state.json")).unwrap();
+        let request = |command: &str, params| {
+            let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+            let response = host.dispatch_control(
+                ControlRequest::new(
+                    "write-plugin-state-test",
+                    RequestOrigin::Agent,
+                    command,
+                    params,
+                )
+                .with_expected_project_id(project_id),
+            );
+            assert!(response.ok, "{command}: {:?}", response.error);
+            response
+        };
+        request("project.import-score", json!({"path": score}));
+        let imported = host.canonical_state().unwrap();
+        let track = imported.session.arrangement.tracks[0].clone();
+        let device_id = track.instrument.as_ref().unwrap().id.clone();
+        let plugin = track
+            .instrument
+            .as_ref()
+            .unwrap()
+            .as_vst3()
+            .unwrap()
+            .clone();
+
+        // Act
+        let response = request(
+            "project.score.write-plugin-state",
+            json!({
+                "owner": {"kind": "track", "trackId": track.id},
+                "deviceId": device_id,
+                "path": "states/bass.json",
+            }),
+        );
+        let written: ScoreFileWritten =
+            serde_json::from_value(response.result.unwrap().value).unwrap();
+        let state = host.canonical_state().unwrap();
+        std::fs::write(&score, linked_score_with_state("1", &written.path)).unwrap();
+        request("project.rebuild-score", json!({}));
+
+        // Assert
+        assert_eq!(written.path, "states/bass.json");
+        assert!(data_root.join("states/bass.json").is_file());
+        assert_eq!(state.history.head.number, imported.history.head.number);
+        assert_eq!(state.sequence, imported.sequence);
+        let rebuilt = host.canonical_state().unwrap();
+        assert_eq!(
+            rebuilt.session.arrangement.tracks[0]
+                .instrument
+                .as_ref()
+                .unwrap()
+                .as_vst3()
+                .unwrap(),
+            &plugin
+        );
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    fn write_take_wav(path: &std::path::Path, frames: u32) {
+        let data_length = frames * 2;
+        let mut wav = Vec::from(&b"RIFF"[..]);
+        wav.extend_from_slice(&(36 + data_length).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16_u32.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&1_u16.to_le_bytes());
+        wav.extend_from_slice(&48_000_u32.to_le_bytes());
+        wav.extend_from_slice(&96_000_u32.to_le_bytes());
+        wav.extend_from_slice(&2_u16.to_le_bytes());
+        wav.extend_from_slice(&16_u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_length.to_le_bytes());
+        wav.resize(44 + data_length as usize, 0);
+        std::fs::write(path, wav).unwrap();
+    }
+
+    #[test]
+    fn write_audio_copies_the_material_and_reports_its_score_place_and_seconds() {
+        use crate::ScorePosition;
+        use crate::api::output::ScoreAudioWritten;
+
+        // Arrange
+        let (host, data_root) = open_safe_host("write-audio");
+        write_take_wav(&data_root.join("take.wav"), 24_000);
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(
+            &score,
+            r#"{
+                "meta":{"title":"Take","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
+                "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
+                "instruments":{"take":{"audio":true}},
+                "sections":{"verse":{"audio_clips":[{
+                    "id":"take","instrument":"take","file":"take.wav","at":{"bar":1,"step":1},
+                    "offset_seconds":0.25,"duration_seconds":0.25,"gain_db":-3,
+                    "fade_in_seconds":0.125,"fade_out_seconds":0.25
+                }]}}
+            }"#,
+        )
+        .unwrap();
+        let request = |command: &str, params| {
+            let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+            let response = host.dispatch_control(
+                ControlRequest::new("write-audio-test", RequestOrigin::Agent, command, params)
+                    .with_expected_project_id(project_id),
+            );
+            assert!(response.ok, "{command}: {:?}", response.error);
+            response
+        };
+        request("project.import-score", json!({"path": score}));
+        let imported = host.canonical_state().unwrap();
+        let clip = imported.session.arrangement.audio_clips[0].clone();
+        let source = crate::asset::resolve_content_location(&data_root, &clip.asset_id)
+            .unwrap()
+            .unwrap();
+
+        // Act
+        let response = request(
+            "project.score.write-audio",
+            json!({"clipId": clip.id, "path": "audio/take.wav"}),
+        );
+        let written: ScoreAudioWritten =
+            serde_json::from_value(response.result.unwrap().value).unwrap();
+
+        // Assert
+        assert_eq!(written.path, "audio/take.wav");
+        assert_eq!(
+            written.at,
+            Some(ScorePosition {
+                section: "verse".into(),
+                occurrence: 1,
+                bar: 1,
+                step: "1".into(),
+            })
+        );
+        assert_eq!(written.offset_seconds, 0.25);
+        assert_eq!(written.duration_seconds, 0.25);
+        assert_eq!(written.gain_db, -3.0);
+        assert_eq!(written.fade_in_seconds, 0.125);
+        assert_eq!(written.fade_out_seconds, 0.25);
+        assert_eq!(
+            std::fs::read(data_root.join("audio/take.wav")).unwrap(),
+            std::fs::read(source).unwrap()
+        );
+        assert_eq!(
+            host.canonical_state().unwrap().history.head.number,
+            imported.history.head.number
         );
 
         host.shutdown();
