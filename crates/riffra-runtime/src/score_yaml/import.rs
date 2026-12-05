@@ -1059,6 +1059,36 @@ pub(crate) fn rebuild(
         previous,
         path,
         bindings,
+        text: None,
+        data_root,
+        catalog,
+        scanner,
+        sonalloy,
+        allow_unlinked: false,
+    })
+}
+
+/// Rebuilds a linked Project from a Score body instead of its linked file.
+///
+/// The body is resolved against the same folder and bindings as the file, so
+/// a rebuild reports whether the file would produce the same sound.
+///
+/// # Errors
+/// Returns structured diagnostics for Score, source, and instrument failures.
+pub(crate) fn rebuild_from_text(
+    previous: &CreativeSession,
+    text: &str,
+    data_root: &Path,
+    catalog: &BuiltInInstrumentCatalog,
+    scanner: &Path,
+    sonalloy: &Path,
+) -> Result<ScoreOutcome, ImportError> {
+    let bindings = BTreeMap::new();
+    rebuild_input(RebuildInput {
+        previous,
+        path: None,
+        bindings: &bindings,
+        text: Some(text),
         data_root,
         catalog,
         scanner,
@@ -1096,6 +1126,7 @@ pub(crate) fn link(
         previous,
         path: Some(path),
         bindings: &bindings,
+        text: None,
         data_root,
         catalog,
         scanner,
@@ -1112,6 +1143,8 @@ struct RebuildInput<'a> {
     previous: &'a CreativeSession,
     path: Option<&'a Path>,
     bindings: &'a BTreeMap<String, PathBuf>,
+    /// Score body to parse instead of the file at `path`.
+    text: Option<&'a str>,
     data_root: &'a Path,
     catalog: &'a BuiltInInstrumentCatalog,
     scanner: &'a Path,
@@ -1127,6 +1160,7 @@ fn rebuild_with_probe(
         previous,
         path,
         bindings,
+        text,
         data_root,
         catalog,
         scanner,
@@ -1175,6 +1209,7 @@ fn rebuild_with_probe(
             sonalloy,
             previous: Some(previous),
         },
+        text,
         describe,
         &|definition| inspect_definition(sonalloy, definition),
     )?;
@@ -1997,6 +2032,7 @@ fn read(input: ReadInput<'_>) -> Result<ScoreDocument, ImportError> {
     let sonalloy = input.sonalloy.to_path_buf();
     read_with_probe(
         input,
+        None,
         &crate::plugins::validation::describe_parameters,
         &|definition| inspect_definition(&sonalloy, definition),
     )
@@ -2004,6 +2040,7 @@ fn read(input: ReadInput<'_>) -> Result<ScoreDocument, ImportError> {
 
 fn read_with_probe(
     input: ReadInput<'_>,
+    text: Option<&str>,
     describe: &impl Fn(&Path, &Vst3Plugin, &[DisplayRequest]) -> Result<ParameterDescription, String>,
     inspect: &impl Fn(&Path) -> Result<Value, String>,
 ) -> Result<ScoreDocument, ImportError> {
@@ -2017,8 +2054,11 @@ fn read_with_probe(
         sonalloy: _,
         previous,
     } = input;
-    let yaml = std::fs::read_to_string(path)
-        .map_err(|error| format!("could not read score: {}: {error}", path.display()))?;
+    let yaml = match text {
+        Some(text) => text.to_owned(),
+        None => std::fs::read_to_string(path)
+            .map_err(|error| format!("could not read score: {}: {error}", path.display()))?,
+    };
     let path = std::fs::canonicalize(path).map_err(|error| error.to_string())?;
     let plan = score::compile(&yaml).map_err(score_error)?;
     let base = path.parent().expect("canonical file has a parent");
@@ -2152,6 +2192,7 @@ pub(super) fn session_from_score(
             sonalloy: Path::new("unused"),
             previous: None,
         },
+        None,
         &|_, plugin, displays| {
             assert!(displays.is_empty());
             Ok(serde_json::from_value(json!({
@@ -5821,6 +5862,7 @@ mod tests {
                 sonalloy: Path::new("unused"),
                 previous: None,
             },
+            None,
             &describe,
             &|definition| {
                 std::fs::read_to_string(definition)
@@ -5859,6 +5901,7 @@ mod tests {
                 previous: &edited,
                 path: None,
                 bindings: &bindings,
+                text: None,
                 data_root: &root,
                 catalog,
                 scanner: Path::new("unused"),

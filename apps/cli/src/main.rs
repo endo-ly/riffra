@@ -18,9 +18,7 @@ use riffra_control::{
 use riffra_runtime::Dispatcher;
 use riffra_runtime::api::output::{BackgroundJobStatus, ControlOutput};
 use riffra_runtime::api::params::{EmptyParams, RenderOptions, RenderRange, RenderStartParams};
-use riffra_runtime::api::{
-    CanonicalCommand, ControlCommand, RuntimeCommand, compact_agent_response,
-};
+use riffra_runtime::api::{ControlCommand, RuntimeCommand, compact_agent_response};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -214,19 +212,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
     let command = if interactive {
         None
     } else {
-        let command = cli.request()?;
-        if !attach
-            && matches!(
-                command,
-                ControlCommand::Canonical(CanonicalCommand::Undo(_) | CanonicalCommand::Redo(_))
-            )
-        {
-            return Err(
-                "history undo and redo require --interactive because history is process-local"
-                    .into(),
-            );
-        }
-        Some(command)
+        Some(cli.request()?)
     };
     if attach {
         if data_root.is_some() {

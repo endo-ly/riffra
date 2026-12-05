@@ -22,6 +22,8 @@ impl OpenProject {
 
 pub(crate) struct ProjectSnapshot {
     pub(crate) canonical: CanonicalState,
+    /// The line of revisions the canonical state is at.
+    pub(crate) history: riffra_core::HistoryIndex,
     pub(crate) recovered: bool,
     pub(crate) score_link: Option<ScoreLinkView>,
 }
@@ -37,6 +39,7 @@ pub(crate) struct ScoreLinkView {
 impl ProjectSnapshot {
     fn of(project: &OpenProject) -> Self {
         let canonical = project.core.canonical_state();
+        let history = project.core.history_index().clone();
         let score_link = canonical
             .session
             .score_source
@@ -49,6 +52,7 @@ impl ProjectSnapshot {
             });
         Self {
             canonical,
+            history,
             recovered: project.recovered,
             score_link,
         }

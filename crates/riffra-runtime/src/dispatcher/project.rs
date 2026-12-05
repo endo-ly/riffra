@@ -1,11 +1,13 @@
 //! Standalone Project container commands.
 use super::{DispatchError, DispatchResult, HostDispatcher};
-use crate::api::output::{ProjectActivationResult, ScoreRebuild};
+use crate::api::output::{ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore};
 use crate::api::{ControlOutput, ProjectCommand};
 use crate::host::open_project::{Committed, OpenProject, ProjectWriter};
+use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_core::application::SessionSettingsPatch;
 use riffra_core::{CommitSource, Origin};
 use riffra_host::now_ms;
+use std::path::Path;
 
 impl HostDispatcher<'_> {
     pub(super) fn execute_project(
@@ -115,6 +117,26 @@ impl HostDispatcher<'_> {
                     DispatchError::invalid_request_with_details(error.message, error.details)
                 })?;
                 return self.accept_score_rebuild(writer, current, rebuilt, "score.rebuild");
+            }
+            ProjectCommand::ProjectRestoreScore(_) => {
+                let writer = writer.expect("project mutation holds the writer");
+                let committed = restore_score(
+                    writer,
+                    &self.data_root,
+                    &self.built_in_instruments,
+                    &self.plugin_scan,
+                    &self.sonalloy,
+                )?;
+                let Committed { snapshot, value } = committed;
+                let sequence = snapshot.canonical.sequence;
+                self.publish_standalone(Committed {
+                    snapshot,
+                    value: (),
+                });
+                return Ok(DispatchResult {
+                    output: ControlOutput::ScoreRestore(value.restore),
+                    sequence,
+                });
             }
             ProjectCommand::ProjectExportScore(params) => {
                 let writer = writer.expect("project mutation holds the writer");
@@ -307,6 +329,113 @@ impl HostDispatcher<'_> {
     }
 }
 
+/// A Score file restored from the head revision and the warnings its rebuild reported.
+pub(crate) struct ScoreRestoreOutcome {
+    pub(crate) restore: ScoreRestore,
+    pub(crate) diagnostics: Vec<ScoreDiagnostic>,
+}
+
+/// Writes the head revision's Score body back to the linked Score file and
+/// makes the head the score base.
+///
+/// The caller holds the Project's write permission, so the Score watcher
+/// cannot judge a file that is being replaced.
+pub(crate) fn restore_score(
+    writer: &mut ProjectWriter<'_>,
+    data_root: &Path,
+    built_in_instruments: &BuiltInInstrumentCatalog,
+    plugin_scan: &Path,
+    sonalloy: &Path,
+) -> Result<Committed<ScoreRestoreOutcome>, DispatchError> {
+    let (current, score_base_yaml) = {
+        let project = writer.project();
+        (
+            project.core.canonical_state(),
+            project.core.score_base_yaml(),
+        )
+    };
+    let Some(path) = current
+        .session
+        .score_source
+        .as_ref()
+        .and_then(|source| source.path.clone())
+    else {
+        return Err(restore_refused(
+            "scoreUnlinked",
+            "the active Project is not linked to a Score file",
+            None,
+        ));
+    };
+    if current.history.head.origin != Origin::ScoreFile {
+        return Err(restore_refused(
+            "headNotFromScore",
+            "the Project is not at a revision built from the Score file",
+            Some(&path),
+        ));
+    }
+    if current.history.score_base.as_ref() == Some(&current.history.head) {
+        return Err(restore_refused(
+            "scoreAlreadySynced",
+            "the Project already matches its linked Score file",
+            Some(&path),
+        ));
+    }
+    let yaml = current
+        .session
+        .score_source
+        .as_ref()
+        .expect("a linked Project stores its Score body")
+        .yaml
+        .as_ref();
+    let file = std::fs::read_to_string(&path).map_err(|error| {
+        DispatchError::CommandFailed(format!(
+            "the linked Score file could not be read: {path}: {error}"
+        ))
+    })?;
+    if score_base_yaml.as_deref() != Some(file.as_str()) {
+        return Err(restore_refused(
+            "scoreFileChanged",
+            "the linked Score file was changed outside Riffra",
+            Some(&path),
+        ));
+    }
+    let rebuilt = crate::score_yaml::import::rebuild_from_text(
+        &current.session,
+        yaml,
+        data_root,
+        built_in_instruments,
+        plugin_scan,
+        sonalloy,
+    )
+    .map_err(|error| DispatchError::invalid_request_with_details(error.message, error.details))?;
+    if rebuilt.changed || rebuilt.inputs_changed {
+        return Err(restore_refused(
+            "scoreDependenciesChanged",
+            "the linked Score file would rebuild to a different song",
+            Some(&path),
+        ));
+    }
+    let diagnostics = rebuilt.diagnostics.clone();
+    // The rebuild is only a check; dropping it discards the resources it staged.
+    drop(rebuilt);
+    let revision = current.history.head.number;
+    riffra_host::write_atomic(Path::new(&path), yaml.as_bytes()).map_err(|error| {
+        DispatchError::CommandFailed(format!(
+            "the linked Score file could not be written: {path}: {error}"
+        ))
+    })?;
+    let committed = writer
+        .commit(|mut app| app.adopt_head_as_score_base())
+        .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
+    Ok(Committed {
+        snapshot: committed.snapshot,
+        value: ScoreRestoreOutcome {
+            restore: ScoreRestore { path, revision },
+            diagnostics,
+        },
+    })
+}
+
 fn already_linked(session: &riffra_core::CreativeSession) -> bool {
     session
         .score_source
@@ -326,6 +455,13 @@ fn already_linked_error() -> DispatchError {
 
 fn export_error(error: crate::score_yaml::export::ExportError) -> DispatchError {
     DispatchError::invalid_request_with_details(error.message, error.details)
+}
+
+fn restore_refused(kind: &str, message: &str, path: Option<&str>) -> DispatchError {
+    DispatchError::invalid_request_with_details(
+        message,
+        serde_json::json!({"domain": "score", "kind": kind, "path": path}),
+    )
 }
 
 fn omissions_error(omissions: &[crate::api::output::ScoreExportOmission]) -> DispatchError {

@@ -31,7 +31,7 @@ use riffra_core::application::{
     MusicalHarmonyEventView, MusicalMidiNoteView, MusicalNoteListView, MusicalRegionView,
     SessionInspection,
 };
-use riffra_core::{AssetId, AudioClip, AutomationLane, HarmonyChord, HistoryState, MidiClip};
+use riffra_core::{AssetId, AudioClip, AutomationLane, HarmonyChord, MidiClip};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -49,7 +49,7 @@ pub enum ControlOutput {
     InstrumentEvents(Vec<riffra_core::InstrumentControlEvent>),
     InstrumentMidi(InstrumentMidiInspection),
     SessionInspection(SessionInspection),
-    History(HistoryState),
+    HistoryList(HistoryList),
     RenderExport(RenderExportResult),
     RenderList(Vec<RenderHistoryEntry>),
     RenderDelete(RenderDeleteResult),
@@ -72,6 +72,7 @@ pub enum ControlOutput {
     ProjectExport(ProjectExport),
     ScoreRebuild(ScoreRebuild),
     ScoreExport(ScoreExport),
+    ScoreRestore(ScoreRestore),
     ScoreValidation(ScoreValidation),
     ScoreInspection(ScoreInspection),
     ScoreSpec(ScoreSpec),

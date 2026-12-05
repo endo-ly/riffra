@@ -110,7 +110,7 @@ impl HostState {
                 ) {
                     return Self::failure(request_id, error);
                 }
-                return match self.dispatch_read_canonical(command, canonical) {
+                return match self.dispatch_read_canonical(command, &snapshot) {
                     Ok((output, sequence)) => {
                         ControlResponse::success(request_id, sequence, output.into())
                     }
@@ -176,7 +176,7 @@ impl HostState {
         source: &riffra_core::CommitSource,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         if access == CanonicalAccess::Read {
-            return self.dispatch_read_canonical(command, &current);
+            return self.dispatch_read_canonical(command, &self.project.read());
         }
         let publish = |_: &super::open_project::ProjectWriter<'_>,
                        committed: super::open_project::Committed<()>| {
@@ -280,6 +280,9 @@ impl HostState {
             }
             CanonicalCommand::Undo(_) => session_adapter::undo(&mut context),
             CanonicalCommand::Redo(_) => session_adapter::redo(&mut context),
+            CanonicalCommand::HistoryRestore(params) => {
+                session_adapter::restore(&mut context, params.revision)
+            }
             command @ (CanonicalCommand::MixBusAdd(_)
             | CanonicalCommand::MixBusUpdate(_)
             | CanonicalCommand::MixBusRemove(_)
@@ -416,7 +419,7 @@ impl HostState {
     fn dispatch_read_canonical(
         &self,
         command: CanonicalCommand,
-        current: &CanonicalState,
+        snapshot: &super::open_project::ProjectSnapshot,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         let dispatcher = HostDispatcher::borrowed(
             &self.project,
@@ -429,7 +432,7 @@ impl HostState {
         )
         .with_audio(&self.audio);
         let result = dispatcher
-            .execute_read_canonical(command, current)
+            .execute_read_canonical(command, snapshot)
             .map_err(|error| error.protocol_error())?;
         Ok((result.output, result.sequence))
     }

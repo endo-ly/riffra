@@ -309,6 +309,16 @@ pub struct ScoreRebuild {
     pub diagnostics: Vec<ScoreDiagnostic>,
 }
 
+/// Result of writing the head revision's Score body back to the linked file.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreRestore {
+    /// Absolute path of the written Score file.
+    pub path: String,
+    /// Revision that became the score base.
+    pub revision: riffra_core::RevisionNumber,
+}
+
 /// Whether the active Project is synchronized with its linked Score file.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

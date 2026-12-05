@@ -22,7 +22,7 @@ mod clips;
 mod device;
 mod instrument;
 mod music;
-mod project;
+pub(crate) mod project;
 mod session;
 mod track;
 
@@ -372,7 +372,7 @@ impl<'a> HostDispatcher<'a> {
                     expected_project_id,
                     &snapshot.canonical,
                 )?;
-                return self.execute_read_canonical(command, &snapshot.canonical);
+                return self.execute_read_canonical(command, &snapshot);
             }
             command => command,
         };
@@ -386,7 +386,8 @@ impl<'a> HostDispatcher<'a> {
         validate_dispatch_preconditions(policy.scope, expected_project_id, &canonical)?;
         match command {
             ControlCommand::Canonical(command) if command.access() == CanonicalAccess::Read => {
-                self.execute_read_canonical(command, &canonical)
+                let snapshot = self.core.cell().read();
+                self.execute_read_canonical(command, &snapshot)
             }
             ControlCommand::Canonical(command) => {
                 let access = command.access();
@@ -436,10 +437,10 @@ impl<'a> HostDispatcher<'a> {
     pub(crate) fn execute_read_canonical(
         &self,
         command: CanonicalCommand,
-        canonical: &riffra_core::CanonicalState,
+        snapshot: &crate::host::open_project::ProjectSnapshot,
     ) -> Result<DispatchResult, DispatchError> {
-        let sequence = canonical.sequence;
-        let output = self.run_read_canonical(command, canonical)?;
+        let sequence = snapshot.canonical.sequence;
+        let output = self.run_read_canonical(command, &snapshot.canonical, &snapshot.history)?;
         Ok(DispatchResult { output, sequence })
     }
 
@@ -838,6 +839,46 @@ mod tests {
                 .len(),
             1
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn history_restore_adds_a_revision_and_drops_the_redo_side() {
+        // Arrange
+        let (dispatcher, root) = open("history");
+        dispatcher
+            .dispatch(command("track.add", json!({"name":"One","kind":"audio"})))
+            .unwrap();
+        dispatcher
+            .dispatch(command("track.add", json!({"name":"Two","kind":"audio"})))
+            .unwrap();
+        dispatcher
+            .dispatch(command("history.undo", json!({})))
+            .unwrap();
+
+        // Act
+        let restored = dispatcher
+            .dispatch(command("history.restore", json!({"revision": 1})))
+            .unwrap();
+        let listed = output_value(
+            &dispatcher
+                .dispatch(command("history.list", json!({})))
+                .unwrap(),
+        );
+        let rejected = dispatcher.dispatch(command("history.restore", json!({"revision": 99})));
+
+        // Assert
+        assert_eq!(mutated_session(&restored).arrangement.tracks.len(), 0);
+        let numbers: Vec<u64> = listed["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["number"].as_u64().unwrap())
+            .collect();
+        assert_eq!(numbers, [1, 2, 4]);
+        assert_eq!(listed["head"].as_u64(), Some(4));
+        assert!(listed["scoreBase"].is_null());
+        assert!(rejected.is_err());
         let _ = fs::remove_dir_all(root);
     }
 

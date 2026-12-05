@@ -24,6 +24,19 @@ where
         self.core.redo(self.storage)
     }
 
+    /// Commits the song of a revision on the line, or of the score base, as a
+    /// new revision.
+    ///
+    /// # Errors
+    /// Returns an error when the revision is not in the history, cannot be
+    /// read, or the new revision cannot be persisted.
+    pub fn restore(
+        &mut self,
+        revision: crate::domain::revision::RevisionNumber,
+    ) -> Result<CreativeSession, ApplicationError> {
+        self.core.restore(self.storage, &self.source, revision)
+    }
+
     /// Returns the current Core-owned history capabilities.
     pub fn history_state(&self) -> Result<crate::HistoryState, ApplicationError> {
         Ok(self.core.history_state())

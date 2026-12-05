@@ -506,8 +506,13 @@ fn revision_refs(payload: &[u8], session: &CreativeSession) -> RevisionRefs {
     }
 }
 
-/// Writes `payload` to `path` through a temporary file in the same folder.
-fn write_atomic(path: &Path, payload: &[u8]) -> io::Result<()> {
+/// Replaces `path` with `payload` through a synced temporary file in the same folder.
+///
+/// # Errors
+///
+/// Returns an error when the folder cannot be created, the payload cannot be
+/// written, or the temporary file cannot replace `path`.
+pub fn write_atomic(path: &Path, payload: &[u8]) -> io::Result<()> {
     let directory = path
         .parent()
         .ok_or_else(|| invalid_data("project file has no folder"))?;

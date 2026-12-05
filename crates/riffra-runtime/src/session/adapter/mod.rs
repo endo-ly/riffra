@@ -44,3 +44,11 @@ pub(crate) fn redo(
         .commit(|mut app| app.redo())
         .map(|(mutation, _)| mutation)
 }
+pub(crate) fn restore(
+    context: &mut SessionContext<'_>,
+    revision: riffra_core::RevisionNumber,
+) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+    context
+        .commit(|mut app| app.restore(revision))
+        .map(|(mutation, _)| mutation)
+}

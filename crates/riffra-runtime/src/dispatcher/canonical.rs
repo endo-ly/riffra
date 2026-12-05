@@ -3,7 +3,7 @@
 use super::{DispatchError, HostDispatcher};
 use crate::api::output::TrackSummary;
 use crate::api::output::{
-    InstrumentMidiInspection, MixdownView, MixerView, SessionView, mix_bus_views,
+    HistoryList, InstrumentMidiInspection, MixdownView, MixerView, SessionView, mix_bus_views,
 };
 use crate::api::{CanonicalCommand, ControlOutput};
 use riffra_core::application::{
@@ -13,7 +13,7 @@ use riffra_core::application::{
 };
 use riffra_core::{
     AutomationInterpolation, AutomationLane, AutomationTarget, CanonicalState, CreativeSession,
-    MidiInputRoute, TimelineTick, TrackPatch,
+    HistoryIndex, MidiInputRoute, TimelineTick, TrackPatch,
 };
 
 impl HostDispatcher<'_> {
@@ -21,6 +21,7 @@ impl HostDispatcher<'_> {
         &self,
         command: CanonicalCommand,
         canonical: &CanonicalState,
+        history: &HistoryIndex,
     ) -> Result<ControlOutput, DispatchError> {
         let session = &canonical.session;
         let timebase = session.arrangement.timebase.clone();
@@ -90,9 +91,11 @@ impl HostDispatcher<'_> {
                 inspect_canonical_state(canonical, query)
                     .map_err(|error| DispatchError::invalid_request(error.to_string()))?,
             )),
-            CanonicalCommand::HistoryGet(_) => {
-                Ok(ControlOutput::History(canonical.history.clone()))
-            }
+            CanonicalCommand::HistoryList(_) => Ok(ControlOutput::HistoryList(HistoryList {
+                entries: history.entries.clone(),
+                head: history.head().number,
+                score_base: history.score_base.clone(),
+            })),
             CanonicalCommand::TrackList(_) => Ok(ControlOutput::Tracks(
                 session
                     .arrangement
@@ -423,6 +426,9 @@ impl HostDispatcher<'_> {
             }
             CanonicalCommand::Undo(_) => self.edited(application.undo()?, application),
             CanonicalCommand::Redo(_) => self.edited(application.redo()?, application),
+            CanonicalCommand::HistoryRestore(params) => {
+                self.edited(application.restore(params.revision)?, application)
+            }
             CanonicalCommand::MasterGainSet(params) => {
                 if !params.gain_db.is_finite() {
                     return Err(DispatchError::invalid_request("master gain must be finite"));

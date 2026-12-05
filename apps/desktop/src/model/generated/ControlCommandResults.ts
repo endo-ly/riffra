@@ -8,9 +8,10 @@ export type ControlCommandResults = {
   'session.inspect': OutputValue<'sessionInspection'>;
   'session.apply': OutputValue<'batchMutation'>;
   'session.settings.update': OutputValue<'arrangementMutation'>;
-  'history.get': OutputValue<'history'>;
+  'history.list': OutputValue<'historyList'>;
   'history.undo': OutputValue<'arrangementMutation'>;
   'history.redo': OutputValue<'arrangementMutation'>;
+  'history.restore': OutputValue<'arrangementMutation'>;
   'audio.master-gain.set': OutputValue<'arrangementMutation'>;
   'mixer.get': OutputValue<'mixer'>;
   'mixer.bus.list': OutputValue<'mixBuses'>;
@@ -137,6 +138,7 @@ export type ControlCommandResults = {
   'project.import': OutputValue<'projectActivation'>;
   'project.import-score': OutputValue<'projectActivation'>;
   'project.rebuild-score': OutputValue<'scoreRebuild'>;
+  'project.restore-score': OutputValue<'scoreRestore'>;
   'music.export-midi': OutputValue<'midiExport'>;
   'project.export': OutputValue<'projectExport'>;
   'project.export-score': OutputValue<'scoreExport'>;

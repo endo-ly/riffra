@@ -206,6 +206,27 @@ pub(super) fn dispatch(
             let result = rebuild_score(state, writer, &params, false)?;
             Ok((ControlOutput::ScoreRebuild(result.clone()), result.sequence))
         }
+        ProjectCommand::ProjectRestoreScore(_) => {
+            let writer = writer.as_mut().expect("project mutation holds the writer");
+            ensure_recording_idle(state)?;
+            let restored = crate::dispatcher::project::restore_score(
+                writer,
+                &state.data_root,
+                &state.built_in_instruments,
+                &state.binaries.plugin_scan,
+                &state.binaries.sonalloy,
+            )
+            .map_err(|error| error.protocol_error())?;
+            let (mutation, restored) = state.publish_commit(restored);
+            state.set_score_sync(super::state::score_sync_of(
+                &mutation.canonical,
+                restored.diagnostics,
+            ));
+            Ok((
+                ControlOutput::ScoreRestore(restored.restore),
+                mutation.canonical.sequence,
+            ))
+        }
         ProjectCommand::ProjectImport(params) => {
             let writer = writer.as_mut().expect("project mutation holds the writer");
             ensure_switch_allowed(state)?;
@@ -835,6 +856,28 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         .unwrap();
     }
 
+    fn wait_for_score_state(
+        host: &DawHost,
+        expected: crate::api::output::ScoreSyncState,
+        sequence: Option<u64>,
+    ) -> u64 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let bootstrap = host.bootstrap().unwrap();
+            if bootstrap.score_sync.state == expected
+                && sequence.is_none_or(|sequence| bootstrap.canonical.sequence == sequence)
+            {
+                return bootstrap.canonical.sequence;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "unexpected score status: {:?}",
+                bootstrap.score_sync
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
     #[test]
     fn the_watcher_holds_changes_the_file_does_not_have_until_the_score_is_rebuilt() {
         use crate::api::output::ScoreSyncState;
@@ -853,21 +896,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
             assert!(response.ok, "{command}: {:?}", response.error);
         };
         let wait_for = |expected: ScoreSyncState, sequence: Option<u64>| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            loop {
-                let bootstrap = host.bootstrap().unwrap();
-                if bootstrap.score_sync.state == expected
-                    && sequence.is_none_or(|sequence| bootstrap.canonical.sequence == sequence)
-                {
-                    break bootstrap.canonical.sequence;
-                }
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "unexpected score status: {:?}",
-                    bootstrap.score_sync
-                );
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
+            wait_for_score_state(&host, expected, sequence)
         };
         let settle = || std::thread::sleep(std::time::Duration::from_millis(1500));
         request("project.import-score", json!({"path": score}));
@@ -1270,6 +1299,178 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
                 .tracks
                 .len(),
             0
+        );
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    fn linked_score_with_state(first_degree: &str) -> String {
+        format!(
+            r#"{{
+                "meta":{{"title":"Linked","bpm":120,"meter":"4/4","tuning":"12edo","gate":1}},
+                "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
+                "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass","state":"bass-state.json"}}}}}}}},
+                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
+                "melodies":{{"theme":["{first_degree} - - - | 3 - - - | 5 - - - | 1' - - -"]}}
+            }}"#
+        )
+    }
+
+    fn write_bass_state(data_root: &std::path::Path, state_data: Option<&str>) {
+        std::fs::write(
+            data_root.join("bass-state.json"),
+            serde_json::to_vec(&json!({
+                "schemaVersion": 2,
+                "pluginIdentifier": "bass-class",
+                "pluginPath": data_root.join("Bass.vst3").to_string_lossy(),
+                "parameterValues": [],
+                "stateData": state_data,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn restore_score_refuses_a_project_or_revision_it_cannot_write_back() {
+        // Arrange
+        let (host, data_root) = open_safe_host("restore-score-refused");
+        register_bass_plugin(&data_root);
+        write_bass_state(&data_root, None);
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(&score, linked_score_with_state("1")).unwrap();
+        let request = |command: &str, params| {
+            let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+            host.dispatch_control(
+                ControlRequest::new("restore-score-test", RequestOrigin::Agent, command, params)
+                    .with_expected_project_id(project_id),
+            )
+        };
+        let refused_kind = |response: &riffra_control::ControlResponse| {
+            response
+                .error
+                .as_ref()
+                .and_then(|error| error.details.as_ref())
+                .and_then(|details| details.get("kind"))
+                .and_then(|kind| kind.as_str())
+                .map(str::to_owned)
+        };
+
+        // Act and assert: a Project without a linked Score
+        let unlinked = request("project.restore-score", json!({}));
+        assert_eq!(refused_kind(&unlinked).as_deref(), Some("scoreUnlinked"));
+
+        // Arrange: import the linked Score and rebuild it with a second body
+        assert!(request("project.import-score", json!({"path": score})).ok);
+        let synced = request("project.restore-score", json!({}));
+        assert_eq!(refused_kind(&synced).as_deref(), Some("scoreAlreadySynced"));
+        std::fs::write(&score, linked_score_with_state("2")).unwrap();
+        assert!(request("project.rebuild-score", json!({})).ok);
+
+        // Act and assert: a linked revision restored by a person is not from the Score
+        assert!(request("history.restore", json!({"revision": 1})).ok);
+        let not_from_score = request("project.restore-score", json!({}));
+        assert_eq!(
+            refused_kind(&not_from_score).as_deref(),
+            Some("headNotFromScore")
+        );
+
+        // Arrange: return to the imported revision with the score base still ahead
+        assert!(request("history.undo", json!({})).ok);
+        assert!(request("history.undo", json!({})).ok);
+
+        // Act and assert: the file changed outside Riffra
+        std::fs::write(&score, linked_score_with_state("3")).unwrap();
+        let changed = request("project.restore-score", json!({}));
+        assert_eq!(refused_kind(&changed).as_deref(), Some("scoreFileChanged"));
+
+        // Act and assert: a referenced plugin state changed since the revision
+        std::fs::write(&score, linked_score_with_state("2")).unwrap();
+        write_bass_state(&data_root, Some("c2NvcmU="));
+        let dependencies = request("project.restore-score", json!({}));
+        assert_eq!(
+            refused_kind(&dependencies).as_deref(),
+            Some("scoreDependenciesChanged")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&score).unwrap(),
+            linked_score_with_state("2")
+        );
+        assert_eq!(host.canonical_state().unwrap().history.head.number, 1);
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn restore_score_writes_the_head_body_back_and_keeps_the_watcher_synced() {
+        use crate::api::output::ScoreSyncState;
+
+        // Arrange
+        let (host, data_root) = open_safe_host("restore-score");
+        register_bass_plugin(&data_root);
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(&score, linked_score_text("1")).unwrap();
+        let request = |command: &str, params| {
+            let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+            let response = host.dispatch_control(
+                ControlRequest::new("restore-score-test", RequestOrigin::Agent, command, params)
+                    .with_expected_project_id(project_id),
+            );
+            assert!(response.ok, "{command}: {:?}", response.error);
+            response
+        };
+        request("project.import-score", json!({"path": score}));
+        wait_for_score_state(&host, ScoreSyncState::Synced, None);
+        std::fs::write(&score, linked_score_text("2")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        wait_for_score_state(&host, ScoreSyncState::Synced, None);
+        request("history.undo", json!({}));
+        wait_for_score_state(&host, ScoreSyncState::Unreflected, None);
+        assert_eq!(
+            std::fs::read_to_string(&score).unwrap(),
+            linked_score_text("2")
+        );
+
+        // Act
+        let response = request("project.restore-score", json!({}));
+        let restored: crate::api::output::ScoreRestore =
+            serde_json::from_value(response.result.unwrap().value).unwrap();
+
+        // Assert
+        assert_eq!(
+            restored.path,
+            std::fs::canonicalize(&score)
+                .unwrap()
+                .to_string_lossy()
+                .as_ref()
+        );
+        assert_eq!(restored.revision, 1);
+        assert_eq!(
+            std::fs::read_to_string(&score).unwrap(),
+            linked_score_text("1")
+        );
+        let canonical = host.canonical_state().unwrap();
+        assert_eq!(canonical.history.head.number, 1);
+        assert_eq!(
+            canonical.history.score_base.map(|base| base.number),
+            Some(1)
+        );
+        assert!(!canonical.history.unreflected);
+        let listed: crate::api::output::HistoryList =
+            serde_json::from_value(request("history.list", json!({})).result.unwrap().value)
+                .unwrap();
+        assert_eq!(listed.entries.len(), 2);
+        assert_eq!(listed.head, 1);
+        assert_eq!(listed.score_base.map(|base| base.number), Some(1));
+        wait_for_score_state(&host, ScoreSyncState::Synced, Some(canonical.sequence));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert_eq!(
+            wait_for_score_state(&host, ScoreSyncState::Synced, Some(canonical.sequence)),
+            canonical.sequence
         );
 
         host.shutdown();

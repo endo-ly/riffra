@@ -11,6 +11,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
+/// The revisions on a Project's line, as `history.list` returns them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryList {
+    /// Revisions on the line, oldest first.
+    pub entries: Vec<riffra_core::RevisionMeta>,
+    /// Revision the Project is at.
+    pub head: riffra_core::RevisionNumber,
+    /// Revision whose Score body matches the linked Score file.
+    pub score_base: Option<riffra_core::RevisionMeta>,
+}
+
 /// The song and the work state of a Project, as `session.get` returns them.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
