@@ -1,4 +1,8 @@
-import { buildRevisionRows, type RevisionRow } from '@/features/history/model/revision-rows';
+import {
+  buildHistoryRows,
+  UNREFLECTED_ROW_ID,
+  type HistoryRow,
+} from '@/features/history/model/revision-rows';
 import type { HistoryDiff, HistoryList } from '@/model/generated';
 import type { NativeApi } from '@/native/native-api';
 import type { SessionCommit } from '@/session/commit';
@@ -22,6 +26,8 @@ export interface HistorySlice extends HistorySliceData {
   refreshList(options?: { loadDiff?: boolean }): Promise<void>;
   ensureSelectedDiff(): void;
   selectRow(rowId: string): void;
+  /** Selects the changes in the head that the linked Score file does not have. */
+  selectUnreflected(): void;
   toggleRun(runKey: string): void;
   selectGroup(index: number | null): void;
   restore(revision: number): Promise<boolean>;
@@ -49,13 +55,20 @@ function historyDiffCacheKey(fromNumber: number, toNumber: number): string {
 }
 
 export function resolveHistorySelection(
-  history: Pick<HistorySliceData, 'list' | 'expandedRuns' | 'selectedRowId' | 'diffCache'>,
+  history: Pick<HistorySliceData, 'list' | 'expandedRuns' | 'selectedRowId' | 'diffCache'> & {
+    unreflected: boolean;
+  },
 ): {
-  rows: RevisionRow[];
-  selectedRow: RevisionRow | null;
+  rows: HistoryRow[];
+  selectedRow: HistoryRow | null;
   activeDiff: HistoryDiff | null;
 } {
-  const rows = history.list ? buildRevisionRows(history.list, history.expandedRuns) : [];
+  const rows = history.list
+    ? buildHistoryRows(history.list, {
+        expandedRuns: history.expandedRuns,
+        unreflected: history.unreflected,
+      })
+    : [];
   const selectedRow = rows.find((row) => row.id === history.selectedRowId) ?? null;
   const activeDiff =
     selectedRow && selectedRow.diff.fromNumber !== null
@@ -71,11 +84,15 @@ export function createHistorySlice(
   update: (patch: Partial<HistorySliceData>) => void,
   commit: SessionCommit,
   scopeGeneration: () => number,
+  isUnreflected: () => boolean,
 ): HistorySlice {
   let listRequest = 0;
   let diffRequest = 0;
 
-  const ensureDiffForRow = (row: RevisionRow | undefined) => {
+  const rowsFor = (list: HistoryList, expandedRuns: string[]) =>
+    buildHistoryRows(list, { expandedRuns, unreflected: isUnreflected() });
+
+  const ensureDiffForRow = (row: HistoryRow | undefined) => {
     if (!row || row.diff.from === null || row.diff.fromNumber === null) {
       diffRequest += 1;
       const state = get();
@@ -130,21 +147,25 @@ export function createHistorySlice(
         const nextList = await api.listHistory();
         if (scopeGeneration() !== generation || serial !== listRequest) return;
         const state = get();
-        const previousRows = state.list ? buildRevisionRows(state.list, state.expandedRuns) : [];
+        const previousRows = state.list ? rowsFor(state.list, state.expandedRuns) : [];
         const previousRow = previousRows.find((row) => row.id === state.selectedRowId);
-        const previousHeadRowId = previousRows[0]?.id ?? null;
-        const nextRows = buildRevisionRows(nextList, state.expandedRuns);
+        const previousHeadRowId =
+          previousRows.find((row) => row.kind !== 'unreflected')?.id ?? null;
+        const nextRows = rowsFor(nextList, state.expandedRuns);
 
         let nextSelectedRowId: string | null = null;
         if (state.selectedRowId === null || state.selectedRowId === previousHeadRowId) {
           nextSelectedRowId = nextRows[0]?.id ?? null;
         } else {
           const exact = nextRows.find((row) => row.id === state.selectedRowId);
-          const containing = previousRow
-            ? nextRows.find((row) =>
-                row.revisions.some((rev) => rev.number === previousRow.revision.number),
-              )
-            : undefined;
+          const containing =
+            previousRow && previousRow.kind !== 'unreflected'
+              ? nextRows.find(
+                  (row) =>
+                    row.kind !== 'unreflected' &&
+                    row.revisions.some((rev) => rev.number === previousRow.revision.number),
+                )
+              : undefined;
           nextSelectedRowId = (exact ?? containing ?? nextRows[0])?.id ?? null;
         }
 
@@ -171,34 +192,40 @@ export function createHistorySlice(
     ensureSelectedDiff() {
       const state = get();
       if (!state.list || state.selectedRowId === null) return;
-      const rows = buildRevisionRows(state.list, state.expandedRuns);
+      const rows = rowsFor(state.list, state.expandedRuns);
       ensureDiffForRow(rows.find((row) => row.id === state.selectedRowId));
     },
     selectRow(rowId) {
       const state = get();
       if (state.selectedRowId === rowId) return;
-      const rows = state.list ? buildRevisionRows(state.list, state.expandedRuns) : [];
+      const rows = state.list ? rowsFor(state.list, state.expandedRuns) : [];
       const row = rows.find((item) => item.id === rowId);
       update({ selectedRowId: rowId, selectedGroupIndex: null, diffError: null });
       ensureDiffForRow(row);
     },
+    selectUnreflected() {
+      get().selectRow(UNREFLECTED_ROW_ID);
+    },
     toggleRun(runKey) {
       const state = get();
       if (!state.list) return;
-      const previousRows = buildRevisionRows(state.list, state.expandedRuns);
+      const previousRows = rowsFor(state.list, state.expandedRuns);
       const isExpanded = state.expandedRuns.includes(runKey);
       const nextExpandedRuns = isExpanded
         ? state.expandedRuns.filter((key) => key !== runKey)
         : [...state.expandedRuns, runKey];
-      const nextRows = buildRevisionRows(state.list, nextExpandedRuns);
+      const nextRows = rowsFor(state.list, nextExpandedRuns);
 
       let nextSelectedRowId = state.selectedRowId;
       if (!isExpanded && state.selectedRowId === runKey) {
         nextSelectedRowId =
-          nextRows.find((row) => row.runKey === runKey)?.id ?? state.selectedRowId;
+          nextRows.find((row) => row.kind !== 'unreflected' && row.runKey === runKey)?.id ??
+          state.selectedRowId;
       } else if (isExpanded) {
         const previousRow = previousRows.find((row) => row.id === state.selectedRowId);
-        if (previousRow?.runKey === runKey) nextSelectedRowId = runKey;
+        if (previousRow && previousRow.kind !== 'unreflected' && previousRow.runKey === runKey) {
+          nextSelectedRowId = runKey;
+        }
       }
 
       const selectionChanged = nextSelectedRowId !== state.selectedRowId;

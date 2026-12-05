@@ -62,6 +62,7 @@ export function useChangeHighlight(): ChangeHighlight | null {
     sessionPpq,
     lowerView,
     lowerCollapsed,
+    unreflected,
     list,
     expandedRuns,
     selectedRowId,
@@ -72,6 +73,7 @@ export function useChangeHighlight(): ChangeHighlight | null {
       sessionPpq: state.project.boot?.canonical.session.arrangement.timebase.ppq ?? null,
       lowerView: state.workspace.lower.view,
       lowerCollapsed: state.workspace.lower.collapsed,
+      unreflected: state.project.boot?.canonical.history.unreflected ?? false,
       list: state.history.list,
       expandedRuns: state.history.expandedRuns,
       selectedRowId: state.history.selectedRowId,
@@ -97,6 +99,7 @@ export function useChangeHighlight(): ChangeHighlight | null {
       expandedRuns,
       selectedRowId,
       diffCache,
+      unreflected,
     });
     if (!diff) return null;
 
@@ -142,6 +145,7 @@ export function useChangeHighlight(): ChangeHighlight | null {
     lowerView,
     lowerCollapsed,
     sessionPpq,
+    unreflected,
     list,
     expandedRuns,
     selectedRowId,

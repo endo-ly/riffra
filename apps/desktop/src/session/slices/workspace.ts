@@ -45,6 +45,7 @@ export interface WorkspaceSlice {
   openMidiEditor(id: string): void;
   keepMidiClipVisible(id: string): void;
   openDevices(): void;
+  openHistory(): void;
   toggleLowerView(view: LowerPanelView): void;
   closeLower(): void;
   setLowerCollapsed(value: boolean): void;
@@ -172,6 +173,7 @@ export function createWorkspaceSlice(
     },
     keepMidiClipVisible: (id) => lower({ activeMidiClipId: id, collapsed: false }),
     openDevices: () => lower({ view: 'devices', collapsed: false }),
+    openHistory: () => lower({ view: 'history', collapsed: false }),
     toggleLowerView(view) {
       const current = get().lower;
       if (current.view === view && !current.collapsed) {

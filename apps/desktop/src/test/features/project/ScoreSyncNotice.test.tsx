@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Origin, ScoreSyncState } from '@/model/generated';
 import { defaultHistory } from '@/native/preview/fixtures';
+import { UNREFLECTED_ROW_ID } from '@/features/history/model/revision-rows';
 import { ScoreSyncNotice } from '@/features/project/ScoreSyncNotice';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
@@ -35,39 +36,74 @@ function renderNotice(state: ScoreSyncState, origin: Origin) {
     }),
   });
   renderWithSession(<ScoreSyncNotice />, { api, store });
-  return api;
+  return { api, store };
 }
 
 describe('ScoreSyncNotice', () => {
-  it('reports an unreflected Project and calls the command behind each action', async () => {
+  it('reports unreflected changes and shows them in the History tab', async () => {
     // Arrange
-    const api = renderNotice('unreflected', 'scoreFile');
+    const { api, store } = renderNotice('unreflected', 'scoreFile');
     const restore = vi.spyOn(api, 'restoreScore');
-    const rebuild = vi.spyOn(api, 'rebuildScore');
     const user = userEvent.setup();
+
+    // Assert
+    expect(screen.getByRole('status', { name: 'Changes not in score.yaml' })).toHaveTextContent(
+      'Ask your agent to bring these changes into the Score.',
+    );
+    expect(screen.getByRole('button', { name: 'Rebuild from score.yaml' })).toBeInTheDocument();
 
     // Act
     await user.click(screen.getByRole('button', { name: 'Restore score.yaml' }));
-    await waitFor(() => expect(restore).toHaveBeenCalledOnce());
-    await user.click(screen.getByRole('button', { name: 'Rebuild from score.yaml' }));
+    await user.click(screen.getByRole('button', { name: 'Show changes' }));
 
     // Assert
-    expect(
-      screen.getByRole('status', { name: 'Project differs from score.yaml' }),
-    ).toHaveTextContent('Changes in the Project are not in the Score file.');
-    expect(rebuild).toHaveBeenCalledExactlyOnceWith(undefined, {});
+    await waitFor(() => expect(restore).toHaveBeenCalledOnce());
+    expect(store.getState().workspace.lower.view).toBe('history');
+    expect(store.getState().history.selectedRowId).toBe(UNREFLECTED_ROW_ID);
   });
 
-  it('keeps Rebuild from score.yaml as the only action for a held file', () => {
+  it('discards changes not in score.yaml only after the rebuild is confirmed', async () => {
     // Arrange
-    renderNotice('held', 'scoreFile');
+    const { api } = renderNotice('unreflected', 'person');
+    const rebuild = vi.spyOn(api, 'rebuildScore');
+    const user = userEvent.setup();
+
+    // Act: cancel
+    await user.click(screen.getByRole('button', { name: 'Rebuild from score.yaml' }));
+    const dialog = screen.getByRole('dialog', { name: 'Discard changes not in score.yaml?' });
+    expect(dialog).toHaveTextContent('They stay in the history and can be restored.');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    // Assert
+    expect(rebuild).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Act: confirm
+    await user.click(screen.getByRole('button', { name: 'Rebuild from score.yaml' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rebuild' }));
+
+    // Assert
+    await waitFor(() => expect(rebuild).toHaveBeenCalledExactlyOnceWith(undefined, {}));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('asks for the History tab on a held file and offers no Restore score.yaml', async () => {
+    // Arrange
+    const { store } = renderNotice('held', 'scoreFile');
+    const user = userEvent.setup();
 
     // Assert
     expect(screen.getByRole('status', { name: 'score.yaml changed' })).toHaveTextContent(
-      'Rebuilding waits until the Project matches the Score file.',
+      'Rebuilding waits until the Project changes are in the Score.',
     );
     expect(screen.getByRole('button', { name: 'Rebuild from score.yaml' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Restore score.yaml' })).not.toBeInTheDocument();
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Show changes' }));
+
+    // Assert
+    expect(store.getState().workspace.lower.view).toBe('history');
   });
 
   it('offers no Restore score.yaml while the Project head is not from the Score', () => {

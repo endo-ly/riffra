@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceLowerArea } from '@/app/workspace/WorkspaceLowerArea';
+import { HistoryPanel } from '@/features/history/HistoryPanel';
 import type { useLivePlay } from '@/features/live-input/hooks/useLivePlay';
 import type { HistoryDiff, HistoryList, RevisionMeta } from '@/model/generated';
 import { canonicalState, defaultHistory, defaultSession } from '@/native/preview/fixtures';
@@ -134,6 +135,7 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
 
     // Assert: Current run is collapsed, Restore is hidden for Current row
     expect(screen.getByText('Current')).toBeInTheDocument();
+    expect(screen.queryByText('Not in score.yaml')).not.toBeInTheDocument();
     expect(screen.getByText('Bass')).toBeInTheDocument();
     expect(screen.getByText('Bars 9–12')).toBeInTheDocument();
     expect(screen.getByText('2 changed')).toBeInTheDocument();
@@ -149,6 +151,72 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     const restoreButton = screen.getByRole('button', { name: 'Restore this version' });
     fireEvent.click(restoreButton);
     await waitFor(() => expect(api.calls).toContain('restoreHistory'));
+  });
+
+  it('lists the changes not in score.yaml against the score base and listens to them', async () => {
+    // Arrange
+    const session = defaultSession();
+    const entries = [rev(1, 'person'), rev(2, 'scoreFile'), rev(3, 'agent'), rev(4, 'person')];
+    const list: HistoryList = { entries, head: 4, scoreBase: entries[1] };
+    const unreflectedDiff: HistoryDiff = {
+      from: entries[1],
+      to: entries[3],
+      ppq: 960,
+      changes: [],
+      groups: [
+        {
+          trackId: null,
+          range: { startTick: 0, endTick: 2 * 3840 },
+          changes: [],
+          notesAdded: 2,
+          notesRemoved: 0,
+          notesModified: 0,
+        },
+      ],
+    };
+    const diffHistory = vi.fn(async (params: { from: unknown }): Promise<HistoryDiff> =>
+      params.from === 'scoreBase'
+        ? unreflectedDiff
+        : { ...unreflectedDiff, from: entries[2], groups: [] },
+    );
+    const history = defaultHistory({ head: entries[3], scoreBase: entries[1], unreflected: true });
+    const api = createFakeNativeApi();
+    api.setResponse('listHistory', list);
+    api.setResponse('diffHistory', diffHistory);
+    const store = createTestSessionStore(api, { session, history });
+
+    renderWithSession(<HistoryPanel />, { api, store });
+    await waitFor(() => expect(screen.getByText('Current')).toBeInTheDocument());
+
+    // Assert: the row stands at the top of the list
+    const listItems = within(screen.getByRole('list', { name: 'Revision list' })).getAllByRole(
+      'listitem',
+    );
+    expect(listItems[0]).toHaveTextContent('Not in score.yaml');
+
+    // Act: select the row
+    fireEvent.click(within(listItems[0]).getByRole('button', { name: 'Not in score.yaml' }));
+
+    // Assert: the changes from the score base to the head are shown and can be heard
+    await waitFor(() => expect(screen.getByText('2 added')).toBeInTheDocument());
+    expect(diffHistory).toHaveBeenLastCalledWith({ from: 'scoreBase', to: 4 });
+    expect(screen.getByRole('button', { name: 'Listen' })).toBeInTheDocument();
+
+    // Act: a rebuild brings the changes into the Score file and advances the head
+    const rebuilt = rev(5, 'scoreFile');
+    api.setResponse('listHistory', { entries: [...entries, rebuilt], head: 5, scoreBase: rebuilt });
+    act(() => {
+      const canonical = store.getState().project.boot!.canonical;
+      store.getState().project.acceptCanonical({
+        ...canonical,
+        sequence: canonical.sequence + 1,
+        history: defaultHistory({ head: rebuilt, scoreBase: rebuilt }),
+      });
+    });
+
+    // Assert: the selection follows the new head row instead of the old head
+    await waitFor(() => expect(store.getState().history.selectedRowId).toBe('rev:5'));
+    expect(screen.queryByText('Not in score.yaml')).not.toBeInTheDocument();
   });
 
   it('sets loop range, seeks to start, and plays when Listen is clicked without deselecting', async () => {

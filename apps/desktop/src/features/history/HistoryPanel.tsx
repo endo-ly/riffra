@@ -13,6 +13,7 @@ export function HistoryPanel() {
   const { api } = useSessionContext();
   const session = useSession((state) => state.project.boot!.canonical.session);
   const headNumber = useSession((state) => state.project.boot!.canonical.history.head.number);
+  const unreflected = useSession((state) => state.project.boot!.canonical.history.unreflected);
   const commit = useSession((state) => state.commit);
   const seek = useSession((state) => state.transport.seek);
   const play = useSession((state) => state.transport.play);
@@ -61,8 +62,8 @@ export function HistoryPanel() {
   }, [list, headNumber, listLoading, listError, refreshList]);
 
   const { rows, selectedRow, activeDiff } = useMemo(
-    () => resolveHistorySelection({ list, expandedRuns, selectedRowId, diffCache }),
-    [list, expandedRuns, selectedRowId, diffCache],
+    () => resolveHistorySelection({ list, expandedRuns, selectedRowId, diffCache, unreflected }),
+    [list, expandedRuns, selectedRowId, diffCache, unreflected],
   );
 
   useEffect(() => {
