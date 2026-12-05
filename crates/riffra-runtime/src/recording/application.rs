@@ -42,9 +42,9 @@ use crate::model::RecordingFinalized;
 use crate::recording::materialize;
 use crate::runtime::RuntimeReconciler;
 use riffra_core::{
-    AssetId, AssetKind, AudioClip, AudioTakeVariant, CreativeSession, MidiClip, Provenance,
-    ProvenanceOperation, RecordingPassRecord, RecordingSessionRecord, RecordingSessionTrackSlot,
-    RecordingTakeRecord, TakeAudioSource, TimelineTick, TrackKind,
+    AssetId, AssetKind, AudioClip, AudioTakeVariant, CommitSource, CreativeSession, MidiClip,
+    Origin, Provenance, ProvenanceOperation, RecordingPassRecord, RecordingSessionRecord,
+    RecordingSessionTrackSlot, RecordingTakeRecord, TakeAudioSource, TimelineTick, TrackKind,
 };
 
 #[cfg(test)]
@@ -1176,7 +1176,10 @@ fn commit_recording_session(
     base: &CreativeSession,
     candidate: CreativeSession,
 ) -> Result<ArrangementMutationResult, String> {
-    let mut writer = context.host.project.write();
+    let mut writer = context
+        .host
+        .project
+        .write(CommitSource::new(Origin::Person, "recording.finalize"));
     let project_id = context
         .storage
         .project_id()
@@ -1752,7 +1755,12 @@ mod tests {
             audio.clone(),
             safe_mode,
         );
-        let storage = host.project.write().project().storage.clone();
+        let storage = host
+            .project
+            .write(crate::test_support::commit_source())
+            .project()
+            .storage
+            .clone();
         RecordingContext {
             storage,
             runtime: Arc::clone(&host.runtime),
@@ -1783,14 +1791,14 @@ mod tests {
                 pass_ids: Vec::new(),
             });
         let mut core = AppCore::new("project:test".into(), base.clone(), 0);
-        core.application(&storage)
+        core.application(&storage, crate::test_support::commit_source())
             .update_session_settings(riffra_core::application::SessionSettingsPatch {
                 note: Some("edited while recording was processing".into()),
                 ..Default::default()
             })
             .unwrap();
         let merged = core
-            .application(&storage)
+            .application(&storage, crate::test_support::commit_source())
             .commit_recording(&base, candidate)
             .unwrap();
         assert_eq!(
@@ -1894,7 +1902,7 @@ mod tests {
             let project_id = ctx.host.project.read().canonical.project_id.clone();
             ctx.host
                 .project
-                .write()
+                .write(crate::test_support::commit_source())
                 .replace(crate::host::open_project::OpenProject {
                     storage: ctx.storage.clone(),
                     core: AppCore::new(project_id, session, 0),

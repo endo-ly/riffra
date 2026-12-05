@@ -573,7 +573,7 @@ mod tests {
         let _ = dispatcher
             .core
             .cell()
-            .write()
+            .write(crate::test_support::commit_source())
             .commit_accepted(canonical)
             .unwrap();
         (dispatcher, root)
@@ -642,7 +642,7 @@ mod tests {
         let _ = dispatcher
             .core
             .cell()
-            .write()
+            .write(crate::test_support::commit_source())
             .commit_accepted(canonical)
             .unwrap();
 
@@ -668,7 +668,7 @@ mod tests {
         let _ = dispatcher
             .core
             .cell()
-            .write()
+            .write(crate::test_support::commit_source())
             .commit_accepted(canonical)
             .unwrap();
 

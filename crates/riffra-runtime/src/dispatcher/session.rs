@@ -35,7 +35,7 @@ impl HostDispatcher<'_> {
             riffra_core::AppCore::new(canonical.project_id, canonical.session, canonical.sequence);
         let memory = BatchCandidateStorage;
         let mut owned_snapshots = Vec::new();
-        let mut app = candidate.application(&memory);
+        let mut app = candidate.application(&memory, application.commit_source().clone());
         let mut created = batch_operation(
             self,
             &mut app,
@@ -123,7 +123,7 @@ impl HostDispatcher<'_> {
                 let params = resolve_device_bindings(&command, params, &device_bindings)?;
                 let created = batch_operation(
                     self,
-                    &mut candidate.application(&memory),
+                    &mut candidate.application(&memory, application.commit_source().clone()),
                     &command,
                     params,
                     &mut owned_snapshots,

@@ -1,6 +1,6 @@
 use riffra_control::{
     ControlRequest, ControlResponse, ErrorCode, LocalHostClient, LocalHostClientError,
-    LocalHostDiscovery, ProtocolError, new_instance_id,
+    LocalHostDiscovery, ProtocolError, RequestOrigin, new_instance_id,
 };
 use riffra_runtime::api::output::{BackgroundJobStatus, JobState};
 use riffra_runtime::api::params::{EmptyParams, IdParams};
@@ -45,7 +45,7 @@ impl AttachedBackend {
             (CommandScope::Project { .. }, None) => Some(self.active_project_id()?),
             (CommandScope::Host, None) => None,
         };
-        let mut request = command.into_request(request_id);
+        let mut request = command.into_request(request_id, RequestOrigin::Agent);
         request.expected_project_id = expected_project_id;
         self.send(&request)
     }
@@ -114,8 +114,10 @@ impl AttachedBackend {
 
     fn active_project_id(&self) -> Result<String, String> {
         let response = self.send(
-            &ControlCommand::from(ProjectCommand::ProjectList(EmptyParams {}))
-                .into_request(format!("cli-project-state-{}", new_instance_id())),
+            &ControlCommand::from(ProjectCommand::ProjectList(EmptyParams {})).into_request(
+                format!("cli-project-state-{}", new_instance_id()),
+                RequestOrigin::Agent,
+            ),
         )?;
         if !response.ok {
             let error = response

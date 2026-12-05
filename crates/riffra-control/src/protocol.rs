@@ -82,11 +82,23 @@ impl ProtocolError {
     }
 }
 
+/// Who sent a control request.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RequestOrigin {
+    /// A person operating the Desktop.
+    Person,
+    /// MCP and the command-line client.
+    Agent,
+}
+
 /// One command request sent over JSON Lines or a framed local transport.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ControlRequest {
     pub request_id: String,
+    /// Who sent this request; a request without it is rejected.
+    pub origin: RequestOrigin,
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_project_id: Option<String>,
@@ -95,9 +107,15 @@ pub struct ControlRequest {
 
 impl ControlRequest {
     /// Creates a request for one backend command.
-    pub fn new(request_id: impl Into<String>, command: impl Into<String>, params: Value) -> Self {
+    pub fn new(
+        request_id: impl Into<String>,
+        origin: RequestOrigin,
+        command: impl Into<String>,
+        params: Value,
+    ) -> Self {
         Self {
             request_id: request_id.into(),
+            origin,
             command: command.into(),
             expected_project_id: None,
             params,
@@ -285,6 +303,7 @@ mod tests {
     fn invalid_envelope_fields_are_rejected() {
         let request = ControlRequest {
             request_id: String::new(),
+            origin: RequestOrigin::Agent,
             command: String::new(),
             expected_project_id: None,
             params: Value::Null,
@@ -303,6 +322,19 @@ mod tests {
         });
         let error = serde_json::from_value::<ControlRequest>(unknown_envelope_field).unwrap_err();
         assert!(error.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn a_request_without_origin_is_rejected() {
+        let request = serde_json::json!({
+            "requestId": "request:1",
+            "command": "session.get",
+            "params": {},
+        });
+
+        let error = serde_json::from_value::<ControlRequest>(request).unwrap_err();
+
+        assert!(error.to_string().contains("missing field `origin`"));
     }
 
     #[test]

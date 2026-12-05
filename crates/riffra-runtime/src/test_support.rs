@@ -30,6 +30,11 @@ pub(crate) fn empty_built_in_catalog() -> &'static BuiltInInstrumentCatalog {
     })
 }
 
+/// Returns the commit source of an edit a test applies through a Project writer.
+pub(crate) fn commit_source() -> riffra_core::CommitSource {
+    riffra_core::CommitSource::new(riffra_core::Origin::Agent, "test")
+}
+
 /// Decodes a wire command, as a Host does for every request.
 pub(crate) fn command(name: &str, params: serde_json::Value) -> crate::api::ControlCommand {
     crate::api::ControlCommand::decode(name, params).unwrap()

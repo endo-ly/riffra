@@ -12,6 +12,7 @@ pub(crate) struct SessionContext<'a, D: RuntimeDriver = AudioSupervisor> {
     pub(crate) project: &'a ProjectCell,
     pub(crate) snapshot: riffra_core::CanonicalState,
     pub(crate) writer: Option<ProjectWriter<'a>>,
+    pub(crate) source: riffra_core::CommitSource,
     pub(crate) audio: &'a AudioSupervisor,
     pub(crate) runtime: &'a RuntimeReconciler<D>,
     pub(crate) storage: SessionStore,
@@ -41,7 +42,7 @@ impl<D: RuntimeDriver> SessionContext<'_, D> {
         let writer = if let Some(writer) = self.writer.as_mut() {
             writer
         } else {
-            owned = self.project.write();
+            owned = self.project.write(self.source.clone());
             self.validate_snapshot(&owned.project().core.canonical_state())?;
             &mut owned
         };
@@ -65,7 +66,7 @@ impl<D: RuntimeDriver> SessionContext<'_, D> {
     pub(crate) fn reacquire_writer(&mut self) -> Result<(), AdapterError> {
         if self.writer.is_none() {
             let project = self.project;
-            let owned = project.write();
+            let owned = project.write(self.source.clone());
             self.validate_snapshot(&owned.project().core.canonical_state())?;
             self.writer = Some(owned);
         }

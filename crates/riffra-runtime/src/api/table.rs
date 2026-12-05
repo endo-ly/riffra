@@ -7,7 +7,7 @@
 use super::decode::{CommandDecodeError, decode_params};
 use super::params::*;
 use super::policy::{CanonicalAccess, CommandExecutor, CommandPolicy, CommandScope};
-use riffra_control::ControlRequest;
+use riffra_control::{ControlRequest, RequestOrigin};
 use riffra_core::application::{SessionInspectionQuery, SessionSettingsPatch};
 use serde::Serialize;
 use serde_json::Value;
@@ -243,10 +243,14 @@ pub enum ControlCommand {
 
 impl ControlCommand {
     /// Wraps this command in a request envelope.
-    pub fn into_request(self, request_id: impl Into<String>) -> ControlRequest {
+    pub fn into_request(
+        self,
+        request_id: impl Into<String>,
+        origin: RequestOrigin,
+    ) -> ControlRequest {
         let name = self.name();
         let mut wire = serde_json::to_value(self).expect("control commands serialize");
-        ControlRequest::new(request_id, name, wire["params"].take())
+        ControlRequest::new(request_id, origin, name, wire["params"].take())
     }
 }
 

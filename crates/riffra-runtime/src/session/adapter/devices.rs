@@ -160,7 +160,7 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
     .map_err(AdapterError::command)?;
     let prepared = context
         .prepare_core()
-        .application(&context.storage)
+        .application(&context.storage, context.source.clone())
         .prepare_track_instrument(track_id, instrument)
         .map_err(AdapterError::from)?;
     let created_entity_ids = if creates_device {
@@ -196,7 +196,7 @@ pub(crate) fn add_effect(
     )?;
     let (prepared, device_id) = context
         .prepare_core()
-        .application(&context.storage)
+        .application(&context.storage, context.source.clone())
         .prepare_effect_with_created_id(owner, name, validated_path.to_string_lossy().into_owned())
         .map_err(AdapterError::from)?;
     commit_device_arrangement_with_created_ids(
@@ -498,7 +498,7 @@ pub(crate) fn replace_missing_track_plugin(
     let (name, validated_path) = plugins::validated_plugin(context.data_root, path, role)?;
     let prepared = context
         .prepare_core()
-        .application(&context.storage)
+        .application(&context.storage, context.source.clone())
         .prepare_track_plugin_replacement(
             device_id,
             name,
@@ -655,11 +655,16 @@ mod tests {
         project: &'a crate::host::open_project::ProjectCell,
     ) -> SessionContext<'a, D> {
         let snapshot = project.read().canonical.clone();
-        let storage = project.write().project().storage.clone();
+        let storage = project
+            .write(crate::test_support::commit_source())
+            .project()
+            .storage
+            .clone();
         SessionContext {
             project,
             snapshot,
             writer: None,
+            source: crate::test_support::commit_source(),
             audio,
             runtime,
             storage,
@@ -679,7 +684,7 @@ mod tests {
     ) -> riffra_core::PreparedSession {
         context
             .prepare_core()
-            .application(&context.storage)
+            .application(&context.storage, context.source.clone())
             .prepare_effect_with_created_id(
                 &riffra_core::EffectOwner::Track {
                     id: "track:plugin".to_owned(),
@@ -738,7 +743,7 @@ mod tests {
         let hook_core = Arc::clone(&core);
         driver.set_commit_hook(Arc::new(move || {
             let committed = hook_core
-                .write()
+                .write(crate::test_support::commit_source())
                 .commit(|mut app| {
                     app.add_marker_with_created_ids(TimelineTick(7), "concurrent".into())
                 })
@@ -782,7 +787,7 @@ mod tests {
         let mut context = candidate_context(&root, &runtime, &audio, &core);
         let candidate = prepared_plugin_candidate(&context);
         let committed = core
-            .write()
+            .write(crate::test_support::commit_source())
             .commit(|mut app| app.add_marker_with_created_ids(TimelineTick(7), "concurrent".into()))
             .unwrap();
         assert_eq!(committed.snapshot.canonical.sequence, 1);
@@ -879,7 +884,7 @@ mod tests {
         let store = riffra_host::SessionStore::new(&root, "01900000-0000-7000-8000-000000000001");
         store.ensure_layout().unwrap();
         let saved = core
-            .write()
+            .write(crate::test_support::commit_source())
             .commit(|mut app| {
                 app.persist_plugin_state(
                     &riffra_core::EffectOwner::Track {
@@ -913,7 +918,7 @@ mod tests {
             (riffra_core::EffectOwner::Master, "device:master"),
         ] {
             let _ = core
-                .write()
+                .write(crate::test_support::commit_source())
                 .commit(|mut app| {
                     app.persist_plugin_state(
                         &owner,

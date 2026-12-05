@@ -13,7 +13,7 @@ use interactive::with_input_line;
 use output::write_audio_diagnostics;
 use riffra_control::{
     CommandResult, ControlRequest, ControlResponse, ErrorCode, LocalHostDiscovery,
-    LocalHostRegistry,
+    LocalHostRegistry, RequestOrigin,
 };
 use riffra_runtime::Dispatcher;
 use riffra_runtime::api::output::{BackgroundJobStatus, ControlOutput};
@@ -470,8 +470,10 @@ fn select_host(instance_id: Option<&str>) -> Result<LocalHostDiscovery, String> 
     let registry = LocalHostRegistry::current_user();
     for attempt in 0..MAX_ATTEMPTS {
         let discovered = match registry.discover(|registration| {
-            ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default()))
-                .into_request(format!("discovery-{}", registration.instance_id))
+            ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default())).into_request(
+                format!("discovery-{}", registration.instance_id),
+                RequestOrigin::Agent,
+            )
         }) {
             Ok(discovered) => discovered,
             Err(error) if attempt + 1 < MAX_ATTEMPTS => {
@@ -514,8 +516,10 @@ fn select_host(instance_id: Option<&str>) -> Result<LocalHostDiscovery, String> 
 fn list_hosts() -> Result<(), String> {
     let hosts = LocalHostRegistry::current_user()
         .discover(|registration| {
-            ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default()))
-                .into_request(format!("discovery-{}", registration.instance_id))
+            ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default())).into_request(
+                format!("discovery-{}", registration.instance_id),
+                RequestOrigin::Agent,
+            )
         })
         .map_err(|error| format!("Host discovery failed: {error}"))?;
     let entries = hosts
@@ -558,7 +562,7 @@ fn execute_interactive(
     command: ControlCommand,
     input_line: Option<usize>,
 ) -> ControlResponse {
-    let mut normalized = command.into_request(request.request_id.clone());
+    let mut normalized = command.into_request(request.request_id.clone(), RequestOrigin::Agent);
     normalized.expected_project_id = request.expected_project_id;
     match dispatcher.dispatch_request(normalized) {
         Ok(result) => compact_agent_response(ControlResponse::success(

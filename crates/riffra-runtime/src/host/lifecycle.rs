@@ -305,7 +305,7 @@ pub(super) fn default_plugin_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_control::new_instance_id;
+    use riffra_control::{RequestOrigin, new_instance_id};
 
     #[test]
     fn a_data_root_owned_by_another_host_is_reported_as_data_root_in_use() {
@@ -434,6 +434,7 @@ mod tests {
         let response = host.dispatch_control(
             ControlRequest::new(
                 "track-add",
+                RequestOrigin::Agent,
                 "track.add",
                 serde_json::json!({"name": "Synth", "kind": "instrument"}),
             )
@@ -498,6 +499,7 @@ mod tests {
         assert!(
             host.dispatch_control(ControlRequest::new(
                 "before",
+                RequestOrigin::Agent,
                 "host.status",
                 serde_json::json!({})
             ))
@@ -506,6 +508,7 @@ mod tests {
         host.shutdown();
         let response = host.dispatch_control(ControlRequest::new(
             "after",
+            RequestOrigin::Agent,
             "host.status",
             serde_json::json!({}),
         ));

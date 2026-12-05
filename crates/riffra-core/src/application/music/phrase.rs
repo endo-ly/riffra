@@ -249,6 +249,7 @@ mod tests {
     use crate::PortError;
     use crate::app::AppCore;
     use crate::domain::{CreativeSession, MidiNote, PhraseNote, TrackKind};
+    use crate::test_support::commit_source;
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -266,11 +267,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track.session.arrangement.tracks[0].id,
                 "1:1".parse().unwrap(),
@@ -298,7 +299,7 @@ mod tests {
         )
         .unwrap();
         let inserted = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_phrase_pattern_with_created_ids(
                 &clip_id,
                 pattern,
@@ -326,11 +327,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track.session.arrangement.tracks[0].id,
                 "1:1".parse().unwrap(),
@@ -351,7 +352,7 @@ mod tests {
         .unwrap();
 
         let inserted = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_phrase_pattern_with_created_ids(
                 &clip_id,
                 pattern,
@@ -379,11 +380,11 @@ mod tests {
         let setup_storage = MemoryStorage::default();
         let mut setup_core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = setup_core
-            .application(&setup_storage)
+            .application(&setup_storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let clip = setup_core
-            .application(&setup_storage)
+            .application(&setup_storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track.session.arrangement.tracks[0].id,
                 "1:1".parse().unwrap(),
@@ -419,7 +420,7 @@ mod tests {
         .unwrap();
 
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .insert_phrase_pattern_with_created_ids(
                     &clip_id,
                     pattern,

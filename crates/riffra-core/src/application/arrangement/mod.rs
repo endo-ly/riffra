@@ -1138,6 +1138,7 @@ pub(super) fn create_midi_clip_in_arrangement(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::commit_source;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     struct Storage(AtomicBool);
@@ -1176,14 +1177,14 @@ mod tests {
         storage.0.store(true, Ordering::Relaxed);
 
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .merge_audio_clips("left", "right")
                 .is_err()
         );
         assert_eq!(core.canonical_state().sequence, 0);
         assert_eq!(core.canonical_state().session, session);
         storage.0.store(false, Ordering::Relaxed);
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .merge_audio_clips("left", "right")
             .unwrap();
 

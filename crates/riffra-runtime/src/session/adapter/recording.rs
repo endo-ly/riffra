@@ -219,7 +219,7 @@ mod tests {
         let mut core = riffra_core::AppCore::new("project:test".into(), session, 0);
         let store = MemoryStorage;
         let changed = core
-            .application(&store)
+            .application(&store, crate::test_support::commit_source())
             .set_audio_clip_take_variant("clip:a", AudioTakeVariant::Processed)
             .unwrap();
 
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(untouched.take_variant, AudioTakeVariant::Raw);
 
         let placed = core
-            .application(&store)
+            .application(&store, crate::test_support::commit_source())
             .place_take_as_separate_clip_with_created_ids("take:1", None)
             .unwrap();
         let placed_copy = placed.session.arrangement.audio_clips.last().unwrap();

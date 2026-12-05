@@ -339,6 +339,7 @@ mod tests {
         TrackInstrument, TrackKind,
     };
     use crate::ports::{PortError, SessionStorage};
+    use crate::test_support::commit_source;
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -371,7 +372,7 @@ mod tests {
         assert_eq!(initial.history, HistoryState::default());
 
         let committed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Main", TrackKind::Audio)
             .unwrap();
 
@@ -455,7 +456,7 @@ mod tests {
             .expect("work state is editable");
         let before = core.canonical_state().session.settings.mixdown;
         let execution = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .update_session_settings(crate::application::SessionSettingsPatch {
                 mixdown: Some(crate::application::MixdownSettingsPatch {
                     tail_seconds: Some(3.0),
@@ -472,7 +473,7 @@ mod tests {
             }
         );
         let error = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .update_session_settings(crate::application::SessionSettingsPatch {
                 mixdown: Some(crate::application::MixdownSettingsPatch {
                     fade_out_seconds: Some(before.fade_out_seconds + 1.0),
@@ -558,7 +559,7 @@ mod tests {
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
 
         let committed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids(format!("  {}  ", "a".repeat(100)), TrackKind::Audio)
             .unwrap();
 
@@ -572,7 +573,7 @@ mod tests {
         let asset_id = mint_asset_id();
 
         let committed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_audio_asset_clip_with_created_ids(
                 crate::application::AudioAssetClipPlacement {
                     asset_id,
@@ -605,7 +606,7 @@ mod tests {
         let asset_id = mint_asset_id();
 
         let committed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_midi_asset_clip_with_created_ids(crate::application::MidiAssetClipPlacement {
                 asset_id,
                 name: "Pattern".into(),
@@ -641,24 +642,24 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let audio = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Audio", TrackKind::Audio)
             .unwrap();
         let audio_id = audio.session.arrangement.tracks[0].id.clone();
 
         let error = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_midi_clip_with_created_ids(&audio_id, TimelineTick(0), 960, None)
             .unwrap_err();
         assert!(error.to_string().contains("requires an Instrument Track"));
 
         let instrument = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let instrument_id = instrument.session.arrangement.tracks[1].id.clone();
         let committed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_midi_clip_with_created_ids(
                 &instrument_id,
                 TimelineTick(480),
@@ -683,17 +684,17 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .create_midi_clip_with_created_ids(&track_id, TimelineTick(0), 1_920, None)
             .unwrap();
         let before_insert_saves = storage.sessions.lock().unwrap().len();
 
         let inserted = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 "midi-clip:missing",
                 vec![crate::application::MidiNoteInput {
@@ -712,7 +713,7 @@ mod tests {
             .id
             .clone();
         let inserted = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 &clip_id,
                 vec![
@@ -753,13 +754,13 @@ mod tests {
             .id
             .clone();
         let empty_selection = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .duplicate_midi_notes_with_created_ids(&clip_id, Vec::new(), 1_920)
             .unwrap_err();
         assert!(empty_selection.to_string().contains("no midi notes"));
 
         let missing_note = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .duplicate_midi_notes_with_created_ids(
                 &clip_id,
                 vec![existing_note_id.clone(), "note:missing".into()],
@@ -769,7 +770,7 @@ mod tests {
         assert!(missing_note.to_string().contains("not found"));
 
         let duplicate_selection = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .duplicate_midi_notes_with_created_ids(
                 &clip_id,
                 vec![existing_note_id.clone(), existing_note_id],
@@ -790,7 +791,7 @@ mod tests {
 
         let before_remove_saves = storage.sessions.lock().unwrap().len();
         let removed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .remove_midi_notes(&clip_id, note_ids)
             .unwrap();
         assert!(removed.arrangement.midi_clips[0].notes.is_empty());
@@ -809,17 +810,17 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
         let created = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_midi_clip_with_created_ids(&track_id, TimelineTick(0), 1_920, None)
             .unwrap();
         let clip_id = created.session.arrangement.midi_clips[0].id.clone();
         let inserted = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 &clip_id,
                 vec![crate::application::MidiNoteInput {
@@ -837,7 +838,7 @@ mod tests {
             .clone();
 
         let duplicated = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .duplicate_midi_notes_with_created_ids(&clip_id, vec![note_id], 1_920)
             .unwrap_err();
         assert!(duplicated.to_string().contains("start is outside the clip"));
@@ -849,7 +850,7 @@ mod tests {
         assert_eq!(unchanged.session.arrangement.midi_clips[0].notes.len(), 1);
 
         let pasted = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 &clip_id,
                 vec![crate::application::MidiNoteInput {
@@ -876,12 +877,12 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let with_track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = with_track.session.arrangement.tracks[0].id.clone();
         let prepared = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .prepare_track_instrument(
                 &track_id,
                 TrackInstrument::vst3(
@@ -895,7 +896,7 @@ mod tests {
         let validated_arrangement = prepared.session().arrangement.clone();
 
         let committed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .commit_prepared(prepared)
             .unwrap();
 
@@ -907,7 +908,7 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let with_track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Audio", TrackKind::Audio)
             .unwrap();
         let track_id = with_track.session.arrangement.tracks[0].id.clone();
@@ -922,10 +923,10 @@ mod tests {
             48_000,
         );
 
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_audio_clip(clip, |_| true)
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .move_audio_clips(vec![AudioClipMove {
                 clip_id: "clip:1".into(),
                 start_tick: TimelineTick(960),
@@ -933,7 +934,7 @@ mod tests {
             }])
             .unwrap();
 
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .trim_audio_clip(
                 "clip:1",
                 TimelineTick(960),
@@ -944,16 +945,16 @@ mod tests {
                 48_000,
             )
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .split_audio_clip_with_created_ids("clip:1", TimelineTick(1_440))
             .unwrap();
 
         let with_midi_track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let midi_track_id = with_midi_track.session.arrangement.tracks[1].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
                 id: "midi:1".into(),
@@ -970,7 +971,7 @@ mod tests {
             })
             .unwrap();
 
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_effect_with_created_ids(
                 &crate::EffectOwner::Track {
                     id: track_id.to_owned(),
@@ -991,20 +992,20 @@ mod tests {
         assert!(storage.sessions.lock().unwrap().len() >= 10);
 
         let duplicated = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .duplicate_track_with_created_ids(&track_id)
             .unwrap();
         assert_eq!(duplicated.session.arrangement.tracks.len(), 3);
         assert_eq!(duplicated.session.arrangement.audio_clips.len(), 4);
 
         let marked = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_marker_with_created_ids(TimelineTick(1_920), "  Chorus  ".into())
             .unwrap();
         assert_eq!(marked.session.arrangement.markers[0].name, "Chorus");
 
         let settings = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .update_session_settings(crate::application::SessionSettingsPatch {
                 master_db: Some(-6.0),
                 ..Default::default()
@@ -1019,7 +1020,7 @@ mod tests {
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
 
         let committed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .update_session_settings(crate::application::SessionSettingsPatch {
                 project_name: Some(Some("  Project  ".into())),
                 count_in_beats: Some(99),
@@ -1038,11 +1039,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
                 id: "midi:1".into(),
@@ -1060,7 +1061,7 @@ mod tests {
             .unwrap();
 
         let with_note = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 "midi:1",
                 vec![crate::application::MidiNoteInput {
@@ -1077,7 +1078,7 @@ mod tests {
             .id
             .clone();
         let updated = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .update_midi_notes(
                 "midi:1",
                 vec![crate::application::MidiNoteUpdate {
@@ -1092,12 +1093,12 @@ mod tests {
         assert_eq!(updated.arrangement.midi_clips[0].notes[0].note, 61);
 
         let duplicated = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .duplicate_midi_notes_with_created_ids("midi:1", vec![note_id.clone()], 480)
             .unwrap();
         assert_eq!(duplicated.session.arrangement.midi_clips[0].notes.len(), 2);
         let removed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .remove_midi_note("midi:1", &note_id)
             .unwrap();
         assert_eq!(removed.arrangement.midi_clips[0].notes.len(), 1);
@@ -1109,18 +1110,18 @@ mod tests {
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
 
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Synth", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
         let instrument =
             TrackInstrument::vst3("device:synth".into(), "Synth".into(), "Synth.vst3".into())
                 .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .set_track_instrument(&track_id, Some(instrument))
             .unwrap();
         let with_state = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .persist_plugin_state(
                 &crate::EffectOwner::Track {
                     id: (track_id).to_owned(),
@@ -1140,7 +1141,7 @@ mod tests {
         assert_eq!(vst3.state_data.as_deref(), Some("state"));
         assert!(instrument.bypassed);
         let disabled = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .disable_missing_plugin("device:synth")
             .unwrap();
         assert!(
@@ -1157,7 +1158,7 @@ mod tests {
             TrackInstrument::vst3("device:synth".into(), "Other".into(), "Other.vst3".into())
                 .unwrap();
         let replaced = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .replace_track_instrument("device:synth", replacement)
             .unwrap();
         assert_eq!(
@@ -1172,11 +1173,11 @@ mod tests {
         );
 
         let built_in_track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Built-in", TrackKind::Instrument)
             .unwrap();
         let built_in_track_id = built_in_track.session.arrangement.tracks[1].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .set_track_instrument(
                 &built_in_track_id,
                 Some(
@@ -1191,12 +1192,12 @@ mod tests {
             )
             .unwrap();
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .disable_missing_plugin("device:built-in")
                 .is_err()
         );
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .replace_track_instrument(
                     "device:built-in",
                     TrackInstrument::vst3(
@@ -1214,7 +1215,7 @@ mod tests {
     fn undo_and_redo_are_core_owned_and_persisted() {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_track_with_created_ids("Main", TrackKind::Audio)
             .unwrap();
 
@@ -1232,7 +1233,7 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let base = (*core.snapshot().session).clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_track_with_created_ids("Current", TrackKind::Audio)
             .unwrap();
         let mut stale = base.clone();
@@ -1254,12 +1255,12 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
         let prepared = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .prepare_track_instrument(
                 &track_id,
                 TrackInstrument::vst3(
@@ -1270,7 +1271,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .update_session_settings(crate::application::SessionSettingsPatch {
                 project_name: Some(Some("Newer".into())),
                 ..Default::default()
@@ -1280,7 +1281,7 @@ mod tests {
         let saved = storage.sessions.lock().unwrap().len();
 
         let error = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .commit_prepared(prepared)
             .unwrap_err();
 
@@ -1301,7 +1302,7 @@ mod tests {
         let before = core.snapshot();
 
         let error = core
-            .application(&FailingStorage)
+            .application(&FailingStorage, commit_source())
             .add_track_with_created_ids("Main", TrackKind::Audio)
             .unwrap_err();
 
@@ -1317,11 +1318,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
                 id: "midi:1".into(),
@@ -1337,7 +1338,7 @@ mod tests {
                 recording_take_id: None,
             })
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 "midi:1",
                 vec![crate::application::MidiNoteInput {
@@ -1351,7 +1352,7 @@ mod tests {
             )
             .unwrap();
         let with_second = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 "midi:1",
                 vec![crate::application::MidiNoteInput {
@@ -1371,7 +1372,7 @@ mod tests {
             .collect();
 
         let transformed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .transform_midi_notes("midi:1", vec![ids[0].clone()], 2, -10)
             .unwrap();
 
@@ -1393,11 +1394,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
                 id: "midi:1".into(),
@@ -1413,7 +1414,7 @@ mod tests {
                 recording_take_id: None,
             })
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 "midi:1",
                 vec![crate::application::MidiNoteInput {
@@ -1426,7 +1427,7 @@ mod tests {
                 }],
             )
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 "midi:1",
                 vec![crate::application::MidiNoteInput {
@@ -1441,7 +1442,7 @@ mod tests {
             .unwrap();
 
         let transformed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .transform_midi_notes("midi:1", Vec::new(), -3, 5)
             .unwrap();
 
@@ -1455,11 +1456,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
                 id: "midi:1".into(),
@@ -1475,7 +1476,7 @@ mod tests {
                 recording_take_id: None,
             })
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 "midi:1",
                 vec![crate::application::MidiNoteInput {
@@ -1490,7 +1491,7 @@ mod tests {
             .unwrap();
 
         let transformed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .transform_midi_notes("midi:1", Vec::new(), 30, -200)
             .unwrap();
 
@@ -1504,11 +1505,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
                 id: "midi:1".into(),
@@ -1524,7 +1525,7 @@ mod tests {
                 recording_take_id: None,
             })
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
                 "midi:1",
                 vec![crate::application::MidiNoteInput {
@@ -1539,7 +1540,7 @@ mod tests {
             .unwrap();
 
         let error = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .transform_midi_notes("midi:1", vec!["midi-note:missing".into()], 1, 0)
             .unwrap_err();
 

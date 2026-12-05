@@ -11,6 +11,7 @@ mod session;
 use crate::PreparedSession;
 use crate::app::AppCore;
 use crate::domain::asset::AssetId;
+use crate::domain::revision::CommitSource;
 use crate::domain::{
     Arrangement, AudioClip, AudioClipMove, AudioClipPatch, AudioInputRoute, AudioTakeVariant,
     AutomationInterpolation, AutomationLane, AutomationPoint, AutomationTarget, CreativeSession,
@@ -225,19 +226,29 @@ pub struct MidiAssetClipPlacement {
 pub struct Application<'a, S: ?Sized> {
     core: &'a mut AppCore,
     storage: &'a S,
+    source: CommitSource,
 }
 
 impl<'a, S> Application<'a, S>
 where
     S: SessionStorage + ?Sized,
 {
+    /// Returns the source of the commits this application applies.
+    pub fn commit_source(&self) -> &CommitSource {
+        &self.source
+    }
+
     /// Returns canonical state and history at the current application revision.
     pub fn canonical_state(&self) -> crate::CanonicalState {
         self.core.canonical_state()
     }
 
-    pub(crate) fn new(core: &'a mut AppCore, storage: &'a S) -> Self {
-        Self { core, storage }
+    pub(crate) fn new(core: &'a mut AppCore, storage: &'a S, source: CommitSource) -> Self {
+        Self {
+            core,
+            storage,
+            source,
+        }
     }
 
     fn commit_arrangement<F>(&mut self, edit: F) -> Result<CreativeSession, ApplicationError>

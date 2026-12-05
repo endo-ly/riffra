@@ -500,6 +500,7 @@ mod tests {
     use crate::PortError;
     use crate::app::AppCore;
     use crate::domain::{CreativeSession, RhythmPattern, RhythmStep, TrackKind};
+    use crate::test_support::commit_source;
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -516,7 +517,7 @@ mod tests {
     fn harmony_events_are_inserted_as_one_canonical_edit_and_listed_musically() {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_harmony_events_with_created_ids(vec![
                 HarmonyEventInput {
                     start: "2:1".parse().unwrap(),
@@ -540,13 +541,16 @@ mod tests {
             .unwrap();
 
         assert_eq!(storage.0.lock().unwrap().len(), 1);
-        let events = core.application(&storage).list_harmony_events().unwrap();
+        let events = core
+            .application(&storage, commit_source())
+            .list_harmony_events()
+            .unwrap();
         assert_eq!(events[0].start.to_string(), "1:1");
         assert_eq!(events[1].start.to_string(), "2:1");
         assert_eq!(events[1].chord.name, "G7b9#11");
 
         let updated = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .update_harmony_event(
                 &events[0].id,
                 HarmonyEventPatch {
@@ -565,12 +569,12 @@ mod tests {
         assert_eq!(storage.0.lock().unwrap().len(), 2);
 
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .remove_harmony_events(vec![events[0].id.clone(), "missing".into()])
                 .is_err()
         );
         assert_eq!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .list_harmony_events()
                 .unwrap()
                 .len(),
@@ -583,7 +587,7 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let inserted = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_harmony_events_with_created_ids(vec![HarmonyEventInput {
                 start: "1:1".parse().unwrap(),
                 end: "2:1".parse().unwrap(),
@@ -597,7 +601,7 @@ mod tests {
         let event_id = inserted.session.arrangement.harmony_events[0].id.clone();
 
         let updated = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .update_harmony_event(
                 &event_id,
                 HarmonyEventPatch {
@@ -615,7 +619,7 @@ mod tests {
         assert_eq!(chord.root, None);
         assert_eq!(chord.bass, None);
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .update_harmony_event(
                     &event_id,
                     HarmonyEventPatch {
@@ -632,11 +636,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track.session.arrangement.tracks[0].id,
                 "1:1".parse().unwrap(),
@@ -645,7 +649,7 @@ mod tests {
             )
             .unwrap();
         let clip_id = clip.session.arrangement.midi_clips[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_harmony_events_with_created_ids(vec![HarmonyEventInput {
                 start: "1:1".parse().unwrap(),
                 end: "2:1".parse().unwrap(),
@@ -658,7 +662,7 @@ mod tests {
             .unwrap();
 
         let realized = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .realize_harmony_with_created_ids(
                 &clip_id,
                 HarmonyRealizeSelection::default(),
@@ -707,11 +711,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track.session.arrangement.tracks[0].id,
                 "50:1".parse().unwrap(),
@@ -720,7 +724,7 @@ mod tests {
             )
             .unwrap();
         let clip_id = clip.session.arrangement.midi_clips[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_harmony_events_with_created_ids(vec![HarmonyEventInput {
                 start: "49:1".parse().unwrap(),
                 end: "59:1".parse().unwrap(),
@@ -734,7 +738,7 @@ mod tests {
 
         // Act
         let realized = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .realize_harmony_with_created_ids(
                 &clip_id,
                 HarmonyRealizeSelection {
@@ -768,11 +772,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track.session.arrangement.tracks[0].id,
                 "50:1".parse().unwrap(),
@@ -781,7 +785,7 @@ mod tests {
             )
             .unwrap();
         let clip_id = clip.session.arrangement.midi_clips[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_harmony_events_with_created_ids(vec![HarmonyEventInput {
                 start: "56:1".parse().unwrap(),
                 end: "58:1".parse().unwrap(),
@@ -795,7 +799,7 @@ mod tests {
 
         // Act
         let realized = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .realize_harmony_with_created_ids(
                 &clip_id,
                 HarmonyRealizeSelection {
@@ -842,11 +846,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track.session.arrangement.tracks[0].id,
                 "50:1".parse().unwrap(),
@@ -855,7 +859,7 @@ mod tests {
             )
             .unwrap();
         let clip_id = clip.session.arrangement.midi_clips[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_harmony_events_with_created_ids(vec![HarmonyEventInput {
                 start: "49:1".parse().unwrap(),
                 end: "58:1".parse().unwrap(),
@@ -869,7 +873,7 @@ mod tests {
 
         // Act
         let realized = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .realize_harmony_with_created_ids(
                 &clip_id,
                 HarmonyRealizeSelection::default(),
@@ -914,12 +918,12 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track_id,
                 "1:1".parse().unwrap(),
@@ -928,7 +932,7 @@ mod tests {
             )
             .unwrap();
         let clip_id = clip.session.arrangement.midi_clips[0].id.clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_harmony_events_with_created_ids(vec![HarmonyEventInput {
                 start: "1:1".parse().unwrap(),
                 end: "3:1".parse().unwrap(),
@@ -940,7 +944,7 @@ mod tests {
             }])
             .unwrap();
         let realized = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .realize_harmony_with_created_ids(
                 &clip_id,
                 HarmonyRealizeSelection::default(),

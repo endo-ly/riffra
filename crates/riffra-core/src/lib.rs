@@ -9,6 +9,8 @@ pub mod application;
 pub mod domain;
 mod errors;
 pub mod ports;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use app::{AppCore, CanonicalSnapshot, CanonicalState, HistoryState, PreparedSession};
 pub use domain::*;
@@ -20,7 +22,8 @@ impl AppCore {
     pub fn application<'a, S: SessionStorage + ?Sized>(
         &'a mut self,
         storage: &'a S,
+        source: domain::revision::CommitSource,
     ) -> application::Application<'a, S> {
-        application::Application::new(self, storage)
+        application::Application::new(self, storage, source)
     }
 }

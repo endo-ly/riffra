@@ -5,10 +5,10 @@ use crate::api::{
     ControlOutput, attach_input_value, json_pointer_segment,
 };
 use crate::instrument::BuiltInInstrumentCatalog;
-use riffra_control::{ControlRequest, ErrorCode, ProtocolError};
+use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
 use riffra_core::application::ApplicationMutation;
 use riffra_core::ports::SessionStorage;
-use riffra_core::{AppCore, ApplicationError, AssetId, CreativeSession};
+use riffra_core::{AppCore, ApplicationError, AssetId, CommitSource, CreativeSession, Origin};
 use riffra_host::{DataRootLease, ProjectStore};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -29,6 +29,17 @@ mod track;
 /// Returns whether a read command has an external effect that requires project serialization.
 pub(crate) fn canonical_read_requires_project_writer(command: &CanonicalCommand) -> bool {
     matches!(command, CanonicalCommand::AssetImportMidi(_))
+}
+
+/// Returns the commit source of the control request that carries `action`.
+pub(crate) fn request_commit_source(origin: RequestOrigin, action: &str) -> CommitSource {
+    CommitSource::new(
+        match origin {
+            RequestOrigin::Person => Origin::Person,
+            RequestOrigin::Agent => Origin::Agent,
+        },
+        action,
+    )
 }
 
 #[derive(Debug)]
@@ -325,26 +336,33 @@ impl<'a> HostDispatcher<'a> {
             .validate()
             .map_err(|error| DispatchError::invalid_request(error.message))?;
         let command = ControlCommand::decode(&request.command, request.params)?;
-        self.dispatch_checked(command, request.expected_project_id.as_deref())
+        self.dispatch_checked(
+            command,
+            request.expected_project_id.as_deref(),
+            request.origin,
+        )
     }
 
-    /// Executes a standalone command.
+    /// Executes a standalone command, which the command-line client sends as
+    /// `Agent`.
     ///
     /// # Errors
     /// Returns an error for failed preconditions or execution failure.
     pub fn dispatch(&self, command: ControlCommand) -> Result<DispatchResult, DispatchError> {
-        self.dispatch_checked(command, None)
+        self.dispatch_checked(command, None, RequestOrigin::Agent)
     }
 
     fn dispatch_checked(
         &self,
         command: ControlCommand,
         expected_project_id: Option<&str>,
+        origin: RequestOrigin,
     ) -> Result<DispatchResult, DispatchError> {
         let policy = command.policy();
         if matches!(command, ControlCommand::Runtime(_)) {
             return Err(DispatchError::requires_live_host());
         }
+        let source = request_commit_source(origin, command.name());
 
         let command = match command {
             ControlCommand::Canonical(command)
@@ -362,7 +380,8 @@ impl<'a> HostDispatcher<'a> {
             command => command,
         };
 
-        let mut writer = (policy.scope != CommandScope::Host).then(|| self.core.cell().write());
+        let mut writer =
+            (policy.scope != CommandScope::Host).then(|| self.core.cell().write(source.clone()));
         let canonical = writer.as_ref().map_or_else(
             || self.core.cell().read().canonical.clone(),
             |writer| writer.project().core.canonical_state(),
@@ -540,7 +559,7 @@ mod tests {
     use super::{Dispatcher, HostDispatcher};
     use crate::api::{CanonicalAccess, CommandExecutor, ControlCommand};
     use crate::test_support::{command, mutated_session, output_value};
-    use riffra_control::{ControlRequest, ErrorCode};
+    use riffra_control::{ControlRequest, ErrorCode, RequestOrigin};
     use riffra_host::now_ms;
     use serde_json::json;
     use std::fs;
@@ -756,7 +775,12 @@ mod tests {
                 .policy()
                 .executor;
             let error = dispatcher
-                .dispatch_request(ControlRequest::new(name, name, params))
+                .dispatch_request(ControlRequest::new(
+                    name,
+                    RequestOrigin::Agent,
+                    name,
+                    params,
+                ))
                 .unwrap_err()
                 .protocol_error();
 
@@ -907,7 +931,7 @@ mod tests {
             let ControlCommand::Canonical(command) = command else {
                 unreachable!("{name} is a canonical command");
             };
-            let mut writer = project.write();
+            let mut writer = project.write(crate::test_support::commit_source());
             let canonical = writer.project().core.canonical_state();
             dispatcher
                 .execute_canonical(&mut writer, command, access, canonical)

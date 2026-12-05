@@ -5,7 +5,7 @@ use crate::api::{ControlOutput, ProjectCommand};
 use crate::execution::project_session;
 use crate::projects;
 use riffra_control::{ErrorCode, ProtocolError};
-use riffra_core::{CanonicalState, CreativeSession};
+use riffra_core::{CanonicalState, CommitSource, CreativeSession, Origin};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -503,7 +503,10 @@ pub(super) fn synchronize_score(
     project_id: &str,
     path: &std::path::Path,
 ) -> Result<(), ProtocolError> {
-    let Some(mut writer) = state.project.try_write() else {
+    let Some(mut writer) = state
+        .project
+        .try_write(CommitSource::new(Origin::ScoreFile, "score.rebuild"))
+    else {
         return Ok(());
     };
     let canonical = writer.project().core.canonical_state();
@@ -615,7 +618,7 @@ fn command_error(message: impl Into<String>) -> ProtocolError {
 #[cfg(test)]
 mod tests {
     use crate::{DawHost, HostConfig, NoopHostEventSink, RuntimeBinaries};
-    use riffra_control::{ControlRequest, ErrorCode, new_instance_id};
+    use riffra_control::{ControlRequest, ErrorCode, RequestOrigin, new_instance_id};
     use serde_json::json;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -645,7 +648,7 @@ mod tests {
             state.event_hub.subscribe_plugin_persistence(),
         );
         *state.plugin_persistence_commands.lock().unwrap() = Some(worker.commands.clone());
-        let mut writer = state.project.write();
+        let mut writer = state.project.write(crate::test_support::commit_source());
         let project_id = writer.project().core.project_id().to_owned();
         state.events.emit(crate::HostEvent::PluginStateFinal(
             crate::PluginStateChanged {
@@ -724,7 +727,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         .unwrap();
         let request = |command: &str, params| {
             host.dispatch_control(
-                ControlRequest::new("score-test", command, params)
+                ControlRequest::new("score-test", RequestOrigin::Agent, command, params)
                     .with_expected_project_id(project_id.clone()),
             )
         };
@@ -775,7 +778,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let project_id = host.bootstrap().unwrap().project_state.active_project_id;
         let request = |command: &str, params| {
             host.dispatch_control(
-                ControlRequest::new("export-score-test", command, params)
+                ControlRequest::new("export-score-test", RequestOrigin::Agent, command, params)
                     .with_expected_project_id(project_id.clone()),
             )
         };
@@ -808,7 +811,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let second_id = host.bootstrap().unwrap().project_state.active_project_id;
         let request = |command: &str, params| {
             host.dispatch_control(
-                ControlRequest::new("export-score-test", command, params)
+                ControlRequest::new("export-score-test", RequestOrigin::Agent, command, params)
                     .with_expected_project_id(second_id.clone()),
             )
         };
@@ -916,6 +919,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let response = Arc::clone(&state).dispatch_request(
             ControlRequest::new(
                 "audio-length-test",
+                RequestOrigin::Agent,
                 "project.export-score",
                 json!({"path": folder, "link": true}),
             )
@@ -946,7 +950,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let project_id = host.bootstrap().unwrap().project_state.active_project_id;
         let request = |command: &str, params| {
             host.dispatch_control(
-                ControlRequest::new("midi-test", command, params)
+                ControlRequest::new("midi-test", RequestOrigin::Agent, command, params)
                     .with_expected_project_id(project_id.clone()),
             )
         };
@@ -989,6 +993,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let response = host.dispatch_control(
             ControlRequest::new(
                 "project-create",
+                RequestOrigin::Agent,
                 "project.create",
                 json!({"name": "Second"}),
             )
@@ -1026,6 +1031,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let created = host.dispatch_control(
             ControlRequest::new(
                 "project-create",
+                RequestOrigin::Agent,
                 "project.create",
                 json!({"name": "Second"}),
             )
@@ -1036,8 +1042,13 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let active_project_id = activation.project_state.active_project_id;
         let delete = |id: &str, project_id: &str| {
             host.dispatch_control(
-                ControlRequest::new(id, "project.delete", json!({ "projectId": project_id }))
-                    .with_expected_project_id(active_project_id.clone()),
+                ControlRequest::new(
+                    id,
+                    RequestOrigin::Agent,
+                    "project.delete",
+                    json!({ "projectId": project_id }),
+                )
+                .with_expected_project_id(active_project_id.clone()),
             )
         };
 
@@ -1067,6 +1078,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let created = host.dispatch_control(
             ControlRequest::new(
                 "project-create",
+                RequestOrigin::Agent,
                 "project.create",
                 json!({"name": "Second"}),
             )
@@ -1078,6 +1090,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let stale_export = host.dispatch_control(
             ControlRequest::new(
                 "stale-project-export",
+                RequestOrigin::Agent,
                 "project.export",
                 json!({"output": stale_export_path}),
             )
@@ -1091,8 +1104,13 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         assert!(!stale_export_path.exists());
 
         let stale_transport = host.dispatch_control(
-            ControlRequest::new("host-owned-transport-play", "transport.play", json!({}))
-                .with_expected_project_id(initial_project_id.clone()),
+            ControlRequest::new(
+                "host-owned-transport-play",
+                RequestOrigin::Agent,
+                "transport.play",
+                json!({}),
+            )
+            .with_expected_project_id(initial_project_id.clone()),
         );
         assert!(!stale_transport.ok);
         assert_eq!(
@@ -1103,6 +1121,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let response = host.dispatch_control(
             ControlRequest::new(
                 "stale-track-add",
+                RequestOrigin::Agent,
                 "track.add",
                 json!({"name": "Rejected", "kind": "instrument"}),
             )

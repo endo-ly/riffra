@@ -1,5 +1,5 @@
 use riffra_core::application::Application;
-use riffra_core::{AppCore, ApplicationError, CanonicalState};
+use riffra_core::{AppCore, ApplicationError, CanonicalState, CommitSource};
 use riffra_host::SessionStore;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
@@ -41,24 +41,26 @@ impl ProjectCell {
         )
     }
 
-    pub(super) fn try_write(&self) -> Option<ProjectWriter<'_>> {
+    pub(super) fn try_write(&self, source: CommitSource) -> Option<ProjectWriter<'_>> {
         match self.writer.try_lock() {
             Ok(project) => Some(ProjectWriter {
                 project,
                 cell: self,
+                source,
             }),
             Err(std::sync::TryLockError::WouldBlock) => None,
             Err(std::sync::TryLockError::Poisoned(_)) => panic!("project writer lock was poisoned"),
         }
     }
 
-    pub(crate) fn write(&self) -> ProjectWriter<'_> {
+    pub(crate) fn write(&self, source: CommitSource) -> ProjectWriter<'_> {
         ProjectWriter {
             project: self
                 .writer
                 .lock()
                 .expect("project writer lock was poisoned"),
             cell: self,
+            source,
         }
     }
 }
@@ -66,6 +68,7 @@ impl ProjectCell {
 pub(crate) struct ProjectWriter<'a> {
     project: MutexGuard<'a, OpenProject>,
     cell: &'a ProjectCell,
+    source: CommitSource,
 }
 
 impl ProjectWriter<'_> {
@@ -78,7 +81,7 @@ impl ProjectWriter<'_> {
         edit: impl FnOnce(Application<'_, SessionStore>) -> Result<T, ApplicationError>,
     ) -> Result<Committed<T>, ApplicationError> {
         let OpenProject { core, storage, .. } = &mut *self.project;
-        let value = edit(core.application(storage))?;
+        let value = edit(core.application(storage, self.source.clone()))?;
         Ok(Committed {
             snapshot: self.publish(),
             value,
@@ -129,6 +132,7 @@ pub(crate) struct Committed<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::commit_source;
     use riffra_core::{CreativeSession, TrackKind};
 
     fn project(root: &std::path::Path, id: &str, sequence: u64) -> OpenProject {
@@ -146,7 +150,7 @@ mod tests {
             riffra_control::new_instance_id()
         ));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
-        let _writer = cell.write();
+        let _writer = cell.write(commit_source());
 
         let snapshot = cell.read();
 
@@ -161,7 +165,7 @@ mod tests {
             riffra_control::new_instance_id()
         ));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
-        let mut writer = cell.write();
+        let mut writer = cell.write(commit_source());
 
         let first = writer
             .commit(|mut app| app.add_track_with_created_ids("First", TrackKind::Audio))
@@ -192,7 +196,7 @@ mod tests {
         next.recovered_from_generation = true;
         let expected = next.core.canonical_state();
 
-        cell.write().replace(next);
+        cell.write(commit_source()).replace(next);
 
         assert_eq!(cell.read().canonical, expected);
         assert!(cell.read().recovered_from_generation);
@@ -214,7 +218,7 @@ mod tests {
             let release = release.clone();
             std::thread::spawn(move || {
                 release.wait();
-                cell.write()
+                cell.write(commit_source())
                     .commit(|mut app| {
                         app.update_session_settings(
                             riffra_core::application::SessionSettingsPatch {
@@ -226,7 +230,7 @@ mod tests {
                     .unwrap()
             })
         };
-        let mut writer = cell.write();
+        let mut writer = cell.write(commit_source());
         let first = writer
             .commit(|mut app| app.add_track_with_created_ids("operation b", TrackKind::Audio))
             .unwrap();
@@ -263,13 +267,13 @@ mod tests {
         let before = cell.read();
 
         let failed = cell
-            .write()
+            .write(commit_source())
             .commit(|mut app| app.add_track_with_created_ids("unsaved", TrackKind::Audio));
 
         assert!(failed.is_err());
         assert!(Arc::ptr_eq(&before, &cell.read()));
         assert_eq!(
-            cell.write().project().core.canonical_state(),
+            cell.write(commit_source()).project().core.canonical_state(),
             before.canonical
         );
         std::fs::remove_file(root).unwrap();

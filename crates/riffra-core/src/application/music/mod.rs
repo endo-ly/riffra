@@ -1080,6 +1080,7 @@ fn normalize_region_name(name: String) -> Result<String, ApplicationError> {
 mod tests {
     use super::*;
     use crate::PortError;
+    use crate::test_support::commit_source;
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -1108,11 +1109,11 @@ mod tests {
             });
         let mut core = AppCore::new("project:test".into(), session, 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Vocal", TrackKind::Instrument)
             .unwrap();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track.session.arrangement.tracks[0].id,
                 "2:1".parse().unwrap(),
@@ -1131,7 +1132,7 @@ mod tests {
         };
         let inputs = vec![note("2:3+1/2"), note("2:3+3/4")];
         let error = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_musical_notes_with_created_ids(&clip_id, false, inputs.clone())
             .unwrap_err();
         assert!(error.to_string().contains("input note 0"));
@@ -1142,7 +1143,7 @@ mod tests {
                 .is_empty()
         );
         let error = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_musical_notes_with_created_ids(&clip_id, true, vec![note("2:3"), note("3:1")])
             .unwrap_err();
         assert!(error.to_string().contains("input note 1"));
@@ -1152,7 +1153,7 @@ mod tests {
                 .is_empty()
         );
         let result = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_musical_notes_with_created_ids(&clip_id, true, inputs)
             .unwrap();
         let notes = &result.session.arrangement.midi_clips[0].notes;
@@ -1172,12 +1173,12 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track_id,
                 "5:1".parse().unwrap(),
@@ -1187,7 +1188,7 @@ mod tests {
             .unwrap();
         let clip_id = clip.session.arrangement.midi_clips[0].id.clone();
         let inserted = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_musical_notes_with_created_ids(
                 &clip_id,
                 false,
@@ -1235,7 +1236,7 @@ mod tests {
             30_720
         );
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .insert_musical_notes_with_created_ids(
                     &clip_id,
                     false,
@@ -1265,7 +1266,7 @@ mod tests {
             })
             .collect();
         let session = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .update_midi_notes(&clip_id, edits)
             .unwrap();
         assert_eq!(
@@ -1284,11 +1285,11 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track.session.arrangement.tracks[0].id,
                 "1:1".parse().unwrap(),
@@ -1298,7 +1299,7 @@ mod tests {
             .unwrap();
         let clip_id = clip.session.arrangement.midi_clips[0].id.clone();
         let inserted = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .insert_musical_notes_with_created_ids(
                 &clip_id,
                 false,
@@ -1317,7 +1318,7 @@ mod tests {
             .clone();
 
         let listed = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .list_musical_notes(MusicalNoteListRequest {
                 scope: MusicalNoteScope {
                     clip_id: Some(clip_id.clone()),
@@ -1338,7 +1339,7 @@ mod tests {
         assert_eq!(note.channel, 2);
         assert_eq!(note.lyric.as_deref(), Some("き"));
         let raw = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .list_musical_notes(MusicalNoteListRequest {
                 scope: MusicalNoteScope {
                     clip_id: Some(clip_id.clone()),
@@ -1355,7 +1356,7 @@ mod tests {
         };
         assert_eq!(note.lyric.as_deref(), Some("き"));
 
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .update_musical_note(
                 &clip_id,
                 &note_id,
@@ -1366,19 +1367,19 @@ mod tests {
                 },
             )
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .resize_musical_midi_clip(&clip_id, Some("1:2".parse().unwrap()), None)
             .unwrap();
 
         let fetched = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .get_musical_note(&clip_id, &note_id)
             .unwrap();
         assert_eq!(fetched.position.to_string(), "3:1");
         assert_eq!(fetched.duration.to_string(), "1/2");
         assert_eq!(fetched.lyric.as_deref(), Some("き"));
         for lyric in [Some(Some("み".into())), Some(None)] {
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .update_musical_note(
                     &clip_id,
                     &note_id,
@@ -1389,16 +1390,16 @@ mod tests {
                 )
                 .unwrap();
             let fetched = core
-                .application(&storage)
+                .application(&storage, commit_source())
                 .get_musical_note(&clip_id, &note_id)
                 .unwrap();
             assert_eq!(fetched.lyric, lyric.unwrap());
         }
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .remove_musical_note(&clip_id, &note_id)
             .unwrap();
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .get_musical_note(&clip_id, &note_id)
                 .is_err()
         );
@@ -1408,7 +1409,7 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track_id = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Drums", TrackKind::Instrument)
             .unwrap()
             .session
@@ -1417,7 +1418,7 @@ mod tests {
             .id
             .clone();
         let first_clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track_id,
                 "1:1".parse().unwrap(),
@@ -1431,7 +1432,7 @@ mod tests {
             .id
             .clone();
         let second_clip = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .create_musical_midi_clip_with_created_ids(
                 &track_id,
                 "5:1".parse().unwrap(),
@@ -1447,7 +1448,7 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_musical_notes_with_created_ids(
                 &first_clip,
                 false,
@@ -1471,7 +1472,7 @@ mod tests {
                 ],
             )
             .unwrap();
-        core.application(&storage)
+        core.application(&storage, commit_source())
             .insert_musical_notes_with_created_ids(
                 &second_clip,
                 false,
@@ -1493,7 +1494,7 @@ mod tests {
     fn track_note_queries_are_deterministic() {
         let (_storage, mut core, track_id, _first_clip, second_clip) = track_with_notes();
         let listed = core
-            .application(&_storage)
+            .application(&_storage, commit_source())
             .list_musical_notes(MusicalNoteListRequest {
                 scope: MusicalNoteScope {
                     clip_id: None,
@@ -1514,7 +1515,7 @@ mod tests {
         assert_eq!(note.pitch.to_string(), "D2");
 
         let raw = core
-            .application(&_storage)
+            .application(&_storage, commit_source())
             .list_musical_notes(MusicalNoteListRequest {
                 scope: MusicalNoteScope {
                     clip_id: Some(second_clip.clone()),
@@ -1535,7 +1536,7 @@ mod tests {
         assert_eq!(note.absolute_tick, 19_200);
         assert!(note.id.is_some());
 
-        core.application(&_storage)
+        core.application(&_storage, commit_source())
             .move_midi_clips(vec![crate::domain::MidiClipMove {
                 clip_id: second_clip.clone(),
                 start_tick: TimelineTick(20_480),
@@ -1543,7 +1544,7 @@ mod tests {
             }])
             .unwrap();
         let moved = core
-            .application(&_storage)
+            .application(&_storage, commit_source())
             .list_musical_notes(MusicalNoteListRequest {
                 scope: MusicalNoteScope {
                     clip_id: Some(second_clip),
@@ -1565,7 +1566,7 @@ mod tests {
     #[test]
     fn musical_note_transform_clamps_velocity_and_is_atomic() {
         let (_storage, mut core, _track_id, first_clip, second_clip) = track_with_notes();
-        core.application(&_storage)
+        core.application(&_storage, commit_source())
             .transform_musical_notes(MusicalNoteTransformRequest {
                 scope: MusicalNoteScope {
                     clip_id: Some(second_clip.clone()),
@@ -1586,7 +1587,7 @@ mod tests {
         assert_eq!(transformed_note.velocity, 127);
 
         assert!(
-            core.application(&_storage)
+            core.application(&_storage, commit_source())
                 .transform_musical_notes(MusicalNoteTransformRequest {
                     scope: MusicalNoteScope {
                         clip_id: Some(first_clip),
@@ -1628,17 +1629,17 @@ mod tests {
 
         let before = core.canonical_state();
         assert!(
-            core.application(&_storage)
+            core.application(&_storage, commit_source())
                 .transform_musical_notes(request(Some(0), None))
                 .is_err()
         );
         assert!(
-            core.application(&_storage)
+            core.application(&_storage, commit_source())
                 .transform_musical_notes(request(None, Some(0)))
                 .is_err()
         );
         assert!(
-            core.application(&_storage)
+            core.application(&_storage, commit_source())
                 .transform_musical_notes(request(None, Some(i16::MAX)))
                 .is_err()
         );
@@ -1653,12 +1654,12 @@ mod tests {
         let storage = MemoryStorage::default();
         let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
         let track = core
-            .application(&storage)
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .create_musical_midi_clip_with_created_ids(
                     &track_id,
                     "5:2".parse().unwrap(),
@@ -1668,7 +1669,7 @@ mod tests {
                 .is_err()
         );
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .add_region_with_created_ids(
                     " ".into(),
                     "1:1".parse().unwrap(),
@@ -1677,7 +1678,7 @@ mod tests {
                 .is_err()
         );
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .add_region_with_created_ids(
                     "A'".into(),
                     "1:1".parse().unwrap(),
@@ -1685,7 +1686,10 @@ mod tests {
                 )
                 .is_ok()
         );
-        let regions = core.application(&storage).list_regions().unwrap();
+        let regions = core
+            .application(&storage, commit_source())
+            .list_regions()
+            .unwrap();
         assert_eq!(regions[0].name, "A'");
     }
 }

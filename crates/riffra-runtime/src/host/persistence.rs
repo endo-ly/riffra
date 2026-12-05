@@ -2,6 +2,7 @@ use super::HostState;
 use super::events::HostEventSubscription;
 use super::rig::{RigChangeError, RigHost, RigPluginStateEvent};
 use crate::execution::GraphPluginState;
+use riffra_core::{CommitSource, Origin};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -642,9 +643,14 @@ fn flush_plugin_changes(
     }
 
     let mut writer = if final_flush {
-        state.project.write()
+        state
+            .project
+            .write(CommitSource::new(Origin::Person, "plugin.state"))
     } else {
-        match state.project.try_write() {
+        match state
+            .project
+            .try_write(CommitSource::new(Origin::Person, "plugin.state"))
+        {
             Some(writer) => writer,
             None => return failure.map_or(Ok(()), Err),
         }
@@ -677,6 +683,7 @@ fn flush_plugin_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::commit_source;
 
     #[test]
     fn plugin_parameter_changes_coalesce_per_project_and_parameter_index() {
@@ -848,7 +855,7 @@ mod tests {
         frame.event = "plugin-state-final".into();
         let mut pending = PendingPluginChanges::default();
         collect_plugin_change(&mut pending, frame, &mut 0);
-        let writer = state.project.write();
+        let writer = state.project.write(commit_source());
         let storage = writer.project().storage.clone();
 
         flush_plugin_changes(&Arc::downgrade(&state), &mut pending, false).unwrap();
@@ -938,7 +945,7 @@ mod tests {
             &mut 0,
         );
         let queued = pending.project.into_values().next().unwrap();
-        let mut writer = state.project.write();
+        let mut writer = state.project.write(commit_source());
 
         state
             .apply_plugin_change(&mut writer, &queued, true)
@@ -974,7 +981,7 @@ mod tests {
     #[test]
     fn periodic_persistence_cannot_interleave_a_command_with_its_publication() {
         let (root, state) = plugin_host();
-        let mut writer = state.project.write();
+        let mut writer = state.project.write(commit_source());
         let committed = writer
             .commit(|mut app| {
                 app.update_session_settings(riffra_core::application::SessionSettingsPatch {
@@ -1026,7 +1033,7 @@ mod tests {
         drop(
             state
                 .project
-                .write()
+                .write(commit_source())
                 .commit(|mut app| {
                     app.set_device_bypassed(
                         &riffra_core::EffectOwner::Track {
@@ -1066,7 +1073,7 @@ mod tests {
             state.event_hub.subscribe_plugin_persistence(),
         );
         *state.plugin_persistence_commands.lock().unwrap() = Some(worker.commands.clone());
-        let writer = state.project.write();
+        let writer = state.project.write(commit_source());
         let previous = writer.project().core.canonical_state();
         let storage = writer.project().storage.clone();
         state.events.emit(crate::HostEvent::PluginStateChanged(
@@ -1190,7 +1197,7 @@ mod tests {
             state.event_hub.subscribe_plugin_persistence(),
         );
         *state.plugin_persistence_commands.lock().unwrap() = Some(worker.commands.clone());
-        let mut writer = state.project.write();
+        let mut writer = state.project.write(commit_source());
         let previous = writer.project().core.canonical_state();
         for (device_id, value) in [("deleted", 0.25), ("device:1", 0.75)] {
             state.events.emit(crate::HostEvent::PluginStateChanged(
@@ -1232,7 +1239,7 @@ mod tests {
         drop(writer);
         let failed = super::super::project::dispatch(
             &state,
-            Some(state.project.write()),
+            Some(state.project.write(commit_source())),
             crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
                 project_id: next.project_id,
             }),
