@@ -12,6 +12,31 @@ use crate::execution::GraphPluginState;
 use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use crate::plugins::state_document;
 
+/// Commands that prepare or wait against the native runtime before their
+/// canonical commit follow the long-command policy: they act on a published
+/// snapshot and take the Project writer only for the commit itself.
+fn prepares_without_project_writer(command: &ControlCommand) -> bool {
+    matches!(
+        command,
+        ControlCommand::Canonical(CanonicalCommand::DeviceParameterSet(_))
+            | ControlCommand::Runtime(
+                RuntimeCommand::RuntimeProjectionRetry(_)
+                    | RuntimeCommand::DeviceInspect(_)
+                    | RuntimeCommand::DeviceParameterList(_)
+                    | RuntimeCommand::DeviceParameterGet(_)
+                    | RuntimeCommand::DeviceParameterFormat(_)
+                    | RuntimeCommand::PluginPresetList(_)
+                    | RuntimeCommand::PluginPresetGet(_)
+                    | RuntimeCommand::PluginPresetSet(_)
+                    | RuntimeCommand::PluginStateGet(_)
+                    | RuntimeCommand::PluginStateSet(_)
+                    | RuntimeCommand::PluginStateInspect(_)
+                    | RuntimeCommand::PluginStateRead(_)
+                    | RuntimeCommand::PluginStatePatch(_)
+            )
+    )
+}
+
 impl HostState {
     fn failure(request_id: String, error: ProtocolError) -> ControlResponse {
         ControlResponse::failure(request_id, None, error)
@@ -51,9 +76,10 @@ impl HostState {
 
     /// Waits for the runtime projection matching `current` before a native
     /// device read, so the read cannot observe a graph that is being replaced.
-    /// The wait runs without holding a canonical lock, and states outside the
-    /// projection lifecycle (Safe Mode, a runtime that never projected this
-    /// key) read the live native graph directly.
+    /// Callers must not hold the Project writer: the wait lasts until the
+    /// native graph is loaded. States outside the projection lifecycle (Safe
+    /// Mode, a runtime that never projected this key) read the live native
+    /// graph directly.
     fn wait_for_device_projection(&self, current: &CanonicalState) -> Result<(), ProtocolError> {
         let key = riffra_core::ProjectionKey {
             sequence: current.sequence,
@@ -128,10 +154,11 @@ impl HostState {
             ControlCommand::Canonical(command)
                 if crate::dispatcher::canonical_read_requires_project_writer(command)
         );
-        let writer = if scope
-            == (CommandScope::Project {
-                long_running: false,
-            })
+        let writer = if !prepares_without_project_writer(&command)
+            && scope
+                == (CommandScope::Project {
+                    long_running: false,
+                })
             && (access != Some(CanonicalAccess::Read) || read_requires_project_writer)
         {
             Some(self.project.write(source.clone()))
@@ -565,6 +592,7 @@ impl HostState {
                         self.runtime.as_ref(),
                         &self.data_root,
                         self.built_in_instruments.as_ref(),
+                        &self.audio.quarantined_plugin_paths(),
                         self.safe_mode,
                     );
                 }
@@ -1744,6 +1772,7 @@ impl HostState {
             self.runtime.as_ref(),
             &self.data_root,
             self.built_in_instruments.as_ref(),
+            &self.audio.quarantined_plugin_paths(),
             self.safe_mode,
         );
         (mutation, committed.value)
@@ -2863,6 +2892,70 @@ mod tests {
 
         host.shutdown();
         drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn projection_reads_do_not_wait_for_the_project_writer() {
+        // Arrange
+        let data_root = std::env::temp_dir().join(format!(
+            "riffra-runtime-projection-reader-{}-{}",
+            std::process::id(),
+            new_instance_id()
+        ));
+        let mut session = riffra_core::CreativeSession::new(1);
+        let mut track = riffra_core::Track::audio("track:1".into(), "Track".into());
+        track.effects.push(
+            riffra_core::EffectDevice::new(
+                "device:1".into(),
+                "Effect".into(),
+                "effect.vst3".into(),
+            )
+            .unwrap(),
+        );
+        session.arrangement.tracks.push(track);
+        let state = super::HostState::for_test(
+            &data_root,
+            session,
+            crate::AudioSupervisor::offline("test"),
+            true,
+        );
+        let project_id = state.canonical().unwrap().project_id;
+        let held = state.project.write(crate::test_support::commit_source());
+
+        // Act and assert: each projection reader must finish while the writer
+        // stays held by another owner.
+        for (command, params) in [
+            (
+                "device.inspect",
+                serde_json::json!({"owner":{"kind":"track","id":"track:1"},"deviceId":"device:1"}),
+            ),
+            (
+                "device.parameter.list",
+                serde_json::json!({"owner":{"kind":"track","id":"track:1"},"deviceId":"device:1"}),
+            ),
+            (
+                "plugin.state.get",
+                serde_json::json!({"owner":{"kind":"track","id":"track:1"},"deviceId":"device:1"}),
+            ),
+            ("audio.projection.retry", serde_json::json!({})),
+        ] {
+            let thread_state = Arc::clone(&state);
+            let request = ControlRequest::new(command, RequestOrigin::Agent, command, params)
+                .with_expected_project_id(project_id.clone());
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                let _ = thread_state.dispatch_request(request);
+                let _ = sender.send(());
+            });
+            receiver
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("{command} waited for the Project writer"));
+            worker.join().unwrap();
+        }
+
+        drop(held);
+        drop(state);
         let _ = std::fs::remove_dir_all(data_root);
     }
 }

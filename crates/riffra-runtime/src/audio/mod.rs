@@ -13,6 +13,7 @@ use std::time::Duration;
 
 mod command_bus;
 mod commands;
+mod crash;
 mod error;
 mod lifecycle;
 mod probe;
@@ -25,6 +26,8 @@ pub(crate) mod wire;
 pub(crate) use protocol::normalize_sample_rate;
 
 use command_bus::CommandBus;
+pub(crate) use crash::crash_breadcrumb_path;
+use crash::{RuntimeQuarantine, SidecarRestartBreaker};
 pub use error::{NativeAudioError, NativeAudioResult};
 pub(crate) use error::{NativeErrorDescriptor, native_error_protocol};
 use probe::ProbeCoordinator;
@@ -76,6 +79,9 @@ pub struct AudioSupervisor {
     protocol_errors: Arc<AtomicU64>,
     recording_completion: Arc<(Mutex<Option<RecordingCompletion>>, Condvar)>,
     recording_finalization_pending: Arc<Mutex<Option<String>>>,
+    crash_breadcrumb_path: Option<Arc<std::path::PathBuf>>,
+    quarantine: Arc<Mutex<RuntimeQuarantine>>,
+    restart_breaker: Arc<Mutex<SidecarRestartBreaker>>,
 }
 
 impl AudioSupervisor {

@@ -133,6 +133,7 @@ fn start_recording_in_session(
             &project_id,
             session,
             work,
+            &context.audio.quarantined_plugin_paths(),
         )?),
         riffra_core::ProjectionKey {
             sequence: projection.sequence,

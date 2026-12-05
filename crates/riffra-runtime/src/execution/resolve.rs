@@ -13,6 +13,9 @@ pub(crate) struct ResolvedResources {
     /// Instrument plugin paths the catalog marks as singing from their own score; their Tracks
     /// send them no MIDI clip notes.
     pub(super) own_score_plugin_paths: HashSet<String>,
+    /// Plugin paths excluded because they crashed this Runtime session's audio
+    /// engine. Empty for offline rendering.
+    pub(super) quarantined_plugin_paths: Vec<String>,
 }
 
 /// Resolves the plugin paths referenced by one effect chain.
@@ -27,6 +30,7 @@ pub(super) fn resolve_effects(effects: &[riffra_core::EffectDevice]) -> Resolved
         built_in_base_dirs: HashMap::new(),
         data_root: PathBuf::new(),
         own_score_plugin_paths: HashSet::new(),
+        quarantined_plugin_paths: Vec::new(),
     }
 }
 
@@ -108,6 +112,7 @@ pub(crate) fn resolve(
         built_in_base_dirs,
         data_root: data_root.to_path_buf(),
         own_score_plugin_paths,
+        quarantined_plugin_paths: Vec::new(),
     })
 }
 
@@ -125,6 +130,7 @@ impl ResolvedResources {
             built_in_base_dirs,
             data_root,
             own_score_plugin_paths: HashSet::new(),
+            quarantined_plugin_paths: Vec::new(),
         }
     }
 }

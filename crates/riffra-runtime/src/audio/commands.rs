@@ -857,6 +857,7 @@ impl AudioSupervisor {
     }
 
     pub fn recover_audio_device(&self) -> NativeAudioResult<AudioDeviceReopenOutcome> {
+        self.reset_sidecar_restart_breaker();
         let expected_generation = self.sidecar_generation();
         match self.request_status(
             SidecarCommand::RecoverAudioDevice,

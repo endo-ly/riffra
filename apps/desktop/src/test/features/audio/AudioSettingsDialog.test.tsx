@@ -226,6 +226,31 @@ describe('AudioSettingsDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('could not be opened');
   });
 
+  it('offers recovery while an engine transition keeps the output muted', async () => {
+    // Arrange
+    const { api, store } = await renderDialog({
+      status: fakeAudioStatus({
+        state: 'muted',
+        muteReasons: 2,
+        message: 'Output stays muted until the audio engine transition finishes.',
+      }),
+    });
+    act(() => store.getState().runtime.acceptBootstrapStartup(true, true));
+    const recoverAudioDevice = vi.spyOn(api, 'recoverAudioDevice');
+    const retryStartupRuntime = vi.spyOn(api, 'retryStartupRuntime');
+    const user = userEvent.setup();
+
+    // Act
+    await user.click(screen.getByRole('button', { name: 'Recover Audio' }));
+
+    // Assert
+    expect(recoverAudioDevice).toHaveBeenCalledOnce();
+    expect(retryStartupRuntime).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('Output stays muted until the audio engine transition finishes.'),
+    ).toBeInTheDocument();
+  });
+
   it('disables Apply while recording is active', async () => {
     const status = defaultStatus();
     status.recording = { ...status.recording, active: true };

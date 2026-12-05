@@ -383,6 +383,21 @@ fn plugin_state(
     if plugin.disabled_placeholder {
         return None;
     }
+    if resources
+        .quarantined_plugin_paths
+        .iter()
+        .any(|path| crate::plugins::catalog::same_plugin_path(path, &plugin.path))
+    {
+        diagnostics
+            .quarantined_device_ids
+            .push(device_id.to_owned());
+        tracing::warn!(
+            device_id,
+            plugin_path = %plugin.path,
+            "a plugin that crashed the audio engine is bypassed for this Runtime session"
+        );
+        return None;
+    }
     if !resources.existing_plugin_paths.contains(&plugin.path) {
         diagnostics.missing_device_ids.push(device_id.to_owned());
         return None;
@@ -939,6 +954,40 @@ mod tests {
             );
             assert_eq!(diagnostics.missing_device_ids, [expected_id], "{label}");
         }
+    }
+
+    #[test]
+    fn excludes_plugins_quarantined_after_an_audio_engine_crash() {
+        // Arrange: a canonical Track holds a crashed effect next to a healthy
+        // instrument. Quarantine is runtime-only and must not edit the Session.
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::instrument("track:keys".into(), "Keys".into());
+        track.instrument = Some(
+            TrackInstrument::vst3(
+                "instrument:keys".into(),
+                "Keys".into(),
+                "instrument.vst3".into(),
+            )
+            .unwrap(),
+        );
+        track
+            .effects
+            .push(plugin_device("device:fx", "FX", "fx.vst3", false));
+        session.arrangement.tracks.push(track);
+        let mut quarantined = resources();
+        quarantined.quarantined_plugin_paths = vec!["fx.vst3".into()];
+
+        // Act
+        let (graph, diagnostics) =
+            project_graph(&session, &WorkState::for_song(&session), &quarantined);
+
+        // Assert
+        assert!(graph.tracks[0].instrument.is_some());
+        assert!(graph.tracks[0].effects.is_empty());
+        assert_eq!(diagnostics.quarantined_device_ids, ["device:fx"]);
+        assert!(diagnostics.missing_device_ids.is_empty());
+        assert_eq!(session.arrangement.tracks[0].effects.len(), 1);
+        assert!(session.arrangement.tracks[0].instrument.is_some());
     }
 
     #[test]

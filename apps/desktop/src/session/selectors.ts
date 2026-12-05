@@ -54,6 +54,7 @@ export const selectMissingDeviceIds = (state: SessionState) => [
   ...new Set([
     ...state.missing.items.filter((item) => item.kind === 'plugin').map((item) => item.id),
     ...(state.runtime.projection.activeDiagnostics?.missingDeviceIds ?? []),
+    ...(state.runtime.projection.activeDiagnostics?.quarantinedDeviceIds ?? []),
   ]),
 ];
 export const selectTrackInstrumentPlayable = (state: SessionState, trackId: string | null) => {

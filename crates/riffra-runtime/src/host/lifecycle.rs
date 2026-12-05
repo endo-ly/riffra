@@ -1,6 +1,12 @@
 use super::*;
 use crate::model::RuntimeStartupFinished;
 use crate::runtime::RuntimeReconciler;
+use std::time::{Duration, Instant};
+
+/// Upper bound for every blocking stage of the shutdown sequence, so a stuck
+/// background thread can never keep the Host process or its Data Root lease
+/// alive.
+const SHUTDOWN_JOIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) struct HostLifecycle {
     gate: RwLock<()>,
@@ -29,11 +35,29 @@ impl HostLifecycle {
     pub(super) fn request_shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
     }
-    fn close(&self) {
+    /// Stops new operations and waits a bounded time for accepted work to
+    /// drain. Waiting entrants acquire the lock to reject shutdown before
+    /// their threads are joined.
+    fn close(&self) -> bool {
         self.request_shutdown();
-        // Drain accepted work before teardown. Waiting entrants must be able to
-        // acquire the lock and reject shutdown before their threads are joined.
-        drop(self.gate.write().expect("host lifecycle lock was poisoned"));
+        let deadline = Instant::now() + SHUTDOWN_JOIN_TIMEOUT;
+        loop {
+            match self.gate.try_write() {
+                Ok(guard) => {
+                    drop(guard);
+                    return true;
+                }
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    panic!("host lifecycle lock was poisoned")
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
     }
 }
 
@@ -67,7 +91,12 @@ impl DawHost {
                 Arc::clone(&events),
             )
         } else {
-            AudioSupervisor::start(&config.binaries, preferences.clone(), Arc::clone(&events))
+            AudioSupervisor::start(
+                &config.binaries,
+                preferences.clone(),
+                Arc::clone(&events),
+                Some(crate::audio::crash_breadcrumb_path(&config.data_root)),
+            )
         };
         let audio = Arc::new(audio);
         let runtime_events = Arc::clone(&events);
@@ -94,7 +123,7 @@ impl DawHost {
         );
         let state = Arc::new(HostState {
             score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
-            _lease: lease,
+            lease: Mutex::new(Some(lease)),
             identity: identity.clone(),
             data_root: config.data_root.clone(),
             project,
@@ -176,15 +205,17 @@ impl DawHost {
     }
 
     /// Performs the explicit shutdown sequence for the Host.
+    ///
+    /// The canonical control endpoint is removed only after every bounded wait
+    /// has completed, and the Data Root lease is released last so a piece of
+    /// background work can never leave the root locked without its endpoint.
     pub fn shutdown(&self) {
         self.state.lifecycle.request_shutdown();
-        if let Ok(mut watch) = self.score_watch.lock()
-            && let Some(watch) = watch.take()
-        {
-            watch.shutdown();
-        }
+        self.shutdown_score_watcher();
         self.state.audio.cancel_waits_for_shutdown();
-        self.state.lifecycle.close();
+        if !self.state.lifecycle.close() {
+            tracing::warn!("Host shutdown continued while an accepted operation was still running");
+        }
         if !self.state.safe_mode && self.state.audio.sidecar_is_ready() {
             if let Err(error) = self
                 .state
@@ -209,17 +240,77 @@ impl DawHost {
             persistence.shutdown();
         }
         self.state.event_hub.close();
+        self.state.jobs.cancel_all();
+        self.join_background_jobs();
+        self.join_startup();
         if let Ok(mut control) = self.control.lock()
             && let Some(control) = control.take()
         {
             control.shutdown();
         }
-        self.state.jobs.cancel_all_and_wait();
-        if let Ok(mut startup) = self.startup.lock()
-            && let Some(startup) = startup.take()
-        {
-            let _ = startup.join();
+        self.state.release_data_root_lease();
+    }
+
+    /// Joins the Score watcher off-thread so a rebuild stuck in a native
+    /// projection wait cannot block shutdown forever.
+    fn shutdown_score_watcher(&self) {
+        let Ok(mut watch) = self.score_watch.lock() else {
+            return;
+        };
+        let Some(watch) = watch.take() else {
+            return;
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        match std::thread::Builder::new()
+            .name("riffra-host-score-watch-shutdown".into())
+            .spawn(move || {
+                watch.shutdown();
+                let _ = sender.send(());
+            }) {
+            Ok(_) => {
+                if receiver.recv_timeout(SHUTDOWN_JOIN_TIMEOUT).is_err() {
+                    tracing::warn!("Score watcher did not stop before Host shutdown finished");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "Score watcher shutdown could not run"),
         }
+    }
+
+    /// Waits for cancelled background jobs with a bounded deadline.
+    fn join_background_jobs(&self) {
+        let jobs = self.state.jobs.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        match std::thread::Builder::new()
+            .name("riffra-host-job-shutdown".into())
+            .spawn(move || {
+                jobs.cancel_all_and_wait();
+                let _ = sender.send(());
+            }) {
+            Ok(_) => {
+                if receiver.recv_timeout(SHUTDOWN_JOIN_TIMEOUT).is_err() {
+                    tracing::warn!("background jobs did not stop before Host shutdown finished");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "background job shutdown could not run"),
+        }
+    }
+
+    fn join_startup(&self) {
+        let Ok(mut startup) = self.startup.lock() else {
+            return;
+        };
+        let Some(startup) = startup.take() else {
+            return;
+        };
+        let deadline = Instant::now() + SHUTDOWN_JOIN_TIMEOUT;
+        while !startup.is_finished() {
+            if Instant::now() >= deadline {
+                tracing::warn!("runtime startup did not finish before Host shutdown finished");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = startup.join();
     }
 }
 
@@ -332,6 +423,39 @@ mod tests {
         assert!(matches!(second, Err(HostError::DataRootInUse)));
         owner.shutdown();
         drop(owner);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn shutdown_releases_the_data_root_lease_before_the_host_is_dropped() {
+        let data_root = std::env::temp_dir().join(format!(
+            "riffra-runtime-lease-release-{}-{}",
+            std::process::id(),
+            new_instance_id()
+        ));
+        let config = HostConfig {
+            data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
+            built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
+                &data_root,
+            ),
+            safe_mode: true,
+            binaries: RuntimeBinaries::new(
+                data_root.join("riffra-audio"),
+                data_root.join("riffra-plugin-scan"),
+                data_root.join("riffra-render"),
+                data_root.join("sonalloy"),
+            ),
+        };
+        let host = DawHost::open(config.clone(), Arc::new(crate::NoopHostEventSink)).unwrap();
+
+        host.shutdown();
+
+        let reopened = DawHost::open(config, Arc::new(crate::NoopHostEventSink))
+            .expect("the Data Root lease must be released by shutdown itself");
+        reopened.shutdown();
+        drop(reopened);
+        drop(host);
         let _ = std::fs::remove_dir_all(data_root);
     }
 

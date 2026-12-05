@@ -174,6 +174,7 @@ impl HostState {
                     &project_id,
                     &snapshot.session,
                     &snapshot.work,
+                    &self.audio.quarantined_plugin_paths(),
                 )?),
                 riffra_core::ProjectionKey {
                     sequence: snapshot.sequence,
@@ -262,6 +263,12 @@ impl HostState {
             .startup_gate
             .lock()
             .map_err(|_| HostError::State("Host startup gate was poisoned".into()))?;
+        self.audio.reset_sidecar_restart_breaker();
+        self.audio
+            .ensure_sidecar_running(
+                "The audio engine is restarting after an explicit recovery request.",
+            )
+            .map_err(|error| HostError::State(error.to_string()))?;
         if self.audio.startup_completed() {
             return self
                 .audio

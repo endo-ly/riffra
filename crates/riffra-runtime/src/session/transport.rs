@@ -20,6 +20,7 @@ pub fn sync_arrangement_runtime<D: RuntimeDriver>(
                 &canonical.project_id,
                 &canonical.session,
                 &canonical.work,
+                &context.audio.quarantined_plugin_paths(),
             )?),
             riffra_core::ProjectionKey {
                 sequence: canonical.sequence,
@@ -60,6 +61,7 @@ pub fn prepare_arrangement_candidate<D: RuntimeDriver>(
                 &context.snapshot.project_id,
                 candidate,
                 work,
+                &context.audio.quarantined_plugin_paths(),
             )?),
             riffra_core::ProjectionKey {
                 sequence: expected_sequence.saturating_add(1),
@@ -99,7 +101,7 @@ mod tests {
         let catalog = crate::instrument::BuiltInInstrumentCatalog::load(&resource_root).unwrap();
         let work = WorkState::for_song(&session);
         let projection =
-            project_session(&resource_root, &catalog, "project", &session, &work).unwrap();
+            project_session(&resource_root, &catalog, "project", &session, &work, &[]).unwrap();
 
         assert_eq!(
             projection.diagnostics.missing_device_ids,

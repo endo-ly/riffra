@@ -231,7 +231,7 @@ fn wait_for_load(
         }
         let mut changed = first;
         first = false;
-        if let Some(progress) = request.progress.take()
+        if let Some(progress) = request.progress.clone()
             && stage != progress
         {
             stage = progress;
@@ -252,6 +252,17 @@ fn wait_for_load(
                 resource: "Audio response",
             })?;
     }
+}
+
+/// Returns the device a load was working on when its process stopped. The
+/// request retains the latest progress until it is completed or removed.
+pub(super) fn in_flight_load_progress(pending: &SharedPendingRequests) -> Option<RuntimeLoadStep> {
+    let pending = pending.0.lock().ok()?;
+    pending
+        .requests
+        .values()
+        .filter(|request| request.tracks_load && request.result.is_none())
+        .find_map(|request| request.progress.clone())
 }
 
 pub(super) fn report_load_progress(
@@ -404,6 +415,27 @@ mod tests {
             .clone()
             .expect("the request must be complete")
             .map(|response| response.kind())
+    }
+
+    #[test]
+    fn an_in_flight_load_retains_the_device_it_was_working_on() {
+        let pending = pending_with(&[(1, ExpectedResponse::TimelineAck)]);
+        pending
+            .0
+            .lock()
+            .unwrap()
+            .requests
+            .get_mut(&1)
+            .unwrap()
+            .tracks_load = true;
+        report_load_progress(&pending, 1, stage());
+
+        let progress = in_flight_load_progress(&pending).expect("the load must report its device");
+        assert_eq!(progress.device_id, "device-1");
+        assert_eq!(progress.plugin_path, "test.vst3");
+
+        fail_pending_requests(&pending, NativeAudioError::transport_lost("stopped"));
+        assert!(in_flight_load_progress(&pending).is_none());
     }
 
     #[test]
