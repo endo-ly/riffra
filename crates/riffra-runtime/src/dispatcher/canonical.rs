@@ -3,8 +3,8 @@
 use super::{DispatchError, HostDispatcher};
 use crate::api::output::TrackSummary;
 use crate::api::output::{
-    HistoryDiff, HistoryList, InstrumentMidiInspection, LocatedChange, MixdownView, MixerView,
-    SessionView, mix_bus_views,
+    HistoryDiff, HistoryList, InstrumentMidiInspection, MixdownView, MixerView, SessionView,
+    mix_bus_views,
 };
 use crate::api::params::{HistoryDiffParams, NamedRevision, RevisionRef};
 use crate::api::{CanonicalCommand, ControlOutput};
@@ -103,28 +103,12 @@ impl HostDispatcher<'_> {
                 let (from, to) = resolve_revisions(history, &params)?;
                 let from_session = self.revision_session(canonical, &from)?;
                 let to_session = self.revision_session(canonical, &to)?;
-                let diff = riffra_core::diff_songs(&from_session, &to_session);
-                let changes = crate::score_yaml::locate::locate_changes(
-                    &from_session,
-                    from.origin,
-                    &to_session,
-                    &diff,
-                )
-                .into_iter()
-                .zip(diff.changes)
-                .map(|((position, location), change)| LocatedChange {
-                    change,
-                    position,
-                    location,
-                })
-                .collect();
-                Ok(ControlOutput::HistoryDiff(HistoryDiff {
+                Ok(ControlOutput::HistoryDiff(HistoryDiff::between(
                     from,
+                    &from_session,
                     to,
-                    ppq: diff.ppq,
-                    changes,
-                    groups: diff.groups,
-                }))
+                    &to_session,
+                )))
             }
             CanonicalCommand::TrackList(_) => Ok(ControlOutput::Tracks(
                 session

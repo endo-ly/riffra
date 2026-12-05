@@ -1,6 +1,6 @@
 use super::HostState;
 use super::control::audio_error;
-use crate::api::output::{ProjectActivationResult, ProjectState, ScoreRebuild};
+use crate::api::output::{HistoryDiff, ProjectActivationResult, ProjectState, ScoreRebuild};
 use crate::api::{ControlOutput, ProjectCommand};
 use crate::execution::project_session;
 use crate::projects;
@@ -552,7 +552,7 @@ fn rebuild_score_for(
     let yaml_changed = rebuilt.yaml_changed;
     let link_changed = rebuilt.link_changed;
     let diagnostics = rebuilt.diagnostics.clone();
-    let result = |sequence: u64| ScoreRebuild {
+    let result = |sequence: u64, residual: Option<HistoryDiff>| ScoreRebuild {
         project_id: current.project_id.clone(),
         changed,
         yaml_changed,
@@ -560,11 +560,12 @@ fn rebuild_score_for(
         sequence,
         path: path.clone(),
         diagnostics: diagnostics.clone(),
+        residual,
     };
     let committed = match rebuilt.candidate(&current.session) {
         None if current.history.score_base.as_ref() == Some(&current.history.head) => {
             state.set_score_sync(super::state::score_sync_of(current, diagnostics.clone()));
-            return Ok(result(current.sequence));
+            return Ok(result(current.sequence, None));
         }
         None => write.commit(|writer| {
             writer
@@ -617,6 +618,7 @@ fn rebuild_score_for(
     }
     let canonical = committed.snapshot.canonical.clone();
     let sequence = canonical.sequence;
+    let residual = HistoryDiff::residual(current, &canonical);
     crate::library::index::refresh(
         &state.data_root,
         &canonical.project_id,
@@ -635,7 +637,7 @@ fn rebuild_score_for(
         &committed.snapshot.canonical,
         diagnostics.clone(),
     ));
-    Ok(result(sequence))
+    Ok(result(sequence, residual))
 }
 
 /// Rebuilds the active Project from its linked Score file.
@@ -1746,6 +1748,117 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
             host.canonical_state().unwrap().history.head.number,
             imported.history.head.number
         );
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    fn shared_score_text(first_degree: &str) -> String {
+        format!(
+            r#"{{
+                "meta":{{"title":"Shared","bpm":120,"meter":"4/4","tuning":"12edo","gate":1}},
+                "form":[
+                    {{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}},
+                    {{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}
+                ],
+                "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass"}}}}}}}},
+                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
+                "melodies":{{"theme":["{first_degree} - - - - - - - 3 - - - - - - -"]}}
+            }}"#
+        )
+    }
+
+    #[test]
+    fn a_score_rebuild_reports_the_changes_it_left_behind() {
+        use crate::api::output::ScoreRebuild;
+        use riffra_core::ChangeSubject;
+
+        // Arrange
+        let (host, data_root) = open_safe_host("rebuild-residual");
+        register_bass_plugin(&data_root);
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(&score, shared_score_text("1")).unwrap();
+        let request = |command: &str, params| {
+            let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+            let response = host.dispatch_control(
+                ControlRequest::new("residual-test", RequestOrigin::Agent, command, params)
+                    .with_expected_project_id(project_id),
+            );
+            assert!(response.ok, "{command}: {:?}", response.error);
+            response
+        };
+        let rebuild = || {
+            let response = request("project.rebuild-score", json!({}));
+            serde_json::from_value::<ScoreRebuild>(response.result.unwrap().value).unwrap()
+        };
+        request("project.import-score", json!({"path": score}));
+
+        // Act and assert: a Project with nothing unreflected has no residual
+        assert!(rebuild().residual.is_none());
+        let imported = host.canonical_state().unwrap();
+        let clip = imported.session.arrangement.midi_clips[0].clone();
+        let note_id = |tick: u64| {
+            clip.notes
+                .iter()
+                .find(|note| note.start_tick.0 == tick)
+                .unwrap_or_else(|| panic!("no note at {tick}"))
+                .id
+                .clone()
+        };
+        assert_eq!(clip.notes.len(), 4);
+
+        // Act: a person changes both occurrences to what the Score will say
+        request(
+            "clip.midi.note.update-many",
+            json!({
+                "clipId": clip.id,
+                "updates": [
+                    {"noteId": note_id(0), "patch": {"note": 62}},
+                    {"noteId": note_id(1920), "patch": {"note": 62}},
+                ],
+            }),
+        );
+        std::fs::write(&score, shared_score_text("2")).unwrap();
+        let matched_from = host.canonical_state().unwrap().history.head;
+        let matched = rebuild();
+
+        // Assert
+        let state = host.canonical_state().unwrap();
+        assert!(imported.history.head.number < state.history.head.number);
+        assert_eq!(state.history.score_base.as_ref(), Some(&state.history.head));
+        assert!(!state.history.unreflected);
+        let matched_residual = matched.residual.expect("the rebuild left a residual");
+        assert_eq!(matched_residual.from, matched_from);
+        assert_eq!(matched_residual.to, state.history.head);
+        assert!(matched_residual.changes.is_empty());
+
+        // Act: the person changes one occurrence and the Score changes the shared melody
+        request(
+            "clip.midi.note.update",
+            json!({"clipId": clip.id, "noteId": note_id(0), "patch": {"note": 64}}),
+        );
+        std::fs::write(&score, shared_score_text("3")).unwrap();
+        let edited = host.canonical_state().unwrap();
+        let rebuilt = rebuild();
+
+        // Assert
+        let residual = rebuilt.residual.expect("the rebuild left a residual");
+        assert_eq!(residual.from.number, edited.history.head.number);
+        assert_eq!(residual.to.number, edited.history.head.number + 1);
+        assert_eq!(residual.changes.len(), 1);
+        let ChangeSubject::Note {
+            before: Some(before),
+            after: Some(after),
+            ..
+        } = &residual.changes[0].change.subject
+        else {
+            panic!("expected a changed note, got {:?}", residual.changes[0]);
+        };
+        assert_eq!((before.start_tick, before.pitch), (1920, 62));
+        assert_eq!(after.pitch, 64);
+        assert!(residual.changes[0].position.is_some());
+        assert!(residual.changes[0].location.is_none());
 
         host.shutdown();
         drop(host);

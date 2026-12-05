@@ -1,5 +1,6 @@
 //! Score document results.
 
+use crate::api::output::HistoryDiff;
 use crate::score_yaml::locate::ScorePosition;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -308,6 +309,10 @@ pub struct ScoreRebuild {
     pub path: Option<String>,
     /// Diagnostics reported while accepting the Score.
     pub diagnostics: Vec<ScoreDiagnostic>,
+    /// Changes between the unreflected head and the rebuilt revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub residual: Option<HistoryDiff>,
 }
 
 /// Result of writing the head revision's Score body back to the linked file.
