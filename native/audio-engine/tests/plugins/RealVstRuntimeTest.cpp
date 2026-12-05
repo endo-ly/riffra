@@ -47,7 +47,8 @@ int main(int argc, char** argv) {
     {
         juce::String error;
         const auto instrument = riffra::Vst3InstrumentRuntime::create(
-            argv[2], 44'100.0, 64, riffra::PluginProcessingMode::realtime, {}, error);
+            argv[2], "device:instrument", 44'100.0, 64, riffra::PluginProcessingMode::realtime, {},
+            error);
         if (!instrument) {
             std::cerr << "realtime instrument did not load: " << error << '\n';
             return 1;
@@ -68,7 +69,8 @@ int main(int argc, char** argv) {
     juce::String error;
     const auto snapshot = makeSnapshot(argv[1], argv[2]);
 
-    if (!engine.loadSnapshot(snapshot, formats, 48'000.0, 512, error, false)) {
+    if (engine.loadSnapshot(snapshot, formats, 48'000.0, 512, error, false) !=
+        riffra::SnapshotLoadResult::prepared) {
         std::cerr << error << '\n';
         return 1;
     }

@@ -31,7 +31,7 @@ juce::var makeLoadTestResult(const juce::String& path, const bool success,
 std::optional<juce::String> validateInstanceCreation(const juce::String& path) {
     riffra::PluginRack rack;
     if (const auto loadError =
-            rack.load(path, 44100.0, 512, riffra::PluginProcessingMode::realtime, false))
+            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false))
         return loadError->message;
     return std::nullopt;
 }
@@ -93,7 +93,7 @@ int probeSidechainCapability(const juce::String& path) {
 
     riffra::PluginRack rack;
     if (const auto loadError =
-            rack.load(path, 44100.0, 512, riffra::PluginProcessingMode::realtime, false)) {
+            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false)) {
         writeJson(makeError(path, loadError->message));
         return 4;
     }
@@ -142,7 +142,7 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
     }
     riffra::PluginRack rack;
     if (const auto error =
-            rack.load(path, 44100.0, 512, riffra::PluginProcessingMode::realtime, false)) {
+            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false)) {
         writeJson(makeError(path, error->message));
         return 4;
     }

@@ -35,9 +35,10 @@ struct GraphSummary final {
 
 /// A fully prepared Arrangement Graph.
 ///
-/// Built on the message thread, published to the audio thread by one realtime
-/// command, and destroyed on the message thread after the audio thread retires
-/// it. Only per-track runtime state changes after publication.
+/// Prepared on the control side while each VST3 lifecycle step is marshalled to
+/// the message thread, published to the audio thread by one realtime command,
+/// and destroyed on the message thread after the audio thread retires it. Only
+/// per-track runtime state changes after publication.
 struct PreparedTimeline final {
     struct Clip final {
         juce::String id;

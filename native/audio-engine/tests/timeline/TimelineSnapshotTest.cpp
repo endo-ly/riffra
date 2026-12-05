@@ -1,5 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <thread>
+#include <vector>
+
 #include "support/TimelineTestSupport.h"
 
 namespace riffra {
@@ -60,7 +64,9 @@ TEST(TimelineEngineTest, KeepsUnavailableAutomationLanesAsGraphDiagnostics) {
     };
 
     // Act
-    ASSERT_TRUE(engine.loadSnapshot(candidate, formats, 48'000.0, 32, error, false)) << error;
+    ASSERT_EQ(engine.loadSnapshot(candidate, formats, 48'000.0, 32, error, false),
+              SnapshotLoadResult::prepared)
+        << error;
 
     // Assert
     auto* const pending = TimelineEngineTestPeer::pendingGraph(engine);
@@ -75,6 +81,98 @@ TEST(TimelineEngineTest, KeepsUnavailableAutomationLanesAsGraphDiagnostics) {
               }));
     ASSERT_EQ(pending->tracks.size(), 1u);
     EXPECT_TRUE(pending->tracks.front()->runtime->deviceAutomation.empty());
+}
+
+namespace {
+
+TimelineSnapshotSpec makeEffectChainSnapshot(const juce::String& trackId,
+                                             const std::vector<juce::String>& deviceIds) {
+    auto snapshot = makeTestSnapshot();
+    auto track = makeAudioTrack(trackId);
+    for (const auto& deviceId : deviceIds)
+        track.effects.push_back(PluginDeviceSpec{deviceId, RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}});
+    snapshot.graph.tracks.push_back(std::move(track));
+    return snapshot;
+}
+
+}  // namespace
+
+TEST(TimelineSnapshotTest, CancellationStopsBetweenDeviceStepsAndKeepsTheCommittedGraph) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    TimelineEngine engine;
+    juce::String error;
+    ASSERT_EQ(engine.loadSnapshot(makeTestSnapshot(), formats, 48'000.0, 32, error),
+              SnapshotLoadResult::prepared)
+        << error;
+    auto* const committed = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(committed, nullptr);
+    auto candidate = makeEffectChainSnapshot("track:cancelled",
+                                             {"device:1", "device:2", "device:3", "device:4"});
+    candidate.revision = 2;
+    std::vector<juce::String> loadedDevices;
+    auto steps = 0;
+    engine.setPluginStepDispatch([&](PluginStep step) {
+        step();
+        if (++steps == 1) engine.cancelSnapshotLoad();
+    });
+
+    // Act
+    const auto result = engine.loadSnapshot(candidate, formats, 48'000.0, 32, error, false,
+                                            [&](const LoadProgressSpec& progress) {
+                                                if (progress.phase == LoadPhase::deviceReady)
+                                                    loadedDevices.push_back(progress.deviceId);
+                                            });
+
+    // Assert: cancellation stops before the second device and nothing reaches
+    // the committed graph.
+    EXPECT_EQ(result, SnapshotLoadResult::cancelled);
+    EXPECT_EQ(loadedDevices, (std::vector<juce::String>{"device:1"}));
+    EXPECT_EQ(TimelineEngineTestPeer::committedGraph(engine), committed);
+    EXPECT_EQ(TimelineEngineTestPeer::pendingGraph(engine), nullptr);
+    EXPECT_EQ(committed->revision, 1u);
+}
+
+TEST(TimelineSnapshotTest, DispatchesEachDeviceLoadWhileTheMessageLoopKeepsRunning) {
+    // Arrange
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    TimelineEngine engine;
+    const auto snapshot = makeEffectChainSnapshot("track:message-thread",
+                                                  {"device:1", "device:2", "device:3", "device:4"});
+    std::atomic<int> steps{0};
+    std::atomic<int> interleavedWork{0};
+    std::atomic<bool> ranOutsideMessageThread{false};
+    juce::String error;
+    auto result = SnapshotLoadResult::failed;
+    engine.setPluginStepDispatch([&](PluginStep step) {
+        juce::MessageManager::callSync([&] {
+            if (!juce::MessageManager::getInstance()->isThisTheMessageThread())
+                ranOutsideMessageThread.store(true, std::memory_order_release);
+            step();
+            // Posted between device steps, so it only runs before the load
+            // finishes when each step returns to the message loop.
+            if (++steps < 4)
+                juce::MessageManager::callAsync(
+                    [&] { interleavedWork.fetch_add(1, std::memory_order_acq_rel); });
+        });
+    });
+
+    std::thread load([&] {
+        result = engine.loadSnapshot(snapshot, formats, 48'000.0, 32, error, false);
+        juce::MessageManager::callAsync(
+            [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+    });
+    juce::MessageManager::getInstance()->runDispatchLoop();
+    load.join();
+
+    // Assert
+    EXPECT_EQ(result, SnapshotLoadResult::prepared) << error;
+    EXPECT_FALSE(ranOutsideMessageThread.load(std::memory_order_acquire));
+    EXPECT_EQ(steps.load(std::memory_order_acquire), 4);
+    EXPECT_GT(interleavedWork.load(std::memory_order_acquire), 0);
 }
 
 }  // namespace riffra

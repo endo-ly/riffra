@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "PluginRack.h"
+#include "PluginThreadDispatch.h"
+#include "concurrency/CancellationToken.h"
 #include "contract/ExecutionGraph.h"
 
 namespace riffra {
@@ -45,10 +47,15 @@ private:
 
 class PluginChain final {
 public:
+    /// Loads one rack per device. Every device load and state restore runs as
+    /// its own `pluginSteps` step; the chain is published only after all
+    /// devices succeed, so a cancelled or failed load leaves no partial chain.
     bool load(const std::vector<PluginDeviceSpec>& devices,
               const std::vector<SidechainSendSpec>& sidechainSends, double sampleRate,
               int blockSize, PluginProcessingMode mode, juce::String& error,
-              const juce::String& runtimeRole, const DeviceLoadObserver& observer = {});
+              const juce::String& runtimeRole, const DeviceLoadObserver& observer = {},
+              const PluginStepDispatch& pluginSteps = {},
+              const CancellationToken* cancellation = nullptr);
     void reset() noexcept;
     void release() noexcept;
     void clear() noexcept;

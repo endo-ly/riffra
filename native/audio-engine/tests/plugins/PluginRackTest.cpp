@@ -529,7 +529,7 @@ TEST(PluginRackTest, BindsStableParameterIdsAndAppliesAutomationBeforeRealVstPro
     juce::ScopedJuceInitialiser_GUI initialiser;
     PluginRack rack;
     juce::String error;
-    ASSERT_FALSE(rack.load(RIFFRA_TEST_EFFECT_BUNDLE_PATH, kSampleRate, kBlockSize,
+    ASSERT_FALSE(rack.load(RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}, kSampleRate, kBlockSize,
                            PluginProcessingMode::offline, false)
                      .has_value());
     const auto parameters = rack.parameters();

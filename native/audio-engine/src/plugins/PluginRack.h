@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+#include "CrashBreadcrumb.h"
 #include "PluginTransportPosition.h"
 #include "automation/AutomationRuntime.h"
 #include "concurrency/BoundedMpmcQueue.h"
@@ -125,10 +126,9 @@ public:
     PluginRack();
     ~PluginRack();
 
-    [[nodiscard]] std::optional<PluginLoadError> load(const juce::String& path, double sampleRate,
-                                                      int blockSize, PluginProcessingMode mode,
-                                                      bool sidechainInput,
-                                                      const PluginLoadObserver& observer = {});
+    [[nodiscard]] std::optional<PluginLoadError> load(
+        const juce::String& path, const juce::String& deviceId, double sampleRate, int blockSize,
+        PluginProcessingMode mode, bool sidechainInput, const PluginLoadObserver& observer = {});
     void release() noexcept;
     /// Reserves callback MIDI storage for prepared timeline events.
     [[nodiscard]] bool prepareTimelineMidiCapacity(std::size_t eventCapacity,
@@ -232,6 +232,8 @@ private:
     void refreshPreparedLatencySamples() noexcept;
     [[nodiscard]] juce::AudioProcessorEditor* createEditor(juce::String& error);
     [[nodiscard]] juce::String currentPluginName() const;
+    /// Pre-encoded boundary record for this device and stage, read under statusLock.
+    [[nodiscard]] std::string crashBreadcrumbPayload(const char* stage) const;
     /// Auxiliary input wiring resolved from the buses a processor was prepared with.
     struct ProcessorLayout final {
         PluginSidechainCapability sidechain;
@@ -311,8 +313,12 @@ private:
     mutable juce::SpinLock pluginLock;
     mutable juce::CriticalSection statusLock;
     std::atomic<std::size_t> cachedParameterCount{0};
+    juce::String pluginDeviceId;
     juce::String pluginPath;
     juce::String pluginName;
+    /// Process boundary record published before the rack is exposed to the audio thread.
+    std::array<char, CrashBreadcrumb::kBufferBytes> processBreadcrumb{};
+    std::size_t processBreadcrumbLength = 0;
     std::atomic<double> preparedSampleRate{0.0};
     std::atomic<int> preparedBlockSize{0};
     std::atomic<int> pluginInputChannels{0};

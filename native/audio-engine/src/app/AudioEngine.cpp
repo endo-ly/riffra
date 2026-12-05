@@ -16,7 +16,9 @@
 #include "device/AudioDeviceService.h"
 #include "device/MidiInputService.h"
 #include "pipeline/AudioRenderPipeline.h"
+#include "plugins/CrashBreadcrumb.h"
 #include "plugins/PluginEditorHost.h"
+#include "plugins/PluginThreadDispatch.h"
 #include "protocol/AudioProtocol.h"
 #include "timeline/TimelineEngine.h"
 
@@ -73,6 +75,8 @@ AudioEngine::AudioEngine()
           if (!juce::MessageManager::callSync([task = std::move(task)]() mutable { task(); }))
               std::_Exit(125);
       }) {
+    timelineEngine.setPluginStepDispatch(dispatchPluginStepToMessageThread);
+    runtimeLifecycle.setStopHandler([this] { timelineEngine.cancelSnapshotLoad(); });
     commandDispatcher = std::make_unique<AudioCommandDispatcher>(AudioCommandDispatcher::Context{
         formatManager, timelineEngine, pipeline, deviceController, midiInputs, runtimeLifecycle});
 }
@@ -80,7 +84,13 @@ AudioEngine::AudioEngine()
 AudioEngine::~AudioEngine() = default;
 
 int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
-                       const AudioConfiguration& startupConfiguration) {
+                       const AudioConfiguration& startupConfiguration,
+                       const juce::String& crashBreadcrumbPath) {
+    if (crashBreadcrumbPath.isNotEmpty() && !installCrashBreadcrumb(crashBreadcrumbPath))
+        std::cerr << "The audio crash breadcrumb could not be recorded at: " << crashBreadcrumbPath
+                  << std::endl;
+    [[maybe_unused]] const auto crashBreadcrumbGuard =
+        juce::ScopeGuard([] { shutdownCrashBreadcrumb(); });
     formatManager.registerBasicFormats();
     pipeline.setEngineTransitionMute(true);
     auto& manager = deviceController.manager();
@@ -210,6 +220,9 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
 
     std::thread commandThread([this] {
         commandDispatcher->run(std::cin);
+        // A load still running while the command channel closes must stop
+        // before shutdown waits for the lifecycle executor.
+        timelineEngine.cancelSnapshotLoad();
         const auto cleanupSubmitted = runtimeLifecycle.submit(
             [&] { commandDispatcher->closeRuntimeEditors(); }, std::chrono::seconds(10));
         if (cleanupSubmitted && !runtimeLifecycle.waitForIdle(std::chrono::milliseconds(1500)))

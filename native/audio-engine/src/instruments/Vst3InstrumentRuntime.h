@@ -3,18 +3,23 @@
 #include <memory>
 
 #include "InstrumentRuntime.h"
+#include "concurrency/CancellationToken.h"
 #include "contract/ExecutionGraph.h"
 #include "plugins/PluginRack.h"
+#include "plugins/PluginThreadDispatch.h"
 
 namespace riffra {
 
 /// Adapts the existing VST3 rack to the common instrument runtime contract.
 class Vst3InstrumentRuntime final : public InstrumentRuntime {
 public:
+    /// Creates the rack and restores its state as one plugin step. Warm-up is
+    /// left to the caller so it can run away from the message thread.
     [[nodiscard]] static std::unique_ptr<Vst3InstrumentRuntime> create(
-        const juce::String& path, double sampleRate, int blockSize, PluginProcessingMode mode,
-        const PluginStateSpec& persistedState, juce::String& error,
-        const PluginLoadObserver& observer = {});
+        const juce::String& path, const juce::String& deviceId, double sampleRate, int blockSize,
+        PluginProcessingMode mode, const PluginStateSpec& persistedState, juce::String& error,
+        const PluginLoadObserver& observer = {}, const PluginStepDispatch& pluginSteps = {},
+        const CancellationToken* cancellation = nullptr);
 
     /// Installs an already prepared rack for native integration tests.
     [[nodiscard]] static std::unique_ptr<Vst3InstrumentRuntime> fromRack(

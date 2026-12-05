@@ -52,7 +52,8 @@ bool loadTestSnapshot(TimelineEngine& engine, const TimelineSnapshotSpec& snapsh
                       juce::AudioFormatManager& formats, const double sampleRate,
                       const int blockSize, juce::String& error,
                       const bool commitImmediately = true) {
-    return engine.loadSnapshot(snapshot, formats, sampleRate, blockSize, error, commitImmediately);
+    return engine.loadSnapshot(snapshot, formats, sampleRate, blockSize, error,
+                               commitImmediately) == SnapshotLoadResult::prepared;
 }
 
 bool renderTestSnapshot(const ExecutionGraph& graph, juce::AudioFormatManager& formats,
@@ -576,7 +577,8 @@ public:
                                            {{480, -3.0}}});
 
         // Act
-        if (!engine.loadSnapshot(second, formats, 48'000.0, 32, error, false) ||
+        if (engine.loadSnapshot(second, formats, 48'000.0, 32, error, false) !=
+                SnapshotLoadResult::prepared ||
             !engine.preparedOwnerReusesRuntimeDevices(
                 EffectOwnerSpec{EffectOwnerKindSpec::track, "track:state"}) ||
             !(engine.commitPreparedSnapshot(error) == RealtimeRequest::accepted))

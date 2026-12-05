@@ -288,9 +288,14 @@ AutomationRuntime prepareAutomation(const ExecutionGraph& graph, const PreparedT
 }
 
 bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prepared,
-                             juce::String& error) {
+                             const PluginStepDispatch& pluginSteps,
+                             const CancellationToken* cancellation, juce::String& error) {
     for (const auto& lane : graph.automation) {
         if (lane.kind != AutomationTargetKind::deviceParameter) continue;
+        if (cancellation != nullptr && cancellation->cancelled()) {
+            error = kLoadCancelledMessage;
+            return false;
+        }
         PluginRack* rack = nullptr;
         std::int64_t inputLatency = 0;
         const PluginStateSpec* state = nullptr;
@@ -336,9 +341,13 @@ bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prep
             warning = "automation device is unavailable";
         else {
             AutomationBindingFailure failure = AutomationBindingFailure::invalidParameter;
-            if (auto binding = rack->bindAutomation(
+            std::optional<PluginParameterAutomation> binding;
+            runPluginStep(pluginSteps, [&] {
+                binding = rack->bindAutomation(
                     lane.parameterId, prepareLane(lane, prepared), *state,
-                    lane.interpolation == AutomationInterpolationSpec::step, failure, warning)) {
+                    lane.interpolation == AutomationInterpolationSpec::step, failure, warning);
+            });
+            if (binding.has_value()) {
                 binding->inputLatency = inputLatency;
                 bindings->push_back(std::move(*binding));
             } else if (failure != AutomationBindingFailure::laneUnavailable) {
@@ -537,8 +546,17 @@ bool prepareSonalloyParameters(InstrumentRuntime& instrument,
 
 }  // namespace
 
-TimelineSnapshotBuilder::TimelineSnapshotBuilder(TimelineEngine& engine, LoadObserver observer)
-    : engine(engine), observer(std::move(observer)) {}
+TimelineSnapshotBuilder::TimelineSnapshotBuilder(TimelineEngine& engine, LoadObserver observer,
+                                                 PluginStepDispatch pluginSteps,
+                                                 const CancellationToken* cancellation)
+    : engine(engine),
+      observer(std::move(observer)),
+      pluginSteps(std::move(pluginSteps)),
+      cancellation(cancellation) {}
+
+bool TimelineSnapshotBuilder::wasCancelled() const noexcept {
+    return cancellation != nullptr && cancellation->cancelled();
+}
 
 void TimelineSnapshotBuilder::report(const juce::String& owner, const juce::String& device,
                                      const juce::String& path, const LoadPhase phase) {
@@ -575,6 +593,10 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     prepared.reset();
     if (!std::isfinite(outputSampleRate) || outputSampleRate <= 0.0 || maximumBlockSize <= 0) {
         error = "Timeline snapshot requires an active audio device.";
+        return false;
+    }
+    if (wasCancelled()) {
+        error = kLoadCancelledMessage;
         return false;
     }
 
@@ -702,7 +724,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     }
     FirstFailure sourceFailure(error);
     parallelFor(sourceTrackIndices.size(), [&](const std::size_t slot) {
-        if (sourceFailure.failed()) return;
+        if (sourceFailure.failed() || wasCancelled()) return;
         const auto index = sourceTrackIndices[slot];
         auto& track = *prepared->tracks[index];
         juce::String detail;
@@ -711,6 +733,10 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
             sourceFailure.record(detail);
     });
     if (sourceFailure.failed()) return false;
+    if (wasCancelled()) {
+        error = kLoadCancelledMessage;
+        return false;
+    }
     const auto sourcesEnd = Clock::now();
 
     // Device instances already published are shared, never prepared again:
@@ -760,7 +786,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     }
     FirstFailure instrumentErrors(error);
     parallelFor(internalTrackIndices.size(), [&](const std::size_t slot) {
-        if (instrumentErrors.failed()) return;
+        if (instrumentErrors.failed() || wasCancelled()) return;
         const auto index = internalTrackIndices[slot];
         auto& track = *prepared->tracks[index];
         const auto& internal = std::get<InternalInstrumentSpec>(*track.instrument);
@@ -781,6 +807,10 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         report(track.id, track.instrumentDeviceId, {}, LoadPhase::deviceReady);
     });
     if (instrumentErrors.failed()) return false;
+    if (wasCancelled()) {
+        error = kLoadCancelledMessage;
+        return false;
+    }
     const auto instrumentsEnd = Clock::now();
     const auto chainsStart = Clock::now();
 
@@ -793,11 +823,16 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     };
     std::vector<WarmUpTarget> warmUpTargets;
     for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
+        if (wasCancelled()) {
+            error = kLoadCancelledMessage;
+            return false;
+        }
         auto& track = *prepared->tracks[index];
         if (!track.reuseEffects &&
-            !track.runtime->effects().load(
-                track.effects, graph.mixer.sidechainSends, outputSampleRate, maximumBlockSize,
-                processingMode, error, track.id + "/track-effect", deviceObserver(track.id)))
+            !track.runtime->effects().load(track.effects, graph.mixer.sidechainSends,
+                                           outputSampleRate, maximumBlockSize, processingMode,
+                                           error, track.id + "/track-effect",
+                                           deviceObserver(track.id), pluginSteps, cancellation))
             return false;
         if (track.reuseEffects)
             for (const auto& spec : track.effects)
@@ -811,9 +846,15 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
             if (vst3 != nullptr) {
                 juce::String detail;
                 auto runtime = Vst3InstrumentRuntime::create(
-                    vst3->path, outputSampleRate, maximumBlockSize, processingMode, vst3->state,
-                    detail, pluginObserver(track.id, track.instrumentDeviceId, vst3->path));
+                    vst3->path, track.instrumentDeviceId, outputSampleRate, maximumBlockSize,
+                    processingMode, vst3->state, detail,
+                    pluginObserver(track.id, track.instrumentDeviceId, vst3->path), pluginSteps,
+                    cancellation);
                 if (runtime == nullptr) {
+                    if (wasCancelled()) {
+                        error = kLoadCancelledMessage;
+                        return false;
+                    }
                     error = instrumentFailure(track.id, track.instrumentDeviceId, detail);
                     return false;
                 }
@@ -841,11 +882,16 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     // Startup rendering of one instrument overlaps the others.
     const auto warmUpStart = Clock::now();
     parallelFor(warmUpTargets.size(), [&](const std::size_t index) {
+        if (wasCancelled()) return;
         const auto& target = warmUpTargets[index];
         report(target.ownerId, target.deviceId, target.path, LoadPhase::preparing);
         target.runtime->warmUp(outputSampleRate, maximumBlockSize);
         report(target.ownerId, target.deviceId, target.path, LoadPhase::deviceReady);
     });
+    if (wasCancelled()) {
+        error = kLoadCancelledMessage;
+        return false;
+    }
     const auto warmUpEnd = Clock::now();
     const auto routingStart = Clock::now();
 
@@ -956,10 +1002,18 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                                                           track->runtime->externalInputLatency);
     }
     report({}, {}, {}, LoadPhase::routing);
+    if (wasCancelled()) {
+        error = kLoadCancelledMessage;
+        return false;
+    }
     if (!prepareMixer(graph, *prepared, processingMode, sendsByTargetDevice, error)) return false;
+    if (wasCancelled()) {
+        error = kLoadCancelledMessage;
+        return false;
+    }
     report({}, {}, {}, LoadPhase::routing);
     organizeSidechainRoutes(*prepared, levels);
-    if (!prepareDeviceAutomation(graph, *prepared, error)) return false;
+    if (!prepareDeviceAutomation(graph, *prepared, pluginSteps, cancellation, error)) return false;
     std::sort(prepared->timebaseChangeSamples.begin(), prepared->timebaseChangeSamples.end());
     prepared->timebaseChangeSamples.erase(
         std::unique(prepared->timebaseChangeSamples.begin(), prepared->timebaseChangeSamples.end()),
@@ -1002,13 +1056,17 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         << " structure=" << elapsed(structureStart, structureEnd) << "ms"
         << " sources=" << elapsed(sourcesStart, sourcesEnd) << "ms"
         << " instruments=" << elapsed(instrumentsStart, instrumentsEnd) << "ms"
-        << " messageThread=" << elapsed(chainsStart, chainsEnd) << "ms"
+        << " chains=" << elapsed(chainsStart, chainsEnd) << "ms"
         << " warmUp=" << elapsed(warmUpStart, warmUpEnd) << "ms"
         << " routing=" << elapsed(routingStart, buildEnd) << "ms"
         << " tracks=" << prepared->tracks.size() << " audioClips=" << audioClipCount
         << " instrumentRuntimes=" << prepared->summary.instrumentRuntimeCount
         << " devices=" << progress.totalDevices << " warmedUp=" << warmUpTargets.size();
     std::cerr << log.str() << std::endl;
+    if (wasCancelled()) {
+        error = kLoadCancelledMessage;
+        return false;
+    }
     report({}, {}, {}, LoadPhase::prepared);
     return true;
 }
@@ -1058,9 +1116,9 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
                 reused = true;
             }
         });
-        if (!reused &&
-            !bus->effects->load(spec.effects, graph.mixer.sidechainSends, sampleRate, blockSize,
-                                mode, error, spec.id + "/bus-effect", deviceObserver(spec.id)))
+        if (!reused && !bus->effects->load(spec.effects, graph.mixer.sidechainSends, sampleRate,
+                                           blockSize, mode, error, spec.id + "/bus-effect",
+                                           deviceObserver(spec.id), pluginSteps, cancellation))
             return false;
         if (reused) {
             applyProjectedBypass(*bus->effects, spec.effects);
@@ -1084,9 +1142,10 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
             masterReused = true;
         }
     });
-    if (!masterReused && !mixer.masterEffects->load(
-                             mixer.masterEffectSpecs, graph.mixer.sidechainSends, sampleRate,
-                             blockSize, mode, error, "master-effect", deviceObserver("master")))
+    if (!masterReused &&
+        !mixer.masterEffects->load(mixer.masterEffectSpecs, graph.mixer.sidechainSends, sampleRate,
+                                   blockSize, mode, error, "master-effect",
+                                   deviceObserver("master"), pluginSteps, cancellation))
         return false;
     if (masterReused) {
         applyProjectedBypass(*mixer.masterEffects, mixer.masterEffectSpecs);

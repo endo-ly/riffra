@@ -33,6 +33,8 @@ public:
     /// interactions.
     using TaskDispatcher = std::function<void(Task)>;
     using TimeoutHandler = std::function<void()>;
+    /// Runs when the executor stops so in-flight graph loads can be cancelled.
+    using StopHandler = std::function<void()>;
 
     /// Thread that executes a state task within the serialized lifecycle boundary.
     enum class TaskThread { owner, control };
@@ -60,7 +62,9 @@ public:
     /// Enqueues a lifecycle task that must finish within `timeout` of starting
     /// to execute. Exceeding the timeout invokes the timeout handler once.
     [[nodiscard]] bool submit(Task task, std::chrono::milliseconds timeout);
-    /// Executes a load whose lifetime and stall reporting are owned by Rust.
+    /// Executes a graph load on the lifecycle worker. The load marshals the
+    /// individual plugin lifecycle steps that need the owner thread itself, so
+    /// the owner dispatcher is not applied to the load as a whole.
     [[nodiscard]] bool submitLoad(Task task);
     /// Enqueues owner-thread work with separate execution and queue-start
     /// deadlines. `onExpired` runs instead if `queueTimeout` passes while
@@ -94,6 +98,8 @@ public:
     /// The default handler terminates the process. The handler runs on the
     /// watchdog thread and must never block.
     void setTimeoutHandler(TimeoutHandler handler) noexcept;
+    /// Installs the handler invoked once when the executor stops.
+    void setStopHandler(StopHandler handler) noexcept;
     [[nodiscard]] bool isBusy() const noexcept;
     [[nodiscard]] bool waitForIdle(std::chrono::milliseconds timeout) noexcept;
     void requestStop() noexcept;
@@ -124,6 +130,7 @@ private:
     std::unordered_map<std::string, TimedTask> stateTasks;
     TaskDispatcher taskDispatcher;
     TimeoutHandler timeoutHandler;
+    StopHandler stopHandler;
     bool stopping = false;
     bool running = false;
     bool currentTaskTimedOut = false;

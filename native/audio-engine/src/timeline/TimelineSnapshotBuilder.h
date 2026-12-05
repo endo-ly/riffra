@@ -6,7 +6,9 @@
 #include <vector>
 
 #include "TimelineEngine.h"
+#include "concurrency/CancellationToken.h"
 #include "contract/ExecutionGraph.h"
+#include "plugins/PluginThreadDispatch.h"
 
 namespace riffra {
 
@@ -47,13 +49,20 @@ inline bool sameInstrumentRuntime(const std::optional<InstrumentSpec>& left,
 class TimelineSnapshotBuilder final {
 public:
     /// Creates a builder bound to the engine state used for runtime reuse.
-    explicit TimelineSnapshotBuilder(TimelineEngine& engine, LoadObserver observer = {});
+    /// `pluginSteps` runs each VST3 lifecycle step on its owning thread;
+    /// `cancellation` is checked between steps.
+    explicit TimelineSnapshotBuilder(TimelineEngine& engine, LoadObserver observer = {},
+                                     PluginStepDispatch pluginSteps = {},
+                                     const CancellationToken* cancellation = nullptr);
 
     /// Validates and prepares a snapshot for later publication by the engine.
+    /// Returns false on failure and on cancellation; [`wasCancelled`] tells
+    /// them apart.
     [[nodiscard]] bool build(const TimelineSnapshotSpec& snapshot,
                              juce::AudioFormatManager& formats, double outputSampleRate,
                              int maximumBlockSize, std::unique_ptr<PreparedTimeline>& prepared,
                              juce::String& error);
+    [[nodiscard]] bool wasCancelled() const noexcept;
 
 private:
     bool prepareMixer(
@@ -67,6 +76,8 @@ private:
                 LoadPhase phase);
     TimelineEngine& engine;
     LoadObserver observer;
+    PluginStepDispatch pluginSteps;
+    const CancellationToken* cancellation = nullptr;
     LoadProgressSpec progress;
     /// Guards progress reports while parallel preparation reports device progress.
     std::mutex progressMutex;

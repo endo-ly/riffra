@@ -212,7 +212,8 @@ std::unique_ptr<OfflineRenderer> OfflineRenderer::prepare(const OfflineRenderReq
     const TimelineSnapshotSpec renderSnapshot{{}, 0, std::move(renderGraph)};
 
     auto timelineEngine = std::make_unique<TimelineEngine>(true);
-    if (!timelineEngine->loadSnapshot(renderSnapshot, formats, sampleRate, blockSize, error))
+    if (timelineEngine->loadSnapshot(renderSnapshot, formats, sampleRate, blockSize, error) !=
+        SnapshotLoadResult::prepared)
         return nullptr;
     if (!request.stems.empty()) {
         std::vector<OfflineCaptureTarget> targets;

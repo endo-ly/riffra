@@ -26,7 +26,7 @@ bool RuntimeLifecycleExecutor::submit(Task task, std::chrono::milliseconds timeo
 }
 
 bool RuntimeLifecycleExecutor::submitLoad(Task task) {
-    return enqueue(std::move(task), std::nullopt, {}, false, true);
+    return enqueue(std::move(task), std::nullopt, {}, false, false);
 }
 
 bool RuntimeLifecycleExecutor::submitWithQueueDeadline(Task task, std::chrono::milliseconds timeout,
@@ -109,6 +109,12 @@ void RuntimeLifecycleExecutor::setTimeoutHandler(TimeoutHandler handler) noexcep
     timeoutHandler = std::move(handler);
 }
 
+void RuntimeLifecycleExecutor::setStopHandler(StopHandler handler) noexcept {
+    if (!handler) return;
+    const std::lock_guard lock(mutex);
+    stopHandler = std::move(handler);
+}
+
 bool RuntimeLifecycleExecutor::isBusy() const noexcept {
     const std::lock_guard lock(mutex);
     return running || !lifecycleTasks.empty() || !stateTasks.empty();
@@ -121,15 +127,22 @@ bool RuntimeLifecycleExecutor::waitForIdle(const std::chrono::milliseconds timeo
 }
 
 void RuntimeLifecycleExecutor::requestStop() noexcept {
+    StopHandler handler;
     {
         const std::lock_guard lock(mutex);
         stopping = true;
         lifecycleTasks.clear();
         stateOrder.clear();
         stateTasks.clear();
+        handler = std::exchange(stopHandler, {});
     }
     wake.notify_all();
     idleChanged.notify_all();
+    if (!handler) return;
+    try {
+        handler();
+    } catch (...) {
+    }
 }
 
 void RuntimeLifecycleExecutor::join() noexcept {

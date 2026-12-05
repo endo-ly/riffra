@@ -294,6 +294,44 @@ TEST(RuntimeLifecycleExecutorTest, LoadLifetimeIsOwnedByTheHostAndShutdownRemain
     EXPECT_EQ(timeouts.load(), 0);
 }
 
+TEST(RuntimeLifecycleExecutorTest, RunsGraphLoadsOnTheWorkerInsteadOfTheOwnerDispatcher) {
+    // Arrange
+    std::atomic<int> dispatches{0};
+    std::atomic<bool> ran{false};
+    std::thread::id executionThread;
+    RuntimeLifecycleExecutor executor([&](RuntimeLifecycleExecutor::Task task) {
+        dispatches.fetch_add(1, std::memory_order_acq_rel);
+        task();
+    });
+
+    // Act
+    ASSERT_TRUE(executor.submitLoad([&] {
+        executionThread = std::this_thread::get_id();
+        ran.store(true, std::memory_order_release);
+    }));
+    ASSERT_TRUE(executor.waitForIdle(std::chrono::seconds(1)));
+
+    // Assert: the load owns its steps and must not occupy the owner thread for
+    // its whole duration.
+    EXPECT_TRUE(ran.load(std::memory_order_acquire));
+    EXPECT_EQ(dispatches.load(std::memory_order_acquire), 0);
+    EXPECT_NE(executionThread, std::this_thread::get_id());
+}
+
+TEST(RuntimeLifecycleExecutorTest, SignalsShutdownOnceForCancellation) {
+    // Arrange
+    RuntimeLifecycleExecutor executor;
+    std::atomic<int> stops{0};
+    executor.setStopHandler([&] { stops.fetch_add(1, std::memory_order_acq_rel); });
+
+    // Act
+    executor.requestStop();
+    executor.requestStop();
+
+    // Assert
+    EXPECT_EQ(stops.load(std::memory_order_acquire), 1);
+}
+
 TEST(RuntimeLifecycleExecutorTest, DoesNotWatchdogMediaLengthBoundWorkWhileProgressing) {
     RuntimeLifecycleExecutor executor;
     std::atomic<int> timeouts{0};

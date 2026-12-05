@@ -9,20 +9,37 @@ Vst3InstrumentRuntime::Vst3InstrumentRuntime(std::unique_ptr<PluginRack> rack) n
     : rack(std::move(rack)) {}
 
 std::unique_ptr<Vst3InstrumentRuntime> Vst3InstrumentRuntime::create(
-    const juce::String& path, const double sampleRate, const int blockSize,
-    const PluginProcessingMode mode, const PluginStateSpec& persistedState, juce::String& error,
-    const PluginLoadObserver& observer) {
-    auto rack = std::make_unique<PluginRack>();
-    if (const auto loadError = rack->load(path, sampleRate, blockSize, mode, false, observer)) {
-        error = loadError->scope + ": " + loadError->message;
-        return nullptr;
-    }
-    if (!rack->isInstrument()) {
-        error = "The selected VST3 is not an instrument.";
-        return nullptr;
-    }
-    if (!rack->applyPersistedState(persistedState, error, observer)) return nullptr;
-    return std::unique_ptr<Vst3InstrumentRuntime>(new Vst3InstrumentRuntime(std::move(rack)));
+    const juce::String& path, const juce::String& deviceId, const double sampleRate,
+    const int blockSize, const PluginProcessingMode mode, const PluginStateSpec& persistedState,
+    juce::String& error, const PluginLoadObserver& observer, const PluginStepDispatch& pluginSteps,
+    const CancellationToken* cancellation) {
+    std::unique_ptr<Vst3InstrumentRuntime> runtime;
+    juce::String failure;
+    auto stepCancelled = false;
+    runPluginStep(pluginSteps, [&] {
+        auto rack = std::make_unique<PluginRack>();
+        if (const auto loadError =
+                rack->load(path, deviceId, sampleRate, blockSize, mode, false, observer)) {
+            failure = loadError->scope + ": " + loadError->message;
+            return;
+        }
+        if (cancellation != nullptr && cancellation->cancelled()) {
+            stepCancelled = true;
+            return;
+        }
+        if (!rack->isInstrument()) {
+            failure = "The selected VST3 is not an instrument.";
+            return;
+        }
+        if (!rack->applyPersistedState(persistedState, failure, observer)) return;
+        runtime =
+            std::unique_ptr<Vst3InstrumentRuntime>(new Vst3InstrumentRuntime(std::move(rack)));
+    });
+    if (stepCancelled)
+        error = kLoadCancelledMessage;
+    else if (runtime == nullptr)
+        error = failure;
+    return runtime;
 }
 
 void Vst3InstrumentRuntime::warmUp(const double sampleRate, const int blockSize) noexcept {

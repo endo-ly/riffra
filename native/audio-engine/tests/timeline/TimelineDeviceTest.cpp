@@ -56,7 +56,8 @@ TEST(TimelineEngineTest, GraphPublicationRestoresCanonicalMasterGainAfterPreview
     auto snapshot = makeTestSnapshot();
     snapshot.graph.masterGainDb = -12.0;
     juce::String error;
-    ASSERT_TRUE(timeline.loadSnapshot(snapshot, formatManager, 48'000.0, 32, error, false))
+    ASSERT_EQ(timeline.loadSnapshot(snapshot, formatManager, 48'000.0, 32, error, false),
+              SnapshotLoadResult::prepared)
         << error;
 
     // Act

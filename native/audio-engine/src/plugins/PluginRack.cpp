@@ -218,8 +218,9 @@ juce::AudioProcessor::BusesLayout layoutWithMainBuses(juce::AudioProcessor& proc
 
 }  // namespace
 
-std::optional<PluginLoadError> PluginRack::load(const juce::String& path, const double sampleRate,
-                                                const int blockSize,
+std::optional<PluginLoadError> PluginRack::load(const juce::String& path,
+                                                const juce::String& deviceId,
+                                                const double sampleRate, const int blockSize,
                                                 const PluginProcessingMode mode,
                                                 const bool sidechainInput,
                                                 const PluginLoadObserver& observer) {
@@ -230,6 +231,8 @@ std::optional<PluginLoadError> PluginRack::load(const juce::String& path, const 
             "VST3 bundle or file does not exist: " + path,
         };
     }
+    ScopedCrashBreadcrumb breadcrumb(
+        encodeCrashBreadcrumb({deviceId.toStdString(), path.toStdString(), {}, "load"}), true);
     if (observer) observer(LoadPhase::creating);
     const auto description = pluginDescriptionCache().findOrDescribe(file, path);
     if (!description.has_value()) {
@@ -238,6 +241,8 @@ std::optional<PluginLoadError> PluginRack::load(const juce::String& path, const 
             "No VST3 component could be described: " + path,
         };
     }
+    breadcrumb.update(encodeCrashBreadcrumb(
+        {deviceId.toStdString(), path.toStdString(), description->name.toStdString(), "load"}));
 
     juce::String instanceError;
     std::unique_ptr<juce::AudioPluginInstance> candidate;
@@ -318,9 +323,16 @@ std::optional<PluginLoadError> PluginRack::load(const juce::String& path, const 
                 : 0;
         {
             const juce::ScopedLock statusGuard(statusLock);
+            pluginDeviceId = deviceId;
             pluginPath = path;
             pluginName = description->name;
         }
+        const auto processPayload =
+            encodeCrashBreadcrumb({deviceId.toStdString(), path.toStdString(),
+                                   description->name.toStdString(), "process"});
+        processBreadcrumbLength =
+            processPayload.size() < processBreadcrumb.size() ? processPayload.size() : 0;
+        std::copy_n(processPayload.data(), processBreadcrumbLength, processBreadcrumb.data());
         preparedSampleRate.store(sampleRate, std::memory_order_release);
         preparedBlockSize.store(blockSize, std::memory_order_release);
         pluginInputChannels.store(inputChannels, std::memory_order_release);
@@ -553,12 +565,22 @@ bool PluginRack::hasPendingActivity() const noexcept {
 
 std::uint64_t PluginRack::droppedMidiEvents() const noexcept { return pendingMidi.droppedEvents(); }
 
+std::string PluginRack::crashBreadcrumbPayload(const char* const stage) const {
+    const juce::ScopedLock guard(statusLock);
+    return encodeCrashBreadcrumb(
+        {pluginDeviceId.toStdString(), pluginPath.toStdString(), pluginName.toStdString(), stage});
+}
+
 bool PluginRack::processControlBlock() noexcept {
     if (plugin == nullptr || controlBuffer.getNumSamples() <= 0) return false;
     controlBuffer.clear();
     controlMidi.clear();
     // Do not consume live MIDI, change panic state, or send this block to the mixer.
-    plugin->processBlock(controlBuffer, controlMidi);
+    {
+        const ScopedCrashBreadcrumb breadcrumb(
+            std::string_view(processBreadcrumb.data(), processBreadcrumbLength), false);
+        plugin->processBlock(controlBuffer, controlMidi);
+    }
     processedBlocks.fetch_add(1, std::memory_order_relaxed);
     completedControlSequence.store(requestedControlSequence.load(std::memory_order_acquire),
                                    std::memory_order_release);
@@ -678,7 +700,11 @@ void PluginRack::process(const float* const* inputChannelData, const int numInpu
     }
     pendingMidi.appendTo(processMidi, numSamples);
     if (transport != nullptr) setTransportPosition(*transport);
-    active->processBlock(buffer, processMidi);
+    {
+        const ScopedCrashBreadcrumb breadcrumb(
+            std::string_view(processBreadcrumb.data(), processBreadcrumbLength), false);
+        active->processBlock(buffer, processMidi);
+    }
     processedBlocks.fetch_add(1, std::memory_order_relaxed);
     completedControlSequence.store(requestedControlSequence.load(std::memory_order_acquire),
                                    std::memory_order_release);

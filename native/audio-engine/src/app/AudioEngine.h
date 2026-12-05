@@ -27,7 +27,8 @@ public:
     AudioEngine& operator=(const AudioEngine&) = delete;
 
     [[nodiscard]] int serve(std::optional<std::uint32_t> parentPid,
-                            const AudioConfiguration& startupConfiguration);
+                            const AudioConfiguration& startupConfiguration,
+                            const juce::String& crashBreadcrumbPath);
 
 private:
     juce::AudioFormatManager formatManager;

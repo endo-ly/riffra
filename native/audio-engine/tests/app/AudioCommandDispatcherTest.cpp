@@ -89,7 +89,8 @@ TEST(AudioCommandDispatcherTest, CommitAcknowledgesAndRetainsDeferredEditorUntil
         {formats, timeline, pipeline, deviceController, midiInputs, lifecycle});
     AudioCommandDispatcherTestPeer::setTrackPluginEditor(dispatcher, editor, {},
                                                          juce::String("old-device"));
-    ASSERT_TRUE(timeline.loadSnapshot(makeTestSnapshot(), formats, 48'000.0, 32, error, false))
+    ASSERT_EQ(timeline.loadSnapshot(makeTestSnapshot(), formats, 48'000.0, 32, error, false),
+              SnapshotLoadResult::prepared)
         << error;
 
     juce::WaitableEvent acknowledged;
