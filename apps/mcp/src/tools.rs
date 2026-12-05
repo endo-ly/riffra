@@ -158,9 +158,10 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "history",
-        description: "List the revisions of the active Project with its head and Score base, restore one revision as a new revision, undo the latest change, or redo it. Restoring commits the song of any revision on the line, or of the Score base, at the end of the line.",
+        description: "List the revisions of the active Project with its head and Score base, diff two revisions, restore one revision as a new revision, undo the latest change, or redo it. Diff compares revisions on the line or the Score base and lists what changed track by track; diff from \"scoreBase\" to \"head\" returns the changes not yet in score.yaml, with their Score positions. Restoring commits the song of any revision on the line, or of the Score base, at the end of the line.",
         actions: &[
             action("list", "history.list"),
+            action("diff", "history.diff"),
             action("restore", "history.restore"),
             action("undo", "history.undo"),
             action("redo", "history.redo"),

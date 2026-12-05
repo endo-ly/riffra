@@ -4,11 +4,11 @@ use crate::score::{self, ScorePlan, events::MusicalEvent};
 use crate::score_yaml::export::{ticks, to_quarters};
 use crate::score_yaml::linked::LinkedScore;
 use riffra_core::{Change, ChangeKind, ChangeSubject, CreativeSession, Origin, SongDiff, Track};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Where a note was written in the Score.
-#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScoreLocation {
     /// Score field path, such as `melodies.theme`.
@@ -24,7 +24,7 @@ pub struct ScoreLocation {
 }
 
 /// A musical position in the Score form.
-#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScorePosition {
     /// Name of the section the position is in.
@@ -42,7 +42,7 @@ pub struct ScorePosition {
 /// `from_origin` is the origin of the `from` revision; a location is known only
 /// for notes of a revision built from the linked Score file. The result holds
 /// one entry per change, in the order of [`SongDiff::changes`].
-pub fn locate_changes(
+pub(crate) fn locate_changes(
     from: &CreativeSession,
     from_origin: Origin,
     to: &CreativeSession,

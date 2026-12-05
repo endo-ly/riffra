@@ -26,9 +26,13 @@ pub(crate) mod project;
 mod session;
 mod track;
 
-/// Returns whether a read command has an external effect that requires project serialization.
+/// Returns whether a read command holds the Project writer while it runs, because
+/// it writes outside canonical state or reads the Project's revision files.
 pub(crate) fn canonical_read_requires_project_writer(command: &CanonicalCommand) -> bool {
-    matches!(command, CanonicalCommand::AssetImportMidi(_))
+    matches!(
+        command,
+        CanonicalCommand::AssetImportMidi(_) | CanonicalCommand::HistoryDiff(_)
+    )
 }
 
 /// Returns the commit source of the control request that carries `action`.
@@ -601,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn midi_import_is_a_read_command_that_still_requires_project_serialization() {
+    fn reads_with_external_effects_still_require_project_serialization() {
         let ControlCommand::Canonical(import) =
             ControlCommand::decode("asset.import-midi", json!({"path":"song.mid"})).unwrap()
         else {
@@ -609,6 +613,14 @@ mod tests {
         };
         assert_eq!(import.access(), CanonicalAccess::Read);
         assert!(super::canonical_read_requires_project_writer(&import));
+
+        let ControlCommand::Canonical(diff) =
+            ControlCommand::decode("history.diff", json!({"from":"previous","to":"head"})).unwrap()
+        else {
+            panic!("history diff is a canonical command");
+        };
+        assert_eq!(diff.access(), CanonicalAccess::Read);
+        assert!(super::canonical_read_requires_project_writer(&diff));
 
         let ControlCommand::Canonical(track_list) =
             ControlCommand::decode("track.list", json!({})).unwrap()

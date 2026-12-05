@@ -16,7 +16,7 @@ use crate::domain::music::{HarmonyEvent, MusicalFraction, MusicalPosition};
 use crate::domain::plugin::{EffectDevice, Vst3Plugin};
 use crate::domain::session::CreativeSession;
 use crate::domain::timeline::{ProjectTimebase, TimelineTick};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -36,7 +36,7 @@ pub struct SongDiff {
 }
 
 /// One changed subject.
-#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
     /// What changed.
@@ -50,7 +50,7 @@ pub struct Change {
 }
 
 /// How a subject differs between the two revisions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ChangeKind {
     /// Only the `to` revision has the subject.
@@ -62,7 +62,7 @@ pub enum ChangeKind {
 }
 
 /// One field that differs between the two revisions of a subject.
-#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldChange {
     /// camelCase field name, such as `gainDb` or `state`.
@@ -76,7 +76,7 @@ pub struct FieldChange {
 }
 
 /// A half-open tick range at the PPQ of the diff.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TickRange {
     /// First tick of the range.
@@ -86,7 +86,7 @@ pub struct TickRange {
 }
 
 /// The thing a change is about.
-#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -145,7 +145,7 @@ pub enum ChangeSubject {
 }
 
 /// The channel that hosts a device.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -162,7 +162,7 @@ pub enum DeviceOwner {
 }
 
 /// One note in absolute ticks of the diff's PPQ.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteValue {
     pub start_tick: u64,
@@ -173,7 +173,7 @@ pub struct NoteValue {
 }
 
 /// Changes shown together in a list.
-#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeGroup {
     /// Track the changes belong to, if they belong to one.

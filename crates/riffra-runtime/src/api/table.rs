@@ -298,6 +298,7 @@ control_commands! {
         SessionApply = "session.apply" (SessionApplyParams) -> BatchMutation, mutation, project;
         SessionSettingsUpdate = "session.settings.update" (SessionSettingsPatch) -> ArrangementMutation, mutation(batch), project;
         HistoryList = "history.list" (EmptyParams) -> HistoryList, read, project;
+        HistoryDiff = "history.diff" (HistoryDiffParams) -> HistoryDiff, read, project;
         Undo = "history.undo" (EmptyParams) -> ArrangementMutation, mutation, project;
         Redo = "history.redo" (EmptyParams) -> ArrangementMutation, mutation, project;
         HistoryRestore = "history.restore" (HistoryRestoreParams) -> ArrangementMutation, mutation, project;

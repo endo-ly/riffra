@@ -50,6 +50,7 @@ pub enum ControlOutput {
     InstrumentMidi(InstrumentMidiInspection),
     SessionInspection(SessionInspection),
     HistoryList(HistoryList),
+    HistoryDiff(HistoryDiff),
     RenderExport(RenderExportResult),
     RenderList(Vec<RenderHistoryEntry>),
     RenderDelete(RenderDeleteResult),
