@@ -150,4 +150,65 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     fireEvent.click(restoreButton);
     await waitFor(() => expect(api.calls).toContain('restoreHistory'));
   });
+
+  it('sets loop range, seeks to start, and plays when Listen is clicked without deselecting', async () => {
+    // Arrange: session PPQ 960, diff PPQ 480 -> bars 5–6 in diff PPQ (4*1920..6*1920) = bars 5–6 in session PPQ (4*3840..6*3840)
+    const session = defaultSession();
+    const entries = [rev(1, 'person'), rev(2, 'agent')];
+    const list: HistoryList = { entries, head: 2, scoreBase: null };
+    const diff: HistoryDiff = {
+      from: entries[0],
+      to: entries[1],
+      ppq: 480,
+      changes: [],
+      groups: [
+        {
+          trackId: null,
+          range: { startTick: 4 * 1920, endTick: 6 * 1920 },
+          changes: [],
+          notesAdded: 0,
+          notesRemoved: 0,
+          notesModified: 0,
+        },
+      ],
+    };
+    const api = createFakeNativeApi({
+      bootstrapState: {
+        canonical: canonicalState(session, undefined, defaultHistory({ head: entries[1] })),
+      },
+    });
+    const loopSpy = vi.spyOn(api, 'updateTimelineLoopRange');
+    const seekSpy = vi.spyOn(api, 'seekTimeline');
+    const playSpy = vi.spyOn(api, 'playTimeline');
+    api.setResponse('listHistory', list);
+    api.setResponse('diffHistory', diff);
+    const store = createTestSessionStore(api, {
+      session,
+      history: defaultHistory({ head: entries[1] }),
+    });
+    store.getState().workspace.toggleLowerView('history');
+
+    renderWithSession(<Harness />, { api, store });
+    await waitFor(() => expect(screen.getByText('Bars 5–6')).toBeInTheDocument());
+
+    // Act: select the group first, then click Listen
+    const groupButton = screen.getByRole('button', { name: /Bars 5–6/ });
+    fireEvent.click(groupButton);
+    expect(groupButton).toHaveAttribute('aria-pressed', 'true');
+    expect(store.getState().history.selectedGroupIndex).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Listen' }));
+
+    // Assert: loop -> seek -> play in sequence and group remains selected
+    await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(1));
+    expect(loopSpy).toHaveBeenCalledWith(true, '5:1', '7:1');
+    expect(seekSpy).toHaveBeenCalledWith(4 * 3840);
+    expect(api.calls.slice(-3)).toEqual([
+      'updateTimelineLoopRange',
+      'seekTimeline',
+      'playTimeline',
+    ]);
+    expect(store.getState().history.selectedGroupIndex).toBe(0);
+    expect(groupButton).toHaveAttribute('aria-pressed', 'true');
+  });
 });

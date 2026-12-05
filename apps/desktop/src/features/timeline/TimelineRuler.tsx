@@ -26,6 +26,7 @@ interface TimelineRulerProps {
   selectedMarkerId: string | null;
   selectedRange: TimelineRange | null;
   timeSelection: { startTick: number; endTick: number } | null;
+  changeHighlightRange?: { startTick: number; endTick: number } | null;
   onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
   onLoopHandle: (event: React.PointerEvent<HTMLSpanElement>, boundary: 'start' | 'end') => void;
   onPunchHandle?: (event: React.PointerEvent<HTMLSpanElement>, boundary: 'start' | 'end') => void;
@@ -100,6 +101,21 @@ export function TimelineRuler(props: TimelineRulerProps) {
           props.onAddMarker(tick);
         }}
       >
+        {props.changeHighlightRange && (
+          <div
+            className={styles.changeHighlight}
+            data-change-highlight="ruler"
+            aria-hidden="true"
+            style={{
+              left: props.changeHighlightRange.startTick * props.pixelsPerTick,
+              width: Math.max(
+                2,
+                (props.changeHighlightRange.endTick - props.changeHighlightRange.startTick) *
+                  props.pixelsPerTick,
+              ),
+            }}
+          />
+        )}
         {props.timeSelection && (
           <div
             className={styles.timeSelection}

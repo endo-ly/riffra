@@ -24,6 +24,7 @@ import { useTimelineDrop } from '@/features/timeline/hooks/useTimelineDrop';
 import { useTimelineShortcuts } from '@/features/timeline/hooks/useTimelineShortcuts';
 import { useTimelineTrackOperations } from '@/features/timeline/hooks/useTimelineTrackOperations';
 import { useWaveformAnalyses } from '@/features/timeline/hooks/useWaveformAnalyses';
+import { useChangeHighlight } from '@/features/history/hooks/useChangeHighlight';
 import styles from './TimelineView.module.css';
 
 interface TimelineViewProps {
@@ -142,6 +143,7 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
   });
   const unavailableClipIds = activeDiagnostics?.unavailableClipIds ?? [];
   const automationOpen = selectedTrackId !== null && Boolean(trackTargets[selectedTrackId]);
+  const changeHighlight = useChangeHighlight();
 
   return (
     <>
@@ -206,6 +208,9 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
             selectedMarkerId={ruler.selectedMarkerId}
             selectedRange={ruler.selectedRange}
             timeSelection={ruler.timeSelection}
+            changeHighlightRange={
+              changeHighlight && changeHighlight.trackId === null ? changeHighlight.range : null
+            }
             onPointerDown={ruler.seekFromRuler}
             onLoopHandle={ruler.dragLoopHandle}
             onPunchHandle={ruler.dragPunchHandle}
@@ -268,6 +273,7 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
             previewScope={previewScope}
             previewAutomation={previewAutomation}
             trackSizes={trackSizes}
+            changeHighlight={changeHighlight}
             onSetTrackSize={(trackId, size) =>
               setTrackSizes((value) => ({ ...value, [trackId]: size }))
             }

@@ -29,6 +29,7 @@ export interface TimelineTrackProps {
   timelineWidth: number;
   pixelsPerTick: number;
   trackSize: TrackSize;
+  changeHighlightRange?: { startTick: number; endTick: number };
   onCommit: EditorCommit;
   onDrop: (event: React.DragEvent, trackId: string, trackKind: Track['kind']) => void;
   onContextMenu?: (event: React.MouseEvent, trackId: string, tick: number) => void;

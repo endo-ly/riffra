@@ -1,15 +1,22 @@
 import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useSession } from '@/session/session-context';
+import type { ChangeGroup } from '@/model/generated';
+import { tickToMusicalPosition } from '@/model/time-format';
+import { useSession, useSessionContext } from '@/session/session-context';
 import { historyDiffCacheKey } from '@/session/slices/history';
 import { ChangeList } from './ChangeList';
 import styles from './History.module.css';
+import { rescaleTick } from './model/change-label';
 import { buildRevisionRows } from './model/revision-rows';
 import { RevisionList } from './RevisionList';
 
 export function HistoryPanel() {
+  const { api } = useSessionContext();
   const session = useSession((state) => state.project.boot!.canonical.session);
   const headNumber = useSession((state) => state.project.boot!.canonical.history.head.number);
+  const commit = useSession((state) => state.commit);
+  const seek = useSession((state) => state.transport.seek);
+  const play = useSession((state) => state.transport.play);
   const {
     list,
     listLoading,
@@ -65,6 +72,23 @@ export function HistoryPanel() {
     return diffCache[historyDiffCacheKey(selectedRow.diff.fromNumber, selectedRow.diff.to)] ?? null;
   }, [selectedRow, diffCache]);
 
+  const listenToGroup = async (group: ChangeGroup, index: number) => {
+    if (!activeDiff) return;
+    selectGroup(index);
+    const sessionPpq = session.arrangement.timebase.ppq;
+    const startTick = Math.max(0, rescaleTick(group.range.startTick, activeDiff.ppq, sessionPpq));
+    const endTick = Math.max(
+      startTick + 1,
+      rescaleTick(group.range.endTick, activeDiff.ppq, sessionPpq),
+    );
+    const start = tickToMusicalPosition(startTick, session.arrangement.timebase);
+    const end = tickToMusicalPosition(endTick, session.arrangement.timebase);
+    const updated = await commit(api.updateTimelineLoopRange(true, start, end));
+    if (!updated) return;
+    await seek(startTick);
+    await play();
+  };
+
   return (
     <div className={styles.panel} aria-label="History">
       <RevisionList
@@ -87,6 +111,9 @@ export function HistoryPanel() {
         error={diffError}
         selectedGroupIndex={selectedGroupIndex}
         onSelectGroup={selectGroup}
+        onListen={(group, index) => {
+          void listenToGroup(group, index);
+        }}
       />
     </div>
   );

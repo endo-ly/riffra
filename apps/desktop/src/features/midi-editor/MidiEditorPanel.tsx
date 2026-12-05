@@ -34,6 +34,10 @@ import { useMidiEditorViewport } from '@/features/midi-editor/hooks/useMidiEdito
 import { useMidiPreview } from '@/features/midi-editor/hooks/useMidiPreview';
 import { useNoteDrag } from '@/features/midi-editor/hooks/useNoteDrag';
 import { useNoteEditing } from '@/features/midi-editor/hooks/useNoteEditing';
+import {
+  matchMidiClipChangeHighlight,
+  useChangeHighlight,
+} from '@/features/history/hooks/useChangeHighlight';
 import styles from './MidiEditorPanel.module.css';
 
 type MidiEditorTool = 'pointer' | 'draw';
@@ -74,6 +78,11 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
   const warnedNoteIds = useMemo(
     () => new Set(inspection?.warnings.map((warning) => warning.noteId) ?? []),
     [inspection],
+  );
+  const changeHighlight = useChangeHighlight();
+  const { highlightedNoteIds, beforeNotes: changeBeforeNotes } = useMemo(
+    () => matchMidiClipChangeHighlight(changeHighlight, clip),
+    [changeHighlight, clip],
   );
   const startGesture = usePointerGesture();
   const editorRef = useRef<HTMLDivElement>(null);
@@ -355,6 +364,8 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
               notes={notes}
               dragging={dragging}
               warnedNoteIds={warnedNoteIds}
+              highlightedNoteIds={highlightedNoteIds}
+              changeBeforeNotes={changeBeforeNotes}
               noteBox={noteBox}
               handlePointerDown={handlePointerDown}
               suppressNoteClickRef={suppressNoteClickRef}

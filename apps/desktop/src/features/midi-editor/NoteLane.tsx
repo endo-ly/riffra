@@ -10,6 +10,7 @@ import {
   PITCH_LOW,
 } from '@/features/midi-editor/model/pitch-grid';
 import type { MidiGhostNote } from '@/features/midi-editor/model/ghost-notes';
+import type { MidiClipBeforeNote } from '@/features/history/hooks/useChangeHighlight';
 import type { useNoteDrag } from '@/features/midi-editor/hooks/useNoteDrag';
 import styles from './NoteLane.module.css';
 import sharedStyles from './MidiEditorPanel.module.css';
@@ -56,6 +57,8 @@ interface NoteLaneProps {
   notes: MidiNote[];
   dragging: ReturnType<typeof useNoteDrag>['dragging'];
   warnedNoteIds: Set<string>;
+  highlightedNoteIds: ReadonlySet<string>;
+  changeBeforeNotes: MidiClipBeforeNote[];
   noteBox: (note: MidiNote) => CSSProperties;
   handlePointerDown: ReturnType<typeof useNoteDrag>['handlePointerDown'];
   suppressNoteClickRef: ReturnType<typeof useNoteDrag>['suppressNoteClickRef'];
@@ -93,6 +96,8 @@ export function NoteLane({
   notes,
   dragging,
   warnedNoteIds,
+  highlightedNoteIds,
+  changeBeforeNotes,
   noteBox,
   handlePointerDown,
   suppressNoteClickRef,
@@ -228,6 +233,22 @@ export function NoteLane({
             }
           />
         ))}
+      {changeBeforeNotes
+        .filter((before) => before.pitch >= PITCH_LOW && before.pitch < PITCH_HIGH)
+        .map((before) => (
+          <div
+            key={before.key}
+            data-change-before-note
+            aria-hidden="true"
+            className={styles.changeBeforeNote}
+            style={{
+              left: before.startTick * pixelsPerTick,
+              top: pitchRowTop(before.pitch, rowHeight),
+              width: Math.max(4, before.durationTicks * pixelsPerTick),
+              height: rowHeight - 1,
+            }}
+          />
+        ))}
       {pitchRows.map((pitch) => (
         <div
           key={pitch}
@@ -251,6 +272,7 @@ export function NoteLane({
               }
               data-note-id={note.id}
               data-midi-warning={warnedNoteIds.has(note.id) || undefined}
+              data-change-highlighted={highlightedNoteIds.has(note.id) || undefined}
               className={`${styles.note} ${preview ? styles.dragging : ''} ${selectedNoteIds.has(note.id) ? styles.selected : ''}`}
               style={noteBox(visibleNote)}
               onPointerDown={(event) => handlePointerDown(event, note, 'move')}

@@ -183,31 +183,45 @@
 }
 
 .changeItem {
-  display: grid;
-  grid-template-columns: minmax(88px, 140px) minmax(76px, auto) minmax(0, 1fr);
+  display: flex;
   align-items: center;
-  gap: var(--space-3);
-  width: 100%;
-  padding: var(--space-1-5) var(--space-2-5);
-  color: inherit;
-  font-size: var(--font-size-small);
-  text-align: left;
-  background: transparent;
+  gap: var(--space-1);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  cursor: pointer;
   transition:
     background-color var(--duration-fast),
     border-color var(--duration-fast);
 }
 
-.changeItem:hover {
+.changeItem[data-selected='true'] {
+  background: color-mix(in srgb, var(--color-status-warning) 12%, var(--color-bg-surface));
+  border-color: color-mix(in srgb, var(--color-status-warning) 45%, transparent);
+}
+
+.changeItem:not([data-selected='true']):hover {
   background: var(--color-bg-surface);
 }
 
-.changeItem[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--color-status-warning) 12%, var(--color-bg-surface));
-  border-color: color-mix(in srgb, var(--color-status-warning) 45%, transparent);
+.changeButton {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(88px, 140px) minmax(76px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1-5) var(--space-2-5);
+  color: inherit;
+  font-size: var(--font-size-small);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.listenButton {
+  flex: 0 0 auto;
+  margin-right: var(--space-1);
 }
 
 .changeSubject {

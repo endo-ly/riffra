@@ -68,8 +68,9 @@ const FIELD_SPECS: Record<string, FieldSpec> = {
   points: { label: 'Points' },
 };
 
-function rescaleTick(tick: number, fromPpq: number, toPpq: number): number {
-  return fromPpq === toPpq ? tick : Math.round((tick * toPpq) / fromPpq);
+export function rescaleTick(tick: number, fromPpq: number, toPpq: number): number {
+  if (fromPpq <= 0 || fromPpq === toPpq) return tick;
+  return Math.round((tick * toPpq) / fromPpq);
 }
 
 /** Computes the song end tick in `session`'s timebase, matching `entire_arrangement_end_tick`. */

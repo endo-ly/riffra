@@ -1,4 +1,5 @@
-import type { CreativeSession, HistoryDiff } from '@/model/generated';
+import type { ChangeGroup, CreativeSession, HistoryDiff } from '@/model/generated';
+import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import styles from './History.module.css';
@@ -18,6 +19,7 @@ interface ChangeListProps {
   error: string | null;
   selectedGroupIndex: number | null;
   onSelectGroup: (index: number | null) => void;
+  onListen: (group: ChangeGroup, index: number) => void;
 }
 
 export function ChangeList({
@@ -28,6 +30,7 @@ export function ChangeList({
   error,
   selectedGroupIndex,
   onSelectGroup,
+  onListen,
 }: ChangeListProps) {
   const songEndTick = sessionEndTick(session);
 
@@ -74,16 +77,29 @@ export function ChangeList({
             });
             const summary = formatGroupSummary(group, diff, session);
             return (
-              <li key={`${group.trackId ?? 'song'}:${group.range.startTick}:${index}`}>
+              <li
+                key={`${group.trackId ?? 'song'}:${group.range.startTick}:${index}`}
+                className={styles.changeItem}
+                data-selected={selected || undefined}
+              >
                 <button
                   type="button"
-                  className={styles.changeItem}
+                  className={styles.changeButton}
                   aria-pressed={selected}
                   onClick={() => onSelectGroup(selected ? null : index)}
                 >
                   <span className={styles.changeSubject}>{subject}</span>
                   <span className={styles.changeRange}>{barRange}</span>
                   <span className={styles.changeSummary}>{summary}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`${controls.smallButton} ${styles.listenButton}`}
+                  title={`Listen to ${subject} (${barRange})`}
+                  onClick={() => onListen(group, index)}
+                >
+                  <Icon name="play" />
+                  <span>Listen</span>
                 </button>
               </li>
             );

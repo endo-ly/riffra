@@ -89,6 +89,21 @@ export function TrackLane(props: TimelineTrackProps) {
           onContextMenu={props.onMidiClipContextMenu}
         />
       ))}
+      {props.changeHighlightRange && (
+        <div
+          className={styles.changeHighlight}
+          data-change-highlight="lane"
+          aria-hidden="true"
+          style={{
+            left: props.changeHighlightRange.startTick * props.pixelsPerTick,
+            width: Math.max(
+              2,
+              (props.changeHighlightRange.endTick - props.changeHighlightRange.startTick) *
+                props.pixelsPerTick,
+            ),
+          }}
+        />
+      )}
     </div>
   );
 }

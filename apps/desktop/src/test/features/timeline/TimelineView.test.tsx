@@ -18,7 +18,12 @@ import { useWaveformAnalyses } from '@/features/timeline/hooks/useWaveformAnalys
 import { useClipInteractions } from '@/features/timeline/hooks/useClipInteractions';
 import { TestSessionProvider } from '@/test/support/session-provider';
 import { renderWithSession } from '@/test/support/session-provider';
-import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fixtures';
+import {
+  canonicalState,
+  defaultHistory,
+  defaultSession,
+  defaultWork,
+} from '@/native/preview/fixtures';
 import { DEFAULT_TRACK_WORK } from '@/model/work';
 import { toAssetId } from '@/model/asset-id';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
@@ -946,5 +951,68 @@ describe('TimelineView', () => {
 
     await waitFor(() => expect(api.calls).toContain('removeMarker'));
     await waitFor(() => expect(screen.queryByText('Verse')).not.toBeInTheDocument());
+  });
+
+  it('renders a change highlight band on the target track lane or ruler when a History group is selected', async () => {
+    // Arrange
+    const session = defaultSession();
+    session.arrangement.tracks.push(mergeTrack('track:bass', 'instrument'));
+    const entries = [
+      { number: 1, createdAtMs: 1000, origin: 'person' as const, action: 'edit' },
+      { number: 2, createdAtMs: 2000, origin: 'agent' as const, action: 'edit' },
+    ];
+    const api = createFakeNativeApi({
+      bootstrapState: {
+        canonical: canonicalState(session, undefined, defaultHistory({ head: entries[1] })),
+      },
+    });
+    api.setResponse('listHistory', { entries, head: 2, scoreBase: null });
+    api.setResponse('diffHistory', {
+      from: entries[0],
+      to: entries[1],
+      ppq: 960,
+      changes: [],
+      groups: [
+        {
+          trackId: 'track:bass',
+          range: { startTick: 3840, endTick: 7680 },
+          changes: [],
+          notesAdded: 1,
+          notesRemoved: 0,
+          notesModified: 0,
+        },
+        {
+          trackId: null,
+          range: { startTick: 0, endTick: 3840 },
+          changes: [],
+          notesAdded: 0,
+          notesRemoved: 0,
+          notesModified: 0,
+        },
+      ],
+    });
+    const { container, store } = renderWorkspace(api, { session });
+    await store.getState().history.refreshList();
+    act(() => {
+      store.getState().workspace.toggleLowerView('history');
+      store.getState().history.selectGroup(0);
+    });
+
+    // Assert: track group highlights only that track's lane
+    await waitFor(() =>
+      expect(
+        container.querySelector('[data-track-id="track:bass"] [data-change-highlight="lane"]'),
+      ).toBeInTheDocument(),
+    );
+    expect(container.querySelector('[data-change-highlight="ruler"]')).not.toBeInTheDocument();
+
+    // Act & Assert: song-level group highlights the ruler instead
+    act(() => store.getState().history.selectGroup(1));
+    expect(container.querySelector('[data-change-highlight="ruler"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-change-highlight="lane"]')).not.toBeInTheDocument();
+
+    // Act & Assert: deselect clears highlight
+    act(() => store.getState().history.selectGroup(null));
+    expect(container.querySelector('[data-change-highlight]')).not.toBeInTheDocument();
   });
 });
