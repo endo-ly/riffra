@@ -599,6 +599,24 @@ class FakeNativeControls {
           warnings: [],
         });
       }
+      case 'listHistory': {
+        const history = this.bootstrapState.canonical.history;
+        return Promise.resolve({
+          entries: [history.head],
+          head: history.head.number,
+          scoreBase: history.scoreBase,
+        });
+      }
+      case 'diffHistory': {
+        const head = this.bootstrapState.canonical.history.head;
+        return Promise.resolve({
+          from: head,
+          to: head,
+          ppq: this.bootstrapState.canonical.session.arrangement.timebase.ppq,
+          changes: [],
+          groups: [],
+        });
+      }
       case 'getVisualSnapshot':
         return Promise.resolve(null);
       case 'exportVisual':
@@ -904,6 +922,7 @@ const arrangementMutationMethodNames = new Set<keyof NativeApi>([
   'relinkMissingDependency',
   'undoSession',
   'redoSession',
+  'restoreHistory',
   'updateSessionSettings',
   'disableMissingPlugin',
   'replaceMissingTrackPlugin',

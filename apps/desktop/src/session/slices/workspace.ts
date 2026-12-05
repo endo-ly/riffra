@@ -3,7 +3,7 @@ import type { EditorSelection } from '@/model/editor-selection';
 import { automationOwner } from '@/model/automation';
 import type { ColorMode } from '@riffra/visual-renderer';
 
-export type LowerPanelView = 'midiEditor' | 'devices' | 'mixer' | 'playSurface';
+export type LowerPanelView = 'midiEditor' | 'devices' | 'mixer' | 'playSurface' | 'history';
 export type WorkspaceLowerView = 'closed' | LowerPanelView;
 export type WorkspaceViewMode = 'edit' | 'showcase';
 /** The screen shape Showcase draws in: the work area, or a fixed video frame. */

@@ -6,6 +6,7 @@ import type { useLivePlay } from '@/features/live-input/hooks/useLivePlay';
 import { PlaySurface } from '@/features/live-input/PlaySurface';
 import { MidiEditorPanel } from '@/features/midi-editor/MidiEditorPanel';
 import { DevicesPanel } from '@/features/devices/DevicesPanel';
+import { HistoryPanel } from '@/features/history/HistoryPanel';
 import { MixerPanel } from '@/features/mixer/MixerPanel';
 import { Icon } from '@/shared/ui/Icon';
 import { ToolbarButton } from '@/shared/ui/Toolbar';
@@ -27,6 +28,7 @@ const LOWER_TABS: LowerTab[] = [
   { view: 'devices', label: 'Devices', icon: 'module' },
   { view: 'mixer', label: 'Mixer', icon: 'mixer' },
   { view: 'playSurface', label: 'Play', icon: 'keys' },
+  { view: 'history', label: 'History', icon: 'history' },
 ];
 
 interface WorkspaceLowerAreaProps {
@@ -36,6 +38,7 @@ interface WorkspaceLowerAreaProps {
   height: number;
   collapsed: boolean;
   maximized: boolean;
+  hasUnreadRevisions: boolean;
   onSelectTab: (view: LowerPanelView) => void;
   onCollapsedChange: (collapsed: boolean) => void;
   onHeightChange: (height: number) => void;
@@ -49,6 +52,7 @@ function LowerAreaLayout({
   height,
   collapsed,
   maximized,
+  hasUnreadRevisions,
   onSelectTab,
   onCollapsedChange,
   onHeightChange,
@@ -105,6 +109,9 @@ function LowerAreaLayout({
               >
                 <Icon name={tab.icon} />
                 <span>{tab.label}</span>
+                {tab.view === 'history' && hasUnreadRevisions && (
+                  <span className={styles.unreadDot} aria-label="Unread revisions" />
+                )}
               </button>
             );
           })}
@@ -159,6 +166,7 @@ export function WorkspaceLowerArea({
     })),
   );
   const arrangement = useSession((state) => state.project.boot!.canonical.session.arrangement);
+  const hasUnreadRevisions = useSession((state) => state.history.hasUnreadRevisions);
 
   const selectTab = (nextView: LowerPanelView) => {
     if (lower.view === nextView && !lower.collapsed) {
@@ -233,6 +241,7 @@ export function WorkspaceLowerArea({
       height={lower.height}
       collapsed={lower.collapsed}
       maximized={lower.maximized}
+      hasUnreadRevisions={hasUnreadRevisions}
       onSelectTab={selectTab}
       onCollapsedChange={setLowerCollapsed}
       onHeightChange={setLowerHeight}
@@ -243,6 +252,7 @@ export function WorkspaceLowerArea({
         {lower.view === 'midiEditor' && <MidiEditorPanel />}
         {lower.view === 'devices' && <DevicesPanel />}
         {lower.view === 'mixer' && <MixerPanel />}
+        {lower.view === 'history' && <HistoryPanel />}
       </>
     </LowerAreaLayout>
   );

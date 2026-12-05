@@ -1,0 +1,131 @@
+import type { HistoryList, Origin, RevisionMeta, RevisionRef } from '@/model/generated';
+
+export interface RevisionRow {
+  /** Stable identifier: `rev:<number>` for single rows, `run:<earliestNumber>` for collapsed runs. */
+  id: string;
+  kind: 'single' | 'group';
+  origin: Origin;
+  /** Key of the consecutive same-origin run this row belongs to when the run has multiple revisions. */
+  runKey: string | null;
+  runCount: number;
+  /** True on a collapsed group row or the newest row of an expanded run. */
+  isRunStart: boolean;
+  expanded: boolean;
+  /** Latest revision represented by this row (or the single revision itself). */
+  revision: RevisionMeta;
+  /** Earliest revision represented by this row (or the single revision itself). */
+  earliestRevision: RevisionMeta;
+  /** Revisions represented by this row, newest first. */
+  revisions: RevisionMeta[];
+  isCurrent: boolean;
+  isScoreBase: boolean;
+  /** Revision number to restore, or `null` when this row contains the current head revision. */
+  restoreRevision: number | null;
+  diff: {
+    from: RevisionRef | null;
+    to: number;
+    fromNumber: number | null;
+  };
+}
+
+const ORIGIN_LABELS: Record<Origin, string> = {
+  person: 'You',
+  agent: 'Agent',
+  scoreFile: 'score.yaml',
+};
+
+export function originLabel(origin: Origin): string {
+  return ORIGIN_LABELS[origin];
+}
+
+/**
+ * Builds newest-first rows from `HistoryList`, collapsing consecutive revisions
+ * with the same `origin` unless their run key is present in `expandedRuns`.
+ */
+export function buildRevisionRows(
+  list: HistoryList,
+  expandedRuns: Iterable<string> = [],
+): RevisionRow[] {
+  const { entries, head, scoreBase } = list;
+  if (entries.length === 0) return [];
+
+  const expanded = expandedRuns instanceof Set ? expandedRuns : new Set(expandedRuns);
+  const runs: { start: number; end: number }[] = [];
+
+  for (let index = 0; index < entries.length; index++) {
+    const previousRun = runs[runs.length - 1];
+    if (previousRun && entries[previousRun.start].origin === entries[index].origin) {
+      previousRun.end = index;
+    } else {
+      runs.push({ start: index, end: index });
+    }
+  }
+
+  const rows: RevisionRow[] = [];
+  for (let runIndex = runs.length - 1; runIndex >= 0; runIndex--) {
+    const { start, end } = runs[runIndex];
+    const runCount = end - start + 1;
+    const runKey = runCount > 1 ? `run:${entries[start].number}` : null;
+    const isExpanded = runKey !== null && expanded.has(runKey);
+
+    if (runKey !== null && !isExpanded) {
+      const revisions = entries.slice(start, end + 1).reverse();
+      const latest = revisions[0];
+      const earliest = revisions[revisions.length - 1];
+      const fromNumber = start > 0 ? entries[start - 1].number : null;
+      const isCurrent = revisions.some((entry) => entry.number === head);
+      const isScoreBase =
+        scoreBase !== null && revisions.some((entry) => entry.number === scoreBase.number);
+      rows.push({
+        id: runKey,
+        kind: 'group',
+        origin: latest.origin,
+        runKey,
+        runCount,
+        isRunStart: true,
+        expanded: false,
+        revision: latest,
+        earliestRevision: earliest,
+        revisions,
+        isCurrent,
+        isScoreBase,
+        restoreRevision: isCurrent ? null : latest.number,
+        diff: {
+          from: fromNumber,
+          to: latest.number,
+          fromNumber,
+        },
+      });
+      continue;
+    }
+
+    for (let index = end; index >= start; index--) {
+      const entry = entries[index];
+      const fromNumber = index > 0 ? entries[index - 1].number : null;
+      const isCurrent = entry.number === head;
+      const isScoreBase = scoreBase !== null && entry.number === scoreBase.number;
+      rows.push({
+        id: `rev:${entry.number}`,
+        kind: 'single',
+        origin: entry.origin,
+        runKey,
+        runCount,
+        isRunStart: runCount > 1 && index === end,
+        expanded: runCount > 1,
+        revision: entry,
+        earliestRevision: entry,
+        revisions: [entry],
+        isCurrent,
+        isScoreBase,
+        restoreRevision: isCurrent ? null : entry.number,
+        diff: {
+          from: fromNumber !== null ? 'previous' : null,
+          to: entry.number,
+          fromNumber,
+        },
+      });
+    }
+  }
+
+  return rows;
+}

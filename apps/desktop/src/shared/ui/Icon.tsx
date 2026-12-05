@@ -56,6 +56,8 @@ export function Icon({ name, className }: { name: string; className?: string }) 
     inspector: 'M3 4h18v16H3V4Zm2 2v12h9V6H5Zm11 0v12h3V6h-3Z',
     route:
       'M5 4a3 3 0 0 1 1 5.83V11h7a3 3 0 0 0 3-3V6h-2l3-3 3 3h-2v2a5 5 0 0 1-5 5H6v1.17A3 3 0 1 1 4 14.17V9.83A3 3 0 0 1 5 4Z',
+    history:
+      'M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.95 8.95 0 0 0 13 21a9 9 0 0 0 0-18Zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12Z',
   };
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" className={className}>
