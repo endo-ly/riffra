@@ -21,6 +21,7 @@ const METRONOME_SOUNDS: { sound: MetronomeSound; label: string }[] = [
 export function TransportControls() {
   const { api, commit } = useSessionContext();
   const session = useSession((state) => state.project.boot!.canonical.session);
+  const work = useSession((state) => state.project.boot!.canonical.work);
   const transport = useSession((state) => state.transport);
   const recording = useSession((state) => state.recording);
   const audioRecording = useSession((state) => state.audio.status.recording);
@@ -184,12 +185,12 @@ export function TransportControls() {
       <div className={styles.transportGroup}>
         <button
           type="button"
-          className={session.arrangement.loopRange.enabled ? styles.toggleActive : undefined}
-          aria-pressed={session.arrangement.loopRange.enabled}
+          className={work.loopRange.enabled ? styles.toggleActive : undefined}
+          aria-pressed={work.loopRange.enabled}
           aria-label="Toggle loop"
-          title={session.arrangement.loopRange.enabled ? 'Disable loop' : 'Enable loop'}
+          title={work.loopRange.enabled ? 'Disable loop' : 'Enable loop'}
           onClick={() => {
-            const range = session.arrangement.loopRange;
+            const range = work.loopRange;
             const timebase = session.arrangement.timebase;
             const barTicks =
               (session.arrangement.timebase.ppq *
@@ -212,11 +213,11 @@ export function TransportControls() {
         </button>
         <button
           type="button"
-          className={session.settings.metronomeEnabled ? styles.toggleActive : undefined}
-          aria-pressed={session.settings.metronomeEnabled}
+          className={work.metronomeEnabled ? styles.toggleActive : undefined}
+          aria-pressed={work.metronomeEnabled}
           aria-label="Toggle metronome"
-          title={`${session.settings.metronomeEnabled ? 'Disable' : 'Enable'} metronome (right-click for sound)`}
-          onClick={() => updateSettings({ metronomeEnabled: !session.settings.metronomeEnabled })}
+          title={`${work.metronomeEnabled ? 'Disable' : 'Enable'} metronome (right-click for sound)`}
+          onClick={() => updateSettings({ metronomeEnabled: !work.metronomeEnabled })}
           onContextMenu={(event) => {
             event.preventDefault();
             setMetronomeMenu({ x: event.clientX, y: event.clientY });
@@ -226,19 +227,20 @@ export function TransportControls() {
         </button>
         <button
           type="button"
-          className={clsx(
-            styles.countInButton,
-            session.settings.countInBeats > 0 && styles.toggleActive,
-          )}
-          aria-pressed={session.settings.countInBeats > 0}
-          aria-label={`Count-in: ${describeCountIn(session)}`}
-          title={`Count-in: ${describeCountIn(session)}`}
-          onClick={() => updateSettings({ countInBeats: nextCountInBeats(session) })}
+          className={clsx(styles.countInButton, work.countInBeats > 0 && styles.toggleActive)}
+          aria-pressed={work.countInBeats > 0}
+          aria-label={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
+          title={`Count-in: ${describeCountIn(work.countInBeats, session.arrangement.timebase)}`}
+          onClick={() =>
+            updateSettings({
+              countInBeats: nextCountInBeats(work.countInBeats, session.arrangement.timebase),
+            })
+          }
         >
           <TransportIcon name="countIn" />
-          {session.settings.countInBeats > 0 && (
+          {work.countInBeats > 0 && (
             <span className={styles.countInBadge} aria-hidden="true">
-              {countInBadge(session)}
+              {countInBadge(work.countInBeats, session.arrangement.timebase)}
             </span>
           )}
         </button>
@@ -249,7 +251,7 @@ export function TransportControls() {
           y={metronomeMenu.y}
           items={METRONOME_SOUNDS.map(({ sound, label }) => ({
             label,
-            checked: session.settings.metronomeSound === sound,
+            checked: work.metronomeSound === sound,
             onClick: () => updateSettings({ metronomeSound: sound }),
           }))}
           onClose={() => setMetronomeMenu(null)}

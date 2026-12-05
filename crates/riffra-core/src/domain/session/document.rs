@@ -1,226 +1,335 @@
-//! The persisted form of a [`CreativeSession`].
+//! The persisted documents of a Project: revisions, the work state, the
+//! history index, and the session of a `.riffra` package.
 //!
-//! A session document is `{"schemaVersion": 3, "session": {...}}`. The version
-//! is read before the session, so a document written in another format is
-//! reported as such instead of as a corrupt session.
-//!
-//! Version 3 moved plugin state out of the document into content-addressed
-//! blobs. A build that predates it must reject the document instead of handing
-//! a reference to a plugin, so the version is written even though the JSON
-//! shape is otherwise unchanged.
+//! Every document is `{"schemaVersion": 4, ...}`. The version is read before
+//! the body, so a document written in another format is reported as such
+//! instead of as a corrupt one.
 
 use super::CreativeSession;
-use serde::{Deserialize, Serialize};
+use crate::domain::revision::{HistoryIndex, RevisionMeta, RevisionNumber};
+use crate::domain::work::WorkState;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
 use thiserror::Error;
 
-/// The current session document schema written by this build.
-pub const SESSION_SCHEMA_VERSION: u32 = 3;
+/// The document schema written and read by this build.
+pub const DOCUMENT_SCHEMA_VERSION: u32 = 4;
 
-/// The oldest session document schema this build still reads.
-pub const MIN_SESSION_SCHEMA_VERSION: u32 = 2;
-
-/// Whether a document of `version` can be read by this build.
-pub fn is_supported_schema_version(version: u32) -> bool {
-    (MIN_SESSION_SCHEMA_VERSION..=SESSION_SCHEMA_VERSION).contains(&version)
+/// What one revision refers to outside its own document, recorded when the
+/// revision is written so that collection never reads revisions again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RevisionRefs {
+    /// SHA-256 of every blob the revision refers to.
+    pub blobs: Vec<String>,
+    /// IDs of the Tracks and Buses the revision has.
+    pub ids: Vec<String>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SessionDocument<'a> {
+struct RevisionDocument<'a> {
     schema_version: u32,
+    meta: &'a RevisionMeta,
     session: &'a CreativeSession,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct OwnedRevisionDocument {
+    #[serde(rename = "schemaVersion")]
+    _schema_version: u32,
+    meta: RevisionMeta,
+    session: CreativeSession,
+}
+
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SessionDocumentVersion {
-    schema_version: Option<u32>,
+struct WorkDocument<'a> {
+    schema_version: u32,
+    work: &'a WorkState,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct OwnedSessionDocument {
+struct OwnedWorkDocument {
+    #[serde(rename = "schemaVersion")]
+    _schema_version: u32,
+    work: WorkState,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryDocument<'a> {
+    schema_version: u32,
+    history: &'a HistoryIndex,
+    revisions: &'a BTreeMap<RevisionNumber, RevisionRefs>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct OwnedHistoryDocument {
+    #[serde(rename = "schemaVersion")]
+    _schema_version: u32,
+    history: HistoryIndex,
+    revisions: BTreeMap<RevisionNumber, RevisionRefs>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackageDocument<'a> {
+    schema_version: u32,
+    session: &'a CreativeSession,
+    work: &'a WorkState,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct OwnedPackageDocument {
     #[serde(rename = "schemaVersion")]
     _schema_version: u32,
     session: CreativeSession,
+    work: WorkState,
 }
 
-/// A session document that cannot be read by this build.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DocumentVersion {
+    schema_version: Option<u32>,
+}
+
+/// A document that cannot be read by this build.
 #[derive(Debug, Error)]
-pub enum SessionDocumentError {
+pub enum DocumentError {
     #[error(
-        "unsupported session schema version: found {}, expected {expected}",
+        "unsupported document schema version: found {}, expected {expected}",
         found.map_or_else(|| "none".to_owned(), |version| version.to_string())
     )]
     UnsupportedSchemaVersion { found: Option<u32>, expected: u32 },
-    #[error("invalid session document: {0}")]
+    #[error("invalid document: {0}")]
     Invalid(#[from] serde_json::Error),
 }
 
-/// Encodes a session as a versioned session document.
+fn decode<T: DeserializeOwned>(payload: &[u8]) -> Result<T, DocumentError> {
+    let found = serde_json::from_slice::<DocumentVersion>(payload)?.schema_version;
+    if found != Some(DOCUMENT_SCHEMA_VERSION) {
+        return Err(DocumentError::UnsupportedSchemaVersion {
+            found,
+            expected: DOCUMENT_SCHEMA_VERSION,
+        });
+    }
+    Ok(serde_json::from_slice(payload)?)
+}
+
+/// Encodes one revision.
 ///
 /// # Errors
 ///
-/// Returns a JSON error when the session cannot be encoded.
-pub fn serialize_session_document(session: &CreativeSession) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec_pretty(&SessionDocument {
-        schema_version: SESSION_SCHEMA_VERSION,
+/// Returns a JSON error when the document cannot be encoded.
+pub fn serialize_revision(
+    meta: &RevisionMeta,
+    session: &CreativeSession,
+) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec_pretty(&RevisionDocument {
+        schema_version: DOCUMENT_SCHEMA_VERSION,
+        meta,
         session,
     })
 }
 
-/// Decodes a session document in the current schema.
+/// Decodes one revision.
 ///
 /// # Errors
 ///
-/// Returns [`SessionDocumentError::UnsupportedSchemaVersion`] when the version
-/// is missing or unsupported, and
-/// [`SessionDocumentError::Invalid`] when the document is not valid JSON or
-/// the session does not match the schema.
-pub fn deserialize_session_document(
+/// Returns [`DocumentError::UnsupportedSchemaVersion`] when the version is
+/// missing or not the current one, and [`DocumentError::Invalid`] when the
+/// document does not match the schema.
+pub fn deserialize_revision(
     payload: &[u8],
-) -> Result<CreativeSession, SessionDocumentError> {
-    let version = serde_json::from_slice::<SessionDocumentVersion>(payload)?.schema_version;
-    match version {
-        Some(version) if is_supported_schema_version(version) => {
-            Ok(serde_json::from_slice::<OwnedSessionDocument>(payload)?.session)
-        }
-        _ => Err(SessionDocumentError::UnsupportedSchemaVersion {
-            found: version,
-            expected: SESSION_SCHEMA_VERSION,
-        }),
-    }
+) -> Result<(RevisionMeta, CreativeSession), DocumentError> {
+    let document = decode::<OwnedRevisionDocument>(payload)?;
+    Ok((document.meta, document.session))
+}
+
+/// Encodes a work state.
+///
+/// # Errors
+///
+/// Returns a JSON error when the document cannot be encoded.
+pub fn serialize_work(work: &WorkState) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec_pretty(&WorkDocument {
+        schema_version: DOCUMENT_SCHEMA_VERSION,
+        work,
+    })
+}
+
+/// Decodes a work state.
+///
+/// # Errors
+///
+/// Returns the same errors as [`deserialize_revision`].
+pub fn deserialize_work(payload: &[u8]) -> Result<WorkState, DocumentError> {
+    Ok(decode::<OwnedWorkDocument>(payload)?.work)
+}
+
+/// Encodes the history index with what each revision refers to.
+///
+/// # Errors
+///
+/// Returns a JSON error when the document cannot be encoded.
+pub fn serialize_history(
+    history: &HistoryIndex,
+    revisions: &BTreeMap<RevisionNumber, RevisionRefs>,
+) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec_pretty(&HistoryDocument {
+        schema_version: DOCUMENT_SCHEMA_VERSION,
+        history,
+        revisions,
+    })
+}
+
+/// Decodes the history index and what each revision refers to.
+///
+/// # Errors
+///
+/// Returns the same errors as [`deserialize_revision`].
+pub fn deserialize_history(
+    payload: &[u8],
+) -> Result<(HistoryIndex, BTreeMap<RevisionNumber, RevisionRefs>), DocumentError> {
+    let document = decode::<OwnedHistoryDocument>(payload)?;
+    Ok((document.history, document.revisions))
+}
+
+/// Encodes the session and work state of a `.riffra` package.
+///
+/// # Errors
+///
+/// Returns a JSON error when the document cannot be encoded.
+pub fn serialize_package_session(
+    session: &CreativeSession,
+    work: &WorkState,
+) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec_pretty(&PackageDocument {
+        schema_version: DOCUMENT_SCHEMA_VERSION,
+        session,
+        work,
+    })
+}
+
+/// Decodes the session and work state of a `.riffra` package.
+///
+/// # Errors
+///
+/// Returns the same errors as [`deserialize_revision`].
+pub fn deserialize_package_session(
+    payload: &[u8],
+) -> Result<(CreativeSession, WorkState), DocumentError> {
+    let document = decode::<OwnedPackageDocument>(payload)?;
+    Ok((document.session, document.work))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::revision::Origin;
+
+    fn meta() -> RevisionMeta {
+        RevisionMeta {
+            number: 3,
+            created_at_ms: 1_000,
+            origin: Origin::Agent,
+            action: "track.update".into(),
+            coalesce: Some("plugin:a".into()),
+            project_name: Some("Project".into()),
+        }
+    }
+
+    #[test]
+    fn documents_round_trip() {
+        // Arrange
+        let mut session = CreativeSession::new(1_000);
+        session.project_name = Some("Project".into());
+        let mut work = WorkState::for_song(&session);
+        work.note = "note".into();
+        let history = HistoryIndex::starting_at(meta());
+        let revisions = BTreeMap::from([(
+            3,
+            RevisionRefs {
+                blobs: vec!["ab".into()],
+                ids: vec!["track:1".into()],
+            },
+        )]);
+
+        // Act
+        let revision = deserialize_revision(&serialize_revision(&meta(), &session).unwrap());
+        let loaded_work = deserialize_work(&serialize_work(&work).unwrap());
+        let loaded_history = deserialize_history(&serialize_history(&history, &revisions).unwrap());
+        let package =
+            deserialize_package_session(&serialize_package_session(&session, &work).unwrap());
+
+        // Assert
+        assert_eq!(revision.unwrap(), (meta(), session.clone()));
+        assert_eq!(loaded_work.unwrap(), work);
+        assert_eq!(loaded_history.unwrap(), (history, revisions));
+        assert_eq!(package.unwrap(), (session, work));
+    }
+
+    #[test]
+    fn a_document_with_a_missing_or_other_version_is_unsupported() {
+        // Arrange
+        let session = serde_json::to_value(CreativeSession::new(1_000)).unwrap();
+        let cases = [
+            (
+                serde_json::json!({"meta": meta(), "session": session}),
+                None,
+            ),
+            (
+                serde_json::json!({"schemaVersion": 3, "meta": meta(), "session": session}),
+                Some(3),
+            ),
+        ];
+
+        for (document, found) in cases {
+            // Act
+            let error = deserialize_revision(&serde_json::to_vec(&document).unwrap()).unwrap_err();
+
+            // Assert
+            assert!(matches!(
+                error,
+                DocumentError::UnsupportedSchemaVersion { found: actual, expected }
+                    if actual == found && expected == DOCUMENT_SCHEMA_VERSION
+            ));
+        }
+    }
 
     #[test]
     fn unknown_or_missing_session_keys_are_invalid() {
         // Arrange
         let session = serde_json::to_value(CreativeSession::new(1_000)).unwrap();
         let mut unknown = session.clone();
-        unknown["settings"]["loopEnabld"] = true.into();
-        let mut missing_setting = session.clone();
-        missing_setting["settings"]
-            .as_object_mut()
-            .unwrap()
-            .remove("loopEnabled");
-        let mut missing_arrangement = session;
-        missing_arrangement
-            .as_object_mut()
-            .unwrap()
-            .remove("arrangement");
+        unknown["settings"]["masterDbb"] = 0.into();
+        let mut missing = session;
+        missing.as_object_mut().unwrap().remove("arrangement");
         let cases = [
-            (unknown, "unknown field `loopEnabld`"),
-            (missing_setting, "missing field `loopEnabled`"),
-            (missing_arrangement, "missing field `arrangement`"),
+            (unknown, "unknown field `masterDbb`"),
+            (missing, "missing field `arrangement`"),
         ];
 
         for (session, message) in cases {
-            let document =
-                serde_json::json!({"schemaVersion": SESSION_SCHEMA_VERSION, "session": session});
-
-            // Act
-            let error =
-                deserialize_session_document(&serde_json::to_vec(&document).unwrap()).unwrap_err();
-
-            // Assert
-            assert!(
-                matches!(&error, SessionDocumentError::Invalid(_))
-                    && error.to_string().contains(message),
-                "{error}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_missing_or_unsupported_version_is_rejected() {
-        // Arrange
-        let session = serde_json::to_value(CreativeSession::new(1_000)).unwrap();
-        let future = SESSION_SCHEMA_VERSION + 1;
-        let cases = [
-            (serde_json::json!(session), None, "none".to_owned()),
-            (
-                serde_json::json!({"schemaVersion": 1, "session": session}),
-                Some(1),
-                "1".to_owned(),
-            ),
-            (
-                serde_json::json!({"schemaVersion": future, "session": session}),
-                Some(future),
-                future.to_string(),
-            ),
-        ];
-
-        for (document, found, shown) in cases {
-            // Act
-            let error =
-                deserialize_session_document(&serde_json::to_vec(&document).unwrap()).unwrap_err();
-
-            // Assert
-            assert!(matches!(
-                error,
-                SessionDocumentError::UnsupportedSchemaVersion { found: actual, expected }
-                    if actual == found && expected == SESSION_SCHEMA_VERSION
-            ));
-            assert_eq!(
-                error.to_string(),
-                format!(
-                    "unsupported session schema version: found {shown}, expected {SESSION_SCHEMA_VERSION}"
-                )
-            );
-        }
-    }
-
-    #[test]
-    fn an_older_supported_version_is_read() {
-        // Arrange
-        let session = CreativeSession::new(1_000);
-        for version in MIN_SESSION_SCHEMA_VERSION..SESSION_SCHEMA_VERSION {
             let document = serde_json::json!({
-                "schemaVersion": version,
-                "session": serde_json::to_value(&session).unwrap(),
+                "schemaVersion": DOCUMENT_SCHEMA_VERSION,
+                "meta": meta(),
+                "session": session,
             });
 
             // Act
-            let loaded =
-                deserialize_session_document(&serde_json::to_vec(&document).unwrap()).unwrap();
+            let error = deserialize_revision(&serde_json::to_vec(&document).unwrap()).unwrap_err();
 
             // Assert
-            assert_eq!(loaded, session);
+            assert!(
+                matches!(&error, DocumentError::Invalid(_)) && error.to_string().contains(message),
+                "{error}"
+            );
         }
-    }
-
-    #[test]
-    fn serializes_summary_metadata_before_large_session_fields() {
-        // Arrange
-        let mut session = CreativeSession::new(1_000);
-        session.project_name = Some("Project".into());
-        session.score_source = Some(super::super::ScoreSource {
-            file_name: "score.yaml".into(),
-            yaml: "score".into(),
-            path: None,
-            bindings: Default::default(),
-            production_inputs: Default::default(),
-        });
-
-        // Act
-        let payload = serialize_session_document(&session).unwrap();
-        let serialized = std::str::from_utf8(&payload).unwrap();
-        let loaded = deserialize_session_document(&payload).unwrap();
-
-        // Assert
-        let field_positions = [
-            "\"sessionId\"",
-            "\"updatedAtMs\"",
-            "\"projectName\"",
-            "\"scoreSource\"",
-            "\"arrangement\"",
-        ]
-        .map(|field| serialized.find(field).unwrap());
-        assert!(field_positions.windows(2).all(|pair| pair[0] < pair[1]));
-        assert_eq!(loaded, session);
     }
 }

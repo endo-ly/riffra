@@ -993,7 +993,7 @@ impl ScoreOutcome {
     pub(crate) fn source_changed(&self) -> bool {
         if let Some(source) = self.session.score_source.as_ref()
             && let Some(path) = source.path.as_deref()
-            && std::fs::read_to_string(path).map_or(true, |text| text != source.yaml)
+            && std::fs::read_to_string(path).map_or(true, |text| text != *source.yaml)
         {
             return true;
         }
@@ -1192,13 +1192,13 @@ fn rebuild_with_probe(
     let yaml_changed = previous
         .score_source
         .as_ref()
-        .is_none_or(|source| source.yaml != document.yaml);
+        .is_none_or(|source| *source.yaml != *document.yaml);
     let inputs_changed = previous
         .score_source
         .as_ref()
         .is_none_or(|source| source.production_inputs != document.production_inputs);
     Ok(ScoreOutcome {
-        changed: allow_unlinked || !previous.score_performance_equals(&session),
+        changed: allow_unlinked || previous.score_owned_difference(&session).is_some(),
         link_changed: link_changed(previous, &session),
         inputs_changed,
         session,
@@ -2593,7 +2593,7 @@ fn build(
         file_name: path
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-        yaml: yaml.clone(),
+        yaml: yaml.as_str().into(),
         path: Some(path.to_string_lossy().into_owned()),
         bindings: bindings
             .iter()
@@ -3668,18 +3668,6 @@ fn build_mixer(
     let mut bus_ids = BTreeMap::<String, String>::new();
     for (id, bus) in &mix.buses {
         let canonical = canonical_bus_id(bus.kind, id);
-        let (muted, solo) = previous
-            .and_then(|session| {
-                session.arrangement.mixer.buses.iter().find(|candidate| {
-                    candidate.name == *id
-                        && candidate.kind
-                            == match bus.kind {
-                                score::production::mix::BusKind::Group => MixBusKind::Group,
-                                score::production::mix::BusKind::Return => MixBusKind::Return,
-                            }
-                })
-            })
-            .map_or((false, false), |bus| (bus.muted, bus.solo));
         buses.insert(
             canonical.clone(),
             MixBus {
@@ -3692,8 +3680,6 @@ fn build_mixer(
                 gain_db: bus.gain_db,
                 pan: bus.pan,
                 pan_law: PanLaw::LinearBalance,
-                muted,
-                solo,
                 effects: effect_chain(
                     plan,
                     production,
@@ -5300,7 +5286,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             device_ids
         );
-        assert!(session.score_performance_equals(&rebuilt));
+        assert!(session.score_owned_difference(&rebuilt).is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5413,7 +5399,7 @@ mod tests {
             BuildMode::Stage,
         )
         .expect("no-op production rebuild");
-        assert!(session.score_performance_equals(&rebuilt));
+        assert!(session.score_owned_difference(&rebuilt).is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5696,8 +5682,8 @@ mod tests {
         assert_eq!(rebuilt.arrangement.midi_clips[0].notes[1].note, 65);
         assert_eq!(rebuilt.arrangement.tracks[1].gain_db, -4.0);
         assert_eq!(rebuilt.settings.master_db, -3.0);
-        assert!(rebuilt.score_performance_equals(&rebuilt));
-        assert!(!session.score_performance_equals(&rebuilt));
+        assert!(rebuilt.score_owned_difference(&rebuilt).is_none());
+        assert!(session.score_owned_difference(&rebuilt).is_some());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -6022,8 +6008,6 @@ mod tests {
         *instrument.as_vst3_mut().unwrap() = plugin;
         track.instrument = Some(instrument);
         track.score_instrument = Some("bass".into());
-        track.muted = true;
-        track.solo = true;
         previous.arrangement.tracks.push(track);
         previous.arrangement.automation_lanes.push(AutomationLane {
             id: "score:automation:test".into(),
@@ -6090,7 +6074,6 @@ mod tests {
         .unwrap();
         let baseline = session.clone();
         let bass = &baseline.arrangement.tracks[0];
-        assert!(bass.muted && bass.solo);
         assert_eq!(
             bass.instrument
                 .as_ref()
@@ -6509,7 +6492,7 @@ mod tests {
             point_ids
         );
         assert_eq!(changed.points[0].value, -5.0);
-        assert!(!session.score_performance_equals(&rebuilt));
+        assert!(session.score_owned_difference(&rebuilt).is_some());
         let multi_lane = yaml.replace(
             r#""main":{"instrument":"bass","melody":"theme"}"#,
             r#""main":{"instrument":"bass","melody":"theme"},"second":{"instrument":"bass","melody":"theme","gain_db":-6}"#,
@@ -6661,7 +6644,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuilding_keeps_project_identity_work_state_and_device_ids() {
+    fn rebuilding_keeps_project_identity_and_device_ids() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-rebuild-{}",
             riffra_control::new_instance_id()
@@ -6669,27 +6652,12 @@ mod tests {
         let store = store(&root);
         let mut first = document(SCORE);
         let mut staged = StagedResources::new(&root);
-        let mut session =
+        let session =
             build(&mut first, None, &store, &mut staged, BuildMode::Stage).expect("initial build");
         let session_id = session.session_id.clone();
         let track = session.arrangement.tracks[0].clone();
         let device = track.instrument.as_ref().expect("device").id.clone();
         let clip = session.arrangement.midi_clips[0].id.clone();
-        session.arrangement.loop_range.enabled = true;
-        session.arrangement.loop_range.start_tick = TimelineTick(480);
-        session.arrangement.loop_range.end_tick = TimelineTick(960);
-        session.arrangement.markers.push(Marker {
-            id: "marker:1".into(),
-            name: "Intro".into(),
-            tick: 0,
-        });
-        session.arrangement.tracks[0].muted = true;
-        session.arrangement.tracks[0].solo = true;
-        session.arrangement.tracks[0].color = Some("#123456".into());
-        session.settings.count_in_beats = 2;
-        session.settings.mixdown.tail_seconds = 2.0;
-        session.settings.mixdown.sample_rate = Some(48_000);
-        session.settings.mixdown.block_size = Some(512);
 
         let changed = SCORE.replace("3 - - -", "4 - - -");
         let mut second = document(&changed);
@@ -6715,22 +6683,9 @@ mod tests {
         assert_eq!(rebuilt.arrangement.midi_clips[0].id, clip);
         assert_eq!(notes(&rebuilt)[1].1, 65);
         assert_ne!(notes(&session)[1].1, 65);
-        assert!(rebuilt.arrangement.loop_range.enabled);
-        assert_eq!(rebuilt.arrangement.loop_range.start_tick.0, 480);
-        assert_eq!(rebuilt.arrangement.markers, session.arrangement.markers);
-        assert!(rebuilt.arrangement.tracks[0].muted);
-        assert!(rebuilt.arrangement.tracks[0].solo);
-        assert_eq!(
-            rebuilt.arrangement.tracks[0].color.as_deref(),
-            Some("#123456")
-        );
-        assert_eq!(rebuilt.settings.count_in_beats, 2);
-        assert_eq!(rebuilt.settings.mixdown.tail_seconds, 2.0);
-        assert_eq!(rebuilt.settings.mixdown.sample_rate, Some(48_000));
-        assert_eq!(rebuilt.settings.mixdown.block_size, Some(512));
-        assert_eq!(rebuilt.score_source.as_ref().unwrap().yaml, changed);
+        assert_eq!(&*rebuilt.score_source.as_ref().unwrap().yaml, changed);
         assert!(staged.is_empty(), "built-in sources stage no snapshot");
-        assert!(!session.score_performance_equals(&rebuilt));
+        assert!(session.score_owned_difference(&rebuilt).is_some());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -6759,7 +6714,7 @@ mod tests {
         )
         .expect("text-only rebuild");
 
-        assert!(session.score_performance_equals(&rebuilt));
+        assert!(session.score_owned_difference(&rebuilt).is_none());
         assert_eq!(rebuilt.arrangement.regions, session.arrangement.regions);
         assert_eq!(
             rebuilt.arrangement.midi_clips[0].id,
@@ -7033,6 +6988,6 @@ mod tests {
             Some("new-input")
         );
         assert_eq!(candidate.arrangement.revision, session.arrangement.revision);
-        assert!(candidate.score_performance_equals(&session));
+        assert!(candidate.score_owned_difference(&session).is_none());
     }
 }

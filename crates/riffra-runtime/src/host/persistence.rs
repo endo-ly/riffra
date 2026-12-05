@@ -520,7 +520,7 @@ impl HostState {
             return Ok(());
         }
         let committed = writer
-            .commit(|mut app| {
+            .commit_as(plugin_state_source(&owner, &device_id), |mut app| {
                 app.persist_plugin_state(
                     &owner,
                     &device_id,
@@ -598,6 +598,21 @@ fn canonical_plugin_state_matches(
     plugin.parameter_values == state.parameter_values
         && canonical_state_data == runtime_state_data
         && device.bypassed() == state.bypassed
+}
+
+/// Returns the source of the revision that stores one device's plugin state.
+/// Successive states of the same device merge into one revision.
+fn plugin_state_source(owner: &riffra_core::EffectOwner, device_id: &str) -> CommitSource {
+    let owner = match owner {
+        riffra_core::EffectOwner::Track { id } => format!("track:{id}"),
+        riffra_core::EffectOwner::Bus { id } => format!("bus:{id}"),
+        riffra_core::EffectOwner::Master => "master".to_owned(),
+    };
+    CommitSource {
+        origin: Origin::Person,
+        action: "plugin.state".into(),
+        coalesce: Some(format!("plugin:{owner}:{device_id}")),
+    }
 }
 
 fn flush_plugin_changes(
@@ -865,13 +880,23 @@ mod tests {
         flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).unwrap();
 
         assert!(pending.project.is_empty());
-        let saved = storage.load_existing().unwrap();
+        let saved = storage.load().unwrap();
         assert_eq!(
-            saved.session.arrangement.tracks[0].effects[0]
+            saved.head.arrangement.tracks[0].effects[0]
                 .plugin
                 .state_data
                 .as_deref(),
             Some("cHJlc2V0LXN0YXRl")
+        );
+        let head = saved.index.head();
+        assert_eq!(
+            (head.origin, head.action.as_str()),
+            (Origin::Person, "plugin.state")
+        );
+        assert!(
+            head.coalesce
+                .as_deref()
+                .is_some_and(|key| key.starts_with("plugin:track:"))
         );
         let mut confirmed = false;
         while let Ok(event) = events.try_recv() {
@@ -1067,7 +1092,10 @@ mod tests {
     #[test]
     fn switching_applies_pending_parameters_to_the_project_being_closed() {
         let (root, state) = plugin_host();
-        let next = state.project_store.create(Some("Next".into())).unwrap();
+        let next = state
+            .project_store
+            .create(Some("Next".into()), &commit_source())
+            .unwrap();
         let worker = PluginStatePersistenceCoordinator::start(
             Arc::downgrade(&state),
             state.event_hub.subscribe_plugin_persistence(),
@@ -1107,7 +1135,7 @@ mod tests {
         ));
         assert_eq!(state.project.read().canonical.project_id, next.project_id);
         assert_eq!(
-            storage.load_existing().unwrap().session.arrangement.tracks[0].effects[0]
+            storage.load().unwrap().head.arrangement.tracks[0].effects[0]
                 .plugin
                 .parameter_values,
             [0.5]
@@ -1191,7 +1219,10 @@ mod tests {
     fn failed_switch_retains_failed_and_unprocessed_plugin_changes_for_retry() {
         // Arrange
         let (root, state) = plugin_host();
-        let next = state.project_store.create(Some("Next".into())).unwrap();
+        let next = state
+            .project_store
+            .create(Some("Next".into()), &commit_source())
+            .unwrap();
         let worker = PluginStatePersistenceCoordinator::start(
             Arc::downgrade(&state),
             state.event_hub.subscribe_plugin_persistence(),

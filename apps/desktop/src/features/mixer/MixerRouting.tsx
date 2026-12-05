@@ -1,12 +1,12 @@
 import { sidechainTargetName } from '@/model/automation';
-import { resolveTrackColorById } from '@/model/track-color';
+import { selectTrackColor } from '@/session/selectors';
 import type {
   Arrangement,
   ArrangementMutationResult,
   AutomationTarget,
   Track,
 } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
+import { useSession, useSessionContext } from '@/session/session-context';
 import { notify } from '@/shared/notify';
 import controls from '@/shared/ui/controls.module.css';
 import { Dialog, DialogRow, DialogSection } from '@/shared/ui/Dialog';
@@ -23,6 +23,7 @@ interface Props {
 
 export function MixerRouting({ sessionId, arrangement, track, onClose, onOpenAutomation }: Props) {
   const { api, commit: sessionCommit } = useSessionContext();
+  const color = useSession((state) => selectTrackColor(state, track.id));
   const onError = (message: string) => notify.error('Routing failed', { cause: message });
   const commit = (operation: Promise<ArrangementMutationResult>) => {
     void sessionCommit(operation, { onError });
@@ -39,7 +40,7 @@ export function MixerRouting({ sessionId, arrangement, track, onClose, onOpenAut
       title={track.name}
       subtitle="Routing"
       icon="route"
-      color={resolveTrackColorById(arrangement.tracks, track.id)}
+      color={color}
       closeOnBackdrop
       onClose={onClose}
     >

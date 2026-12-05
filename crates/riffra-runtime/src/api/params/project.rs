@@ -146,10 +146,3 @@ pub struct ProjectExportScoreParams {
     #[serde(default)]
     pub link: bool,
 }
-
-/// Restores one saved generation of the active Project.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ProjectRestoreParams {
-    pub file_name: String,
-}

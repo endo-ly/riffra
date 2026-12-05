@@ -18,11 +18,6 @@ const track: Track = {
   kind: 'audio',
   gainDb: 0,
   pan: 0,
-  muted: false,
-  solo: false,
-  armed: false,
-  monitoring: 'off',
-  midiInput: {},
   effects: [
     {
       id: 'effect:1',

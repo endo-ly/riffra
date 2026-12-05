@@ -10,8 +10,7 @@ import {
 } from '@/model/clip-grid';
 import { formatMusicalLength, formatMusicalPosition } from '@/model/time-format';
 import { musicalGridTicks, snapToBar, ticksPerBar, ticksPerBeat } from '@/model/timebase';
-import { resolveTrackColorById } from '@/model/track-color';
-import { selectMidiClip, selectTrack } from '@/session/selectors';
+import { selectMidiClip, selectTrack, selectTrackColor } from '@/session/selectors';
 import { midiNoteName } from '@/model/midi';
 import { useSession, useSessionContext } from '@/session/session-context';
 import { useInstrumentMidiInspection } from '@/session/hooks/useInstrumentMidiInspection';
@@ -45,11 +44,10 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
   const { api } = useSessionContext();
   const clip = useSession((state) => selectMidiClip(state, state.workspace.lower.activeMidiClipId));
   const arrangement = useSession((state) => state.project.boot!.canonical.session.arrangement);
+  const work = useSession((state) => state.project.boot!.canonical.work);
   const trackColor = useSession((state) => {
     const owner = selectTrack(state, clip?.trackId ?? null);
-    return owner
-      ? resolveTrackColorById(state.project.boot!.canonical.session.arrangement.tracks, owner.id)
-      : null;
+    return owner ? selectTrackColor(state, owner.id) : null;
   });
   const sessionId = useSession((state) => state.project.boot!.canonical.session.sessionId);
   const hostGeneration = useSession((state) => state.host.connection.generation);
@@ -66,9 +64,9 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
   const ghostNotes = useMemo(
     () =>
       ghostsVisible
-        ? collectGhostNotes(clip, arrangement.midiClips, arrangement.tracks)
+        ? collectGhostNotes(clip, arrangement.midiClips, arrangement.tracks, work)
         : EMPTY_GHOSTS,
-    [clip, arrangement.midiClips, arrangement.tracks, ghostsVisible],
+    [clip, arrangement.midiClips, arrangement.tracks, work, ghostsVisible],
   );
   const instrumentSettings = useSession(
     (state) => selectTrack(state, clip?.trackId ?? null)?.instrument?.midi ?? null,

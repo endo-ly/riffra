@@ -529,7 +529,6 @@ control_commands! {
         TakeComparisonStart = "take.comparison.start" (TakeIdParams) -> AudioStatus, project;
         TakeComparisonSwitch = "take.comparison.switch" (TakeComparisonParams) -> AudioStatus, project;
         TakeComparisonStop = "take.comparison.stop" (EmptyParams) -> AudioStatus, project;
-        ProjectRestoreGeneration = "project.restore-generation" (ProjectRestoreParams) -> ArrangementMutation, project;
 
         RenderStart = "render.start" (RenderStartParams) -> Job, project;
         RenderStems = "render.stems" (RenderStemsParams) -> Job, project;

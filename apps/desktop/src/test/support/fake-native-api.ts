@@ -22,8 +22,9 @@ import type {
   RuntimeStartupFinished,
   ScoreSyncStatus,
   TransportStatus,
+  WorkState,
 } from '@/model/generated';
-import { defaultSession } from '@/native/preview/fixtures';
+import { defaultHistory, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import type { NativeApi } from '@/native/native-api';
 import { nativeApiMethodNames } from '@/native/api/native-implementation';
 import type { HostConnectionBootstrap } from '@/native/api/host-connection';
@@ -304,11 +305,13 @@ class FakeNativeControls {
   mutationResult(
     session: CreativeSession,
     createdEntityIds: ArrangementMutationResult['createdEntityIds'] = {},
+    work: WorkState = this.bootstrapState.canonical.work,
   ): ArrangementMutationResult {
     return {
       canonical: {
         ...this.bootstrapState.canonical,
         session,
+        work,
         sequence: ++this.canonicalSequence,
       },
       createdEntityIds,
@@ -395,7 +398,7 @@ class FakeNativeControls {
       ...this.bootstrapState,
       canonical: result.canonical,
       projectState: result.projectState,
-      recovery: result.recovery,
+      recovered: result.recovered,
     };
     this.emit('onProjectActivated', result);
   }
@@ -621,7 +624,7 @@ class FakeNativeControls {
         return Promise.resolve({
           projectState: this.bootstrapState.projectState,
           canonical: this.bootstrapState.canonical,
-          recovery: this.bootstrapState.recovery,
+          recovered: this.bootstrapState.recovered,
         });
       case 'listRecordings':
         return Promise.resolve(this.recordings);
@@ -899,7 +902,6 @@ const arrangementMutationMethodNames = new Set<keyof NativeApi>([
   'setMasterGainDb',
   'setMixdown',
   'relinkMissingDependency',
-  'restoreRecoveryGeneration',
   'undoSession',
   'redoSession',
   'updateSessionSettings',
@@ -1006,8 +1008,9 @@ function mergeBootstrap(overrides: Partial<BootstrapState> = {}): BootstrapState
   const canonical = overrides.canonical ?? {
     projectId: overrides.projectState?.activeProjectId ?? '01900000-0000-7000-8000-000000000001',
     session: defaultSession(),
+    work: defaultWork(),
     sequence: 0,
-    history: { canUndo: false, canRedo: false },
+    history: defaultHistory(),
   };
   return {
     pluginCatalog: [],
@@ -1024,7 +1027,7 @@ function mergeBootstrap(overrides: Partial<BootstrapState> = {}): BootstrapState
     },
     runtimeStarted: true,
     runtimeStartupFinished: true,
-    recovery: { recoveredFromGeneration: false, recoveryCandidates: [] },
+    recovered: false,
     safeMode: false,
     nativeAvailable: true,
     dataRoot: 'C:\\Riffra',

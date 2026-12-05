@@ -2,8 +2,6 @@
 use crate::api::output::{ArrangementMutationResult, ArrangementProjectionOutcome};
 use crate::execution::project_session;
 use crate::instrument::BuiltInInstrumentCatalog;
-use crate::session::context::SessionContext;
-use crate::session::error::AdapterError;
 use crate::{RuntimeDriver, RuntimeReconciler};
 use std::path::Path;
 use std::sync::Arc;
@@ -32,6 +30,7 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
         built_in_instruments,
         &canonical.project_id,
         &canonical.session,
+        &canonical.work,
     ) {
         Ok(projected) => projected,
         Err(message) => {
@@ -66,21 +65,4 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
         projection,
         created_entity_ids: Default::default(),
     }
-}
-
-pub(crate) fn restore_generation(
-    context: &mut SessionContext<'_>,
-    file_name: &str,
-) -> Result<ArrangementMutationResult, AdapterError> {
-    let session = context
-        .storage
-        .restore_generation(file_name)
-        .map_err(|error| {
-            AdapterError::command(format!(
-                "Recovery generation could not be restored: {error}"
-            ))
-        })?;
-    context
-        .commit(|mut app| app.restore_project(session))
-        .map(|(mutation, _)| mutation)
 }

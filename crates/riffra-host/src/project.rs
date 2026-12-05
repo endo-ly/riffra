@@ -1,7 +1,7 @@
 use crate::asset;
 use riffra_core::{
-    AssetId, AssetKind, CreativeSession, Provenance, deserialize_session_document,
-    serialize_session_document,
+    AssetId, AssetKind, CreativeSession, Provenance, WorkState, deserialize_package_session,
+    serialize_package_session,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -47,8 +47,8 @@ struct PackagedInstrumentSnapshot {
     files: Vec<String>,
 }
 
-/// Package metadata stored as `project.json`. The session itself is stored
-/// as a session document in `session.json`.
+/// Package metadata stored as `project.json`. The session and its work state
+/// are stored as one document in `session.json`.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProjectManifest {
@@ -114,6 +114,7 @@ fn referenced_asset_ids(session: &CreativeSession) -> Vec<AssetId> {
 pub fn export(
     data_root: &Path,
     session: &CreativeSession,
+    work: &WorkState,
     exported_at_ms: u64,
     output: &Path,
 ) -> Result<ProjectExport, String> {
@@ -183,7 +184,7 @@ pub fn export(
         source.path = None;
         source.bindings.clear();
     }
-    let session_payload = serialize_session_document(&packaged_session)
+    let session_payload = serialize_package_session(&packaged_session, work)
         .map_err(|error| format!("Project session could not be encoded: {error}"))?;
     if output.extension().and_then(|extension| extension.to_str()) != Some("riffra") {
         return Err("Project export path must use the .riffra extension.".into());
@@ -275,7 +276,7 @@ pub fn export(
 /// # Errors
 /// Returns an error when the manifest, packaged paths, or Asset conflicts are
 /// invalid.
-pub fn import(data_root: &Path, path: &Path) -> Result<CreativeSession, String> {
+pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkState), String> {
     if path.extension().and_then(|extension| extension.to_str()) != Some("riffra") {
         return Err("Project package must use the .riffra extension.".into());
     }
@@ -296,9 +297,12 @@ pub fn import(data_root: &Path, path: &Path) -> Result<CreativeSession, String> 
         .map_err(|error| format!("Project manifest is invalid: {error}"))?;
     let _exported_at_ms = manifest.exported_at_ms;
     let session_payload = read_limited_entry(&mut archive, SESSION_ENTRY, "session")?;
-    let session = deserialize_session_document(&session_payload)
-        .map_err(|error| format!("Project session is invalid: {error}"))?
-        .validate_and_normalize()?;
+    let (session, mut work) = deserialize_package_session(&session_payload)
+        .map_err(|error| format!("Project session is invalid: {error}"))?;
+    let session = session.validate_and_normalize()?;
+    work.rescale_to(session.arrangement.timebase.ppq)
+        .map_err(|error| error.to_string())?;
+    let work = work.validate_and_normalize(&session)?;
     validate_instrument_snapshot_references(&session, &manifest.instrument_snapshots)?;
     let import_id = Uuid::now_v7();
     let staging_dir = data_root
@@ -373,7 +377,7 @@ pub fn import(data_root: &Path, path: &Path) -> Result<CreativeSession, String> 
             &manifest.instrument_snapshots,
             &snapshot_staging_dir,
         )?;
-        Ok(session)
+        Ok((session, work))
     })();
     let _ = fs::remove_dir_all(&staging_dir);
     let _ = fs::remove_dir_all(&snapshot_staging_dir);
@@ -864,7 +868,7 @@ fn referenced_asset_kind(session: &CreativeSession, asset_id: &AssetId) -> Asset
 mod tests {
     use super::*;
     use crate::midi_file::parse_smf;
-    use crate::storage::now_ms;
+    use crate::now_ms;
     use riffra_core::{AssetId, AssetKind, TrackInstrument, mint_asset_id};
     use riffra_core::{AudioClip, CreativeSession, MidiClip, TimelineTick, Track};
 
@@ -919,6 +923,25 @@ mod tests {
         session
     }
 
+    fn export_session(
+        data_root: &Path,
+        session: &CreativeSession,
+        exported_at_ms: u64,
+        output: &Path,
+    ) -> Result<ProjectExport, String> {
+        export(
+            data_root,
+            session,
+            &WorkState::for_song(session),
+            exported_at_ms,
+            output,
+        )
+    }
+
+    fn import_session(data_root: &Path, path: &Path) -> Result<CreativeSession, String> {
+        import(data_root, path).map(|(session, _)| session)
+    }
+
     fn package_path(root: &Path, name: &str) -> std::path::PathBuf {
         root.join(name)
     }
@@ -952,7 +975,7 @@ mod tests {
             .start_file(SESSION_ENTRY, SimpleFileOptions::default())
             .unwrap();
         archive
-            .write_all(&serialize_session_document(session).unwrap())
+            .write_all(&serialize_package_session(session, &WorkState::for_song(session)).unwrap())
             .unwrap();
         archive.finish().unwrap().sync_all().unwrap();
     }
@@ -965,7 +988,7 @@ mod tests {
         let output = package_path(&root, "missing.riffra");
 
         // Act / Assert
-        let exported = export(&root, &session, 42, &output).unwrap();
+        let exported = export_session(&root, &session, 42, &output).unwrap();
         let manifest = read_manifest(Path::new(&exported.path));
         assert_eq!(manifest["assets"][0]["state"], "missing");
         let connection = rusqlite::Connection::open(root.join("library/riffra.db")).unwrap();
@@ -973,7 +996,7 @@ mod tests {
         connection
             .execute("CREATE TABLE assets (id TEXT)", [])
             .unwrap();
-        assert!(export(&root, &session, 42, &output).is_err());
+        assert!(export_session(&root, &session, 42, &output).is_err());
         drop(connection);
         fs::remove_dir_all(root).unwrap();
     }
@@ -982,13 +1005,16 @@ mod tests {
     fn exports_session_manifest_without_path_traversal() {
         let root = std::env::temp_dir().join(format!("riffra-project-{}", now_ms()));
         let session = CreativeSession::new(now_ms());
+        let mut work = WorkState::for_song(&session);
+        work.note = "packaged note".into();
         let output = package_path(&root, "roundtrip.riffra");
-        let exported = export(&root, &session, 42, &output).unwrap();
+        let exported = export(&root, &session, &work, 42, &output).unwrap();
         let manifest = read_manifest(Path::new(&exported.path));
         assert_eq!(manifest["exportedAtMs"], 42);
         assert_eq!(exported.asset_count, 0);
-        let imported = import(&root, Path::new(&exported.path)).unwrap();
+        let (imported, imported_work) = import(&root, Path::new(&exported.path)).unwrap();
         assert_eq!(imported.session_id, session.session_id);
+        assert_eq!(imported_work, work);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -1009,12 +1035,12 @@ mod tests {
         });
         let output = package_path(&root, "score.riffra");
 
-        let exported = export(&root, &session, 7, &output).unwrap();
-        let restored = import(&root, Path::new(&exported.path)).unwrap();
+        let exported = export_session(&root, &session, 7, &output).unwrap();
+        let restored = import_session(&root, Path::new(&exported.path)).unwrap();
 
         let source = restored.score_source.unwrap();
         assert_eq!(source.file_name, "score.yaml");
-        assert_eq!(source.yaml, "meta: {title: Exported}");
+        assert_eq!(&*source.yaml, "meta: {title: Exported}");
         assert_eq!(source.path, None);
         assert!(source.bindings.is_empty());
         assert_eq!(
@@ -1044,7 +1070,7 @@ mod tests {
         }]);
         write_manifest_package(&manifest_path, &manifest, &session);
 
-        let error = import(&root, &manifest_path).unwrap_err();
+        let error = import_session(&root, &manifest_path).unwrap_err();
         assert!(error.contains("safe relative path"));
         let _ = fs::remove_dir_all(root);
     }
@@ -1062,7 +1088,7 @@ mod tests {
             }),
             &session,
         );
-        let error = import(&root, &package).unwrap_err();
+        let error = import_session(&root, &package).unwrap_err();
         assert!(error.contains("missing field `assets`"));
 
         let _ = fs::remove_dir_all(root);
@@ -1078,7 +1104,7 @@ mod tests {
         let asset_id = register(&root, "take.wav", &content);
         let session = session_with_clip(&root, asset_id.clone());
         let output = package_path(&root, "roundtrip.riffra");
-        let exported = export(&root, &session, 7, &output).unwrap();
+        let exported = export_session(&root, &session, 7, &output).unwrap();
         assert_eq!(exported.asset_count, 1);
         let asset_fields = read_manifest(&output)["assets"][0]
             .as_object()
@@ -1107,7 +1133,7 @@ mod tests {
         fs::remove_file(original_location).unwrap();
 
         // Restore content while retaining the canonical AssetId.
-        let restored = import(&root, Path::new(&exported.path)).unwrap();
+        let restored = import_session(&root, Path::new(&exported.path)).unwrap();
         assert_eq!(restored.arrangement.audio_clips[0].asset_id, asset_id);
         let location = asset::resolve_content_location(&root, &asset_id)
             .unwrap()
@@ -1136,7 +1162,7 @@ mod tests {
         )
         .unwrap();
         let package = source_root.join("reuse.riffra");
-        export(
+        export_session(
             &source_root,
             &session_with_clip(&source_root, asset_id.clone()),
             17,
@@ -1156,7 +1182,7 @@ mod tests {
         )
         .unwrap();
 
-        import(&target_root, &package).unwrap();
+        import_session(&target_root, &package).unwrap();
         let restored = asset::load(&target_root, &asset_id).unwrap().unwrap();
         assert_eq!(restored.content_location, existing.to_string_lossy());
         assert_eq!(fs::read(existing).unwrap(), content);
@@ -1193,7 +1219,7 @@ mod tests {
         .unwrap();
         let session = session_with_midi_clip(asset_id.clone());
         let output = package_path(&root, "midi.riffra");
-        let exported = export(&root, &session, 11, &output).unwrap();
+        let exported = export_session(&root, &session, 11, &output).unwrap();
         let manifest = read_manifest(Path::new(&exported.path));
         assert_eq!(manifest["assets"][0]["packagePath"], "assets/1-bass.mid");
 
@@ -1203,7 +1229,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        let restored = import(&root, Path::new(&exported.path)).unwrap();
+        let restored = import_session(&root, Path::new(&exported.path)).unwrap();
         assert_eq!(
             restored.arrangement.midi_clips[0].asset_id,
             Some(asset_id.clone())
@@ -1227,7 +1253,7 @@ mod tests {
         let asset_id = register(&root, "take.wav", b"original");
         let session = session_with_clip(&root, asset_id.clone());
         let output = package_path(&root, "conflict.riffra");
-        let exported = export(&root, &session, 9, &output).unwrap();
+        let exported = export_session(&root, &session, 9, &output).unwrap();
 
         // Replace the canonical content with different bytes under the same id.
         let location = asset::resolve_content_location(&root, &asset_id)
@@ -1235,7 +1261,7 @@ mod tests {
             .unwrap();
         fs::write(&location, b"different").unwrap();
 
-        let result = import(&root, Path::new(&exported.path));
+        let result = import_session(&root, Path::new(&exported.path));
         assert!(
             result.is_err(),
             "conflicting content must not be overwritten"
@@ -1264,9 +1290,9 @@ mod tests {
         let session = session_with_clip(&source_root, asset_id.clone());
         let package = source_root.join("missing.riffra");
         fs::remove_file(source).unwrap();
-        export(&source_root, &session, 13, &package).unwrap();
+        export_session(&source_root, &session, 13, &package).unwrap();
 
-        let imported = import(&target_root, &package).unwrap();
+        let imported = import_session(&target_root, &package).unwrap();
         assert_eq!(imported.arrangement.audio_clips[0].asset_id, asset_id);
         let restored = asset::load(&target_root, &asset_id).unwrap().unwrap();
         assert_eq!(restored.name, "Original take");
@@ -1275,7 +1301,7 @@ mod tests {
             "unexpected missing Asset file: {}",
             restored.content_location
         );
-        asset::validate_session_references(&target_root, &imported).unwrap();
+        asset::validate_new_references(&target_root, &CreativeSession::new(0), &imported).unwrap();
 
         let _ = fs::remove_dir_all(source_root);
         let _ = fs::remove_dir_all(target_root);
@@ -1306,7 +1332,7 @@ mod tests {
         );
         session.arrangement.tracks.push(track);
         let package = root.join("snapshot.riffra");
-        export(&root, &session, 42, &package).unwrap();
+        export_session(&root, &session, 42, &package).unwrap();
 
         let manifest = read_manifest(&package);
         assert_eq!(
@@ -1331,7 +1357,7 @@ mod tests {
         );
 
         fs::remove_dir_all(&snapshot_root).unwrap();
-        let imported = import(&root, &package).unwrap();
+        let imported = import_session(&root, &package).unwrap();
         assert_eq!(
             imported.arrangement.tracks[0]
                 .instrument
@@ -1357,7 +1383,7 @@ mod tests {
                 .join("unused"),
         )
         .unwrap();
-        let imported_again = import(&root, &package).unwrap();
+        let imported_again = import_session(&root, &package).unwrap();
         assert_eq!(
             imported_again.arrangement.tracks[0]
                 .instrument
@@ -1375,7 +1401,7 @@ mod tests {
             b"changed",
         )
         .unwrap();
-        let error = import(&root, &package).unwrap_err();
+        let error = import_session(&root, &package).unwrap_err();
         assert!(error.contains("already exists with different content"));
         let _ = fs::remove_dir_all(root);
     }
@@ -1410,7 +1436,7 @@ mod tests {
             &session,
         );
 
-        let error = import(&root, &package).unwrap_err();
+        let error = import_session(&root, &package).unwrap_err();
         assert!(error.contains("do not match the snapshots referenced by the session"));
         let _ = fs::remove_dir_all(root);
     }

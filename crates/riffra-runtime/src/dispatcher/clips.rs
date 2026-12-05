@@ -7,7 +7,7 @@ use riffra_core::application::{AudioAssetClipPlacement, MidiAssetClipPlacement};
 use riffra_core::{AssetKind, TimelineTick};
 
 impl HostDispatcher<'_> {
-    pub(super) fn add_audio_clip<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn add_audio_clip<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         params: ClipAddAssetParams,
@@ -40,7 +40,7 @@ impl HostDispatcher<'_> {
         )
     }
 
-    pub(super) fn add_midi_clip<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn add_midi_clip<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         params: ClipAddAssetParams,
@@ -69,7 +69,7 @@ impl HostDispatcher<'_> {
         )
     }
 
-    pub(super) fn audio_source_frames<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn audio_source_frames<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         clip_id: &str,
@@ -103,13 +103,9 @@ mod tests {
             "riffra-midi-ppq-{}",
             riffra_control::new_instance_id()
         ));
-        let store = riffra_host::ProjectStore::new(&root);
-        let mut initialized = store.initialize().unwrap();
-        initialized.loaded.session.arrangement.timebase.ppq = 3360;
-        initialized
-            .storage
-            .save(&initialized.loaded.session)
-            .unwrap();
+        let mut session = riffra_core::CreativeSession::new(1);
+        session.arrangement.timebase.ppq = 3360;
+        crate::test_support::prepare_active_project(&root, &session);
         let track = [
             0, 0xff, 5, 1, 0xff, 0, 0x90, 60, 100, 0x83, 0x60, 0x80, 60, 0, 0, 0xff, 0x2f, 0,
         ];

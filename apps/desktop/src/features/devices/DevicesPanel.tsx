@@ -8,7 +8,7 @@ import { selectMissingDeviceIds } from '@/session/selectors';
 import { ownerSelection, selectionOwner, type EditorSelection } from '@/model/editor-selection';
 import { resolveDeviceTarget } from '@/features/devices/model/device-target';
 import { useInstrumentMidiInspection } from '@/session/hooks/useInstrumentMidiInspection';
-import { resolveTrackColorById } from '@/model/track-color';
+import { selectTrackColor } from '@/session/selectors';
 import { DeviceParameterEditor } from './DeviceParameterEditor';
 import { DeviceChain } from './DeviceChain';
 import { InstrumentMidiSettingsEditor } from './InstrumentMidiSettingsEditor';
@@ -108,7 +108,7 @@ function DevicesPanelContent() {
     setError(null);
     void sessionCommit(operation, { onError: setError });
   };
-  const color = track ? resolveTrackColorById(session.arrangement.tracks, track.id) : null;
+  const color = useSession((state) => (track ? selectTrackColor(state, track.id) : null));
   return (
     <div
       className={styles.panel}

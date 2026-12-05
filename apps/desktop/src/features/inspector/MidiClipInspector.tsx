@@ -1,10 +1,10 @@
 import type { ArrangementMutationResult, CreativeSession } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
+import { useSession, useSessionContext } from '@/session/session-context';
 import { Icon } from '@/shared/ui/Icon';
 import { MenuButton } from '@/shared/ui/MenuButton';
 import { useEffect, useState, type CSSProperties } from 'react';
 import type { MidiClipPatch } from '@/model/generated';
-import { resolveTrackColorById } from '@/model/track-color';
+import { selectTrackColor } from '@/session/selectors';
 import { ClipToggles } from './ClipToggles';
 import styles from './Inspector.module.css';
 import { MusicalTimeField } from './MusicalTimeField';
@@ -22,6 +22,7 @@ export function MidiClipInspector(props: MidiClipInspectorProps) {
     props.selectedClipIds.includes(clip.id),
   );
   const clip = selected.length === 1 ? selected[0] : null;
+  const trackColor = useSession((state) => (clip ? selectTrackColor(state, clip.trackId) : null));
   const [name, setName] = useState(clip?.name ?? '');
   const [message, setMessage] = useState<string | null>(null);
 
@@ -51,10 +52,7 @@ export function MidiClipInspector(props: MidiClipInspectorProps) {
   const tracks = props.session.arrangement.tracks;
   const trackName = tracks.find((track) => track.id === clip.trackId)?.name;
   return (
-    <div
-      className={styles.inspector}
-      style={{ '--track-color': resolveTrackColorById(tracks, clip.trackId) } as CSSProperties}
-    >
+    <div className={styles.inspector} style={{ '--track-color': trackColor } as CSSProperties}>
       <div className={styles.identity}>
         <span className={styles.identityTile}>
           <Icon name="note" />

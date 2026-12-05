@@ -36,11 +36,6 @@ function recordingSession(): CreativeSession {
     kind: 'audio',
     gainDb: 0,
     pan: 0,
-    muted: false,
-    solo: false,
-    armed: false,
-    monitoring: 'off',
-    midiInput: {},
     effects: [],
   });
   session.arrangement.takes.push({
@@ -125,8 +120,6 @@ describe('Arrange Inspectors', () => {
       kind: 'instrument' as const,
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
       armed: false,
       monitoring: 'off' as const,
       midiInput: {},
@@ -455,11 +448,6 @@ describe('Arrange Inspectors', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.takes.push({

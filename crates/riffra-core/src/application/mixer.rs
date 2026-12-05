@@ -6,7 +6,7 @@ use crate::{
     SidechainSendPatch,
 };
 
-impl<S: SessionStorage + ?Sized> Application<'_, S> {
+impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     /// Adds a neutral Group or Return and reports its allocated identity.
     ///
     /// # Errors
@@ -25,8 +25,6 @@ impl<S: SessionStorage + ?Sized> Application<'_, S> {
                 gain_db: 0.0,
                 pan: 0.0,
                 pan_law: crate::PanLaw::UnityCenterStereo,
-                muted: false,
-                solo: false,
                 effects: Vec::new(),
             });
             arrangement.revision = arrangement.revision.saturating_add(1);
@@ -44,7 +42,8 @@ impl<S: SessionStorage + ?Sized> Application<'_, S> {
         id: &str,
         patch: MixBusPatch,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.commit_arrangement(|arrangement| {
+        self.commit(|session, work| {
+            let arrangement = &mut session.arrangement;
             let bus = arrangement
                 .mixer
                 .buses
@@ -64,10 +63,10 @@ impl<S: SessionStorage + ?Sized> Application<'_, S> {
                 bus.pan_law = value;
             }
             if let Some(value) = patch.muted {
-                bus.muted = value;
+                work.bus_mut(id).muted = value;
             }
             if let Some(value) = patch.solo {
-                bus.solo = value;
+                work.bus_mut(id).solo = value;
             }
             arrangement.revision = arrangement.revision.saturating_add(1);
             Ok(())
@@ -331,25 +330,8 @@ impl<S: SessionStorage + ?Sized> Application<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::commit_source;
-    use crate::{AppCore, EffectOwner, PortError};
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct Storage {
-        saved: Mutex<Option<CreativeSession>>,
-        fail: bool,
-    }
-
-    impl SessionStorage for Storage {
-        fn save(&self, session: &CreativeSession) -> Result<(), PortError> {
-            if self.fail {
-                return Err(PortError::Storage("disk unavailable".into()));
-            }
-            *self.saved.lock().unwrap() = Some(session.clone());
-            Ok(())
-        }
-    }
+    use crate::test_support::{MemoryStorage, commit_source};
+    use crate::{AppCore, EffectOwner};
 
     fn core() -> AppCore {
         let mut session = CreativeSession::new(1);
@@ -357,13 +339,13 @@ mod tests {
             .arrangement
             .tracks
             .push(Track::audio("track:source".into(), "Source".into()));
-        AppCore::new("project:test".into(), session, 0)
+        crate::test_support::app_core(session)
     }
 
     #[test]
     fn mixer_edits_persist_round_trip_and_preserve_history_on_rejection() {
         // Arrange
-        let storage = Storage::default();
+        let storage = MemoryStorage::default();
         let mut core = core();
         let group = core
             .application(&storage, commit_source())
@@ -458,7 +440,7 @@ mod tests {
                 .is_err()
         );
         assert_eq!(core.canonical_state(), snapshot);
-        let saved = storage.saved.lock().unwrap().clone().unwrap();
+        let saved = storage.head_session();
         let json = serde_json::to_string(&saved).unwrap();
         let restored = serde_json::from_str::<CreativeSession>(&json)
             .unwrap()
@@ -521,7 +503,7 @@ mod tests {
     #[test]
     fn duplicated_tracks_receive_unique_devices_and_sends_and_delete_only_their_routes() {
         // Arrange
-        let storage = Storage::default();
+        let storage = MemoryStorage::default();
         let mut core = core();
         let group = core
             .application(&storage, commit_source())
@@ -678,10 +660,8 @@ mod tests {
     #[test]
     fn failed_mixer_save_keeps_state_and_history_unchanged() {
         // Arrange
-        let storage = Storage {
-            fail: true,
-            ..Default::default()
-        };
+        let storage = MemoryStorage::default();
+        storage.set_failing(true);
         let mut core = core();
         let before = core.canonical_state();
 
@@ -698,7 +678,7 @@ mod tests {
     #[test]
     fn sidechain_send_edits_follow_device_track_and_duplication_lifecycle() {
         // Arrange
-        let storage = Storage::default();
+        let storage = MemoryStorage::default();
         let mut core = core();
         let target = core
             .application(&storage, commit_source())
@@ -895,7 +875,7 @@ mod tests {
 
         // Assert
         assert!(rejected_bus.to_string().contains(&bus_send));
-        let saved = storage.saved.lock().unwrap().clone().unwrap();
+        let saved = storage.head_session();
         let restored =
             serde_json::from_str::<CreativeSession>(&serde_json::to_string(&saved).unwrap())
                 .unwrap()

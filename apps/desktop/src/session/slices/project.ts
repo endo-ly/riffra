@@ -83,7 +83,7 @@ export function acceptActivation(
       ...boot,
       canonical: reconcileCanonical(boot.canonical, activation.canonical),
       projectState: activation.projectState,
-      recovery: activation.recovery,
+      recovered: activation.recovered,
     },
     lastActivation: { projectId, sequence },
     scoreSync: boot.projectState.activeProjectId === projectId ? store.scoreSync : null,
@@ -101,21 +101,6 @@ export function replaceProjectList(store: ProjectStore, projectState: ProjectSta
   };
 }
 
-export function clearRecovery(store: ProjectStore): ProjectStore {
-  if (!store.boot) return store;
-  return {
-    ...store,
-    boot: { ...store.boot, recovery: { recoveredFromGeneration: false, recoveryCandidates: [] } },
-  };
-}
-
-export function keepRecoveredSession(store: ProjectStore): ProjectStore {
-  if (!store.boot) return store;
-  return {
-    ...store,
-    boot: { ...store.boot, recovery: { ...store.boot.recovery, recoveredFromGeneration: false } },
-  };
-}
 import type { NativeApi } from '@/native/native-api';
 import {
   openProjectPackage,
@@ -149,8 +134,6 @@ export interface ProjectSlice extends ProjectStore {
   exportPackage(): Promise<void>;
   importPackage(): Promise<void>;
   importScore(): Promise<void>;
-  restoreRecovery(fileName: string): Promise<void>;
-  keepRecovered(): void;
   undo(): Promise<void>;
   redo(): Promise<void>;
 }
@@ -414,18 +397,6 @@ export function createProjectSlice(
         if (current === generation) notify.error('Score rebuild failed', { cause: error });
         return null;
       }
-    },
-    async restoreRecovery(fileName) {
-      const restored = await commit(api.restoreRecoveryGeneration(fileName));
-      if (!restored) return;
-      accept(clearRecovery(get()));
-      notify.success('Generation restored', {
-        message: restored.canonical.session.projectName ?? restored.canonical.session.sessionId,
-      });
-    },
-    keepRecovered() {
-      accept(keepRecoveredSession(get()));
-      notify.success('Recovered session kept');
     },
     async undo() {
       if (!get().switching && get().boot?.canonical.history.canUndo)

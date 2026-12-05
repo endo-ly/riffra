@@ -40,7 +40,7 @@ const reads: BrowserPreviewReads = {
     pluginCatalog: [],
     runtimeStarted: false,
     runtimeStartupFinished: false,
-    recovery: { recoveredFromGeneration: false, recoveryCandidates: [] },
+    recovered: false,
     safeMode: false,
     nativeAvailable: false,
     dataRoot: 'Browser preview — native persistence is unavailable',

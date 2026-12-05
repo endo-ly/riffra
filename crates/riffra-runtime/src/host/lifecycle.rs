@@ -89,23 +89,15 @@ impl DawHost {
                 return Err(HostError::State(error.to_string()));
             }
         };
+        let project = super::open_project::ProjectCell::new(
+            super::open_project::OpenProject::initialized(initialized),
+        );
         let state = Arc::new(HostState {
-            score_sync: Mutex::new(super::state::initial_score_sync(
-                &AppCore::new(
-                    initialized.project_id.clone(),
-                    initialized.loaded.session.clone(),
-                    0,
-                )
-                .canonical_state(),
-            )),
+            score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
             _lease: lease,
             identity: identity.clone(),
             data_root: config.data_root.clone(),
-            project: super::open_project::ProjectCell::new(super::open_project::OpenProject {
-                storage: initialized.storage,
-                core: AppCore::new(initialized.project_id, initialized.loaded.session, 0),
-                recovered_from_generation: initialized.loaded.recovered_from_generation,
-            }),
+            project,
             audio: (*audio).clone(),
             safe_mode: config.safe_mode,
             project_store,
@@ -147,7 +139,12 @@ impl DawHost {
             return Err(HostError::State(error.to_string()));
         }
         if let Ok(canonical) = state.canonical() {
-            library::index::refresh(&state.data_root, &canonical.project_id, &canonical.session);
+            library::index::refresh(
+                &state.data_root,
+                &canonical.project_id,
+                &canonical.session,
+                &canonical.work,
+            );
         }
         let plugin_persistence = persistence::PluginStatePersistenceCoordinator::start(
             Arc::downgrade(&state),

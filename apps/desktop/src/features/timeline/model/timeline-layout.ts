@@ -1,4 +1,10 @@
-import type { Arrangement, AudioClip, MidiClip, ProjectTimebase } from '@/model/generated';
+import type {
+  Arrangement,
+  AudioClip,
+  MidiClip,
+  ProjectTimebase,
+  WorkState,
+} from '@/model/generated';
 import type { TrackClips } from '@/model/session-read-model';
 import { timelineObjectEndTick } from '@/model/clip-time';
 import { ticksPerBeat, ticksPerBar } from '@/model/timebase';
@@ -116,9 +122,13 @@ export function trackLaneHeight(size: TrackSize) {
 }
 
 /** Timeline width in ticks: the content extent padded by two bars, at least sixteen bars. */
-export function timelineLengthTicks(arrangement: Arrangement, timebase: ProjectTimebase) {
+export function timelineLengthTicks(
+  arrangement: Arrangement,
+  work: WorkState,
+  timebase: ProjectTimebase,
+) {
   const barTicks = ticksPerBar(timebase);
-  let contentEnd = Math.max(arrangement.loopRange.startTick, arrangement.loopRange.endTick);
+  let contentEnd = Math.max(work.loopRange.startTick, work.loopRange.endTick);
   const include = (tick: number) => {
     contentEnd = Math.max(contentEnd, tick);
   };
@@ -126,10 +136,10 @@ export function timelineLengthTicks(arrangement: Arrangement, timebase: ProjectT
   for (const clip of arrangement.midiClips) include(timelineObjectEndTick(clip, timebase));
   for (const lane of arrangement.automationLanes)
     for (const point of lane.points) include(point.tick);
-  for (const marker of arrangement.markers) include(marker.tick);
-  if (arrangement.punchRange) {
-    include(arrangement.punchRange.startTick);
-    include(arrangement.punchRange.endTick);
+  for (const marker of work.markers) include(marker.tick);
+  if (work.punchRange) {
+    include(work.punchRange.startTick);
+    include(work.punchRange.endTick);
   }
   return Math.max(barTicks * 16, contentEnd + barTicks * 2);
 }

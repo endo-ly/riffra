@@ -12,7 +12,7 @@ import {
   type FakeNativeApi,
   fakeAudioStatus,
 } from '@/test/support/fake-native-api';
-import { defaultSession } from '@/native/preview/fixtures';
+import { defaultHistory, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { ToastStack } from '@/shared/ui/message/ToastStack';
 
 afterEach(() => {
@@ -221,11 +221,6 @@ describe('App native boundary', () => {
       kind: 'audio',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     const older = { ...defaultSession(), projectName: 'Older' };
@@ -237,25 +232,22 @@ describe('App native boundary', () => {
       kind: 'audio',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
 
     api.emitCanonicalStateChanged({
       projectId: api.bootstrapState.projectState.activeProjectId,
       session: newer,
+      work: defaultWork(),
       sequence: 2,
-      history: { canUndo: true, canRedo: false },
+      history: defaultHistory({ canUndo: true }),
     });
     api.emitCanonicalStateChanged({
       projectId: api.bootstrapState.projectState.activeProjectId,
       session: older,
+      work: defaultWork(),
       sequence: 1,
-      history: { canUndo: false, canRedo: false },
+      history: defaultHistory(),
     });
 
     await waitFor(() => expect(screen.getByText('Newest Track')).toBeInTheDocument());

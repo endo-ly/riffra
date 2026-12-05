@@ -1,8 +1,10 @@
 //! Execution of canonical commands.
 
 use super::{DispatchError, HostDispatcher};
-use crate::api::output::InstrumentMidiInspection;
 use crate::api::output::TrackSummary;
+use crate::api::output::{
+    InstrumentMidiInspection, MixdownView, MixerView, SessionView, mix_bus_views,
+};
 use crate::api::{CanonicalCommand, ControlOutput};
 use riffra_core::application::{
     ChordVoicingInput, HarmonyEventPatch, HarmonyRealizeSelection, MarkerPatch, MidiNoteUpdate,
@@ -23,21 +25,24 @@ impl HostDispatcher<'_> {
         let session = &canonical.session;
         let timebase = session.arrangement.timebase.clone();
         match command {
-            CanonicalCommand::MixerGet(_) => {
-                Ok(ControlOutput::Mixer(session.arrangement.mixer.clone()))
-            }
-            CanonicalCommand::MixBusList(_) => Ok(ControlOutput::MixBuses(
-                session.arrangement.mixer.buses.clone(),
-            )),
+            CanonicalCommand::MixerGet(_) => Ok(ControlOutput::Mixer(MixerView::new(
+                &session.arrangement.mixer,
+                &canonical.work,
+            ))),
+            CanonicalCommand::MixBusList(_) => Ok(ControlOutput::MixBuses(mix_bus_views(
+                &session.arrangement.mixer.buses,
+                &canonical.work,
+            ))),
             CanonicalCommand::SendList(_) => Ok(ControlOutput::Sends(
                 session.arrangement.mixer.sends.clone(),
             )),
             CanonicalCommand::SidechainSendList(_) => Ok(ControlOutput::SidechainSends(
                 session.arrangement.mixer.sidechain_sends.clone(),
             )),
-            CanonicalCommand::MixdownGet(_) => {
-                Ok(ControlOutput::Mixdown(session.settings.mixdown.clone()))
-            }
+            CanonicalCommand::MixdownGet(_) => Ok(ControlOutput::Mixdown(MixdownView::new(
+                &session.settings.mixdown,
+                &canonical.work.render,
+            ))),
             CanonicalCommand::InstrumentEventList(params) => {
                 let clip = session
                     .arrangement
@@ -77,18 +82,23 @@ impl HostDispatcher<'_> {
                     warnings,
                 }))
             }
-            CanonicalCommand::SessionGet(_) => Ok(ControlOutput::Session(session.clone())),
+            CanonicalCommand::SessionGet(_) => Ok(ControlOutput::Session(SessionView {
+                session: session.clone(),
+                work: canonical.work.clone(),
+            })),
             CanonicalCommand::SessionInspect(query) => Ok(ControlOutput::SessionInspection(
                 inspect_canonical_state(canonical, query)
                     .map_err(|error| DispatchError::invalid_request(error.to_string()))?,
             )),
-            CanonicalCommand::HistoryGet(_) => Ok(ControlOutput::History(canonical.history)),
+            CanonicalCommand::HistoryGet(_) => {
+                Ok(ControlOutput::History(canonical.history.clone()))
+            }
             CanonicalCommand::TrackList(_) => Ok(ControlOutput::Tracks(
                 session
                     .arrangement
                     .tracks
                     .iter()
-                    .map(TrackSummary::from_track)
+                    .map(|track| TrackSummary::from_track(track, canonical.work.track(&track.id)))
                     .collect(),
             )),
             CanonicalCommand::TimebaseGetMap(_) => Ok(ControlOutput::Timebase(timebase)),
@@ -245,7 +255,7 @@ impl HostDispatcher<'_> {
         )))
     }
 
-    pub(super) fn run_canonical<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn run_canonical<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         command: CanonicalCommand,
@@ -1061,8 +1071,7 @@ mod tests {
                 position: SendPosition::PostFader,
                 enabled: false,
             });
-        let canonical =
-            riffra_core::AppCore::new("project:test".into(), session, 0).canonical_state();
+        let canonical = crate::test_support::app_core("project:test", session, 0).canonical_state();
 
         let add = CanonicalCommand::SidechainSendAdd(crate::api::params::SidechainSendAddParams {
             source_track_id: "track:source".into(),

@@ -4,7 +4,7 @@ use crate::RuntimeDriver;
 use crate::execution::project_session;
 use crate::session::context::SessionContext;
 use crate::session::error::AdapterError;
-use riffra_core::CreativeSession;
+use riffra_core::{CreativeSession, WorkState};
 use std::sync::Arc;
 
 pub fn sync_arrangement_runtime<D: RuntimeDriver>(
@@ -19,6 +19,7 @@ pub fn sync_arrangement_runtime<D: RuntimeDriver>(
                 context.built_in_instruments,
                 &canonical.project_id,
                 &canonical.session,
+                &canonical.work,
             )?),
             riffra_core::ProjectionKey {
                 sequence: canonical.sequence,
@@ -34,6 +35,7 @@ pub fn sync_arrangement_runtime<D: RuntimeDriver>(
 pub fn prepare_arrangement_candidate<D: RuntimeDriver>(
     context: &SessionContext<'_, D>,
     candidate: &CreativeSession,
+    work: &WorkState,
     expected_sequence: u64,
 ) -> Result<crate::RuntimeProjectionStatus, AdapterError> {
     let current = context.project.read().canonical.clone();
@@ -57,6 +59,7 @@ pub fn prepare_arrangement_candidate<D: RuntimeDriver>(
                 context.built_in_instruments,
                 &context.snapshot.project_id,
                 candidate,
+                work,
             )?),
             riffra_core::ProjectionKey {
                 sequence: expected_sequence.saturating_add(1),
@@ -94,7 +97,9 @@ mod tests {
         )
         .unwrap();
         let catalog = crate::instrument::BuiltInInstrumentCatalog::load(&resource_root).unwrap();
-        let projection = project_session(&resource_root, &catalog, "project", &session).unwrap();
+        let work = WorkState::for_song(&session);
+        let projection =
+            project_session(&resource_root, &catalog, "project", &session, &work).unwrap();
 
         assert_eq!(
             projection.diagnostics.missing_device_ids,

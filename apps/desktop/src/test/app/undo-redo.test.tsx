@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import App from '@/app/App';
-import { canonicalState, defaultSession } from '@/native/preview/fixtures';
+import { canonicalState, defaultHistory, defaultSession } from '@/native/preview/fixtures';
 import type { CreativeSession, ProjectState } from '@/model/generated';
 
 beforeEach(() => {
@@ -33,7 +33,7 @@ function mutationResult(session: CreativeSession, sequence: number) {
       projectId: '01900000-0000-7000-8000-000000000001',
       session,
       sequence,
-      history: { canUndo: false, canRedo: false },
+      history: defaultHistory(),
     },
     projection: { state: 'notRequired' as const },
   };
@@ -62,7 +62,7 @@ describe('Undo/Redo (PRJ-003)', () => {
           fake.emitCanonicalStateChanged({
             ...canonicalState(renamed),
             sequence: 1,
-            history: { canUndo: true, canRedo: false },
+            history: defaultHistory({ canUndo: true }),
           });
           fake.emitProjectStateChanged(projectState('My Project'));
           return projectState('My Project');
@@ -71,7 +71,7 @@ describe('Undo/Redo (PRJ-003)', () => {
           fake.emitCanonicalStateChanged({
             ...canonicalState(original),
             sequence: 2,
-            history: { canUndo: false, canRedo: true },
+            history: defaultHistory({ canRedo: true }),
           });
           fake.emitProjectStateChanged(projectState('Untitled Project'));
           return mutationResult(original, 2);
@@ -80,7 +80,7 @@ describe('Undo/Redo (PRJ-003)', () => {
           fake.emitCanonicalStateChanged({
             ...canonicalState(renamed),
             sequence: 3,
-            history: { canUndo: true, canRedo: false },
+            history: defaultHistory({ canUndo: true }),
           });
           fake.emitProjectStateChanged(projectState('My Project'));
           return mutationResult(renamed, 3);

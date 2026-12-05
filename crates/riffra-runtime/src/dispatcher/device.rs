@@ -12,7 +12,7 @@ use riffra_core::AssetKind;
 use std::path::{Path, PathBuf};
 
 impl HostDispatcher<'_> {
-    pub(super) fn import_plugin_state<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn import_plugin_state<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         params: PluginStateImportParams,
@@ -64,7 +64,7 @@ impl HostDispatcher<'_> {
         )
     }
 
-    pub(super) fn set_vst3_instrument<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn set_vst3_instrument<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         params: PluginPathParams,
@@ -109,7 +109,7 @@ impl HostDispatcher<'_> {
         )
     }
 
-    pub(super) fn add_effect<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn add_effect<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         params: EffectAddParams,
@@ -133,7 +133,7 @@ impl HostDispatcher<'_> {
         )
     }
 
-    pub(super) fn relink_missing<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn relink_missing<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         params: MissingRelinkParams,
@@ -164,7 +164,7 @@ impl HostDispatcher<'_> {
         )
     }
 
-    pub(super) fn replace_missing_plugin<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn replace_missing_plugin<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         params: MissingPluginReplaceParams,

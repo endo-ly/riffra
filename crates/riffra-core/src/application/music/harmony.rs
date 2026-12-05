@@ -10,7 +10,7 @@ use crate::domain::{
     TimelineTick,
 };
 use crate::errors::ApplicationError;
-use crate::ports::SessionStorage;
+use crate::ports::ProjectStorage;
 use serde::{Deserialize, Serialize};
 
 /// Input for one harmony event, using either a chord symbol or explicit tones.
@@ -100,7 +100,7 @@ pub fn list_harmony_events(session: &CreativeSession) -> Vec<MusicalHarmonyEvent
 
 impl<'a, S> Application<'a, S>
 where
-    S: SessionStorage + ?Sized,
+    S: ProjectStorage + ?Sized,
 {
     /// Resolves a chord symbol without changing the session.
     ///
@@ -497,26 +497,13 @@ fn realize_chord(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PortError;
-    use crate::app::AppCore;
     use crate::domain::{CreativeSession, RhythmPattern, RhythmStep, TrackKind};
-    use crate::test_support::commit_source;
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct MemoryStorage(Mutex<Vec<CreativeSession>>);
-
-    impl SessionStorage for MemoryStorage {
-        fn save(&self, session: &CreativeSession) -> Result<(), PortError> {
-            self.0.lock().unwrap().push(session.clone());
-            Ok(())
-        }
-    }
+    use crate::test_support::{MemoryStorage, app_core, commit_source};
 
     #[test]
     fn harmony_events_are_inserted_as_one_canonical_edit_and_listed_musically() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         core.application(&storage, commit_source())
             .insert_harmony_events_with_created_ids(vec![
                 HarmonyEventInput {
@@ -540,7 +527,7 @@ mod tests {
             ])
             .unwrap();
 
-        assert_eq!(storage.0.lock().unwrap().len(), 1);
+        assert_eq!(storage.revision_writes(), 1);
         let events = core
             .application(&storage, commit_source())
             .list_harmony_events()
@@ -566,7 +553,7 @@ mod tests {
                 .map(|value| value.parse().unwrap())
                 .collect::<Vec<_>>()
         );
-        assert_eq!(storage.0.lock().unwrap().len(), 2);
+        assert_eq!(storage.revision_writes(), 2);
 
         assert!(
             core.application(&storage, commit_source())
@@ -585,7 +572,7 @@ mod tests {
     #[test]
     fn harmony_definition_patch_replaces_explicit_fields_without_inheriting_them() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let inserted = core
             .application(&storage, commit_source())
             .insert_harmony_events_with_created_ids(vec![HarmonyEventInput {
@@ -634,7 +621,7 @@ mod tests {
     #[test]
     fn rhythm_pattern_repeats_inside_a_harmony_event() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -709,7 +696,7 @@ mod tests {
     fn realize_keeps_notes_within_the_realization_selection() {
         // Arrange
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -770,7 +757,7 @@ mod tests {
     fn rhythm_realize_keeps_notes_within_the_realization_selection() {
         // Arrange
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -844,7 +831,7 @@ mod tests {
     fn rhythm_realize_clips_step_notes_that_cross_the_selection_start() {
         // Arrange
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -916,7 +903,7 @@ mod tests {
     #[test]
     fn realization_places_slash_bass_first_and_uses_shared_note_insertion_rules() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -963,6 +950,6 @@ mod tests {
             realized.session.arrangement.midi_clips[0].duration_ticks,
             7_680
         );
-        assert_eq!(storage.0.lock().unwrap().len(), 4);
+        assert_eq!(storage.revision_writes(), 4);
     }
 }

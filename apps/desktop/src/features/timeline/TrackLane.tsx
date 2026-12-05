@@ -6,12 +6,15 @@ import {
   type TimelineAudioItem,
   type TimelineMidiItem,
 } from '@/features/timeline/model/timeline-layout';
+import { selectTrackWork } from '@/session/selectors';
+import { useSession } from '@/session/session-context';
 import { isBrowserItemDrag } from '@/shared/browser-drag';
 import type { TimelineTrackProps } from './TimelineTrack';
 import styles from './TrackLane.module.css';
 
 export function TrackLane(props: TimelineTrackProps) {
   const [dragOver, setDragOver] = useState(false);
+  const trackWork = useSession((state) => selectTrackWork(state, props.track.id));
   const audioItems = props.timeline.items.filter(
     (item): item is TimelineAudioItem => item.kind === 'audio',
   );
@@ -23,7 +26,7 @@ export function TrackLane(props: TimelineTrackProps) {
     <div
       className={`${styles.lane} ${dragOver ? styles.laneDragOver : ''}`}
       data-selected={props.selected || undefined}
-      data-inaudible={props.track.muted || (props.soloActive && !props.track.solo) || undefined}
+      data-inaudible={trackWork.muted || (props.soloActive && !trackWork.solo) || undefined}
       data-midi-empty-lane={props.track.kind === 'instrument' ? true : undefined}
       style={{ width: props.timelineWidth }}
       onDragOver={(event) => {

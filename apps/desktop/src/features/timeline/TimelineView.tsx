@@ -34,6 +34,7 @@ interface TimelineViewProps {
 export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
   const { api } = useSessionContext();
   const session = useSession((state) => state.project.boot!.canonical.session);
+  const work = useSession((state) => state.project.boot!.canonical.work);
   const selection = useSession((state) => state.workspace.selection);
   const setSelection = useSession((state) => state.workspace.setSelection);
   const trackTargets = useSession((state) => state.workspace.automation.trackTargets);
@@ -67,8 +68,8 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
     useTimelineViewport({ timebase, transport: transportStatus, displayTickRef: playhead });
   const analyses = useWaveformAnalyses(arrangement.audioClips);
   const timelineTicks = useMemo(
-    () => timelineLengthTicks(arrangement, timebase),
-    [arrangement, timebase],
+    () => timelineLengthTicks(arrangement, work, timebase),
+    [arrangement, timebase, work],
   );
   const timelineWidth = timelineTicks * pixelsPerTick;
   const gridBackground = useMemo(
@@ -77,6 +78,7 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
   );
   const editor = useTimelineEditor({
     session,
+    work,
     selection,
     setSelection,
     tool,
@@ -94,6 +96,7 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
   const selectedTrackId = selection.kind === 'track' ? selection.trackId : null;
   const ruler = useTimelineRulerController({
     arrangement,
+    work,
     commit: editor.commit,
     snapTick: editor.snapTick,
     pixelsPerTick,
@@ -121,6 +124,7 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
   });
   const menus = useTimelineContextMenus({
     arrangement,
+    work,
     editor,
     ruler,
     lower: { openMidiEditor: (clip) => openMidiEditor(clip.id) },
@@ -196,9 +200,9 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
             pixelsPerTick={pixelsPerTick}
             mode={rulerMode}
             rulerRef={rulerRef}
-            loopRange={ruler.loopPreview ?? arrangement.loopRange}
-            punchRange={ruler.punchPreview ?? arrangement.punchRange}
-            markers={arrangement.markers}
+            loopRange={ruler.loopPreview ?? work.loopRange}
+            punchRange={ruler.punchPreview ?? work.punchRange}
+            markers={work.markers}
             selectedMarkerId={ruler.selectedMarkerId}
             selectedRange={ruler.selectedRange}
             timeSelection={ruler.timeSelection}

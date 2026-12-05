@@ -186,9 +186,7 @@ mod tests {
     use crate::DomainError;
     use crate::domain::arrangement::{Arrangement, MidiClip, Track};
     use crate::domain::asset::{AssetId, mint_asset_id};
-    use crate::domain::timeline::{
-        FrameDuration, FrameRange, ProjectTimebase, TimelineLoopRange, TimelineTick,
-    };
+    use crate::domain::timeline::{FrameDuration, FrameRange, ProjectTimebase, TimelineTick};
 
     fn clip(track_id: &str, asset_id: AssetId) -> AudioClip {
         AudioClip::full_source(
@@ -207,8 +205,6 @@ mod tests {
             mixer: Default::default(),
             revision: 0,
             timebase: ProjectTimebase::default(),
-            loop_range: TimelineLoopRange::default(),
-            punch_range: None,
             tracks: vec![
                 Track::audio("main".into(), "Main".into()),
                 Track {
@@ -218,7 +214,6 @@ mod tests {
             audio_clips: Vec::new(),
             midi_clips: Vec::new(),
             automation_lanes: Vec::new(),
-            markers: Vec::new(),
             regions: Vec::new(),
             harmony_events: Vec::new(),
             recording_sessions: Vec::new(),

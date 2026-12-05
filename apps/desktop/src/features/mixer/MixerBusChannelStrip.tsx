@@ -3,7 +3,8 @@ import type { MixBusPatch } from '@/model/generated';
 import type { MixBus } from '@/model/generated';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { formatGainDb, formatPan } from '@/model/mix';
-import { useSessionContext } from '@/session/session-context';
+import { selectBusWork } from '@/session/selectors';
+import { useSession, useSessionContext } from '@/session/session-context';
 import { useChannelMixValue } from '@/session/hooks/useChannelMixValue';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
@@ -29,6 +30,7 @@ interface Props {
 export function MixerBusChannelStrip(props: Props) {
   const { api, commit: sessionCommit } = useSessionContext();
   const { bus } = props;
+  const busWork = useSession((state) => selectBusWork(state, bus.id));
   const [renaming, setRenaming] = useState(false);
   const gain = useChannelMixValue(bus, 'gainDb', props);
   const pan = useChannelMixValue(bus, 'pan', props);
@@ -133,18 +135,18 @@ export function MixerBusChannelStrip(props: Props) {
         <button
           type="button"
           aria-label={`${bus.name} mute`}
-          aria-pressed={bus.muted}
+          aria-pressed={busWork.muted}
           disabled={props.disabled}
-          onClick={() => void commit({ muted: !bus.muted })}
+          onClick={() => void commit({ muted: !busWork.muted })}
         >
           M
         </button>
         <button
           type="button"
           aria-label={`${bus.name} solo`}
-          aria-pressed={bus.solo}
+          aria-pressed={busWork.solo}
           disabled={props.disabled}
-          onClick={() => void commit({ solo: !bus.solo })}
+          onClick={() => void commit({ solo: !busWork.solo })}
         >
           S
         </button>

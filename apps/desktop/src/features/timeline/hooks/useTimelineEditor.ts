@@ -1,7 +1,7 @@
 import { useSessionCommand } from '@/session/hooks/useSessionCommand';
 import { snapToBar } from '@/model/timebase';
 import { useCallback, useMemo, useRef, useState, type MutableRefObject } from 'react';
-import type { AudioAnalysis, CreativeSession } from '@/model/generated';
+import type { AudioAnalysis, CreativeSession, WorkState } from '@/model/generated';
 import type { EditorSelection } from '@/model/editor-selection';
 import { type TimelineTool } from '@/features/timeline/model/timeline-layout';
 import { timelineObjectEndTick } from '@/model/clip-time';
@@ -17,6 +17,7 @@ export type EditorCommit = SessionCommit;
 
 interface UseTimelineEditorOptions {
   session: CreativeSession;
+  work: WorkState;
   selection: EditorSelection;
   setSelection: (selection: EditorSelection) => void;
   tool: TimelineTool;
@@ -28,8 +29,17 @@ interface UseTimelineEditorOptions {
 }
 
 export function useTimelineEditor(options: UseTimelineEditorOptions) {
-  const { session, selection, setSelection, tool, snap, pixelsPerTick, displayTickRef, analyses } =
-    options;
+  const {
+    session,
+    work,
+    selection,
+    setSelection,
+    tool,
+    snap,
+    pixelsPerTick,
+    displayTickRef,
+    analyses,
+  } = options;
   const selectedClipIds = useMemo(
     () => (selection.kind === 'clips' ? selection.clipIds : []),
     [selection],
@@ -66,21 +76,12 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
         clip.startTick,
         timelineObjectEndTick(clip, timebase),
       ]),
-      ...arrangement.markers.map((marker) => marker.tick),
-      arrangement.loopRange.startTick,
-      arrangement.loopRange.endTick,
-      ...(arrangement.punchRange
-        ? [arrangement.punchRange.startTick, arrangement.punchRange.endTick]
-        : []),
+      ...work.markers.map((marker) => marker.tick),
+      work.loopRange.startTick,
+      work.loopRange.endTick,
+      ...(work.punchRange ? [work.punchRange.startTick, work.punchRange.endTick] : []),
     ],
-    [
-      arrangement.audioClips,
-      arrangement.loopRange,
-      arrangement.markers,
-      arrangement.midiClips,
-      arrangement.punchRange,
-      timebase,
-    ],
+    [arrangement.audioClips, arrangement.midiClips, timebase, work],
   );
 
   const snapTick = useCallback(

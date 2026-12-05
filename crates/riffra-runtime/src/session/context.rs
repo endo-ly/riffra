@@ -4,8 +4,53 @@ use crate::instrument::BuiltInInstrumentCatalog;
 use crate::session::error::AdapterError;
 use crate::{AudioSupervisor, RuntimeDriver, RuntimeReconciler};
 use riffra_core::{AppCore, CreativeSession};
-use riffra_host::SessionStore;
+use riffra_host::ProjectFiles;
 use std::path::Path;
+
+/// A storage that keeps nothing, for building a candidate that the Project's own
+/// core commits afterwards.
+pub(crate) struct ScratchStorage;
+
+impl riffra_core::ports::ProjectStorage for ScratchStorage {
+    fn write_revision(
+        &self,
+        _meta: &riffra_core::RevisionMeta,
+        _session: &riffra_core::CreativeSession,
+    ) -> Result<(), riffra_core::ports::PortError> {
+        Ok(())
+    }
+
+    fn read_revision(
+        &self,
+        number: riffra_core::RevisionNumber,
+    ) -> Result<riffra_core::CreativeSession, riffra_core::ports::PortError> {
+        Err(riffra_core::ports::PortError::Storage(format!(
+            "revision {number} is not stored"
+        )))
+    }
+
+    fn write_history(
+        &self,
+        _index: &riffra_core::HistoryIndex,
+    ) -> Result<(), riffra_core::ports::PortError> {
+        Ok(())
+    }
+
+    fn write_work(
+        &self,
+        _work: &riffra_core::WorkState,
+    ) -> Result<(), riffra_core::ports::PortError> {
+        Ok(())
+    }
+
+    fn check_new_references(
+        &self,
+        _previous: &riffra_core::CreativeSession,
+        _candidate: &riffra_core::CreativeSession,
+    ) -> Result<(), riffra_core::ports::PortError> {
+        Ok(())
+    }
+}
 
 /// Dependencies and write ownership for a Session operation.
 pub(crate) struct SessionContext<'a, D: RuntimeDriver = AudioSupervisor> {
@@ -15,7 +60,7 @@ pub(crate) struct SessionContext<'a, D: RuntimeDriver = AudioSupervisor> {
     pub(crate) source: riffra_core::CommitSource,
     pub(crate) audio: &'a AudioSupervisor,
     pub(crate) runtime: &'a RuntimeReconciler<D>,
-    pub(crate) storage: SessionStore,
+    pub(crate) storage: ProjectFiles,
     pub(crate) data_root: &'a Path,
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
     pub(crate) safe_mode: bool,
@@ -25,9 +70,10 @@ pub(crate) struct SessionContext<'a, D: RuntimeDriver = AudioSupervisor> {
 impl<D: RuntimeDriver> SessionContext<'_, D> {
     pub(crate) fn prepare_core(&self) -> AppCore {
         let canonical = &self.snapshot;
-        AppCore::new(
+        AppCore::detached(
             canonical.project_id.clone(),
             canonical.session.clone(),
+            canonical.work.clone(),
             canonical.sequence,
         )
     }
@@ -35,7 +81,7 @@ impl<D: RuntimeDriver> SessionContext<'_, D> {
     pub(crate) fn commit<T>(
         &mut self,
         edit: impl FnOnce(
-            riffra_core::application::Application<'_, SessionStore>,
+            riffra_core::application::Application<'_, ProjectFiles>,
         ) -> Result<T, riffra_core::ApplicationError>,
     ) -> Result<(ArrangementMutationResult, T), AdapterError> {
         let mut owned;

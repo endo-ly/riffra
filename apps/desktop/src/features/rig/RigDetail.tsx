@@ -1,5 +1,6 @@
 import type { Rig, Track } from '@/model/generated';
 import { formatGainDb, MIX_GAIN_DB } from '@/model/mix';
+import { selectWork } from '@/session/selectors';
 import { useSession } from '@/session/session-context';
 import { Icon } from '@/shared/ui/Icon';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
@@ -24,9 +25,10 @@ export function RigDetail({ rig, playing, onPickEffect }: RigDetailProps) {
   const tracks = useSession(
     (state) => state.project.boot?.canonical.session.arrangement.tracks ?? NO_TRACKS,
   );
+  const work = useSession(selectWork);
   const inputs = useSession((state) => state.audio.status.inputChannels);
   const gain = useRigGain(rig.gainDb, (gainDb) => rigStore.update(rig.id, { gainDb }));
-  const monitoredBy = playing ? monitoringTrack(tracks, rig) : undefined;
+  const monitoredBy = playing && work ? monitoringTrack(tracks, work, rig) : undefined;
 
   return (
     <section className={styles.detail} aria-label={rig.name} data-playing={playing}>

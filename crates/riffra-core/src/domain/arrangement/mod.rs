@@ -4,9 +4,7 @@ use crate::DomainError;
 use crate::domain::asset::AssetId;
 use crate::domain::music::HarmonyEvent;
 use crate::domain::recording::*;
-use crate::domain::timeline::{
-    FrameDuration, FrameRange, ProjectTimebase, TimelineLoopRange, TimelinePunchRange, TimelineTick,
-};
+use crate::domain::timeline::{FrameDuration, FrameRange, ProjectTimebase, TimelineTick};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use ts_rs::TS;
@@ -43,32 +41,17 @@ pub use track::{
 pub struct Arrangement {
     pub revision: u64,
     pub timebase: ProjectTimebase,
-    pub loop_range: TimelineLoopRange,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub punch_range: Option<TimelinePunchRange>,
     pub tracks: Vec<Track>,
     #[serde(default)]
     pub mixer: Mixer,
     pub audio_clips: Vec<AudioClip>,
     pub midi_clips: Vec<MidiClip>,
     pub automation_lanes: Vec<AutomationLane>,
-    pub markers: Vec<Marker>,
     pub regions: Vec<TimelineRegion>,
     pub harmony_events: Vec<HarmonyEvent>,
     pub recording_sessions: Vec<RecordingSessionRecord>,
     pub recording_passes: Vec<RecordingPassRecord>,
     pub takes: Vec<RecordingTakeRecord>,
-}
-
-/// A named timeline marker. Markers hold no audio processing impact; they are
-/// authoring metadata rendered on the Time Ruler.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct Marker {
-    pub id: String,
-    pub name: String,
-    pub tick: u64,
 }
 
 /// A named half-open range on the project timeline.
@@ -132,12 +115,6 @@ impl Arrangement {
         for change in &mut self.timebase.time_signature_changes {
             scale(&mut change.tick)?;
         }
-        scale(&mut self.loop_range.start_tick.0)?;
-        scale(&mut self.loop_range.end_tick.0)?;
-        if let Some(range) = &mut self.punch_range {
-            scale(&mut range.start_tick.0)?;
-            scale(&mut range.end_tick.0)?;
-        }
         for clip in &mut self.audio_clips {
             scale(&mut clip.start_tick.0)?;
         }
@@ -164,9 +141,6 @@ impl Arrangement {
             for point in &mut lane.points {
                 scale(&mut point.tick.0)?;
             }
-        }
-        for marker in &mut self.markers {
-            scale(&mut marker.tick)?;
         }
         for region in &mut self.regions {
             scale(&mut region.start_tick.0)?;
@@ -443,47 +417,6 @@ impl Arrangement {
         let track = self.tracks.remove(index);
         self.tracks
             .insert(target_index.min(self.tracks.len()), track);
-        self.revision = self.revision.saturating_add(1);
-        Ok(())
-    }
-
-    /// Replaces the transport loop selection and advances the arrangement revision.
-    pub fn update_loop_range(
-        &mut self,
-        enabled: bool,
-        start_tick: TimelineTick,
-        end_tick: TimelineTick,
-    ) -> Result<(), DomainError> {
-        if enabled && end_tick <= start_tick {
-            return Err(DomainError::InvalidClip(
-                "Enabled loop range must have a positive duration.".into(),
-            ));
-        }
-        self.loop_range = TimelineLoopRange {
-            enabled,
-            start_tick,
-            end_tick,
-        };
-        self.revision = self.revision.saturating_add(1);
-        Ok(())
-    }
-
-    /// Sets or clears the non-destructive punch recording range.
-    pub fn update_punch_range(
-        &mut self,
-        enabled: bool,
-        start_tick: TimelineTick,
-        end_tick: TimelineTick,
-    ) -> Result<(), DomainError> {
-        if enabled && end_tick <= start_tick {
-            return Err(DomainError::InvalidClip(
-                "Punch range must have a positive duration.".into(),
-            ));
-        }
-        self.punch_range = enabled.then_some(TimelinePunchRange {
-            start_tick,
-            end_tick,
-        });
         self.revision = self.revision.saturating_add(1);
         Ok(())
     }
@@ -1830,16 +1763,6 @@ impl Arrangement {
         if timebase.validate().is_err() {
             return Err("Arrangement timebase is invalid.".into());
         }
-        if arrangement.loop_range.enabled
-            && arrangement.loop_range.end_tick <= arrangement.loop_range.start_tick
-        {
-            return Err("Enabled loop range must have a positive duration.".into());
-        }
-        if let Some(punch_range) = arrangement.punch_range
-            && punch_range.end_tick <= punch_range.start_tick
-        {
-            return Err("Punch range must have a positive duration.".into());
-        }
         if arrangement.tracks.len() > 128 {
             return Err("An arrangement cannot contain more than 128 tracks.".into());
         }
@@ -1912,21 +1835,6 @@ impl Arrangement {
         arrangement
             .automation_lanes
             .retain(|lane| !lane.points.is_empty());
-        if arrangement.markers.len() > 256 {
-            return Err("An arrangement cannot contain more than 256 markers.".into());
-        }
-        arrangement.markers.sort_by_key(|marker| marker.tick);
-        arrangement
-            .markers
-            .retain(|marker| !marker.id.trim().is_empty());
-        for marker in &mut arrangement.markers {
-            let normalized_name: String = marker.name.trim().chars().take(80).collect();
-            marker.name = if normalized_name.is_empty() {
-                "Marker".into()
-            } else {
-                normalized_name
-            };
-        }
         if arrangement.regions.len() > 256 {
             return Err("an arrangement cannot contain more than 256 timeline regions".into());
         }
@@ -2711,11 +2619,6 @@ mod tests {
             loop_enabled: false,
             recording_take_id: None,
         });
-        arrangement.markers.push(Marker {
-            id: "marker".into(),
-            name: "Beat".into(),
-            tick: 960,
-        });
         arrangement.timebase.tempo_changes.push(crate::TempoChange {
             tick: 960,
             bpm: 90.0,
@@ -2755,7 +2658,6 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(arrangement.markers[0].tick, 3360);
         assert_eq!(arrangement.timebase.tempo_changes[1].tick, 3360);
         assert_eq!(arrangement.timebase.time_signature_changes[1].tick, 3360);
         assert_eq!(arrangement.timebase.tempo_changes[1].bpm, 90.0);

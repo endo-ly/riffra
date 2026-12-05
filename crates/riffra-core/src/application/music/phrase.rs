@@ -7,7 +7,7 @@ use super::{
 use crate::application::Application;
 use crate::domain::{Arrangement, CreativeSession, PhrasePattern, PhrasePlacement, TimelineTick};
 use crate::errors::ApplicationError;
-use crate::ports::SessionStorage;
+use crate::ports::ProjectStorage;
 
 /// One identity-free MIDI note resolved from a phrase pattern.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,7 +39,7 @@ pub struct ResolvedPhrase {
 
 impl<'a, S> Application<'a, S>
 where
-    S: SessionStorage + ?Sized,
+    S: ProjectStorage + ?Sized,
 {
     /// Expands a relative phrase at one or more absolute placements and
     /// returns the generated Note IDs.
@@ -246,26 +246,13 @@ fn resolve_phrase_pattern_in_arrangement(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PortError;
-    use crate::app::AppCore;
     use crate::domain::{CreativeSession, MidiNote, PhraseNote, TrackKind};
-    use crate::test_support::commit_source;
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct MemoryStorage(Mutex<Vec<CreativeSession>>);
-
-    impl SessionStorage for MemoryStorage {
-        fn save(&self, session: &CreativeSession) -> Result<(), PortError> {
-            self.0.lock().unwrap().push(session.clone());
-            Ok(())
-        }
-    }
+    use crate::test_support::{MemoryStorage, app_core, commit_source};
 
     #[test]
     fn phrase_pattern_expands_placements_and_repeats_in_one_commit() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -319,13 +306,13 @@ mod tests {
             [60, 58, 60, 58]
         );
         assert_eq!(notes[2].start_tick, TimelineTick(960));
-        assert_eq!(storage.0.lock().unwrap().len(), 3);
+        assert_eq!(storage.revision_writes(), 3);
     }
 
     #[test]
     fn phrase_repeats_round_the_absolute_rational_offset_once() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -378,7 +365,7 @@ mod tests {
     #[test]
     fn phrase_generation_stops_at_the_canonical_note_limit() {
         let setup_storage = MemoryStorage::default();
-        let mut setup_core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut setup_core = app_core(CreativeSession::new(1));
         let track = setup_core
             .application(&setup_storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -407,7 +394,7 @@ mod tests {
             .collect();
         let clip_id = midi_clip.id.clone();
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), session, 0);
+        let mut core = app_core(session);
         let pattern = PhrasePattern::new(
             "1/4".parse().unwrap(),
             vec![PhraseNote {

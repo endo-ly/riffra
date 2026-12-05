@@ -3,7 +3,7 @@ import { formatMusicalLength } from '@/model/time-format';
 import type { ArrangementMutationResult, AudioClip, CreativeSession } from '@/model/generated';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { formatGainDb, formatPan } from '@/model/mix';
-import { useSessionContext } from '@/session/session-context';
+import { useSession, useSessionContext } from '@/session/session-context';
 import { useClipMixValue } from '@/features/inspector/hooks/useClipMixValue';
 import {
   createAudioClipDrafts,
@@ -16,7 +16,7 @@ import type { ContextMenuItem } from '@/shared/ui/ContextMenu';
 import { MenuButton } from '@/shared/ui/MenuButton';
 import clsx from 'clsx';
 import { useEffect, useState, type CSSProperties } from 'react';
-import { resolveTrackColorById } from '@/model/track-color';
+import { selectTrackColor } from '@/session/selectors';
 import { ClipToggles } from './ClipToggles';
 import styles from './Inspector.module.css';
 import { MixValueField } from './MixValueField';
@@ -36,6 +36,7 @@ export function AudioClipInspector(props: AudioClipInspectorProps) {
     props.selectedClipIds.includes(clip.id),
   );
   const clip = selected.length === 1 ? selected[0] : null;
+  const trackColor = useSession((state) => (clip ? selectTrackColor(state, clip.trackId) : null));
   const [drafts, setDrafts] = useState<AudioClipDrafts | null>(
     clip ? createAudioClipDrafts(clip) : null,
   );
@@ -97,10 +98,7 @@ export function AudioClipInspector(props: AudioClipInspectorProps) {
   ];
 
   return (
-    <div
-      className={styles.inspector}
-      style={{ '--track-color': resolveTrackColorById(tracks, clip.trackId) } as CSSProperties}
-    >
+    <div className={styles.inspector} style={{ '--track-color': trackColor } as CSSProperties}>
       <div className={styles.identity}>
         <span className={styles.identityTile}>
           <Icon name="wave" />

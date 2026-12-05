@@ -6,7 +6,6 @@ use riffra_control::{
     LocalHostEventStreamHandle, LocalHostRegistry, RequestOrigin, new_instance_id,
 };
 use riffra_runtime::api::output::{AudioState, HostInfo};
-use riffra_runtime::api::output::{ProjectRecoveryState, RecoveryCandidate};
 use riffra_runtime::api::params::EmptyParams;
 use riffra_runtime::api::{
     CommandDecodeError, CommandScope, ControlCommand, ControlOutput, ProjectCommand, RuntimeCommand,
@@ -1149,12 +1148,7 @@ impl HostConnectionManager {
             plugin_catalog: bootstrap.plugin_catalog.clone(),
             runtime_started: bootstrap.runtime_started,
             runtime_startup_finished: bootstrap.runtime_startup_finished,
-            recovery: ProjectRecoveryState {
-                recovered_from_generation: bootstrap.recovery.recovered_from_generation,
-                recovery_candidates: map_runtime_recovery_candidates(
-                    bootstrap.recovery.recovery_candidates.clone(),
-                ),
-            },
+            recovered: bootstrap.recovered,
             safe_mode: bootstrap.safe_mode,
             native_available: true,
             data_root: bootstrap.data_root.to_string_lossy().into_owned(),
@@ -1286,21 +1280,6 @@ fn display_runtime_state(state: AudioState) -> &'static str {
 
 fn is_telemetry_event(event: &str) -> bool {
     matches!(event, "audio-meters" | "transport-status")
-}
-
-fn map_runtime_recovery_candidates(
-    candidates: Vec<riffra_runtime::RecoveryCandidate>,
-) -> Vec<RecoveryCandidate> {
-    candidates
-        .into_iter()
-        .map(|candidate| RecoveryCandidate {
-            file_name: candidate.file_name,
-            updated_at_ms: candidate.updated_at_ms,
-            session_id: candidate.session_id,
-            project_name: candidate.project_name,
-            note: candidate.note,
-        })
-        .collect()
 }
 
 fn default_vst3_root() -> String {

@@ -118,15 +118,8 @@ pub(crate) const TOOLS: &[ToolDef] = &[
         destructive: false,
     },
     ToolDef {
-        name: "project_restore",
-        description: "Restore one saved generation of the active Project.",
-        actions: &[direct("project.restore-generation")],
-        read_only: false,
-        destructive: true,
-    },
-    ToolDef {
         name: "project_delete",
-        description: "Permanently delete a Project that is not the active Project, including its saved generations. Recordings, renders, and imported Assets in the DataRoot are kept.",
+        description: "Permanently delete a Project that is not the active Project, including its revision history. Recordings, renders, and imported Assets in the DataRoot are kept.",
         actions: &[direct("project.delete")],
         read_only: false,
         destructive: true,
@@ -1117,7 +1110,6 @@ mod tests {
             "host_info",
             "host_shutdown",
             "project",
-            "project_restore",
             "project_delete",
             "score",
             "session_read",
@@ -1228,7 +1220,6 @@ mod tests {
         // Arrange
         let expected = [
             "host_shutdown",
-            "project_restore",
             "project_delete",
             "session_edit",
             "history",
@@ -1599,10 +1590,6 @@ mod tests {
         assert!(!tool("host_shutdown")(json!({
             "params": {}
         })));
-        assert!(tool("project_restore")(json!({
-            "params": {"fileName": "generation.riffra"}
-        })));
-        assert!(!tool("project_restore")(json!({})));
         assert!(tool("job")(json!({
             "action": "wait",
             "params": {"id": "job:1", "timeoutMs": 1000}

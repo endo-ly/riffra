@@ -247,7 +247,8 @@ pub fn inspect_canonical_state(
             .then_with(|| left.id.cmp(&right.id))
     });
 
-    let mut markers = arrangement
+    let work = &canonical.work;
+    let mut markers = work
         .markers
         .iter()
         .filter(|marker| includes_point(selection_ticks, marker.tick))
@@ -265,7 +266,15 @@ pub fn inspect_canonical_state(
         .tracks
         .iter()
         .filter(|track| query.track_id.as_deref().is_none_or(|id| track.id == id))
-        .map(|track| inspect_track(arrangement, track, &timebase, selection_ticks))
+        .map(|track| {
+            inspect_track(
+                arrangement,
+                track,
+                work.track(&track.id),
+                &timebase,
+                selection_ticks,
+            )
+        })
         .collect::<Vec<_>>();
 
     let automation = automation_counts(
@@ -303,12 +312,12 @@ pub fn inspect_canonical_state(
             ppq: timebase.ppq,
             time_signature_numerator: timebase.time_signature_changes[0].numerator,
             time_signature_denominator: timebase.time_signature_changes[0].denominator,
-            content_end: content_end(arrangement, &timebase),
+            content_end: content_end(arrangement, work, &timebase),
             master_db: canonical.session.settings.master_db,
-            metronome_enabled: canonical.session.settings.metronome_enabled,
-            count_in_beats: canonical.session.settings.count_in_beats,
-            loop_range: musical_loop_range(arrangement.loop_range, &timebase),
-            punch_range: arrangement.punch_range.map_or_else(empty_range, |range| {
+            metronome_enabled: work.metronome_enabled,
+            count_in_beats: work.count_in_beats,
+            loop_range: musical_loop_range(work.loop_range, &timebase),
+            punch_range: work.punch_range.map_or_else(empty_range, |range| {
                 musical_range(true, range.start_tick, range.end_tick, &timebase)
             }),
         },
@@ -318,7 +327,7 @@ pub fn inspect_canonical_state(
             track_id: query.track_id,
         },
         counts,
-        history: canonical.history,
+        history: canonical.history.clone(),
         regions,
         harmony_events,
         markers,
@@ -350,6 +359,7 @@ fn resolve_selection_ticks(
 
 fn content_end(
     arrangement: &crate::Arrangement,
+    work: &crate::WorkState,
     timebase: &ProjectTimebase,
 ) -> Option<MusicalPosition> {
     let mut end = None;
@@ -369,7 +379,7 @@ fn content_end(
     for event in &arrangement.harmony_events {
         update_max(&mut end, event.end_tick.0);
     }
-    for marker in &arrangement.markers {
+    for marker in &work.markers {
         update_max(&mut end, marker.tick);
     }
     for lane in &arrangement.automation_lanes {
@@ -415,6 +425,7 @@ fn empty_range() -> MusicalRangeInspection {
 fn inspect_track(
     arrangement: &crate::Arrangement,
     track: &crate::Track,
+    work: crate::TrackWork,
     timebase: &ProjectTimebase,
     selection: Option<SelectionTicks>,
 ) -> TrackInspection {
@@ -471,12 +482,12 @@ fn inspect_track(
         kind: track.kind,
         gain_db: track.gain_db,
         pan: track.pan,
-        muted: track.muted,
-        solo: track.solo,
-        armed: track.armed,
-        monitoring: track.monitoring,
-        audio_input: track.audio_input,
-        midi_input: track.midi_input.clone(),
+        muted: work.muted,
+        solo: work.solo,
+        armed: work.armed,
+        monitoring: work.monitoring,
+        audio_input: work.audio_input,
+        midi_input: work.midi_input,
         instrument: track
             .instrument
             .as_ref()
@@ -643,18 +654,14 @@ mod tests {
     };
 
     fn canonical(session: CreativeSession) -> CanonicalState {
-        CanonicalState {
-            project_id: "project:test".into(),
-            session,
-            sequence: 7,
-            history: HistoryState::default(),
-        }
+        crate::test_support::app_core(session).canonical_state()
     }
 
     #[test]
     fn empty_session_is_inspectable_without_mutation_data() {
+        let canonical = canonical(CreativeSession::new(1));
         let inspection = inspect_canonical_state(
-            &canonical(CreativeSession::new(1)),
+            &canonical,
             SessionInspectionQuery {
                 start: None,
                 end: None,
@@ -665,7 +672,7 @@ mod tests {
 
         assert_eq!(inspection.counts.tracks, 0);
         assert_eq!(inspection.project.content_end, None);
-        assert_eq!(inspection.history, HistoryState::default());
+        assert_eq!(inspection.history, canonical.history);
         let json = serde_json::to_value(inspection).unwrap();
         assert!(json.get("sequence").is_none());
         assert!(json.to_string().contains("contentEnd"));
@@ -783,7 +790,7 @@ mod tests {
                 chord: HarmonyChord::resolve("G").unwrap(),
             },
         ];
-        session.arrangement.markers = vec![
+        let markers = vec![
             crate::Marker {
                 id: "marker:start".into(),
                 name: "Start".into(),
@@ -816,8 +823,10 @@ mod tests {
             ],
         }];
 
+        let mut state = canonical(session.clone());
+        state.work.markers = markers;
         let inspection = inspect_canonical_state(
-            &canonical(session.clone()),
+            &state,
             SessionInspectionQuery {
                 start: Some("1:2".parse().unwrap()),
                 end: Some("1:3".parse().unwrap()),

@@ -31,7 +31,7 @@ impl HostState {
             Some(writer) => writer.project().storage.clone(),
             None => self
                 .project_store
-                .session_store(&snapshot.project_id)
+                .project_files(&snapshot.project_id)
                 .map_err(|error| command_error(error.to_string()))?,
         };
         Ok(SessionContext {
@@ -1202,15 +1202,6 @@ impl HostState {
                         .map_err(|error| error.protocol_error())?,
                 ))
             }
-            RuntimeCommand::ProjectRestoreGeneration(params) => {
-                let mut context =
-                    self.session_context(writer.take(), current.clone(), &publish, source)?;
-                return adapter_mutation(session_adapter::restore_generation(
-                    &mut context,
-                    &params.file_name,
-                ));
-            }
-
             RuntimeCommand::RenderStart(params) => {
                 ControlOutput::Job(Some(self.start_render(current, params.options)?))
             }
@@ -1230,26 +1221,17 @@ impl HostState {
             RuntimeCommand::RenderList(_) => ControlOutput::RenderList(
                 render::list_renders(&self.data_root).map_err(command_error)?,
             ),
-            RuntimeCommand::RenderDelete(params) => ControlOutput::RenderDelete({
-                let history_sessions = writer
-                    .as_ref()
-                    .ok_or_else(|| {
-                        command_error("render deletion requires an active project writer")
-                    })?
-                    .project()
-                    .core
-                    .history_sessions();
+            RuntimeCommand::RenderDelete(params) => ControlOutput::RenderDelete(
                 render::delete_render(
                     &self.data_root,
                     &self.project_store,
                     &current.project_id,
                     &current.session,
-                    history_sessions,
                     &self.jobs,
                     &params.render_id,
                 )
-                .map_err(command_error)?
-            }),
+                .map_err(command_error)?,
+            ),
             RuntimeCommand::JobGet(params) => ControlOutput::Job(
                 self.jobs
                     .status(&params.id)
@@ -1430,7 +1412,7 @@ impl HostState {
             runtime: Arc::clone(&self.runtime),
             storage: self
                 .project_store
-                .session_store(&snapshot.canonical.project_id)
+                .project_files(&snapshot.canonical.project_id)
                 .map_err(|error| command_error(error.to_string()))?,
             data_root: self.data_root.clone(),
             built_in_instruments: Arc::clone(&self.built_in_instruments),
@@ -1446,6 +1428,7 @@ impl HostState {
         options: Option<RenderOptions>,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
         let session = current.session;
+        let work = current.work;
         let project_id = current.project_id;
         let options = options.unwrap_or_default();
         let data_root = self.data_root.clone();
@@ -1466,6 +1449,7 @@ impl HostState {
                     data_root: &data_root,
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &session,
+                    work: &work,
                     project_id: Some(&project_id),
                     created_at_ms: riffra_host::now_ms(),
                     options,
@@ -1574,8 +1558,9 @@ impl HostState {
     ) -> Result<BackgroundJobStatus, ProtocolError> {
         let jobs = self.jobs.clone();
         let render_access = jobs.lock_render_access().map_err(command_error)?;
-        let prepared = render::prepare_remix(&self.data_root, &current.session, &params)
-            .map_err(|error| ProtocolError::new(ErrorCode::InvalidRequest, error))?;
+        let prepared =
+            render::prepare_remix(&self.data_root, &current.session, &current.work, &params)
+                .map_err(|error| ProtocolError::new(ErrorCode::InvalidRequest, error))?;
         let (id, status) = jobs.start(JobKind::Render);
         drop(render_access);
         let Some(cancelled) = jobs.cancellation_flag(&id) else {
@@ -1625,7 +1610,7 @@ impl HostState {
         current: CanonicalState,
         params: crate::api::params::RenderCaptureParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
-        render::validate_capture_params(&current.session, &params)
+        render::validate_capture_params(&current.session, &current.work, &params)
             .map_err(|error| ProtocolError::new(ErrorCode::InvalidRequest, error))?;
         let data_root = self.data_root.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
@@ -1645,6 +1630,7 @@ impl HostState {
                     data_root: &data_root,
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &current.session,
+                    work: &current.work,
                     project_id: &current.project_id,
                     source_sequence: current.sequence,
                     created_at_ms: riffra_host::now_ms(),
@@ -1704,6 +1690,7 @@ impl HostState {
                     data_root: &data_root,
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &current.session,
+                    work: &current.work,
                     project_id: &current.project_id,
                     source_sequence: current.sequence,
                     created_at_ms: riffra_host::now_ms(),
@@ -1741,7 +1728,12 @@ impl HostState {
         committed: super::open_project::Committed<T>,
     ) -> (ArrangementMutationResult, T) {
         let canonical = committed.snapshot.canonical.clone();
-        library::index::refresh(&self.data_root, &canonical.project_id, &canonical.session);
+        library::index::refresh(
+            &self.data_root,
+            &canonical.project_id,
+            &canonical.session,
+            &canonical.work,
+        );
         self.events
             .emit(HostEvent::CanonicalStateChanged(canonical.clone()));
         let mutation = commit::project_committed(

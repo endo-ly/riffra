@@ -6,13 +6,13 @@
 
 mod asset;
 mod audio_file;
+mod blob_store;
 mod data_root;
 mod midi_file;
-mod plugin_state_store;
 mod project;
+mod project_files;
 mod project_store;
 mod rig_store;
-mod storage;
 
 pub use asset::{
     discard_output_registration, discard_staged_audio_import, ensure_assets_schema,
@@ -25,10 +25,8 @@ pub use audio_file::{WavMetadata, parse_wav, read_wav_metadata, read_wav_structu
 pub use data_root::DataRootLease;
 pub use midi_file::{encode_smf, parse_smf};
 pub use project::{ProjectExport, export as export_project, import as import_project};
+pub use project_files::{ProjectFiles, ProjectLoadError, now_ms, replace_file};
 pub use project_store::{
     ProjectInitialization, ProjectStore, ProjectSummary, WorkspaceState, validate_project_id,
 };
 pub use rig_store::RigStore;
-pub use storage::{
-    LoadedSession, RecoveryCandidate, SessionLoadError, SessionStore, now_ms, replace_file,
-};

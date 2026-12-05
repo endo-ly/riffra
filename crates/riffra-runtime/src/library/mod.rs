@@ -1,6 +1,6 @@
 use crate::api::output::{LibraryAsset, PluginEntry, RecordingAsset};
 use crate::asset;
-use riffra_core::{AssetId, CreativeSession};
+use riffra_core::{AssetId, CreativeSession, WorkState};
 use riffra_host::now_ms;
 use rusqlite::{Connection, Row, params};
 use std::{
@@ -111,6 +111,7 @@ pub fn sync_session(
     data_root: &Path,
     project_id: &str,
     session: &CreativeSession,
+    work: &WorkState,
 ) -> Result<(), String> {
     let connection = open(data_root)?;
     let library_project_id = format!("project:{project_id}");
@@ -125,12 +126,11 @@ pub fn sync_session(
             data_root
                 .join("projects")
                 .join(project_id)
-                .join("session.json")
                 .to_string_lossy()
                 .into_owned(),
         ),
         tag: None,
-        note: (!session.settings.note.is_empty()).then(|| session.settings.note.clone()),
+        note: (!work.note.is_empty()).then(|| work.note.clone()),
         created_at_ms: Some(session.updated_at_ms),
         updated_at_ms: Some(session.updated_at_ms),
         stability: "saved".into(),
@@ -412,7 +412,13 @@ mod tests {
     fn indexes_session_and_finds_assets_across_kinds() {
         let directory = root("search");
         let session = CreativeSession::new(now_ms());
-        sync_session(&directory, TEST_PROJECT_ID, &session).unwrap();
+        sync_session(
+            &directory,
+            TEST_PROJECT_ID,
+            &session,
+            &WorkState::for_song(&session),
+        )
+        .unwrap();
         let results = search(&directory, "project").unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].kind, "project");
@@ -492,7 +498,13 @@ mod tests {
         .unwrap();
         // Library Read Model entry that happens to share a search token.
         let session = CreativeSession::new(now_ms());
-        sync_session(&directory, TEST_PROJECT_ID, &session).unwrap();
+        sync_session(
+            &directory,
+            TEST_PROJECT_ID,
+            &session,
+            &WorkState::for_song(&session),
+        )
+        .unwrap();
 
         let results = search(&directory, "important").unwrap();
         let canonical_match = results

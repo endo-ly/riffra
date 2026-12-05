@@ -5,13 +5,14 @@ import type {
   Track,
 } from '@/model/generated';
 import { formatGainDb, formatPan } from '@/model/mix';
-import { useSessionContext } from '@/session/session-context';
+import { selectTrackColor, selectTrackWork } from '@/session/selectors';
+import { useSession, useSessionContext } from '@/session/session-context';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { useChannelMixValue } from '@/session/hooks/useChannelMixValue';
 import { Icon } from '@/shared/ui/Icon';
 import clsx from 'clsx';
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
-import { resolveTrackColorById, TRACK_COLOR_PALETTE } from '@/model/track-color';
+import { TRACK_COLOR_PALETTE } from '@/model/track-color';
 import sharedStyles from './Inspector.module.css';
 import styles from './TrackInspector.module.css';
 import { MixValueField } from './MixValueField';
@@ -26,6 +27,8 @@ interface TrackInspectorProps {
 
 export function TrackInspector(props: TrackInspectorProps) {
   const { api, commit: sessionCommit } = useSessionContext();
+  const trackWork = useSession((state) => selectTrackWork(state, props.track.id));
+  const displayColor = useSession((state) => selectTrackColor(state, props.track.id));
   const [name, setName] = useState(props.track.name);
   const [colorOpen, setColorOpen] = useState(false);
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
@@ -45,7 +48,6 @@ export function TrackInspector(props: TrackInspectorProps) {
     },
     [sessionCommit],
   );
-  const displayColor = resolveTrackColorById(props.session.arrangement.tracks, props.track.id);
   const instrumentTrack = props.track.kind === 'instrument';
   const effectCount = props.track.effects.length;
   const effectSummary =
@@ -64,7 +66,7 @@ export function TrackInspector(props: TrackInspectorProps) {
           className={sharedStyles.identityTile}
           aria-label="Track color"
           aria-expanded={colorOpen}
-          title={props.track.color ? `Color ${props.track.color}` : `Auto color ${displayColor}`}
+          title={trackWork.color ? `Color ${trackWork.color}` : `Auto color ${displayColor}`}
           onClick={() => setColorOpen((open) => !open)}
         >
           <Icon name={instrumentTrack ? 'note' : 'wave'} />
@@ -77,7 +79,7 @@ export function TrackInspector(props: TrackInspectorProps) {
                 type="button"
                 className={styles.colorSwatch}
                 aria-label={`Set track color ${hex}`}
-                aria-pressed={props.track.color === hex}
+                aria-pressed={trackWork.color === hex}
                 style={{ '--swatch': hex } as CSSProperties}
                 onClick={() => {
                   setColorOpen(false);
@@ -147,11 +149,11 @@ export function TrackInspector(props: TrackInspectorProps) {
             <select
               className={sharedStyles.control}
               aria-label="MIDI input"
-              value={props.track.midiInput.deviceId ?? ''}
+              value={trackWork.midiInput.deviceId ?? ''}
               onChange={(event) =>
                 commit(
                   api.setTrackMidiInput(props.track.id, {
-                    ...props.track.midiInput,
+                    ...trackWork.midiInput,
                     deviceId: event.currentTarget.value || undefined,
                   }),
                 )
@@ -167,11 +169,11 @@ export function TrackInspector(props: TrackInspectorProps) {
             <select
               className={sharedStyles.control}
               aria-label="MIDI channel"
-              value={props.track.midiInput.channel ?? ''}
+              value={trackWork.midiInput.channel ?? ''}
               onChange={(event) =>
                 commit(
                   api.setTrackMidiInput(props.track.id, {
-                    ...props.track.midiInput,
+                    ...trackWork.midiInput,
                     channel: event.currentTarget.value
                       ? Number(event.currentTarget.value)
                       : undefined,
@@ -192,7 +194,7 @@ export function TrackInspector(props: TrackInspectorProps) {
             <select
               className={sharedStyles.control}
               aria-label="Audio input"
-              value={props.track.audioInput?.channelIndex ?? ''}
+              value={trackWork.audioInput?.channelIndex ?? ''}
               onChange={(event) =>
                 commit(
                   api.setTrackAudioInput(
@@ -208,12 +210,12 @@ export function TrackInspector(props: TrackInspectorProps) {
                   {channel.name}
                 </option>
               ))}
-              {props.track.audioInput &&
+              {trackWork.audioInput &&
                 !props.audio.inputChannels.some(
-                  (channel) => channel.index === props.track.audioInput?.channelIndex,
+                  (channel) => channel.index === trackWork.audioInput?.channelIndex,
                 ) && (
-                  <option value={props.track.audioInput.channelIndex}>
-                    Input {props.track.audioInput.channelIndex + 1} · Unavailable
+                  <option value={trackWork.audioInput.channelIndex}>
+                    Input {trackWork.audioInput.channelIndex + 1} · Unavailable
                   </option>
                 )}
             </select>
@@ -224,7 +226,7 @@ export function TrackInspector(props: TrackInspectorProps) {
                   <button
                     type="button"
                     key={monitoring}
-                    aria-pressed={props.track.monitoring === monitoring}
+                    aria-pressed={trackWork.monitoring === monitoring}
                     onClick={() => commit(api.updateTrack(props.track.id, { monitoring }))}
                   >
                     {monitoring === 'off' ? 'Off' : monitoring === 'auto' ? 'Auto' : 'On'}

@@ -132,7 +132,7 @@ Mutationでは `result.value.createdEntityIds` に、そのMutationで生成さ�
 
 ### Session の照会と Undo
 
-現在の構造と `sequence` は `session inspect` で照会する。`session get` はNote全件・録音詳細を含むフルスナップショットなので、Inspectにない詳細が必要なときだけ使う。
+現在の構造と `sequence` は `session inspect` で照会する。`session get` はNote全件・録音詳細を含むフルスナップショット（`session` に曲の中身、`work` に作業状態）なので、Inspectにない詳細が必要なときだけ使う。
 
 編集後は同じ範囲をInspectして確認する。取り消しは `history undo` で行う。
 

@@ -39,7 +39,7 @@ use crate::{
 };
 use crate::{analysis, library, missing, plugins};
 use riffra_control::{ControlRequest, ControlResponse, ErrorCode, HostIdentity, ProtocolError};
-use riffra_core::{AppCore, CanonicalState};
+use riffra_core::CanonicalState;
 use riffra_host::{DataRootLease, ProjectStore, now_ms};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

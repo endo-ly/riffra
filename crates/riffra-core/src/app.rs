@@ -1,7 +1,8 @@
 use crate::application::history::History;
-use crate::domain::CreativeSession;
+use crate::domain::revision::{CommitSource, HistoryIndex, Origin, RevisionMeta, RevisionNumber};
+use crate::domain::{CreativeSession, WorkState};
 use crate::errors::ApplicationError;
-use crate::ports::SessionStorage;
+use crate::ports::{LoadedProject, ProjectStorage};
 use serde::{Deserialize, Serialize};
 use std::{
     sync::Arc,
@@ -13,8 +14,10 @@ use ts_rs::TS;
 #[derive(Clone, Debug)]
 pub struct CanonicalSnapshot {
     /// Canonical production state at the capture boundary, shared with the
-    /// Undo entries and published states that still hold it.
+    /// revision history and published states that still hold it.
     pub session: Arc<CreativeSession>,
+    /// Work state at the capture boundary.
+    pub work: Arc<WorkState>,
     /// Sequence assigned by the Core commit boundary.
     pub sequence: u64,
 }
@@ -27,9 +30,11 @@ pub struct CanonicalState {
     pub project_id: String,
     /// Canonical production state at the revision boundary.
     pub session: CreativeSession,
+    /// Work state at the revision boundary.
+    pub work: WorkState,
     /// Process-local canonical commit revision.
     pub sequence: u64,
-    /// Undo/Redo capabilities for this revision.
+    /// Undo/Redo capabilities and the score base for this revision.
     pub history: HistoryState,
 }
 
@@ -37,6 +42,7 @@ pub struct CanonicalState {
 /// later committed without recreating the production edit in an adapter.
 pub struct PreparedSession {
     session: CreativeSession,
+    work: WorkState,
     expected_sequence: u64,
 }
 
@@ -47,19 +53,19 @@ impl PreparedSession {
     /// Returns an error when editing or session validation fails.
     pub fn from_snapshot(
         snapshot: &CanonicalSnapshot,
-        edit: impl FnOnce(&mut CreativeSession) -> Result<(), ApplicationError>,
+        edit: impl FnOnce(&mut CreativeSession, &mut WorkState) -> Result<(), ApplicationError>,
     ) -> Result<Self, ApplicationError> {
         let mut session = (*snapshot.session).clone();
-        edit(&mut session)?;
-        let session = session
-            .validate_and_normalize()
-            .map_err(ApplicationError::InvalidSession)?;
-        Ok(Self::new(session, snapshot.sequence))
+        let mut work = (*snapshot.work).clone();
+        edit(&mut session, &mut work)?;
+        let (session, work) = validate_pair(session, work)?;
+        Ok(Self::new(session, work, snapshot.sequence))
     }
 
-    pub(crate) fn new(session: CreativeSession, expected_sequence: u64) -> Self {
+    pub(crate) fn new(session: CreativeSession, work: WorkState, expected_sequence: u64) -> Self {
         Self {
             session,
+            work,
             expected_sequence,
         }
     }
@@ -69,6 +75,11 @@ impl PreparedSession {
         &self.session
     }
 
+    /// Returns the work state that accompanies the candidate.
+    pub fn work(&self) -> &WorkState {
+        &self.work
+    }
+
     /// Returns the canonical sequence from which this candidate was derived.
     pub fn sequence(&self) -> u64 {
         self.expected_sequence
@@ -76,16 +87,22 @@ impl PreparedSession {
 }
 
 /// Read-only history capabilities exposed to a host UI.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryState {
     /// Whether an undo operation can be performed.
     pub can_undo: bool,
     /// Whether a redo operation can be performed.
     pub can_redo: bool,
+    /// The revision the Project is at.
+    pub head: RevisionMeta,
+    /// The revision whose Score body matches the linked Score file.
+    pub score_base: Option<RevisionMeta>,
+    /// Whether the Score-owned part of the head differs from the score base.
+    pub unreflected: bool,
 }
 
-/// Canonical state and history for one project.
+/// Canonical state and revision history for one project.
 pub struct AppCore {
     project_id: String,
     snapshot: Arc<CanonicalSnapshot>,
@@ -93,16 +110,52 @@ pub struct AppCore {
 }
 
 impl AppCore {
-    /// Creates canonical state for one project at the supplied sequence.
-    pub fn new(project_id: String, session: CreativeSession, sequence: u64) -> Self {
+    /// Opens the canonical state of one project from its stored history, at
+    /// the supplied sequence.
+    pub fn open(project_id: String, loaded: LoadedProject, sequence: u64) -> Self {
+        let head = Arc::new(loaded.head);
+        let score_base = match &loaded.index.score_base {
+            Some(meta) if meta.number == loaded.index.head().number => Some(Arc::clone(&head)),
+            Some(_) => loaded.score_base.map(Arc::new),
+            None => None,
+        };
         Self {
             project_id,
             snapshot: Arc::new(CanonicalSnapshot {
-                session: Arc::new(session),
+                session: Arc::clone(&head),
+                work: Arc::new(loaded.work),
                 sequence,
             }),
-            history: History::default(),
+            history: History::open(loaded.index, head, score_base),
         }
+    }
+
+    /// Creates a core over `session` whose history holds that song alone.
+    ///
+    /// Nothing of it is ever stored. It is the place to build a candidate
+    /// that the project's own core commits afterwards.
+    pub fn detached(
+        project_id: String,
+        session: CreativeSession,
+        work: WorkState,
+        sequence: u64,
+    ) -> Self {
+        let first = RevisionMeta {
+            number: 1,
+            created_at_ms: session.updated_at_ms,
+            origin: Origin::Person,
+            action: "detached".into(),
+            coalesce: None,
+            project_name: session.project_name.clone(),
+        };
+        let loaded = LoadedProject {
+            index: HistoryIndex::starting_at(first),
+            head: session,
+            score_base: None,
+            work,
+            recovered: false,
+        };
+        Self::open(project_id, loaded, sequence)
     }
 
     /// Returns the identity of this project.
@@ -110,7 +163,7 @@ impl AppCore {
         &self.project_id
     }
 
-    /// Captures the current committed session and sequence.
+    /// Captures the current committed session, work state, and sequence.
     pub fn snapshot(&self) -> Arc<CanonicalSnapshot> {
         Arc::clone(&self.snapshot)
     }
@@ -120,24 +173,49 @@ impl AppCore {
         CanonicalState {
             project_id: self.project_id.clone(),
             session: (*self.snapshot.session).clone(),
+            work: (*self.snapshot.work).clone(),
             sequence: self.snapshot.sequence,
             history: self.history_state(),
         }
     }
 
-    pub(crate) fn commit<S: SessionStorage + ?Sized>(
-        &mut self,
-        storage: &S,
-        edit: impl FnOnce(&mut CreativeSession) -> Result<(), ApplicationError>,
-    ) -> Result<CreativeSession, ApplicationError> {
-        let mut candidate = (*self.snapshot.session).clone();
-        edit(&mut candidate)?;
-        self.commit_candidate(storage, candidate)
+    /// Returns the line of revisions and the score base.
+    pub fn history_index(&self) -> &HistoryIndex {
+        self.history.index()
     }
 
-    pub(crate) fn commit_prepared<S: SessionStorage + ?Sized>(
+    pub(crate) fn history_state(&self) -> HistoryState {
+        let index = self.history.index();
+        let session = &self.snapshot.session;
+        HistoryState {
+            can_undo: self.history.can_undo(),
+            can_redo: self.history.can_redo(),
+            head: index.head().clone(),
+            score_base: index.score_base.clone(),
+            unreflected: is_linked(session)
+                && self
+                    .history
+                    .score_base_session()
+                    .is_some_and(|base| base.score_owned_difference(session).is_some()),
+        }
+    }
+
+    pub(crate) fn commit<S: ProjectStorage + ?Sized>(
         &mut self,
         storage: &S,
+        source: &CommitSource,
+        edit: impl FnOnce(&mut CreativeSession, &mut WorkState) -> Result<(), ApplicationError>,
+    ) -> Result<CreativeSession, ApplicationError> {
+        let mut session = (*self.snapshot.session).clone();
+        let mut work = (*self.snapshot.work).clone();
+        edit(&mut session, &mut work)?;
+        self.commit_candidate(storage, source, session, work)
+    }
+
+    pub(crate) fn commit_prepared<S: ProjectStorage + ?Sized>(
+        &mut self,
+        storage: &S,
+        source: &CommitSource,
         prepared: PreparedSession,
     ) -> Result<CreativeSession, ApplicationError> {
         if self.snapshot.sequence != prepared.expected_sequence {
@@ -146,57 +224,260 @@ impl AppCore {
                 current_sequence: self.snapshot.sequence,
             });
         }
-        self.commit_candidate(storage, prepared.session)
+        self.commit_candidate(storage, source, prepared.session, prepared.work)
     }
 
-    pub(crate) fn commit_candidate<S: SessionStorage + ?Sized>(
+    pub(crate) fn commit_merged<S: ProjectStorage + ?Sized>(
         &mut self,
         storage: &S,
+        source: &CommitSource,
+        base: &CreativeSession,
         candidate: CreativeSession,
+        merge: impl FnOnce(&CreativeSession, &CreativeSession, CreativeSession) -> CreativeSession,
     ) -> Result<CreativeSession, ApplicationError> {
-        let mut candidate = candidate
-            .validate_and_normalize()
-            .map_err(ApplicationError::InvalidSession)?;
-        if self.is_unchanged(&mut candidate) {
+        let candidate = merge(&self.snapshot.session, base, candidate);
+        self.commit_candidate(storage, source, candidate, (*self.snapshot.work).clone())
+    }
+
+    /// Commits a candidate session and work state.
+    ///
+    /// A candidate whose song and work state both equal the current ones
+    /// changes nothing. A candidate that changes only the work state is saved
+    /// and published without a new revision.
+    pub(crate) fn commit_candidate<S: ProjectStorage + ?Sized>(
+        &mut self,
+        storage: &S,
+        source: &CommitSource,
+        candidate: CreativeSession,
+        work: WorkState,
+    ) -> Result<CreativeSession, ApplicationError> {
+        let (mut candidate, work) = validate_pair(candidate, work)?;
+        let song_changed = !self.is_unchanged(&mut candidate);
+        let work_changed = work != *self.snapshot.work;
+        if !song_changed && !work_changed {
             return Ok((*self.snapshot.session).clone());
+        }
+        if !song_changed {
+            storage
+                .write_work(&work)
+                .map_err(application_error_from_port)?;
+            let session = Arc::clone(&self.snapshot.session);
+            self.exchange(Arc::clone(&session), work);
+            return Ok((*session).clone());
         }
         self.ensure_score_owned(&candidate)?;
-        candidate.updated_at_ms =
-            next_update_timestamp(self.snapshot.session.updated_at_ms, candidate.updated_at_ms);
         storage
-            .save(&candidate)
+            .check_new_references(&self.snapshot.session, &candidate)
             .map_err(application_error_from_port)?;
-        self.history.record(Arc::clone(&self.snapshot.session));
-        self.exchange(candidate.clone());
-        Ok(candidate)
+        self.push_revision(storage, source, candidate, work, false)
     }
 
-    /// Commits a candidate accepted from the authoritative external source.
+    /// Commits a song built from the linked Score file and makes it the score
+    /// base. The Score owns what it builds, so the ownership check does not
+    /// apply, and the work state only follows the new PPQ.
     ///
-    /// A linked Score is edited outside Riffra, so accepting it clears the
-    /// Undo and Redo history instead of recording the previous Session.
+    /// A song equal to the current one adds no revision; the current revision
+    /// becomes the score base instead.
     ///
     /// # Errors
-    /// Returns an error when the candidate is invalid or cannot be persisted.
-    pub fn commit_accepted<S: SessionStorage + ?Sized>(
+    /// Returns an error when the candidate is invalid, references an
+    /// unregistered Asset, or cannot be persisted.
+    pub fn commit_score<S: ProjectStorage + ?Sized>(
         &mut self,
         storage: &S,
         candidate: CreativeSession,
+        action: &str,
     ) -> Result<CreativeSession, ApplicationError> {
         let mut candidate = candidate
             .validate_and_normalize()
             .map_err(ApplicationError::InvalidSession)?;
+        let work = self.work_at(candidate.arrangement.timebase.ppq)?;
+        storage
+            .check_new_references(&self.snapshot.session, &candidate)
+            .map_err(application_error_from_port)?;
+        if self.is_unchanged(&mut candidate) {
+            self.adopt_head_as_score_base(storage)?;
+            return Ok((*self.snapshot.session).clone());
+        }
+        self.push_revision(
+            storage,
+            &CommitSource::new(Origin::ScoreFile, action),
+            candidate,
+            work,
+            true,
+        )
+    }
+
+    /// Makes the current revision the score base.
+    ///
+    /// # Errors
+    /// Returns an error when the history cannot be persisted.
+    pub fn adopt_head_as_score_base<S: ProjectStorage + ?Sized>(
+        &mut self,
+        storage: &S,
+    ) -> Result<(), ApplicationError> {
+        let is_score_base = self
+            .history
+            .index()
+            .score_base
+            .as_ref()
+            .is_some_and(|base| base.number == self.history.index().head().number);
+        if is_score_base {
+            return Ok(());
+        }
+        let index = self.history.with_head_as_score_base();
+        storage
+            .write_history(&index)
+            .map_err(application_error_from_port)?;
+        let session = Arc::clone(&self.snapshot.session);
+        self.history.adopt(index, Arc::clone(&session));
+        self.exchange(session, (*self.snapshot.work).clone());
+        Ok(())
+    }
+
+    /// Moves the head one revision back along the line.
+    pub(crate) fn undo<S: ProjectStorage + ?Sized>(
+        &mut self,
+        storage: &S,
+    ) -> Result<CreativeSession, ApplicationError> {
+        let cursor = self
+            .history
+            .index()
+            .cursor
+            .checked_sub(1)
+            .ok_or(ApplicationError::HistoryEmpty)?;
+        self.move_head(storage, cursor)
+    }
+
+    /// Moves the head one revision forward along the line.
+    pub(crate) fn redo<S: ProjectStorage + ?Sized>(
+        &mut self,
+        storage: &S,
+    ) -> Result<CreativeSession, ApplicationError> {
+        if !self.history.can_redo() {
+            return Err(ApplicationError::HistoryEmpty);
+        }
+        let cursor = self.history.index().cursor + 1;
+        self.move_head(storage, cursor)
+    }
+
+    /// Commits the song of a revision on the line, or of the score base, as a
+    /// new revision. Neither the Score ownership nor the references are
+    /// checked: the song was valid when it was committed, and a Project may
+    /// return to it.
+    ///
+    /// # Errors
+    /// Returns an error when the revision is not in the history, cannot be
+    /// read, or the new revision cannot be persisted.
+    pub fn restore<S: ProjectStorage + ?Sized>(
+        &mut self,
+        storage: &S,
+        source: &CommitSource,
+        number: RevisionNumber,
+    ) -> Result<CreativeSession, ApplicationError> {
+        let restored = self.revision(storage, number)?;
+        let mut candidate = (*restored).clone();
         if self.is_unchanged(&mut candidate) {
             return Ok((*self.snapshot.session).clone());
         }
+        let work = self.work_at(candidate.arrangement.timebase.ppq)?;
+        self.push_revision(storage, source, candidate, work, false)
+    }
+
+    /// Returns the song of a revision on the line or of the score base.
+    ///
+    /// # Errors
+    /// Returns an error when the revision is not in the history or its
+    /// document cannot be read or is invalid.
+    pub fn revision<S: ProjectStorage + ?Sized>(
+        &self,
+        storage: &S,
+        number: RevisionNumber,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
+        if !self.history.contains(number) {
+            return Err(ApplicationError::InvalidCommand(format!(
+                "revision {number} is not in the history"
+            )));
+        }
+        if let Some(session) = self.history.cached(number) {
+            return Ok(Arc::clone(session));
+        }
+        let session = storage
+            .read_revision(number)
+            .map_err(application_error_from_port)?
+            .validate_and_normalize()
+            .map_err(ApplicationError::InvalidSession)?;
+        Ok(Arc::new(session))
+    }
+
+    fn move_head<S: ProjectStorage + ?Sized>(
+        &mut self,
+        storage: &S,
+        cursor: usize,
+    ) -> Result<CreativeSession, ApplicationError> {
+        let number = self.history.index().entries[cursor].number;
+        let session = self.revision(storage, number)?;
+        let work = self.work_at(session.arrangement.timebase.ppq)?;
+        let index = self.history.moved(cursor);
+        if work != *self.snapshot.work {
+            storage
+                .write_work(&work)
+                .map_err(application_error_from_port)?;
+        }
+        storage
+            .write_history(&index)
+            .map_err(application_error_from_port)?;
+        self.history.adopt(index, Arc::clone(&session));
+        self.exchange(Arc::clone(&session), work);
+        Ok((*session).clone())
+    }
+
+    /// Stores `candidate`, which differs from the head, as a new revision in
+    /// the order the storage format requires: revision, work state, history.
+    fn push_revision<S: ProjectStorage + ?Sized>(
+        &mut self,
+        storage: &S,
+        source: &CommitSource,
+        mut candidate: CreativeSession,
+        work: WorkState,
+        score_base: bool,
+    ) -> Result<CreativeSession, ApplicationError> {
         candidate.updated_at_ms =
             next_update_timestamp(self.snapshot.session.updated_at_ms, candidate.updated_at_ms);
+        let session = Arc::new(candidate);
+        let meta = RevisionMeta {
+            number: self.history.index().next_number,
+            created_at_ms: session.updated_at_ms,
+            origin: source.origin,
+            action: source.action.clone(),
+            coalesce: source.coalesce.clone(),
+            project_name: session.project_name.clone(),
+        };
+        let index = self
+            .history
+            .pushed(meta.clone(), is_linked(&session), score_base);
         storage
-            .save(&candidate)
+            .write_revision(&meta, &session)
             .map_err(application_error_from_port)?;
-        self.history.clear();
-        self.exchange(candidate.clone());
-        Ok(candidate)
+        if work != *self.snapshot.work {
+            storage
+                .write_work(&work)
+                .map_err(application_error_from_port)?;
+        }
+        storage
+            .write_history(&index)
+            .map_err(application_error_from_port)?;
+        self.history.adopt(index, Arc::clone(&session));
+        self.exchange(Arc::clone(&session), work);
+        Ok((*session).clone())
+    }
+
+    /// Returns the current work state expressed in `ppq`.
+    fn work_at(&self, ppq: u32) -> Result<WorkState, ApplicationError> {
+        let mut work = (*self.snapshot.work).clone();
+        work.rescale_to(ppq)
+            .map_err(|error| ApplicationError::InvalidSession(error.to_string()))?;
+        Ok(work)
     }
 
     /// Whether the candidate holds the same content as the current Session.
@@ -213,12 +494,7 @@ impl AppCore {
     }
 
     fn ensure_score_owned(&self, candidate: &CreativeSession) -> Result<(), ApplicationError> {
-        if self
-            .snapshot
-            .session
-            .score_source
-            .as_ref()
-            .is_some_and(|source| source.path.is_some())
+        if is_linked(&self.snapshot.session)
             && let Some(path) = self.snapshot.session.score_owned_difference(candidate)
         {
             return Err(ApplicationError::InvalidCommand(format!(
@@ -228,92 +504,36 @@ impl AppCore {
         Ok(())
     }
 
-    pub(crate) fn commit_merged<S: SessionStorage + ?Sized>(
-        &mut self,
-        storage: &S,
-        base: &CreativeSession,
-        candidate: CreativeSession,
-        merge: impl FnOnce(&CreativeSession, &CreativeSession, CreativeSession) -> CreativeSession,
-    ) -> Result<CreativeSession, ApplicationError> {
-        let candidate = merge(&self.snapshot.session, base, candidate);
-        self.commit_candidate(storage, candidate)
-    }
-
-    pub(crate) fn undo<S: SessionStorage + ?Sized>(
-        &mut self,
-        storage: &S,
-    ) -> Result<CreativeSession, ApplicationError> {
-        self.restore_history_entry(storage, true)
-    }
-    pub(crate) fn redo<S: SessionStorage + ?Sized>(
-        &mut self,
-        storage: &S,
-    ) -> Result<CreativeSession, ApplicationError> {
-        self.restore_history_entry(storage, false)
-    }
-    pub(crate) fn history_state(&self) -> HistoryState {
-        HistoryState {
-            can_undo: self.history.can_undo(),
-            can_redo: self.history.can_redo(),
-        }
-    }
-
-    /// Returns the sessions retained by this project's Undo and Redo history.
-    pub fn history_sessions(&self) -> impl Iterator<Item = &CreativeSession> {
-        self.history.sessions()
-    }
-
-    fn restore_history_entry<S: SessionStorage + ?Sized>(
-        &mut self,
-        storage: &S,
-        undo: bool,
-    ) -> Result<CreativeSession, ApplicationError> {
-        let entry = if undo {
-            self.history.take_undo()
-        } else {
-            self.history.take_redo()
-        }
-        .ok_or(ApplicationError::HistoryEmpty)?;
-        let result = (*entry)
-            .clone()
-            .validate_and_normalize()
-            .map_err(ApplicationError::InvalidSession)
-            .and_then(|mut target| {
-                self.ensure_score_owned(&target)?;
-                target.updated_at_ms = next_update_timestamp(
-                    self.snapshot.session.updated_at_ms,
-                    target.updated_at_ms,
-                );
-                storage.save(&target).map_err(application_error_from_port)?;
-                Ok(target)
-            });
-        let target = match result {
-            Ok(target) => target,
-            Err(error) => {
-                if undo {
-                    self.history.push_undo(entry);
-                } else {
-                    self.history.push_redo(entry);
-                }
-                return Err(error);
-            }
-        };
-        let current = Arc::clone(&self.snapshot.session);
-        if undo {
-            self.history.push_redo(current);
-        } else {
-            self.history.push_undo(current);
-        }
-        self.exchange(target.clone());
-        Ok(target)
-    }
-
-    fn exchange(&mut self, session: CreativeSession) {
+    fn exchange(&mut self, session: Arc<CreativeSession>, work: WorkState) {
         self.snapshot = Arc::new(CanonicalSnapshot {
-            session: Arc::new(session),
+            session,
+            work: Arc::new(work),
             sequence: self.snapshot.sequence + 1,
         });
     }
+}
+
+fn is_linked(session: &CreativeSession) -> bool {
+    session
+        .score_source
+        .as_ref()
+        .is_some_and(|source| source.path.is_some())
+}
+
+/// Validates a song and brings its work state to the song's PPQ and rules.
+fn validate_pair(
+    session: CreativeSession,
+    mut work: WorkState,
+) -> Result<(CreativeSession, WorkState), ApplicationError> {
+    let session = session
+        .validate_and_normalize()
+        .map_err(ApplicationError::InvalidSession)?;
+    work.rescale_to(session.arrangement.timebase.ppq)
+        .map_err(|error| ApplicationError::InvalidSession(error.to_string()))?;
+    let work = work
+        .validate_and_normalize(&session)
+        .map_err(ApplicationError::InvalidSession)?;
+    Ok((session, work))
 }
 
 fn next_update_timestamp(previous: u64, candidate: u64) -> u64 {
@@ -338,45 +558,23 @@ mod tests {
         AudioClip, AudioClipMove, FrameRange, MidiClip, MidiNote, TimelineTick, Track,
         TrackInstrument, TrackKind,
     };
-    use crate::ports::{PortError, SessionStorage};
-    use crate::test_support::commit_source;
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct MemoryStorage {
-        sessions: Mutex<Vec<CreativeSession>>,
-    }
-
-    impl SessionStorage for MemoryStorage {
-        fn save(&self, session: &CreativeSession) -> Result<(), PortError> {
-            self.sessions.lock().unwrap().push(session.clone());
-            Ok(())
-        }
-    }
-
-    struct FailingStorage;
-
-    impl SessionStorage for FailingStorage {
-        fn save(&self, _session: &CreativeSession) -> Result<(), PortError> {
-            Err(PortError::Storage("disk full".into()))
-        }
-    }
+    use crate::test_support::{MemoryStorage, app_core, commit_source};
 
     #[test]
     fn commit_persists_and_records_history_with_the_same_revision() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
 
         let initial = core.canonical_state();
         assert_eq!(initial.sequence, 0);
-        assert_eq!(initial.history, HistoryState::default());
+        assert!(!initial.history.can_undo && !initial.history.can_redo);
 
         let committed = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Main", TrackKind::Audio)
             .unwrap();
 
-        let saved = storage.sessions.lock().unwrap().len();
+        let saved = storage.revision_writes();
         assert_eq!(committed.session.arrangement.tracks.len(), 1);
         assert_eq!(saved, 1);
 
@@ -444,17 +642,17 @@ mod tests {
     }
 
     #[test]
-    fn linked_score_projects_reject_score_owned_edits_and_keep_work_state() {
+    fn linked_score_projects_reject_score_owned_edits_and_keep_work_state_editable() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), linked_session(), 0);
+        let mut core = app_core(linked_session());
 
-        let mut work_state = core.canonical_state().session;
-        work_state.arrangement.tracks[0].muted = true;
-        work_state.arrangement.loop_range.enabled = true;
-        work_state.arrangement.loop_range.end_tick = TimelineTick(960);
-        core.commit_candidate(&storage, work_state)
+        let mut work = core.canonical_state().work;
+        work.track_mut("score:track:1").muted = true;
+        work.loop_range.enabled = true;
+        work.loop_range.end_tick = TimelineTick(960);
+        let session = core.canonical_state().session;
+        core.commit_candidate(&storage, &commit_source(), session, work)
             .expect("work state is editable");
-        let before = core.canonical_state().session.settings.mixdown;
         let execution = core
             .application(&storage, commit_source())
             .update_session_settings(crate::application::SessionSettingsPatch {
@@ -465,82 +663,170 @@ mod tests {
                 ..Default::default()
             })
             .expect("execution conditions are editable");
+        assert_eq!(core.canonical_state().work.render.tail_seconds, 3.0);
         assert_eq!(
             execution.settings.mixdown,
-            crate::MixdownSettings {
-                tail_seconds: 3.0,
-                ..before
-            }
+            core.canonical_state().session.settings.mixdown
         );
         let error = core
             .application(&storage, commit_source())
             .update_session_settings(crate::application::SessionSettingsPatch {
                 mixdown: Some(crate::application::MixdownSettingsPatch {
-                    fade_out_seconds: Some(before.fade_out_seconds + 1.0),
+                    fade_out_seconds: Some(1.0),
                     ..Default::default()
                 }),
                 ..Default::default()
             })
             .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("`settings.mixdown.fadeOutSeconds`")
-        );
+        assert!(error.to_string().contains("`settings.mixdown`"));
 
+        let work = core.canonical_state().work;
         let mut note = core.canonical_state().session;
         note.arrangement.midi_clips[0].notes[0].note = 62;
-        let error = core.commit_candidate(&storage, note).unwrap_err();
+        let error = core
+            .commit_candidate(&storage, &commit_source(), note, work.clone())
+            .unwrap_err();
         assert_eq!(
             error.to_string(),
             "invalid command: this Project is linked to a Score that owns `arrangement.midiClips`; edit the Score file and rebuild the Project"
         );
 
+        let mut muted_clip = core.canonical_state().session;
+        muted_clip.arrangement.midi_clips[0].muted = true;
+        assert!(
+            core.commit_candidate(&storage, &commit_source(), muted_clip, work.clone())
+                .is_err()
+        );
+
         let mut title = core.canonical_state().session;
         title.project_name = Some("Renamed".into());
-        assert!(core.commit_candidate(&storage, title).is_err());
-
-        let mut score_text = core.canonical_state().session;
-        score_text.score_source.as_mut().unwrap().yaml = "meta: {title: Edited}".into();
-        assert!(core.commit_candidate(&storage, score_text).is_err());
-        assert_eq!(storage.sessions.lock().unwrap().len(), 2);
+        assert!(
+            core.commit_candidate(&storage, &commit_source(), title, work)
+                .is_err()
+        );
+        assert_eq!(storage.revision_writes(), 0);
+        assert_eq!(storage.work_writes(), 2);
     }
 
     #[test]
-    fn accepting_an_external_score_clears_history_and_keeps_the_candidate() {
+    fn a_score_commit_becomes_the_score_base_and_an_unchanged_one_adopts_the_head() {
+        // Arrange
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), linked_session(), 4);
+        let mut core = app_core(linked_session());
         let mut candidate = core.canonical_state().session;
         candidate.arrangement.midi_clips[0].notes[0].note = 67;
-        candidate.score_source.as_mut().unwrap().yaml = "meta: {title: Linked}".into();
-        candidate.updated_at_ms = 2;
 
-        let accepted = core.commit_accepted(&storage, candidate).unwrap();
+        // Act
+        let rebuilt = core
+            .commit_score(&storage, candidate, "score.rebuild")
+            .unwrap();
+        let after_rebuild = core.canonical_state();
+        core.application(&storage, commit_source())
+            .update_session_settings(crate::application::SessionSettingsPatch {
+                note: Some("changes work only".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let unchanged = core
+            .commit_score(&storage, rebuilt.clone(), "score.rebuild")
+            .unwrap();
 
-        assert_eq!(accepted.arrangement.midi_clips[0].notes[0].note, 67);
-        let canonical = core.canonical_state();
-        assert_eq!(canonical.sequence, 5);
-        assert_eq!(canonical.history, HistoryState::default());
-        assert_eq!(canonical.session.score_source, accepted.score_source);
-        assert_eq!(storage.sessions.lock().unwrap().len(), 1);
-        assert!(
-            core.undo(&storage)
-                .expect_err("accepting an external Score clears Undo")
-                .to_string()
-                .contains("history is empty")
+        // Assert
+        assert_eq!(unchanged, rebuilt);
+        let head = &after_rebuild.history.head;
+        assert_eq!(
+            (head.origin, head.action.as_str()),
+            (Origin::ScoreFile, "score.rebuild")
+        );
+        assert_eq!(after_rebuild.history.score_base.as_ref(), Some(head));
+        assert!(!after_rebuild.history.unreflected);
+        assert_eq!(storage.revision_writes(), 1);
+        assert_eq!(
+            core.canonical_state().history.score_base.as_ref(),
+            Some(head)
         );
     }
 
     #[test]
-    fn an_edit_that_only_advances_the_revision_is_not_a_change() {
+    fn an_unchanged_score_commit_moves_the_score_base_to_the_head() {
         // Arrange
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(linked_session());
+        let head = core.canonical_state().session;
+        assert_eq!(core.canonical_state().history.score_base, None);
+
+        // Act
+        core.commit_score(&storage, head, "score.rebuild").unwrap();
+
+        // Assert
+        let state = core.canonical_state();
+        assert_eq!(state.history.score_base.as_ref(), Some(&state.history.head));
+        assert_eq!(state.sequence, 1);
+        assert_eq!(storage.revision_writes(), 0);
+        assert_eq!(
+            storage.history().unwrap().score_base,
+            state.history.score_base
+        );
+    }
+
+    #[test]
+    fn undoing_a_score_revision_makes_the_project_unreflected_without_the_ownership_check() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(linked_session());
+        let mut candidate = core.canonical_state().session;
+        candidate.arrangement.midi_clips[0].notes[0].note = 67;
+        core.commit_score(&storage, candidate, "score.rebuild")
+            .unwrap();
+        core.undo(&storage).unwrap();
+        core.redo(&storage).unwrap();
+        let redone = core.canonical_state();
+
+        // Act
+        core.undo(&storage).unwrap();
+
+        // Assert
+        let undone = core.canonical_state();
+        assert!(undone.history.unreflected);
+        assert_eq!(undone.session.arrangement.midi_clips[0].notes[0].note, 60);
+        assert!(!redone.history.unreflected);
+    }
+
+    #[test]
+    fn restoring_a_revision_commits_it_as_a_new_revision_on_the_line() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(linked_session());
+        let first = core.canonical_state().history.head.number;
+        let mut candidate = core.canonical_state().session;
+        candidate.arrangement.midi_clips[0].notes[0].note = 67;
+        core.commit_score(&storage, candidate, "score.rebuild")
+            .unwrap();
+
+        // Act
+        let restored = core.restore(&storage, &commit_source(), first).unwrap();
+
+        // Assert
+        let state = core.canonical_state();
+        assert_eq!(restored.arrangement.midi_clips[0].notes[0].note, 60);
+        assert_eq!(state.history.head.number, 3);
+        assert_eq!(state.history.head.action, "test");
+        assert_eq!(core.history_index().entries.len(), 3);
+        assert!(state.history.unreflected);
+        assert!(core.restore(&storage, &commit_source(), 99).is_err());
+    }
+
+    #[test]
+    fn an_edit_that_changes_nothing_is_not_a_commit() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(CreativeSession::new(1));
         let before = core.canonical_state();
 
         // Act
-        let result = core.commit(&storage, |session| {
+        let result = core.commit(&storage, &commit_source(), |session, work| {
             session.arrangement.revision += 1;
+            work.track_mut("track:unknown");
             Ok(())
         });
 
@@ -548,15 +834,79 @@ mod tests {
         let after = core.canonical_state();
         assert_eq!(result.unwrap(), before.session);
         assert_eq!(after.session, before.session);
+        assert_eq!(after.work, before.work);
         assert_eq!(after.sequence, before.sequence);
-        assert_eq!(after.history, HistoryState::default());
-        assert!(storage.sessions.lock().unwrap().is_empty());
+        assert_eq!(after.history, before.history);
+        assert_eq!(storage.revision_writes(), 0);
+        assert_eq!(storage.work_writes(), 0);
+    }
+
+    #[test]
+    fn a_work_only_commit_is_saved_and_published_without_entering_the_history() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(CreativeSession::new(1));
+        let before = core.canonical_state();
+
+        // Act
+        core.application(&storage, commit_source())
+            .update_loop_range(true, TimelineTick(0), TimelineTick(960))
+            .unwrap();
+
+        // Assert
+        let after = core.canonical_state();
+        assert_eq!(after.session, before.session);
+        assert!(after.work.loop_range.enabled);
+        assert_eq!(after.sequence, before.sequence + 1);
+        assert_eq!(after.history, before.history);
+        assert_eq!(storage.revision_writes(), 0);
+        assert_eq!(storage.work_writes(), 1);
+    }
+
+    #[test]
+    fn undo_keeps_the_work_state_and_restores_the_settings_of_a_removed_track() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(CreativeSession::new(1));
+        let track_id = core
+            .application(&storage, commit_source())
+            .add_track_with_created_ids("Main", TrackKind::Audio)
+            .unwrap()
+            .created_entity_ids["tracks"][0]
+            .clone();
+        core.application(&storage, commit_source())
+            .update_track(
+                &track_id,
+                crate::TrackPatch {
+                    color: Some("#112233".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        core.application(&storage, commit_source())
+            .remove_track(&track_id)
+            .unwrap();
+        core.application(&storage, commit_source())
+            .update_loop_range(true, TimelineTick(0), TimelineTick(960))
+            .unwrap();
+
+        // Act
+        core.undo(&storage).unwrap();
+
+        // Assert
+        let restored = core.canonical_state();
+        assert_eq!(restored.session.arrangement.tracks.len(), 1);
+        assert_eq!(
+            restored.work.track(&track_id).color.as_deref(),
+            Some("#112233")
+        );
+        assert!(restored.work.loop_range.enabled);
     }
 
     #[test]
     fn add_track_normalizes_the_canonical_name() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
 
         let committed = core
             .application(&storage, commit_source())
@@ -569,7 +919,7 @@ mod tests {
     #[test]
     fn adding_an_audio_asset_creates_the_missing_audio_track() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let asset_id = mint_asset_id();
 
         let committed = core
@@ -602,7 +952,7 @@ mod tests {
     #[test]
     fn adding_a_midi_asset_creates_the_track_and_replaces_transient_ids() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let asset_id = mint_asset_id();
 
         let committed = core
@@ -640,7 +990,7 @@ mod tests {
     #[test]
     fn creating_an_empty_midi_clip_is_core_owned_and_requires_an_instrument_track() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let audio = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Audio", TrackKind::Audio)
@@ -682,7 +1032,7 @@ mod tests {
     #[test]
     fn batch_midi_note_insert_and_remove_each_have_one_undoable_commit() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -691,7 +1041,7 @@ mod tests {
         core.application(&storage, commit_source())
             .create_midi_clip_with_created_ids(&track_id, TimelineTick(0), 1_920, None)
             .unwrap();
-        let before_insert_saves = storage.sessions.lock().unwrap().len();
+        let before_insert_saves = storage.revision_writes();
 
         let inserted = core
             .application(&storage, commit_source())
@@ -736,10 +1086,7 @@ mod tests {
                 ],
             )
             .unwrap();
-        assert_eq!(
-            storage.sessions.lock().unwrap().len(),
-            before_insert_saves + 1
-        );
+        assert_eq!(storage.revision_writes(), before_insert_saves + 1);
         assert_eq!(inserted.session.arrangement.midi_clips[0].notes.len(), 2);
         assert_eq!(
             inserted.session.arrangement.midi_clips[0].notes[1].duration_ticks,
@@ -789,16 +1136,13 @@ mod tests {
         let redone_insert = core.redo(&storage).unwrap();
         assert_eq!(redone_insert.arrangement.midi_clips[0].notes.len(), 2);
 
-        let before_remove_saves = storage.sessions.lock().unwrap().len();
+        let before_remove_saves = storage.revision_writes();
         let removed = core
             .application(&storage, commit_source())
             .remove_midi_notes(&clip_id, note_ids)
             .unwrap();
         assert!(removed.arrangement.midi_clips[0].notes.is_empty());
-        assert_eq!(
-            storage.sessions.lock().unwrap().len(),
-            before_remove_saves + 1
-        );
+        assert_eq!(storage.revision_writes(), before_remove_saves + 1);
         let undone_remove = core.undo(&storage).unwrap();
         assert_eq!(undone_remove.arrangement.midi_clips[0].notes.len(), 2);
         let redone_remove = core.redo(&storage).unwrap();
@@ -808,7 +1152,7 @@ mod tests {
     #[test]
     fn midi_note_duplicate_and_paste_reject_out_of_range_notes() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -875,7 +1219,7 @@ mod tests {
     #[test]
     fn prepared_plugin_commit_uses_the_runtime_validated_candidate() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let with_track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -906,7 +1250,7 @@ mod tests {
     #[test]
     fn core_executes_a_complete_daw_edit_history_and_save_flow() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let with_track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Audio", TrackKind::Audio)
@@ -984,12 +1328,12 @@ mod tests {
         let undone = core.undo(&storage).unwrap();
         let redone = core.redo(&storage).unwrap();
 
-        // Every edit in the flow is undoable, redoable, and persisted as one save.
+        // Every edit in the flow is undoable, redoable, and persisted.
         assert!(undone.arrangement.tracks[0].effects.is_empty());
         assert_eq!(redone.arrangement.tracks[0].effects.len(), 1);
         assert_eq!(redone.arrangement.audio_clips.len(), 2);
         assert_eq!(redone.arrangement.midi_clips.len(), 1);
-        assert!(storage.sessions.lock().unwrap().len() >= 10);
+        assert_eq!(storage.revision_writes(), 8);
 
         let duplicated = core
             .application(&storage, commit_source())
@@ -1002,7 +1346,8 @@ mod tests {
             .application(&storage, commit_source())
             .add_marker_with_created_ids(TimelineTick(1_920), "  Chorus  ".into())
             .unwrap();
-        assert_eq!(marked.session.arrangement.markers[0].name, "Chorus");
+        assert_eq!(core.canonical_state().work.markers[0].name, "Chorus");
+        assert_eq!(marked.created_entity_ids["markers"].len(), 1);
 
         let settings = core
             .application(&storage, commit_source())
@@ -1017,7 +1362,7 @@ mod tests {
     #[test]
     fn session_settings_are_normalized_at_the_application_boundary() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
 
         let committed = core
             .application(&storage, commit_source())
@@ -1030,14 +1375,15 @@ mod tests {
             .unwrap();
 
         assert_eq!(committed.project_name.as_deref(), Some("Project"));
-        assert_eq!(committed.settings.count_in_beats, 8);
-        assert_eq!(committed.settings.note, "note");
+        let work = core.canonical_state().work;
+        assert_eq!(work.count_in_beats, 8);
+        assert_eq!(work.note, "note");
     }
 
     #[test]
     fn application_facade_owns_midi_note_edits() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -1107,7 +1453,7 @@ mod tests {
     #[test]
     fn application_facade_owns_plugin_state_edits() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
 
         let track = core
             .application(&storage, commit_source())
@@ -1214,7 +1560,7 @@ mod tests {
     #[test]
     fn undo_and_redo_are_core_owned_and_persisted() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         core.application(&storage, commit_source())
             .add_track_with_created_ids("Main", TrackKind::Audio)
             .unwrap();
@@ -1225,13 +1571,14 @@ mod tests {
 
         let redone = core.redo(&storage).unwrap();
         assert_eq!(redone.arrangement.tracks[0].name, "Main");
-        assert_eq!(storage.sessions.lock().unwrap().len(), 3);
+        assert_eq!(storage.revision_writes(), 1);
+        assert_eq!(storage.history().unwrap().cursor, 1);
     }
 
     #[test]
     fn stale_merge_uses_latest_canonical_state() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let base = (*core.snapshot().session).clone();
         core.application(&storage, commit_source())
             .add_track_with_created_ids("Current", TrackKind::Audio)
@@ -1239,11 +1586,17 @@ mod tests {
         let mut stale = base.clone();
         stale.project_name = Some("stale result".into());
         let merged = core
-            .commit_merged(&storage, &base, stale, |current, _, candidate| {
-                let mut result = current.clone();
-                result.project_name = candidate.project_name;
-                result
-            })
+            .commit_merged(
+                &storage,
+                &commit_source(),
+                &base,
+                stale,
+                |current, _, candidate| {
+                    let mut result = current.clone();
+                    result.project_name = candidate.project_name;
+                    result
+                },
+            )
             .unwrap();
 
         assert_eq!(merged.arrangement.tracks[0].name, "Current");
@@ -1253,7 +1606,7 @@ mod tests {
     #[test]
     fn stale_prepared_commit_returns_typed_conflict_without_mutating_state() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -1278,7 +1631,7 @@ mod tests {
             })
             .unwrap();
         let current = core.canonical_state();
-        let saved = storage.sessions.lock().unwrap().len();
+        let saved = storage.revision_writes();
 
         let error = core
             .application(&storage, commit_source())
@@ -1293,30 +1646,29 @@ mod tests {
             }
         );
         assert_eq!(core.canonical_state(), current);
-        assert_eq!(storage.sessions.lock().unwrap().len(), saved);
+        assert_eq!(storage.revision_writes(), saved);
     }
 
     #[test]
     fn persistence_failure_leaves_canonical_state_and_history_unchanged() {
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
-        let before = core.snapshot();
+        let storage = MemoryStorage::default();
+        storage.set_failing(true);
+        let mut core = app_core(CreativeSession::new(1));
+        let before = core.canonical_state();
 
         let error = core
-            .application(&FailingStorage, commit_source())
+            .application(&storage, commit_source())
             .add_track_with_created_ids("Main", TrackKind::Audio)
             .unwrap_err();
 
         assert_eq!(error, ApplicationError::Storage("disk full".into()));
-        let after = core.snapshot();
-        assert_eq!(after.session, before.session);
-        assert_eq!(after.sequence, before.sequence);
-        assert_eq!(core.history_state(), HistoryState::default());
+        assert_eq!(core.canonical_state(), before);
     }
 
     #[test]
     fn transform_midi_notes_touches_only_the_selected_notes() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -1392,7 +1744,7 @@ mod tests {
     #[test]
     fn transform_midi_notes_without_ids_transforms_every_note() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -1454,7 +1806,7 @@ mod tests {
     #[test]
     fn transform_midi_notes_clamps_pitch_and_velocity() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -1503,7 +1855,7 @@ mod tests {
     #[test]
     fn transform_midi_notes_rejects_unknown_note_ids() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)

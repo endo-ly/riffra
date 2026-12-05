@@ -18,7 +18,8 @@ import { useWaveformAnalyses } from '@/features/timeline/hooks/useWaveformAnalys
 import { useClipInteractions } from '@/features/timeline/hooks/useClipInteractions';
 import { TestSessionProvider } from '@/test/support/session-provider';
 import { renderWithSession } from '@/test/support/session-provider';
-import { canonicalState, defaultSession } from '@/native/preview/fixtures';
+import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fixtures';
+import { DEFAULT_TRACK_WORK } from '@/model/work';
 import { toAssetId } from '@/model/asset-id';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import type { TimelineTrack } from '@/features/timeline/TimelineTrack';
@@ -47,11 +48,6 @@ function mergeTrack(id: string, kind: Track['kind']): Track {
     kind,
     gainDb: 0,
     pan: 0,
-    muted: false,
-    solo: false,
-    armed: false,
-    monitoring: 'off',
-    midiInput: {},
     effects: [],
   };
 }
@@ -320,11 +316,13 @@ describe('TimelineView', () => {
   it('marks inaudible tracks from canonical state while solo and mute edits are pending', async () => {
     // Arrange
     const session = defaultSession();
+    const work = defaultWork();
     for (const [id, muted, solo] of [
       ['track:muted', true, false],
       ['track:soloed', false, true],
       ['track:other', false, false],
     ] as const) {
+      work.tracks[id] = { ...DEFAULT_TRACK_WORK, muted, solo };
       session.arrangement.tracks.push({
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
@@ -333,19 +331,16 @@ describe('TimelineView', () => {
         kind: 'instrument',
         gainDb: 0,
         pan: 0,
-        muted,
-        solo,
-        armed: false,
-        monitoring: 'off',
-        midiInput: {},
         effects: [],
       });
     }
-    const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
+    const api = createFakeNativeApi({
+      bootstrapState: { canonical: canonicalState(session, work) },
+    });
     const updateTrack = vi.spyOn(api, 'updateTrack');
 
     // Act
-    const { container } = renderWorkspace(api, { session });
+    const { container } = renderWorkspace(api, { session, work });
 
     // Assert
     const inaudible = [...container.querySelectorAll('[data-arrange-track][data-inaudible]')].map(
@@ -374,9 +369,9 @@ describe('TimelineView', () => {
         container.querySelector('[data-track-id="track:other"]')?.hasAttribute('data-inaudible'),
       ).toBe(!solo);
 
-      const next = structuredClone(session);
-      next.arrangement.tracks.find((track) => track.id === 'track:soloed')!.solo = solo;
-      await act(async () => resolveUpdate(api.mutationResult(next)));
+      const next = structuredClone(work);
+      next.tracks['track:soloed'].solo = solo;
+      await act(async () => resolveUpdate(api.mutationResult(session, {}, next)));
       expect(
         container.querySelector('[data-track-id="track:other"]')?.hasAttribute('data-inaudible'),
       ).toBe(solo);
@@ -503,11 +498,6 @@ describe('TimelineView', () => {
       kind: 'audio',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.audioClips.push({
@@ -660,11 +650,6 @@ describe('TimelineView', () => {
         kind: 'audio',
         gainDb: 0,
         pan: 0,
-        muted: false,
-        solo: false,
-        armed: false,
-        monitoring: 'off',
-        midiInput: {},
         effects: [],
       },
       {
@@ -675,11 +660,6 @@ describe('TimelineView', () => {
         kind: 'instrument',
         gainDb: 0,
         pan: 0,
-        muted: false,
-        solo: false,
-        armed: false,
-        monitoring: 'off',
-        midiInput: {},
         effects: [],
       },
     );
@@ -787,11 +767,6 @@ describe('TimelineView', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
@@ -816,28 +791,31 @@ describe('TimelineView', () => {
 
   it('updates the loop and punch ranges from the Arrange timeline', async () => {
     const session = defaultSession();
-    session.arrangement.loopRange = { enabled: true, startTick: 0, endTick: 3840 };
-    session.arrangement.punchRange = { startTick: 0, endTick: 1920 };
+    const work = defaultWork();
+    work.loopRange = { enabled: true, startTick: 0, endTick: 3840 };
+    work.punchRange = { startTick: 0, endTick: 1920 };
     let loopUpdates = 0;
     const api = createFakeNativeApi({
-      bootstrapState: { canonical: canonicalState(session) },
+      bootstrapState: { canonical: canonicalState(session, work) },
     });
     api.setResponse('updateTimelineLoopRange', (enabled: boolean) => {
-      const canonical = structuredClone(session);
+      const canonical = structuredClone(work);
       loopUpdates += 1;
-      canonical.arrangement.loopRange = enabled
+      canonical.loopRange = enabled
         ? {
             enabled,
             startTick: loopUpdates === 1 ? 960 : 0,
             endTick: loopUpdates === 1 ? 3840 : 2880,
           }
         : { enabled: false, startTick: 0, endTick: 0 };
-      return api.mutationResult(canonical);
+      return api.mutationResult(session, {}, canonical);
     });
-    const widenedPunch = structuredClone(session);
-    widenedPunch.arrangement.punchRange = { startTick: 0, endTick: 2880 };
-    api.setResponse('updateTimelinePunchRange', () => api.mutationResult(widenedPunch));
-    renderWorkspace(api, { session });
+    const widenedPunch = structuredClone(work);
+    widenedPunch.punchRange = { startTick: 0, endTick: 2880 };
+    api.setResponse('updateTimelinePunchRange', () =>
+      api.mutationResult(session, {}, widenedPunch),
+    );
+    renderWorkspace(api, { session, work });
 
     const startHandle = screen.getByRole('slider', { name: 'Loop start' });
     fireEvent.pointerDown(startHandle, { clientX: 0 });
@@ -927,18 +905,18 @@ describe('TimelineView', () => {
 
   it('adds, renames, and removes a marker through the Arrange timeline', async () => {
     const initial = defaultSession();
-    const added = structuredClone(initial);
-    added.arrangement.markers.push({ id: 'marker:1', name: 'Marker 1', tick: 960 });
+    const added = defaultWork();
+    added.markers.push({ id: 'marker:1', name: 'Marker 1', tick: 960 });
     const renamed = structuredClone(added);
-    renamed.arrangement.markers[0].name = 'Verse';
+    renamed.markers[0].name = 'Verse';
     const removed = structuredClone(renamed);
-    removed.arrangement.markers = [];
+    removed.markers = [];
     const api = createFakeNativeApi({
       bootstrapState: { canonical: canonicalState(initial) },
       responses: {
-        addMarker: () => api.mutationResult(added),
-        updateMarker: () => api.mutationResult(renamed),
-        removeMarker: () => api.mutationResult(removed),
+        addMarker: () => api.mutationResult(initial, {}, added),
+        updateMarker: () => api.mutationResult(initial, {}, renamed),
+        removeMarker: () => api.mutationResult(initial, {}, removed),
       },
     });
     renderWorkspace(api);

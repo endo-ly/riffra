@@ -2,7 +2,8 @@ import { resolveTrackColor } from '@/model/track-color';
 import type { AutomationLane, Track } from '@/model/generated';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { formatGainDb, formatPan } from '@/model/mix';
-import { useSessionContext } from '@/session/session-context';
+import { selectTrackWork } from '@/session/selectors';
+import { useSession, useSessionContext } from '@/session/session-context';
 import { Icon } from '@/shared/ui/Icon';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
 import { useState, type CSSProperties } from 'react';
@@ -30,6 +31,7 @@ interface MixerTrackChannelStripProps {
 export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
   const { api, commit: sessionCommit } = useSessionContext();
   const { track } = props;
+  const trackWork = useSession((state) => selectTrackWork(state, track.id));
   const [pendingSwitch, setPendingSwitch] = useState<'muted' | 'solo' | 'armed' | null>(null);
   const gain = useChannelMixValue(track, 'gainDb', {
     sessionId: props.sessionId,
@@ -41,7 +43,7 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
     onError: props.onError,
     disabled: props.disabled,
   });
-  const color = resolveTrackColor(track, props.trackIndex);
+  const color = resolveTrackColor(trackWork.color, props.trackIndex);
   const hasAutomation = Boolean(
     props.volumeAutomation?.points.length || props.panAutomation?.points.length,
   );
@@ -50,7 +52,7 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
     props.onSelect();
     setPendingSwitch(field);
     try {
-      await sessionCommit(api.updateTrack(track.id, { [field]: !track[field] }), {
+      await sessionCommit(api.updateTrack(track.id, { [field]: !trackWork[field] }), {
         onError: props.onError,
       });
     } finally {
@@ -147,7 +149,7 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
             ['armed', 'R', 'Record arm'],
           ] as const
         ).map(([field, label, title]) => {
-          const active = pendingSwitch === field ? !track[field] : track[field];
+          const active = pendingSwitch === field ? !trackWork[field] : trackWork[field];
           return (
             <button
               key={field}

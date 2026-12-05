@@ -13,7 +13,6 @@ import { dispatchControl } from '@/native/invoke';
 export interface ProjectApi {
   undoSession(): Promise<ArrangementMutationResult>;
   redoSession(): Promise<ArrangementMutationResult>;
-  restoreRecoveryGeneration(fileName: string): Promise<ArrangementMutationResult>;
   exportProject(path: string): Promise<ProjectExport>;
   listProjects(): Promise<ProjectState>;
   createProject(name?: string): Promise<ProjectActivationResult>;
@@ -34,10 +33,6 @@ async function undoSession(): Promise<ArrangementMutationResult> {
 
 async function redoSession(): Promise<ArrangementMutationResult> {
   return dispatchControl({ command: 'history.redo', params: {} });
-}
-
-async function restoreRecoveryGeneration(fileName: string): Promise<ArrangementMutationResult> {
-  return dispatchControl({ command: 'project.restore-generation', params: { fileName } });
 }
 
 async function exportProject(path: string): Promise<ProjectExport> {
@@ -99,7 +94,6 @@ async function exportVisual(path: string): Promise<VisualExport> {
 export const projectApi: ProjectApi = {
   undoSession,
   redoSession,
-  restoreRecoveryGeneration,
   exportProject,
   listProjects,
   createProject,

@@ -7,8 +7,8 @@ use crate::api::{
 use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
 use riffra_core::application::ApplicationMutation;
-use riffra_core::ports::SessionStorage;
-use riffra_core::{AppCore, ApplicationError, AssetId, CommitSource, CreativeSession, Origin};
+use riffra_core::ports::ProjectStorage;
+use riffra_core::{ApplicationError, AssetId, CommitSource, CreativeSession, Origin};
 use riffra_host::{DataRootLease, ProjectStore};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -211,7 +211,7 @@ impl From<ApplicationError> for DispatchError {
 }
 
 enum CoreRef<'a> {
-    Owned(crate::host::open_project::ProjectCell),
+    Owned(Box<crate::host::open_project::ProjectCell>),
     Borrowed(&'a crate::host::open_project::ProjectCell),
 }
 
@@ -294,16 +294,13 @@ impl HostDispatcher<'static> {
         let initialized = project_store
             .initialize()
             .map_err(|error| error.to_string())?;
-        let project =
-            crate::host::open_project::ProjectCell::new(crate::host::open_project::OpenProject {
-                storage: initialized.storage,
-                core: AppCore::new(initialized.project_id, initialized.loaded.session, 0),
-                recovered_from_generation: initialized.loaded.recovered_from_generation,
-            });
+        let project = crate::host::open_project::ProjectCell::new(
+            crate::host::open_project::OpenProject::initialized(initialized),
+        );
         let binaries = RuntimeBinaries::beside_current_executable()?;
         Ok(Self {
             _lease: Some(lease),
-            core: CoreRef::Owned(project),
+            core: CoreRef::Owned(Box::new(project)),
             project_store: ProjectStoreRef::Owned(project_store),
             data_root,
             plugin_scan: binaries.plugin_scan,
@@ -491,10 +488,11 @@ impl<'a> HostDispatcher<'a> {
             &self.data_root,
             &committed.snapshot.canonical.project_id,
             &committed.snapshot.canonical.session,
+            &committed.snapshot.canonical.work,
         );
     }
 
-    fn edited<S: SessionStorage + ?Sized>(
+    fn edited<S: ProjectStorage + ?Sized>(
         &self,
         _session: CreativeSession,
         application: &riffra_core::application::Application<'_, S>,
@@ -502,7 +500,7 @@ impl<'a> HostDispatcher<'a> {
         self.arrangement_mutation(BTreeMap::new(), application)
     }
 
-    fn created<S: SessionStorage + ?Sized>(
+    fn created<S: ProjectStorage + ?Sized>(
         &self,
         mutation: ApplicationMutation,
         application: &riffra_core::application::Application<'_, S>,
@@ -510,7 +508,7 @@ impl<'a> HostDispatcher<'a> {
         self.arrangement_mutation(mutation.created_entity_ids, application)
     }
 
-    fn arrangement_mutation<S: SessionStorage + ?Sized>(
+    fn arrangement_mutation<S: ProjectStorage + ?Sized>(
         &self,
         created_entity_ids: BTreeMap<String, Vec<String>>,
         application: &riffra_core::application::Application<'_, S>,
@@ -725,10 +723,6 @@ mod tests {
             ("take.comparison.start", json!({"takeId": "take"})),
             ("take.comparison.switch", json!({"variant": "raw"})),
             ("take.comparison.stop", json!({})),
-            (
-                "project.restore-generation",
-                json!({"fileName": "generation.json"}),
-            ),
             ("render.start", json!({})),
             ("job.get", json!({"id": "job"})),
             ("job.cancel", json!({"id": "job"})),
@@ -835,7 +829,8 @@ mod tests {
             &reopened
                 .dispatch(command("session.get", json!({})))
                 .unwrap(),
-        );
+        )["session"]
+            .clone();
         assert_eq!(
             session["arrangement"]["midiClips"]
                 .as_array()
@@ -855,7 +850,7 @@ mod tests {
                 .unwrap(),
         );
         let project_id = projects["activeProjectId"].as_str().unwrap();
-        let current = root.join("projects").join(project_id).join("session.json");
+        let current = root.join("projects").join(project_id).join("history.json");
         let before = fs::read(&current).unwrap();
         assert!(
             dispatcher
@@ -875,16 +870,9 @@ mod tests {
         );
         let project_store = riffra_host::ProjectStore::new(&root);
         let initialized = project_store.initialize().unwrap();
-        let project =
-            crate::host::open_project::ProjectCell::new(crate::host::open_project::OpenProject {
-                storage: initialized.storage,
-                core: riffra_core::AppCore::new(
-                    initialized.project_id,
-                    initialized.loaded.session,
-                    0,
-                ),
-                recovered_from_generation: initialized.loaded.recovered_from_generation,
-            });
+        let project = crate::host::open_project::ProjectCell::new(
+            crate::host::open_project::OpenProject::initialized(initialized),
+        );
         let sonalloy = std::path::PathBuf::new();
         let plugin_scan = root.join("riffra-plugin-scan");
         let plugin_path = root.join("VST3/Synth.vst3");

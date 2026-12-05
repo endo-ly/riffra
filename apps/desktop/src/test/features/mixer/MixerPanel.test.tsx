@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { MixBus } from '@/model/generated';
-import { defaultSession } from '@/native/preview/fixtures';
+import { DEFAULT_BUS_WORK } from '@/model/work';
+import { defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
 import '@testing-library/jest-dom/vitest';
@@ -21,11 +22,6 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
     pan: 0,
     externalAudioSourceTrackIds: [],
     panLaw: 'equalPower',
-    muted: false,
-    solo: false,
-    armed: false,
-    monitoring: 'off',
-    midiInput: {},
     instrument: {
       id: 'inst:1',
       name: 'MODO BASS 2',
@@ -49,7 +45,8 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
   });
   const api = createFakeNativeApi();
   api.openPluginEditor = vi.fn().mockResolvedValue(undefined);
-  const receipt = () => api.mutationResult(structuredClone(session));
+  const work = defaultWork();
+  const receipt = () => api.mutationResult(structuredClone(session), {}, structuredClone(work));
   api.addMixBus = vi.fn(async (name, kind) => {
     session.arrangement.mixer.buses.push({
       id: `bus:${kind}`,
@@ -58,8 +55,6 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
       gainDb: 0,
       pan: 0,
       panLaw: 'equalPower',
-      muted: false,
-      solo: false,
       effects: [],
     });
     return receipt();
@@ -87,11 +82,17 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
     );
     return receipt();
   });
-  api.updateMixBus = vi.fn(async (id, patch) => {
+  api.updateMixBus = vi.fn(async (id, { muted, solo, ...patch }) => {
     Object.assign(
       session.arrangement.mixer.buses.find((bus) => bus.id === id)!,
       patch,
     );
+    work.buses[id] = {
+      ...DEFAULT_BUS_WORK,
+      ...work.buses[id],
+      ...(typeof muted === 'boolean' && { muted }),
+      ...(typeof solo === 'boolean' && { solo }),
+    };
     return receipt();
   });
   api.removeMixBus = vi.fn(async (id) => {

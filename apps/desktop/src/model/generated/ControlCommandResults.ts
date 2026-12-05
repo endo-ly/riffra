@@ -225,7 +225,6 @@ export type ControlCommandResults = {
   'take.comparison.start': OutputValue<'audioStatus'>;
   'take.comparison.switch': OutputValue<'audioStatus'>;
   'take.comparison.stop': OutputValue<'audioStatus'>;
-  'project.restore-generation': OutputValue<'arrangementMutation'>;
   'render.start': OutputValue<'job'>;
   'render.stems': OutputValue<'job'>;
   'render.remix': OutputValue<'job'>;

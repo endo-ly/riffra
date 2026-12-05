@@ -13,6 +13,7 @@ use crate::api::params::{RenderOptions, RenderRange, RenderRemixParams};
 use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     AudioClip, AutomationTarget, CreativeSession, MonitoringState, PanLaw, TimelineTick, TrackKind,
+    WorkState,
 };
 use std::{collections::BTreeSet, path::Path, sync::atomic::AtomicBool};
 
@@ -23,6 +24,7 @@ const CLIP_CENTER_PAN_COMPENSATION_DB: f64 = 3.010_299_956_639_812;
 /// A validated remix: the session its render plays and the range it renders.
 pub(crate) struct PreparedRemix {
     session: CreativeSession,
+    work: WorkState,
     options: RenderOptions,
     conditions: SharedRenderConditions,
 }
@@ -35,6 +37,7 @@ pub(crate) struct PreparedRemix {
 pub(crate) fn prepare_remix(
     data_root: &Path,
     session: &CreativeSession,
+    work: &WorkState,
     params: &RenderRemixParams,
 ) -> Result<PreparedRemix, String> {
     let source = history::resolve_remix_source(data_root, &params.render_id)?;
@@ -71,12 +74,13 @@ pub(crate) fn prepare_remix(
     }
 
     let mut remix = session.clone();
+    let mut remix_work = work.clone();
     let arrangement = &mut remix.arrangement;
-    for track in &mut arrangement.tracks {
-        track.solo = false;
+    for track in &arrangement.tracks {
+        remix_work.track_mut(&track.id).solo = false;
     }
-    for bus in &mut arrangement.mixer.buses {
-        bus.solo = false;
+    for bus in &arrangement.mixer.buses {
+        remix_work.bus_mut(&bus.id).solo = false;
     }
     let mut baked_devices = BTreeSet::new();
     let mut baked_tracks = BTreeSet::new();
@@ -110,10 +114,11 @@ pub(crate) fn prepare_remix(
         track.instrument = None;
         track.effects.clear();
         track.external_audio_source_track_ids.clear();
-        track.audio_input = None;
-        track.armed = false;
-        track.monitoring = MonitoringState::Off;
-        track.muted = false;
+        let track_work = remix_work.track_mut(&stem.track_id);
+        track_work.audio_input = None;
+        track_work.armed = false;
+        track_work.monitoring = MonitoringState::Off;
+        track_work.muted = false;
         track.output_bus_id = stem.output_bus_id.clone();
         track.gain_db = change.map_or(0.0, |change| change.gain_db);
         track.pan = change.and_then(|change| change.pan).unwrap_or(0.0);
@@ -169,19 +174,15 @@ pub(crate) fn prepare_remix(
         start_tick: source.start_tick,
         end_tick: source.end_tick,
         tail_seconds,
-        block_size: remix
-            .settings
-            .mixdown
+        block_size: remix_work
+            .render
             .block_size
             .unwrap_or(DEFAULT_OFFLINE_BLOCK_SIZE),
-        sample_rate: remix
-            .settings
-            .mixdown
-            .sample_rate
-            .unwrap_or(source.sample_rate),
+        sample_rate: remix_work.render.sample_rate.unwrap_or(source.sample_rate),
     };
     Ok(PreparedRemix {
         session: remix,
+        work: remix_work,
         options: RenderOptions {
             range,
             normalize: false,
@@ -213,6 +214,7 @@ pub(crate) fn render_remix_with_cancellation(
             data_root,
             built_in_instruments,
             session: &prepared.session,
+            work: &prepared.work,
             project_id: Some(project_id),
             created_at_ms,
             options: prepared.options.clone(),
@@ -244,6 +246,7 @@ mod tests {
                 data_root: &root,
                 built_in_instruments: crate::test_support::empty_built_in_catalog(),
                 session: &session,
+                work: &WorkState::for_song(&session),
                 project_id: "project-1",
                 source_sequence: 1,
                 created_at_ms: 10,
@@ -279,8 +282,19 @@ mod tests {
         };
 
         // Act
-        let remix = prepare_remix(&root, &session, &params("instrument")).unwrap();
-        let unknown = prepare_remix(&root, &session, &params("missing"));
+        let remix = prepare_remix(
+            &root,
+            &session,
+            &WorkState::for_song(&session),
+            &params("instrument"),
+        )
+        .unwrap();
+        let unknown = prepare_remix(
+            &root,
+            &session,
+            &WorkState::for_song(&session),
+            &params("missing"),
+        );
 
         // Assert
         let arrangement = &remix.session.arrangement;

@@ -4,7 +4,7 @@ use super::*;
 
 impl<'a, S> Application<'a, S>
 where
-    S: SessionStorage + ?Sized,
+    S: ProjectStorage + ?Sized,
 {
     /// Updates the MIDI settings on an assigned Instrument Track device.
     pub fn set_track_instrument_midi(
@@ -15,7 +15,7 @@ where
         settings
             .validate_and_normalize()
             .map_err(ApplicationError::InvalidCommand)?;
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let track = session
                 .arrangement
                 .tracks
@@ -44,11 +44,11 @@ where
         track_id: &str,
         channel_index: Option<u32>,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, work| {
             let track = session
                 .arrangement
                 .tracks
-                .iter_mut()
+                .iter()
                 .find(|track| track.id == track_id)
                 .ok_or_else(|| crate::DomainError::UnknownTrack(track_id.to_owned()))?;
             if track.kind != TrackKind::Audio {
@@ -56,9 +56,8 @@ where
                     "only audio tracks can route a physical audio input".into(),
                 ));
             }
-            track.audio_input =
+            work.track_mut(track_id).audio_input =
                 channel_index.map(|channel_index| AudioInputRoute { channel_index });
-            session.arrangement.revision = session.arrangement.revision.saturating_add(1);
             Ok(())
         })
     }
@@ -77,11 +76,11 @@ where
                 "midi channel must be between 1 and 16".into(),
             ));
         }
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, work| {
             let track = session
                 .arrangement
                 .tracks
-                .iter_mut()
+                .iter()
                 .find(|track| track.id == track_id)
                 .ok_or_else(|| crate::DomainError::UnknownTrack(track_id.to_owned()))?;
             if track.kind != TrackKind::Instrument {
@@ -89,8 +88,7 @@ where
                     "only instrument tracks can route MIDI input".into(),
                 ));
             }
-            track.midi_input = route;
-            session.arrangement.revision = session.arrangement.revision.saturating_add(1);
+            work.track_mut(track_id).midi_input = route;
             Ok(())
         })
     }
@@ -101,7 +99,7 @@ where
         track_id: &str,
         instrument: Option<TrackInstrument>,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let track = session
                 .arrangement
                 .tracks
@@ -137,7 +135,7 @@ where
         track_id: &str,
         instrument: TrackInstrument,
     ) -> Result<crate::PreparedSession, ApplicationError> {
-        PreparedSession::from_snapshot(&self.core.snapshot(), |session| {
+        PreparedSession::from_snapshot(&self.core.snapshot(), |session, _work| {
             let track = session
                 .arrangement
                 .tracks
@@ -178,7 +176,7 @@ where
         let device_id = next_id("device:effect");
         let device = EffectDevice::new(device_id.clone(), name, path)
             .map_err(ApplicationError::InvalidCommand)?;
-        let session = self.core.commit(self.storage, |session| {
+        let session = self.commit(|session, _work| {
             let effects = session.arrangement.effects_mut(owner)?;
             crate::domain::plugin::push_effect(effects, device)
                 .map_err(ApplicationError::InvalidCommand)?;
@@ -204,7 +202,7 @@ where
         path: String,
     ) -> Result<(crate::PreparedSession, String), ApplicationError> {
         let device_id = next_id("device:effect");
-        PreparedSession::from_snapshot(&self.core.snapshot(), |session| {
+        PreparedSession::from_snapshot(&self.core.snapshot(), |session, _work| {
             let effects = session.arrangement.effects_mut(owner)?;
             crate::domain::plugin::push_effect(
                 effects,
@@ -227,7 +225,7 @@ where
         owner: &crate::EffectOwner,
         device_id: &str,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let effects = session.arrangement.effects_mut(owner)?;
             crate::domain::plugin::remove_effect(effects, device_id)
                 .map_err(ApplicationError::InvalidCommand)?;
@@ -247,7 +245,7 @@ where
         owner: &crate::EffectOwner,
         ordered_device_ids: Vec<String>,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let effects = session.arrangement.effects_mut(owner)?;
             crate::domain::plugin::reorder_effects(effects, &ordered_device_ids)
                 .map_err(ApplicationError::InvalidCommand)?;
@@ -266,7 +264,7 @@ where
         device_id: &str,
         bypassed: bool,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             find_device_mut(session, owner, device_id)?.set_bypassed(bypassed);
             session.arrangement.revision = session.arrangement.revision.saturating_add(1);
             Ok(())
@@ -290,7 +288,7 @@ where
                 "track device parameter value must be finite".into(),
             ));
         }
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let parameter_values = &mut find_device_mut(session, owner, device_id)?
                 .into_plugin("built-in instruments do not expose parameters")?
                 .parameter_values;
@@ -314,7 +312,7 @@ where
         points: Vec<AutomationPoint>,
     ) -> Result<super::ApplicationMutation, ApplicationError> {
         let mut created_entity_ids = super::CreatedEntityIds::new();
-        let session = self.core.commit(self.storage, |session| {
+        let session = self.commit(|session, _work| {
             if !session.arrangement.has_automation_target(&target) {
                 return Err(ApplicationError::InvalidCommand(
                     "unknown automation target".into(),
@@ -362,7 +360,7 @@ where
         state_data: Option<String>,
         bypassed: bool,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let mut device = find_device_mut(session, owner, device_id)?;
             device.set_bypassed(bypassed);
             let plugin = device.into_plugin("built-in instruments do not expose plugin state")?;
@@ -378,7 +376,7 @@ where
         &mut self,
         device_id: &str,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let plugin = find_any_device_mut(session, device_id)?
                 .into_plugin("built-in instruments cannot be disabled as missing plugins")?;
             if plugin.disabled_placeholder {
@@ -403,7 +401,7 @@ where
                 "replacement track device id must match the existing device".into(),
             ));
         }
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let changed_plugin = match find_any_device_mut(session, device_id)? {
                 DeviceMut::Instrument(_) => {
                     return Err(ApplicationError::InvalidCommand(
@@ -435,7 +433,7 @@ where
                 "replacement instrument must be a VST3 instrument with the existing id".into(),
             ));
         }
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let changed_plugin = match find_any_device_mut(session, device_id)? {
                 DeviceMut::Instrument(current) => {
                     if current.as_vst3().is_none() {
@@ -472,7 +470,7 @@ where
         name: String,
         path: String,
     ) -> Result<crate::PreparedSession, ApplicationError> {
-        PreparedSession::from_snapshot(&self.core.snapshot(), |session| {
+        PreparedSession::from_snapshot(&self.core.snapshot(), |session, _work| {
             let changed_plugin = match find_any_device_mut(session, device_id)? {
                 DeviceMut::Instrument(current) => {
                     if current.as_vst3().is_none() {

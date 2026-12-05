@@ -18,7 +18,7 @@ pub use category::TrackCategory;
 pub use harmony::{ChordRole, VisualChord};
 use riffra_core::{
     CreativeSession, InstrumentControlEventKind, MidiClip, MidiEventKind, MusicalFraction,
-    MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackKind,
+    MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackKind, WorkState,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -46,6 +46,7 @@ const RENDERER_FILE: &str = "visual-renderer.js";
 /// written.
 pub(crate) fn export(
     session: &CreativeSession,
+    work: &WorkState,
     showcase_resources_root: &Path,
     params: &ProjectExportVisualParams,
 ) -> Result<VisualExport, String> {
@@ -55,7 +56,7 @@ pub(crate) fn export(
             params.path.display()
         ));
     }
-    let snapshot = snapshot_optional(session)
+    let snapshot = snapshot_optional(session, work)
         .ok_or_else(|| "visual export requires a positive-duration clip".to_owned())?;
     if !showcase_resources_root.join(RENDERER_FILE).is_file() {
         return Err(format!(
@@ -171,7 +172,10 @@ impl Drop for StagingExport {
 /// Builds the visual snapshot of the active Project.
 ///
 /// Returns `None` when the Project has no clip to measure.
-pub(crate) fn snapshot_optional(session: &CreativeSession) -> Option<VisualSnapshot> {
+pub(crate) fn snapshot_optional(
+    session: &CreativeSession,
+    work: &WorkState,
+) -> Option<VisualSnapshot> {
     let end_tick = entire_arrangement_end_tick(session);
     if end_tick == 0 {
         return None;
@@ -180,7 +184,7 @@ pub(crate) fn snapshot_optional(session: &CreativeSession) -> Option<VisualSnaps
     let linked = LinkedScore::load(session);
     let sections = sections(session, linked.as_deref(), timebase);
     let chords = harmony::chords(session, &sections, timebase);
-    let mut tracks = tracks(session, end_tick, timebase, linked.as_deref());
+    let mut tracks = tracks(session, work, end_tick, timebase, linked.as_deref());
     for track in &mut tracks {
         if track.category != TrackCategory::Drums {
             for note in &mut track.notes {
@@ -516,6 +520,7 @@ fn pitch_classes(tonic_pc: u8, offsets: Vec<i32>) -> Vec<u8> {
 
 fn tracks<'a>(
     session: &'a CreativeSession,
+    work: &WorkState,
     end_tick: u64,
     timebase: &ProjectTimebase,
     linked: Option<&LinkedScore>,
@@ -523,7 +528,7 @@ fn tracks<'a>(
     let arrangement = &session.arrangement;
     let mut tracks = Vec::new();
     for track in &arrangement.tracks {
-        if track.kind != TrackKind::Instrument || track.muted {
+        if track.kind != TrackKind::Instrument || work.track(&track.id).muted {
             continue;
         }
         let Some(instrument) = track.instrument.as_ref().filter(|item| !item.bypassed) else {
@@ -770,7 +775,7 @@ mod tests {
         session.arrangement.midi_clips = vec![clip];
 
         // Act
-        let snapshot = snapshot_optional(&session).unwrap();
+        let snapshot = snapshot_optional(&session, &WorkState::for_song(&session)).unwrap();
 
         // Assert
         assert_eq!(
@@ -860,9 +865,9 @@ mod tests {
         });
 
         // Act
-        let linked = snapshot_optional(&session).unwrap();
+        let linked = snapshot_optional(&session, &WorkState::for_song(&session)).unwrap();
         session.score_source = None;
-        let unlinked = snapshot_optional(&session).unwrap();
+        let unlinked = snapshot_optional(&session, &WorkState::for_song(&session)).unwrap();
 
         // Assert
         assert_eq!(
@@ -929,7 +934,9 @@ mod tests {
             bindings: Default::default(),
             production_inputs: Default::default(),
         });
-        snapshot_optional(&session).unwrap().sections
+        snapshot_optional(&session, &WorkState::for_song(&session))
+            .unwrap()
+            .sections
     }
 
     #[test]
@@ -981,8 +988,7 @@ mod tests {
         // Arrange
         let mut session = CreativeSession::new(0);
         session.settings.mixdown.musical_end_tick = 2520;
-        let mut muted = track("muted", instrument(0, Vec::new()));
-        muted.muted = true;
+        let muted = track("muted", instrument(0, Vec::new()));
         let mut bypassed = track("bypassed", instrument(0, Vec::new()));
         bypassed.instrument.as_mut().unwrap().bypassed = true;
         session.arrangement.tracks = vec![
@@ -1014,8 +1020,11 @@ mod tests {
         bypassed_clip.notes = vec![note("bypassed", 60, 0, 480)];
         session.arrangement.midi_clips = vec![looping, silent, bypassed_clip];
 
+        let mut work = WorkState::for_song(&session);
+        work.track_mut("muted").muted = true;
+
         // Act
-        let snapshot = snapshot_optional(&session).unwrap();
+        let snapshot = snapshot_optional(&session, &work).unwrap();
 
         // Assert
         assert_eq!(
@@ -1055,7 +1064,7 @@ mod tests {
         session.arrangement.midi_clips = vec![first, second];
 
         // Act
-        let snapshot = snapshot_optional(&session).unwrap();
+        let snapshot = snapshot_optional(&session, &WorkState::for_song(&session)).unwrap();
 
         // Assert
         assert_eq!(
@@ -1104,13 +1113,22 @@ mod tests {
         let folder = root.join("out");
 
         // Act
-        let result = export(&session, &resources, &export_params(&folder)).unwrap();
+        let result = export(
+            &session,
+            &WorkState::for_song(&session),
+            &resources,
+            &export_params(&folder),
+        )
+        .unwrap();
 
         // Assert
         assert_eq!(result.path, folder.to_string_lossy());
         assert_eq!(
             std::fs::read(folder.join("visual.json")).unwrap(),
-            serde_json::to_vec_pretty(&snapshot_optional(&session).unwrap()).unwrap()
+            serde_json::to_vec_pretty(
+                &snapshot_optional(&session, &WorkState::for_song(&session)).unwrap()
+            )
+            .unwrap()
         );
         assert_eq!(
             std::fs::read(folder.join("visual-renderer.js")).unwrap(),
@@ -1158,14 +1176,18 @@ mod tests {
         let session = session_with_a_clip();
 
         // Act
-        let on_existing = export(&session, &resources, &export_params(&existing));
+        let work = WorkState::for_song(&session);
+        let empty = CreativeSession::new(0);
+        let on_existing = export(&session, &work, &resources, &export_params(&existing));
         let on_empty_project = export(
-            &CreativeSession::new(0),
+            &empty,
+            &WorkState::for_song(&empty),
             &resources,
             &export_params(&empty_folder),
         );
         let without_resources = export(
             &session,
+            &work,
             &missing_resources,
             &export_params(&incomplete_folder),
         );

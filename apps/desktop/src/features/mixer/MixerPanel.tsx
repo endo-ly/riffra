@@ -27,6 +27,7 @@ export function MixerPanel() {
   const { api } = useSessionContext();
   const sessionCommit = useSessionCommand();
   const session = useSession((state) => state.project.boot!.canonical.session);
+  const work = useSession((state) => state.project.boot!.canonical.work);
   const workspace = useSession((state) => state.workspace);
   const missingDeviceIds = useSession(useShallow(selectMissingDeviceIds));
   const selectedTrackId = workspace.selection.kind === 'track' ? workspace.selection.trackId : null;
@@ -172,6 +173,7 @@ export function MixerPanel() {
         <MixdownDialog
           key={session.sessionId}
           session={session}
+          work={work}
           onClose={() => setMixdownOpen(false)}
         />
       )}

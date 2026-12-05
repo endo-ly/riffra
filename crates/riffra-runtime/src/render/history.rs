@@ -667,12 +667,11 @@ fn render_timestamp(render_id: &str) -> Option<u64> {
         .ok()
 }
 
-pub(crate) fn delete_render<'a>(
+pub(crate) fn delete_render(
     data_root: &Path,
     project_store: &riffra_host::ProjectStore,
     active_project_id: &str,
     active_session: &CreativeSession,
-    history_sessions: impl Iterator<Item = &'a CreativeSession>,
     jobs: &crate::jobs::JobRegistry,
     render_id: &str,
 ) -> Result<RenderDeleteResult, String> {
@@ -718,17 +717,13 @@ pub(crate) fn delete_render<'a>(
             "render deletion is blocked by current project {active_project_id} {reference}"
         ));
     }
-    for session in history_sessions {
-        if let Some(reference) = session_asset_reference(session, &asset_set) {
-            return Err(format!(
-                "render deletion is blocked by current project {active_project_id} undo/redo history: {reference}"
-            ));
-        }
-    }
     let projects = project_store
         .list()
         .map_err(|error| format!("project references could not be inspected: {error}"))?;
     for project in projects {
+        if project.project_id == active_project_id {
+            continue;
+        }
         if let Some(error) = project.error {
             return Err(format!(
                 "render deletion is unsafe because project {} cannot be checked: {error}",
@@ -736,26 +731,24 @@ pub(crate) fn delete_render<'a>(
             ));
         }
         let store = project_store
-            .session_store(&project.project_id)
+            .project_files(&project.project_id)
             .map_err(|error| {
                 format!(
                     "project {} could not be opened: {error}",
                     project.project_id
                 )
             })?;
-        let sessions = store.saved_sessions().map_err(|error| {
+        let head = store.head_session().map_err(|error| {
             format!(
-                "render deletion is unsafe because saved sessions for project {} cannot be checked: {error}",
+                "render deletion is unsafe because the current revision of project {} cannot be checked: {error}",
                 project.project_id
             )
         })?;
-        for session in sessions {
-            if let Some(reference) = session_asset_reference(&session, &asset_set) {
-                return Err(format!(
-                    "render deletion is blocked by project {} saved session {} {reference}",
-                    project.project_id, session.session_id
-                ));
-            }
+        if let Some(reference) = session_asset_reference(&head, &asset_set) {
+            return Err(format!(
+                "render deletion is blocked by project {} {reference}",
+                project.project_id
+            ));
         }
     }
     for (reference, asset_id) in crate::recording::referenced_asset_ids(data_root)? {
@@ -1489,7 +1482,6 @@ mod tests {
                 &store,
                 &project.project_id,
                 &CreativeSession::new(1),
-                std::iter::empty(),
                 &jobs,
                 &render_id,
             )
@@ -1521,8 +1513,7 @@ mod tests {
             &root,
             &riffra_host::ProjectStore::new(&root),
             &project.project_id,
-            &project.loaded.session,
-            std::iter::empty(),
+            &project.loaded.head,
             &jobs,
             &render_id,
         )
@@ -1536,7 +1527,8 @@ mod tests {
     }
 
     #[test]
-    fn render_clean_rejects_current_and_saved_generation_references() {
+    fn render_clean_is_blocked_only_by_the_current_revision_of_each_project() {
+        // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-render-referenced-{}",
             riffra_control::new_instance_id()
@@ -1561,7 +1553,6 @@ mod tests {
             &store,
             &project.project_id,
             &CreativeSession::new(41),
-            std::iter::empty(),
             &active_jobs,
             &render_id,
         )
@@ -1572,31 +1563,58 @@ mod tests {
             &store,
             &project.project_id,
             &referenced,
-            std::iter::empty(),
             &jobs,
             &render_id,
         )
         .unwrap_err();
         assert!(current_error.contains("current project"));
         assert!(current_error.contains("Clip clip"));
-
-        let session_store = store.session_store(&project.project_id).unwrap();
-        session_store.save(&referenced).unwrap();
-        session_store.save(&CreativeSession::new(42)).unwrap();
-        let generation_error = delete_render(
+        use riffra_core::ProjectStorage as _;
+        let other = store
+            .create_from_session(
+                &referenced,
+                &riffra_core::WorkState::for_song(&referenced),
+                &riffra_core::CommitSource::new(riffra_core::Origin::Agent, "project.create"),
+            )
+            .unwrap();
+        let other_error = delete_render(
             &root,
             &store,
             &project.project_id,
             &CreativeSession::new(42),
-            std::iter::empty(),
             &jobs,
             &render_id,
         )
         .unwrap_err();
-        assert!(generation_error.contains("saved session"));
-        assert!(generation_error.contains("Clip clip"));
+        assert!(other_error.contains(&other.project_id));
+        assert!(other_error.contains("Clip clip"));
         assert!(Path::new(&render.path).is_file());
-        assert!(asset::load(&root, &render.asset_id).unwrap().is_some());
+
+        // Act: the other project moves on, so only its earlier revision refers to the render.
+        let other_files = store.project_files(&other.project_id).unwrap();
+        let emptied = CreativeSession::new(43);
+        let mut index = other_files.load().unwrap().index;
+        let next = riffra_core::RevisionMeta {
+            number: index.next_number,
+            ..index.head().clone()
+        };
+        other_files.write_revision(&next, &emptied).unwrap();
+        index.entries.push(next);
+        index.cursor += 1;
+        index.next_number += 1;
+        other_files.write_history(&index).unwrap();
+        let deleted = delete_render(
+            &root,
+            &store,
+            &project.project_id,
+            &CreativeSession::new(42),
+            &jobs,
+            &render_id,
+        );
+
+        // Assert
+        assert!(deleted.is_ok(), "{deleted:?}");
+        assert!(!Path::new(&render.path).exists());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1634,7 +1652,6 @@ mod tests {
             &store,
             &project.project_id,
             &CreativeSession::new(52),
-            std::iter::empty(),
             &jobs,
             &render_id,
         )
@@ -1655,7 +1672,6 @@ mod tests {
             &store,
             &project.project_id,
             &CreativeSession::new(52),
-            std::iter::empty(),
             &jobs,
             &render_id,
         )
@@ -1701,7 +1717,6 @@ mod tests {
             &store,
             &project.project_id,
             &session,
-            std::iter::empty(),
             &jobs,
             &render_id,
         )
@@ -1714,7 +1729,6 @@ mod tests {
             &store,
             &project.project_id,
             &session,
-            std::iter::empty(),
             &jobs,
             &render_id,
         )
@@ -1759,7 +1773,6 @@ mod tests {
             &store,
             &project.project_id,
             &session,
-            std::iter::empty(),
             &jobs,
             &second_id,
         )

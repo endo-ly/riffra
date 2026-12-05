@@ -1,17 +1,28 @@
 use riffra_core::application::Application;
 use riffra_core::{AppCore, ApplicationError, CanonicalState, CommitSource};
-use riffra_host::SessionStore;
+use riffra_host::ProjectFiles;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 pub(crate) struct OpenProject {
-    pub(crate) storage: SessionStore,
+    pub(crate) storage: ProjectFiles,
     pub(crate) core: AppCore,
-    pub(crate) recovered_from_generation: bool,
+    pub(crate) recovered: bool,
+}
+
+impl OpenProject {
+    /// Opens the Project a data root initialized, starting at sequence 0.
+    pub(crate) fn initialized(initialized: riffra_host::ProjectInitialization) -> Self {
+        Self {
+            storage: initialized.storage,
+            recovered: initialized.loaded.recovered,
+            core: AppCore::open(initialized.project_id, initialized.loaded, 0),
+        }
+    }
 }
 
 pub(crate) struct ProjectSnapshot {
     pub(crate) canonical: CanonicalState,
-    pub(crate) recovered_from_generation: bool,
+    pub(crate) recovered: bool,
 }
 
 pub(crate) struct ProjectCell {
@@ -24,7 +35,7 @@ impl ProjectCell {
         let canonical = project.core.canonical_state();
         let published = Arc::new(ProjectSnapshot {
             canonical,
-            recovered_from_generation: project.recovered_from_generation,
+            recovered: project.recovered,
         });
         Self {
             writer: Mutex::new(project),
@@ -76,31 +87,28 @@ impl ProjectWriter<'_> {
         &self.project
     }
 
+    pub(crate) fn source(&self) -> &CommitSource {
+        &self.source
+    }
+
     pub(crate) fn commit<T>(
         &mut self,
-        edit: impl FnOnce(Application<'_, SessionStore>) -> Result<T, ApplicationError>,
+        edit: impl FnOnce(Application<'_, ProjectFiles>) -> Result<T, ApplicationError>,
+    ) -> Result<Committed<T>, ApplicationError> {
+        self.commit_as(self.source.clone(), edit)
+    }
+
+    /// Commits an edit that has its own source rather than the writer's.
+    pub(crate) fn commit_as<T>(
+        &mut self,
+        source: CommitSource,
+        edit: impl FnOnce(Application<'_, ProjectFiles>) -> Result<T, ApplicationError>,
     ) -> Result<Committed<T>, ApplicationError> {
         let OpenProject { core, storage, .. } = &mut *self.project;
-        let value = edit(core.application(storage, self.source.clone()))?;
+        let value = edit(core.application(storage, source))?;
         Ok(Committed {
             snapshot: self.publish(),
             value,
-        })
-    }
-
-    /// Commits a Session accepted from an authoritative external source.
-    ///
-    /// # Errors
-    /// Returns an error when validation or persistence fails.
-    pub(crate) fn commit_accepted(
-        &mut self,
-        session: riffra_core::CreativeSession,
-    ) -> Result<Committed<()>, ApplicationError> {
-        let OpenProject { core, storage, .. } = &mut *self.project;
-        core.commit_accepted(storage, session)?;
-        Ok(Committed {
-            snapshot: self.publish(),
-            value: (),
         })
     }
 
@@ -112,7 +120,7 @@ impl ProjectWriter<'_> {
     fn publish(&self) -> Arc<ProjectSnapshot> {
         let snapshot = Arc::new(ProjectSnapshot {
             canonical: self.project.core.canonical_state(),
-            recovered_from_generation: self.project.recovered_from_generation,
+            recovered: self.project.recovered,
         });
         *self
             .cell
@@ -136,11 +144,7 @@ mod tests {
     use riffra_core::{CreativeSession, TrackKind};
 
     fn project(root: &std::path::Path, id: &str, sequence: u64) -> OpenProject {
-        OpenProject {
-            storage: SessionStore::new(root, id),
-            core: AppCore::new(id.into(), CreativeSession::new(1), sequence),
-            recovered_from_generation: false,
-        }
+        crate::test_support::open_project(root, id, CreativeSession::new(1), sequence)
     }
 
     #[test]
@@ -193,13 +197,13 @@ mod tests {
         ));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
         let mut next = project(&root, "01900000-0000-7000-8000-000000000002", 1);
-        next.recovered_from_generation = true;
+        next.recovered = true;
         let expected = next.core.canonical_state();
 
         cell.write(commit_source()).replace(next);
 
         assert_eq!(cell.read().canonical, expected);
-        assert!(cell.read().recovered_from_generation);
+        assert!(cell.read().recovered);
     }
     #[test]
     fn concurrent_edits_keep_their_own_commits_and_preserve_prior_changes() {
@@ -262,8 +266,8 @@ mod tests {
             "riffra-project-cell-{}",
             riffra_control::new_instance_id()
         ));
-        std::fs::write(&root, "not a directory").unwrap();
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
+        crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
         let before = cell.read();
 
         let failed = cell
@@ -276,6 +280,7 @@ mod tests {
             cell.write(commit_source()).project().core.canonical_state(),
             before.canonical
         );
-        std::fs::remove_file(root).unwrap();
+        drop(cell);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

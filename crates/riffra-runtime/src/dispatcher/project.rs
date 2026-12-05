@@ -4,6 +4,7 @@ use crate::api::output::{ProjectActivationResult, ScoreRebuild};
 use crate::api::{ControlOutput, ProjectCommand};
 use crate::host::open_project::{Committed, OpenProject, ProjectWriter};
 use riffra_core::application::SessionSettingsPatch;
+use riffra_core::{CommitSource, Origin};
 use riffra_host::now_ms;
 
 impl HostDispatcher<'_> {
@@ -23,7 +24,7 @@ impl HostDispatcher<'_> {
                 let summary = self
                     .project_store
                     .as_ref()
-                    .create(params.name)
+                    .create(params.name, writer.source())
                     .map_err(|error| error.to_string())?;
                 return self.activate_project(writer, &summary.project_id);
             }
@@ -84,7 +85,11 @@ impl HostDispatcher<'_> {
                 let summary = self
                     .project_store
                     .as_ref()
-                    .create_from_session(&imported.session)
+                    .create_from_session(
+                        &imported.session,
+                        &riffra_core::WorkState::for_song(&imported.session),
+                        &CommitSource::new(Origin::ScoreFile, "score.import"),
+                    )
                     .map_err(|error| error.to_string())?;
                 let result = self.activate_project(writer, &summary.project_id);
                 if result.is_ok() {
@@ -109,7 +114,7 @@ impl HostDispatcher<'_> {
                 .map_err(|error| {
                     DispatchError::invalid_request_with_details(error.message, error.details)
                 })?;
-                return self.accept_score_rebuild(writer, current, rebuilt);
+                return self.accept_score_rebuild(writer, current, rebuilt, "score.rebuild");
             }
             ProjectCommand::ProjectExportScore(params) => {
                 let writer = writer.expect("project mutation holds the writer");
@@ -152,7 +157,8 @@ impl HostDispatcher<'_> {
                 .map_err(|error| {
                     DispatchError::invalid_request_with_details(error.message, error.details)
                 })?;
-                let mut result = self.accept_score_rebuild(writer, current, rebuilt)?;
+                let mut result =
+                    self.accept_score_rebuild(writer, current, rebuilt, "score.link")?;
                 let ControlOutput::ScoreRebuild(rebuild) = result.output else {
                     unreachable!("score rebuild returns a rebuild result")
                 };
@@ -165,27 +171,33 @@ impl HostDispatcher<'_> {
             }
             ProjectCommand::ProjectImport(params) => {
                 let writer = writer.expect("project mutation holds the writer");
-                let session = crate::projects::import(&self.data_root, &params.path)?;
+                let (session, work) = crate::projects::import(&self.data_root, &params.path)?;
                 let summary = self
                     .project_store
                     .as_ref()
-                    .create_from_session(&session)
+                    .create_from_session(&session, &work, writer.source())
                     .map_err(|error| error.to_string())?;
                 return self.activate_project(writer, &summary.project_id);
             }
             ProjectCommand::MusicExportMidi(params) => ControlOutput::MidiExport(
                 crate::projects::export_midi(&canonical.session, &params)?,
             ),
-            ProjectCommand::ProjectExportVisual(params) => ControlOutput::VisualExport(
-                crate::visual::export(&canonical.session, &self.showcase_resources_root, &params)?,
-            ),
-            ProjectCommand::ProjectVisualSnapshot(_) => {
-                ControlOutput::VisualSnapshot(crate::visual::snapshot_optional(&canonical.session))
+            ProjectCommand::ProjectExportVisual(params) => {
+                ControlOutput::VisualExport(crate::visual::export(
+                    &canonical.session,
+                    &canonical.work,
+                    &self.showcase_resources_root,
+                    &params,
+                )?)
             }
+            ProjectCommand::ProjectVisualSnapshot(_) => ControlOutput::VisualSnapshot(
+                crate::visual::snapshot_optional(&canonical.session, &canonical.work),
+            ),
             ProjectCommand::ProjectExport(params) => {
                 ControlOutput::ProjectExport(crate::projects::export(
                     &self.data_root,
                     &canonical.session,
+                    &canonical.work,
                     now_ms(),
                     &params.output,
                 )?)
@@ -200,6 +212,7 @@ impl HostDispatcher<'_> {
         writer: &mut ProjectWriter<'_>,
         current: riffra_core::CanonicalState,
         mut rebuilt: crate::score_yaml::import::ScoreOutcome,
+        action: &str,
     ) -> Result<DispatchResult, DispatchError> {
         let changed = rebuilt.changed;
         let yaml_changed = rebuilt.yaml_changed;
@@ -220,10 +233,17 @@ impl HostDispatcher<'_> {
             diagnostics: diagnostics.clone(),
         };
         let Some(candidate) = rebuilt.candidate(&current.session) else {
-            return Ok(DispatchResult {
-                output: ControlOutput::ScoreRebuild(result(current.sequence)),
-                sequence: current.sequence,
-            });
+            if current.history.score_base.as_ref() == Some(&current.history.head) {
+                return Ok(DispatchResult {
+                    output: ControlOutput::ScoreRebuild(result(current.sequence)),
+                    sequence: current.sequence,
+                });
+            }
+            let committed = writer.commit(|mut app| app.adopt_head_as_score_base())?;
+            let sequence = committed.snapshot.canonical.sequence;
+            let output = ControlOutput::ScoreRebuild(result(sequence));
+            self.publish_standalone(committed);
+            return Ok(DispatchResult { output, sequence });
         };
         if rebuilt.source_changed() {
             return Err(DispatchError::InvalidRequest {
@@ -236,7 +256,7 @@ impl HostDispatcher<'_> {
             });
         }
         let committed = writer
-            .commit_accepted(candidate)
+            .commit(|mut app| app.commit_score(candidate, action))
             .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
         if changed {
             rebuilt.retain();
@@ -256,13 +276,14 @@ impl HostDispatcher<'_> {
             .map_err(DispatchError::CommandFailed)?;
         let next = OpenProject {
             storage: prepared.storage,
-            core: riffra_core::AppCore::new(
+            recovered: prepared.loaded.recovered,
+            core: riffra_core::AppCore::open(
                 project_id.into(),
-                prepared.loaded.session,
+                prepared.loaded,
                 writer.project().core.snapshot().sequence + 1,
             ),
-            recovered_from_generation: prepared.loaded.recovered_from_generation,
         };
+        let recovered = next.recovered;
         self.project_store
             .as_ref()
             .write_workspace(project_id)
@@ -279,7 +300,7 @@ impl HostDispatcher<'_> {
             output: ControlOutput::ProjectActivation(ProjectActivationResult {
                 project_state: prepared.project_state,
                 canonical,
-                recovery: prepared.recovery,
+                recovered,
             }),
             sequence,
         })
@@ -335,7 +356,7 @@ mod tests {
             .dispatch(request("session.get", json!({})))
             .unwrap();
         match state.output {
-            crate::api::ControlOutput::Session(session) => session,
+            crate::api::ControlOutput::Session(view) => view.session,
             output => panic!("expected the canonical session, got {output:?}"),
         }
     }
@@ -574,7 +595,7 @@ mod tests {
             .core
             .cell()
             .write(crate::test_support::commit_source())
-            .commit_accepted(canonical)
+            .commit(|mut app| app.commit_score(canonical, "score.rebuild"))
             .unwrap();
         (dispatcher, root)
     }
@@ -643,7 +664,7 @@ mod tests {
             .core
             .cell()
             .write(crate::test_support::commit_source())
-            .commit_accepted(canonical)
+            .commit(|mut app| app.commit_score(canonical, "score.rebuild"))
             .unwrap();
 
         assert_kit_export_refused(&dispatcher, &root, "instrument", "bypassed");
@@ -669,7 +690,7 @@ mod tests {
             .core
             .cell()
             .write(crate::test_support::commit_source())
-            .commit_accepted(canonical)
+            .commit(|mut app| app.commit_score(canonical, "score.rebuild"))
             .unwrap();
 
         assert_kit_export_refused(&dispatcher, &root, "track", "no instrument");
@@ -902,7 +923,7 @@ mod tests {
             dispatcher
                 .dispatch(request("session.get", json!({})))
                 .map(|result| output_value(&result))
-                .unwrap()["projectName"],
+                .unwrap()["session"]["projectName"],
             "Second"
         );
 
@@ -913,13 +934,13 @@ mod tests {
             dispatcher
                 .dispatch(request("session.get", json!({})))
                 .map(|result| output_value(&result))
-                .unwrap()["projectName"],
+                .unwrap()["session"]["projectName"],
             Value::Null
         );
         assert!(
             root.join("projects")
                 .join(second_id)
-                .join("session.json")
+                .join("history.json")
                 .is_file()
         );
 
@@ -980,14 +1001,14 @@ mod tests {
         assert!(
             root.join("projects")
                 .join(imported_id)
-                .join("session.json")
+                .join("history.json")
                 .is_file()
         );
         assert_eq!(
             dispatcher
                 .dispatch(request("session.get", json!({})))
                 .map(|result| output_value(&result))
-                .unwrap()["projectName"],
+                .unwrap()["session"]["projectName"],
             "Source"
         );
         dispatcher
@@ -997,7 +1018,7 @@ mod tests {
             dispatcher
                 .dispatch(request("session.get", json!({})))
                 .map(|result| output_value(&result))
-                .unwrap()["projectName"],
+                .unwrap()["session"]["projectName"],
             "Source"
         );
 
@@ -1032,14 +1053,25 @@ mod tests {
             .to_owned();
 
         let project_store = ProjectStore::new(&root);
-        let storage = project_store.session_store(&recovered_id).unwrap();
-        let mut session = storage.load_existing().unwrap().session;
-        session.settings.note = "generation source".into();
-        storage.save(&session).unwrap();
+        let storage = project_store.project_files(&recovered_id).unwrap();
+        use riffra_core::ProjectStorage as _;
+        let mut index = storage.load().unwrap().index;
+        let newest = riffra_core::RevisionMeta {
+            number: index.next_number,
+            ..index.head().clone()
+        };
+        storage
+            .write_revision(&newest, &riffra_core::CreativeSession::new(2))
+            .unwrap();
+        index.entries.push(newest);
+        index.cursor += 1;
+        index.next_number += 1;
+        storage.write_history(&index).unwrap();
         std::fs::write(
             root.join("projects")
                 .join(&recovered_id)
-                .join("session.json"),
+                .join("revisions")
+                .join("2.json"),
             b"not-json",
         )
         .unwrap();
@@ -1047,28 +1079,16 @@ mod tests {
         let recovered = dispatcher
             .dispatch(request("project.open", json!({"projectId": recovered_id})))
             .unwrap();
+        assert_eq!(output_value(&recovered)["recovered"], true);
         assert_eq!(
-            output_value(&recovered)["recovery"]["recoveredFromGeneration"],
-            true
-        );
-        assert_eq!(
-            output_value(&recovered)["recovery"]["recoveryCandidates"][0]["projectName"],
+            output_value(&recovered)["canonical"]["session"]["projectName"],
             "Recovered"
         );
 
         let normal = dispatcher
             .dispatch(request("project.open", json!({"projectId": initial_id})))
             .unwrap();
-        assert_eq!(
-            output_value(&normal)["recovery"]["recoveredFromGeneration"],
-            false
-        );
-        assert!(
-            output_value(&normal)["recovery"]["recoveryCandidates"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(output_value(&normal)["recovered"], false);
 
         let _ = std::fs::remove_dir_all(root);
     }

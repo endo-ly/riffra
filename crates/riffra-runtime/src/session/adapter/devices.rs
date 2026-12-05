@@ -64,9 +64,12 @@ pub(super) fn commit_device_arrangement_with_created_ids<D: RuntimeDriver>(
     prepared: riffra_core::PreparedSession,
     created_entity_ids: std::collections::BTreeMap<String, Vec<String>>,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
-    if let Err(error) =
-        prepare_arrangement_candidate(context, prepared.session(), prepared.sequence())
-    {
+    if let Err(error) = prepare_arrangement_candidate(
+        context,
+        prepared.session(),
+        prepared.work(),
+        prepared.sequence(),
+    ) {
         return Err(repair_candidate_error(context, error, false));
     }
     let committed = match context.commit(|mut app| app.commit_prepared(prepared)) {
@@ -511,7 +514,7 @@ pub(crate) fn replace_missing_track_plugin(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_core::{CreativeSession, EffectDevice, TimelineTick, Track};
+    use riffra_core::{CreativeSession, EffectDevice, TimelineTick, Track, TrackKind};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -637,15 +640,12 @@ mod tests {
     }
 
     fn project(root: &Path, session: CreativeSession) -> crate::host::open_project::ProjectCell {
-        crate::host::open_project::ProjectCell::new(crate::host::open_project::OpenProject {
-            storage: riffra_host::SessionStore::new(root, "01900000-0000-7000-8000-000000000001"),
-            core: riffra_core::AppCore::new(
-                "01900000-0000-7000-8000-000000000001".into(),
-                session,
-                0,
-            ),
-            recovered_from_generation: false,
-        })
+        crate::host::open_project::ProjectCell::new(crate::test_support::open_project(
+            root,
+            "01900000-0000-7000-8000-000000000001",
+            session,
+            0,
+        ))
     }
 
     fn candidate_context<'a, D: RuntimeDriver>(
@@ -709,6 +709,7 @@ mod tests {
         let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = project(&root, session);
+        crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
         let mut context = candidate_context(&root, &runtime, &audio, &core);
 
         // Act
@@ -744,9 +745,7 @@ mod tests {
         driver.set_commit_hook(Arc::new(move || {
             let committed = hook_core
                 .write(crate::test_support::commit_source())
-                .commit(|mut app| {
-                    app.add_marker_with_created_ids(TimelineTick(7), "concurrent".into())
-                })
+                .commit(|mut app| app.add_track_with_created_ids("Concurrent", TrackKind::Audio))
                 .unwrap();
             assert_eq!(committed.snapshot.canonical.sequence, 1);
         }));
@@ -815,13 +814,12 @@ mod tests {
             "riffra-plugin-candidate-persistence-{}",
             riffra_host::now_ms()
         ));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("projects"), b"not a directory").unwrap();
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
         let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = project(&root, session);
+        crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
         let mut context = candidate_context(&root, &runtime, &audio, &core);
 
         // Act
@@ -864,8 +862,6 @@ mod tests {
             gain_db: 0.0,
             pan: 0.0,
             pan_law: riffra_core::PanLaw::default(),
-            muted: false,
-            solo: false,
             effects: vec![],
         };
         bus.effects.push(
@@ -881,8 +877,6 @@ mod tests {
             .unwrap(),
         );
         let core = project(&root, session);
-        let store = riffra_host::SessionStore::new(&root, "01900000-0000-7000-8000-000000000001");
-        store.ensure_layout().unwrap();
         let saved = core
             .write(crate::test_support::commit_source())
             .commit(|mut app| {
@@ -898,12 +892,8 @@ mod tests {
             })
             .unwrap()
             .value;
-        let restored = riffra_core::deserialize_session_document(
-            &riffra_core::serialize_session_document(&saved).unwrap(),
-        )
-        .unwrap();
         assert_eq!(
-            restored.arrangement.tracks[0].effects[0]
+            saved.arrangement.tracks[0].effects[0]
                 .plugin
                 .parameter_values,
             [0.25, 0.75]
@@ -930,7 +920,13 @@ mod tests {
                 })
                 .unwrap();
         }
-        let restored = store.load_existing().unwrap().session;
+        let restored = core
+            .write(crate::test_support::commit_source())
+            .project()
+            .storage
+            .load()
+            .unwrap()
+            .head;
         for device in [
             &restored.arrangement.tracks[0].effects[0],
             &restored.arrangement.mixer.buses[0].effects[0],

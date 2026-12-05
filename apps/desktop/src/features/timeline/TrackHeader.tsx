@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MonitoringState } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
+import { selectTrackWork } from '@/session/selectors';
+import { useSession, useSessionContext } from '@/session/session-context';
 import { useChannelMixValue } from '@/session/hooks/useChannelMixValue';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
@@ -22,6 +23,7 @@ interface PendingTrackValues {
 
 export function TrackHeader(props: TimelineTrackProps) {
   const { api } = useSessionContext();
+  const trackWork = useSession((state) => selectTrackWork(state, props.track.id));
   const gain = useChannelMixValue(props.track, 'gainDb', { sessionId: props.sessionId });
   const pan = useChannelMixValue(props.track, 'pan', { sessionId: props.sessionId });
   const startGesture = usePointerGesture();
@@ -32,13 +34,13 @@ export function TrackHeader(props: TimelineTrackProps) {
   useEffect(() => {
     setPendingTrackValues((current) => {
       const next = { ...current };
-      if (next.muted === props.track.muted) delete next.muted;
-      if (next.solo === props.track.solo) delete next.solo;
-      if (next.armed === props.track.armed) delete next.armed;
-      if (next.monitoring === props.track.monitoring) delete next.monitoring;
+      if (next.muted === trackWork.muted) delete next.muted;
+      if (next.solo === trackWork.solo) delete next.solo;
+      if (next.armed === trackWork.armed) delete next.armed;
+      if (next.monitoring === trackWork.monitoring) delete next.monitoring;
       return next;
     });
-  }, [props.track.armed, props.track.monitoring, props.track.muted, props.track.solo]);
+  }, [trackWork.armed, trackWork.monitoring, trackWork.muted, trackWork.solo]);
 
   const commitTrackValue = (
     field: 'muted' | 'solo' | 'armed' | 'monitoring',
@@ -92,9 +94,9 @@ export function TrackHeader(props: TimelineTrackProps) {
     });
   };
 
-  const activeMonitoring = pendingTrackValues.monitoring ?? props.track.monitoring;
-  const muted = pendingTrackValues.muted ?? props.track.muted;
-  const solo = pendingTrackValues.solo ?? props.track.solo;
+  const activeMonitoring = pendingTrackValues.monitoring ?? trackWork.monitoring;
+  const muted = pendingTrackValues.muted ?? trackWork.muted;
+  const solo = pendingTrackValues.solo ?? trackWork.solo;
   const monitoringClass =
     activeMonitoring === 'auto' ? styles.monAuto : activeMonitoring === 'on' ? styles.monOn : '';
   const fxCount = props.track.effects.length;
@@ -111,7 +113,7 @@ export function TrackHeader(props: TimelineTrackProps) {
         className={styles.trackHeader}
         data-selected={props.selected || undefined}
         data-focused={props.focused || undefined}
-        data-inaudible={props.track.muted || (props.soloActive && !props.track.solo) || undefined}
+        data-inaudible={trackWork.muted || (props.soloActive && !trackWork.solo) || undefined}
         data-drop={dropHint ?? undefined}
         onClick={(event) => {
           if (!(event.target as HTMLElement).closest('button, input')) {
@@ -210,17 +212,17 @@ export function TrackHeader(props: TimelineTrackProps) {
             S
           </button>
           <button
-            className={`${styles.armButton} ${(pendingTrackValues.armed ?? props.track.armed) ? styles.armActive : ''}`}
-            data-state={(pendingTrackValues.armed ?? props.track.armed) ? 'active' : 'idle'}
-            aria-pressed={Boolean(pendingTrackValues.armed ?? props.track.armed)}
-            aria-label={`${(pendingTrackValues.armed ?? props.track.armed) ? 'Disarm' : 'Arm'} ${props.track.name} for recording`}
+            className={`${styles.armButton} ${(pendingTrackValues.armed ?? trackWork.armed) ? styles.armActive : ''}`}
+            data-state={(pendingTrackValues.armed ?? trackWork.armed) ? 'active' : 'idle'}
+            aria-pressed={Boolean(pendingTrackValues.armed ?? trackWork.armed)}
+            aria-label={`${(pendingTrackValues.armed ?? trackWork.armed) ? 'Disarm' : 'Arm'} ${props.track.name} for recording`}
             title={
-              (pendingTrackValues.armed ?? props.track.armed)
+              (pendingTrackValues.armed ?? trackWork.armed)
                 ? 'Disarm for recording'
                 : 'Arm for recording'
             }
             onClick={() =>
-              commitTrackValue('armed', !(pendingTrackValues.armed ?? props.track.armed))
+              commitTrackValue('armed', !(pendingTrackValues.armed ?? trackWork.armed))
             }
           >
             R

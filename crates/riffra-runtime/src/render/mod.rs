@@ -6,7 +6,7 @@ use crate::api::params::{CaptureTarget, RenderOptions, RenderRange};
 use crate::asset;
 use crate::execution::{ExecutionGraph, project_graph, resolve};
 use crate::instrument::BuiltInInstrumentCatalog;
-use riffra_core::{AssetId, CreativeSession};
+use riffra_core::{AssetId, CreativeSession, WorkState};
 use std::{
     collections::BTreeSet,
     fs,
@@ -110,6 +110,8 @@ pub(crate) struct SharedRenderConditions {
 struct RenderRequirements<'a> {
     tracks: &'a [&'a str],
     allow_silent: bool,
+    /// Range conditions fixed by the caller instead of resolved from the options.
+    conditions: Option<&'a SharedRenderConditions>,
 }
 
 /// Immutable inputs captured for one timeline render job.
@@ -117,6 +119,7 @@ pub(crate) struct TimelineRenderContext<'a> {
     pub(crate) data_root: &'a Path,
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
     pub(crate) session: &'a CreativeSession,
+    pub(crate) work: &'a WorkState,
     pub(crate) project_id: Option<&'a str>,
     pub(crate) created_at_ms: u64,
     pub(crate) options: RenderOptions,
@@ -140,6 +143,8 @@ pub(crate) struct StemRenderContext<'a> {
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
     /// Canonical session snapshot rendered by the job.
     pub(crate) session: &'a CreativeSession,
+    /// Work state captured with the session snapshot.
+    pub(crate) work: &'a WorkState,
     /// Project identity captured with the session snapshot.
     pub(crate) project_id: &'a str,
     /// Canonical sequence captured with the session snapshot.
@@ -171,6 +176,7 @@ pub(crate) struct CaptureRenderContext<'a> {
     pub(crate) data_root: &'a Path,
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
     pub(crate) session: &'a CreativeSession,
+    pub(crate) work: &'a WorkState,
     pub(crate) project_id: &'a str,
     pub(crate) source_sequence: u64,
     pub(crate) created_at_ms: u64,
@@ -273,6 +279,7 @@ fn render_timeline_pending(
         data_root,
         built_in_instruments,
         session,
+        work,
         project_id,
         created_at_ms,
         options,
@@ -287,6 +294,7 @@ fn render_timeline_pending(
         data_root,
         built_in_instruments,
         session,
+        work,
         created_at_ms,
         &options,
         conditions.as_ref(),
@@ -336,7 +344,7 @@ fn render_timeline_pending(
     };
     let (_, rendered_frames) = riffra_host::read_wav_metadata(&plan.output_path)?;
     let section_plan = sections::SectionPlan::new(
-        &session.arrangement.markers,
+        &work.markers,
         session
             .score_source
             .as_ref()
@@ -546,11 +554,12 @@ pub(crate) fn select_stem_tracks(
 
 fn shared_render_conditions(
     session: &CreativeSession,
+    work: &WorkState,
     range: &RenderRange,
 ) -> Result<SharedRenderConditions, String> {
-    let (start_tick, end_tick) = resolve_range(session, range)?;
+    let (start_tick, end_tick) = resolve_range(session, work, range)?;
     let tail_seconds = if matches!(range, RenderRange::EntireArrangement) {
-        session.settings.mixdown.tail_seconds
+        work.render.tail_seconds
     } else {
         0.0
     };
@@ -567,7 +576,7 @@ fn shared_render_conditions(
         ));
     }
 
-    let audible_tracks = processing_track_ids(session);
+    let audible_tracks = processing_track_ids(session, work);
     let source_sample_rate = session
         .arrangement
         .audio_clips
@@ -578,16 +587,8 @@ fn shared_render_conditions(
         start_tick,
         end_tick,
         tail_seconds,
-        block_size: session
-            .settings
-            .mixdown
-            .block_size
-            .unwrap_or(DEFAULT_OFFLINE_BLOCK_SIZE),
-        sample_rate: session
-            .settings
-            .mixdown
-            .sample_rate
-            .unwrap_or(source_sample_rate),
+        block_size: work.render.block_size.unwrap_or(DEFAULT_OFFLINE_BLOCK_SIZE),
+        sample_rate: work.render.sample_rate.unwrap_or(source_sample_rate),
     })
 }
 
@@ -690,10 +691,11 @@ fn validate_capture_targets(
 
 pub(crate) fn validate_capture_params(
     session: &CreativeSession,
+    work: &WorkState,
     params: &crate::api::params::RenderCaptureParams,
 ) -> Result<(), String> {
     validate_capture_targets(session, &params.targets)?;
-    shared_render_conditions(session, &params.range)?;
+    shared_render_conditions(session, work, &params.range)?;
     if let Some(directory) = &params.output_directory {
         history::validate_output_directory(directory)?;
     }
@@ -725,6 +727,7 @@ fn render_capture_pending(
         data_root,
         built_in_instruments,
         session,
+        work,
         project_id,
         source_sequence,
         created_at_ms,
@@ -736,7 +739,7 @@ fn render_capture_pending(
         .as_deref()
         .map(history::validate_output_directory)
         .transpose()?;
-    let conditions = shared_render_conditions(session, &params.range)?;
+    let conditions = shared_render_conditions(session, work, &params.range)?;
     let required_tracks = params
         .targets
         .iter()
@@ -756,12 +759,13 @@ fn render_capture_pending(
         data_root,
         built_in_instruments,
         session,
+        work,
         created_at_ms,
         &options,
-        Some(&conditions),
         RenderRequirements {
             tracks: &required_tracks,
             allow_silent: true,
+            conditions: Some(&conditions),
         },
     )?;
     let directory = plan
@@ -851,7 +855,7 @@ fn render_capture_pending(
         }
         frames = Some(count);
         let section_plan = sections::SectionPlan::new(
-            &session.arrangement.markers,
+            &work.markers,
             session
                 .score_source
                 .as_ref()
@@ -970,6 +974,7 @@ fn render_stems_pending(
         data_root,
         built_in_instruments,
         session,
+        work,
         project_id,
         source_sequence,
         created_at_ms,
@@ -986,7 +991,7 @@ fn render_stems_pending(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let conditions = shared_render_conditions(session, &range)?;
+    let conditions = shared_render_conditions(session, work, &range)?;
     if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
         return Err("Timeline render was cancelled.".into());
     }
@@ -1031,15 +1036,16 @@ fn render_stems_pending(
 
     let total = selected_tracks.len();
     progress(0.0, format!("starting {total} stems"));
-    let mut render_session = session.clone();
-    for track in &mut render_session.arrangement.tracks {
-        track.solo = false;
+    let mut render_work = work.clone();
+    for track in &session.arrangement.tracks {
+        let track_work = render_work.track_mut(&track.id);
+        track_work.solo = false;
         if selection.track_ids.contains(&track.id) {
-            track.muted = false;
+            track_work.muted = false;
         }
     }
-    for bus in &mut render_session.arrangement.mixer.buses {
-        bus.solo = false;
+    for bus in &session.arrangement.mixer.buses {
+        render_work.bus_mut(&bus.id).solo = false;
     }
     let options = RenderOptions {
         range: range.clone(),
@@ -1051,13 +1057,14 @@ fn render_stems_pending(
     let plan = build_render_plan_with_required(
         data_root,
         built_in_instruments,
-        &render_session,
+        session,
+        &render_work,
         created_at_ms,
         &options,
-        Some(&conditions),
         RenderRequirements {
             tracks: &required_tracks,
             allow_silent: false,
+            conditions: Some(&conditions),
         },
     )?;
     let outputs = selected_tracks
@@ -1117,7 +1124,7 @@ fn render_stems_pending(
         frames = Some(stem_frames);
         let section_plan = section_plan.get_or_insert_with(|| {
             sections::SectionPlan::new(
-                &session.arrangement.markers,
+                &work.markers,
                 session
                     .score_source
                     .as_ref()
@@ -1151,7 +1158,7 @@ fn render_stems_pending(
         warnings.extend(automation_warnings.iter().cloned());
         completed.push((
             track,
-            stem_source_ids(&render_session, &track.id),
+            stem_source_ids(session, &render_work, &track.id),
             output_path.clone(),
             measurements,
             warnings,
@@ -1287,18 +1294,20 @@ fn render_stems_pending(
     })
 }
 
-fn stem_source_ids(session: &CreativeSession, track_id: &str) -> Vec<AssetId> {
-    let mut candidate = session.clone();
-    for track in &mut candidate.arrangement.tracks {
-        track.solo = track.id == track_id;
-        if track.solo {
-            track.muted = false;
+fn stem_source_ids(session: &CreativeSession, work: &WorkState, track_id: &str) -> Vec<AssetId> {
+    let mut candidate_work = work.clone();
+    for track in &session.arrangement.tracks {
+        let track_work = candidate_work.track_mut(&track.id);
+        track_work.solo = track.id == track_id;
+        if track_work.solo {
+            track_work.muted = false;
         }
     }
-    for bus in &mut candidate.arrangement.mixer.buses {
-        bus.solo = false;
+    for bus in &session.arrangement.mixer.buses {
+        candidate_work.bus_mut(&bus.id).solo = false;
     }
-    let tracks = processing_track_ids_with_required(&candidate, &[track_id]);
+    let tracks = processing_track_ids_with_required(session, &candidate_work, &[track_id]);
+    let candidate = session;
     candidate
         .arrangement
         .audio_clips
@@ -1322,6 +1331,7 @@ fn build_render_plan(
     data_root: &Path,
     built_in_instruments: &BuiltInInstrumentCatalog,
     session: &CreativeSession,
+    work: &WorkState,
     created_at_ms: u64,
     options: &RenderOptions,
     shared_conditions: Option<&SharedRenderConditions>,
@@ -1330,12 +1340,13 @@ fn build_render_plan(
         data_root,
         built_in_instruments,
         session,
+        work,
         created_at_ms,
         options,
-        shared_conditions,
         RenderRequirements {
             tracks: &[],
             allow_silent: false,
+            conditions: shared_conditions,
         },
     )
 }
@@ -1344,16 +1355,18 @@ fn build_render_plan_with_required(
     data_root: &Path,
     built_in_instruments: &BuiltInInstrumentCatalog,
     session: &CreativeSession,
+    work: &WorkState,
     created_at_ms: u64,
     options: &RenderOptions,
-    shared_conditions: Option<&SharedRenderConditions>,
     requirements: RenderRequirements<'_>,
 ) -> Result<RenderPlan, String> {
     let RenderRequirements {
         tracks: required_tracks,
         allow_silent,
+        conditions: shared_conditions,
     } = requirements;
     let mut render_session = session.clone();
+    let mut render_work = work.clone();
     if let Some(track_id) = options.track_id.as_deref() {
         if !render_session
             .arrangement
@@ -1365,16 +1378,17 @@ fn build_render_plan_with_required(
         }
         // Soloing the selected Track silences the other Tracks' main outputs and
         // their return Sends while their Sidechain routes stay audible.
-        for track in &mut render_session.arrangement.tracks {
-            track.solo = track.id == track_id;
+        for track in &render_session.arrangement.tracks {
+            let track_work = render_work.track_mut(&track.id);
+            track_work.solo = track.id == track_id;
             if track.id == track_id {
-                track.muted = false;
+                track_work.muted = false;
             }
         }
-        for bus in &mut render_session.arrangement.mixer.buses {
-            bus.solo = false;
+        for bus in &render_session.arrangement.mixer.buses {
+            render_work.bus_mut(&bus.id).solo = false;
         }
-        let on_path = processing_track_ids(&render_session)
+        let on_path = processing_track_ids(&render_session, &render_work)
             .into_iter()
             .map(str::to_owned)
             .collect::<BTreeSet<_>>();
@@ -1391,10 +1405,11 @@ fn build_render_plan_with_required(
     // aligns every remaining path to the remaining maximum latency and the write
     // window moves with it, so the output keeps its timeline position without
     // their plugins.
-    let on_path = processing_track_ids_with_required(&render_session, required_tracks)
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<BTreeSet<_>>();
+    let on_path =
+        processing_track_ids_with_required(&render_session, &render_work, required_tracks)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
     for track in &mut render_session.arrangement.tracks {
         if !on_path.contains(&track.id) {
             track.instrument = None;
@@ -1405,10 +1420,11 @@ fn build_render_plan_with_required(
 
     let conditions = match shared_conditions {
         Some(conditions) => *conditions,
-        None => shared_render_conditions(&render_session, &options.range)?,
+        None => shared_render_conditions(&render_session, &render_work, &options.range)?,
     };
 
-    let processing_tracks = processing_track_ids_with_required(&render_session, required_tracks);
+    let processing_tracks =
+        processing_track_ids_with_required(&render_session, &render_work, required_tracks);
     let clip_audible = |track_id: &str, muted: bool| !muted && processing_tracks.contains(track_id);
     let audio_clips = render_session
         .arrangement
@@ -1446,10 +1462,10 @@ fn build_render_plan_with_required(
         }
     }
     let resources = resolve(data_root, built_in_instruments, &render_session)?;
-    let (mut graph, diagnostics) = project_graph(&render_session, &resources);
+    let (mut graph, diagnostics) = project_graph(&render_session, &render_work, &resources);
     graph.mixdown.plugin_warm_up_seconds = pacing.plugin_warm_up_seconds;
     let dependency_warnings =
-        validate_render_dependencies(&render_session, &diagnostics, required_tracks)?;
+        validate_render_dependencies(&render_session, &render_work, &diagnostics, required_tracks)?;
 
     Ok(RenderPlan {
         tail_seconds: conditions.tail_seconds,
@@ -1541,17 +1557,25 @@ fn resolve_pacing(
     })
 }
 
-fn processing_track_ids(session: &CreativeSession) -> BTreeSet<&str> {
-    processing_track_ids_with_required(session, &[])
+fn processing_track_ids<'a>(session: &'a CreativeSession, work: &WorkState) -> BTreeSet<&'a str> {
+    processing_track_ids_with_required(session, work, &[])
 }
 
 fn processing_track_ids_with_required<'a>(
     session: &'a CreativeSession,
+    work: &WorkState,
     forced_tracks: &[&str],
 ) -> BTreeSet<&'a str> {
     let arrangement = &session.arrangement;
-    let has_solo = arrangement.tracks.iter().any(|track| track.solo)
-        || arrangement.mixer.buses.iter().any(|bus| bus.solo);
+    let has_solo = arrangement
+        .tracks
+        .iter()
+        .any(|track| work.track(&track.id).solo)
+        || arrangement
+            .mixer
+            .buses
+            .iter()
+            .any(|bus| work.bus(&bus.id).solo);
     let mut required = arrangement
         .tracks
         .iter()
@@ -1559,15 +1583,17 @@ fn processing_track_ids_with_required<'a>(
             if forced_tracks.contains(&track.id.as_str()) {
                 return true;
             }
-            if track.muted {
+            let track_work = work.track(&track.id);
+            if track_work.muted {
                 return false;
             }
             let group = track
                 .output_bus_id
                 .as_ref()
-                .and_then(|id| arrangement.mixer.buses.iter().find(|bus| &bus.id == id));
+                .and_then(|id| arrangement.mixer.buses.iter().find(|bus| &bus.id == id))
+                .map(|bus| work.bus(&bus.id));
             let selected =
-                !has_solo || track.solo || group.is_some_and(|bus| bus.solo && !bus.muted);
+                !has_solo || track_work.solo || group.is_some_and(|bus| bus.solo && !bus.muted);
             let dry = selected && group.is_none_or(|bus| !bus.muted);
             dry || arrangement
                 .mixer
@@ -1578,7 +1604,10 @@ fn processing_track_ids_with_required<'a>(
                     send.track_id == track.id
                         && send.enabled
                         && arrangement.mixer.buses.iter().any(|bus| {
-                            bus.id == send.return_bus_id && !bus.muted && (selected || bus.solo)
+                            let bus_work = work.bus(&bus.id);
+                            bus.id == send.return_bus_id
+                                && !bus_work.muted
+                                && (selected || bus_work.solo)
                         })
                 })
         })
@@ -1637,7 +1666,11 @@ pub(crate) fn entire_arrangement_end_tick(session: &CreativeSession) -> u64 {
         .max(session.settings.mixdown.musical_end_tick)
 }
 
-fn resolve_range(session: &CreativeSession, range: &RenderRange) -> Result<(u64, u64), String> {
+fn resolve_range(
+    session: &CreativeSession,
+    work: &WorkState,
+    range: &RenderRange,
+) -> Result<(u64, u64), String> {
     match range {
         RenderRange::EntireArrangement => {
             let end_tick = entire_arrangement_end_tick(session);
@@ -1647,7 +1680,7 @@ fn resolve_range(session: &CreativeSession, range: &RenderRange) -> Result<(u64,
             Ok((0, end_tick))
         }
         RenderRange::LoopRange => {
-            let loop_range = session.arrangement.loop_range;
+            let loop_range = work.loop_range;
             if !loop_range.enabled || loop_range.end_tick <= loop_range.start_tick {
                 return Err("Loop Range must be enabled and have a positive duration.".into());
             }
@@ -1711,6 +1744,7 @@ fn section_identity(range: &RenderRange) -> (Option<String>, Option<u32>) {
 
 fn validate_render_dependencies(
     session: &CreativeSession,
+    work: &WorkState,
     diagnostics: &ProjectionDiagnostics,
     required_tracks: &[&str],
 ) -> Result<Vec<String>, String> {
@@ -1721,7 +1755,7 @@ fn validate_render_dependencies(
         ));
     }
 
-    let audible_tracks = processing_track_ids_with_required(session, required_tracks);
+    let audible_tracks = processing_track_ids_with_required(session, work, required_tracks);
     let midi_source_tracks = session
         .arrangement
         .midi_clips
@@ -1815,6 +1849,7 @@ pub(super) mod tests {
         data_root: &'a Path,
         built_in_instruments: &'a BuiltInInstrumentCatalog,
         session: &'a CreativeSession,
+        work: &'a WorkState,
         created_at_ms: u64,
         options: RenderOptions,
     ) -> TimelineRenderContext<'a> {
@@ -1822,6 +1857,7 @@ pub(super) mod tests {
             data_root,
             built_in_instruments,
             session,
+            work,
             project_id: None,
             created_at_ms,
             options,
@@ -1876,9 +1912,10 @@ pub(super) mod tests {
             "riffra-capture-{}",
             riffra_control::new_instance_id()
         ));
-        let mut session = session_with_clips();
-        session.arrangement.tracks[0].muted = true;
-        session.arrangement.tracks[0].solo = true;
+        let session = session_with_clips();
+        let mut work = WorkState::for_song(&session);
+        work.track_mut("instrument").muted = true;
+        work.track_mut("instrument").solo = true;
         assert!(validate_capture_targets(&session, &[]).is_err());
         assert!(
             validate_capture_targets(&session, &[CaptureTarget::Master, CaptureTarget::Master])
@@ -1909,6 +1946,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: empty_catalog(),
                 session: &session,
+                work: &work,
                 project_id: "project",
                 source_sequence: 42,
                 created_at_ms: 1,
@@ -1983,8 +2021,7 @@ pub(super) mod tests {
             &root,
             &store,
             &project.project_id,
-            &project.loaded.session,
-            std::iter::empty(),
+            &project.loaded.head,
             &jobs,
             &render_id,
         )
@@ -2000,6 +2037,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: empty_catalog(),
                 session: &session,
+                work: &work,
                 project_id: "project",
                 source_sequence: 42,
                 created_at_ms: 2,
@@ -2042,6 +2080,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: empty_catalog(),
                 session: &session,
+                work: &work,
                 project_id: "project",
                 source_sequence: 42,
                 created_at_ms: 3,
@@ -2097,7 +2136,12 @@ pub(super) mod tests {
         };
 
         // Act
-        let effect_result = validate_render_dependencies(&session, &effect_diagnostics, &[]);
+        let effect_result = validate_render_dependencies(
+            &session,
+            &WorkState::for_song(&session),
+            &effect_diagnostics,
+            &[],
+        );
 
         // Assert
         assert_eq!(
@@ -2121,13 +2165,19 @@ pub(super) mod tests {
 
         // Assert
         assert!(
-            validate_render_dependencies(&session, &instrument_diagnostics, &[])
-                .unwrap_err()
-                .contains("Track Instruments: instrument:missing")
+            validate_render_dependencies(
+                &session,
+                &WorkState::for_song(&session),
+                &instrument_diagnostics,
+                &[]
+            )
+            .unwrap_err()
+            .contains("Track Instruments: instrument:missing")
         );
         assert!(
             validate_render_dependencies(
                 &session,
+                &WorkState::for_song(&session),
                 &ProjectionDiagnostics {
                     unavailable_clip_ids: vec!["clip:missing-source".into()],
                     ..ProjectionDiagnostics::default()
@@ -2163,6 +2213,7 @@ pub(super) mod tests {
                 &root,
                 empty_catalog(),
                 &session,
+                &WorkState::for_song(&session),
                 20,
                 RenderOptions::default(),
             ),
@@ -2178,6 +2229,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: empty_catalog(),
                 session: &session,
+                work: &WorkState::for_song(&session),
                 project_id: "project:missing-effect",
                 source_sequence: 1,
                 created_at_ms: 21,
@@ -2234,7 +2286,8 @@ pub(super) mod tests {
             ));
         }
         session.arrangement.tracks[1].external_audio_source_track_ids = vec!["external".into()];
-        session.arrangement.tracks[3].muted = true;
+        let mut work = WorkState::for_song(&session);
+        work.track_mut("muted").muted = true;
         session.arrangement.tracks[0].effects.push(
             EffectDevice::new("fx:target".into(), "Target".into(), "missing.vst3".into()).unwrap(),
         );
@@ -2255,6 +2308,7 @@ pub(super) mod tests {
             &root,
             empty_catalog(),
             &session,
+            &work,
             1,
             &RenderOptions {
                 track_id: Some("target".into()),
@@ -2273,7 +2327,7 @@ pub(super) mod tests {
         assert!(plan.graph.tracks[3].muted);
         assert!(plan.graph.tracks[3].audio_clips.is_empty());
         assert!(plan.graph.tracks[4].audio_clips.is_empty());
-        assert!(session.arrangement.tracks.iter().all(|track| !track.solo));
+        assert!(work.tracks.values().all(|track| !track.solo));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2318,10 +2372,10 @@ pub(super) mod tests {
             gain_db: 0.0,
             pan: 0.0,
             pan_law: riffra_core::PanLaw::UnityCenterStereo,
-            muted: true,
-            solo: false,
             effects: Vec::new(),
         });
+        let mut work = WorkState::for_song(&session);
+        work.bus_mut("bus:group").muted = true;
         let selection = select_stem_tracks(&session, true, &[]).unwrap();
 
         let mut pending = render_stems_pending(
@@ -2329,6 +2383,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: empty_catalog(),
                 session: &session,
+                work: &work,
                 project_id: "project-1",
                 source_sequence: 1,
                 created_at_ms: 1,
@@ -2394,18 +2449,14 @@ pub(super) mod tests {
             riffra_control::new_instance_id()
         ));
         let mut session = CreativeSession::new(1);
-        let mut muted_track = Track::audio("muted".into(), "Muted".into());
-        muted_track.muted = true;
-        let solo_track = {
-            let mut track = Track::audio("solo".into(), "Solo".into());
-            track.solo = true;
-            track
-        };
         session.arrangement.tracks = vec![
-            muted_track,
-            solo_track,
+            Track::audio("muted".into(), "Muted".into()),
+            Track::audio("solo".into(), "Solo".into()),
             Track::audio("other".into(), "Other".into()),
         ];
+        let mut work = WorkState::for_song(&session);
+        work.track_mut("muted").muted = true;
+        work.track_mut("solo").solo = true;
         let muted_asset = register_source(&root, "muted", 22_050, 22_050);
         let solo_asset = register_source(&root, "solo", 44_100, 44_100);
         let other_asset = register_source(&root, "other", 96_000, 192_000);
@@ -2452,6 +2503,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: empty_catalog(),
                 session: &session,
+                work: &work,
                 project_id: "project-1",
                 source_sequence: 7,
                 created_at_ms: 10,
@@ -2683,8 +2735,6 @@ pub(super) mod tests {
                 gain_db: 0.0,
                 pan: 0.0,
                 pan_law: riffra_core::PanLaw::UnityCenterStereo,
-                muted: false,
-                solo: false,
                 effects: vec![fx("fx:group")],
             },
             riffra_core::MixBus {
@@ -2694,8 +2744,6 @@ pub(super) mod tests {
                 gain_db: 0.0,
                 pan: 0.0,
                 pan_law: riffra_core::PanLaw::UnityCenterStereo,
-                muted: false,
-                solo: false,
                 effects: vec![fx("fx:return")],
             },
         ];
@@ -2820,6 +2868,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: &catalog,
                 session: &session,
+                work: &WorkState::for_song(&session),
                 project_id: "native-stems-test",
                 source_sequence: 1,
                 created_at_ms: 1,
@@ -2860,7 +2909,14 @@ pub(super) mod tests {
         assert_eq!(frame_counts, BTreeSet::from([pending.result.frames]));
         let mut mix = render_timeline_with_project_cancellation(
             &worker,
-            timeline_render_context(&root, &catalog, &session, 2, RenderOptions::default()),
+            timeline_render_context(
+                &root,
+                &catalog,
+                &session,
+                &WorkState::for_song(&session),
+                2,
+                RenderOptions::default(),
+            ),
             &AtomicBool::new(false),
         )
         .unwrap();
@@ -2901,6 +2957,7 @@ pub(super) mod tests {
                 &root,
                 &catalog,
                 &reference_session,
+                &WorkState::for_song(&reference_session),
                 3,
                 RenderOptions {
                     track_id: Some("audio".into()),
@@ -2950,6 +3007,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: &catalog,
                 session: &session,
+                work: &WorkState::for_song(&session),
                 project_id: "native-capture-test",
                 source_sequence: 2,
                 created_at_ms: 4,
@@ -3037,6 +3095,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: empty_catalog(),
                 session: &session,
+                work: &WorkState::for_song(&session),
                 project_id: "project-1",
                 source_sequence: 3,
                 created_at_ms: 11,
@@ -3116,6 +3175,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: empty_catalog(),
                 session: &session,
+                work: &WorkState::for_song(&session),
                 project_id: "project-1",
                 source_sequence: 4,
                 created_at_ms: 12,
@@ -3221,9 +3281,15 @@ pub(super) mod tests {
             .unwrap();
 
         // Act
-        let entire = resolve_range(&session, &RenderRange::EntireArrangement).unwrap();
+        let entire = resolve_range(
+            &session,
+            &WorkState::for_song(&session),
+            &RenderRange::EntireArrangement,
+        )
+        .unwrap();
         let selection = resolve_range(
             &session,
+            &WorkState::for_song(&session),
             &RenderRange::TimeSelection {
                 start: "1:2+1/2".parse().unwrap(),
                 end: "2:1".parse().unwrap(),
@@ -3240,6 +3306,7 @@ pub(super) mod tests {
         assert_eq!(
             resolve_range(
                 &session,
+                &WorkState::for_song(&session),
                 &RenderRange::TimeSelection {
                     start: "3:1".parse().unwrap(),
                     end: "4:1".parse().unwrap(),
@@ -3252,15 +3319,16 @@ pub(super) mod tests {
 
     #[test]
     fn loop_range_requires_an_enabled_positive_range() {
-        let mut session = session_with_clips();
-        assert!(resolve_range(&session, &RenderRange::LoopRange).is_err());
-        session.arrangement.loop_range = TimelineLoopRange {
+        let session = session_with_clips();
+        let mut work = WorkState::for_song(&session);
+        assert!(resolve_range(&session, &work, &RenderRange::LoopRange).is_err());
+        work.loop_range = TimelineLoopRange {
             enabled: true,
             start_tick: TimelineTick(960),
             end_tick: TimelineTick(1_920),
         };
         assert_eq!(
-            resolve_range(&session, &RenderRange::LoopRange).unwrap(),
+            resolve_range(&session, &work, &RenderRange::LoopRange).unwrap(),
             (960, 1_920)
         );
     }
@@ -3270,6 +3338,7 @@ pub(super) mod tests {
         assert!(
             resolve_range(
                 &session_with_clips(),
+                &WorkState::for_song(&session_with_clips()),
                 &RenderRange::TimeSelection {
                     start: "1:1".parse().unwrap(),
                     end: "1:1".parse().unwrap(),
@@ -3286,10 +3355,10 @@ pub(super) mod tests {
             name: "walk".into(),
             occurrence: 2,
         };
-        assert!(resolve_range(&session, &range).is_err());
+        assert!(resolve_range(&session, &WorkState::for_song(&session), &range).is_err());
         session.score_source = Some(riffra_core::ScoreSource {
             file_name: "score.yaml".into(),
-            yaml: String::new(),
+            yaml: "".into(),
             path: None,
             bindings: Default::default(),
             production_inputs: Default::default(),
@@ -3309,10 +3378,14 @@ pub(super) mod tests {
             },
         ];
 
-        assert_eq!(resolve_range(&session, &range).unwrap(), (960, 1_920));
+        assert_eq!(
+            resolve_range(&session, &WorkState::for_song(&session), &range).unwrap(),
+            (960, 1_920)
+        );
         assert!(
             resolve_range(
                 &session,
+                &WorkState::for_song(&session),
                 &RenderRange::Section {
                     name: "walk".into(),
                     occurrence: 3,
@@ -3323,6 +3396,7 @@ pub(super) mod tests {
         assert!(
             resolve_range(
                 &session,
+                &WorkState::for_song(&session),
                 &RenderRange::Section {
                     name: "missing".into(),
                     occurrence: 1,
@@ -3333,6 +3407,7 @@ pub(super) mod tests {
         assert!(
             resolve_range(
                 &session,
+                &WorkState::for_song(&session),
                 &RenderRange::Section {
                     name: "walk".into(),
                     occurrence: 0,
@@ -3351,7 +3426,7 @@ pub(super) mod tests {
         let mut session = session_with_clips();
         session.score_source = Some(riffra_core::ScoreSource {
             file_name: "score.yaml".into(),
-            yaml: String::new(),
+            yaml: "".into(),
             path: None,
             bindings: Default::default(),
             production_inputs: Default::default(),
@@ -3371,7 +3446,14 @@ pub(super) mod tests {
         };
 
         let result = render_timeline_with_renderer(
-            timeline_render_context(&root, empty_catalog(), &session, 51, options),
+            timeline_render_context(
+                &root,
+                empty_catalog(),
+                &session,
+                &WorkState::for_song(&session),
+                51,
+                options,
+            ),
             |request| {
                 assert_eq!((request.start_tick, request.end_tick), (0, 960));
                 fs::write(request.destination(), wav(request.sample_rate, 128)).unwrap();
@@ -3410,6 +3492,7 @@ pub(super) mod tests {
             &root,
             catalog,
             &session_with_clips(),
+            &WorkState::for_song(&session_with_clips()),
             1,
             &RenderOptions::default(),
             None,
@@ -3476,7 +3559,15 @@ pub(super) mod tests {
             ..session.arrangement.midi_clips[0].clone()
         });
         let plan = |options: RenderOptions| {
-            build_render_plan(&root, empty_catalog(), &session, 1, &options, None)
+            build_render_plan(
+                &root,
+                empty_catalog(),
+                &session,
+                &WorkState::for_song(&session),
+                1,
+                &options,
+                None,
+            )
         };
 
         // Act
@@ -3559,6 +3650,7 @@ pub(super) mod tests {
             &root,
             catalog,
             &session,
+            &WorkState::for_song(&session),
             1,
             &RenderOptions {
                 track_id: Some("instrument".into()),
@@ -3601,6 +3693,7 @@ pub(super) mod tests {
                     &root,
                     catalog,
                     &session_with_clips(),
+                    &WorkState::for_song(&session_with_clips()),
                     1,
                     RenderOptions::default(),
                 ),
@@ -3633,6 +3726,7 @@ pub(super) mod tests {
                 data_root,
                 empty_catalog(),
                 session,
+                &WorkState::for_song(session),
                 created_at_ms,
                 RenderOptions::default(),
             ),
@@ -3662,6 +3756,7 @@ pub(super) mod tests {
                 &root,
                 catalog,
                 &session,
+                &WorkState::for_song(&session),
                 1,
                 RenderOptions {
                     output_path: Some(requested_output.to_string_lossy().into_owned()),
@@ -3708,6 +3803,7 @@ pub(super) mod tests {
                 &root,
                 catalog,
                 &session,
+                &WorkState::for_song(&session),
                 4,
                 RenderOptions {
                     output_path: Some(cancelled_output.to_string_lossy().into_owned()),
@@ -3740,6 +3836,7 @@ pub(super) mod tests {
                 &root,
                 catalog,
                 &session,
+                &WorkState::for_song(&session),
                 2,
                 RenderOptions {
                     output_path: Some(existing_output.to_string_lossy().into_owned()),
@@ -3793,6 +3890,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: catalog,
                 session: &session,
+                work: &WorkState::for_song(&session),
                 project_id: "project-render-export",
                 source_sequence: 3,
                 created_at_ms: 3,
@@ -3846,6 +3944,7 @@ pub(super) mod tests {
                 data_root: &root,
                 built_in_instruments: catalog,
                 session: &multi,
+                work: &WorkState::for_song(&multi),
                 project_id: "project-render-export",
                 source_sequence: 5,
                 created_at_ms: 5,

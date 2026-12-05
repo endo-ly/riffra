@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { render, type RenderOptions, type RenderResult } from '@testing-library/react';
-import type { CanonicalState, CreativeSession } from '@/model/generated';
+import type { CanonicalState, CreativeSession, WorkState } from '@/model/generated';
 import { canonicalState } from '@/native/preview/fixtures';
 import { SessionProvider } from '@/session/session-context';
 import { createSessionStore, type SessionStore } from '@/session/store';
@@ -9,6 +9,7 @@ import { createFakeNativeApi, type FakeNativeApi } from './fake-native-api';
 /** State a test starts from once the app has accepted its bootstrap. */
 export interface TestSessionSeed {
   session?: CreativeSession;
+  work?: WorkState;
   focusedTrackId?: string | null;
   /** Receives every canonical the store accepts, the way a view reads the Host. */
   applyCanonical?: (canonical: CanonicalState) => void;
@@ -18,7 +19,10 @@ export interface TestSessionSeed {
 export function createTestSessionStore(api: FakeNativeApi, seed: TestSessionSeed = {}) {
   const store = createSessionStore(api);
   store.getState().host.adoptConnection(api.hostConnectionState);
-  const canonical = canonicalState(seed.session ?? api.bootstrapState.canonical.session);
+  const canonical = canonicalState(
+    seed.session ?? api.bootstrapState.canonical.session,
+    seed.work ?? api.bootstrapState.canonical.work,
+  );
   store.getState().project.acceptBootstrap({ ...api.bootstrapState, canonical });
   store.getState().audio.setStatus(api.audio);
   if (seed.focusedTrackId !== undefined) store.getState().workspace.focusTrack(seed.focusedTrackId);

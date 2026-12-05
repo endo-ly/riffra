@@ -375,6 +375,7 @@ fn restore_startup_runtime(
                     built_in_instruments,
                     &target.project_id,
                     &target.canonical.session,
+                    &target.canonical.work,
                 )
                 .map_err(StartupRuntimeError::Feature)?,
             ),

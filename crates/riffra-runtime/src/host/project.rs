@@ -32,13 +32,21 @@ pub(super) fn dispatch(
         )),
         ProjectCommand::ProjectExportVisual(params) => Ok((
             ControlOutput::VisualExport(
-                crate::visual::export(&current.session, &state.showcase_resources_root, &params)
-                    .map_err(command_error)?,
+                crate::visual::export(
+                    &current.session,
+                    &current.work,
+                    &state.showcase_resources_root,
+                    &params,
+                )
+                .map_err(command_error)?,
             ),
             current.sequence,
         )),
         ProjectCommand::ProjectVisualSnapshot(_) => Ok((
-            ControlOutput::VisualSnapshot(crate::visual::snapshot_optional(&current.session)),
+            ControlOutput::VisualSnapshot(crate::visual::snapshot_optional(
+                &current.session,
+                &current.work,
+            )),
             current.sequence,
         )),
         ProjectCommand::ProjectExport(params) => Ok((
@@ -46,6 +54,7 @@ pub(super) fn dispatch(
                 projects::export(
                     &state.data_root,
                     &current.session,
+                    &current.work,
                     riffra_host::now_ms(),
                     &params.output,
                 )
@@ -115,7 +124,7 @@ pub(super) fn dispatch(
             state.take_pending_plugin_changes(writer)?;
             let summary = state
                 .project_store
-                .create(params.name)
+                .create(params.name, writer.source())
                 .map_err(|error| command_error(error.to_string()))?;
             activate_project(state, writer, &summary.project_id)
         }
@@ -178,7 +187,11 @@ pub(super) fn dispatch(
             }
             let summary = state
                 .project_store
-                .create_from_session(&imported.session)
+                .create_from_session(
+                    &imported.session,
+                    &riffra_core::WorkState::for_song(&imported.session),
+                    &CommitSource::new(Origin::ScoreFile, "score.import"),
+                )
                 .map_err(|error| command_error(error.to_string()))?;
             let result = activate_project(state, writer, &summary.project_id);
             if result.is_ok() {
@@ -197,11 +210,11 @@ pub(super) fn dispatch(
             let writer = writer.as_mut().expect("project mutation holds the writer");
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
-            let session =
+            let (session, work) =
                 projects::import(&state.data_root, &params.path).map_err(command_error)?;
             let summary = state
                 .project_store
-                .create_from_session(&session)
+                .create_from_session(&session, &work, writer.source())
                 .map_err(|error| command_error(error.to_string()))?;
             activate_project(state, writer, &summary.project_id)
         }
@@ -253,13 +266,14 @@ fn activate_project(
     let previous_sequence = writer.project().core.canonical_state().sequence;
     let next = super::open_project::OpenProject {
         storage: prepared.storage,
-        core: riffra_core::AppCore::new(
+        recovered: prepared.loaded.recovered,
+        core: riffra_core::AppCore::open(
             project_id.to_owned(),
-            prepared.loaded.session,
+            prepared.loaded,
             previous_sequence + 1,
         ),
-        recovered_from_generation: prepared.loaded.recovered_from_generation,
     };
+    let recovered = next.recovered;
     state
         .project_store
         .write_workspace(project_id)
@@ -269,7 +283,7 @@ fn activate_project(
     let activation = ProjectActivationResult {
         project_state: prepared.project_state,
         canonical: snapshot.canonical.clone(),
-        recovery: prepared.recovery,
+        recovered,
     };
     state.publish_commit(super::open_project::Committed {
         snapshot,
@@ -297,6 +311,7 @@ fn apply_project_runtime_candidate(
     state: &HostState,
     project_id: &str,
     session: &riffra_core::CreativeSession,
+    work: &riffra_core::WorkState,
     key: riffra_core::ProjectionKey,
 ) -> Result<(), ProtocolError> {
     state
@@ -308,6 +323,7 @@ fn apply_project_runtime_candidate(
                     state.built_in_instruments.as_ref(),
                     project_id,
                     session,
+                    work,
                 )
                 .map_err(command_error)?,
             ),
@@ -439,41 +455,56 @@ fn rebuild_score_for(
         path: path.clone(),
         diagnostics: diagnostics.clone(),
     };
-    let Some(candidate) = rebuilt.candidate(&current.session) else {
-        state.set_score_sync(super::state::synced_score_sync(
-            &current,
-            diagnostics.clone(),
-        ));
-        return Ok(result(current.sequence));
-    };
-    if rebuilt.source_changed() {
-        return Err(score_source_changed(path.clone()));
-    }
-    let key = project_projection_key(current.sequence, &candidate);
-    if !state.safe_mode {
-        if let Err(error) =
-            apply_project_runtime_candidate(state, &current.project_id, &candidate, key)
-        {
-            return Err(rebuild_failure(state, &current, error));
-        }
-        if rebuilt.source_changed() {
-            return Err(restore_source_changed(state, &current, path));
-        }
-        if let Err(error) = state.runtime.commit_candidate_as_canonical(key) {
-            let error = super::audio::graph_failed(format!(
-                "Score rebuild candidate could not be promoted: {error}"
+    let committed = match rebuilt.candidate(&current.session) {
+        None if current.history.score_base.as_ref() == Some(&current.history.head) => {
+            state.set_score_sync(super::state::synced_score_sync(
+                &current,
+                diagnostics.clone(),
             ));
-            return Err(rebuild_failure(state, &current, error));
+            return Ok(result(current.sequence));
         }
-    }
-    let committed = match writer.commit_accepted(candidate) {
-        Ok(committed) => committed,
-        Err(error) => {
-            let cause = command_error(error.to_string());
-            if !state.safe_mode {
-                return Err(rebuild_failure(state, &current, cause));
+        None => writer
+            .commit(|mut app| app.adopt_head_as_score_base())
+            .map_err(|error| command_error(error.to_string()))?,
+        Some(candidate) => {
+            if rebuilt.source_changed() {
+                return Err(score_source_changed(path.clone()));
             }
-            return Err(cause);
+            let key = project_projection_key(current.sequence, &candidate);
+            if !state.safe_mode {
+                let mut work = current.work.clone();
+                work.rescale_to(candidate.arrangement.timebase.ppq)
+                    .map_err(|error| command_error(error.to_string()))?;
+                if let Err(error) = apply_project_runtime_candidate(
+                    state,
+                    &current.project_id,
+                    &candidate,
+                    &work,
+                    key,
+                ) {
+                    return Err(rebuild_failure(state, &current, error));
+                }
+                if rebuilt.source_changed() {
+                    return Err(restore_source_changed(state, &current, path));
+                }
+                if let Err(error) = state.runtime.commit_candidate_as_canonical(key) {
+                    let error = super::audio::graph_failed(format!(
+                        "Score rebuild candidate could not be promoted: {error}"
+                    ));
+                    return Err(rebuild_failure(state, &current, error));
+                }
+            }
+            let action = if link { "score.link" } else { "score.rebuild" };
+            match writer.commit(|mut app| app.commit_score(candidate, action)) {
+                Ok(committed) => committed,
+                Err(error) => {
+                    let cause = command_error(error.to_string());
+                    if !state.safe_mode {
+                        return Err(rebuild_failure(state, &current, cause));
+                    }
+                    return Err(cause);
+                }
+            }
         }
     };
     if changed {
@@ -481,7 +512,12 @@ fn rebuild_score_for(
     }
     let canonical = committed.snapshot.canonical.clone();
     let sequence = canonical.sequence;
-    crate::library::index::refresh(&state.data_root, &canonical.project_id, &canonical.session);
+    crate::library::index::refresh(
+        &state.data_root,
+        &canonical.project_id,
+        &canonical.session,
+        &canonical.work,
+    );
     state
         .events
         .emit(crate::HostEvent::CanonicalStateChanged(canonical));
@@ -564,6 +600,7 @@ pub(super) fn apply_project_runtime_transition(
                     state.built_in_instruments.as_ref(),
                     project_id,
                     &canonical.session,
+                    &canonical.work,
                 )
                 .map_err(command_error)?,
             ),
@@ -797,7 +834,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         assert!(folder.join("score.yaml").is_file());
         let linked = host.canonical_state().unwrap();
         assert_eq!(linked.session.arrangement.tracks[0].id, track_id);
-        assert!(linked.session.arrangement.tracks[0].muted);
+        assert!(linked.work.track(&track_id).muted);
         assert!(linked.session.score_source.as_ref().unwrap().path.is_some());
         let again = request(
             "project.export-score",
@@ -1014,7 +1051,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
             data_root
                 .join("projects")
                 .join(active_project_id)
-                .join("session.json")
+                .join("history.json")
                 .is_file()
         );
 

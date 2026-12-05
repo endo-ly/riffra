@@ -82,7 +82,7 @@ describe('workspace', () => {
     store.getState().project.acceptActivation({
       canonical: boot.canonical,
       projectState: boot.projectState,
-      recovery: boot.recovery,
+      recovered: boot.recovered,
     });
 
     // Assert

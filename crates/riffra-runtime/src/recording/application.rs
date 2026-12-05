@@ -45,6 +45,7 @@ use riffra_core::{
     AssetId, AssetKind, AudioClip, AudioTakeVariant, CommitSource, CreativeSession, MidiClip,
     Origin, Provenance, ProvenanceOperation, RecordingPassRecord, RecordingSessionRecord,
     RecordingSessionTrackSlot, RecordingTakeRecord, TakeAudioSource, TimelineTick, TrackKind,
+    WorkState,
 };
 
 #[cfg(test)]
@@ -57,7 +58,7 @@ pub struct RecordingContext {
     pub(crate) host: Arc<crate::host::HostState>,
     pub audio: AudioSupervisor,
     pub(crate) runtime: Arc<RuntimeReconciler<AudioSupervisor>>,
-    pub storage: riffra_host::SessionStore,
+    pub storage: riffra_host::ProjectFiles,
     pub data_root: PathBuf,
     pub built_in_instruments: Arc<BuiltInInstrumentCatalog>,
     pub events: crate::SharedHostEventSink,
@@ -100,11 +101,12 @@ fn start_recording_in_session(
     let projection = context.host.project.read();
     let projection = &projection.canonical;
     let session = &projection.session;
+    let work = &projection.work;
     let armed_tracks = session
         .arrangement
         .tracks
         .iter()
-        .filter(|track| track.armed)
+        .filter(|track| work.track(&track.id).armed)
         .collect::<Vec<_>>();
     if armed_tracks.is_empty() {
         return Err("No tracks are armed for recording.".into());
@@ -130,6 +132,7 @@ fn start_recording_in_session(
             context.built_in_instruments.as_ref(),
             &project_id,
             session,
+            work,
         )?),
         riffra_core::ProjectionKey {
             sequence: projection.sequence,
@@ -138,10 +141,11 @@ fn start_recording_in_session(
     )?;
     let status = context
         .audio
-        .start_arrange_recording(&directory, session.settings.count_in_beats)?;
+        .start_arrange_recording(&directory, work.count_in_beats)?;
     let capture = Some(build_startup_capture(
         &directory,
         session,
+        work,
         &status,
         recording_session_id,
     ));
@@ -163,6 +167,7 @@ fn start_recording_in_session(
 fn build_startup_capture(
     directory: &Path,
     session: &CreativeSession,
+    work: &WorkState,
     status: &AudioStatus,
     recording_session_id: Option<&str>,
 ) -> RecordingCapture {
@@ -184,7 +189,7 @@ fn build_startup_capture(
     });
     capture.buffer_size = status.buffer_size;
     capture.master_db = Some(session.settings.master_db);
-    capture.count_in_beats = Some(session.settings.count_in_beats);
+    capture.count_in_beats = Some(work.count_in_beats);
     let latency_ticks = status
         .round_trip_ms
         .filter(|milliseconds| milliseconds.is_finite() && *milliseconds > 0.0)
@@ -204,10 +209,10 @@ fn build_startup_capture(
         .arrangement
         .tracks
         .iter()
-        .filter(|track| track.armed)
+        .filter(|track| work.track(&track.id).armed)
         .map(|track| track.id.clone())
         .collect();
-    capture.loop_recording = session.arrangement.loop_range.enabled;
+    capture.loop_recording = work.loop_range.enabled;
     capture.recording_session_id = recording_session_id.map(str::to_owned);
     capture.source = Some("raw DI + processed safety path".into());
     capture
@@ -609,6 +614,7 @@ struct PreparedArrangeFinalization {
     segments: Vec<NativeCaptureSegment>,
     files: Vec<TrackOutputPreflight>,
     session: CreativeSession,
+    work: WorkState,
     base_session: CreativeSession,
     timebase: riffra_core::ProjectTimebase,
     effective_start_tick: u64,
@@ -629,7 +635,13 @@ fn prepare_arrange_finalization(
         return Err("Arrange recording manifest contains an invalid Native Clock range.".into());
     }
     let segments = capture_segments_for_manifest(&manifest)?;
-    let session = context.host.project.read().canonical.session.clone();
+    let (session, work) = {
+        let projection = context.host.project.read();
+        (
+            projection.canonical.session.clone(),
+            projection.canonical.work.clone(),
+        )
+    };
     let base_session = session.clone();
     let timebase = session.arrangement.timebase.clone();
     let sample_to_ticks = |samples: u64| {
@@ -703,6 +715,7 @@ fn prepare_arrange_finalization(
         segments,
         files,
         session,
+        work,
         base_session,
         timebase,
         effective_start_tick,
@@ -823,6 +836,7 @@ fn materialize_arrange_candidate(
         manifest,
         segments,
         mut session,
+        work,
         base_session,
         timebase,
         effective_start_tick,
@@ -852,16 +866,15 @@ fn materialize_arrange_candidate(
                 ordinal: next_pass_ordinal.saturating_add(u32::try_from(index).unwrap_or(u32::MAX)),
                 start_tick: TimelineTick(segment_start_tick),
                 duration_ticks,
-                partial_start: session.arrangement.loop_range.enabled
-                    && segment_start_tick != session.arrangement.loop_range.start_tick.0,
-                partial_end: session.arrangement.loop_range.enabled
+                partial_start: work.loop_range.enabled
+                    && segment_start_tick != work.loop_range.start_tick.0,
+                partial_end: work.loop_range.enabled
                     && duration_ticks
-                        < session
-                            .arrangement
+                        < work
                             .loop_range
                             .end_tick
                             .0
-                            .saturating_sub(session.arrangement.loop_range.start_tick.0),
+                            .saturating_sub(work.loop_range.start_tick.0),
                 track_take_ids: Vec::new(),
             });
     }
@@ -1337,7 +1350,13 @@ fn place_recording_on_timeline(
     if armed_track_ids.is_empty() {
         return Ok(None);
     }
-    let mut session = context.host.project.read().canonical.session.clone();
+    let (mut session, work) = {
+        let projection = context.host.project.read();
+        (
+            projection.canonical.session.clone(),
+            projection.canonical.work.clone(),
+        )
+    };
     let base_session = session.clone();
     let start_tick = listed
         .as_ref()
@@ -1393,7 +1412,7 @@ fn place_recording_on_timeline(
         start_tick,
         total_duration_ticks,
         capture.map(|value| value.loop_recording).unwrap_or(false),
-        session.arrangement.loop_range,
+        work.loop_range,
     );
     for (segment_index, segment) in segments.iter().copied().enumerate() {
         let pass_id = format!("pass:{recording_id}:{capture_key}:{segment_index}");
@@ -1408,15 +1427,14 @@ fn place_recording_on_timeline(
                 start_tick: segment.start_tick,
                 duration_ticks: segment.duration_ticks,
                 partial_start: segment_index == 0
-                    && segment.start_tick != session.arrangement.loop_range.start_tick,
+                    && segment.start_tick != work.loop_range.start_tick,
                 partial_end: segment_index + 1 == segments.len()
                     && segment.duration_ticks
-                        < session
-                            .arrangement
+                        < work
                             .loop_range
                             .end_tick
                             .0
-                            .saturating_sub(session.arrangement.loop_range.start_tick.0),
+                            .saturating_sub(work.loop_range.start_tick.0),
                 track_take_ids: Vec::new(),
             });
     }
@@ -1777,8 +1795,7 @@ mod tests {
     #[test]
     fn recording_merge_preserves_unrelated_session_edits() {
         let root = temp_root("recording-merge");
-        let storage = riffra_host::SessionStore::new(&root, "01900000-0000-7000-8000-000000000001");
-        storage.ensure_layout().unwrap();
+        let storage = riffra_host::ProjectFiles::new(&root, "01900000-0000-7000-8000-000000000001");
         let base = CreativeSession::new(1);
         let mut candidate = base.clone();
         candidate
@@ -1790,10 +1807,10 @@ mod tests {
                 track_slots: Vec::new(),
                 pass_ids: Vec::new(),
             });
-        let mut core = AppCore::new("project:test".into(), base.clone(), 0);
+        let mut core = crate::test_support::app_core("project:test", base.clone(), 0);
         core.application(&storage, crate::test_support::commit_source())
             .update_session_settings(riffra_core::application::SessionSettingsPatch {
-                note: Some("edited while recording was processing".into()),
+                project_name: Some(Some("Edited while recording was processing".into())),
                 ..Default::default()
             })
             .unwrap();
@@ -1802,8 +1819,8 @@ mod tests {
             .commit_recording(&base, candidate)
             .unwrap();
         assert_eq!(
-            merged.settings.note,
-            "edited while recording was processing"
+            merged.project_name.as_deref(),
+            Some("Edited while recording was processing")
         );
         assert!(
             merged
@@ -1872,9 +1889,12 @@ mod tests {
             let audio = AudioSupervisor::offline("test");
             let ctx = context_for(&root, &audio, false);
             let mut session = CreativeSession::new(1);
-            let mut track = Track::audio("track:audio".into(), "Audio".into());
-            track.armed = armed;
-            session.arrangement.tracks.push(track);
+            session
+                .arrangement
+                .tracks
+                .push(Track::audio("track:audio".into(), "Audio".into()));
+            let mut work = WorkState::for_song(&session);
+            work.track_mut("track:audio").armed = armed;
             if armed {
                 let source = root.join("source.wav");
                 fs::write(&source, b"audio").unwrap();
@@ -1905,8 +1925,8 @@ mod tests {
                 .write(crate::test_support::commit_source())
                 .replace(crate::host::open_project::OpenProject {
                     storage: ctx.storage.clone(),
-                    core: AppCore::new(project_id, session, 0),
-                    recovered_from_generation: false,
+                    core: AppCore::detached(project_id, session, work, 0),
+                    recovered: false,
                 });
 
             // Act

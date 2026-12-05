@@ -1,7 +1,8 @@
 use super::*;
 use riffra_core::{
     AudioTakeVariant, CreativeSession, FadeShape, InternalInstrumentResource, MidiEventKind,
-    MonitoringState, Track, TrackInstrument, TrackInstrumentSource, TrackKind, Vst3Plugin,
+    MonitoringState, TrackInstrument, TrackInstrumentSource, TrackKind, TrackWork, Vst3Plugin,
+    WorkState,
 };
 use std::collections::HashSet;
 
@@ -9,9 +10,10 @@ use std::collections::HashSet;
 pub(crate) fn project(
     project_id: &str,
     session: &CreativeSession,
+    work: &WorkState,
     resources: &ResolvedResources,
 ) -> ProjectedTimeline {
-    let (graph, diagnostics) = project_graph(session, resources);
+    let (graph, diagnostics) = project_graph(session, work, resources);
     ProjectedTimeline {
         snapshot: TimelineSnapshot {
             project_id: project_id.to_owned(),
@@ -25,6 +27,7 @@ pub(crate) fn project(
 /// Projects canonical arrangement state without performing I/O.
 pub(crate) fn project_graph(
     session: &CreativeSession,
+    work: &WorkState,
     resources: &ResolvedResources,
 ) -> (ExecutionGraph, ProjectionDiagnostics) {
     let arrangement = &session.arrangement;
@@ -39,6 +42,7 @@ pub(crate) fn project_graph(
         .tracks
         .iter()
         .map(|track| {
+            let track_work = work.track(&track.id);
             let instrument = track
                 .instrument
                 .as_ref()
@@ -149,16 +153,16 @@ pub(crate) fn project_graph(
                 },
                 gain_db: track.gain_db,
                 pan: track.pan,
-                muted: track.muted,
-                solo: track.solo,
-                armed: track.armed,
-                monitor_input: monitors_audio_input(track),
-                audio_input: track.audio_input.map(|route| GraphAudioInput {
+                muted: track_work.muted,
+                solo: track_work.solo,
+                armed: track_work.armed,
+                monitor_input: monitors_audio_input(track.kind, &track_work),
+                audio_input: track_work.audio_input.map(|route| GraphAudioInput {
                     channel_index: route.channel_index,
                 }),
                 midi_input: GraphMidiInput {
-                    device_id: track.midi_input.device_id.clone(),
-                    channel: track.midi_input.channel,
+                    device_id: track_work.midi_input.device_id,
+                    channel: track_work.midi_input.channel,
                 },
                 effects,
                 instrument,
@@ -179,15 +183,18 @@ pub(crate) fn project_graph(
             .mixer
             .buses
             .iter()
-            .map(|bus| GraphMixBus {
-                id: bus.id.clone(),
-                kind: bus.kind,
-                gain_db: bus.gain_db,
-                pan: bus.pan,
-                pan_law: bus.pan_law,
-                muted: bus.muted,
-                solo: bus.solo,
-                effects: project_effects(&bus.effects, resources, &mut diagnostics, false),
+            .map(|bus| {
+                let bus_work = work.bus(&bus.id);
+                GraphMixBus {
+                    id: bus.id.clone(),
+                    kind: bus.kind,
+                    gain_db: bus.gain_db,
+                    pan: bus.pan,
+                    pan_law: bus.pan_law,
+                    muted: bus_work.muted,
+                    solo: bus_work.solo,
+                    effects: project_effects(&bus.effects, resources, &mut diagnostics, false),
+                }
             })
             .collect(),
         sends: arrangement.mixer.sends.clone(),
@@ -197,22 +204,22 @@ pub(crate) fn project_graph(
         mixer,
         mixdown: GraphMixdown {
             musical_end_tick: session.settings.mixdown.musical_end_tick,
-            tail_seconds: session.settings.mixdown.tail_seconds,
+            tail_seconds: work.render.tail_seconds,
             fade_out_seconds: session.settings.mixdown.fade_out_seconds,
             plugin_warm_up_seconds: 0.0,
         },
         timebase: arrangement.timebase.clone(),
         loop_range: GraphLoopRange {
-            enabled: arrangement.loop_range.enabled,
-            start_tick: arrangement.loop_range.start_tick.0,
-            end_tick: arrangement.loop_range.end_tick.0,
+            enabled: work.loop_range.enabled,
+            start_tick: work.loop_range.start_tick.0,
+            end_tick: work.loop_range.end_tick.0,
         },
-        punch_range: arrangement.punch_range.map(|range| GraphTickRange {
+        punch_range: work.punch_range.map(|range| GraphTickRange {
             start_tick: range.start_tick.0,
             end_tick: range.end_tick.0,
         }),
-        metronome_enabled: session.settings.metronome_enabled,
-        metronome_sound: session.settings.metronome_sound,
+        metronome_enabled: work.metronome_enabled,
+        metronome_sound: work.metronome_sound,
         master_gain_db: session.settings.master_db,
         automation: arrangement
             .automation_lanes
@@ -355,11 +362,11 @@ pub(super) fn project_effects(
 
 /// Decides whether a Track monitors its physical audio input: an Audio Track
 /// set to `On`, or set to `Auto` while armed.
-fn monitors_audio_input(track: &Track) -> bool {
-    track.kind == TrackKind::Audio
-        && match track.monitoring {
+fn monitors_audio_input(kind: TrackKind, work: &TrackWork) -> bool {
+    kind == TrackKind::Audio
+        && match work.monitoring {
             MonitoringState::On => true,
-            MonitoringState::Auto => track.armed,
+            MonitoringState::Auto => work.armed,
             MonitoringState::Off => false,
         }
 }
@@ -393,7 +400,7 @@ mod tests {
     use riffra_core::{
         AudioClip, AudioInputRoute, AutomationLane, AutomationPoint, AutomationTarget,
         EffectDevice, MidiClip, MidiEvent, MidiInputRoute, MidiNote, Track, TrackInstrument,
-        TrackMixParameter,
+        TrackMixParameter, WorkState,
     };
     use std::collections::{HashMap, HashSet};
     use std::path::PathBuf;
@@ -429,40 +436,47 @@ mod tests {
                 denominator: 8,
             }],
         };
-        session.arrangement.loop_range = riffra_core::TimelineLoopRange {
+        let mut work = WorkState::for_song(&session);
+        work.loop_range = riffra_core::TimelineLoopRange {
             enabled: true,
             start_tick: riffra_core::TimelineTick(120),
             end_tick: riffra_core::TimelineTick(3_840),
         };
-        session.arrangement.punch_range = Some(riffra_core::TimelinePunchRange {
+        work.punch_range = Some(riffra_core::TimelinePunchRange {
             start_tick: riffra_core::TimelineTick(240),
             end_tick: riffra_core::TimelineTick(1_920),
         });
         session.settings.master_db = -6.0;
-        session.settings.metronome_enabled = true;
-        session.settings.metronome_sound = riffra_core::MetronomeSound::Wood;
+        work.metronome_enabled = true;
+        work.metronome_sound = riffra_core::MetronomeSound::Wood;
 
         let mut audio = Track::audio("track:audio".into(), "Audio".into());
         audio.gain_db = -3.0;
         audio.pan = 0.25;
-        audio.muted = true;
-        audio.solo = true;
-        audio.armed = true;
-        audio.monitoring = MonitoringState::Auto;
-        audio.audio_input = Some(AudioInputRoute { channel_index: 3 });
+        *work.track_mut("track:audio") = TrackWork {
+            muted: true,
+            solo: true,
+            armed: true,
+            monitoring: MonitoringState::Auto,
+            audio_input: Some(AudioInputRoute { channel_index: 3 }),
+            ..TrackWork::default()
+        };
         audio
             .effects
             .push(plugin_device("device:fx", "FX", "fx.vst3", false));
         let mut instrument = Track::instrument("track:instrument".into(), "Keys".into());
-        instrument.midi_input = MidiInputRoute {
-            device_id: Some("midi:1".into()),
-            channel: Some(2),
+        *work.track_mut("track:instrument") = TrackWork {
+            muted: true,
+            armed: true,
+            monitoring: MonitoringState::On,
+            midi_input: MidiInputRoute {
+                device_id: Some("midi:1".into()),
+                channel: Some(2),
+            },
+            ..TrackWork::default()
         };
         instrument.gain_db = -4.0;
         instrument.pan = -0.5;
-        instrument.muted = true;
-        instrument.armed = true;
-        instrument.monitoring = MonitoringState::On;
         instrument.instrument = Some(
             TrackInstrument::vst3(
                 "instrument:vst3".into(),
@@ -494,8 +508,6 @@ mod tests {
                 gain_db: -2.0,
                 pan: 0.2,
                 pan_law: riffra_core::PanLaw::UnityCenterStereo,
-                muted: false,
-                solo: false,
                 effects: vec![plugin_device(&format!("{id}:fx"), "FX", "fx.vst3", false)],
             });
         }
@@ -676,13 +688,13 @@ mod tests {
             HashSet::from(["fx.vst3".to_owned(), "instrument.vst3".to_owned()]),
             HashMap::from([("preset".to_owned(), PathBuf::from("builtins/preset"))]),
         );
-        let first = project_graph(&session, &projection_resources);
+        let first = project_graph(&session, &work, &projection_resources);
         session.arrangement.tracks[0].name = "Renamed".into();
-        session.arrangement.tracks[0].color = Some("#123456".into());
+        work.track_mut("track:audio").color = Some("#123456".into());
         midi.name = "Renamed MIDI".into();
         midi.notes[0].id = "note:changed".into();
         session.arrangement.midi_clips[0] = midi;
-        let second = project_graph(&session, &projection_resources);
+        let second = project_graph(&session, &work, &projection_resources);
 
         assert_eq!(first, second);
         let (graph, diagnostics) = first;
@@ -780,7 +792,7 @@ mod tests {
 
         let mut own_score_resources = projection_resources;
         own_score_resources.own_score_plugin_paths = HashSet::from(["instrument.vst3".to_owned()]);
-        let (own_score, _) = project_graph(&session, &own_score_resources);
+        let (own_score, _) = project_graph(&session, &work, &own_score_resources);
         assert!(matches!(
             own_score.tracks[1].instrument,
             Some(GraphInstrument::Vst3 {
@@ -806,15 +818,14 @@ mod tests {
         ];
 
         for (kind, monitoring, armed, expected) in cases {
-            let track = Track {
-                kind,
+            let work = TrackWork {
                 monitoring,
                 armed,
-                ..Track::audio("track:1".into(), "Track".into())
+                ..TrackWork::default()
             };
 
             // Act
-            let monitor_input = monitors_audio_input(&track);
+            let monitor_input = monitors_audio_input(kind, &work);
 
             // Assert
             assert_eq!(
@@ -915,7 +926,8 @@ mod tests {
             }
             session.arrangement.tracks.push(disabled_vst);
 
-            let (graph, diagnostics) = project_graph(&session, &resources());
+            let (graph, diagnostics) =
+                project_graph(&session, &WorkState::for_song(&session), &resources());
 
             assert_eq!(graph.tracks[0].instrument, None, "{label}");
             assert!(graph.tracks[0].effects.is_empty(), "{label}");
@@ -986,7 +998,8 @@ mod tests {
             .collect();
 
         // Act
-        let (graph, diagnostics) = project_graph(&session, &resources());
+        let (graph, diagnostics) =
+            project_graph(&session, &WorkState::for_song(&session), &resources());
 
         // Assert
         assert_eq!(diagnostics.missing_device_ids, ["device:missing"]);
@@ -1099,7 +1112,8 @@ mod tests {
         .collect();
 
         // Act
-        let (graph, diagnostics) = project_graph(&session, &resources());
+        let (graph, diagnostics) =
+            project_graph(&session, &WorkState::for_song(&session), &resources());
 
         // Assert
         assert!(diagnostics.missing_device_ids.is_empty());

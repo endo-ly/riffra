@@ -204,7 +204,7 @@ fn linked_score(state: &HostState) -> Option<(riffra_core::CanonicalState, PathB
     let canonical = state.project.read().canonical.clone();
     let source = canonical.session.score_source.as_ref()?;
     let path = PathBuf::from(source.path.as_ref()?);
-    let yaml = source.yaml.clone();
+    let yaml = source.yaml.to_string();
     Some((canonical, path, yaml))
 }
 
@@ -374,13 +374,12 @@ mod tests {
                 "track".into(),
                 "track".into(),
             ));
-        let mut canonical =
-            riffra_core::AppCore::new("project".into(), session, 7).canonical_state();
+        let mut canonical = crate::test_support::app_core("project", session, 7).canonical_state();
         assert!(
             accepted_sync_status(current.clone(), &canonical, Path::new("score.yaml")).is_none()
         );
-        canonical.session.arrangement.tracks[0].muted = true;
-        canonical.session.arrangement.tracks[0].solo = true;
+        canonical.work.track_mut("track").muted = true;
+        canonical.work.track_mut("track").solo = true;
         canonical.sequence = 8;
         let updated =
             accepted_sync_status(current.clone(), &canonical, Path::new("score.yaml")).unwrap();

@@ -1,6 +1,19 @@
+import { resolveTrackColor } from '@/model/track-color';
+import { DEFAULT_BUS_WORK, DEFAULT_TRACK_WORK } from '@/model/work';
 import type { SessionState } from './store';
 
 export const selectSession = (state: SessionState) => state.project.boot?.canonical.session ?? null;
+export const selectWork = (state: SessionState) => state.project.boot?.canonical.work ?? null;
+export const selectTrackWork = (state: SessionState, trackId: string) =>
+  state.project.boot?.canonical.work.tracks[trackId] ?? DEFAULT_TRACK_WORK;
+export const selectBusWork = (state: SessionState, busId: string) =>
+  state.project.boot?.canonical.work.buses[busId] ?? DEFAULT_BUS_WORK;
+/** Display color of a Track: its own color, otherwise the palette entry for its position. */
+export const selectTrackColor = (state: SessionState, trackId: string) => {
+  const canonical = state.project.boot?.canonical;
+  const index = canonical?.session.arrangement.tracks.findIndex((track) => track.id === trackId);
+  return resolveTrackColor(canonical?.work.tracks[trackId]?.color, index ?? -1);
+};
 export const selectProjectState = (state: SessionState) => state.project.boot?.projectState ?? null;
 export const selectActiveProjectId = (state: SessionState) =>
   state.project.boot?.projectState.activeProjectId ?? null;

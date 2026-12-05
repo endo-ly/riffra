@@ -23,11 +23,6 @@ function renderPanel(selection: EditorSelection, initialSession = defaultSession
     kind: 'audio',
     gainDb: 0,
     pan: 0,
-    muted: false,
-    solo: false,
-    armed: false,
-    monitoring: 'off',
-    midiInput: {},
     effects: [],
   });
   const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });

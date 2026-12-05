@@ -10,6 +10,7 @@ pub mod revision;
 pub mod rig;
 pub mod session;
 pub mod timeline;
+pub mod work;
 
 pub use arrangement::*;
 pub use asset::*;
@@ -21,3 +22,4 @@ pub use revision::*;
 pub use rig::*;
 pub use session::*;
 pub use timeline::*;
+pub use work::*;

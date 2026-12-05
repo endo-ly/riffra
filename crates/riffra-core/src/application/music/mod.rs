@@ -382,7 +382,7 @@ struct ResolvedMidiNoteInput {
 
 impl<'a, S> Application<'a, S>
 where
-    S: SessionStorage + ?Sized,
+    S: ProjectStorage + ?Sized,
 {
     /// Creates a MIDI Clip from absolute musical positions and returns its
     /// Core-allocated identity.
@@ -1079,19 +1079,7 @@ fn normalize_region_name(name: String) -> Result<String, ApplicationError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PortError;
-    use crate::test_support::commit_source;
-    use std::sync::Mutex;
-
-    #[derive(Default)]
-    struct MemoryStorage(Mutex<Vec<CreativeSession>>);
-
-    impl SessionStorage for MemoryStorage {
-        fn save(&self, session: &CreativeSession) -> Result<(), PortError> {
-            self.0.lock().unwrap().push(session.clone());
-            Ok(())
-        }
-    }
+    use crate::test_support::{MemoryStorage, app_core, commit_source};
 
     #[test]
     fn musical_note_insert_clips_only_ends_and_is_atomic() {
@@ -1107,7 +1095,7 @@ mod tests {
                 tick: 1440,
                 bpm: 90.0,
             });
-        let mut core = AppCore::new("project:test".into(), session, 0);
+        let mut core = app_core(session);
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Vocal", TrackKind::Instrument)
@@ -1165,13 +1153,13 @@ mod tests {
             (notes[1].start_tick.0, notes[1].duration_ticks),
             (1320, 120)
         );
-        assert_eq!(storage.0.lock().unwrap().len(), 3);
+        assert_eq!(storage.revision_writes(), 3);
     }
 
     #[test]
     fn musical_notes_use_absolute_positions_and_one_commit() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -1251,7 +1239,7 @@ mod tests {
                 )
                 .is_err()
         );
-        assert_eq!(storage.0.lock().unwrap().len(), 3);
+        assert_eq!(storage.revision_writes(), 3);
 
         let ids = notes.iter().map(|note| note.id.clone()).collect::<Vec<_>>();
         let edits = ids[..2]
@@ -1277,13 +1265,13 @@ mod tests {
             session.arrangement.midi_clips[0].notes[1].lyric.as_deref(),
             Some("み")
         );
-        assert_eq!(storage.0.lock().unwrap().len(), 4);
+        assert_eq!(storage.revision_writes(), 4);
     }
 
     #[test]
     fn musical_note_crud_and_clip_resize_keep_absolute_positions() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
@@ -1407,7 +1395,7 @@ mod tests {
 
     fn track_with_notes() -> (MemoryStorage, AppCore, String, String, String) {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track_id = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Drums", TrackKind::Instrument)
@@ -1652,7 +1640,7 @@ mod tests {
     #[test]
     fn musical_clip_and_region_ranges_require_positive_duration() {
         let storage = MemoryStorage::default();
-        let mut core = AppCore::new("project:test".into(), CreativeSession::new(1), 0);
+        let mut core = app_core(CreativeSession::new(1));
         let track = core
             .application(&storage, commit_source())
             .add_track_with_created_ids("Keys", TrackKind::Instrument)
