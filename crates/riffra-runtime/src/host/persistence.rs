@@ -1126,6 +1126,7 @@ mod tests {
                 project_id: next.project_id.clone(),
             }),
             previous,
+            &commit_source(),
         )
         .unwrap();
 
@@ -1275,6 +1276,7 @@ mod tests {
                 project_id: next.project_id,
             }),
             previous.clone(),
+            &commit_source(),
         );
         // Assert
         assert!(failed.is_err());

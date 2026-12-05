@@ -41,6 +41,9 @@ public:
     explicit TrackProcessingPool(int workerCount,
                                  std::chrono::microseconds pollBudget = realtimeStagePollBudget);
     ~TrackProcessingPool();
+    /// Marks the span of stage calls whose workers may poll between stages.
+    void beginDispatch() noexcept;
+    void endDispatch() noexcept;
     void run(std::span<Track* const> tracks, const TrackStageJob& job) noexcept;
     void runMixer(std::span<MixerChannel* const> channels, int sampleCount, std::int64_t rangeStart,
                   bool playing, const PreparedTimeline& graph) noexcept;
@@ -54,10 +57,11 @@ private:
     class Worker;
     void prepareDispatchOrder(std::span<Track* const> stage) noexcept;
     void processAvailableTracks() noexcept;
-    void execute(std::size_t count) noexcept;
+    void execute(std::size_t activeCount) noexcept;
 
     std::vector<std::unique_ptr<Worker>> workers;
     std::chrono::microseconds stagePollBudget;
+    std::atomic<bool> dispatchActive{false};
     std::array<DispatchEntry, maximumDispatchOrder> dispatchOrder{};
     std::span<const DispatchEntry> dispatch;
     alignas(64) std::atomic<std::size_t> nextTrack{0};

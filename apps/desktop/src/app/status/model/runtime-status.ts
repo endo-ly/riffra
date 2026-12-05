@@ -23,7 +23,12 @@ export interface InstrumentLoading {
 /** A playback condition that needs the user's attention. */
 export type PlaybackProblem =
   | { kind: 'failed'; message: string }
-  | { kind: 'skipping'; missingSources: number; missingDevices: number };
+  | {
+      kind: 'skipping';
+      missingSources: number;
+      missingDevices: number;
+      quarantinedDevices: number;
+    };
 
 const PHASE_LABELS: Record<LoadProgress['stage']['phase'], string> = {
   dispatching: 'Waiting for the audio engine',
@@ -87,7 +92,8 @@ export function playbackProblem(state: ProjectionState): PlaybackProblem | null 
   }
   const missingSources = projection.activeDiagnostics?.unavailableClipIds.length ?? 0;
   const missingDevices = projection.activeDiagnostics?.missingDeviceIds.length ?? 0;
-  return missingSources || missingDevices
-    ? { kind: 'skipping', missingSources, missingDevices }
+  const quarantinedDevices = projection.activeDiagnostics?.quarantinedDeviceIds.length ?? 0;
+  return missingSources || missingDevices || quarantinedDevices
+    ? { kind: 'skipping', missingSources, missingDevices, quarantinedDevices }
     : null;
 }

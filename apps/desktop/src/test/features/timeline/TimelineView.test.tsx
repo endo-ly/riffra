@@ -540,6 +540,7 @@ describe('TimelineView', () => {
       activeDiagnostics: {
         unavailableClipIds: ['clip:missing'],
         missingDeviceIds: [],
+        quarantinedDeviceIds: [],
       },
     } satisfies RuntimeProjectionStatus;
     api.onTransportStatus = (callback) => {

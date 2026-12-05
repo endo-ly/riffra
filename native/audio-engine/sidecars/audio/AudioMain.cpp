@@ -75,12 +75,13 @@ int runMain(const juce::StringArray& arguments) {
             return failServe("Could not isolate the protocol channel on standard output.");
         std::optional<std::uint32_t> parentPid;
         AudioConfiguration configuration;
+        juce::String crashBreadcrumbPath;
         for (int index = 2; index < arguments.size(); ++index) {
             const auto argument = arguments[index];
             if (argument != "--parent-pid" && argument != "--audio-driver" &&
                 argument != "--input-device" && argument != "--input-channel" &&
                 argument != "--output-device" && argument != "--sample-rate" &&
-                argument != "--buffer-size")
+                argument != "--buffer-size" && argument != "--crash-breadcrumb")
                 continue;
             if (index + 1 >= arguments.size()) {
                 return failServe(argument + " requires a value.");
@@ -107,10 +108,12 @@ int runMain(const juce::StringArray& arguments) {
                 configuration.sampleRate = value.getDoubleValue();
             } else if (argument == "--buffer-size") {
                 configuration.bufferSize = value.getIntValue();
+            } else if (argument == "--crash-breadcrumb") {
+                crashBreadcrumbPath = value;
             }
         }
         AudioEngine engine;
-        return engine.serve(parentPid, configuration);
+        return engine.serve(parentPid, configuration, crashBreadcrumbPath);
     }
     return rejectArguments("Unknown command: " + command);
 }

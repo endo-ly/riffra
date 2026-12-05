@@ -270,7 +270,8 @@ describe('App native boundary', () => {
     await waitFor(() =>
       expect(screen.getByText(/Feedback suspected near the input monitor/)).toBeInTheDocument(),
     );
-    expect(screen.getByRole('button', { name: /UNMUTE/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^MUTE$/ })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Reset feedback protection' })).toBeInTheDocument();
   });
 
   it('offers the checked application update again after Later and pauses editing while it installs', async () => {

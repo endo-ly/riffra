@@ -83,6 +83,7 @@ add_library(riffra-serve-core STATIC)
 
 target_sources(riffra-engine-core PRIVATE
   src/concurrency/BoundedMpmcQueue.h
+  src/concurrency/CancellationToken.h
   src/concurrency/RealtimeCommandQueue.h
   src/concurrency/RetireQueue.h
   src/concurrency/SeqLockFrame.h
@@ -108,6 +109,8 @@ target_sources(riffra-engine-core PRIVATE
   src/automation/MixAutomation.h
   src/plugins/FaultInjection.cpp
   src/plugins/FaultInjection.h
+  src/plugins/CrashBreadcrumb.cpp
+  src/plugins/CrashBreadcrumb.h
   src/plugins/PluginChain.cpp
   src/plugins/PluginChain.h
   src/plugins/PluginEditorHost.cpp
@@ -115,6 +118,8 @@ target_sources(riffra-engine-core PRIVATE
   src/plugins/PluginRack.cpp
   src/plugins/PluginRack.h
   src/plugins/PluginRackState.cpp
+  src/plugins/PluginThreadDispatch.cpp
+  src/plugins/PluginThreadDispatch.h
   src/plugins/PluginTransportPosition.h
   src/instruments/InstrumentRuntime.h
   src/instruments/SonalloyInstrumentRuntime.cpp
@@ -132,6 +137,7 @@ target_sources(riffra-engine-core PRIVATE
   src/timeline/ArrangementGraph.h
   src/timeline/ControlGraphRegistry.cpp
   src/timeline/ControlGraphRegistry.h
+  src/timeline/IdleSuspension.h
   src/timeline/MetronomeClicks.cpp
   src/timeline/MetronomeClicks.h
   src/timeline/MidiNoteTransform.h
@@ -212,6 +218,8 @@ target_sources(riffra-plugin-scan PRIVATE
   sidecars/plugin-scan/PluginScanMain.cpp
   src/contract/SidecarMessages.cpp
   src/contract/SidecarMessages.h
+  src/plugins/CrashBreadcrumb.cpp
+  src/plugins/CrashBreadcrumb.h
   src/plugins/FaultInjection.cpp
   src/plugins/FaultInjection.h
   src/plugins/PluginRack.cpp
@@ -532,6 +540,7 @@ if(BUILD_TESTING)
     tests/pipeline/AudioMetricsTest.cpp
     tests/pipeline/AudioRenderPipelineTest.cpp
     tests/pipeline/AudioSafetyDspTest.cpp
+    tests/plugins/CrashBreadcrumbTest.cpp
     tests/plugins/PluginChainTest.cpp
     tests/plugins/PluginEditorHostTest.cpp
     tests/plugins/PluginRackTest.cpp

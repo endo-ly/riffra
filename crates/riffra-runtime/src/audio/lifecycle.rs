@@ -86,6 +86,9 @@ impl AudioSupervisor {
             protocol_errors: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             recording_completion: Arc::new((Mutex::new(None), std::sync::Condvar::new())),
             recording_finalization_pending: Arc::new(Mutex::new(None)),
+            crash_breadcrumb_path: None,
+            quarantine: Arc::new(Mutex::new(super::crash::RuntimeQuarantine::default())),
+            restart_breaker: Arc::new(Mutex::new(super::crash::SidecarRestartBreaker::default())),
         }
     }
 
@@ -93,6 +96,7 @@ impl AudioSupervisor {
         binaries: &RuntimeBinaries,
         preferences: AudioPreferences,
         events: SharedHostEventSink,
+        crash_breadcrumb_path: Option<std::path::PathBuf>,
     ) -> Self {
         let status = Arc::new(Mutex::new(AudioStatus {
             state: AudioState::Starting,
@@ -143,6 +147,9 @@ impl AudioSupervisor {
             protocol_errors: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             recording_completion: Arc::new((Mutex::new(None), std::sync::Condvar::new())),
             recording_finalization_pending: Arc::new(Mutex::new(None)),
+            crash_breadcrumb_path: crash_breadcrumb_path.map(Arc::new),
+            quarantine: Arc::new(Mutex::new(super::crash::RuntimeQuarantine::default())),
+            restart_breaker: Arc::new(Mutex::new(super::crash::SidecarRestartBreaker::default())),
         };
         let generation = supervisor.next_sidecar_generation();
         match supervisor.spawn_sidecar(generation) {
@@ -277,6 +284,13 @@ impl AudioSupervisor {
         if let Some(buffer_size) = preferences.buffer_size {
             arguments.extend(["--buffer-size".to_string(), buffer_size.to_string()]);
         }
+        self.clear_crash_breadcrumb();
+        if let Some(path) = self.crash_breadcrumb_path.as_deref() {
+            arguments.extend([
+                "--crash-breadcrumb".to_string(),
+                path.to_string_lossy().into_owned(),
+            ]);
+        }
         let mut child = crate::process::sidecar_command(&self.binaries.audio)
             .args(arguments)
             .stdin(Stdio::piped())
@@ -364,13 +378,43 @@ impl AudioSupervisor {
 
     fn handle_sidecar_exit(&self, generation: u64, error: NativeAudioError) {
         self.process.mark_terminated(generation);
-        set_faulted(&self.status, error.to_string());
+        let planned = self.process.take_planned_termination(generation);
+        let shutting_down = self.process.shutting_down.load(Ordering::Acquire);
+        let unexpected = !planned && !shutting_down;
+        let offender = if unexpected {
+            self.crash_offender()
+        } else {
+            None
+        };
+        let quarantined = offender.clone().is_some_and(|plugin| {
+            let newly = self.quarantine_plugin(plugin.clone());
+            if newly {
+                tracing::warn!(
+                    plugin_path = %plugin.plugin_path,
+                    plugin_name = plugin.plugin_name.as_deref().unwrap_or_default(),
+                    stage = plugin.stage.as_deref().unwrap_or_default(),
+                    "a plugin crashed the audio engine and was quarantined for this Runtime session"
+                );
+            }
+            newly
+        });
+        let burst = unexpected
+            && self
+                .restart_breaker
+                .lock()
+                .map(|mut breaker| breaker.record_unexpected_exit(Instant::now()))
+                .unwrap_or(false);
+        let message = if burst {
+            sidecar_restart_paused_message(offender.as_ref(), quarantined)
+        } else {
+            error.to_string()
+        };
+        set_faulted(&self.status, message);
         self.fail_recording_completion(error.clone());
         fail_pending_requests(&self.command_bus.pending, error);
         self.emit_status();
 
-        let planned = self.process.take_planned_termination(generation);
-        if planned || self.process.shutting_down.load(Ordering::Acquire) {
+        if planned || shutting_down || burst {
             return;
         }
 
@@ -555,6 +599,7 @@ impl AudioSupervisor {
                 .mark_planned_termination(self.sidecar_generation());
             let _ = child.kill();
         }
+        self.clear_crash_breadcrumb();
     }
 
     pub(crate) fn cancel_waits_for_shutdown(&self) {
@@ -576,4 +621,32 @@ impl AudioSupervisor {
             true,
         )
     }
+
+    /// Starts the sidecar again when an earlier crash stopped it.
+    pub(crate) fn ensure_sidecar_running(&self, starting_message: &str) -> NativeAudioResult<()> {
+        let generation = self.sidecar_generation();
+        if !self.process.is_terminated(generation) {
+            return Ok(());
+        }
+        self.restart_sidecar(starting_message, generation)
+    }
+}
+
+/// Explains why automatic restarts stopped after repeated sidecar crashes.
+fn sidecar_restart_paused_message(
+    offender: Option<&super::crash::QuarantinedPlugin>,
+    quarantined: bool,
+) -> String {
+    let cause = match (offender, quarantined) {
+        (Some(plugin), true) => format!(
+            "{} crashed the audio engine and is bypassed for this session. ",
+            plugin.label()
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "Native audio engine stopped {} times within {} seconds; automatic restart is paused. {cause}Run audio.recover or switch Projects to restart it. Saved data remains safe.",
+        super::crash::SIDECAR_CRASH_LIMIT,
+        super::crash::SIDECAR_CRASH_WINDOW.as_secs()
+    )
 }

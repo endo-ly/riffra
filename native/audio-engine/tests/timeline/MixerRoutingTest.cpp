@@ -1098,4 +1098,130 @@ TEST(MixerRoutingTest, DisconnectedBusEffectsDoNotChangeMasterLatency) {
     EXPECT_EQ(graph->summary.maximumLatencySamples, 8u);
 }
 
+TEST(MixerRoutingTest, SuspendsSilentBusAndMasterEffectsAndWakesOnActivity) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    constexpr int kBlockSamples = 256;
+    constexpr double kHoldSamples = IdleSuspension::holdSeconds * 48'000.0;
+    constexpr int kHoldBlocks = static_cast<int>(kHoldSamples / kBlockSamples) + 1;
+    auto snapshot = makeTestSnapshot();
+    auto track = makeAudioTrack("track:live");
+    track.monitorInput = true;
+    track.audioInput = AudioInputSpec{0};
+    track.outputBusId = "bus:group";
+    snapshot.graph.tracks.push_back(track);
+    MixBusSpec group;
+    group.id = "bus:group";
+    snapshot.graph.mixer.buses.push_back(group);
+    TimelineEngine engine;
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(graph, nullptr);
+    ProcessorTrace busTrace;
+    ProcessorTrace masterTrace;
+    ASSERT_TRUE(TimelineEngineTestPeer::addChainDevice(
+        *graph->mixer.buses[0]->effects, "fx:bus", std::make_unique<TestProcessor>(busTrace, true),
+        48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    ASSERT_TRUE(TimelineEngineTestPeer::addChainDevice(*graph->mixer.masterEffects, "fx:master",
+                                                       std::make_unique<TestProcessor>(masterTrace),
+                                                       48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    std::array<float, kBlockSamples> input{};
+    std::array<float, kBlockSamples> left{};
+    std::array<float, kBlockSamples> right{};
+    const std::array<const float*, 1> inputs{input.data()};
+    const std::array<float*, 2> outputChannels{left.data(), right.data()};
+    const auto mixBlocks = [&](const int count) {
+        for (int block = 0; block < count; ++block) {
+            left.fill(0.0f);
+            right.fill(0.0f);
+            engine.mix(inputs.data(), 1, outputChannels.data(), 2, kBlockSamples);
+        }
+    };
+
+    // Act: render silence past the suspension window.
+    ASSERT_TRUE(engine.play());
+    mixBlocks(kHoldBlocks + 8);
+    const auto suspendedBusBlocks = busTrace.processBlockCount;
+    const auto suspendedMasterBlocks = masterTrace.processBlockCount;
+    mixBlocks(8);
+
+    // Assert: both chains stopped after the hold window and kept the output silent.
+    EXPECT_EQ(busTrace.processBlockCount, suspendedBusBlocks);
+    EXPECT_EQ(masterTrace.processBlockCount, suspendedMasterBlocks);
+    EXPECT_LT(juce::FloatVectorOperations::findMaximum(left.data(), kBlockSamples), 1.0e-6f);
+
+    // Act: live input reaches the suspended Group and Master chains.
+    input.fill(0.25f);
+    mixBlocks(1);
+
+    // Assert: the signal block wakes both chains.
+    EXPECT_EQ(busTrace.processBlockCount, suspendedBusBlocks + 1);
+    EXPECT_EQ(masterTrace.processBlockCount, suspendedMasterBlocks + 1);
+    EXPECT_GT(juce::FloatVectorOperations::findMaximum(left.data(), kBlockSamples), 0.001f);
+
+    // Act: let both chains suspend again, then queue a device parameter change on the Group.
+    input.fill(0.0f);
+    mixBlocks(kHoldBlocks + 8);
+    const auto resuspendedBusBlocks = busTrace.processBlockCount;
+    const auto resuspendedMasterBlocks = masterTrace.processBlockCount;
+    auto* busRack = graph->mixer.buses[0]->effects->findDevice("fx:bus");
+    ASSERT_NE(busRack, nullptr);
+    busRack->enqueueParameterChange(0, 0.25f);
+    mixBlocks(1);
+
+    // Assert: pending parameter work wakes the Group chain without waking the silent Master.
+    EXPECT_EQ(busTrace.processBlockCount, resuspendedBusBlocks + 1);
+    EXPECT_EQ(masterTrace.processBlockCount, resuspendedMasterBlocks);
+}
+
+TEST(MixerRoutingTest, KeepsBusAndMasterEffectsProcessingEveryOfflineBlock) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    constexpr int kBlockSamples = 256;
+    constexpr double kHoldSamples = IdleSuspension::holdSeconds * 48'000.0;
+    constexpr int kHoldBlocks = static_cast<int>(kHoldSamples / kBlockSamples) + 1;
+    constexpr int kBlocks = kHoldBlocks + 8;
+    auto snapshot = makeTestSnapshot();
+    MixBusSpec group;
+    group.id = "bus:group";
+    snapshot.graph.mixer.buses.push_back(group);
+    TimelineEngine engine(true);
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(graph, nullptr);
+    ProcessorTrace busTrace;
+    ProcessorTrace masterTrace;
+    ASSERT_TRUE(TimelineEngineTestPeer::addChainDevice(*graph->mixer.buses[0]->effects, "fx:bus",
+                                                       std::make_unique<TestProcessor>(busTrace),
+                                                       48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    ASSERT_TRUE(TimelineEngineTestPeer::addChainDevice(*graph->mixer.masterEffects, "fx:master",
+                                                       std::make_unique<TestProcessor>(masterTrace),
+                                                       48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    std::array<float, kBlockSamples> left{};
+    std::array<float, kBlockSamples> right{};
+    const std::array<float*, 2> outputChannels{left.data(), right.data()};
+
+    // Act
+    ASSERT_TRUE(engine.play());
+    for (int block = 0; block < kBlocks; ++block) {
+        left.fill(0.0f);
+        right.fill(0.0f);
+        engine.mix(outputChannels.data(), 2, kBlockSamples);
+    }
+
+    // Assert: an offline render never suspends the mixer chains.
+    EXPECT_EQ(busTrace.processBlockCount, kBlocks);
+    EXPECT_EQ(masterTrace.processBlockCount, kBlocks);
+}
+
 }  // namespace riffra

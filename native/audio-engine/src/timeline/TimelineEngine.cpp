@@ -85,21 +85,65 @@ InstrumentProcessContext TimelineEngine::instrumentProcessContext(const Prepared
     return context;
 }
 
-bool TimelineEngine::loadSnapshot(const TimelineSnapshotSpec& snapshot,
-                                  juce::AudioFormatManager& formats, const double outputSampleRate,
-                                  const int maximumBlockSize, juce::String& error,
-                                  const bool commitImmediately, const LoadObserver& observer) {
-    std::unique_ptr<PreparedTimeline> prepared;
-    TimelineSnapshotBuilder builder(*this, observer);
-    if (!builder.build(snapshot, formats, outputSampleRate, maximumBlockSize, prepared, error)) {
-        prepared.reset();
-        instrumentCache.trim();
-        return false;
+void TimelineEngine::setPluginStepDispatch(PluginStepDispatch dispatch) {
+    pluginStepDispatch = std::move(dispatch);
+}
+
+void TimelineEngine::cancelSnapshotLoad() noexcept {
+    std::shared_ptr<CancellationToken> active;
+    {
+        const std::lock_guard lock(snapshotLoadMutex);
+        active = activeSnapshotLoad;
     }
-    graphRegistry.access(
-        [&prepared](ControlGraphRegistry::State& graphs) { graphs.pending = std::move(prepared); });
-    if (!commitImmediately) return true;
-    return commitPreparedSnapshot(error) == RealtimeRequest::accepted;
+    if (active != nullptr) active->cancel();
+}
+
+SnapshotLoadResult TimelineEngine::loadSnapshot(const TimelineSnapshotSpec& snapshot,
+                                                juce::AudioFormatManager& formats,
+                                                const double outputSampleRate,
+                                                const int maximumBlockSize, juce::String& error,
+                                                const bool commitImmediately,
+                                                const LoadObserver& observer) {
+    std::unique_ptr<PreparedTimeline> prepared;
+    auto cancellation = std::make_shared<CancellationToken>();
+    {
+        const std::lock_guard lock(snapshotLoadMutex);
+        activeSnapshotLoad = cancellation;
+    }
+    const auto releaseActive = juce::ScopeGuard([this, &cancellation] {
+        const std::lock_guard lock(snapshotLoadMutex);
+        if (activeSnapshotLoad == cancellation) activeSnapshotLoad.reset();
+    });
+    const auto discardPrepared = [this, &prepared] {
+        if (prepared == nullptr) return;
+        runPluginStep(pluginStepDispatch, [&prepared] { prepared.reset(); });
+    };
+    auto result = SnapshotLoadResult::failed;
+    try {
+        TimelineSnapshotBuilder builder(*this, observer, pluginStepDispatch, cancellation.get());
+        if (!builder.build(snapshot, formats, outputSampleRate, maximumBlockSize, prepared,
+                           error)) {
+            result =
+                builder.wasCancelled() ? SnapshotLoadResult::cancelled : SnapshotLoadResult::failed;
+        } else {
+            graphRegistry.access([&prepared](ControlGraphRegistry::State& graphs) {
+                graphs.pending = std::move(prepared);
+            });
+            result =
+                !commitImmediately || commitPreparedSnapshot(error) == RealtimeRequest::accepted
+                    ? SnapshotLoadResult::prepared
+                    : SnapshotLoadResult::failed;
+        }
+    } catch (...) {
+        discardPrepared();
+        instrumentCache.trim();
+        throw;
+    }
+    if (result != SnapshotLoadResult::prepared) {
+        discardPrepared();
+        instrumentCache.trim();
+    }
+    return result;
 }
 
 bool TimelineEngine::prepareOutputCapture(const std::vector<OfflineCaptureTarget>& targets,

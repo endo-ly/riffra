@@ -9,6 +9,9 @@ namespace riffra {
 
 enum class LoadPhase { queued, creating, restoring, preparing, deviceReady, routing, prepared };
 
+/// Error message reported when preparation stops at a cancellation boundary.
+inline constexpr const char* kLoadCancelledMessage = "Arrangement Graph preparation was cancelled.";
+
 inline const char* loadPhaseName(const LoadPhase phase) noexcept {
     switch (phase) {
         case LoadPhase::queued:

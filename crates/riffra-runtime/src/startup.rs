@@ -115,6 +115,7 @@ trait StartupAudioPort {
         timeout: Duration,
     ) -> NativeAudioResult<u64>;
     fn refresh_status(&self) -> NativeAudioResult<AudioStatus>;
+    fn set_engine_transition_mute(&self, active: bool) -> NativeAudioResult<AudioStatus>;
 }
 
 impl StartupAudioPort for AudioSupervisor {
@@ -140,6 +141,10 @@ impl StartupAudioPort for AudioSupervisor {
 
     fn refresh_status(&self) -> NativeAudioResult<AudioStatus> {
         self.refresh_status()
+    }
+
+    fn set_engine_transition_mute(&self, active: bool) -> NativeAudioResult<AudioStatus> {
+        AudioSupervisor::set_engine_transition_mute(self, active)
     }
 }
 
@@ -376,6 +381,7 @@ fn restore_startup_runtime(
                     &target.project_id,
                     &target.canonical.session,
                     &target.canonical.work,
+                    &audio.quarantined_plugin_paths(),
                 )
                 .map_err(StartupRuntimeError::Feature)?,
             ),
@@ -384,9 +390,7 @@ fn restore_startup_runtime(
                 session_revision: target.canonical.session.arrangement.revision,
             },
         )
-        .map_err(|error| {
-            StartupRuntimeError::Feature(format!("arrangement runtime restoration failed: {error}"))
-        })?;
+        .map_err(|error| runtime_restore_error(audio, generation, error))?;
 
     if sidecar_transitioned(audio, generation) {
         return Err(StartupRuntimeError::GenerationChanged(
@@ -396,16 +400,44 @@ fn restore_startup_runtime(
     Ok(())
 }
 
-fn release_startup_mute_for_target<F>(
-    audio: &AudioSupervisor,
+/// A process that stopped during restoration is a sidecar restart, not a
+/// restore feature failure. The outer generation loop retries against the
+/// replacement and keeps the startup mute latched meanwhile.
+fn runtime_restore_error<A: StartupAudioPort>(
+    audio: &A,
+    generation: u64,
+    error: crate::RuntimeError,
+) -> StartupRuntimeError {
+    if sidecar_transitioned(audio, generation)
+        || matches!(
+            error,
+            crate::RuntimeError::TransportLost { .. }
+                | crate::RuntimeError::GenerationChanged { .. }
+        )
+    {
+        return StartupRuntimeError::GenerationChanged(generation_changed_message(
+            audio, generation,
+        ));
+    }
+    StartupRuntimeError::Feature(format!("arrangement runtime restoration failed: {error}"))
+}
+
+fn release_startup_mute_for_target<A, F>(
+    audio: &A,
     capture_target: &F,
     target: &StartupTarget,
     generation: u64,
     muted_status: &AudioStatus,
 ) -> Result<AudioStatus, StartupRuntimeError>
 where
+    A: StartupAudioPort,
     F: Fn() -> Result<StartupTarget, String>,
 {
+    if sidecar_transitioned(audio, generation) {
+        return Err(StartupRuntimeError::GenerationChanged(
+            generation_changed_message(audio, generation),
+        ));
+    }
     let current_target = capture_target().map_err(StartupRuntimeError::Feature)?;
     if !startup_targets_match(&current_target, target) {
         tracing::info!("startup runtime target changed before releasing the safety mute");
@@ -414,8 +446,8 @@ where
     release_startup_mute(audio, generation, muted_status)
 }
 
-fn release_startup_mute(
-    audio: &AudioSupervisor,
+fn release_startup_mute<A: StartupAudioPort>(
+    audio: &A,
     generation: u64,
     muted_status: &AudioStatus,
 ) -> Result<AudioStatus, StartupRuntimeError> {
@@ -445,8 +477,8 @@ fn release_startup_mute(
     })
 }
 
-fn sidecar_transitioned(audio: &AudioSupervisor, generation: u64) -> bool {
-    audio.sidecar_generation() != generation || audio.sidecar_terminated(generation)
+fn sidecar_transitioned<A: StartupAudioPort>(audio: &A, generation: u64) -> bool {
+    audio.current_generation() != generation || audio.sidecar_terminated(generation)
 }
 
 fn startup_targets_match(current: &StartupTarget, target: &StartupTarget) -> bool {
@@ -456,10 +488,10 @@ fn startup_targets_match(current: &StartupTarget, target: &StartupTarget) -> boo
             == target.canonical.session.arrangement.revision
 }
 
-fn generation_changed_message(audio: &AudioSupervisor, expected: u64) -> String {
+fn generation_changed_message<A: StartupAudioPort>(audio: &A, expected: u64) -> String {
     format!(
         "native audio sidecar generation changed from {expected} to {}",
-        audio.sidecar_generation()
+        audio.current_generation()
     )
 }
 
@@ -569,6 +601,26 @@ mod tests {
             self.record("status");
             Ok(Self::status(self.status_state))
         }
+
+        fn set_engine_transition_mute(&self, active: bool) -> NativeAudioResult<AudioStatus> {
+            self.record(if active { "mute" } else { "unmute" });
+            let mut status = Self::status(self.status_state);
+            status.mute_reasons = if active { 2 } else { 0 };
+            Ok(status)
+        }
+    }
+
+    fn startup_target(project_id: &str, sequence: u64, revision: u64) -> StartupTarget {
+        let mut session = riffra_core::CreativeSession::new(1);
+        session.arrangement.revision = revision;
+        StartupTarget {
+            project_id: project_id.into(),
+            canonical: riffra_core::CanonicalSnapshot {
+                session: Arc::new(session.clone()),
+                work: Arc::new(riffra_core::WorkState::for_song(&session)),
+                sequence,
+            },
+        }
     }
 
     #[test]
@@ -602,5 +654,57 @@ mod tests {
 
         assert_eq!(status.state, AudioState::Muted);
         assert!(safe_for_startup_restore(&status));
+    }
+
+    #[test]
+    fn restoration_error_distinguishes_sidecar_stop_from_feature_failure() {
+        let audio = FakeStartupAudio::new(AudioState::Muted, false);
+        audio.generation.store(7, Ordering::Release);
+
+        let transport_lost = runtime_restore_error(
+            &audio,
+            7,
+            crate::RuntimeError::TransportLost {
+                message: "sidecar stopped".into(),
+            },
+        );
+        let rejected =
+            runtime_restore_error(&audio, 7, crate::RuntimeError::NativeRejected("bad".into()));
+
+        assert!(matches!(
+            transport_lost,
+            StartupRuntimeError::GenerationChanged(_)
+        ));
+        assert!(matches!(rejected, StartupRuntimeError::Feature(_)));
+    }
+
+    #[test]
+    fn release_startup_mute_prioritizes_sidecar_restart_over_target_change() {
+        let audio = FakeStartupAudio::new(AudioState::Muted, false);
+        let target = startup_target("project:1", 1, 1);
+        let changed_target = startup_target("project:1", 2, 2);
+        let status = FakeStartupAudio::status(AudioState::Muted);
+
+        let stable = release_startup_mute_for_target(
+            &audio,
+            &|| Ok(changed_target.clone()),
+            &target,
+            1,
+            &status,
+        );
+        assert!(matches!(stable, Err(StartupRuntimeError::TargetChanged)));
+
+        audio.generation.store(2, Ordering::Release);
+        let restarted = release_startup_mute_for_target(
+            &audio,
+            &|| Ok(changed_target.clone()),
+            &target,
+            1,
+            &status,
+        );
+        assert!(matches!(
+            restarted,
+            Err(StartupRuntimeError::GenerationChanged(_))
+        ));
     }
 }

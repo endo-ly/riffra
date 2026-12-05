@@ -11,6 +11,7 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
     runtime: &RuntimeReconciler<D>,
     data_root: &Path,
     built_in_instruments: &BuiltInInstrumentCatalog,
+    quarantined_plugin_paths: &[String],
     safe_mode: bool,
 ) -> ArrangementMutationResult {
     if safe_mode {
@@ -31,6 +32,7 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
         &canonical.project_id,
         &canonical.session,
         &canonical.work,
+        quarantined_plugin_paths,
     ) {
         Ok(projected) => projected,
         Err(message) => {

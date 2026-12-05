@@ -22,13 +22,18 @@ pub(crate) struct ProjectedTimeline {
 }
 
 /// Resolves external resources and projects one canonical session for live playback.
+///
+/// Plugins in `quarantined_plugin_paths` crashed this Runtime session's audio
+/// engine and stay out of the graph until the application restarts.
 pub(crate) fn project_session(
     data_root: &Path,
     catalog: &BuiltInInstrumentCatalog,
     project_id: &str,
     session: &CreativeSession,
     work: &WorkState,
+    quarantined_plugin_paths: &[String],
 ) -> Result<ProjectedTimeline, String> {
-    let resources = resolve(data_root, catalog, session)?;
+    let mut resources = resolve(data_root, catalog, session)?;
+    resources.quarantined_plugin_paths = quarantined_plugin_paths.to_vec();
     Ok(project(project_id, session, work, &resources))
 }

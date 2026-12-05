@@ -8,6 +8,7 @@
 #include <memory>
 #include <vector>
 
+#include "IdleSuspension.h"
 #include "MixRouteDelay.h"
 #include "TrackRuntime.h"
 #include "automation/MixAutomation.h"
@@ -40,6 +41,7 @@ struct MixerChannel final {
     std::vector<TrackRuntime*> lowLatencySources;
     std::int64_t inputLatency = 0;
     std::int64_t outputLatency = 0;
+    IdleSuspension idleSuspension;
     TrackMeterAccumulator meter;
     [[nodiscard]] bool lowLatency() const noexcept {
         return hasInput && !hasNonLowLatencyInput && !lowLatencySources.empty() &&
@@ -47,11 +49,30 @@ struct MixerChannel final {
                            [](const auto* source) { return source->lowLatencyMonitoring(); });
     }
 
+    void prepareIdleSuspension(const bool enabled, const double sampleRate) noexcept {
+        idleSuspension.prepare(enabled, sampleRate, effects->tailSamples());
+    }
+
+    [[nodiscard]] bool hasPendingActivity() const noexcept {
+        return effects->hasPendingActivity() || effects->hasSidechainInput() ||
+               !deviceAutomation.empty();
+    }
+
+    [[nodiscard]] bool requiresProcessing(const int sampleCount) const noexcept {
+        return idleSuspension.requiresProcessing(hasPendingActivity(), input, sampleCount);
+    }
+
     void process(const int sampleCount, const std::int64_t rangeStart, const bool playing,
                  const PluginTransportPosition* transport = nullptr) noexcept {
+        const auto pending = hasPendingActivity();
+        if (!idleSuspension.requiresProcessing(pending, input, sampleCount)) {
+            output.clear(0, sampleCount);
+            return;
+        }
         effects->process(input.getArrayOfReadPointers(), 2, output.getArrayOfWritePointers(), 2,
                          sampleCount, nullptr, deviceAutomation, rangeStart - inputLatency, playing,
                          &effectAlignment, transport);
+        idleSuspension.observe(sampleCount, pending, output);
         MixAutomationCursor cursor(gainAutomation, panAutomation, rangeStart - outputLatency,
                                    sampleCount, gainDb.load(std::memory_order_acquire),
                                    pan.load(std::memory_order_acquire), unityCenterStereo, playing,
@@ -115,6 +136,7 @@ struct MixerRuntime final {
     juce::AudioBuffer<float> masterInput;
     juce::AudioBuffer<float> masterOutput;
     std::int64_t masterInputLatency = 0;
+    IdleSuspension masterIdleSuspension;
     AutomationRuntime masterGainAutomation;
     AutomationPreviewValue masterGainPreview;
 
@@ -127,12 +149,14 @@ struct MixerRuntime final {
     void reset() noexcept {
         masterInput.clear();
         masterOutput.clear();
+        masterIdleSuspension.reset();
         masterEffects->allNotesOff();
         masterEffects->resetSidechainState();
         masterEffectAlignment.reset();
         for (auto& bus : buses) {
             bus->input.clear();
             bus->output.clear();
+            bus->idleSuspension.reset();
             bus->effects->allNotesOff();
             bus->effects->resetSidechainState();
             bus->effectAlignment.reset();

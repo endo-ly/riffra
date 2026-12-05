@@ -17,6 +17,7 @@ export interface AudioSlice {
   refreshDevices(): Promise<AudioDeviceProbe>;
   probeChannels(driver: string, inputDevice: string, outputDevice: string): Promise<DeviceChannels>;
   recover(): Promise<AudioStatus>;
+  retryStartup(): Promise<AudioStatus>;
   selectDriver(config: AudioDriverConfig): Promise<AudioStatus>;
   enableMidi(): Promise<void>;
   toggleMute(): Promise<void>;
@@ -58,6 +59,12 @@ export function createAudioSlice(
     async recover() {
       const current = generation;
       const status = await api.recoverAudioDevice();
+      if (generation === current) get().setStatus(status);
+      return status;
+    },
+    async retryStartup() {
+      const current = generation;
+      const status = await api.retryStartupRuntime();
       if (generation === current) get().setStatus(status);
       return status;
     },

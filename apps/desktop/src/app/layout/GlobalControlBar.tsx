@@ -3,7 +3,7 @@ import type { AudioStatus } from '@/model/generated';
 import { useSession } from '@/session/session-context';
 import { selectHostReady } from '@/session/selectors';
 import type { WorkspaceViewMode } from '@/session/slices/workspace';
-import { isEmergencyMuteActive } from '@/model/audio-status';
+import { isEmergencyMuteActive, isEngineTransitionMuteActive } from '@/model/audio-status';
 import { useAudioFeedbackSuspected } from '@/session/audio-meters';
 
 import { AudioMonitor } from '@/features/audio/AudioMonitor';
@@ -39,6 +39,13 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
   const setViewMode = useSession((state) => state.workspace.setViewMode);
   const liveFeedbackSuspected = useAudioFeedbackSuspected();
   const preparation = useSession((state) => preparationLabel(state.runtime));
+  const startupFinished = useSession((state) => state.runtime.startupFinished);
+  const preparing = useSession((state) => state.runtime.projection.state === 'preparing');
+  const engineTransitionStuck =
+    startupFinished &&
+    !preparing &&
+    audio.status.state === 'muted' &&
+    isEngineTransitionMuteActive(audio.status);
   const props = {
     ...ui,
     audio: audio.status,
@@ -52,6 +59,7 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
     onRedo: project.redo,
     onToggleMute: audio.toggleMute,
     onResetFeedback: audio.resetFeedback,
+    onRecover: audio.recover,
   };
   const audioStateLabel = getAudioStateLabel(props.audio.state);
   const audioDetail = props.audio.feedbackSuspected
@@ -59,12 +67,14 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
     : liveFeedbackSuspected
       ? 'Feedback detected'
       : (preparation ??
-        [
-          props.audio.driver,
-          props.audio.roundTripMs !== null ? `${props.audio.roundTripMs.toFixed(1)} ms` : null,
-        ]
-          .filter(Boolean)
-          .join(' · '));
+        (props.audio.state === 'faulted' || props.audio.state === 'muted'
+          ? props.audio.message
+          : [
+              props.audio.driver,
+              props.audio.roundTripMs !== null ? `${props.audio.roundTripMs.toFixed(1)} ms` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')));
 
   return (
     <header
@@ -191,6 +201,17 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
             title="Reset feedback protection"
           >
             Reset feedback
+          </button>
+        )}
+        {(props.audio.state === 'faulted' || engineTransitionStuck) && (
+          <button
+            type="button"
+            className={styles.emergencyButton}
+            onClick={() => void props.onRecover()}
+            aria-label="Recover audio"
+            title="Recover audio"
+          >
+            Recover
           </button>
         )}
       </fieldset>

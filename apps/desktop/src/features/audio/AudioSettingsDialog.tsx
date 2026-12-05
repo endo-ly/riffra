@@ -14,7 +14,7 @@ import {
   sameAudioSettingsDraft,
   selectDriverForDraft,
 } from '@/features/audio/model/settings-draft';
-import { isAudioEngineUsable } from '@/model/audio-status';
+import { isAudioEngineUsable, isEngineTransitionMuteActive } from '@/model/audio-status';
 import { Dialog } from '@/shared/ui/Dialog';
 import surface from '@/shared/ui/Surface.module.css';
 import styles from './AudioSettingsDialog.module.css';
@@ -26,6 +26,13 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
   const audio = audioSlice.status;
   const probe = audioSlice.probe;
   const safeMode = useSession((state) => state.project.boot?.safeMode ?? false);
+  const startupStarted = useSession((state) => state.runtime.started);
+  const startupFinished = useSession((state) => state.runtime.startupFinished);
+  const preparing = useSession((state) => state.runtime.projection.state === 'preparing');
+  const engineTransitionMuted =
+    startupFinished && !preparing && audio.state === 'muted' && isEngineTransitionMuteActive(audio);
+  const showRecover =
+    !safeMode && (audio.state === 'faulted' || audio.state === 'offline' || engineTransitionMuted);
   const recordingActive =
     audio.recording.active ||
     audio.recording.processing ||
@@ -35,6 +42,7 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
   const onProbeChannels = audioSlice.probeChannels;
   const onApply = audioSlice.selectDriver;
   const onRecover = audioSlice.recover;
+  const onRetryStartup = audioSlice.retryStartup;
 
   const [initialProbe] = useState(() => mergeAudioStatusChannels(probe, audio));
   const [availableProbe, setAvailableProbe] = useState(initialProbe);
@@ -187,7 +195,7 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
     setRecovering(true);
     setError(null);
     try {
-      const nextAudio = await onRecover();
+      const nextAudio = startupStarted ? await onRecover() : await onRetryStartup();
       if (!isAudioEngineUsable(nextAudio)) setError(nextAudio.message);
     } catch (reason) {
       setError(errorText(reason) || 'Audio recovery failed.');
@@ -232,7 +240,7 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
             <button className={surface.textButton} onClick={() => void refresh()} disabled={busy}>
               {refreshing ? 'Refreshing…' : 'Refresh devices'}
             </button>
-            {(audio.state === 'faulted' || audio.state === 'offline') && (
+            {showRecover && (
               <button
                 className={surface.textButton}
                 onClick={() => void recover()}
@@ -269,6 +277,12 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
 
         {safeMode && (
           <InlineMessage tone="warning">Safe mode blocks audio driver changes.</InlineMessage>
+        )}
+
+        {engineTransitionMuted && (
+          <InlineMessage tone="warning">
+            {audio.message || 'Output stays muted until the audio engine transition finishes.'}
+          </InlineMessage>
         )}
 
         {activeDriver?.accessMode === 'driverManaged' && (

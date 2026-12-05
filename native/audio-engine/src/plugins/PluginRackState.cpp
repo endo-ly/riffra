@@ -220,6 +220,7 @@ std::vector<float> PluginRack::currentParameterValues() const {
 
 bool PluginRack::applyPersistedState(const PluginStateSpec& state, juce::String& error,
                                      const PluginLoadObserver& observer) noexcept {
+    const ScopedCrashBreadcrumb breadcrumb(crashBreadcrumbPayload("state"), true);
     if (isAutomationActive()) {
         error = "device state editing is unavailable during automation read";
         return false;

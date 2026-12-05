@@ -8,6 +8,14 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// Delay before retrying a transient failure of the blocking accept.
+const ACCEPT_RETRY_BACKOFF: Duration = Duration::from_millis(50);
+
+/// Maximum time shutdown waits for the listener thread to observe the stop
+/// flag before detaching it.
+const THREAD_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Shared local Host control server.
 pub(crate) struct ControlServer {
@@ -42,6 +50,7 @@ impl ControlServer {
         let thread_instance = instance_id.clone();
         let thread_pid = identity.pid;
         let control_data_root = state.data_root.clone();
+        let thread_data_root = control_data_root.clone();
         let thread_registry = registry.clone();
         let weak_state = Arc::downgrade(&state);
         let thread = thread::Builder::new()
@@ -63,14 +72,15 @@ impl ControlServer {
                                 });
                         }
                         Err(error) => {
-                            if !thread_stop.load(Ordering::Acquire) {
-                                tracing::warn!(error = %error, "local Host control listener stopped");
+                            if thread_stop.load(Ordering::Acquire) {
+                                break;
                             }
-                            break;
+                            tracing::warn!(error = %error, "local Host control accept failed; retrying");
+                            thread::sleep(ACCEPT_RETRY_BACKOFF);
                         }
                     }
                 }
-                let _ = remove_endpoint_if_matches(&state.data_root, &thread_instance);
+                let _ = remove_endpoint_if_matches(&thread_data_root, &thread_instance);
                 let _ = thread_registry.unregister(&thread_instance);
             })
             .map_err(|error| {
@@ -93,7 +103,17 @@ impl ControlServer {
         self.stop.store(true, Ordering::Release);
         let _ = transport::connect(&self.endpoint);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            let deadline = Instant::now() + THREAD_SHUTDOWN_TIMEOUT;
+            while !thread.is_finished() {
+                if Instant::now() >= deadline {
+                    tracing::warn!("local Host control listener did not stop before shutdown");
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            if thread.is_finished() {
+                let _ = thread.join();
+            }
         }
         let _ = remove_endpoint_if_matches(&self.data_root, &self.instance_id);
         let _ = self.registry.unregister(&self.instance_id);

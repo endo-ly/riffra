@@ -18,6 +18,7 @@ pub(super) fn dispatch(
     mut writer: Option<super::open_project::ProjectWriter<'_>>,
     command: ProjectCommand,
     current: CanonicalState,
+    source: &CommitSource,
 ) -> Result<(ControlOutput, u64), ProtocolError> {
     match command {
         ProjectCommand::ProjectList(_) => Ok((
@@ -63,8 +64,6 @@ pub(super) fn dispatch(
             current.sequence,
         )),
         ProjectCommand::ProjectExportScore(params) => {
-            let writer = writer.as_mut().expect("project mutation holds the writer");
-            let current = writer.project().core.canonical_state();
             if params.link && linked(&current.session) {
                 return Err(
                     command_error("the active Project is already linked to a Score file")
@@ -98,9 +97,11 @@ pub(super) fn dispatch(
             }
             let path = plan.write().map_err(export_error)?;
             let linked = plan.linked_session(&current.session);
+            let mut write = deferred_score_write(state, source.clone(), &current);
             let rebuild = rebuild_score_for(
                 state,
-                writer,
+                &mut write,
+                &current,
                 &crate::api::params::ProjectRebuildScoreParams {
                     path: Some(path.clone()),
                     bindings: BTreeMap::new(),
@@ -202,8 +203,8 @@ pub(super) fn dispatch(
             result
         }
         ProjectCommand::ProjectRebuildScore(params) => {
-            let writer = writer.as_mut().expect("project mutation holds the writer");
-            let result = rebuild_score(state, writer, &params, false)?;
+            let mut write = deferred_score_write(state, source.clone(), &current);
+            let result = rebuild_score_for(state, &mut write, &current, &params, false, None)?;
             Ok((ControlOutput::ScoreRebuild(result.clone()), result.sequence))
         }
         ProjectCommand::ProjectRestoreScore(_) => {
@@ -277,6 +278,7 @@ fn activate_project(
             .map_err(|error| command_error(error.to_string()))?;
     }
     state.take_closing_plugin_changes(writer)?;
+    state.audio.reset_sidecar_restart_breaker();
     let prepared = projects::prepare(&state.project_store, project_id).map_err(command_error)?;
     if !state.safe_mode {
         state
@@ -345,6 +347,7 @@ fn apply_project_runtime_candidate(
                     project_id,
                     session,
                     work,
+                    &state.audio.quarantined_plugin_paths(),
                 )
                 .map_err(command_error)?,
             ),
@@ -359,6 +362,11 @@ fn rebuild_failure(
     previous: &CanonicalState,
     failure: ProtocolError,
 ) -> ProtocolError {
+    // A concurrent canonical change already submitted a projection that owns
+    // the runtime; restoring the snapshot prepared against would overwrite it.
+    if !canonical_still_is(state, previous) {
+        return failure;
+    }
     let cause = serde_json::to_value(&failure).unwrap_or(Value::Null);
     match apply_project_runtime_transition(state, previous, &previous.project_id) {
         Ok(()) => ProtocolError::new(
@@ -385,6 +393,12 @@ fn rebuild_failure(
     }
 }
 
+fn canonical_still_is(state: &HostState, expected: &CanonicalState) -> bool {
+    let current = state.project.read();
+    current.canonical.project_id == expected.project_id
+        && current.canonical.sequence == expected.sequence
+}
+
 fn score_source_changed(path: Option<String>) -> ProtocolError {
     ProtocolError::new(
         ErrorCode::Conflict,
@@ -402,6 +416,9 @@ fn restore_source_changed(
     previous: &CanonicalState,
     path: Option<String>,
 ) -> ProtocolError {
+    if !canonical_still_is(state, previous) {
+        return score_source_changed(path);
+    }
     match apply_project_runtime_transition(state, previous, &previous.project_id) {
         Ok(()) => score_source_changed(path),
         Err(restore_error) => super::audio::graph_failed(format!(
@@ -418,24 +435,70 @@ fn restore_source_changed(
     }
 }
 
-fn rebuild_score(
-    state: &HostState,
-    writer: &mut super::open_project::ProjectWriter<'_>,
-    params: &crate::api::params::ProjectRebuildScoreParams,
-    link: bool,
-) -> Result<ScoreRebuild, ProtocolError> {
-    rebuild_score_for(state, writer, params, link, None)
+/// Canonical write access for a Score rebuild.
+///
+/// Commands prepare against a published snapshot and defer the writer until
+/// the commit; the Score watcher already holds the writer while it rebuilds
+/// from a file it judged under that lock.
+enum ScoreWrite<'w, 'a> {
+    Held(&'w mut super::open_project::ProjectWriter<'a>),
+    Deferred {
+        state: &'a HostState,
+        source: CommitSource,
+        expected: Box<CanonicalState>,
+    },
+}
+
+impl ScoreWrite<'_, '_> {
+    fn commit<T>(
+        &mut self,
+        edit: impl FnOnce(&mut super::open_project::ProjectWriter<'_>) -> Result<T, ProtocolError>,
+    ) -> Result<T, ProtocolError> {
+        match self {
+            Self::Held(writer) => edit(writer),
+            Self::Deferred {
+                state,
+                source,
+                expected,
+            } => {
+                let mut writer = state.project.write(source.clone());
+                let current = writer.project().core.canonical_state();
+                if current.project_id != expected.project_id {
+                    return Err(ProtocolError::project_conflict(
+                        &expected.project_id,
+                        &current.project_id,
+                    ));
+                }
+                if current.sequence != expected.sequence {
+                    return Err(ProtocolError::conflict(expected.sequence, current.sequence));
+                }
+                edit(&mut writer)
+            }
+        }
+    }
+}
+
+fn deferred_score_write<'a>(
+    state: &'a HostState,
+    source: CommitSource,
+    current: &CanonicalState,
+) -> ScoreWrite<'a, 'a> {
+    ScoreWrite::Deferred {
+        state,
+        source,
+        expected: Box::new(current.clone()),
+    }
 }
 
 fn rebuild_score_for(
     state: &HostState,
-    writer: &mut super::open_project::ProjectWriter<'_>,
+    write: &mut ScoreWrite<'_, '_>,
+    current: &CanonicalState,
     params: &crate::api::params::ProjectRebuildScoreParams,
     link: bool,
     linked: Option<&CreativeSession>,
 ) -> Result<ScoreRebuild, ProtocolError> {
     ensure_recording_idle(state)?;
-    let current = writer.project().core.canonical_state();
     let previous = linked.unwrap_or(&current.session);
     let mut rebuilt = if link {
         crate::score_yaml::import::link(
@@ -478,12 +541,14 @@ fn rebuild_score_for(
     };
     let committed = match rebuilt.candidate(&current.session) {
         None if current.history.score_base.as_ref() == Some(&current.history.head) => {
-            state.set_score_sync(super::state::score_sync_of(&current, diagnostics.clone()));
+            state.set_score_sync(super::state::score_sync_of(current, diagnostics.clone()));
             return Ok(result(current.sequence));
         }
-        None => writer
-            .commit(|mut app| app.adopt_head_as_score_base())
-            .map_err(|error| command_error(error.to_string()))?,
+        None => write.commit(|writer| {
+            writer
+                .commit(|mut app| app.adopt_head_as_score_base())
+                .map_err(|error| command_error(error.to_string()))
+        })?,
         Some(candidate) => {
             if rebuilt.source_changed() {
                 return Err(score_source_changed(path.clone()));
@@ -500,28 +565,28 @@ fn rebuild_score_for(
                     &work,
                     key,
                 ) {
-                    return Err(rebuild_failure(state, &current, error));
+                    return Err(rebuild_failure(state, current, error));
                 }
                 if rebuilt.source_changed() {
-                    return Err(restore_source_changed(state, &current, path));
-                }
-                if let Err(error) = state.runtime.commit_candidate_as_canonical(key) {
-                    let error = super::audio::graph_failed(format!(
-                        "Score rebuild candidate could not be promoted: {error}"
-                    ));
-                    return Err(rebuild_failure(state, &current, error));
+                    return Err(restore_source_changed(state, current, path));
                 }
             }
             let action = if link { "score.link" } else { "score.rebuild" };
-            match writer.commit(|mut app| app.commit_score(candidate, action)) {
-                Ok(committed) => committed,
-                Err(error) => {
-                    let cause = command_error(error.to_string());
-                    if !state.safe_mode {
-                        return Err(rebuild_failure(state, &current, cause));
-                    }
-                    return Err(cause);
+            match write.commit(|writer| {
+                if !state.safe_mode
+                    && let Err(error) = state.runtime.commit_candidate_as_canonical(key)
+                {
+                    return Err(super::audio::graph_failed(format!(
+                        "Score rebuild candidate could not be promoted: {error}"
+                    )));
                 }
+                writer
+                    .commit(|mut app| app.commit_score(candidate, action))
+                    .map_err(|error| command_error(error.to_string()))
+            }) {
+                Ok(committed) => committed,
+                Err(error) if state.safe_mode => return Err(error),
+                Err(error) => return Err(rebuild_failure(state, current, error)),
             }
         }
     };
@@ -556,14 +621,18 @@ pub(super) fn synchronize_score(
     state: &HostState,
     writer: &mut super::open_project::ProjectWriter<'_>,
 ) -> Result<(), ProtocolError> {
-    rebuild_score(
+    let current = writer.project().core.canonical_state();
+    let mut write = ScoreWrite::Held(writer);
+    rebuild_score_for(
         state,
-        writer,
+        &mut write,
+        &current,
         &crate::api::params::ProjectRebuildScoreParams {
             path: None,
             bindings: BTreeMap::new(),
         },
         false,
+        None,
     )?;
     Ok(())
 }
@@ -602,6 +671,7 @@ pub(super) fn apply_project_runtime_transition(
                     project_id,
                     &canonical.session,
                     &canonical.work,
+                    &state.audio.quarantined_plugin_paths(),
                 )
                 .map_err(command_error)?,
             ),

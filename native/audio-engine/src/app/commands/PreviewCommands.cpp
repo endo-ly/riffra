@@ -124,7 +124,7 @@ bool AudioCommandDispatcher::openPluginAudition(
     }
     auto loaded = std::make_unique<PluginRack>();
     if (const auto loadError =
-            loaded->load(path, sampleRate, blockSize, PluginProcessingMode::realtime, false)) {
+            loaded->load(path, {}, sampleRate, blockSize, PluginProcessingMode::realtime, false)) {
         error = loadError->scope + ": " + loadError->message;
         return false;
     }

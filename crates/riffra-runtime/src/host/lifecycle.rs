@@ -1,6 +1,9 @@
 use super::*;
 use crate::model::RuntimeStartupFinished;
 use crate::runtime::RuntimeReconciler;
+use std::time::{Duration, Instant};
+
+const SHUTDOWN_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) struct HostLifecycle {
     gate: RwLock<()>,
@@ -29,11 +32,26 @@ impl HostLifecycle {
     pub(super) fn request_shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
     }
-    fn close(&self) {
+    fn close(&self) -> bool {
         self.request_shutdown();
-        // Drain accepted work before teardown. Waiting entrants must be able to
-        // acquire the lock and reject shutdown before their threads are joined.
-        drop(self.gate.write().expect("host lifecycle lock was poisoned"));
+        let deadline = Instant::now() + SHUTDOWN_STEP_TIMEOUT;
+        loop {
+            match self.gate.try_write() {
+                Ok(guard) => {
+                    drop(guard);
+                    return true;
+                }
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    panic!("host lifecycle lock was poisoned")
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
     }
 }
 
@@ -67,7 +85,12 @@ impl DawHost {
                 Arc::clone(&events),
             )
         } else {
-            AudioSupervisor::start(&config.binaries, preferences.clone(), Arc::clone(&events))
+            AudioSupervisor::start(
+                &config.binaries,
+                preferences.clone(),
+                Arc::clone(&events),
+                Some(crate::audio::crash_breadcrumb_path(&config.data_root)),
+            )
         };
         let audio = Arc::new(audio);
         let runtime_events = Arc::clone(&events);
@@ -94,7 +117,7 @@ impl DawHost {
         );
         let state = Arc::new(HostState {
             score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
-            _lease: lease,
+            lease: Mutex::new(Some(lease)),
             identity: identity.clone(),
             data_root: config.data_root.clone(),
             project,
@@ -178,13 +201,16 @@ impl DawHost {
     /// Performs the explicit shutdown sequence for the Host.
     pub fn shutdown(&self) {
         self.state.lifecycle.request_shutdown();
+        self.state.audio.cancel_waits_for_shutdown();
+        self.state.jobs.cancel_all();
         if let Ok(mut watch) = self.score_watch.lock()
             && let Some(watch) = watch.take()
         {
-            watch.shutdown();
+            run_bounded("score-watch", move || watch.shutdown());
         }
-        self.state.audio.cancel_waits_for_shutdown();
-        self.state.lifecycle.close();
+        if !self.state.lifecycle.close() {
+            tracing::warn!("Host shutdown continued while an accepted operation was still running");
+        }
         if !self.state.safe_mode && self.state.audio.sidecar_is_ready() {
             if let Err(error) = self
                 .state
@@ -209,18 +235,48 @@ impl DawHost {
             persistence.shutdown();
         }
         self.state.event_hub.close();
+        let jobs = self.state.jobs.clone();
+        run_bounded("background-jobs", move || jobs.cancel_all_and_wait());
+        if let Ok(mut startup) = self.startup.lock()
+            && let Some(startup) = startup.take()
+        {
+            join_bounded(startup, "runtime-startup");
+        }
         if let Ok(mut control) = self.control.lock()
             && let Some(control) = control.take()
         {
             control.shutdown();
         }
-        self.state.jobs.cancel_all_and_wait();
-        if let Ok(mut startup) = self.startup.lock()
-            && let Some(startup) = startup.take()
-        {
-            let _ = startup.join();
-        }
+        self.state.release_data_root_lease();
     }
+}
+
+fn run_bounded(label: &'static str, task: impl FnOnce() + Send + 'static) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    match std::thread::Builder::new()
+        .name(format!("riffra-host-{label}-shutdown"))
+        .spawn(move || {
+            task();
+            let _ = sender.send(());
+        }) {
+        Ok(_) if receiver.recv_timeout(SHUTDOWN_STEP_TIMEOUT).is_err() => {
+            tracing::warn!(stage = label, "shutdown stage timed out");
+        }
+        Ok(_) => {}
+        Err(error) => tracing::warn!(stage = label, %error, "shutdown stage could not start"),
+    }
+}
+
+fn join_bounded(handle: std::thread::JoinHandle<()>, label: &'static str) {
+    let deadline = Instant::now() + SHUTDOWN_STEP_TIMEOUT;
+    while !handle.is_finished() {
+        if Instant::now() >= deadline {
+            tracing::warn!(stage = label, "shutdown thread timed out");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = handle.join();
 }
 
 fn queue_runtime_startup(
@@ -332,6 +388,39 @@ mod tests {
         assert!(matches!(second, Err(HostError::DataRootInUse)));
         owner.shutdown();
         drop(owner);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn shutdown_releases_the_data_root_lease_before_the_host_is_dropped() {
+        let data_root = std::env::temp_dir().join(format!(
+            "riffra-runtime-lease-release-{}-{}",
+            std::process::id(),
+            new_instance_id()
+        ));
+        let config = HostConfig {
+            data_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
+            built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
+                &data_root,
+            ),
+            safe_mode: true,
+            binaries: RuntimeBinaries::new(
+                data_root.join("riffra-audio"),
+                data_root.join("riffra-plugin-scan"),
+                data_root.join("riffra-render"),
+                data_root.join("sonalloy"),
+            ),
+        };
+        let host = DawHost::open(config.clone(), Arc::new(crate::NoopHostEventSink)).unwrap();
+
+        host.shutdown();
+
+        let reopened = DawHost::open(config, Arc::new(crate::NoopHostEventSink))
+            .expect("the Data Root lease must be released by shutdown itself");
+        reopened.shutdown();
+        drop(reopened);
+        drop(host);
         let _ = std::fs::remove_dir_all(data_root);
     }
 

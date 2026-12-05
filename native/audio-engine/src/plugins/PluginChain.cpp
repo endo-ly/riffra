@@ -79,33 +79,72 @@ bool PluginChain::load(const std::vector<PluginDeviceSpec>& values,
                        const std::vector<SidechainSendSpec>& sidechainSends,
                        const double sampleRate, const int blockSize,
                        const PluginProcessingMode mode, juce::String& error,
-                       const juce::String& runtimeRole, const DeviceLoadObserver& observer) {
+                       const juce::String& runtimeRole, const DeviceLoadObserver& observer,
+                       const PluginStepDispatch& pluginSteps,
+                       const CancellationToken* cancellation) {
     std::vector<juce::String> deviceIds;
     deviceIds.reserve(values.size());
     for (const auto& value : values) deviceIds.push_back(value.id);
     const auto targets = enabledSidechainTargets(deviceIds, sidechainSends);
     std::vector<Device> candidate;
     std::vector<juce::String> configuredTargets;
+    const auto isCancelled = [cancellation] {
+        return cancellation != nullptr && cancellation->cancelled();
+    };
+    // A partial candidate is destroyed through the same dispatch as the loads,
+    // so a failed or cancelled step never leaves plugin instances to be
+    // released from another thread.
+    const auto discardCandidate = [&candidate, &pluginSteps] {
+        if (candidate.empty()) return;
+        runPluginStep(pluginSteps, [&candidate] { candidate.clear(); });
+    };
     for (const auto& value : values) {
+        if (isCancelled()) {
+            error = kLoadCancelledMessage;
+            discardCandidate();
+            return false;
+        }
         const auto& id = value.id;
         const auto& path = value.path;
         if (id.isEmpty() || path.isEmpty()) {
             error = "Plugin Chain devices require an id and path.";
+            discardCandidate();
             return false;
         }
         const auto sidechain = std::find(targets.begin(), targets.end(), id) != targets.end();
         const PluginLoadObserver report = [&](LoadPhase phase) {
             if (observer) observer(id, path, phase);
         };
-        auto rack = std::make_unique<PluginRack>();
-        if (const auto loadError =
-                rack->load(path, sampleRate, blockSize, mode, sidechain, report)) {
-            error = runtimeRole + " device " + id + " failed at " + loadError->scope + ": " +
-                    loadError->message;
+        std::unique_ptr<PluginRack> rack;
+        juce::String failure;
+        auto stepCancelled = false;
+        runPluginStep(pluginSteps, [&] {
+            auto loaded = std::make_unique<PluginRack>();
+            if (const auto loadError =
+                    loaded->load(path, id, sampleRate, blockSize, mode, sidechain, report)) {
+                failure = runtimeRole + " device " + id + " failed at " + loadError->scope + ": " +
+                          loadError->message;
+                return;
+            }
+            if (isCancelled()) {
+                stepCancelled = true;
+                return;
+            }
+            if (!loaded->applyPersistedState(value.state, failure, report)) {
+                const auto stateError = failure;
+                failure = runtimeRole + " device " + id + " failed at stateApply: " + stateError;
+                return;
+            }
+            rack = std::move(loaded);
+        });
+        if (stepCancelled) {
+            error = kLoadCancelledMessage;
+            discardCandidate();
             return false;
         }
-        if (!rack->applyPersistedState(value.state, error, report)) {
-            error = runtimeRole + " device " + id + " failed at stateApply: " + error;
+        if (rack == nullptr) {
+            error = failure;
+            discardCandidate();
             return false;
         }
         const auto capability = rack->status().sidechain;
@@ -117,6 +156,11 @@ bool PluginChain::load(const std::vector<PluginDeviceSpec>& values,
         }
         candidate.push_back(std::move(device));
         report(LoadPhase::deviceReady);
+    }
+    if (isCancelled()) {
+        error = kLoadCancelledMessage;
+        discardCandidate();
+        return false;
     }
     std::sort(configuredTargets.begin(), configuredTargets.end());
     configuredTargets.erase(std::unique(configuredTargets.begin(), configuredTargets.end()),

@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 
 pub(crate) struct HostState {
     pub(super) score_sync: Mutex<crate::api::output::ScoreSyncStatus>,
-    pub(super) _lease: DataRootLease,
+    pub(super) lease: Mutex<Option<DataRootLease>>,
     pub(super) identity: HostIdentity,
     pub(crate) data_root: PathBuf,
     pub(crate) project: super::open_project::ProjectCell,
@@ -107,6 +107,14 @@ impl HostState {
         &self.identity
     }
 
+    /// Releases the Data Root lease so another Host can open the root even
+    /// while background owners still hold a state reference.
+    pub(super) fn release_data_root_lease(&self) {
+        if let Ok(mut lease) = self.lease.lock() {
+            lease.take();
+        }
+    }
+
     pub(crate) fn subscribe_events(&self) -> Option<HostEventSubscription> {
         self.event_hub.subscribe()
     }
@@ -171,7 +179,7 @@ impl HostState {
         let events: SharedHostEventSink = event_hub.clone();
         let runtime = Arc::new(RuntimeReconciler::new(Arc::new(audio.clone())).unwrap());
         Arc::new(Self {
-            _lease: lease,
+            lease: Mutex::new(Some(lease)),
             score_sync: Mutex::new(initial_score_sync(
                 &crate::test_support::app_core("", session.clone(), 0).canonical_state(),
             )),

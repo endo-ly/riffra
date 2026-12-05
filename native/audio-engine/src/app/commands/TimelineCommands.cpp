@@ -26,10 +26,14 @@ void AudioCommandDispatcher::handle(const WaitForTimelineIdleCommand& command,
 
 void AudioCommandDispatcher::handle(const PrepareTimelineSnapshotCommand& command,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(responder,
-                                "Another Arrangement Graph is still loading a VST3. The current "
-                                "runtime remains available."))
+    if (timelineOperationRunning.load(std::memory_order_acquire)) {
+        context.timelineEngine.cancelSnapshotLoad();
+        responder.fail("timelineBusy",
+                       "A newer Arrangement Graph supersedes the load in progress. The current "
+                       "runtime remains available.",
+                       "runtime.timeline.prepare");
         return;
+    }
     auto* device = context.deviceController.manager().getCurrentAudioDevice();
     const auto blockSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 0;
     const auto sampleRate = context.pipeline.getSampleRate();
@@ -39,9 +43,9 @@ void AudioCommandDispatcher::handle(const PrepareTimelineSnapshotCommand& comman
     const auto submitted = context.runtimeLifecycle.submitLoad([this, snapshot = command.snapshot,
                                                                 pending, sampleRate, blockSize] {
         juce::String timelineError;
-        bool loaded = false;
+        auto result = SnapshotLoadResult::failed;
         try {
-            loaded = context.timelineEngine.loadSnapshot(
+            result = context.timelineEngine.loadSnapshot(
                 snapshot, context.formatManager, sampleRate, blockSize, timelineError, false,
                 [pending](const LoadProgressSpec& progress) { pending->progress(progress); });
         } catch (const std::exception& exception) {
@@ -51,8 +55,10 @@ void AudioCommandDispatcher::handle(const PrepareTimelineSnapshotCommand& comman
             timelineError = "Arrangement VST3 loading failed with an unknown exception.";
         }
         timelineOperationRunning.store(false, std::memory_order_release);
-        if (loaded)
+        if (result == SnapshotLoadResult::prepared)
             pending->respond(TimelineAckSpec{});
+        else if (result == SnapshotLoadResult::cancelled)
+            pending->fail("timelineBusy", timelineError, "runtime.timeline.prepare");
         else
             pending->fail("timeline", timelineError, "runtime.timeline.prepare");
     });

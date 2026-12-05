@@ -23,6 +23,7 @@
 #include "TrackRuntime.h"
 #include "automation/AutomationRuntime.h"
 #include "concurrency/BoundedMpmcQueue.h"
+#include "concurrency/CancellationToken.h"
 #include "concurrency/RealtimeCommandQueue.h"
 #include "concurrency/SeqLockFrame.h"
 #include "contract/ExecutionGraph.h"
@@ -31,12 +32,23 @@
 #include "instruments/InstrumentRuntime.h"
 #include "instruments/SonalloyInstrumentRuntime.h"
 #include "plugins/PluginChain.h"
+#include "plugins/PluginThreadDispatch.h"
 #include "recording/ArrangementCaptureSink.h"
 #include "recording/RecordingCaptureRuntime.h"
 
 namespace riffra {
 
 struct RecordingConfiguration;
+
+/// Outcome of preparing one Arrangement Graph snapshot.
+enum class SnapshotLoadResult {
+    /// The graph is prepared (and committed when the caller asked for it).
+    prepared,
+    /// Preparation stopped at a plugin step boundary; nothing was published.
+    cancelled,
+    /// Preparation failed; nothing was published.
+    failed,
+};
 
 class AudioRenderPipeline;
 class TimelineEngineTestPeer;
@@ -106,10 +118,21 @@ public:
     /// Audio owner, after all track workers complete the callback.
     void closeTrackLoadWindow() noexcept;
 
-    // Graph preparation. Message thread.
-    bool loadSnapshot(const TimelineSnapshotSpec& snapshot, juce::AudioFormatManager& formats,
-                      double outputSampleRate, int maximumBlockSize, juce::String& error,
-                      bool commitImmediately = true, const LoadObserver& observer = {});
+    // Graph preparation. Lifecycle worker when the engine serves; message
+    // thread in offline rendering and tests.
+    /// Installs the dispatcher that runs each VST3 lifecycle step on the
+    /// message thread. Graph preparation itself stays on the calling thread.
+    /// Install it before the engine starts serving work.
+    void setPluginStepDispatch(PluginStepDispatch dispatch);
+    /// Cancels the in-flight graph preparation between plugin steps. The
+    /// committed graph keeps playing; the partial graph is discarded.
+    void cancelSnapshotLoad() noexcept;
+    [[nodiscard]] SnapshotLoadResult loadSnapshot(const TimelineSnapshotSpec& snapshot,
+                                                  juce::AudioFormatManager& formats,
+                                                  double outputSampleRate, int maximumBlockSize,
+                                                  juce::String& error,
+                                                  bool commitImmediately = true,
+                                                  const LoadObserver& observer = {});
     RealtimeRequest commitPreparedSnapshot(juce::String& error);
     void discardPreparedSnapshot() noexcept;
     [[nodiscard]] bool preparedOwnerReusesRuntimeDevices(const EffectOwnerSpec& deviceOwner) const;
@@ -413,6 +436,10 @@ private:
     juce::TimeSliceThread readAheadThread{"Riffra timeline read-ahead"};
     SonalloyInstrumentRuntime::CompiledCache instrumentCache;
     bool offlineMode = false;
+    /// Guards the active preparation token; see cancelSnapshotLoad().
+    mutable std::mutex snapshotLoadMutex;
+    std::shared_ptr<CancellationToken> activeSnapshotLoad;
+    PluginStepDispatch pluginStepDispatch;
     struct OutputCapture final {
         TrackRuntime* track = nullptr;
         MixerChannel* bus = nullptr;

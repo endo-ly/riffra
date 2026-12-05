@@ -319,6 +319,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
 function audioStatusSignature(status: AudioStatus): string {
   return JSON.stringify([
     status.state,
+    status.muteReasons,
     status.driver,
     status.inputDevice,
     status.inputChannel,

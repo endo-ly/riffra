@@ -801,13 +801,17 @@ class FakeNativeControls {
         return Promise.resolve(this.runtimeProjection);
       case 'getRuntimeProjectionStatus':
         return Promise.resolve(this.runtimeProjection);
-      case 'setEmergencyMute':
-        this.emergencyMuteRequests.push(Boolean(arguments_[0]));
+      case 'setEmergencyMute': {
+        const muted = Boolean(arguments_[0]);
+        this.emergencyMuteRequests.push(muted);
+        const muteReasons = muted ? this.audio.muteReasons | 1 : this.audio.muteReasons & ~1;
         this.audio = {
           ...this.audio,
-          state: arguments_[0] ? 'muted' : 'ready',
+          muteReasons,
+          state: muteReasons !== 0 ? 'muted' : 'ready',
         };
         return Promise.resolve(this.audio);
+      }
       case 'resetFeedbackProtection':
         this.audio = { ...this.audio, feedbackSuspected: false, state: 'ready' };
         return Promise.resolve(this.audio);

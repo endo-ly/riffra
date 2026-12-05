@@ -22,14 +22,15 @@ void prepareStageGraph(PreparedTimeline& graph) {
     graph.outputSampleRate = 48'000.0;
 }
 
-/// A monitored Audio Track with the buffers one live stage entry processes.
-Track* addMonitoredTrack(PreparedTimeline& graph) {
+/// A Track with the buffers one live stage entry processes.
+Track* addStageTrack(PreparedTimeline& graph, const bool instrumentTrack, const bool monitorInput) {
     auto track = std::make_unique<Track>();
     track->id = "track:" + juce::String(static_cast<int>(graph.tracks.size()));
     track->runtime = std::make_unique<TrackRuntime>();
     auto& runtime = *track->runtime;
-    runtime.monitorInput = true;
-    runtime.audioInputChannel = 0;
+    runtime.instrumentTrack = instrumentTrack;
+    runtime.monitorInput = monitorInput;
+    runtime.audioInputChannel = monitorInput ? 0 : -1;
     runtime.liveInputBuffer.setSize(2, kStageBlockSize);
     runtime.liveInputBuffer.clear();
     runtime.processedBuffer.setSize(2, kStageBlockSize);
@@ -43,11 +44,17 @@ Track* addMonitoredTrack(PreparedTimeline& graph) {
     return raw;
 }
 
+/// A monitored Audio Track with the buffers one live stage entry processes.
+Track* addMonitoredTrack(PreparedTimeline& graph) { return addStageTrack(graph, false, true); }
+
 bool addTestProcessor(Track& track, ProcessorTrace& trace, juce::String& error) {
     return TimelineEngineTestPeer::addChainDevice(track.runtime->effects(), "effect:test",
                                                   std::make_unique<TestProcessor>(trace), 48'000.0,
                                                   kStageBlockSize, error);
 }
+
+/// An Instrument Track without an assigned instrument has no live work.
+Track* addIdleInstrumentTrack(PreparedTimeline& graph) { return addStageTrack(graph, true, false); }
 
 TrackStageJob liveStageJob(const PreparedTimeline& graph) {
     return {TrackStageKind::live, &graph, 0, 0, kStageBlockSize, 1.0f, 0.0f, false};
@@ -153,6 +160,49 @@ TEST(TrackProcessingPoolTest, ProcessesAStageLargerThanTheDispatchOrder) {
 
     // Assert
     for (const auto* track : stage) EXPECT_EQ(track->runtime->windowProcessingCount, 1u);
+}
+
+TEST(TrackProcessingPoolTest, FiltersLiveStageEntriesForIdleSingleAndMultiActiveWork) {
+    PreparedTimeline graph;
+    prepareStageGraph(graph);
+    std::vector<Track*> stage;
+    std::array<ProcessorTrace, 4> idleTraces;
+    for (auto& trace : idleTraces) {
+        auto* track = addIdleInstrumentTrack(graph);
+        juce::String error;
+        ASSERT_TRUE(addTestProcessor(*track, trace, error)) << error;
+        stage.push_back(track);
+    }
+
+    TrackProcessingPool pool(3);
+    const auto dispatchStage = [&] {
+        pool.beginDispatch();
+        pool.run(stage, liveStageJob(graph));
+        pool.endDispatch();
+    };
+
+    dispatchStage();
+    for (const auto& trace : idleTraces) EXPECT_EQ(trace.processBlockCount, 0);
+
+    auto* firstLive = addMonitoredTrack(graph);
+    ProcessorTrace firstTrace;
+    juce::String error;
+    ASSERT_TRUE(addTestProcessor(*firstLive, firstTrace, error)) << error;
+    std::thread::id processedThread;
+    firstTrace.onProcess = [&processedThread] { processedThread = std::this_thread::get_id(); };
+    stage.push_back(firstLive);
+    dispatchStage();
+    EXPECT_EQ(firstTrace.processBlockCount, 1);
+    EXPECT_EQ(processedThread, std::this_thread::get_id());
+
+    auto* secondLive = addMonitoredTrack(graph);
+    ProcessorTrace secondTrace;
+    ASSERT_TRUE(addTestProcessor(*secondLive, secondTrace, error)) << error;
+    stage.push_back(secondLive);
+    dispatchStage();
+    EXPECT_EQ(firstTrace.processBlockCount, 2);
+    EXPECT_EQ(secondTrace.processBlockCount, 1);
+    for (const auto& trace : idleTraces) EXPECT_EQ(trace.processBlockCount, 0);
 }
 
 TEST(TrackProcessingPoolTest, ReportsClosedWindowLoadsInGraphOrder) {

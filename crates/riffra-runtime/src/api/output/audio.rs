@@ -369,12 +369,16 @@ pub struct RuntimeProjectionStatus {
     pub last_error_code: Option<String>,
 }
 
-/// Resources missing from an executable projection.
+/// Resources missing or quarantined in an executable projection.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectionDiagnostics {
     pub unavailable_clip_ids: Vec<String>,
     pub missing_device_ids: Vec<String>,
+    /// Devices whose plugin crashed the live audio engine and stays bypassed
+    /// for the rest of this Runtime session.
+    #[serde(default)]
+    pub quarantined_device_ids: Vec<String>,
 }
 
 /// Last completed native load boundary; repeated transport heartbeats are not progress.

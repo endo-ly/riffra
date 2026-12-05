@@ -420,7 +420,7 @@ control_commands! {
         EffectRemove = "effect.remove" (DeviceParams) -> ArrangementMutation, mutation(batch), project;
         EffectReorder = "effect.reorder" (EffectReorderParams) -> ArrangementMutation, mutation(batch), project;
         DeviceBypass = "device.bypass" (DeviceBypassParams) -> ArrangementMutation, mutation(batch), project;
-        DeviceParameterSet = "device.parameter.set" (DeviceParameterSetParams) -> DeviceParameterMutation, mutation(batch), project;
+        DeviceParameterSet = "device.parameter.set" (DeviceParameterSetParams) -> DeviceParameterMutation, mutation(batch), project(long);
         MissingRelink = "missing.relink" (MissingRelinkParams) -> ArrangementMutation, mutation, project;
         MissingDisablePlugin = "missing.disable-plugin" (DeviceIdParams) -> ArrangementMutation, mutation, project;
         MissingReplacePlugin = "missing.replace-plugin" (MissingPluginReplaceParams) -> ArrangementMutation, mutation, project(long);
@@ -433,11 +433,11 @@ control_commands! {
         ProjectRename = "project.rename" (ProjectRenameParams) -> ProjectState, project;
         ProjectImport = "project.import" (ProjectImportParams) -> ProjectActivation, project;
         ProjectImportScore = "project.import-score" (ProjectImportScoreParams) -> ProjectActivation, project;
-        ProjectRebuildScore = "project.rebuild-score" (ProjectRebuildScoreParams) -> ScoreRebuild, project;
+        ProjectRebuildScore = "project.rebuild-score" (ProjectRebuildScoreParams) -> ScoreRebuild, project(long);
         ProjectRestoreScore = "project.restore-score" (EmptyParams) -> ScoreRestore, project;
         MusicExportMidi = "music.export-midi" (MidiExportParams) -> MidiExport, project;
         ProjectExport = "project.export" (ProjectExportParams) -> ProjectExport, project;
-        ProjectExportScore = "project.export-score" (ProjectExportScoreParams) -> ScoreExport, project;
+        ProjectExportScore = "project.export-score" (ProjectExportScoreParams) -> ScoreExport, project(long);
         ProjectExportVisual = "project.export-visual" (ProjectExportVisualParams) -> VisualExport, project;
         ProjectVisualSnapshot = "project.visual-snapshot" (EmptyParams) -> VisualSnapshot, project;
     }
@@ -448,7 +448,7 @@ control_commands! {
         HostShutdown = "host.shutdown" (EmptyParams) -> Ok, host;
 
         RuntimeProjectionGet = "audio.projection.get" (EmptyParams) -> RuntimeProjection, project;
-        RuntimeProjectionRetry = "audio.projection.retry" (EmptyParams) -> RuntimeProjection, project;
+        RuntimeProjectionRetry = "audio.projection.retry" (EmptyParams) -> RuntimeProjection, project(long);
         TransportPlay = "transport.play" (EmptyParams) -> Ok, project;
         TransportPause = "transport.pause" (EmptyParams) -> Ok, project;
         TransportStop = "transport.stop" (EmptyParams) -> Ok, project;
@@ -501,18 +501,18 @@ control_commands! {
         RigStart = "rig.start" (RigIdParams) -> RigState, host;
         RigStop = "rig.stop" (EmptyParams) -> RigState, host;
         RigEditorOpen = "rig.editor.open" (RigEditorOpenParams) -> Ok, host;
-        DeviceInspect = "device.inspect" (DeviceParams) -> DeviceInspection, project;
-        DeviceParameterList = "device.parameter.list" (DeviceParams) -> DeviceParameters, project;
-        DeviceParameterGet = "device.parameter.get" (DeviceParameterGetParams) -> DeviceParameter, project;
-        DeviceParameterFormat = "device.parameter.format" (DeviceParameterFormatParams) -> DeviceParameterText, project;
-        PluginPresetList = "plugin.preset.list" (DeviceParams) -> PluginPresets, project;
-        PluginPresetGet = "plugin.preset.get" (DeviceParams) -> PluginPreset, project;
-        PluginPresetSet = "plugin.preset.set" (PluginPresetSetParams) -> ArrangementMutation, project;
-        PluginStateGet = "plugin.state.get" (DeviceParams) -> PluginState, project;
-        PluginStateSet = "plugin.state.set" (PluginStateSetParams) -> ArrangementMutation, project;
-        PluginStateInspect = "plugin.state.inspect" (DeviceParams) -> PluginStateInspection, project;
-        PluginStateRead = "plugin.state.read" (PluginStateReadParams) -> PluginStateRead, project;
-        PluginStatePatch = "plugin.state.patch" (PluginStatePatchParams) -> ArrangementMutation, project;
+        DeviceInspect = "device.inspect" (DeviceParams) -> DeviceInspection, project(long);
+        DeviceParameterList = "device.parameter.list" (DeviceParams) -> DeviceParameters, project(long);
+        DeviceParameterGet = "device.parameter.get" (DeviceParameterGetParams) -> DeviceParameter, project(long);
+        DeviceParameterFormat = "device.parameter.format" (DeviceParameterFormatParams) -> DeviceParameterText, project(long);
+        PluginPresetList = "plugin.preset.list" (DeviceParams) -> PluginPresets, project(long);
+        PluginPresetGet = "plugin.preset.get" (DeviceParams) -> PluginPreset, project(long);
+        PluginPresetSet = "plugin.preset.set" (PluginPresetSetParams) -> ArrangementMutation, project(long);
+        PluginStateGet = "plugin.state.get" (DeviceParams) -> PluginState, project(long);
+        PluginStateSet = "plugin.state.set" (PluginStateSetParams) -> ArrangementMutation, project(long);
+        PluginStateInspect = "plugin.state.inspect" (DeviceParams) -> PluginStateInspection, project(long);
+        PluginStateRead = "plugin.state.read" (PluginStateReadParams) -> PluginStateRead, project(long);
+        PluginStatePatch = "plugin.state.patch" (PluginStatePatchParams) -> ArrangementMutation, project(long);
         MissingList = "missing.list" (EmptyParams) -> Missing, project;
 
         RecordStart = "record.start" (RecordStartParams) -> AudioStatus, project;

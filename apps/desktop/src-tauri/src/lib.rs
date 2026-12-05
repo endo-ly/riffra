@@ -27,7 +27,8 @@ use model::BootstrapState;
 use riffra_runtime::RuntimeBinaries;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, RunEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 struct AppState {
     pub(crate) host_connection: Arc<HostConnectionManager>,
@@ -74,9 +75,65 @@ fn monitor_shutdown_request(app: AppHandle) {
         });
 }
 
+fn initialize(app: &mut tauri::App) -> Result<(), String> {
+    let safe_mode = safe_mode_requested();
+    let data_root = app
+        .path()
+        .audio_dir()
+        .map_err(|error| format!("User Music folder is unavailable: {error}"))?
+        .join("Riffra");
+    let resources_root = app
+        .path()
+        .resource_dir()
+        .map_err(|error| format!("Application resources are unavailable: {error}"))?
+        .join("riffra-resources");
+    let built_in_instruments_root = resources_root.join("instruments").join("builtin");
+    let showcase_resources_root = resources_root.join("showcase");
+    let binaries = RuntimeBinaries::beside_current_executable()?;
+    let host_connection = HostConnectionManager::open(
+        app.handle().clone(),
+        EmbeddedHostSettings {
+            data_root,
+            built_in_instruments_root,
+            showcase_resources_root,
+            safe_mode,
+            binaries,
+        },
+    )?;
+    app.manage(AppState { host_connection });
+    monitor_shutdown_request(app.handle().clone());
+    Ok(())
+}
+
+/// Reports a startup failure to the user and exits with a non-zero status
+/// instead of panicking inside the event loop.
+fn report_startup_failure(app: &tauri::App, error: &str) {
+    eprintln!("Riffra could not start: {error}");
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    let handle = app.handle().clone();
+    let message = format!("Riffra could not start.\n\n{error}");
+    let spawned = std::thread::Builder::new()
+        .name("riffra-desktop-startup-error".into())
+        .spawn(move || {
+            handle
+                .dialog()
+                .message(message)
+                .title("Riffra")
+                .kind(MessageDialogKind::Error)
+                .blocking_show();
+            handle.exit(1);
+        });
+    if let Err(error) = spawned {
+        tracing::error!(%error, "startup failure dialog could not be shown");
+        std::process::exit(1);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = match tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::new().build())
@@ -92,32 +149,10 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            let safe_mode = safe_mode_requested();
-            let data_root = app
-                .path()
-                .audio_dir()
-                .map_err(|error| format!("User Music folder is unavailable: {error}"))?
-                .join("Riffra");
-            let resources_root = app
-                .path()
-                .resource_dir()
-                .map_err(|error| format!("Application resources are unavailable: {error}"))?
-                .join("riffra-resources");
-            let built_in_instruments_root = resources_root.join("instruments").join("builtin");
-            let showcase_resources_root = resources_root.join("showcase");
-            let binaries = RuntimeBinaries::beside_current_executable()?;
-            let host_connection = HostConnectionManager::open(
-                app.handle().clone(),
-                EmbeddedHostSettings {
-                    data_root,
-                    built_in_instruments_root,
-                    showcase_resources_root,
-                    safe_mode,
-                    binaries,
-                },
-            )?;
-            app.manage(AppState { host_connection });
-            monitor_shutdown_request(app.handle().clone());
+            if let Err(error) = initialize(app) {
+                tracing::error!(%error, "Riffra Desktop could not open its Host");
+                report_startup_failure(app, &error);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -131,6 +166,22 @@ pub fn run() {
             update_commands::check_for_app_update,
             update_commands::install_app_update
         ])
-        .run(tauri::generate_context!())
-        .expect("Riffra failed to run");
+        .build(tauri::generate_context!())
+    {
+        Ok(app) => app,
+        Err(error) => {
+            tracing::error!(%error, "Riffra Desktop could not be built");
+            eprintln!("Riffra could not start: {error}");
+            std::process::exit(1);
+        }
+    };
+    app.run(|app, event| {
+        if matches!(event, RunEvent::Exit)
+            && let Some(state) = app.try_state::<AppState>()
+        {
+            // Covers exits that never destroy a window, such as a Host-requested
+            // shutdown or an application update restart.
+            state.host_connection.shutdown();
+        }
+    });
 }
