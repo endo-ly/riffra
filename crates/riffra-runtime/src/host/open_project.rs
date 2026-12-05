@@ -23,6 +23,36 @@ impl OpenProject {
 pub(crate) struct ProjectSnapshot {
     pub(crate) canonical: CanonicalState,
     pub(crate) recovered: bool,
+    pub(crate) score_link: Option<ScoreLinkView>,
+}
+
+/// What the Score file watcher needs to know about a linked Project.
+pub(crate) struct ScoreLinkView {
+    pub(crate) path: String,
+    /// Score YAML of the score base revision, if the Project has one.
+    pub(crate) base_yaml: Option<Arc<str>>,
+    pub(crate) unreflected: bool,
+}
+
+impl ProjectSnapshot {
+    fn of(project: &OpenProject) -> Self {
+        let canonical = project.core.canonical_state();
+        let score_link = canonical
+            .session
+            .score_source
+            .as_ref()
+            .and_then(|source| source.path.clone())
+            .map(|path| ScoreLinkView {
+                path,
+                base_yaml: project.core.score_base_yaml(),
+                unreflected: canonical.history.unreflected,
+            });
+        Self {
+            canonical,
+            recovered: project.recovered,
+            score_link,
+        }
+    }
 }
 
 pub(crate) struct ProjectCell {
@@ -32,11 +62,7 @@ pub(crate) struct ProjectCell {
 
 impl ProjectCell {
     pub(crate) fn new(project: OpenProject) -> Self {
-        let canonical = project.core.canonical_state();
-        let published = Arc::new(ProjectSnapshot {
-            canonical,
-            recovered: project.recovered,
-        });
+        let published = Arc::new(ProjectSnapshot::of(&project));
         Self {
             writer: Mutex::new(project),
             published: RwLock::new(published),
@@ -118,10 +144,7 @@ impl ProjectWriter<'_> {
     }
 
     fn publish(&self) -> Arc<ProjectSnapshot> {
-        let snapshot = Arc::new(ProjectSnapshot {
-            canonical: self.project.core.canonical_state(),
-            recovered: self.project.recovered,
-        });
+        let snapshot = Arc::new(ProjectSnapshot::of(&self.project));
         *self
             .cell
             .published

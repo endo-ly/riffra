@@ -46,11 +46,12 @@ pub(crate) struct HostState {
 pub(crate) fn initial_score_sync(
     canonical: &CanonicalState,
 ) -> crate::api::output::ScoreSyncStatus {
-    synced_score_sync(canonical, Vec::new())
+    score_sync_of(canonical, Vec::new())
 }
 
-/// Reports a linked Score as synchronized with its candidate diagnostics.
-pub(crate) fn synced_score_sync(
+/// Reports a linked Score as synchronized, or unreflected when the Project holds
+/// changes the Score file does not have, with its candidate diagnostics.
+pub(crate) fn score_sync_of(
     canonical: &CanonicalState,
     diagnostics: Vec<crate::api::output::ScoreDiagnostic>,
 ) -> crate::api::output::ScoreSyncStatus {
@@ -62,10 +63,12 @@ pub(crate) fn synced_score_sync(
         };
     };
     crate::api::output::ScoreSyncStatus {
-        state: if source.path.is_some() {
-            crate::api::output::ScoreSyncState::Synced
-        } else {
+        state: if source.path.is_none() {
             crate::api::output::ScoreSyncState::Unlinked
+        } else if canonical.history.unreflected {
+            crate::api::output::ScoreSyncState::Unreflected
+        } else {
+            crate::api::output::ScoreSyncState::Synced
         },
         project_id: Some(canonical.project_id.clone()),
         path: source.path.clone(),

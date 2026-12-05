@@ -318,6 +318,11 @@ pub enum ScoreSyncState {
     Unlinked,
     /// The stored Score matches the linked file.
     Synced,
+    /// The Project holds changes the Score file does not have yet.
+    Unreflected,
+    /// The Score file changed while the Project holds changes the file does not
+    /// have, so the file is not applied.
+    Held,
     /// A changed Score file is being read and applied.
     Reading,
     /// The linked file could not be read or applied.

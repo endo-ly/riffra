@@ -179,6 +179,12 @@ impl AppCore {
         }
     }
 
+    /// Returns the Score YAML the score base revision was built from.
+    pub fn score_base_yaml(&self) -> Option<Arc<str>> {
+        let source = self.history.score_base_session()?.score_source.as_ref()?;
+        Some(Arc::clone(&source.yaml))
+    }
+
     /// Returns the line of revisions and the score base.
     pub fn history_index(&self) -> &HistoryIndex {
         self.history.index()

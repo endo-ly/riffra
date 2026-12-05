@@ -3,4 +3,4 @@
 /**
  * Whether the active Project is synchronized with its linked Score file.
  */
-export type ScoreSyncState = "unlinked" | "synced" | "reading" | "failed";
+export type ScoreSyncState = "unlinked" | "synced" | "unreflected" | "held" | "reading" | "failed";
