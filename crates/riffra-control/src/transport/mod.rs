@@ -167,13 +167,7 @@ pub fn cancel_synchronous_io(thread: &std::thread::JoinHandle<()>) {
 pub fn connect(endpoint: &LocalControlEndpoint) -> Result<Box<dyn ReadWrite>, TransportError> {
     match endpoint {
         #[cfg(windows)]
-        LocalControlEndpoint::WindowsNamedPipe { name } => {
-            let stream = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(name)?;
-            Ok(Box::new(stream))
-        }
+        LocalControlEndpoint::WindowsNamedPipe { name } => Ok(Box::new(windows::connect(name)?)),
         #[cfg(unix)]
         LocalControlEndpoint::UnixSocket { path } => {
             Ok(Box::new(std::os::unix::net::UnixStream::connect(path)?))

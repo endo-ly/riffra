@@ -19,13 +19,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use ts_rs::TS;
 
 const EVENT_BUFFER_LIMIT: usize = 512;
+
+/// Time shutdown waits for an in-flight Host command before letting the
+/// process exit without a graceful Host teardown.
+const SHUTDOWN_BARRIER_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The kind of Host currently used by the Desktop shell.
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, TS)]
@@ -1060,11 +1064,15 @@ impl HostConnectionManager {
     }
 
     /// Shuts down only the Host owned by this Desktop process.
+    ///
+    /// The wait for in-flight commands is bounded so a destroyed window can
+    /// never leave the Desktop process as a zombie behind one stuck command.
     pub fn shutdown(&self) {
         let Ok(_switch) = self.switch_mutex.lock() else {
             return;
         };
-        let Ok(_write) = self.operation_barrier.write() else {
+        let Some(_write) = acquire_shutdown_barrier(&self.operation_barrier) else {
+            tracing::warn!("Desktop shutdown continued while a Host command was still running");
             return;
         };
         let Ok(mut active) = self.active.write() else {
@@ -1191,6 +1199,22 @@ fn protocol_violation(message: impl Into<String>) -> NativeCommandError {
         code: "commandFailed".into(),
         message: message.into(),
         details: Some(json!({"kind": "protocolViolation"})),
+    }
+}
+
+fn acquire_shutdown_barrier(barrier: &RwLock<()>) -> Option<RwLockWriteGuard<'_, ()>> {
+    let deadline = Instant::now() + SHUTDOWN_BARRIER_TIMEOUT;
+    loop {
+        match barrier.try_write() {
+            Ok(guard) => return Some(guard),
+            Err(std::sync::TryLockError::Poisoned(_)) => return None,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 }
 

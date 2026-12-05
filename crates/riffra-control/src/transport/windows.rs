@@ -2,12 +2,13 @@ use std::fs::File;
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr::null_mut;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use windows_sys::Win32::Foundation::GENERIC_ALL;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, HLOCAL,
-    INVALID_HANDLE_VALUE, LocalFree,
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+    ERROR_SEM_TIMEOUT, GetLastError, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION,
@@ -21,6 +22,7 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    WaitNamedPipeW,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -29,9 +31,13 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 /// chunks and does not bound a frame.
 const PIPE_BUFFER_SIZE: u32 = 64 * 1024;
 
+/// Time a client spends waiting for a free pipe instance before giving up.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Blocking listener for one user-scoped Windows Named Pipe.
 pub struct NamedPipeListener {
     pipe_name: Vec<u16>,
+    security: PipeSecurity,
     pending_instance: Option<File>,
 }
 
@@ -40,6 +46,7 @@ impl NamedPipeListener {
     pub fn bind(pipe_name: &str) -> io::Result<Self> {
         let mut listener = Self {
             pipe_name: wide(pipe_name),
+            security: PipeSecurity::new()?,
             pending_instance: None,
         };
         listener.pending_instance = Some(listener.create_instance()?);
@@ -53,19 +60,25 @@ impl NamedPipeListener {
             None => self.create_instance()?,
         };
         let connected = unsafe { ConnectNamedPipe(stream.as_raw_handle() as _, null_mut()) };
-        if connected != 0 {
-            return Ok(stream);
-        }
-        let error = unsafe { GetLastError() };
-        if error == ERROR_PIPE_CONNECTED {
-            Ok(stream)
+        let result = if connected != 0 {
+            Ok(())
         } else {
-            Err(io::Error::from_raw_os_error(error as i32))
+            let error = unsafe { GetLastError() };
+            if error == ERROR_PIPE_CONNECTED {
+                Ok(())
+            } else {
+                Err(io::Error::from_raw_os_error(error as i32))
+            }
+        };
+        if result.is_ok() {
+            // Replenish before returning so the next client never finds the pipe
+            // without a listening instance while this connection is served.
+            self.pending_instance = self.create_instance().ok();
         }
+        result.map(|()| stream)
     }
 
     fn create_instance(&self) -> io::Result<File> {
-        let security = PipeSecurity::new()?;
         let handle = unsafe {
             CreateNamedPipeW(
                 self.pipe_name.as_ptr(),
@@ -75,7 +88,7 @@ impl NamedPipeListener {
                 PIPE_BUFFER_SIZE,
                 PIPE_BUFFER_SIZE,
                 0,
-                &security.attributes,
+                &self.security.attributes,
             )
         };
         if handle == INVALID_HANDLE_VALUE {
@@ -83,6 +96,43 @@ impl NamedPipeListener {
         }
         // SAFETY: CreateNamedPipeW returned a valid owned handle. File closes it.
         Ok(unsafe { File::from_raw_handle(handle as _) })
+    }
+}
+
+/// Opens one client connection, waiting while every pipe instance is serving
+/// another client.
+pub(super) fn connect(pipe_name: &str) -> io::Result<File> {
+    let wide_name = wide(pipe_name);
+    let deadline = Instant::now() + CONNECT_TIMEOUT;
+    loop {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(pipe_name)
+        {
+            Ok(stream) => return Ok(stream),
+            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        format!("named pipe {pipe_name} stayed busy for {CONNECT_TIMEOUT:?}"),
+                    ));
+                }
+                // `ERROR_SEM_TIMEOUT` only means no instance became free within
+                // this slice, so keep waiting with the remaining budget. Clamp
+                // to >= 1 ms because Win32 treats 0 as NMPWAIT_USE_DEFAULT_WAIT.
+                let wait_ms = remaining.as_millis().clamp(1, u32::MAX as u128) as u32;
+                let waited = unsafe { WaitNamedPipeW(wide_name.as_ptr(), wait_ms) };
+                if waited == 0 {
+                    let error = io::Error::last_os_error();
+                    if error.raw_os_error() != Some(ERROR_SEM_TIMEOUT as i32) {
+                        return Err(error);
+                    }
+                }
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -125,6 +175,11 @@ impl Drop for PipeSecurity {
         }
     }
 }
+
+// SAFETY: the descriptor is owned by this value, is only read by
+// `CreateNamedPipeW` on the thread that owns the listener, and is freed on
+// drop without being shared.
+unsafe impl Send for PipeSecurity {}
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
@@ -202,7 +257,7 @@ mod tests {
     use super::*;
     use crate::transport::{connect, read_frame, write_frame};
     use serde_json::Value;
-    use std::{thread, time::Duration};
+    use std::thread;
 
     #[test]
     fn named_pipe_round_trips_and_accepts_reconnect() {
@@ -223,21 +278,58 @@ mod tests {
 
         let endpoint = crate::LocalControlEndpoint::WindowsNamedPipe { name };
         for expected in [1, 2] {
-            let mut client = (0..200)
-                .find_map(|_| match connect(&endpoint) {
-                    Ok(stream) => Some(stream),
-                    Err(_) => {
-                        thread::sleep(Duration::from_millis(5));
-                        None
-                    }
-                })
-                .expect("named pipe client should connect");
+            let mut client = connect(&endpoint).expect("named pipe client should connect");
             write_frame(&mut client, &serde_json::json!({"request": expected})).unwrap();
             let response: Value = read_frame(&mut client).unwrap();
             assert_eq!(response["request"], expected);
         }
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn concurrent_clients_connect_without_retrying() {
+        // Arrange
+        const CLIENTS: u64 = 8;
+        let name = crate::pipe_name(&format!(
+            "test-concurrent-{}-{}",
+            std::process::id(),
+            crate::new_instance_id()
+        ));
+        let mut listener = NamedPipeListener::bind(&name).unwrap();
+        let server = thread::spawn(move || {
+            let mut served = Vec::new();
+            for _ in 0..CLIENTS {
+                let mut stream = listener.accept().unwrap();
+                let request: Value = read_frame(&mut stream).unwrap();
+                served.push(request["client"].as_u64().unwrap());
+                write_frame(&mut stream, &request).unwrap();
+            }
+            served
+        });
+        let endpoint = crate::LocalControlEndpoint::WindowsNamedPipe { name };
+
+        // Act
+        let clients: Vec<_> = (0..CLIENTS)
+            .map(|client| {
+                let endpoint = endpoint.clone();
+                thread::spawn(move || {
+                    let mut stream =
+                        connect(&endpoint).expect("client should connect without retrying");
+                    write_frame(&mut stream, &serde_json::json!({"client": client})).unwrap();
+                    let response: Value = read_frame(&mut stream).unwrap();
+                    assert_eq!(response["client"], client);
+                })
+            })
+            .collect();
+        for client in clients {
+            client.join().unwrap();
+        }
+
+        // Assert
+        let mut served = server.join().unwrap();
+        served.sort_unstable();
+        assert_eq!(served, (0..CLIENTS).collect::<Vec<_>>());
     }
 
     #[test]
