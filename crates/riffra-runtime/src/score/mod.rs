@@ -694,7 +694,8 @@ pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
         })
 }
 
-fn tick_position(
+/// Returns the form section, occurrence, bar, and step of a tick.
+pub(crate) fn tick_position(
     tick: u64,
     sections: &[Occurrence],
     ticks_per_beat: u16,

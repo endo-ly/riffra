@@ -7,5 +7,6 @@ pub(crate) mod export;
 pub(crate) mod import;
 
 pub(crate) mod linked;
+pub(crate) mod locate;
 mod parameters;
 mod plugin_source;
