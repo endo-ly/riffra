@@ -19,7 +19,8 @@ export interface HistorySliceData {
 }
 
 export interface HistorySlice extends HistorySliceData {
-  refreshList(): Promise<void>;
+  refreshList(options?: { loadDiff?: boolean }): Promise<void>;
+  ensureSelectedDiff(): void;
   selectRow(rowId: string): void;
   toggleRun(runKey: string): void;
   selectGroup(index: number | null): void;
@@ -104,7 +105,7 @@ export function createHistorySlice(
       diffRequest += 1;
       update(initialHistoryData());
     },
-    async refreshList() {
+    async refreshList(options) {
       const generation = scopeGeneration();
       const serial = ++listRequest;
       update({ listLoading: true, listError: null });
@@ -142,11 +143,19 @@ export function createHistorySlice(
           selectedRowId: nextSelectedRowId,
           ...(diffChanged ? { selectedGroupIndex: null } : {}),
         });
-        ensureDiffForRow(selectedRow);
+        if (options?.loadDiff !== false) {
+          ensureDiffForRow(selectedRow);
+        }
       } catch (error: unknown) {
         if (scopeGeneration() !== generation || serial !== listRequest) return;
         update({ listLoading: false, listError: errorText(error) });
       }
+    },
+    ensureSelectedDiff() {
+      const state = get();
+      if (!state.list || state.selectedRowId === null) return;
+      const rows = buildRevisionRows(state.list, state.expandedRuns);
+      ensureDiffForRow(rows.find((row) => row.id === state.selectedRowId));
     },
     selectRow(rowId) {
       const state = get();

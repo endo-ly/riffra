@@ -50,9 +50,17 @@ describe('history slice', () => {
 
     store.getState().workspace.toggleLowerView('mixer');
     expect(store.getState().history.selectedGroupIndex).toBeNull();
+
+    // Act: undoing back to an earlier agent revision does not mark unread
+    store.getState().project.acceptCanonical({
+      ...base,
+      sequence: 4,
+      history: defaultHistory({ head: rev(3, 'agent') }),
+    });
+    expect(store.getState().history.hasUnreadRevisions).toBe(false);
   });
 
-  it('caches diffs by (from, to) and skips diff fetch on the initial revision', async () => {
+  it('caches diffs by (from, to) and skips diff fetch on the initial revision or when deferred', async () => {
     // Arrange
     const entries = [rev(1, 'person'), rev(2, 'agent'), rev(3, 'agent')];
     const list: HistoryList = { entries, head: 3, scoreBase: null };
@@ -68,8 +76,12 @@ describe('history slice', () => {
     api.setResponse('diffHistory', diffSpy);
     const store = createTestSessionStore(api);
 
-    // Act: initial refresh selects collapsed run:2 (from 1 to 3)
-    await store.getState().history.refreshList();
+    // Act: background refresh skips diff until requested
+    await store.getState().history.refreshList({ loadDiff: false });
+    expect(diffSpy).toHaveBeenCalledTimes(0);
+
+    // Act: opening History loads the selected collapsed run:2 (from 1 to 3)
+    store.getState().history.ensureSelectedDiff();
     await waitFor(() => expect(diffSpy).toHaveBeenCalledTimes(1));
     expect(diffSpy).toHaveBeenLastCalledWith({ from: 1, to: 3 });
 

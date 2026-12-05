@@ -28,7 +28,6 @@ describe('useChangeHighlight', () => {
       ppq: 480,
       changes: [
         {
-          // Added note
           subject: {
             kind: 'note',
             trackId: 'track:bass',
@@ -40,7 +39,6 @@ describe('useChangeHighlight', () => {
           range: { startTick: 1920, endTick: 3840 },
         },
         {
-          // Moved note -> both after and dashed before
           subject: {
             kind: 'note',
             trackId: 'track:bass',
@@ -52,7 +50,6 @@ describe('useChangeHighlight', () => {
           range: { startTick: 1920, endTick: 3840 },
         },
         {
-          // Velocity-only modified note -> after only, no before ghost
           subject: {
             kind: 'note',
             trackId: 'track:bass',
@@ -64,7 +61,6 @@ describe('useChangeHighlight', () => {
           range: { startTick: 1920, endTick: 3840 },
         },
         {
-          // Removed note -> before only
           subject: {
             kind: 'note',
             trackId: 'track:bass',
@@ -76,7 +72,6 @@ describe('useChangeHighlight', () => {
           range: { startTick: 1920, endTick: 3840 },
         },
         {
-          // Song-level tempo change
           subject: { kind: 'timebase' },
           kind: 'modified',
           fields: [{ field: 'tempoChanges', before: [], after: [] }],
@@ -154,14 +149,17 @@ describe('useChangeHighlight', () => {
     act(() => store.getState().history.selectGroup(null));
     expect(result.current).toBeNull();
 
-    // Act & Assert: leaving or collapsing History clears highlight
+    // Act & Assert: highlight persists when switching to MIDI editor, clears on other tabs or collapse
     act(() => store.getState().history.selectGroup(0));
+    expect(result.current).not.toBeNull();
+    act(() => store.getState().workspace.toggleLowerView('midiEditor'));
     expect(result.current).not.toBeNull();
     act(() => store.getState().workspace.setLowerCollapsed(true));
     expect(result.current).toBeNull();
 
     act(() => {
       store.getState().workspace.setLowerCollapsed(false);
+      store.getState().workspace.toggleLowerView('history');
       store.getState().history.selectGroup(0);
     });
     expect(result.current).not.toBeNull();

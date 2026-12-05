@@ -116,10 +116,21 @@ export function createSessionStore(api: NativeApi): SessionStore {
               const historyOpen = workspace.lower.view === 'history' && !workspace.lower.collapsed;
               const wasHistoryOpen =
                 state.workspace.lower.view === 'history' && !state.workspace.lower.collapsed;
+              const highlightActive =
+                !workspace.lower.collapsed &&
+                (workspace.lower.view === 'history' || workspace.lower.view === 'midiEditor');
+              const wasHighlightActive =
+                !state.workspace.lower.collapsed &&
+                (state.workspace.lower.view === 'history' ||
+                  state.workspace.lower.view === 'midiEditor');
               if (historyOpen && !wasHistoryOpen && state.history.hasUnreadRevisions) {
                 return { workspace, history: { ...state.history, hasUnreadRevisions: false } };
               }
-              if (!historyOpen && wasHistoryOpen && state.history.selectedGroupIndex !== null) {
+              if (
+                !highlightActive &&
+                wasHighlightActive &&
+                state.history.selectedGroupIndex !== null
+              ) {
                 return { workspace, history: { ...state.history, selectedGroupIndex: null } };
               }
               return { workspace };
@@ -222,7 +233,7 @@ export function createSessionStore(api: NativeApi): SessionStore {
                 ? { ...state.history, ...initialHistoryData() }
                 : previousHead &&
                     nextHead &&
-                    nextHead.number !== previousHead.number &&
+                    nextHead.number > previousHead.number &&
                     nextHead.origin !== 'person' &&
                     !historyOpen &&
                     !state.history.hasUnreadRevisions

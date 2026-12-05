@@ -1169,6 +1169,7 @@ describe('MidiEditorPanel', () => {
     act(() => {
       store.getState().workspace.toggleLowerView('history');
       store.getState().history.selectGroup(0);
+      store.getState().workspace.openMidiEditor('clip:1');
     });
 
     // Act

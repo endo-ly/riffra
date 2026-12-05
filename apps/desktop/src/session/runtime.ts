@@ -208,8 +208,11 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
         historyScopeInitialized = true;
         if (sessionChanged) store.getState().history.reset();
         const state = store.getState();
-        if (selectHostReady(state) && state.project.boot)
-          void state.history.refreshList().catch(logNativeError('listHistory'));
+        if (selectHostReady(state) && state.project.boot) {
+          const historyOpen =
+            state.workspace.lower.view === 'history' && !state.workspace.lower.collapsed;
+          void state.history.refreshList({ loadDiff: historyOpen });
+        }
       },
       { equalityFn: shallow, fireImmediately: true },
     ),

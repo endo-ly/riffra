@@ -1097,27 +1097,40 @@ impl<'a> Differ<'a> {
         if fields.is_empty() {
             return;
         }
-        let changed = [
-            differing_ticks(&before.tempo_changes, &after.tempo_changes, |c| c.tick),
-            differing_ticks(
+        let span_for = |changed: &[u64], after_ticks: Vec<u64>| -> Option<Span> {
+            let (&first, &last) = (changed.iter().min()?, changed.iter().max()?);
+            let next = after_ticks.into_iter().filter(|&tick| tick > last).min();
+            Some((first, next.unwrap_or(self.song_end)))
+        };
+        let span = if self.from_ppq != after.ppq {
+            self.whole()
+        } else {
+            let tempo_changed =
+                differing_ticks(&before.tempo_changes, &after.tempo_changes, |c| c.tick);
+            let meter_changed = differing_ticks(
                 &before.time_signature_changes,
                 &after.time_signature_changes,
                 |c| c.tick,
-            ),
-        ]
-        .concat();
-        let span = match (changed.iter().min(), changed.iter().max()) {
-            (Some(&first), Some(&last)) if self.from_ppq == after.ppq => {
-                let ticks = after.tempo_changes.iter().map(|change| change.tick).chain(
-                    after
-                        .time_signature_changes
-                        .iter()
-                        .map(|change| change.tick),
-                );
-                let next = ticks.filter(|&tick| tick > last).min();
-                (first, next.unwrap_or(self.song_end))
-            }
-            _ => self.whole(),
+            );
+            cover(
+                [
+                    span_for(
+                        &tempo_changed,
+                        after.tempo_changes.iter().map(|c| c.tick).collect(),
+                    ),
+                    span_for(
+                        &meter_changed,
+                        after
+                            .time_signature_changes
+                            .iter()
+                            .map(|c| c.tick)
+                            .collect(),
+                    ),
+                ]
+                .into_iter()
+                .flatten(),
+            )
+            .unwrap_or_else(|| self.whole())
         };
         self.record([Found {
             subject: ChangeSubject::Timebase,
@@ -1238,15 +1251,29 @@ impl<'a> Differ<'a> {
     }
 
     fn buses(&mut self) {
-        let (from, to) = (&self.from.arrangement.mixer, &self.to.arrangement.mixer);
         let whole = self.whole();
-        let mut found = classify(
+        let found = classify(
             &self.buses,
             |bus| ChangeSubject::Bus {
                 bus_id: bus.id.clone(),
                 name: bus.name.clone(),
             },
             |from, to| modified_fields(from, to, &["id", "effects"]),
+            |_, _| whole,
+        );
+        self.record(found);
+    }
+
+    fn sends(&mut self) {
+        let (from, to) = (&self.from.arrangement.mixer, &self.to.arrangement.mixer);
+        let sends = Pairing::new(&from.sends, &to.sends).by(|send| send.id.as_str());
+        let whole = self.whole();
+        let mut found = classify(
+            &sends,
+            |send| ChangeSubject::Send {
+                send_id: send.id.clone(),
+            },
+            |from, to| modified_fields(from, to, &["id"]),
             |_, _| whole,
         );
         let sidechains =
@@ -1259,21 +1286,6 @@ impl<'a> Differ<'a> {
             |from, to| modified_fields(from, to, &["id"]),
             |_, _| whole,
         ));
-        self.record(found);
-    }
-
-    fn sends(&mut self) {
-        let (from, to) = (&self.from.arrangement.mixer, &self.to.arrangement.mixer);
-        let sends = Pairing::new(&from.sends, &to.sends).by(|send| send.id.as_str());
-        let whole = self.whole();
-        let found = classify(
-            &sends,
-            |send| ChangeSubject::Send {
-                send_id: send.id.clone(),
-            },
-            |from, to| modified_fields(from, to, &["id"]),
-            |_, _| whole,
-        );
         self.record(found);
     }
 
@@ -2000,9 +2012,16 @@ mod tests {
     fn a_tempo_change_lasts_until_the_next_change_or_the_end() {
         // Arrange
         let tempo = |tick, bpm| TempoChange { tick, bpm };
+        let meter = |tick, numerator, denominator| crate::domain::timeline::TimeSignatureChange {
+            tick,
+            numerator,
+            denominator,
+        };
         let mut from = session();
         from.arrangement.timebase.tempo_changes = vec![tempo(0, 120.0)];
-        let mut to = session();
+        from.arrangement.timebase.time_signature_changes =
+            vec![meter(0, 4, 4), meter(3 * BAR, 4, 4)];
+        let mut to = from.clone();
         to.arrangement.timebase.tempo_changes = vec![tempo(0, 120.0), tempo(2 * BAR, 124.0)];
         let mut from_with_later = from.clone();
         from_with_later

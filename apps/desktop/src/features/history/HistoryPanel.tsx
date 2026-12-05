@@ -29,6 +29,7 @@ export function HistoryPanel() {
     diffError,
     restoring,
     refreshList,
+    ensureSelectedDiff,
     selectRow,
     toggleRun,
     selectGroup,
@@ -46,6 +47,7 @@ export function HistoryPanel() {
       diffError: state.history.diffError,
       restoring: state.history.restoring,
       refreshList: state.history.refreshList,
+      ensureSelectedDiff: state.history.ensureSelectedDiff,
       selectRow: state.history.selectRow,
       toggleRun: state.history.toggleRun,
       selectGroup: state.history.selectGroup,
@@ -71,6 +73,18 @@ export function HistoryPanel() {
     if (!selectedRow || selectedRow.diff.fromNumber === null) return null;
     return diffCache[historyDiffCacheKey(selectedRow.diff.fromNumber, selectedRow.diff.to)] ?? null;
   }, [selectedRow, diffCache]);
+
+  useEffect(() => {
+    if (
+      selectedRow &&
+      selectedRow.diff.fromNumber !== null &&
+      !activeDiff &&
+      !diffLoading &&
+      !diffError
+    ) {
+      ensureSelectedDiff();
+    }
+  }, [selectedRow, activeDiff, diffLoading, diffError, ensureSelectedDiff]);
 
   const listenToGroup = async (group: ChangeGroup, index: number) => {
     if (!activeDiff) return;

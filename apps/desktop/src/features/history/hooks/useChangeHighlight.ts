@@ -56,7 +56,7 @@ function noteGeometryChanged(before: ChangeHighlightNote, after: ChangeHighlight
 
 /**
  * Derives the active timeline/MIDI highlight from the selected change group while
- * the History tab is open. Highlight state lives purely in UI selection.
+ * the History or MIDI editor tab is open.
  */
 export function useChangeHighlight(): ChangeHighlight | null {
   const {
@@ -83,7 +83,7 @@ export function useChangeHighlight(): ChangeHighlight | null {
 
   return useMemo(() => {
     if (
-      lowerView !== 'history' ||
+      (lowerView !== 'history' && lowerView !== 'midiEditor') ||
       lowerCollapsed ||
       sessionPpq === null ||
       !list ||
@@ -178,11 +178,14 @@ export function matchMidiClipChangeHighlight(
   for (let index = 0; index < highlight.beforeNotes.length; index++) {
     const note = highlight.beforeNotes[index];
     const startTick = note.startTick - clip.startTick;
-    if (startTick + note.durationTicks <= 0 || startTick >= clip.durationTicks) continue;
+    const endTick = startTick + note.durationTicks;
+    if (endTick <= 0 || startTick >= clip.durationTicks) continue;
+    const clampedStart = Math.max(0, startTick);
+    const clampedDuration = Math.max(1, Math.min(clip.durationTicks, endTick) - clampedStart);
     beforeNotes.push({
-      key: `${startTick}:${note.pitch}:${note.durationTicks}:${index}`,
-      startTick,
-      durationTicks: note.durationTicks,
+      key: `${clampedStart}:${note.pitch}:${clampedDuration}:${index}`,
+      startTick: clampedStart,
+      durationTicks: clampedDuration,
       pitch: note.pitch,
     });
   }
