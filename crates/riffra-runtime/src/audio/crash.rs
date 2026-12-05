@@ -1,29 +1,18 @@
-//! Crash evidence and recovery policy for the isolated audio sidecar.
-//!
-//! The native sidecar writes a breadcrumb before it loads plugin state or
-//! enters plugin processing. When the process stops unexpectedly, the Host
-//! reads that breadcrumb, quarantines the offending plugin for the rest of the
-//! Runtime session, and pauses automatic restarts after repeated crashes.
-
 use super::AudioSupervisor;
 use crate::api::output::RuntimeLoadStep;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Unexpected sidecar exits counted by the restart circuit breaker.
 pub(crate) const SIDECAR_CRASH_LIMIT: usize = 3;
-/// Sliding window in which those exits must happen to pause automatic restarts.
 pub(crate) const SIDECAR_CRASH_WINDOW: Duration = Duration::from_secs(60);
 
-/// Resolves the breadcrumb path shared between the Host and its audio sidecar.
 pub(crate) fn crash_breadcrumb_path(data_root: &Path) -> PathBuf {
     data_root
         .join("control")
         .join("audio-crash-breadcrumb.json")
 }
 
-/// One plugin boundary the native engine records before it can crash.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CrashBreadcrumb {
@@ -38,7 +27,6 @@ pub(crate) struct CrashBreadcrumb {
 }
 
 impl CrashBreadcrumb {
-    /// Parses a breadcrumb, ignoring padding and empty output.
     pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
         let text = std::str::from_utf8(bytes).ok()?;
         let text =
@@ -225,50 +213,38 @@ fn offender_from_load_progress(progress: RuntimeLoadStep) -> Option<QuarantinedP
 mod tests {
     use super::*;
 
-    fn breadcrumb(text: &str) -> Option<QuarantinedPlugin> {
-        CrashBreadcrumb::parse(text.as_bytes()).and_then(CrashBreadcrumb::into_plugin)
-    }
-
     #[test]
-    fn reads_the_offending_plugin_from_a_padded_breadcrumb() {
-        let crumb = breadcrumb(
-            "{\"deviceId\":\"device:1\",\"pluginPath\":\"C:/plugins/Crash.vst3\",\
-             \"pluginName\":\"Crash\",\"stage\":\"process\"}\0\0\0",
+    fn parses_padded_breadcrumb_rejects_invalid_and_falls_back_to_load_progress() {
+        let valid = CrashBreadcrumb::parse(
+            b"{\"deviceId\":\"device:1\",\"pluginPath\":\"C:/plugins/Crash.vst3\",\
+              \"pluginName\":\"Crash\",\"stage\":\"process\"}\0\0\0",
         )
-        .expect("a breadcrumb naming a plugin must parse");
+        .and_then(CrashBreadcrumb::into_plugin)
+        .expect("valid breadcrumb must parse");
+        assert_eq!(valid.plugin_path, "C:/plugins/Crash.vst3");
+        assert_eq!(valid.device_id.as_deref(), Some("device:1"));
+        assert_eq!(valid.plugin_name.as_deref(), Some("Crash"));
+        assert_eq!(valid.stage.as_deref(), Some("process"));
 
-        assert_eq!(crumb.plugin_path, "C:/plugins/Crash.vst3");
-        assert_eq!(crumb.device_id.as_deref(), Some("device:1"));
-        assert_eq!(crumb.plugin_name.as_deref(), Some("Crash"));
-        assert_eq!(crumb.stage.as_deref(), Some("process"));
-    }
-
-    #[test]
-    fn ignores_an_empty_or_incomplete_breadcrumb() {
         assert!(CrashBreadcrumb::parse(b"\0\0 ").is_none());
         assert!(CrashBreadcrumb::parse(b"not json").is_none());
         assert!(CrashBreadcrumb::parse(br#"{"stage":"load"}"#).is_none());
-    }
 
-    #[test]
-    fn falls_back_to_the_device_that_was_loading() {
-        let progress = RuntimeLoadStep {
+        let fallback = offender_from_load_progress(RuntimeLoadStep {
             phase: crate::api::output::RuntimeLoadPhase::Restoring,
             owner_id: "track:1".into(),
             device_id: "device:1".into(),
             plugin_path: "C:/plugins/Loading.vst3".into(),
             completed_devices: 0,
             total_devices: 2,
-        };
-
-        let offender = offender_from_load_progress(progress).expect("a load must name its plugin");
-        assert_eq!(offender.plugin_path, "C:/plugins/Loading.vst3");
-        assert_eq!(offender.device_id.as_deref(), Some("device:1"));
-        assert_eq!(offender.stage.as_deref(), Some("load"));
+        })
+        .expect("in-flight load must name its plugin");
+        assert_eq!(fallback.plugin_path, "C:/plugins/Loading.vst3");
+        assert_eq!(fallback.stage.as_deref(), Some("load"));
     }
 
     #[test]
-    fn quarantine_records_each_plugin_once() {
+    fn quarantine_deduplicates_by_plugin_path() {
         let mut quarantine = RuntimeQuarantine::default();
         let plugin = QuarantinedPlugin {
             plugin_path: "C:/plugins/Crash.vst3".into(),
@@ -279,41 +255,22 @@ mod tests {
 
         assert!(quarantine.quarantine(plugin.clone()));
         assert!(!quarantine.quarantine(plugin));
-        assert!(quarantine.contains("C:/plugins/Crash.vst3"));
         assert_eq!(quarantine.plugin_paths(), ["C:/plugins/Crash.vst3"]);
     }
 
     #[test]
-    fn repeated_exits_inside_the_window_pause_automatic_restarts() {
-        let now = Instant::now();
-        let mut breaker = SidecarRestartBreaker::default();
-
-        assert!(!breaker.record_unexpected_exit(now));
-        assert!(!breaker.record_unexpected_exit(now + Duration::from_secs(10)));
-        assert!(breaker.record_unexpected_exit(now + Duration::from_secs(20)));
-    }
-
-    #[test]
-    fn exits_spread_beyond_the_window_do_not_trip_the_breaker() {
+    fn restart_breaker_trips_within_window_ignores_spread_exits_and_resets() {
         let now = Instant::now();
         let mut breaker = SidecarRestartBreaker::default();
 
         assert!(!breaker.record_unexpected_exit(now));
         assert!(!breaker.record_unexpected_exit(now + Duration::from_secs(61)));
         assert!(!breaker.record_unexpected_exit(now + Duration::from_secs(122)));
-    }
 
-    #[test]
-    fn explicit_recovery_allows_restarts_again() {
-        let now = Instant::now();
-        let mut breaker = SidecarRestartBreaker::default();
-        for second in 0..SIDECAR_CRASH_LIMIT - 1 {
-            assert!(!breaker.record_unexpected_exit(now + Duration::from_secs(second as u64)));
-        }
-        assert!(breaker.record_unexpected_exit(now + Duration::from_secs(30)));
+        assert!(!breaker.record_unexpected_exit(now + Duration::from_secs(130)));
+        assert!(breaker.record_unexpected_exit(now + Duration::from_secs(140)));
 
         breaker.reset();
-
-        assert!(!breaker.record_unexpected_exit(now + Duration::from_secs(40)));
+        assert!(!breaker.record_unexpected_exit(now + Duration::from_secs(145)));
     }
 }

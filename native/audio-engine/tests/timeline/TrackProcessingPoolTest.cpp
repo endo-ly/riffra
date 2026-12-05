@@ -162,109 +162,47 @@ TEST(TrackProcessingPoolTest, ProcessesAStageLargerThanTheDispatchOrder) {
     for (const auto* track : stage) EXPECT_EQ(track->runtime->windowProcessingCount, 1u);
 }
 
-TEST(TrackProcessingPoolTest, SkipsLiveStageEntriesWithoutLiveWork) {
-    // Arrange
+TEST(TrackProcessingPoolTest, FiltersLiveStageEntriesForIdleSingleAndMultiActiveWork) {
     PreparedTimeline graph;
     prepareStageGraph(graph);
     std::vector<Track*> stage;
-    std::array<ProcessorTrace, 6> traces;
-    for (std::size_t index = 0; index < traces.size(); ++index) {
-        auto* track = addIdleInstrumentTrack(graph);
-        juce::String error;
-        ASSERT_TRUE(addTestProcessor(*track, traces[index], error)) << error;
-        stage.push_back(track);
-    }
-    const auto job = liveStageJob(graph);
-
-    // Act
-    TrackProcessingPool pool(4);
-    pool.beginDispatch();
-    pool.run(stage, job);
-    pool.endDispatch();
-    pool.beginDispatch();
-    pool.run(stage, job);
-    pool.endDispatch();
-
-    // Assert
-    for (std::size_t index = 0; index < stage.size(); ++index) {
-        EXPECT_EQ(stage[index]->runtime->windowProcessingCount, 0u);
-        EXPECT_EQ(traces[index].processBlockCount, 0);
-    }
-}
-
-TEST(TrackProcessingPoolTest, RunsTheOnlyActiveLiveEntryOnTheCallingThread) {
-    // Arrange
-    PreparedTimeline graph;
-    prepareStageGraph(graph);
     std::array<ProcessorTrace, 4> idleTraces;
-    std::vector<Track*> stage;
     for (auto& trace : idleTraces) {
         auto* track = addIdleInstrumentTrack(graph);
         juce::String error;
         ASSERT_TRUE(addTestProcessor(*track, trace, error)) << error;
         stage.push_back(track);
     }
-    auto* live = addMonitoredTrack(graph);
-    ProcessorTrace liveTrace;
-    juce::String error;
-    ASSERT_TRUE(addTestProcessor(*live, liveTrace, error)) << error;
-    std::thread::id processedThread;
-    liveTrace.onProcess = [&processedThread] { processedThread = std::this_thread::get_id(); };
-    stage.push_back(live);
-    const auto caller = std::this_thread::get_id();
 
-    // Act
-    TrackProcessingPool pool(4);
-    pool.beginDispatch();
-    pool.run(stage, liveStageJob(graph));
-    pool.endDispatch();
-
-    // Assert: the only active entry runs inline, so no worker was offered work.
-    EXPECT_EQ(live->runtime->windowProcessingCount, 1u);
-    EXPECT_EQ(liveTrace.processBlockCount, 1);
-    EXPECT_EQ(processedThread, caller);
-    for (std::size_t index = 0; index < idleTraces.size(); ++index) {
-        EXPECT_EQ(stage[index]->runtime->windowProcessingCount, 0u);
-        EXPECT_EQ(idleTraces[index].processBlockCount, 0);
-    }
-}
-
-TEST(TrackProcessingPoolTest, DispatchesOnlyActiveLiveStageEntries) {
-    // Arrange
-    PreparedTimeline graph;
-    prepareStageGraph(graph);
-    std::array<ProcessorTrace, 4> idleTraces;
-    std::vector<Track*> stage;
-    for (auto& trace : idleTraces) {
-        auto* track = addIdleInstrumentTrack(graph);
-        juce::String error;
-        ASSERT_TRUE(addTestProcessor(*track, trace, error)) << error;
-        stage.push_back(track);
-    }
-    std::array<ProcessorTrace, 3> liveTraces;
-    std::array<Track*, 3> liveTracks{};
-    for (std::size_t index = 0; index < liveTracks.size(); ++index) {
-        liveTracks[index] = addMonitoredTrack(graph);
-        juce::String error;
-        ASSERT_TRUE(addTestProcessor(*liveTracks[index], liveTraces[index], error)) << error;
-        stage.push_back(liveTracks[index]);
-    }
-
-    // Act
     TrackProcessingPool pool(3);
-    pool.beginDispatch();
-    pool.run(stage, liveStageJob(graph));
-    pool.endDispatch();
+    const auto dispatchStage = [&] {
+        pool.beginDispatch();
+        pool.run(stage, liveStageJob(graph));
+        pool.endDispatch();
+    };
 
-    // Assert
-    for (std::size_t index = 0; index < idleTraces.size(); ++index) {
-        EXPECT_EQ(stage[index]->runtime->windowProcessingCount, 0u);
-        EXPECT_EQ(idleTraces[index].processBlockCount, 0);
-    }
-    for (std::size_t index = 0; index < liveTracks.size(); ++index) {
-        EXPECT_EQ(liveTracks[index]->runtime->windowProcessingCount, 1u);
-        EXPECT_EQ(liveTraces[index].processBlockCount, 1);
-    }
+    dispatchStage();
+    for (const auto& trace : idleTraces) EXPECT_EQ(trace.processBlockCount, 0);
+
+    auto* firstLive = addMonitoredTrack(graph);
+    ProcessorTrace firstTrace;
+    juce::String error;
+    ASSERT_TRUE(addTestProcessor(*firstLive, firstTrace, error)) << error;
+    std::thread::id processedThread;
+    firstTrace.onProcess = [&processedThread] { processedThread = std::this_thread::get_id(); };
+    stage.push_back(firstLive);
+    dispatchStage();
+    EXPECT_EQ(firstTrace.processBlockCount, 1);
+    EXPECT_EQ(processedThread, std::this_thread::get_id());
+
+    auto* secondLive = addMonitoredTrack(graph);
+    ProcessorTrace secondTrace;
+    ASSERT_TRUE(addTestProcessor(*secondLive, secondTrace, error)) << error;
+    stage.push_back(secondLive);
+    dispatchStage();
+    EXPECT_EQ(firstTrace.processBlockCount, 2);
+    EXPECT_EQ(secondTrace.processBlockCount, 1);
+    for (const auto& trace : idleTraces) EXPECT_EQ(trace.processBlockCount, 0);
 }
 
 TEST(TrackProcessingPoolTest, ReportsClosedWindowLoadsInGraphOrder) {

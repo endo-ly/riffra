@@ -3,10 +3,7 @@ use crate::model::RuntimeStartupFinished;
 use crate::runtime::RuntimeReconciler;
 use std::time::{Duration, Instant};
 
-/// Upper bound for every blocking stage of the shutdown sequence, so a stuck
-/// background thread can never keep the Host process or its Data Root lease
-/// alive.
-const SHUTDOWN_JOIN_TIMEOUT: Duration = Duration::from_secs(10);
+const SHUTDOWN_STEP_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) struct HostLifecycle {
     gate: RwLock<()>,
@@ -35,12 +32,9 @@ impl HostLifecycle {
     pub(super) fn request_shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
     }
-    /// Stops new operations and waits a bounded time for accepted work to
-    /// drain. Waiting entrants acquire the lock to reject shutdown before
-    /// their threads are joined.
     fn close(&self) -> bool {
         self.request_shutdown();
-        let deadline = Instant::now() + SHUTDOWN_JOIN_TIMEOUT;
+        let deadline = Instant::now() + SHUTDOWN_STEP_TIMEOUT;
         loop {
             match self.gate.try_write() {
                 Ok(guard) => {
@@ -205,14 +199,15 @@ impl DawHost {
     }
 
     /// Performs the explicit shutdown sequence for the Host.
-    ///
-    /// The canonical control endpoint is removed only after every bounded wait
-    /// has completed, and the Data Root lease is released last so a piece of
-    /// background work can never leave the root locked without its endpoint.
     pub fn shutdown(&self) {
         self.state.lifecycle.request_shutdown();
-        self.shutdown_score_watcher();
         self.state.audio.cancel_waits_for_shutdown();
+        self.state.jobs.cancel_all();
+        if let Ok(mut watch) = self.score_watch.lock()
+            && let Some(watch) = watch.take()
+        {
+            run_bounded("score-watch", move || watch.shutdown());
+        }
         if !self.state.lifecycle.close() {
             tracing::warn!("Host shutdown continued while an accepted operation was still running");
         }
@@ -240,9 +235,13 @@ impl DawHost {
             persistence.shutdown();
         }
         self.state.event_hub.close();
-        self.state.jobs.cancel_all();
-        self.join_background_jobs();
-        self.join_startup();
+        let jobs = self.state.jobs.clone();
+        run_bounded("background-jobs", move || jobs.cancel_all_and_wait());
+        if let Ok(mut startup) = self.startup.lock()
+            && let Some(startup) = startup.take()
+        {
+            join_bounded(startup, "runtime-startup");
+        }
         if let Ok(mut control) = self.control.lock()
             && let Some(control) = control.take()
         {
@@ -250,68 +249,34 @@ impl DawHost {
         }
         self.state.release_data_root_lease();
     }
+}
 
-    /// Joins the Score watcher off-thread so a rebuild stuck in a native
-    /// projection wait cannot block shutdown forever.
-    fn shutdown_score_watcher(&self) {
-        let Ok(mut watch) = self.score_watch.lock() else {
-            return;
-        };
-        let Some(watch) = watch.take() else {
-            return;
-        };
-        let (sender, receiver) = std::sync::mpsc::channel();
-        match std::thread::Builder::new()
-            .name("riffra-host-score-watch-shutdown".into())
-            .spawn(move || {
-                watch.shutdown();
-                let _ = sender.send(());
-            }) {
-            Ok(_) => {
-                if receiver.recv_timeout(SHUTDOWN_JOIN_TIMEOUT).is_err() {
-                    tracing::warn!("Score watcher did not stop before Host shutdown finished");
-                }
-            }
-            Err(error) => tracing::warn!(%error, "Score watcher shutdown could not run"),
+fn run_bounded(label: &'static str, task: impl FnOnce() + Send + 'static) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    match std::thread::Builder::new()
+        .name(format!("riffra-host-{label}-shutdown"))
+        .spawn(move || {
+            task();
+            let _ = sender.send(());
+        }) {
+        Ok(_) if receiver.recv_timeout(SHUTDOWN_STEP_TIMEOUT).is_err() => {
+            tracing::warn!(stage = label, "shutdown stage timed out");
         }
+        Ok(_) => {}
+        Err(error) => tracing::warn!(stage = label, %error, "shutdown stage could not start"),
     }
+}
 
-    /// Waits for cancelled background jobs with a bounded deadline.
-    fn join_background_jobs(&self) {
-        let jobs = self.state.jobs.clone();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        match std::thread::Builder::new()
-            .name("riffra-host-job-shutdown".into())
-            .spawn(move || {
-                jobs.cancel_all_and_wait();
-                let _ = sender.send(());
-            }) {
-            Ok(_) => {
-                if receiver.recv_timeout(SHUTDOWN_JOIN_TIMEOUT).is_err() {
-                    tracing::warn!("background jobs did not stop before Host shutdown finished");
-                }
-            }
-            Err(error) => tracing::warn!(%error, "background job shutdown could not run"),
-        }
-    }
-
-    fn join_startup(&self) {
-        let Ok(mut startup) = self.startup.lock() else {
+fn join_bounded(handle: std::thread::JoinHandle<()>, label: &'static str) {
+    let deadline = Instant::now() + SHUTDOWN_STEP_TIMEOUT;
+    while !handle.is_finished() {
+        if Instant::now() >= deadline {
+            tracing::warn!(stage = label, "shutdown thread timed out");
             return;
-        };
-        let Some(startup) = startup.take() else {
-            return;
-        };
-        let deadline = Instant::now() + SHUTDOWN_JOIN_TIMEOUT;
-        while !startup.is_finished() {
-            if Instant::now() >= deadline {
-                tracing::warn!("runtime startup did not finish before Host shutdown finished");
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
         }
-        let _ = startup.join();
+        std::thread::sleep(Duration::from_millis(10));
     }
+    let _ = handle.join();
 }
 
 fn queue_runtime_startup(

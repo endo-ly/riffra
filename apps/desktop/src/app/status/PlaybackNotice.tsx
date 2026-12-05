@@ -67,19 +67,16 @@ export function PlaybackNotice() {
       />
     );
   }
+  const recoverAction = [
+    { label: 'Recover audio', onClick: () => void audio.recover(), disabled: !hostConnected },
+  ];
   if (audio.status.state === 'faulted') {
     return (
       <Notice
         tone="danger"
         title="Audio engine fault"
         message={audio.status.message || 'The audio engine stopped unexpectedly.'}
-        actions={[
-          {
-            label: 'Recover audio',
-            onClick: () => void audio.recover(),
-            disabled: !hostConnected,
-          },
-        ]}
+        actions={recoverAction}
       />
     );
   }
@@ -97,13 +94,7 @@ export function PlaybackNotice() {
           audio.status.message ||
           'The audio engine transition has not finished; output stays muted.'
         }
-        actions={[
-          {
-            label: 'Recover audio',
-            onClick: () => void audio.recover(),
-            disabled: !hostConnected,
-          },
-        ]}
+        actions={recoverAction}
       />
     );
   }

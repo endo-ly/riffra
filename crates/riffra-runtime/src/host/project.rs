@@ -18,6 +18,7 @@ pub(super) fn dispatch(
     mut writer: Option<super::open_project::ProjectWriter<'_>>,
     command: ProjectCommand,
     current: CanonicalState,
+    source: &CommitSource,
 ) -> Result<(ControlOutput, u64), ProtocolError> {
     match command {
         ProjectCommand::ProjectList(_) => Ok((
@@ -63,7 +64,6 @@ pub(super) fn dispatch(
             current.sequence,
         )),
         ProjectCommand::ProjectExportScore(params) => {
-            let (current, source) = take_writer_state(writer.take())?;
             if params.link && linked(&current.session) {
                 return Err(
                     command_error("the active Project is already linked to a Score file")
@@ -97,7 +97,7 @@ pub(super) fn dispatch(
             }
             let path = plan.write().map_err(export_error)?;
             let linked = plan.linked_session(&current.session);
-            let mut write = deferred_score_write(state, source, &current);
+            let mut write = deferred_score_write(state, source.clone(), &current);
             let rebuild = rebuild_score_for(
                 state,
                 &mut write,
@@ -203,8 +203,7 @@ pub(super) fn dispatch(
             result
         }
         ProjectCommand::ProjectRebuildScore(params) => {
-            let (current, source) = take_writer_state(writer.take())?;
-            let mut write = deferred_score_write(state, source, &current);
+            let mut write = deferred_score_write(state, source.clone(), &current);
             let result = rebuild_score_for(state, &mut write, &current, &params, false, None)?;
             Ok((ControlOutput::ScoreRebuild(result.clone()), result.sequence))
         }
@@ -477,23 +476,6 @@ impl ScoreWrite<'_, '_> {
             }
         }
     }
-}
-
-/// Reads the canonical snapshot a Score command prepared against and releases
-/// its writer before any runtime wait.
-fn take_writer_state(
-    writer: Option<super::open_project::ProjectWriter<'_>>,
-) -> Result<(CanonicalState, CommitSource), ProtocolError> {
-    let writer = writer.ok_or_else(|| {
-        ProtocolError::new(
-            ErrorCode::CommandFailed,
-            "Score command requires the Project writer",
-        )
-    })?;
-    let current = writer.project().core.canonical_state();
-    let source = writer.source().clone();
-    drop(writer);
-    Ok((current, source))
 }
 
 fn deferred_score_write<'a>(

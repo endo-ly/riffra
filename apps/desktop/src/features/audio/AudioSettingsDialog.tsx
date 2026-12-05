@@ -27,7 +27,10 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
   const probe = audioSlice.probe;
   const safeMode = useSession((state) => state.project.boot?.safeMode ?? false);
   const startupStarted = useSession((state) => state.runtime.started);
-  const engineTransitionMuted = audio.state === 'muted' && isEngineTransitionMuteActive(audio);
+  const startupFinished = useSession((state) => state.runtime.startupFinished);
+  const preparing = useSession((state) => state.runtime.projection.state === 'preparing');
+  const engineTransitionMuted =
+    startupFinished && !preparing && audio.state === 'muted' && isEngineTransitionMuteActive(audio);
   const showRecover =
     !safeMode && (audio.state === 'faulted' || audio.state === 'offline' || engineTransitionMuted);
   const recordingActive =

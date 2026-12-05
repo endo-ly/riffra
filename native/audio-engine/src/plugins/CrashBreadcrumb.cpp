@@ -18,54 +18,6 @@
 namespace riffra {
 namespace {
 
-void appendJsonField(std::string& json, bool& first, const char* name,
-                     const std::string_view value) {
-    if (value.empty()) return;
-    if (!first) json += ',';
-    first = false;
-    json += '"';
-    json += name;
-    json += "\":\"";
-    for (const auto character : value) {
-        const auto byte = static_cast<unsigned char>(character);
-        switch (byte) {
-            case '"':
-                json += "\\\"";
-                break;
-            case '\\':
-                json += "\\\\";
-                break;
-            case '\b':
-                json += "\\b";
-                break;
-            case '\f':
-                json += "\\f";
-                break;
-            case '\n':
-                json += "\\n";
-                break;
-            case '\r':
-                json += "\\r";
-                break;
-            case '\t':
-                json += "\\t";
-                break;
-            default:
-                if (byte < 0x20) {
-                    static constexpr char kHex[] = "0123456789abcdef";
-                    json += "\\u00";
-                    json += kHex[byte >> 4];
-                    json += kHex[byte & 0x0f];
-                } else {
-                    json += static_cast<char>(byte);
-                }
-                break;
-        }
-    }
-    json += '"';
-}
-
-/// Control-thread claim attempts; audio writers hold the record for one bounded copy.
 constexpr int kExclusiveClaimAttempts = 64;
 
 CrashBreadcrumb processBreadcrumb;
@@ -74,14 +26,12 @@ std::atomic<CrashBreadcrumb*> installedBreadcrumb{nullptr};
 }  // namespace
 
 std::string encodeCrashBreadcrumb(const CrashBreadcrumbInfo& info) {
-    std::string json = "{";
-    auto first = true;
-    appendJsonField(json, first, "deviceId", info.deviceId);
-    appendJsonField(json, first, "pluginPath", info.pluginPath);
-    appendJsonField(json, first, "pluginName", info.pluginName);
-    appendJsonField(json, first, "stage", info.stage);
-    json += '}';
-    return json;
+    auto* object = new juce::DynamicObject();
+    if (!info.deviceId.empty()) object->setProperty("deviceId", juce::String(info.deviceId));
+    if (!info.pluginPath.empty()) object->setProperty("pluginPath", juce::String(info.pluginPath));
+    if (!info.pluginName.empty()) object->setProperty("pluginName", juce::String(info.pluginName));
+    if (!info.stage.empty()) object->setProperty("stage", juce::String(info.stage));
+    return juce::JSON::toString(juce::var(object), true).toStdString();
 }
 
 CrashBreadcrumb::~CrashBreadcrumb() { uninstall(); }

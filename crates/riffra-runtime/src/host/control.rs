@@ -12,31 +12,6 @@ use crate::execution::GraphPluginState;
 use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use crate::plugins::state_document;
 
-/// Commands that prepare or wait against the native runtime before their
-/// canonical commit follow the long-command policy: they act on a published
-/// snapshot and take the Project writer only for the commit itself.
-fn prepares_without_project_writer(command: &ControlCommand) -> bool {
-    matches!(
-        command,
-        ControlCommand::Canonical(CanonicalCommand::DeviceParameterSet(_))
-            | ControlCommand::Runtime(
-                RuntimeCommand::RuntimeProjectionRetry(_)
-                    | RuntimeCommand::DeviceInspect(_)
-                    | RuntimeCommand::DeviceParameterList(_)
-                    | RuntimeCommand::DeviceParameterGet(_)
-                    | RuntimeCommand::DeviceParameterFormat(_)
-                    | RuntimeCommand::PluginPresetList(_)
-                    | RuntimeCommand::PluginPresetGet(_)
-                    | RuntimeCommand::PluginPresetSet(_)
-                    | RuntimeCommand::PluginStateGet(_)
-                    | RuntimeCommand::PluginStateSet(_)
-                    | RuntimeCommand::PluginStateInspect(_)
-                    | RuntimeCommand::PluginStateRead(_)
-                    | RuntimeCommand::PluginStatePatch(_)
-            )
-    )
-}
-
 impl HostState {
     fn failure(request_id: String, error: ProtocolError) -> ControlResponse {
         ControlResponse::failure(request_id, None, error)
@@ -154,11 +129,10 @@ impl HostState {
             ControlCommand::Canonical(command)
                 if crate::dispatcher::canonical_read_requires_project_writer(command)
         );
-        let writer = if !prepares_without_project_writer(&command)
-            && scope
-                == (CommandScope::Project {
-                    long_running: false,
-                })
+        let writer = if scope
+            == (CommandScope::Project {
+                long_running: false,
+            })
             && (access != Some(CanonicalAccess::Read) || read_requires_project_writer)
         {
             Some(self.project.write(source.clone()))
@@ -181,7 +155,9 @@ impl HostState {
                 let access = command.access();
                 self.dispatch_canonical(command, access, current, writer, &source)
             }
-            ControlCommand::Project(command) => project::dispatch(self, writer, command, current),
+            ControlCommand::Project(command) => {
+                project::dispatch(self, writer, command, current, &source)
+            }
             ControlCommand::Runtime(command) => {
                 self.dispatch_runtime(command, current, writer, &source)
             }

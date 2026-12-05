@@ -8,10 +8,6 @@
 
 namespace riffra {
 
-/// Suspends a realtime plugin chain after its output stays silent through the
-/// plugin tail and a fixed hold window. The owner stops invoking the chain
-/// while suspended and resumes on signal, sidechain input, pending activity,
-/// or device automation.
 class IdleSuspension final {
 public:
     static constexpr double holdSeconds = 0.5;
@@ -51,8 +47,6 @@ public:
         return false;
     }
 
-    /// Records one processed block. `blocked` suppresses suspension while the
-    /// chain has sidechain input, pending activity, or device automation.
     void observe(const int sampleCount, const bool blocked,
                  const juce::AudioBuffer<float>& output) noexcept {
         if (requiredSilenceSamples <= 0 || blocked || carriesSignal(output, sampleCount)) {

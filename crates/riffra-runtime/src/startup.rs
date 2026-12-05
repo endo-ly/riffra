@@ -657,49 +657,34 @@ mod tests {
     }
 
     #[test]
-    fn a_sidecar_that_stops_during_restoration_is_reported_as_a_generation_change() {
-        // Arrange: the audio supervisor sees a transport loss while its
-        // generation is still the expected one.
+    fn restoration_error_distinguishes_sidecar_stop_from_feature_failure() {
         let audio = FakeStartupAudio::new(AudioState::Muted, false);
-        let expected = 7;
-        audio.generation.store(expected, Ordering::Release);
+        audio.generation.store(7, Ordering::Release);
 
-        // Act
-        let error = runtime_restore_error(
+        let transport_lost = runtime_restore_error(
             &audio,
-            expected,
+            7,
             crate::RuntimeError::TransportLost {
                 message: "sidecar stopped".into(),
             },
         );
+        let rejected =
+            runtime_restore_error(&audio, 7, crate::RuntimeError::NativeRejected("bad".into()));
 
-        // Assert
-        assert!(matches!(error, StartupRuntimeError::GenerationChanged(_)));
+        assert!(matches!(
+            transport_lost,
+            StartupRuntimeError::GenerationChanged(_)
+        ));
+        assert!(matches!(rejected, StartupRuntimeError::Feature(_)));
     }
 
     #[test]
-    fn a_stable_sidecar_reports_a_restoration_feature_failure() {
-        let audio = FakeStartupAudio::new(AudioState::Muted, false);
-        audio.generation.store(7, Ordering::Release);
-
-        let error = runtime_restore_error(
-            &audio,
-            7,
-            crate::RuntimeError::NativeRejected("graph rejected".into()),
-        );
-
-        assert!(matches!(error, StartupRuntimeError::Feature(_)));
-    }
-
-    #[test]
-    fn a_changed_target_is_only_reported_while_the_sidecar_is_stable() {
-        // Arrange: the captured target changed at the same generation.
+    fn release_startup_mute_prioritizes_sidecar_restart_over_target_change() {
         let audio = FakeStartupAudio::new(AudioState::Muted, false);
         let target = startup_target("project:1", 1, 1);
         let changed_target = startup_target("project:1", 2, 2);
         let status = FakeStartupAudio::status(AudioState::Muted);
 
-        // Act: a stable generation reports the target change.
         let stable = release_startup_mute_for_target(
             &audio,
             &|| Ok(changed_target.clone()),
@@ -707,11 +692,8 @@ mod tests {
             1,
             &status,
         );
-
-        // Assert
         assert!(matches!(stable, Err(StartupRuntimeError::TargetChanged)));
 
-        // Act: a sidecar restart wins over the target change.
         audio.generation.store(2, Ordering::Release);
         let restarted = release_startup_mute_for_target(
             &audio,
@@ -720,8 +702,6 @@ mod tests {
             1,
             &status,
         );
-
-        // Assert
         assert!(matches!(
             restarted,
             Err(StartupRuntimeError::GenerationChanged(_))
