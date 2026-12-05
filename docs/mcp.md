@@ -67,7 +67,11 @@ JSON値を持つフィールド `<field>` は、`<field>File`（例: `notesFile`
 
 履歴は `history` ツールで扱う。`list` は今の版とscore baseを含む版の一覧を返し、`diff` は2つの版の曲の中身を比べて変わった範囲と項目を返す。`from: "scoreBase", to: "head"` でscore.yamlにまだない変更をScore上の位置つきで得られるため、人の変更や未反映の差分を確かめるときに使う。`restore` は指定した版（直線上の版かscore base）の曲の中身を新しい版として積み直し、`undo` / `redo` は直線の上を移動する。履歴はProjectと一緒に保存されるため、Hostを起動し直しても続きから戻せる。CLIとMCPからの確定はAgentとして記録される。
 
-ScoreにリンクしたProjectでは、`project` の `restore_score` が今の版のScore本文をリンク先のYAMLへ書き戻し、その版をscore baseにする。RiffraがYAMLに書き込むのはこの操作だけである。`rebuild_score` はリンク先のYAMLから作り直して新しい版を積み、捨てた変更は履歴に残るので `history` の `undo` で戻せる。どちらも実行できない場合は理由が `details` に入る。
+ScoreにリンクしたProjectでも、GUI・CLI・MCPからの編集はすべて受け付ける。Scoreが持つ部分を変えると未反映になり、そのあいだに外でYAMLが変わると、取り込まずに保留する。未反映の変更をScoreへ畳むのはAIの仕事である。`history` の `diff` を `from: "scoreBase", to: "head"` で読み、`score.yaml` を直し、`rebuild_score` で取り込む。
+
+`project` の `write_score_plugin_state` はデバイスのVST3状態を、`write_score_audio` は音声クリップの素材を曲フォルダへ書き出し、`score.yaml` に書く値を返す。書き出し先は曲フォルダからの相対パスで指定し、曲フォルダの外へは書けない。どちらもProjectを変えず、版を積まない。
+
+`rebuild_score` はリンク先のYAMLから作り直して新しい版を積む。作り直す前に未反映だったときは、応答の `residual` に、作り直す前の版と作り直した版の差分が `history` の `diff` と同じ形で入る。意図しない変化が残っていないかを確かめ、Scoreで書けない変化は人に伝える。未反映でなければ `residual` は省略される。捨てた変更は履歴に残るので `history` の `undo` で戻せる。`restore_score` は今の版のScore本文をリンク先のYAMLへ書き戻し、その版をscore baseにする。RiffraがYAMLに書き込むのはこの操作だけである。どれも実行できない場合は理由が `details` に入る。
 
 通常の状況把握には `session_read` の `inspect` を使う。`session.get` は曲の中身と作業状態を含む全体が必要な場合だけ使う。音符やクリップの位置は、通常は音楽座標(`1:1`、`1/8`、`C4`)を使い、tickやMIDI値は必要な場合だけ扱う。音名の臨時記号はASCIIの`#`/`b`のほか、`♯`/`♭`/`𝄪`/`𝄫`も使える。
 

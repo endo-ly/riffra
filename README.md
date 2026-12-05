@@ -52,7 +52,7 @@ DesktopはHostConnectionManagerを介して自身のEmbedded Hostまたは別プ
 | `contracts/execution-graph/` | Rust が生成し C++ が検証する実行グラフ契約フィクスチャ                           |
 | `scripts/`                   | 型生成（`gen-barrel.js`）などの開発スクリプト                                    |
 | `docs/`                      | 設計・調整ドキュメント                                                           |
-| `agents/skills/`             | AI エージェントが参照するスキル（CLI ヘッドレス操作、作曲知識、曲設計図）        |
+| `agents/skills/`             | AI エージェントが参照するスキル（CLI ヘッドレス操作）                            |
 
 依存関係は npm workspace（`@riffra/desktop` / `@riffra/visual-renderer`）と Cargo workspace（`riffra-core` / `riffra-control` / `riffra-host` / `riffra-runtime` / `riffra-cli` / `riffra-mcp` / デスクトップバイナリ）で管理する。
 

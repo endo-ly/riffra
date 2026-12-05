@@ -190,11 +190,13 @@ paramsキーはCLIフラグ名と対応する(`--notes-json` → `notes`、`--fi
 
 Score にリンクしていない Project の中身を読むときは、まず `project export-score` で曲フォルダへ書き出す。そのまま YAML で作業を続けるなら `--link` を付けて、書き出した YAML を正本にする。
 
-Score YAML から Project を作ると、Project はそのファイルへリンクされ、YAML が曲の編集正本になる。YAML を直したら `project rebuild-score` で同じ Project を更新する。Live Host では保存を検知して自動で更新される。
+Score YAML から Project を作ると、Project はそのファイルへリンクされ、YAML が曲の編集正本になる。YAML を直したら `project rebuild-score` で同じ Project を更新する。Live Host では保存を検知して自動で更新されるが、Project に未反映の変更があるあいだは保留する。
 
 - `project import-score <path>`: YAML を新しい Project として読み込み、リンクする。`--bind ID=DEFINITION` で外部楽器の Definition を結び付ける
-- `project rebuild-score [--path PATH] [--bind ID=DEFINITION]`: アクティブな Project をリンク先の YAML で更新する。`--path` を省略するとリンク先を読む
+- `project rebuild-score [--path PATH] [--bind ID=DEFINITION]`: アクティブな Project をリンク先の YAML で更新する。`--path` を省略するとリンク先を読む。作り直す前に未反映だったときは、応答の `residual` に、作り直す前の版と作り直した版の差分を返す
 - `project restore-score`: 今の版の Score 本文をリンク先の YAML へ書き戻し、その版を score base にする。書き戻せるのは、今の版が Score から作られていて、まだ score base でなく、YAML が外で変わっておらず、参照素材も版を作ったときから変わっていないときだけである
+- `project score write-plugin-state --track-id <T> --device-id <D> --path states/bass.json`: デバイスの VST3 状態を曲フォルダへ書き出し、Score に書く相対パスを返す。持ち主は `--track-id`・`--bus-id`・`--master` のいずれか1つで指定する
+- `project score write-audio --clip-id <C> --path audio/take-03.wav`: 音声クリップの素材を曲フォルダへ書き出し、Score に書く相対パスと、`at`（`section`・`occurrence`・`bar`・`step`。曲の外なら省略）、`offsetSeconds`・`durationSeconds`・`gainDb`・`fadeInSeconds`・`fadeOutSeconds` を返す
 - `project export-score <path> [--link]`: アクティブな Project を Score の曲フォルダとして書き出す。`--link` を付けると書き出した YAML を Project の正本にする。リンク済みの Project と、表現できない内容が1件でもある Project はリンクしない。表現できない内容は書き出さずに `omissions` として返す
 - `project export-visual <path> [--with-audio]`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む
   - `--with-audio`（`--attach` 専用）を付けると、同じフォルダへ `master.wav` も書き出して完了まで待つ。単独で書き出すときは `render start --output-path <path>/master.wav` を使い、2 つの間に Project を編集しない
@@ -205,11 +207,23 @@ Score YAML から Project を作ると、Project はそのファイルへリン�
 - `score validate <path>`: Project を作らずに文法・参照・音源・ミックス・オートメーション・音声を診断する。`--bind` を受け取る
 - `score inspect <path>`: Project を作らずに展開結果(トラック・キット・エフェクト・ルーティング・オートメーション・音声クリップ)を来源位置つきで確認する。`--bind` を受け取る
 
+`project score` の2つは Project を変えず、版を積まない。`--path` は曲フォルダからの相対パスで、状態は `.json`、音声は `.wav` に限る。
+
 Score は内蔵音源だけでなく、VST3 の `source`、キット、エフェクト、Group / Return / Send / Sidechain、オートメーション、Audio Track と WAV クリップを記述できる。VST3 名と State、パラメーターは Score に直接指定し、State と WAV は曲フォルダ内に置く。
 
-リンクされた Project では、YAML が所有する部分(時間軸・Score 由来の構成・演奏・和声・ミックス構造など)は Project 側から直接編集できず、作業状態(ループ・パンチ・ミュート・ソロ・armed・monitoring など)だけを変更できる。Score を変えるときは YAML を書き換えて作り直す。YAML に未実装の拡張を書いた場合は、項目パスと行・列を持つ `notImplemented` 診断で拒否される。書式と未実装の一覧は [docs/score-yaml.md](../../../docs/score-yaml.md) を参照する。
+リンクされた Project でも、画面・CLI・MCP からの編集はすべて受け付ける。編集で Score が持つ部分(時間軸・Score 由来の構成・演奏・和声・ミックス構造など)が変わると未反映になる。YAML に未実装の拡張を書いた場合は、項目パスと行・列を持つ `notImplemented` 診断で拒否される。書式と未実装の一覧は [docs/score-yaml.md](../../../docs/score-yaml.md) を参照する。
 
-Project の版のうち、Score が持つ部分が score base と違う状態を未反映と呼ぶ。未反映のあいだは、外で変わった YAML を自動で取り込まず、保留として知らせる。リンク中でも Undo / Redo / 版の復元は使え、Score が持つ部分を戻すと未反映になる。`project rebuild-score` は未反映や保留のときも YAML から作り直し、捨てた変更は履歴に残るので `history undo` で戻せる。Riffra が YAML に書き込むのは `project restore-score` だけである。
+Project の版のうち、Score が持つ部分が score base と違う状態を未反映と呼ぶ。未反映のあいだは、外で変わった YAML を自動で取り込まず、保留として知らせる。リンク中でも Undo / Redo / 版の復元は使え、Score が持つ部分を戻すと未反映になる。Riffra が YAML に書き込むのは `project restore-score` だけである。
+
+人が画面で直した内容を Score に取り込むのは AI の仕事であり、Riffra が YAML の文字列を規則で書き換えることはない。同期の状態は、MCP では `host_info` の `bootstrap` が返す `result.value.scoreSync.state` で確かめる。CLI では、次の 1 の差分に変化があれば取り込むものがある。状態が `unreflected` か `held` のときは、次の順で取り込む。
+
+1. `history diff --from score-base --to head` で未反映の変化を読む。`changes[].position` は変化の Score 上の位置、`changes[].location` は元になったトークンの場所(`path`・`line`・`column`・`spelling`)と、そのトークンが生む演奏の数 `uses` である
+2. 消した・変えた音符は `location` のトークンを直す。足した音符は `position` と `after` の音高・位置を手がかりに書く。`uses` が2以上なら共有されたパターンであり、変化が1つの出現だけにあるなら、`from` と `replace` でその出現だけを分ける。どちらにするかを判断できなければ人に聞く
+3. VST3 の状態や録音の音声を Score に入れる必要があれば、`project score write-plugin-state` / `project score write-audio` で曲フォルダへ書き出す。返ったパスと値を `score.yaml` に書く
+4. `score.yaml` を書き換え、`project rebuild-score` を呼ぶ。未反映のあいだはファイル監視が作り直さないため、取り込みはこの明示の呼び出しで行う
+5. 応答の `residual` を読む。意図しない変化が残っていれば、`score.yaml` を直して 4 からやり直す。Score で書けない変化は人に伝える
+
+`held` のときは、外で変わった YAML と Project の変更が両方ある。外の変更を読んだうえで Project の変更を YAML に畳み、4 で取り込む。取り込まれなかった変更も履歴に残るので、必要なら `history undo` で戻せる。
 
 `.riffra` へ書き出すとリンクは無効になり、持ち出し先では `project rebuild-score --path ... --bind ...` で結び直す。失敗した同期は直前の状態を維持する。Score にリンクしていない Project は `project export-score` で曲フォルダへ書き出せる。
 
