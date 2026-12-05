@@ -21,6 +21,11 @@ import {
 } from '@/session/slices/workspace';
 import { createProjectSlice, type ProjectSlice } from '@/session/slices/project';
 import { createAppUpdateSlice, type AppUpdateSlice } from '@/session/slices/app-update';
+import {
+  createHistorySlice,
+  initialHistoryData,
+  type HistorySlice,
+} from '@/session/slices/history';
 import { selectStartupRestoreReady } from './selectors';
 
 export interface SessionScope {
@@ -43,6 +48,7 @@ export interface SessionState {
   missing: MissingSlice;
   rig: RigSlice;
   workspace: WorkspaceSlice;
+  history: HistorySlice;
   appUpdate: AppUpdateSlice;
   commit: SessionCommit;
   readModel: SessionReadModel | null;
@@ -86,7 +92,15 @@ export function createSessionStore(api: NativeApi): SessionStore {
             get().missing.reset();
             get().rig.reset();
             get().workspace.reset();
+            get().history.reset();
           },
+        ),
+        history: createHistorySlice(
+          api,
+          () => get().history,
+          (patch) => set((state) => ({ history: { ...state.history, ...patch } })),
+          (operation, options) => get().commit(operation, options),
+          () => get().scope.generation,
         ),
         appUpdate: createAppUpdateSlice(
           api,
@@ -95,7 +109,32 @@ export function createSessionStore(api: NativeApi): SessionStore {
         ),
         workspace: createWorkspaceSlice(
           () => get().workspace,
-          (patch) => set((state) => ({ workspace: { ...state.workspace, ...patch } })),
+          (patch) =>
+            set((state) => {
+              const workspace = { ...state.workspace, ...patch };
+              if (!('lower' in patch)) return { workspace };
+              const historyOpen = workspace.lower.view === 'history' && !workspace.lower.collapsed;
+              const wasHistoryOpen =
+                state.workspace.lower.view === 'history' && !state.workspace.lower.collapsed;
+              const highlightActive =
+                !workspace.lower.collapsed &&
+                (workspace.lower.view === 'history' || workspace.lower.view === 'midiEditor');
+              const wasHighlightActive =
+                !state.workspace.lower.collapsed &&
+                (state.workspace.lower.view === 'history' ||
+                  state.workspace.lower.view === 'midiEditor');
+              if (historyOpen && !wasHistoryOpen && state.history.hasUnreadRevisions) {
+                return { workspace, history: { ...state.history, hasUnreadRevisions: false } };
+              }
+              if (
+                !highlightActive &&
+                wasHighlightActive &&
+                state.history.selectedGroupIndex !== null
+              ) {
+                return { workspace, history: { ...state.history, selectedGroupIndex: null } };
+              }
+              return { workspace };
+            }),
           () => get().project.boot?.canonical.session ?? null,
         ),
         missing: createMissingSlice(
@@ -187,7 +226,20 @@ export function createSessionStore(api: NativeApi): SessionStore {
                     projectId: nextId ?? null,
                     sessionId: session?.sessionId ?? null,
                   };
-              return { project, workspace, readModel, scope };
+              const previousHead = state.project.boot?.canonical.history.head;
+              const nextHead = project.boot?.canonical.history.head;
+              const historyOpen = workspace.lower.view === 'history' && !workspace.lower.collapsed;
+              const history = !sameSession
+                ? { ...state.history, ...initialHistoryData() }
+                : previousHead &&
+                    nextHead &&
+                    nextHead.number > previousHead.number &&
+                    nextHead.origin !== 'person' &&
+                    !historyOpen &&
+                    !state.history.hasUnreadRevisions
+                  ? { ...state.history, hasUnreadRevisions: true }
+                  : state.history;
+              return { project, workspace, readModel, scope, history };
             }),
           (operation, options) => get().commit(operation, options),
           (started, finished) => get().runtime.acceptBootstrapStartup(started, finished),

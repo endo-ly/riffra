@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArrangementMutationResult, CreativeSession } from '@/model/generated';
 import { TRACK_COLOR_PALETTE } from '@/model/track-color';
 import type { MidiClip } from '@/model/generated';
-import { canonicalState, defaultSession } from '@/native/preview/fixtures';
+import { canonicalState, defaultHistory, defaultSession } from '@/native/preview/fixtures';
 import { MidiEditorPanel } from '@/features/midi-editor/MidiEditorPanel';
 import { LANE_LABEL_WIDTH } from '@/features/midi-editor/model/pitch-grid';
 import type { NoteLane } from '@/features/midi-editor/NoteLane';
@@ -1087,5 +1087,104 @@ describe('MidiEditorPanel', () => {
     fireEvent.pointerDown(pianoKey, { pointerId: 2 });
     fireEvent.pointerUp(pianoKey, { pointerId: 2 });
     expect(api.calls.filter((call) => call === 'sendMidiToTrack')).toHaveLength(2);
+  });
+
+  it('highlights changed notes and renders dashed before-notes when a History group is active', async () => {
+    // Arrange
+    const entries = [
+      { number: 1, createdAtMs: 1000, origin: 'person' as const, action: 'edit' },
+      { number: 2, createdAtMs: 2000, origin: 'agent' as const, action: 'edit' },
+    ];
+    const clip: MidiClip = {
+      ...midiClip('clip:1', 3840),
+      notes: [
+        {
+          id: 'note:added',
+          note: 60,
+          startTick: 240,
+          durationTicks: 480,
+          velocity: 96,
+          channel: 0,
+        },
+        {
+          id: 'note:untouched',
+          note: 64,
+          startTick: 960,
+          durationTicks: 480,
+          velocity: 96,
+          channel: 0,
+        },
+      ],
+    };
+    const session = defaultSession();
+    session.arrangement.tracks.push({
+      id: 'track:1',
+      name: 'Keys',
+      kind: 'instrument',
+      gainDb: 0,
+      pan: 0,
+      externalAudioSourceTrackIds: [],
+      panLaw: 'equalPower',
+      effects: [],
+    });
+    session.arrangement.midiClips = [clip];
+    const api = createFakeNativeApi({
+      bootstrapState: {
+        canonical: canonicalState(session, undefined, defaultHistory({ head: entries[1] })),
+      },
+    });
+    api.setResponse('getInstrumentMidiSettings', null);
+    api.setResponse('listHistory', { entries, head: 2, scoreBase: null });
+    api.setResponse('diffHistory', {
+      from: entries[0],
+      to: entries[1],
+      ppq: 960,
+      changes: [
+        {
+          subject: {
+            kind: 'note',
+            trackId: 'track:1',
+            before: { startTick: 3840, durationTicks: 480, pitch: 60, velocity: 96, channel: 0 },
+            after: { startTick: 4080, durationTicks: 480, pitch: 60, velocity: 96, channel: 0 },
+          },
+          kind: 'modified',
+          fields: [{ field: 'startTick', before: 3840, after: 4080 }],
+          range: { startTick: 3840, endTick: 7680 },
+        },
+      ],
+      groups: [
+        {
+          trackId: 'track:1',
+          range: { startTick: 3840, endTick: 7680 },
+          changes: [0],
+          notesAdded: 0,
+          notesRemoved: 0,
+          notesModified: 1,
+        },
+      ],
+    });
+    const store = createTestSessionStore(api, { session });
+    store.getState().workspace.openMidiEditor('clip:1');
+    await store.getState().history.refreshList();
+    act(() => {
+      store.getState().workspace.toggleLowerView('history');
+      store.getState().history.selectGroup(0);
+      store.getState().workspace.openMidiEditor('clip:1');
+    });
+
+    // Act
+    renderWithSession(<MidiEditorPanel />, { api, store });
+
+    // Assert
+    await waitFor(() =>
+      expect(document.querySelector('[data-note-id="note:added"]')).toHaveAttribute(
+        'data-change-highlighted',
+        'true',
+      ),
+    );
+    expect(document.querySelector('[data-note-id="note:untouched"]')).not.toHaveAttribute(
+      'data-change-highlighted',
+    );
+    expect(document.querySelectorAll('[data-change-before-note]')).toHaveLength(1);
   });
 });

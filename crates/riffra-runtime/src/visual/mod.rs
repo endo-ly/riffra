@@ -11,7 +11,6 @@ mod harmony;
 use crate::api::output::VisualExport;
 use crate::api::params::ProjectExportVisualParams;
 use crate::fs_atomic;
-use crate::render::entire_arrangement_end_tick;
 use crate::score::scale;
 use crate::score_yaml::linked::LinkedScore;
 pub use category::TrackCategory;
@@ -19,6 +18,7 @@ pub use harmony::{ChordRole, VisualChord};
 use riffra_core::{
     CreativeSession, InstrumentControlEventKind, MidiClip, MidiEventKind, MusicalFraction,
     MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackKind, WorkState,
+    entire_arrangement_end_tick,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

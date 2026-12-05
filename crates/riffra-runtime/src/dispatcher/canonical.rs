@@ -3,9 +3,12 @@
 use super::{DispatchError, HostDispatcher};
 use crate::api::output::TrackSummary;
 use crate::api::output::{
-    HistoryList, InstrumentMidiInspection, MixdownView, MixerView, SessionView, mix_bus_views,
+    HistoryDiff, HistoryList, InstrumentMidiInspection, LocatedChange, MixdownView, MixerView,
+    SessionView, mix_bus_views,
 };
+use crate::api::params::{HistoryDiffParams, NamedRevision, RevisionRef};
 use crate::api::{CanonicalCommand, ControlOutput};
+use riffra_core::ProjectStorage;
 use riffra_core::application::{
     ChordVoicingInput, HarmonyEventPatch, HarmonyRealizeSelection, MarkerPatch, MidiNoteUpdate,
     MusicalMidiNotePatch, MusicalNoteListRequest, MusicalNoteScope, MusicalNoteTransformRequest,
@@ -13,7 +16,7 @@ use riffra_core::application::{
 };
 use riffra_core::{
     AutomationInterpolation, AutomationLane, AutomationTarget, CanonicalState, CreativeSession,
-    HistoryIndex, MidiInputRoute, TimelineTick, TrackPatch,
+    HistoryIndex, MidiInputRoute, RevisionMeta, RevisionNumber, TimelineTick, TrackPatch,
 };
 
 impl HostDispatcher<'_> {
@@ -96,6 +99,33 @@ impl HostDispatcher<'_> {
                 head: history.head().number,
                 score_base: history.score_base.clone(),
             })),
+            CanonicalCommand::HistoryDiff(params) => {
+                let (from, to) = resolve_revisions(history, &params)?;
+                let from_session = self.revision_session(canonical, &from)?;
+                let to_session = self.revision_session(canonical, &to)?;
+                let diff = riffra_core::diff_songs(&from_session, &to_session);
+                let changes = crate::score_yaml::locate::locate_changes(
+                    &from_session,
+                    from.origin,
+                    &to_session,
+                    &diff,
+                )
+                .into_iter()
+                .zip(diff.changes)
+                .map(|((position, location), change)| LocatedChange {
+                    change,
+                    position,
+                    location,
+                })
+                .collect();
+                Ok(ControlOutput::HistoryDiff(HistoryDiff {
+                    from,
+                    to,
+                    ppq: diff.ppq,
+                    changes,
+                    groups: diff.groups,
+                }))
+            }
             CanonicalCommand::TrackList(_) => Ok(ControlOutput::Tracks(
                 session
                     .arrangement
@@ -948,6 +978,104 @@ impl HostDispatcher<'_> {
             _ => unreachable!("read commands use the read-only canonical executor"),
         }
     }
+
+    /// Reads the song of a revision, from memory for the head and from the
+    /// Project's files for any other revision.
+    fn revision_session(
+        &self,
+        canonical: &CanonicalState,
+        meta: &RevisionMeta,
+    ) -> Result<CreativeSession, DispatchError> {
+        if meta.number == canonical.history.head.number {
+            return Ok(canonical.session.clone());
+        }
+        let files = self
+            .project_store
+            .as_ref()
+            .project_files(&canonical.project_id)
+            .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
+        files
+            .read_revision(meta.number)
+            .map_err(|error| DispatchError::CommandFailed(error.to_string()))
+    }
+}
+
+/// Resolves the two revisions `history.diff` compares, the `to` revision first so
+/// that `from: previous` counts back from it.
+fn resolve_revisions(
+    history: &HistoryIndex,
+    params: &HistoryDiffParams,
+) -> Result<(RevisionMeta, RevisionMeta), DispatchError> {
+    let to = revision_meta(history, &params.to)?;
+    let from = match &params.from {
+        RevisionRef::Named(NamedRevision::Previous) => previous_meta(history, &to)?,
+        reference => revision_meta(history, reference)?,
+    };
+    Ok((from, to))
+}
+
+/// Returns the revision a reference names, other than `previous` relative to `to`.
+fn revision_meta(
+    history: &HistoryIndex,
+    reference: &RevisionRef,
+) -> Result<RevisionMeta, DispatchError> {
+    match reference {
+        RevisionRef::Number(number) => numbered_meta(history, *number),
+        RevisionRef::Named(NamedRevision::Head) => Ok(history.head().clone()),
+        RevisionRef::Named(NamedRevision::ScoreBase) => history
+            .score_base
+            .clone()
+            .ok_or_else(|| revision_not_found("the Project has no Score base")),
+        RevisionRef::Named(NamedRevision::Previous) => {
+            Err(invalid_revision_ref("previous is only a from revision"))
+        }
+    }
+}
+
+/// Returns the revision of a number that is on the line or is the score base.
+fn numbered_meta(
+    history: &HistoryIndex,
+    number: RevisionNumber,
+) -> Result<RevisionMeta, DispatchError> {
+    history
+        .entries
+        .iter()
+        .find(|meta| meta.number == number)
+        .or_else(|| {
+            history
+                .score_base
+                .as_ref()
+                .filter(|meta| meta.number == number)
+        })
+        .cloned()
+        .ok_or_else(|| revision_not_found(format!("revision {number} was not found")))
+}
+
+/// Returns the revision just before `to` on the line.
+fn previous_meta(history: &HistoryIndex, to: &RevisionMeta) -> Result<RevisionMeta, DispatchError> {
+    history
+        .entries
+        .iter()
+        .position(|meta| meta.number == to.number)
+        .and_then(|index| index.checked_sub(1))
+        .map(|index| history.entries[index].clone())
+        .ok_or_else(|| {
+            revision_not_found(format!("revision {} has no previous revision", to.number))
+        })
+}
+
+fn revision_not_found(message: impl Into<String>) -> DispatchError {
+    DispatchError::invalid_request_with_details(
+        message,
+        serde_json::json!({"kind": "revisionNotFound"}),
+    )
+}
+
+fn invalid_revision_ref(message: impl Into<String>) -> DispatchError {
+    DispatchError::invalid_request_with_details(
+        message,
+        serde_json::json!({"kind": "invalidRevisionRef"}),
+    )
 }
 
 fn sidechain_target_to_activate(
@@ -1054,9 +1182,173 @@ fn automation_lanes(
 mod tests {
     use super::*;
     use riffra_core::{
-        AutomationPoint, EffectOwner, SendPosition, SidechainSend, SidechainSendPatch,
-        TimelineTick, Track, TrackMixParameter,
+        AutomationPoint, ChangeKind, ChangeSubject, EffectOwner, Origin, SendPosition,
+        SidechainSend, SidechainSendPatch, TimelineTick, Track, TrackMixParameter,
     };
+
+    fn meta(number: RevisionNumber) -> RevisionMeta {
+        RevisionMeta {
+            number,
+            created_at_ms: number,
+            origin: Origin::Person,
+            action: "edit".into(),
+            coalesce: None,
+            project_name: None,
+        }
+    }
+
+    /// A line 1..3 whose head is 2 and whose Score base, 9, is not on it.
+    fn history() -> HistoryIndex {
+        HistoryIndex {
+            entries: vec![meta(1), meta(2), meta(3)],
+            cursor: 1,
+            score_base: Some(meta(9)),
+            next_number: 10,
+        }
+    }
+
+    fn resolve(
+        history: &HistoryIndex,
+        from: RevisionRef,
+        to: RevisionRef,
+    ) -> Result<(RevisionNumber, RevisionNumber), DispatchError> {
+        resolve_revisions(history, &HistoryDiffParams { from, to })
+            .map(|(from, to)| (from.number, to.number))
+    }
+
+    fn rejection_kind(result: Result<(RevisionNumber, RevisionNumber), DispatchError>) -> String {
+        match result {
+            Err(DispatchError::InvalidRequest {
+                details: Some(details),
+                ..
+            }) => details["kind"].as_str().unwrap().to_owned(),
+            other => panic!("expected a rejected revision, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn revision_refs_resolve_by_number_role_and_previous() {
+        // Arrange
+        let history = history();
+
+        // Act
+        let number = resolve(&history, RevisionRef::Number(1), RevisionRef::Number(3));
+        let score_base_number = resolve(
+            &history,
+            RevisionRef::Number(9),
+            RevisionRef::Named(NamedRevision::Head),
+        );
+        let named = resolve(
+            &history,
+            RevisionRef::Named(NamedRevision::ScoreBase),
+            RevisionRef::Named(NamedRevision::Head),
+        );
+        let previous = resolve(
+            &history,
+            RevisionRef::Named(NamedRevision::Previous),
+            RevisionRef::Number(3),
+        );
+
+        // Assert
+        assert_eq!(number.unwrap(), (1, 3));
+        assert_eq!(score_base_number.unwrap(), (9, 2));
+        assert_eq!(named.unwrap(), (9, 2));
+        assert_eq!(previous.unwrap(), (2, 3));
+    }
+
+    #[test]
+    fn revision_refs_are_rejected_when_they_cannot_resolve() {
+        // Arrange
+        let history = history();
+        let no_score_base = HistoryIndex {
+            entries: vec![meta(1)],
+            cursor: 0,
+            score_base: None,
+            next_number: 2,
+        };
+
+        // Act
+        let unknown_number = resolve(
+            &history,
+            RevisionRef::Number(4),
+            RevisionRef::Named(NamedRevision::Head),
+        );
+        let missing_score_base = resolve(
+            &no_score_base,
+            RevisionRef::Number(1),
+            RevisionRef::Named(NamedRevision::ScoreBase),
+        );
+        let previous_to = resolve(
+            &history,
+            RevisionRef::Number(1),
+            RevisionRef::Named(NamedRevision::Previous),
+        );
+        let previous_of_first = resolve(
+            &history,
+            RevisionRef::Named(NamedRevision::Previous),
+            RevisionRef::Number(1),
+        );
+        let previous_off_the_line = resolve(
+            &history,
+            RevisionRef::Named(NamedRevision::Previous),
+            RevisionRef::Number(9),
+        );
+
+        // Assert
+        assert_eq!(rejection_kind(unknown_number), "revisionNotFound");
+        assert_eq!(rejection_kind(missing_score_base), "revisionNotFound");
+        assert_eq!(rejection_kind(previous_to), "invalidRevisionRef");
+        assert_eq!(rejection_kind(previous_of_first), "revisionNotFound");
+        assert_eq!(rejection_kind(previous_off_the_line), "revisionNotFound");
+    }
+
+    #[test]
+    fn history_diff_reads_the_from_revision_from_disk() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-history-diff-{}",
+            riffra_control::new_instance_id()
+        ));
+        let dispatcher = crate::Dispatcher::open(
+            root.clone(),
+            crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
+        )
+        .unwrap();
+        dispatcher
+            .dispatch(crate::test_support::command(
+                "track.add",
+                serde_json::json!({"name": "Bass", "kind": "audio"}),
+            ))
+            .unwrap();
+
+        // Act
+        let result = dispatcher
+            .dispatch(crate::test_support::command(
+                "history.diff",
+                serde_json::json!({"from": 1, "to": "head"}),
+            ))
+            .unwrap();
+
+        // Assert
+        let encoded = serde_json::to_value(&result.output).unwrap();
+        assert!(serde_json::from_value::<ControlOutput>(encoded).is_ok());
+        let ControlOutput::HistoryDiff(diff) = result.output else {
+            panic!("history.diff returns its diff");
+        };
+        assert_eq!((diff.from.number, diff.to.number), (1, 2));
+        assert_eq!(diff.changes.len(), 1);
+        let ChangeSubject::Track { track_id, name } = &diff.changes[0].change.subject else {
+            panic!("the added track is the only change");
+        };
+        assert_eq!(diff.changes[0].change.kind, ChangeKind::Added);
+        assert_eq!(name, "Bass");
+        assert_eq!(diff.groups.len(), 1);
+        assert_eq!(diff.groups[0].track_id.as_deref(), Some(track_id.as_str()));
+        assert!(diff.changes[0].position.is_none());
+        assert!(diff.changes[0].location.is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn capability_validation_only_runs_when_a_sidechain_route_becomes_active() {

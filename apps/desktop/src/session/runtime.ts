@@ -125,6 +125,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
   };
   let scopeInitialized = false;
   let missingScopeInitialized = false;
+  let historyScopeInitialized = false;
   const subscriptions = [
     store.subscribe(
       (state) => [state.host.connection.generation, selectHostReady(state)] as const,
@@ -188,6 +189,30 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
         const state = store.getState();
         if (selectHostReady(state) && state.readModel)
           void state.missing.reload().catch(logNativeError('getMissingDependencies'));
+      },
+      { equalityFn: shallow, fireImmediately: true },
+    ),
+    store.subscribe(
+      (state) =>
+        [
+          state.host.connection.generation,
+          state.project.boot?.projectState.activeProjectId,
+          state.project.boot?.canonical.session.sessionId,
+          state.project.boot?.canonical.history.head.number,
+          selectHostReady(state),
+        ] as const,
+      (scope, previous) => {
+        const sessionChanged =
+          !historyScopeInitialized ||
+          scope.slice(0, 3).some((value, index) => value !== previous[index]);
+        historyScopeInitialized = true;
+        if (sessionChanged) store.getState().history.reset();
+        const state = store.getState();
+        if (selectHostReady(state) && state.project.boot) {
+          const historyOpen =
+            state.workspace.lower.view === 'history' && !state.workspace.lower.collapsed;
+          void state.history.refreshList({ loadDiff: historyOpen });
+        }
       },
       { equalityFn: shallow, fireImmediately: true },
     ),

@@ -113,6 +113,17 @@
   pointer-events: none;
 }
 
+.changeBeforeNote {
+  position: absolute;
+  z-index: 2;
+  min-width: 4px;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--color-status-warning) 10%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--color-status-warning) 80%, transparent);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
 .note.selected {
   background: oklch(from var(--track-color) 0.8 c h);
   border-color: var(--color-selection);
@@ -122,6 +133,11 @@
 .note[data-midi-warning='true'] {
   border-color: var(--color-status-warning);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-status-warning) 60%, transparent);
+}
+
+.note[data-change-highlighted='true'] {
+  border-color: var(--color-status-warning);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-status-warning) 85%, transparent);
 }
 
 .resizeStart,

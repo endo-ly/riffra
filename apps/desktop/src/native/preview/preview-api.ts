@@ -1,4 +1,4 @@
-import { canonicalState, defaultProjectState, defaultSession } from './fixtures';
+import { canonicalState, defaultHistory, defaultProjectState, defaultSession } from './fixtures';
 import { NativeCommandError } from '@/native/invoke';
 import type { NativeApi } from '@/native/native-api';
 import type { NativeEventApi } from '@/native/api/events';
@@ -16,6 +16,8 @@ const hostConnection = {
 type BrowserPreviewReads = Pick<
   NativeApi,
   | 'bootstrap'
+  | 'listHistory'
+  | 'diffHistory'
   | 'getHostConnectionState'
   | 'listLocalHosts'
   | 'onHostConnectionChanged'
@@ -48,6 +50,20 @@ const reads: BrowserPreviewReads = {
     scoreSync: { state: 'unlinked' },
     hostConnection,
   }),
+  listHistory: async () => {
+    const history = defaultHistory();
+    return { entries: [history.head], head: history.head.number, scoreBase: history.scoreBase };
+  },
+  diffHistory: async () => {
+    const history = defaultHistory();
+    return {
+      from: history.head,
+      to: history.head,
+      ppq: defaultSession().arrangement.timebase.ppq,
+      changes: [],
+      groups: [],
+    };
+  },
   getHostConnectionState: async () => hostConnection,
   listLocalHosts: async () => [],
   onHostConnectionChanged: async () => () => undefined,

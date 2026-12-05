@@ -87,6 +87,14 @@
   cursor: default;
 }
 
+.unreadDot {
+  width: var(--size-status-dot);
+  height: var(--size-status-dot);
+  flex: 0 0 auto;
+  background: var(--color-accent);
+  border-radius: 50%;
+}
+
 .actions {
   display: flex;
   align-items: center;

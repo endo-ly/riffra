@@ -132,3 +132,7 @@ export function ticksPerBeat(timebase: ProjectTimebase) {
 export function ticksPerBar(timebase: ProjectTimebase) {
   return ticksPerBeat(timebase) * timebase.timeSignatureChanges[0].numerator;
 }
+
+export function rescaleTick(tick: number, fromPpq: number, toPpq: number): number {
+  return fromPpq === toPpq ? tick : Math.round((tick * toPpq) / fromPpq);
+}

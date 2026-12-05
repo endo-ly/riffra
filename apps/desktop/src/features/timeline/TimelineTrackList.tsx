@@ -13,6 +13,7 @@ import type { useTimelineDrop } from '@/features/timeline/hooks/useTimelineDrop'
 import type { useTimelineEditor } from '@/features/timeline/hooks/useTimelineEditor';
 import type { useTimelineContextMenus } from '@/features/timeline/hooks/useTimelineContextMenus';
 import type { useTimelineTrackOperations } from '@/features/timeline/hooks/useTimelineTrackOperations';
+import type { ChangeHighlight } from '@/features/history/hooks/useChangeHighlight';
 import styles from './TimelineView.module.css';
 
 interface TimelineTrackListProps {
@@ -28,6 +29,7 @@ interface TimelineTrackListProps {
   previewScope: string;
   previewAutomation(target: AutomationTarget, value: number | null, token: number): Promise<void>;
   trackSizes: Record<string, TrackSize>;
+  changeHighlight?: ChangeHighlight | null;
   onSetTrackSize(trackId: string, size: TrackSize): void;
 }
 const EMPTY_TIMELINE: TrackTimeline = { items: [], lanes: new Map(), laneCount: 1 };
@@ -139,6 +141,11 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
               timelineWidth={timelineWidth}
               pixelsPerTick={pixelsPerTick}
               trackSize={props.trackSizes[track.id] ?? 'normal'}
+              changeHighlightRange={
+                props.changeHighlight?.trackId === track.id
+                  ? props.changeHighlight.range
+                  : undefined
+              }
               onCommit={editor.commit}
               onDrop={(event, trackId, trackKind) => {
                 drop.handleDrop(event, trackId, trackKind);

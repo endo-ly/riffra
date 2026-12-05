@@ -9,6 +9,7 @@ export type ControlCommandResults = {
   'session.apply': OutputValue<'batchMutation'>;
   'session.settings.update': OutputValue<'arrangementMutation'>;
   'history.list': OutputValue<'historyList'>;
+  'history.diff': OutputValue<'historyDiff'>;
   'history.undo': OutputValue<'arrangementMutation'>;
   'history.redo': OutputValue<'arrangementMutation'>;
   'history.restore': OutputValue<'arrangementMutation'>;

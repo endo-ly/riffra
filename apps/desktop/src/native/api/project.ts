@@ -1,5 +1,8 @@
 import type {
   ArrangementMutationResult,
+  HistoryDiff,
+  HistoryDiffParams,
+  HistoryList,
   ProjectActivationResult,
   ProjectExport,
   ProjectState,
@@ -12,6 +15,9 @@ import type { VisualSnapshot } from '@riffra/visual-renderer';
 import { dispatchControl } from '@/native/invoke';
 
 export interface ProjectApi {
+  listHistory(): Promise<HistoryList>;
+  diffHistory(params: HistoryDiffParams): Promise<HistoryDiff>;
+  restoreHistory(revision: number): Promise<ArrangementMutationResult>;
   undoSession(): Promise<ArrangementMutationResult>;
   redoSession(): Promise<ArrangementMutationResult>;
   exportProject(path: string): Promise<ProjectExport>;
@@ -27,6 +33,18 @@ export interface ProjectApi {
   restoreScore(): Promise<ScoreRestore>;
   getVisualSnapshot(): Promise<VisualSnapshot | null>;
   exportVisual(path: string): Promise<VisualExport>;
+}
+
+async function listHistory(): Promise<HistoryList> {
+  return dispatchControl({ command: 'history.list', params: {} });
+}
+
+async function diffHistory(params: HistoryDiffParams): Promise<HistoryDiff> {
+  return dispatchControl({ command: 'history.diff', params });
+}
+
+async function restoreHistory(revision: number): Promise<ArrangementMutationResult> {
+  return dispatchControl({ command: 'history.restore', params: { revision } });
 }
 
 async function undoSession(): Promise<ArrangementMutationResult> {
@@ -98,6 +116,9 @@ async function exportVisual(path: string): Promise<VisualExport> {
 }
 
 export const projectApi: ProjectApi = {
+  listHistory,
+  diffHistory,
+  restoreHistory,
   undoSession,
   redoSession,
   exportProject,

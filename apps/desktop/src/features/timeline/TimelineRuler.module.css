@@ -122,6 +122,17 @@
   border-right: 1px solid color-mix(in srgb, var(--color-accent) 50%, transparent);
 }
 
+.changeHighlight {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  height: 100%;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-status-warning) 18%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--color-status-warning) 55%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--color-status-warning) 55%, transparent);
+}
+
 .punchRange {
   position: absolute;
   z-index: 1;

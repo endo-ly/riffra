@@ -18,6 +18,17 @@ use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 
+fn revision_ref(value: &str) -> Result<RevisionRef, String> {
+    match value {
+        "head" => Ok(RevisionRef::Named(NamedRevision::Head)),
+        "score-base" => Ok(RevisionRef::Named(NamedRevision::ScoreBase)),
+        "previous" => Ok(RevisionRef::Named(NamedRevision::Previous)),
+        _ => value.parse().map(RevisionRef::Number).map_err(|_| {
+            format!("`{value}` is not a revision number, `head`, `score-base`, or `previous`")
+        }),
+    }
+}
+
 fn finite_f64(value: &str) -> Result<f64, String> {
     let parsed: f64 = value
         .parse()
@@ -316,12 +327,24 @@ pub struct SessionSettingsArgs {
 pub enum HistoryCommand {
     /// List the revisions of the active Project, its head, and its Score base.
     List,
+    /// Show what changed between two revisions, with where each change is written in the Score.
+    Diff(HistoryDiffArgs),
     /// Commit one revision again as a new revision without branching the history.
     Restore(HistoryRestoreArgs),
     /// Move the Project back to the previous revision.
     Undo,
     /// Move the Project forward to the next revision.
     Redo,
+}
+
+#[derive(Debug, Args)]
+pub struct HistoryDiffArgs {
+    /// Revision to compare from: a revision number, `head`, `score-base`, or `previous`.
+    #[arg(long, value_parser = revision_ref)]
+    pub from: RevisionRef,
+    /// Revision to compare to: a revision number, `head`, or `score-base`.
+    #[arg(long, value_parser = revision_ref)]
+    pub to: RevisionRef,
 }
 
 #[derive(Debug, Args)]
@@ -3192,6 +3215,11 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
         },
         CliCommand::History { command } => match command {
             HistoryCommand::List => Canonical::HistoryList(empty).into(),
+            HistoryCommand::Diff(args) => Canonical::HistoryDiff(HistoryDiffParams {
+                from: args.from,
+                to: args.to,
+            })
+            .into(),
             HistoryCommand::Restore(args) => Canonical::HistoryRestore(HistoryRestoreParams {
                 revision: args.revision,
             })
@@ -5328,6 +5356,34 @@ mod tests {
             name,
             params: encoded["params"].take(),
         }
+    }
+
+    #[test]
+    fn history_diff_takes_a_number_or_a_named_revision() {
+        // Arrange
+        let named = [
+            "riffra",
+            "history",
+            "diff",
+            "--from",
+            "previous",
+            "--to",
+            "score-base",
+        ];
+        let numbered = ["riffra", "history", "diff", "--from", "3", "--to", "head"];
+
+        // Act
+        let named = wire(Cli::try_parse_from(named).unwrap());
+        let numbered = wire(Cli::try_parse_from(numbered).unwrap());
+        let unknown = Cli::try_parse_from([
+            "riffra", "history", "diff", "--from", "four", "--to", "head",
+        ]);
+
+        // Assert
+        assert_eq!(named.name, "history.diff");
+        assert_eq!(named.params, json!({"from": "previous", "to": "scoreBase"}));
+        assert_eq!(numbered.params, json!({"from": 3, "to": "head"}));
+        assert!(unknown.is_err());
     }
 
     #[test]

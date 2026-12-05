@@ -76,3 +76,4 @@ pub use preferences::{
 pub use runtime::RuntimeError;
 pub(crate) use runtime::{RuntimeDriver, RuntimeReconciler};
 pub use score::spec::get as score_spec;
+pub use score_yaml::locate::{ScoreLocation, ScorePosition};

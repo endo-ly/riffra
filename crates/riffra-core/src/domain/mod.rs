@@ -2,6 +2,7 @@
 
 pub mod arrangement;
 pub mod asset;
+pub mod diff;
 pub mod instrument;
 pub mod music;
 pub mod plugin;
@@ -14,6 +15,7 @@ pub mod work;
 
 pub use arrangement::*;
 pub use asset::*;
+pub use diff::*;
 pub use instrument::*;
 pub use music::*;
 pub use plugin::*;

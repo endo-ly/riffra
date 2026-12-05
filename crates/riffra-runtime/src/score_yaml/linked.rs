@@ -6,12 +6,15 @@ use riffra_core::CreativeSession;
 use serde_json::Value;
 use std::sync::{Arc, Mutex, OnceLock};
 
-type LinkedCache = Mutex<Option<(String, Arc<LinkedScore>)>>;
+/// Number of compiled Score bodies kept for reuse, one per revision of a diff.
+const CACHED_SCORES: usize = 2;
+
+type LinkedCache = Mutex<Vec<(Arc<str>, Arc<LinkedScore>)>>;
 
 static LINKED_CACHE: OnceLock<LinkedCache> = OnceLock::new();
 
 fn cache() -> &'static LinkedCache {
-    LINKED_CACHE.get_or_init(|| Mutex::new(None))
+    LINKED_CACHE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 /// Original Score declarations the Session cannot reconstruct.
@@ -60,16 +63,19 @@ impl LinkedScore {
 }
 
 fn load_yaml(yaml: &str) -> Option<Arc<LinkedScore>> {
-    if let Ok(guard) = cache().lock()
-        && let Some((cached, linked)) = guard.as_ref()
-        && cached == yaml
+    if let Ok(mut guard) = cache().lock()
+        && let Some(index) = guard.iter().position(|(text, _)| &**text == yaml)
     {
-        return Some(Arc::clone(linked));
+        let cached = guard.remove(index);
+        let linked = Arc::clone(&cached.1);
+        guard.insert(0, cached);
+        return Some(linked);
     }
     let (document, plan) = score::compile_with_document(yaml).ok()?;
     let linked = Arc::new(LinkedScore { document, plan });
     if let Ok(mut guard) = cache().lock() {
-        *guard = Some((yaml.to_owned(), Arc::clone(&linked)));
+        guard.insert(0, (Arc::from(yaml), Arc::clone(&linked)));
+        guard.truncate(CACHED_SCORES);
     }
     Some(linked)
 }
