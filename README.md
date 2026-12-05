@@ -45,7 +45,7 @@ DesktopはHostConnectionManagerを介して自身のEmbedded Hostまたは別プ
 | `apps/mcp/`                  | 稼働中のHostをMCP(stdio)から操作するサーバー                                     |
 | `crates/riffra-core/`        | Application / Domain / Ports（Session / Asset / Rack / 履歴）                    |
 | `crates/riffra-control/`     | Local Host間通信の契約（endpoint / registry / transport / client）               |
-| `crates/riffra-host/`        | SessionStore、Asset、Project、制作ファイル解析、DataRoot所有                     |
+| `crates/riffra-host/`        | 版の履歴・作業状態の保存、Asset、Project、制作ファイル解析、DataRoot所有         |
 | `crates/riffra-runtime/`     | Desktop と Headless Host が共有するRuntime型・投影・ローカル制御の基盤           |
 | `native/audio-engine/`       | リアルタイム音声エンジンのサイドカー（C++ / JUCE）                               |
 | `packages/visual-renderer/`  | `VisualSnapshot` の時刻クエリと描画テーマを提供する独立パッケージ                |
@@ -58,13 +58,13 @@ DesktopはHostConnectionManagerを介して自身のEmbedded Hostまたは別プ
 
 ## 技術スタック
 
-| 層               | 技術                                                          |
-| ---------------- | ------------------------------------------------------------- |
-| シェル           | Tauri 2                                                       |
-| フロントエンド   | React 19 + TypeScript + Vite                                  |
-| バックエンド     | Rust（edition 2024）                                          |
-| リアルタイム音声 | C++ / JUCE サイドカー                                         |
-| 永続化           | SQLite（ライブラリ索引）、JSON（セッション）、WAV（録音素材） |
+| 層               | 技術                                                                  |
+| ---------------- | --------------------------------------------------------------------- |
+| シェル           | Tauri 2                                                               |
+| フロントエンド   | React 19 + TypeScript + Vite                                          |
+| バックエンド     | Rust（edition 2024）                                                  |
+| リアルタイム音声 | C++ / JUCE サイドカー                                                 |
+| 永続化           | SQLite（ライブラリ索引）、JSON（版の履歴と作業状態）、WAV（録音素材） |
 
 ## 開発
 

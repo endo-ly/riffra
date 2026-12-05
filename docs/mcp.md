@@ -65,7 +65,11 @@ JSON値を持つフィールド `<field>` は、`<field>File`（例: `notesFile`
 
 音源付きトラックの作成は `instrument` の `create_track` を使う。`params.name` と `params.source` を渡し、ライブラリ音源は `{"kind":"library","instrumentId":"builtin:<presetId>"}` または `user:<id>`、VST3は `{"kind":"vst3","pluginPath":"<absolute-path>"}` で選ぶ。VST3はHostのカタログで音源として検証済みのものを指定する。準備・検証・保存の失敗では空のトラックを残さず、成功時は `createdEntityIds.tracks` と `createdEntityIds.devices` で生成IDを返す。既存トラックへの割り当ては同じツールの `apply` または `vst3_set` を使う。
 
-通常の状況把握には `session_read` の `inspect` を使う。`session.get` は正準Session全体が必要な場合だけ使う。音符やクリップの位置は、通常は音楽座標(`1:1`、`1/8`、`C4`)を使い、tickやMIDI値は必要な場合だけ扱う。音名の臨時記号はASCIIの`#`/`b`のほか、`♯`/`♭`/`𝄪`/`𝄫`も使える。
+履歴は `history` ツールで扱う。`list` は今の版とscore baseを含む版の一覧を返す。`restore` は指定した版（直線上の版かscore base）の曲の中身を新しい版として積み直し、`undo` / `redo` は直線の上を移動する。履歴はProjectと一緒に保存されるため、Hostを起動し直しても続きから戻せる。CLIとMCPからの確定はAgentとして記録される。
+
+ScoreにリンクしたProjectでは、`project` の `restore_score` が今の版のScore本文をリンク先のYAMLへ書き戻し、その版をscore baseにする。RiffraがYAMLに書き込むのはこの操作だけである。`rebuild_score` はリンク先のYAMLから作り直して新しい版を積み、捨てた変更は履歴に残るので `history` の `undo` で戻せる。どちらも実行できない場合は理由が `details` に入る。
+
+通常の状況把握には `session_read` の `inspect` を使う。`session.get` は曲の中身と作業状態を含む全体が必要な場合だけ使う。音符やクリップの位置は、通常は音楽座標(`1:1`、`1/8`、`C4`)を使い、tickやMIDI値は必要な場合だけ扱う。音名の臨時記号はASCIIの`#`/`b`のほか、`♯`/`♭`/`𝄪`/`𝄫`も使える。
 
 ## 応答
 
@@ -82,7 +86,7 @@ JSON値を持つフィールド `<field>` は、`<field>File`（例: `notesFile`
 }
 ```
 
-`session.get` や `host.bootstrap` のように正準状態全体を返す命令は結果を縮小しない。通常のMutationは全Sessionを含めず、生成IDとsequenceだけを返す。
+`session.get` や `host.bootstrap` のように正準状態全体を返す命令は結果を縮小しない。通常のMutationは曲の中身全体を含めず、生成IDとsequenceだけを返す。
 
 失敗時は `isError: true` とし、`structuredContent.error` にHostの `code`、`message`、`details` をそのまま残す。主なコードは次のとおり。
 

@@ -18,7 +18,7 @@ description: >-
 
 1. **実行のしかた** — 実行モード / Host の起動と接続 / MCPクライアントからの操作 / Safe Mode の範囲
 2. **要求と応答** — 要求の形式 / 応答の読み方 / エラーコード
-3. **楽曲を組み立てる** — Session の照会と Undo / 一括適用(session apply) / Score YAML を正本にする / Track・Clip・Region / 楽曲の入力 / 和声・フレーズ・リズム
+3. **楽曲を組み立てる** — Session の照会と履歴 / 一括適用(session apply) / Score YAML を正本にする / Track・Clip・Region / 楽曲の入力 / 和声・フレーズ・リズム
 4. **音とミックス** — Device・Plugin / Instrument / ミックス / Automation
 5. **音声と素材** — 録音 / 書き出しと測定 / Asset・解析・Preview
 6. **共通の注意** — 引数と入出力
@@ -34,9 +34,9 @@ description: >-
 | Live Host               | `riffra --data-root <path> serve [--safe-mode]` | フォアグラウンド常駐し Audio Runtime 提供 |
 | Attached                | `riffra --attach <command>`                     | current-user registryから選んだHostへ接続 |
 
-正準状態は操作ごとに DataRoot へ永続化されるため、編集はプロセスを跨いで引き継がれる。Undo / Redo 履歴はプロセス(Host)の寿命に紐づく。
+正準状態は操作ごとに DataRoot へ永続化されるため、編集はプロセスを跨いで引き継がれる。版の履歴も Project と一緒に保存されるため、Undo / Redo と版の復元は、Host を起動し直しても続きから使える。
 
-そのため、音声を伴わない編集は Standalone で行い、連続操作や Undo / Redo には `--interactive` を使う。Audio Runtime を伴う操作は `serve` + `--attach` で行う。
+そのため、音声を伴わない編集は Standalone で行い、連続操作には `--interactive` を使う。Audio Runtime を伴う操作は `serve` + `--attach` で行う。
 
 Standaloneと`serve`では `--data-root` が必須である(慣例は `./riffra-data`)。同じDataRootを同時に所有できるプロセスは1つだけである。
 
@@ -130,11 +130,20 @@ Mutationでは `result.value.createdEntityIds` に、そのMutationで生成さ�
 
 ## 3. 楽曲を組み立てる
 
-### Session の照会と Undo
+### Session の照会と履歴
 
 現在の構造と `sequence` は `session inspect` で照会する。`session get` はNote全件・録音詳細を含むフルスナップショット（`session` に曲の中身、`work` に作業状態）なので、Inspectにない詳細が必要なときだけ使う。
 
-編集後は同じ範囲をInspectして確認する。取り消しは `history undo` で行う。
+編集後は同じ範囲をInspectして確認する。取り消しは `history undo`、やり直しは `history redo` で行う。どちらも履歴の直線の上を移動するだけで、版を積まない。
+
+| コマンド              | すること                                                                        |
+| --------------------- | ------------------------------------------------------------------------------- |
+| `history list`        | 版の一覧を返す。今の版と、score.yaml と一致した版（score base）を含む           |
+| `history undo`        | 直線の上を1版戻る                                                               |
+| `history redo`        | 直線の上を1版進む                                                               |
+| `history restore <n>` | 指定した版（直線上の版か score base）の曲の中身を新しい版として積む。分岐しない |
+
+同じ内容になった確定は版を積まない。`session apply` は全体が1つの版として積まれるため、`history undo` でまとめて戻せる。
 
 ```powershell
 # 生成IDは createdEntityIds から取る
@@ -142,11 +151,13 @@ riffra --attach session inspect
 riffra --attach track add --name Drums --kind audio
 riffra --attach music midi-clip create --track-id track:01j... --start 5:1 --end 13:1 --name Piano
 riffra --attach music note insert --clip-id midi-clip:01j... --notes-json '[{"pitch":"C4","position":"5:1","duration":"1/8"}]'
+riffra --attach history list
+riffra --attach history undo
 ```
 
 ### 一括適用(session apply)
 
-複数の正準編集を事前に決めているなら、CLI側でIDを受け渡すスクリプトを書かずに `session apply` へJSONLを渡す。全operationが成功したときだけ1回のcommitとして適用される。途中結果を確認しながら進めたい場合や、1操作ずつUndoしたい場合は `--interactive` を使う。
+複数の正準編集を事前に決めているなら、CLI側でIDを受け渡すスクリプトを書かずに `session apply` へJSONLを渡す。全operationが成功したときだけ1回のcommitとして適用される。途中結果を確認しながら進めたい場合は `--interactive` を使う。
 
 JSONLでは `trackName` / `clipName` / `busName` / `returnBusName`、ownerの `owner.name` で名前解決でき、同じBatch内で追加したTrack・Bus・Clipを参照できる。`--replace` はSessionを初期状態に戻してからJSONLを適用する。Projectの同一性は保たれ、録音素材ファイルも残る。
 
@@ -179,6 +190,7 @@ Score YAML から Project を作ると、Project はそのファイルへリン�
 
 - `project import-score <path>`: YAML を新しい Project として読み込み、リンクする。`--bind ID=DEFINITION` で外部楽器の Definition を結び付ける
 - `project rebuild-score [--path PATH] [--bind ID=DEFINITION]`: アクティブな Project をリンク先の YAML で更新する。`--path` を省略するとリンク先を読む
+- `project restore-score`: 今の版の Score 本文をリンク先の YAML へ書き戻し、その版を score base にする。書き戻せるのは、今の版が Score から作られていて、まだ score base でなく、YAML が外で変わっておらず、参照素材も版を作ったときから変わっていないときだけである
 - `project export-score <path> [--link]`: アクティブな Project を Score の曲フォルダとして書き出す。`--link` を付けると書き出した YAML を Project の正本にする。リンク済みの Project と、表現できない内容が1件でもある Project はリンクしない。表現できない内容は書き出さずに `omissions` として返す
 - `project export-visual <path> [--with-audio]`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む
   - `--with-audio`（`--attach` 専用）を付けると、同じフォルダへ `master.wav` も書き出して完了まで待つ。単独で書き出すときは `render start --output-path <path>/master.wav` を使い、2 つの間に Project を編集しない
@@ -191,7 +203,9 @@ Score YAML から Project を作ると、Project はそのファイルへリン�
 
 Score は内蔵音源だけでなく、VST3 の `source`、キット、エフェクト、Group / Return / Send / Sidechain、オートメーション、Audio Track と WAV クリップを記述できる。VST3 名と State、パラメーターは Score に直接指定し、State と WAV は曲フォルダ内に置く。
 
-リンクされた Project では、YAML が所有する部分(時間軸・Score 由来の構成・演奏・和声・ミックス構造など)は編集対象外で、作業状態(ループ・パンチ・ミュート・ソロ・armed・monitoring など)だけを変更できる。YAML に未実装の拡張を書いた場合は、項目パスと行・列を持つ `notImplemented` 診断で拒否される。書式と未実装の一覧は [docs/score-yaml.md](../../../docs/score-yaml.md) を参照する。
+リンクされた Project では、YAML が所有する部分(時間軸・Score 由来の構成・演奏・和声・ミックス構造など)は Project 側から直接編集できず、作業状態(ループ・パンチ・ミュート・ソロ・armed・monitoring など)だけを変更できる。Score を変えるときは YAML を書き換えて作り直す。YAML に未実装の拡張を書いた場合は、項目パスと行・列を持つ `notImplemented` 診断で拒否される。書式と未実装の一覧は [docs/score-yaml.md](../../../docs/score-yaml.md) を参照する。
+
+Project の版のうち、Score が持つ部分が score base と違う状態を未反映と呼ぶ。未反映のあいだは、外で変わった YAML を自動で取り込まず、保留として知らせる。リンク中でも Undo / Redo / 版の復元は使え、Score が持つ部分を戻すと未反映になる。`project rebuild-score` は未反映や保留のときも YAML から作り直し、捨てた変更は履歴に残るので `history undo` で戻せる。Riffra が YAML に書き込むのは `project restore-score` だけである。
 
 `.riffra` へ書き出すとリンクは無効になり、持ち出し先では `project rebuild-score --path ... --bind ...` で結び直す。失敗した同期は直前の状態を維持する。Score にリンクしていない Project は `project export-score` で曲フォルダへ書き出せる。
 

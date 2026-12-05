@@ -26,14 +26,14 @@ flowchart LR
 
 言語間の対応は次の規則に従う。
 
-| 規則           | 内容                                                                                                                              |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 直列化         | `rename_all = "camelCase"`(enum は `"lowercase"`)                                                                                 |
-| IDの表現       | `TimelineTick`・`Marker.tick` などは `#[ts(type = "number")]`。`AssetId` は文字列ブランド型で、直列化は `asset:<UUIDv7>` の文字列 |
-| 省略可能な値   | `skip_serializing_if = "Option::is_none"` + `#[ts(optional)]` を対で使う                                                          |
-| TypeScriptの型 | `npm run gen:types` で常にRustから再生成される                                                                                    |
-| C++への渡し方  | セッション全体のコピーは行わない。グラフ・パラメータ・演奏・録音の実行に必要なスライスだけを投影プロトコルで渡す(ipc.md 境界C・D) |
-| 正当性の基準   | 永続化される正準表現は常にRustの `CreativeSession` である。TypeScriptは表示と編集のための投影、C++は実行のための投影              |
+| 規則           | 内容                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 直列化         | `rename_all = "camelCase"`(enum は `"lowercase"`)                                                                                                       |
+| IDの表現       | `TimelineTick`・`Marker.tick` などは `#[ts(type = "number")]`。`AssetId` は文字列ブランド型で、直列化は `asset:<UUIDv7>` の文字列                       |
+| 省略可能な値   | `skip_serializing_if = "Option::is_none"` + `#[ts(optional)]` を対で使う                                                                                |
+| TypeScriptの型 | `npm run gen:types` で常にRustから再生成される                                                                                                          |
+| C++への渡し方  | セッション全体のコピーは行わない。グラフ・パラメータ・演奏・録音の実行に必要なスライスだけを投影プロトコルで渡す(ipc.md 境界C・D)                       |
+| 正当性の基準   | 永続化される正準表現は常にRustの曲の中身（`CreativeSession`）と作業状態（`WorkState`）である。TypeScriptは表示と編集のための投影、C++は実行のための投影 |
 
 ---
 
@@ -47,7 +47,7 @@ ProjectはDataRoot内の制作単位であり、`projects/<project-id>/` で識�
 - `CreativeSession.session_id` は制作セッション自身の識別子であり、Project packageをImportしても引き継ぐ
 - 表示名は `CreativeSession.project_name` から得る
 - `ProjectState` はActive ProjectのIDと `ProjectSummary` の一覧をまとめたUI・CLI向けの状態である。`ProjectSummary` はProject ID、表示名、更新時刻、読込エラーを持ち、読めないProjectも一覧に残ってエラーを表示できる
-- Projectの削除は `projects/<project-id>/`（`session.json` と保存世代）を完全に取り除く。読めないProjectも削除でき、Active Projectは削除できない。録音・レンダー・取り込み済みAssetなどDataRoot共有のデータはProjectに属さないため残る
+- Projectの削除は `projects/<project-id>/`（`history.json`・`work.json`・`revisions/`・`blobs/`）を完全に取り除く。読めないProjectも削除でき、Active Projectは削除できない。録音・レンダー・取り込み済みAssetなどDataRoot共有のデータはProjectに属さないため残る
 - `.riffra` はProjectの持ち出し用パッケージである。Importはpackageを検証して新しいProjectIdの `projects/<project-id>/` へ取り込み、Exportは利用者が指定した保存先へ書き出す。packageはDataRoot内の正準Projectではなく、通常のProject切替にも使われない
 - レンダリング結果は `renders/` へ保存する書き出し成果物であり、正準状態やpackageには含まれない
 
@@ -55,9 +55,28 @@ ProjectはDataRoot内の制作単位であり、`projects/<project-id>/` で識�
 
 | エンティティ      | 役割                                                                                                                                                           |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CreativeSession` | 永続化される制作状態の単一の正準モデル                                                                                                                         |
-| `SessionSettings` | マスターゲイン、ループ、カウントイン、メトロノーム、ノートとMixdownの設定を保持するセッション全体の設定                                                        |
+| `CreativeSession` | 曲の中身。版として履歴に積まれる制作状態の正準モデル                                                                                                           |
+| `SessionSettings` | マスターゲインとMixdownの設定を保持するセッション全体の設定                                                                                                    |
 | `ScoreSource`     | リンクされたScore YAMLのファイル名・本文・絶対パス・楽器IDごとのDefinitionパス・解決済み入力の指紋。本文は最後に成功して確定された内容であり、編集対象ではない |
+
+### 2.3 版と作業状態
+
+曲の中身は確定のたびに版として積まれ、作業状態はProjectに1つだけ保存される。
+
+| エンティティ          | 役割                                                                                                                                                                                                                  |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 版（Revision）        | 曲の中身の1つの状態。Project内で一意な番号と、変えた主体（人・Agent・Scoreファイル）、確定した命令、時刻を持つ                                                                                                        |
+| 履歴（History）       | 版の直線。今の版と、リンクしたscore.yamlと一致した版（score base）を指す                                                                                                                                              |
+| 作業状態（WorkState） | 確認・録音・表示のための一時的な設定。トラックとバスのIDごとのミュート・ソロ・録音待機・モニター・色・入力、ループ・パンチ・マーカー、メトロノーム・カウントイン・メモ、書き出しのTail・Sample Rate・Block Sizeを持つ |
+
+- 履歴は直線であり、最大200版を保つ。UndoとRedoは直線の上の移動で、版を積まない。Undoの後に確定すると、Redo側の版は直線から外れる
+- 任意の版へ戻す操作は、その版の曲の中身を新しい版として積む。直線は分岐しない
+- リンクしたProjectでは、score.yamlの本文と一致した版をscore baseと呼ぶ。リンクしていないときはscore baseを持たない。今の版のScoreが持つ部分がscore baseと違う状態を未反映と呼ぶ
+- score base は直線から外れても消えず、その版へ戻せる
+- 未反映のあいだ、外で書き換わったscore.yamlは取り込まず、保留として知らせる。Riffraがscore.yamlへ書き込むのは、今の版のScore本文を書き戻してその版をscore baseにする `project restore-score` だけである
+- 版は履歴に残り、アプリを閉じても使える
+- 作業状態は版に入らず、Undo・Redo・版の復元で変わらない
+- `.riffra` パッケージは曲の中身と作業状態を一緒に持ち、持ち出し先で同じ状態から続けられる
 
 ---
 
@@ -77,7 +96,7 @@ ProjectはDataRoot内の制作単位であり、`projects/<project-id>/` で識�
 
 | エンティティ                       | 役割                                                                                                                                                                                                                                                                                                                                                      |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Track`                            | Audio / Instrument の2種類。ゲイン・パン・Pan Law・ミュート・ソロ・アーム・モニタリング・物理入力・External Audioの入力元Track列・Instrument・エフェクト列・主出力先Groupを保持する。Scoreから作られたTrackは `score_instrument` に由来する楽器IDを持つ                                                                                                   |
+| `Track`                            | Audio / Instrument の2種類。ゲイン・パン・Pan Law・External Audioの入力元Track列・Instrument・エフェクト列・主出力先Groupを保持する。ミュート・ソロ・録音待機・モニタリング・入力（音声・MIDI）・色は作業状態に持つ。Scoreから作られたTrackは `score_instrument` に由来する楽器IDを持つ                                                                   |
 | `AudioClip`                        | 非破壊のオーディオクリップ。`asset_id` + `source_range` + `timeline_duration`、ゲイン・パン・フェード・ループ・ミュートを保持する。録音テイクへの関連(`recording_take_id`)と `take_variant`(raw / processed)を持つ                                                                                                                                        |
 | `MidiClip`                         | 非破壊のMIDIクリップ。`MidiNote`(ピアノロール編集対象。任意の歌詞をノート単位で保持)、`MidiEvent`(CC / ピッチベンド / チャンネルプレッシャー)、`InstrumentControlEvent`(高精度の音源制御。内蔵音源の演奏制御とVST3のキースイッチ・CCを含む)を保持する。ノートとイベントはそれぞれ最大200,000件。`asset_id` は任意で、セッション内で完結するMIDIは持たない |
 | `AudioClipPatch` / `MidiClipPatch` | 部分更新。Noneのフィールドは現値を維持する                                                                                                                                                                                                                                                                                                                |
@@ -96,7 +115,7 @@ External Audioは複数のSource TrackからInstrumentへ音声を渡す。複�
 - `SidechainSend` は送信元Trackと送信先DeviceのID、Level、Pre / Post Fader、Enabledを保持する。宛先はTrack・Group・Return・Master上のEffect Deviceである
 - 削除・複製・置換時の接続とLaneの扱いは §9.4 に定義する
 
-Mixdown設定は楽曲終端Tick、秒単位のTailとFade、プラグインの準備時間、任意のLoudness Mastering目標、比較用のSample Rate・Block Sizeを保持する。プラグインの準備時間は0〜60秒で、既定値は2秒である。Entire Arrangementの終端は楽曲終端設定と現在のClip終端の大きい方にTailを加え、最終MixへFadeを1回適用する。Mastering目標は音量のIntegrated LUFSと判定基準のTrue Peak、参考量のLoudness Rangeであり、調整はMix全体への一定のゲインで行う。
+Mixdown設定は楽曲終端Tick、フェードアウト、任意のLoudness Mastering目標を曲の中身に保持する。Entire Arrangementの終端は楽曲終端設定と現在のClip終端の大きい方にTailを加え、最終MixへFadeを1回適用する。Mastering目標は音量のIntegrated LUFSと判定基準のTrue Peak、参考量のLoudness Rangeであり、調整はMix全体への一定のゲインで行う。書き出しのTail・Sample Rate・Block Sizeは曲の内容ではなく実行の条件であり、作業状態に持つ。
 
 ### 3.4 オートメーション
 
@@ -119,15 +138,15 @@ Mixdown設定は楽曲終端Tick、秒単位のTailとFade、プラグインの�
 
 ### 3.5 編集の補助
 
-| エンティティ                                       | 役割                                                                                                                                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Marker`                                           | ルーラー表示用の名前付き位置情報。音声処理には影響しない                                                                                                                 |
-| `TimelineRegion`                                   | セクション種別を持たない自由な名前付き時間範囲。重複・入れ子・同名を許可し、音声処理やHarmonyなどの所有権は持たない                                                      |
-| `HarmonyChord`                                     | コード記号または明示音集合を解決した和声。name、任意のroot / bass、octaveを持たないtonesを保持し、third-party parserの型は公開しない                                     |
-| `HarmonyEvent`                                     | 和声コンテキストを表すArrangement全体の時間軸イベント。TimelineRegion、Track、MidiClipを所有せず、重複・入れ子・gapを許可する                                            |
-| `PhrasePattern` / `PhraseNote` / `PhrasePlacement` | 半音差による相対フレーズと配置を表す操作値。複数placement・repeatへ展開した後は正準セッションへ保存されない                                                              |
-| `RhythmPattern` / `RhythmStep`                     | Harmony realizationへ渡す反復リズム操作値。任意長、offset、duration、velocityを持ち、正準セッションへ保存されない                                                        |
-| `Arrangement`                                      | 上記のすべてを束ねるアレンジのルート。revision(編集のたびに単調増加)、timebase、tracks、clips、automation、markers、regions、harmony_events、Mixer、録音レコード群を持つ |
+| エンティティ                                       | 役割                                                                                                                                                                                                    |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Marker`                                           | ルーラー表示用の名前付き位置情報。音声処理には影響せず、作業状態に持つ                                                                                                                                  |
+| `TimelineRegion`                                   | セクション種別を持たない自由な名前付き時間範囲。重複・入れ子・同名を許可し、音声処理やHarmonyなどの所有権は持たない                                                                                     |
+| `HarmonyChord`                                     | コード記号または明示音集合を解決した和声。name、任意のroot / bass、octaveを持たないtonesを保持し、third-party parserの型は公開しない                                                                    |
+| `HarmonyEvent`                                     | 和声コンテキストを表すArrangement全体の時間軸イベント。TimelineRegion、Track、MidiClipを所有せず、重複・入れ子・gapを許可する                                                                           |
+| `PhrasePattern` / `PhraseNote` / `PhrasePlacement` | 半音差による相対フレーズと配置を表す操作値。複数placement・repeatへ展開した後は正準セッションへ保存されない                                                                                             |
+| `RhythmPattern` / `RhythmStep`                     | Harmony realizationへ渡す反復リズム操作値。任意長、offset、duration、velocityを持ち、正準セッションへ保存されない                                                                                       |
+| `Arrangement`                                      | 上記のすべてを束ねるアレンジのルート。revision(編集のたびに単調増加し、実行の投影を識別する。版の番号とは別)、timebase、tracks、clips、automation、regions、harmony_events、Mixer、録音レコード群を持つ |
 
 ---
 
@@ -193,7 +212,7 @@ Assetの検索では、未登録、登録済みの内容ファイル欠落、保
 | `gain_db`     | リグ出力の音量                                                  |
 
 - リグのエフェクトは `EffectDevice` そのもので、追加・削除・並べ替え・Bypass・状態保存は上の共通規則に従う。リグ専用の複製型や別の編集規則は持たない
-- リグは `CreativeSession` の外の集約であり、編集はセッションのrevision・履歴・undo/redoに触れない。Projectに属さないため、Projectのマスター音量・マスターエフェクトの影響も受けない
+- リグは `CreativeSession` の外の集約であり、編集は曲の中身の履歴・undo/redoに触れない。Projectに属さないため、Projectのマスター音量・マスターエフェクトの影響も受けない
 - 同時に鳴らすリグは1つである。別のリグを鳴らすと入れ替わり、起動時は何も鳴らさない。最後に鳴らしたリグは記録し、次の起動でもGUIが鳴らす候補として出せる
 - 保存はDataRoot直下の `rigs/rig-<uuid>.json` に1リグ1ファイルで行う。VST3の状態は `EffectDevice` の `Vst3Plugin` として同じファイルに含める。最後に鳴らしたリグのIDは同じディレクトリの `state.json` に持つ
 
@@ -249,6 +268,12 @@ flowchart TD
     RG --> ED
     RC[RecordingCapture] -->|生成物| AS
     RC -->|ドロップアウト診断| DI[DropoutInformation]
+    PC --> HI[履歴]
+    HI --> RV[版]
+    RV --> CS
+    PC --> WS[作業状態]
+    WS -->|トラックID| TR
+    WS -->|バスID| MB
 ```
 
 - 素材(Asset)はセッションの外に正準で存在し、セッションはIDで参照する
@@ -259,17 +284,17 @@ flowchart TD
 
 ## 9. 正準化の規則
 
-`CreativeSession` は、ロードと保存の両方の境界で検証と正準化(`validate_and_normalize`)を通過する。以下、守られる規則を主題ごとに示す。
+`CreativeSession` は、ロードと保存の両方の境界で検証と正準化(`validate_and_normalize`)を通過する。作業状態も同じ境界で検証し、位置は曲のPPQに合わせて換算する。以下、守られる規則を主題ごとに示す。
 
 ### 9.1 IDと参照
 
-| 規則       | 内容                                                                                                               |
-| ---------- | ------------------------------------------------------------------------------------------------------------------ |
-| AssetId    | `asset:<UUIDv7>` のみ有効                                                                                          |
-| ProjectId  | `projects/` 直下のディレクトリ名としてcanonical lowercase UUIDを使う。`CreativeSession` へは埋め込まない           |
-| RigId      | `rig:<UUIDv7>`。DataRootの `rigs/rig-<uuid>.json` に対応し、同じ内容を複製したリグは別IDを持つ                     |
-| session_id | 空文字は不可。新規は `session-<ms>`                                                                                |
-| 参照の整合 | セッションが参照するアセットIDはすべて登録済みである。未登録のIDを含むセッションは保存・読み込みともに採用されない |
+| 規則       | 内容                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------ |
+| AssetId    | `asset:<UUIDv7>` のみ有効                                                                                                |
+| ProjectId  | `projects/` 直下のディレクトリ名としてcanonical lowercase UUIDを使う。`CreativeSession` へは埋め込まない                 |
+| RigId      | `rig:<UUIDv7>`。DataRootの `rigs/rig-<uuid>.json` に対応し、同じ内容を複製したリグは別IDを持つ                           |
+| session_id | 空文字は不可。新規は `session-<ms>`                                                                                      |
+| 参照の整合 | 曲の中身が新しく増やすアセットIDはすべて登録済みである。過去の版だけが参照する素材は欠落として扱い、読み込みは続けられる |
 
 ### 9.2 時間
 
@@ -309,22 +334,23 @@ flowchart TD
 
 ### 9.5 パラメータと録音
 
-| 規則                 | 内容                                                                                                                                                                               |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VST3パラメータ       | 値は `0.0..=1.0` にクランプし、非有限値は0.0。pathは空文字を許さない                                                                                                               |
-| プラグイン状態データ | 4,000,000文字まで                                                                                                                                                                  |
-| カウントイン         | `0..=8` 拍                                                                                                                                                                         |
-| 録音の遷移           | `RecordingCapture` は定義済み遷移行列のみ許可し、終端状態からは戻らない                                                                                                            |
-| 更新時刻             | `updated_at_ms` は内容が変わるコミットで単調増加し、保存世代やライブラリ表示の更新時刻として使う。revisionだけが進む編集は変更とみなさず、保存・更新時刻・履歴のいずれも動かさない |
+| 規則                 | 内容                                                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| VST3パラメータ       | 値は `0.0..=1.0` にクランプし、非有限値は0.0。pathは空文字を許さない                                                                        |
+| プラグイン状態データ | 4,000,000文字まで                                                                                                                           |
+| カウントイン         | 作業状態のカウントインは `0..=8` 拍                                                                                                         |
+| 録音の遷移           | `RecordingCapture` は定義済み遷移行列のみ許可し、終端状態からは戻らない                                                                     |
+| 更新時刻             | `updated_at_ms` は内容が変わる確定で単調増加し、版とProject一覧の更新時刻として使う。曲の中身が変わらない確定は、更新時刻と履歴を動かさない |
 
 ---
 
-## 10. セッション文書の版
+## 10. 文書の版
 
-`session.json`・世代ファイル・`.riffra` の `session.json` は `{"schemaVersion": 2, "session": {...}}` 形式のセッション文書である。読み込みでは版を先に確認し、現行の版のみを正準状態として検証する。版が欠落している文書や未対応の版は拒否する。保存時は常に現行の版(`SESSION_SCHEMA_VERSION`)を書き込む。
+Project の文書は `{"schemaVersion": 4, ...}` の形をとる。版の文書（`revisions/`）、作業状態（`work.json`）、履歴の索引（`history.json`）、`.riffra` パッケージのセッション文書がある。読み込みでは版を先に確認し、現行の版のみを正準状態として検証する。版が欠落している文書や未対応の版は拒否し、保存時は常に現行の版を書く。
 
 | 方針         | 内容                                                                                                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 現行スキーマ | 永続化する型は未知のキーを拒否し、省略可能な値と明示された初期値だけを補完する。Mixerの欠落は空の構成、Trackの主出力先の欠落はMasterとする。それ以外の必須キー欠落や対応しない形のデータは正準状態へ取り込まれない |
-| 世代回復     | 自動回復は読み込めない世代を飛ばし、手動復元も検証と正準化に成功した世代だけを正準状態へ取り込む                                                                                                                   |
+| 文書の役割   | 版の文書は曲の中身とその版の情報を持ち、書いた後は変えない。作業状態は別の文書に持つ。履歴の索引が、残す版と今の版を決める                                                                                         |
+| 復旧         | 履歴の索引が読めないときは版の文書から作り直し、今の版が読めないときは古い版へたどる。どちらの場合も復旧したことを利用者へ通知する                                                                                 |
 | DataRoot     | `workspace.json` と `projects/` を中心とするProjectレイアウトを保持する                                                                                                                                            |
