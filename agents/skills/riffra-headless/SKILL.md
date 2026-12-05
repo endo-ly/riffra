@@ -136,12 +136,15 @@ Mutationでは `result.value.createdEntityIds` に、そのMutationで生成さ�
 
 編集後は同じ範囲をInspectして確認する。取り消しは `history undo`、やり直しは `history redo` で行う。どちらも履歴の直線の上を移動するだけで、版を積まない。
 
-| コマンド              | すること                                                                        |
-| --------------------- | ------------------------------------------------------------------------------- |
-| `history list`        | 版の一覧を返す。今の版と、score.yaml と一致した版（score base）を含む           |
-| `history undo`        | 直線の上を1版戻る                                                               |
-| `history redo`        | 直線の上を1版進む                                                               |
-| `history restore <n>` | 指定した版（直線上の版か score base）の曲の中身を新しい版として積む。分岐しない |
+| コマンド                               | すること                                                                                                                                            |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `history list`                         | 版の一覧を返す。今の版と、score.yaml と一致した版（score base）を含む                                                                               |
+| `history diff --from <ref> --to <ref>` | 2つの版の曲の中身を比べ、トラックごとに、変わった小節の範囲と項目・音符を返す。`ref` は版の番号か `head`・`score-base`・`previous`（`--from` だけ） |
+| `history undo`                         | 直線の上を1版戻る                                                                                                                                   |
+| `history redo`                         | 直線の上を1版進む                                                                                                                                   |
+| `history restore <n>`                  | 指定した版（直線上の版か score base）の曲の中身を新しい版として積む。分岐しない                                                                     |
+
+人が Desktop で加えた変更を確かめるときは `history diff` を使う。`--from previous --to head` は直前の版からの変更、`--from score-base --to head` は score.yaml にまだない変更を返す。Score にリンクした Project では、変更に Score 上の位置（セクションの出現・小節・step）が付く。MCP では `history` ツールの `diff`（`history.diff`）に `from`・`to` を渡す。`{"from":"previous","to":"head"}` や `{"from":"scoreBase","to":"head"}` のように指定し、値は版の番号か `head`・`scoreBase`・`previous`（`from` だけ）である。
 
 同じ内容になった確定は版を積まない。`session apply` は全体が1つの版として積まれるため、`history undo` でまとめて戻せる。
 
@@ -152,6 +155,7 @@ riffra --attach track add --name Drums --kind audio
 riffra --attach music midi-clip create --track-id track:01j... --start 5:1 --end 13:1 --name Piano
 riffra --attach music note insert --clip-id midi-clip:01j... --notes-json '[{"pitch":"C4","position":"5:1","duration":"1/8"}]'
 riffra --attach history list
+riffra --attach history diff --from score-base --to head
 riffra --attach history undo
 ```
 
