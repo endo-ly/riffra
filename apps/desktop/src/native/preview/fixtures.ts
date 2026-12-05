@@ -10,13 +10,14 @@ import type {
 export function canonicalState(
   session: CreativeSession,
   work: WorkState = defaultWork(session.arrangement.timebase.ppq),
+  history: HistoryState = defaultHistory(),
 ): CanonicalState {
   return {
     projectId: defaultProjectState().activeProjectId,
     session,
     work,
     sequence: 0,
-    history: defaultHistory(),
+    history,
   };
 }
 

@@ -4,6 +4,7 @@ import type {
   ProjectExport,
   ProjectState,
   ScoreRebuild,
+  ScoreRestore,
   VisualExport,
 } from '@/model/generated';
 import type { SessionSettingsPatch } from '@/model/generated';
@@ -23,6 +24,7 @@ export interface ProjectApi {
   updateSessionSettings(patch: SessionSettingsPatch): Promise<ArrangementMutationResult>;
   importScore(path: string, bindings: Record<string, string>): Promise<ProjectActivationResult>;
   rebuildScore(path: string | undefined, bindings: Record<string, string>): Promise<ScoreRebuild>;
+  restoreScore(): Promise<ScoreRestore>;
   getVisualSnapshot(): Promise<VisualSnapshot | null>;
   exportVisual(path: string): Promise<VisualExport>;
 }
@@ -83,6 +85,10 @@ async function rebuildScore(
   return dispatchControl({ command: 'project.rebuild-score', params: { path, bindings } });
 }
 
+async function restoreScore(): Promise<ScoreRestore> {
+  return dispatchControl({ command: 'project.restore-score', params: {} });
+}
+
 async function getVisualSnapshot(): Promise<VisualSnapshot | null> {
   return dispatchControl({ command: 'project.visual-snapshot', params: {} });
 }
@@ -104,6 +110,7 @@ export const projectApi: ProjectApi = {
   updateSessionSettings,
   importScore,
   rebuildScore,
+  restoreScore,
   getVisualSnapshot,
   exportVisual,
 };

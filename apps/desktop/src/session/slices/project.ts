@@ -4,6 +4,7 @@ import type {
   ProjectActivationResult,
   ProjectState,
   ScoreRebuild,
+  ScoreRestore,
   ScoreSyncStatus,
 } from '@/model/generated';
 import { reconcileCanonical } from '@/model/reconcile-canonical';
@@ -125,6 +126,7 @@ export interface ProjectSlice extends ProjectStore {
   acceptActivation(state: ProjectActivationResult): boolean;
   acceptScoreSync(state: ScoreSyncStatus): void;
   rebuildScore(options?: { path?: string }): Promise<ScoreRebuild | null>;
+  restoreScore(): Promise<ScoreRestore | null>;
   replaceList(state: ProjectState): void;
   refreshList(): Promise<ProjectState | null>;
   create(name?: string): Promise<ProjectActivationResult | null>;
@@ -395,6 +397,18 @@ export function createProjectSlice(
         return rebuilt;
       } catch (error) {
         if (current === generation) notify.error('Score rebuild failed', { cause: error });
+        return null;
+      }
+    },
+    async restoreScore() {
+      const current = generation;
+      try {
+        const restored = await api.restoreScore();
+        if (current !== generation) return null;
+        notify.success('Score restored', { message: restored.path });
+        return restored;
+      } catch (error) {
+        if (current === generation) notify.error('Score restore failed', { cause: error });
         return null;
       }
     },
