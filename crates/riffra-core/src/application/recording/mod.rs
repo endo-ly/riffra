@@ -4,7 +4,7 @@ use super::*;
 
 impl<'a, S> Application<'a, S>
 where
-    S: SessionStorage + ?Sized,
+    S: ProjectStorage + ?Sized,
 {
     /// Merges the production fields owned by a completed recording onto the
     /// latest canonical snapshot.
@@ -13,8 +13,13 @@ where
         base: &CreativeSession,
         candidate: CreativeSession,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core
-            .commit_merged(self.storage, base, candidate, merge_recording_session)
+        self.core.commit_merged(
+            self.storage,
+            &self.source,
+            base,
+            candidate,
+            merge_recording_session,
+        )
     }
 
     /// Selects the raw or processed source for an Audio Clip backed by a Take.
@@ -23,7 +28,7 @@ where
         clip_id: &str,
         variant: AudioTakeVariant,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             apply_audio_clip_take_variant(session, clip_id, variant)
                 .map_err(ApplicationError::InvalidCommand)
         })
@@ -218,7 +223,7 @@ where
         old_asset_id: &AssetId,
         new_asset_id: AssetId,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             let mut arrangement_changed = false;
             for clip in &mut session.arrangement.audio_clips {
                 if clip.asset_id == *old_asset_id {

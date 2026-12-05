@@ -3,7 +3,7 @@
 use riffra_control::transport::TransportError;
 use riffra_control::{
     ControlRequest, ControlResponse, ErrorCode, LocalHostClient, LocalHostClientError,
-    LocalHostRegistry, ProtocolError,
+    LocalHostRegistry, ProtocolError, RequestOrigin,
 };
 use riffra_runtime::api::params::EmptyParams;
 use riffra_runtime::api::{CommandScope, ControlCommand};
@@ -42,6 +42,7 @@ fn discover() -> Result<Vec<riffra_control::LocalHostDiscovery>, String> {
         .discover(|registration| {
             ControlRequest::new(
                 format!("riffra-mcp-discovery-{}", registration.instance_id),
+                RequestOrigin::Agent,
                 "host.status",
                 json!({}),
             )
@@ -139,7 +140,7 @@ impl HostBridge {
             (CommandScope::Host, None) => None,
         };
         let command_name = command.name().to_owned();
-        let mut request = command.into_request(self.request_id());
+        let mut request = command.into_request(self.request_id(), RequestOrigin::Agent);
         request.expected_project_id = expected_project_id;
         tracing::debug!(
             command = command_name,
@@ -185,7 +186,7 @@ impl HostBridge {
         let mut request = ControlCommand::from(riffra_runtime::api::ProjectCommand::ProjectList(
             EmptyParams {},
         ))
-        .into_request(self.request_id());
+        .into_request(self.request_id(), RequestOrigin::Agent);
         request.expected_project_id = None;
         let response = self.send(&request)?;
         if !response.ok {

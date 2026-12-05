@@ -3,10 +3,9 @@
 use crate::model::BootstrapState;
 use riffra_control::{
     ControlResponse, HostEventFrame, LocalHostClient, LocalHostDiscovery,
-    LocalHostEventStreamHandle, LocalHostRegistry, new_instance_id,
+    LocalHostEventStreamHandle, LocalHostRegistry, RequestOrigin, new_instance_id,
 };
 use riffra_runtime::api::output::{AudioState, HostInfo};
-use riffra_runtime::api::output::{ProjectRecoveryState, RecoveryCandidate};
 use riffra_runtime::api::params::EmptyParams;
 use riffra_runtime::api::{
     CommandDecodeError, CommandScope, ControlCommand, ControlOutput, ProjectCommand, RuntimeCommand,
@@ -818,8 +817,10 @@ impl HostConnectionManager {
     ) -> Result<HostBootstrap, BootstrapRequestError> {
         let response = client
             .request(
-                &ControlCommand::from(RuntimeCommand::HostBootstrap(EmptyParams {}))
-                    .into_request(format!("desktop-bootstrap-{}", new_instance_id())),
+                &ControlCommand::from(RuntimeCommand::HostBootstrap(EmptyParams {})).into_request(
+                    format!("desktop-bootstrap-{}", new_instance_id()),
+                    RequestOrigin::Person,
+                ),
             )
             .map_err(|error| BootstrapRequestError::Connection(error.to_string()))?;
         match response_output(response) {
@@ -848,7 +849,10 @@ impl HostConnectionManager {
                     .registry
                     .discover(|registration| {
                         ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default()))
-                            .into_request(format!("discovery-{}", registration.instance_id))
+                            .into_request(
+                                format!("discovery-{}", registration.instance_id),
+                                RequestOrigin::Person,
+                            )
                     })
                     .map_err(|error| format!("Local Host discovery failed: {error}"))?
                     .into_iter()
@@ -897,7 +901,10 @@ impl HostConnectionManager {
             .registry
             .discover(|registration| {
                 ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default()))
-                    .into_request(format!("discovery-{}", registration.instance_id))
+                    .into_request(
+                        format!("discovery-{}", registration.instance_id),
+                        RequestOrigin::Person,
+                    )
             })
             .map_err(|error| format!("Local Host discovery failed: {error}"))?;
         let mut hosts = Vec::new();
@@ -994,7 +1001,10 @@ impl HostConnectionManager {
             NativeCommandError::command_failed("Host operation barrier was poisoned")
         })?;
         let scope = command.policy().scope;
-        let mut request = command.into_request(format!("desktop-command-{}", new_instance_id()));
+        let mut request = command.into_request(
+            format!("desktop-command-{}", new_instance_id()),
+            RequestOrigin::Person,
+        );
         if scope != CommandScope::Host {
             let project_id = self.router.active_project().ok_or_else(|| {
                 NativeCommandError::invalid_request("active Project is not available")
@@ -1138,12 +1148,7 @@ impl HostConnectionManager {
             plugin_catalog: bootstrap.plugin_catalog.clone(),
             runtime_started: bootstrap.runtime_started,
             runtime_startup_finished: bootstrap.runtime_startup_finished,
-            recovery: ProjectRecoveryState {
-                recovered_from_generation: bootstrap.recovery.recovered_from_generation,
-                recovery_candidates: map_runtime_recovery_candidates(
-                    bootstrap.recovery.recovery_candidates.clone(),
-                ),
-            },
+            recovered: bootstrap.recovered,
             safe_mode: bootstrap.safe_mode,
             native_available: true,
             data_root: bootstrap.data_root.to_string_lossy().into_owned(),
@@ -1210,8 +1215,10 @@ fn ensure_no_active_recording(recording_active: bool) -> Result<(), String> {
 fn attached_recording_active(client: &LocalHostClient) -> bool {
     let project_id = client
         .request(
-            &ControlCommand::from(ProjectCommand::ProjectList(EmptyParams {}))
-                .into_request(format!("desktop-recording-project-{}", new_instance_id())),
+            &ControlCommand::from(ProjectCommand::ProjectList(EmptyParams {})).into_request(
+                format!("desktop-recording-project-{}", new_instance_id()),
+                RequestOrigin::Person,
+            ),
         )
         .ok()
         .and_then(|response| match response_output(response) {
@@ -1219,7 +1226,10 @@ fn attached_recording_active(client: &LocalHostClient) -> bool {
             _ => None,
         });
     let mut request = ControlCommand::from(RuntimeCommand::RecordStatus(EmptyParams {}))
-        .into_request(format!("desktop-recording-status-{}", new_instance_id()));
+        .into_request(
+            format!("desktop-recording-status-{}", new_instance_id()),
+            RequestOrigin::Person,
+        );
     request.expected_project_id = project_id;
     client
         .request(&request)
@@ -1236,8 +1246,10 @@ fn host_info(discovery: LocalHostDiscovery) -> Result<LocalHostInfo, String> {
     let response = discovery
         .client
         .request(
-            &ControlCommand::from(RuntimeCommand::HostInfo(EmptyParams {}))
-                .into_request(format!("desktop-info-{}", new_instance_id())),
+            &ControlCommand::from(RuntimeCommand::HostInfo(EmptyParams {})).into_request(
+                format!("desktop-info-{}", new_instance_id()),
+                RequestOrigin::Person,
+            ),
         )
         .map_err(|error| error.to_string())?;
     let info: HostInfo = match response_output(response)? {
@@ -1268,21 +1280,6 @@ fn display_runtime_state(state: AudioState) -> &'static str {
 
 fn is_telemetry_event(event: &str) -> bool {
     matches!(event, "audio-meters" | "transport-status")
-}
-
-fn map_runtime_recovery_candidates(
-    candidates: Vec<riffra_runtime::RecoveryCandidate>,
-) -> Vec<RecoveryCandidate> {
-    candidates
-        .into_iter()
-        .map(|candidate| RecoveryCandidate {
-            file_name: candidate.file_name,
-            updated_at_ms: candidate.updated_at_ms,
-            session_id: candidate.session_id,
-            project_name: candidate.project_name,
-            note: candidate.note,
-        })
-        .collect()
 }
 
 fn default_vst3_root() -> String {
@@ -1492,6 +1489,7 @@ mod tests {
             .and_then(|client| {
                 client.request(&ControlRequest::new(
                     format!("status-{}", new_instance_id()),
+                    RequestOrigin::Person,
                     "host.status",
                     json!({}),
                 ))
@@ -1758,6 +1756,7 @@ mod tests {
             .request(
                 &ControlRequest::new(
                     "external-project-create",
+                    RequestOrigin::Agent,
                     "project.create",
                     json!({"name": "From CLI"}),
                 )
@@ -1813,7 +1812,7 @@ mod tests {
             .unwrap()
             .request(
                 &add_track("After the switch")
-                    .into_request("lower-sequence-mutation")
+                    .into_request("lower-sequence-mutation", RequestOrigin::Person)
                     .with_expected_project_id(switched.bootstrap.project_state.active_project_id),
             )
             .unwrap();

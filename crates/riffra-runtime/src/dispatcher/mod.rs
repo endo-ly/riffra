@@ -5,10 +5,10 @@ use crate::api::{
     ControlOutput, attach_input_value, json_pointer_segment,
 };
 use crate::instrument::BuiltInInstrumentCatalog;
-use riffra_control::{ControlRequest, ErrorCode, ProtocolError};
+use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
 use riffra_core::application::ApplicationMutation;
-use riffra_core::ports::SessionStorage;
-use riffra_core::{AppCore, ApplicationError, AssetId, CreativeSession};
+use riffra_core::ports::ProjectStorage;
+use riffra_core::{ApplicationError, AssetId, CommitSource, CreativeSession, Origin};
 use riffra_host::{DataRootLease, ProjectStore};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -22,13 +22,24 @@ mod clips;
 mod device;
 mod instrument;
 mod music;
-mod project;
+pub(crate) mod project;
 mod session;
 mod track;
 
 /// Returns whether a read command has an external effect that requires project serialization.
 pub(crate) fn canonical_read_requires_project_writer(command: &CanonicalCommand) -> bool {
     matches!(command, CanonicalCommand::AssetImportMidi(_))
+}
+
+/// Returns the commit source of the control request that carries `action`.
+pub(crate) fn request_commit_source(origin: RequestOrigin, action: &str) -> CommitSource {
+    CommitSource::new(
+        match origin {
+            RequestOrigin::Person => Origin::Person,
+            RequestOrigin::Agent => Origin::Agent,
+        },
+        action,
+    )
 }
 
 #[derive(Debug)]
@@ -200,7 +211,7 @@ impl From<ApplicationError> for DispatchError {
 }
 
 enum CoreRef<'a> {
-    Owned(crate::host::open_project::ProjectCell),
+    Owned(Box<crate::host::open_project::ProjectCell>),
     Borrowed(&'a crate::host::open_project::ProjectCell),
 }
 
@@ -283,16 +294,13 @@ impl HostDispatcher<'static> {
         let initialized = project_store
             .initialize()
             .map_err(|error| error.to_string())?;
-        let project =
-            crate::host::open_project::ProjectCell::new(crate::host::open_project::OpenProject {
-                storage: initialized.storage,
-                core: AppCore::new(initialized.project_id, initialized.loaded.session, 0),
-                recovered_from_generation: initialized.loaded.recovered_from_generation,
-            });
+        let project = crate::host::open_project::ProjectCell::new(
+            crate::host::open_project::OpenProject::initialized(initialized),
+        );
         let binaries = RuntimeBinaries::beside_current_executable()?;
         Ok(Self {
             _lease: Some(lease),
-            core: CoreRef::Owned(project),
+            core: CoreRef::Owned(Box::new(project)),
             project_store: ProjectStoreRef::Owned(project_store),
             data_root,
             plugin_scan: binaries.plugin_scan,
@@ -325,26 +333,33 @@ impl<'a> HostDispatcher<'a> {
             .validate()
             .map_err(|error| DispatchError::invalid_request(error.message))?;
         let command = ControlCommand::decode(&request.command, request.params)?;
-        self.dispatch_checked(command, request.expected_project_id.as_deref())
+        self.dispatch_checked(
+            command,
+            request.expected_project_id.as_deref(),
+            request.origin,
+        )
     }
 
-    /// Executes a standalone command.
+    /// Executes a standalone command, which the command-line client sends as
+    /// `Agent`.
     ///
     /// # Errors
     /// Returns an error for failed preconditions or execution failure.
     pub fn dispatch(&self, command: ControlCommand) -> Result<DispatchResult, DispatchError> {
-        self.dispatch_checked(command, None)
+        self.dispatch_checked(command, None, RequestOrigin::Agent)
     }
 
     fn dispatch_checked(
         &self,
         command: ControlCommand,
         expected_project_id: Option<&str>,
+        origin: RequestOrigin,
     ) -> Result<DispatchResult, DispatchError> {
         let policy = command.policy();
         if matches!(command, ControlCommand::Runtime(_)) {
             return Err(DispatchError::requires_live_host());
         }
+        let source = request_commit_source(origin, command.name());
 
         let command = match command {
             ControlCommand::Canonical(command)
@@ -357,12 +372,13 @@ impl<'a> HostDispatcher<'a> {
                     expected_project_id,
                     &snapshot.canonical,
                 )?;
-                return self.execute_read_canonical(command, &snapshot.canonical);
+                return self.execute_read_canonical(command, &snapshot);
             }
             command => command,
         };
 
-        let mut writer = (policy.scope != CommandScope::Host).then(|| self.core.cell().write());
+        let mut writer =
+            (policy.scope != CommandScope::Host).then(|| self.core.cell().write(source.clone()));
         let canonical = writer.as_ref().map_or_else(
             || self.core.cell().read().canonical.clone(),
             |writer| writer.project().core.canonical_state(),
@@ -370,7 +386,8 @@ impl<'a> HostDispatcher<'a> {
         validate_dispatch_preconditions(policy.scope, expected_project_id, &canonical)?;
         match command {
             ControlCommand::Canonical(command) if command.access() == CanonicalAccess::Read => {
-                self.execute_read_canonical(command, &canonical)
+                let snapshot = self.core.cell().read();
+                self.execute_read_canonical(command, &snapshot)
             }
             ControlCommand::Canonical(command) => {
                 let access = command.access();
@@ -420,10 +437,10 @@ impl<'a> HostDispatcher<'a> {
     pub(crate) fn execute_read_canonical(
         &self,
         command: CanonicalCommand,
-        canonical: &riffra_core::CanonicalState,
+        snapshot: &crate::host::open_project::ProjectSnapshot,
     ) -> Result<DispatchResult, DispatchError> {
-        let sequence = canonical.sequence;
-        let output = self.run_read_canonical(command, canonical)?;
+        let sequence = snapshot.canonical.sequence;
+        let output = self.run_read_canonical(command, &snapshot.canonical, &snapshot.history)?;
         Ok(DispatchResult { output, sequence })
     }
 
@@ -472,10 +489,11 @@ impl<'a> HostDispatcher<'a> {
             &self.data_root,
             &committed.snapshot.canonical.project_id,
             &committed.snapshot.canonical.session,
+            &committed.snapshot.canonical.work,
         );
     }
 
-    fn edited<S: SessionStorage + ?Sized>(
+    fn edited<S: ProjectStorage + ?Sized>(
         &self,
         _session: CreativeSession,
         application: &riffra_core::application::Application<'_, S>,
@@ -483,7 +501,7 @@ impl<'a> HostDispatcher<'a> {
         self.arrangement_mutation(BTreeMap::new(), application)
     }
 
-    fn created<S: SessionStorage + ?Sized>(
+    fn created<S: ProjectStorage + ?Sized>(
         &self,
         mutation: ApplicationMutation,
         application: &riffra_core::application::Application<'_, S>,
@@ -491,7 +509,7 @@ impl<'a> HostDispatcher<'a> {
         self.arrangement_mutation(mutation.created_entity_ids, application)
     }
 
-    fn arrangement_mutation<S: SessionStorage + ?Sized>(
+    fn arrangement_mutation<S: ProjectStorage + ?Sized>(
         &self,
         created_entity_ids: BTreeMap<String, Vec<String>>,
         application: &riffra_core::application::Application<'_, S>,
@@ -540,7 +558,7 @@ mod tests {
     use super::{Dispatcher, HostDispatcher};
     use crate::api::{CanonicalAccess, CommandExecutor, ControlCommand};
     use crate::test_support::{command, mutated_session, output_value};
-    use riffra_control::{ControlRequest, ErrorCode};
+    use riffra_control::{ControlRequest, ErrorCode, RequestOrigin};
     use riffra_host::now_ms;
     use serde_json::json;
     use std::fs;
@@ -706,10 +724,6 @@ mod tests {
             ("take.comparison.start", json!({"takeId": "take"})),
             ("take.comparison.switch", json!({"variant": "raw"})),
             ("take.comparison.stop", json!({})),
-            (
-                "project.restore-generation",
-                json!({"fileName": "generation.json"}),
-            ),
             ("render.start", json!({})),
             ("job.get", json!({"id": "job"})),
             ("job.cancel", json!({"id": "job"})),
@@ -756,7 +770,12 @@ mod tests {
                 .policy()
                 .executor;
             let error = dispatcher
-                .dispatch_request(ControlRequest::new(name, name, params))
+                .dispatch_request(ControlRequest::new(
+                    name,
+                    RequestOrigin::Agent,
+                    name,
+                    params,
+                ))
                 .unwrap_err()
                 .protocol_error();
 
@@ -811,7 +830,8 @@ mod tests {
             &reopened
                 .dispatch(command("session.get", json!({})))
                 .unwrap(),
-        );
+        )["session"]
+            .clone();
         assert_eq!(
             session["arrangement"]["midiClips"]
                 .as_array()
@@ -819,6 +839,46 @@ mod tests {
                 .len(),
             1
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn history_restore_adds_a_revision_and_drops_the_redo_side() {
+        // Arrange
+        let (dispatcher, root) = open("history");
+        dispatcher
+            .dispatch(command("track.add", json!({"name":"One","kind":"audio"})))
+            .unwrap();
+        dispatcher
+            .dispatch(command("track.add", json!({"name":"Two","kind":"audio"})))
+            .unwrap();
+        dispatcher
+            .dispatch(command("history.undo", json!({})))
+            .unwrap();
+
+        // Act
+        let restored = dispatcher
+            .dispatch(command("history.restore", json!({"revision": 1})))
+            .unwrap();
+        let listed = output_value(
+            &dispatcher
+                .dispatch(command("history.list", json!({})))
+                .unwrap(),
+        );
+        let rejected = dispatcher.dispatch(command("history.restore", json!({"revision": 99})));
+
+        // Assert
+        assert_eq!(mutated_session(&restored).arrangement.tracks.len(), 0);
+        let numbers: Vec<u64> = listed["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["number"].as_u64().unwrap())
+            .collect();
+        assert_eq!(numbers, [1, 2, 4]);
+        assert_eq!(listed["head"].as_u64(), Some(4));
+        assert!(listed["scoreBase"].is_null());
+        assert!(rejected.is_err());
         let _ = fs::remove_dir_all(root);
     }
 
@@ -831,7 +891,7 @@ mod tests {
                 .unwrap(),
         );
         let project_id = projects["activeProjectId"].as_str().unwrap();
-        let current = root.join("projects").join(project_id).join("session.json");
+        let current = root.join("projects").join(project_id).join("history.json");
         let before = fs::read(&current).unwrap();
         assert!(
             dispatcher
@@ -851,16 +911,9 @@ mod tests {
         );
         let project_store = riffra_host::ProjectStore::new(&root);
         let initialized = project_store.initialize().unwrap();
-        let project =
-            crate::host::open_project::ProjectCell::new(crate::host::open_project::OpenProject {
-                storage: initialized.storage,
-                core: riffra_core::AppCore::new(
-                    initialized.project_id,
-                    initialized.loaded.session,
-                    0,
-                ),
-                recovered_from_generation: initialized.loaded.recovered_from_generation,
-            });
+        let project = crate::host::open_project::ProjectCell::new(
+            crate::host::open_project::OpenProject::initialized(initialized),
+        );
         let sonalloy = std::path::PathBuf::new();
         let plugin_scan = root.join("riffra-plugin-scan");
         let plugin_path = root.join("VST3/Synth.vst3");
@@ -907,7 +960,7 @@ mod tests {
             let ControlCommand::Canonical(command) = command else {
                 unreachable!("{name} is a canonical command");
             };
-            let mut writer = project.write();
+            let mut writer = project.write(crate::test_support::commit_source());
             let canonical = writer.project().core.canonical_state();
             dispatcher
                 .execute_canonical(&mut writer, command, access, canonical)

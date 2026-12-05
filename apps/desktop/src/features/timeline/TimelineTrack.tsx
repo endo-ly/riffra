@@ -6,6 +6,8 @@ import {
   type TrackTimeline,
   type TrackSize,
 } from '@/features/timeline/model/timeline-layout';
+import { selectTrackWork } from '@/session/selectors';
+import { useSession } from '@/session/session-context';
 import { resolveTrackColor } from '@/model/track-color';
 import { TrackHeader } from './TrackHeader';
 import { TrackLane } from './TrackLane';
@@ -58,14 +60,15 @@ export interface TimelineTrackProps {
 }
 
 export function TimelineTrack(props: TimelineTrackProps) {
-  const audible = !props.track.muted && (!props.soloActive || props.track.solo);
+  const trackWork = useSession((state) => selectTrackWork(state, props.track.id));
+  const audible = !trackWork.muted && (!props.soloActive || trackWork.solo);
   return (
     <div
       className={styles.trackRow}
       style={
         {
           '--track-height': `${props.timeline.laneCount * trackLaneHeight(props.trackSize)}px`,
-          '--track-color': resolveTrackColor(props.track, props.trackIndex ?? 0),
+          '--track-color': resolveTrackColor(trackWork.color, props.trackIndex ?? 0),
         } as CSSProperties
       }
       data-arrange-track

@@ -4,7 +4,11 @@ import type { ScoreProductionInput } from "./ScoreProductionInput";
 /**
  * Original Score document retained as reference alongside editable production state.
  */
-export type ScoreSource = { fileName: string, yaml: string, 
+export type ScoreSource = { fileName: string, 
+/**
+ * The Score body, shared by the revisions that keep it.
+ */
+yaml: string, 
 /**
  * Absolute path of the linked Score file at the last successful synchronization.
  */

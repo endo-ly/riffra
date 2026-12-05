@@ -210,16 +210,10 @@ mod tests {
             });
         let root =
             std::env::temp_dir().join(format!("riffra-take-variant-{}", riffra_host::now_ms()));
-        struct MemoryStorage;
-        impl riffra_core::SessionStorage for MemoryStorage {
-            fn save(&self, _session: &CreativeSession) -> Result<(), riffra_core::PortError> {
-                Ok(())
-            }
-        }
-        let mut core = riffra_core::AppCore::new("project:test".into(), session, 0);
-        let store = MemoryStorage;
+        let mut core = crate::test_support::app_core("project:test", session, 0);
+        let store = crate::session::context::ScratchStorage;
         let changed = core
-            .application(&store)
+            .application(&store, crate::test_support::commit_source())
             .set_audio_clip_take_variant("clip:a", AudioTakeVariant::Processed)
             .unwrap();
 
@@ -238,7 +232,7 @@ mod tests {
         assert_eq!(untouched.take_variant, AudioTakeVariant::Raw);
 
         let placed = core
-            .application(&store)
+            .application(&store, crate::test_support::commit_source())
             .place_take_as_separate_clip_with_created_ids("take:1", None)
             .unwrap();
         let placed_copy = placed.session.arrangement.audio_clips.last().unwrap();

@@ -22,8 +22,6 @@ describe('EditorWorkspace', () => {
       kind: 'instrument' as const,
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
       armed: false,
       monitoring: 'off' as const,
       midiInput: {},
@@ -88,8 +86,6 @@ describe('EditorWorkspace', () => {
       kind: 'instrument' as const,
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
       armed: false,
       monitoring: 'off' as const,
       midiInput: {},
@@ -159,11 +155,6 @@ describe('EditorWorkspace', () => {
         kind: 'audio',
         gainDb: 0,
         pan: 0,
-        muted: false,
-        solo: false,
-        armed: false,
-        monitoring: 'off',
-        midiInput: {},
         effects: [],
       },
       {
@@ -174,11 +165,6 @@ describe('EditorWorkspace', () => {
         kind: 'instrument',
         gainDb: 0,
         pan: 0,
-        muted: false,
-        solo: false,
-        armed: false,
-        monitoring: 'off',
-        midiInput: {},
         effects: [],
       },
     );
@@ -266,11 +252,6 @@ describe('EditorWorkspace', () => {
         kind: 'instrument',
         gainDb: 0,
         pan: 0,
-        muted: false,
-        solo: false,
-        armed: false,
-        monitoring: 'off',
-        midiInput: {},
         effects: [],
       });
       session.arrangement.midiClips.push({
@@ -337,11 +318,6 @@ describe('EditorWorkspace', () => {
       kind: 'audio',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [
         {
           id: 'device:amp',
@@ -394,11 +370,6 @@ describe('EditorWorkspace', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.midiClips.push({
@@ -469,11 +440,6 @@ describe('EditorWorkspace', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.tracks.push({
@@ -484,11 +450,6 @@ describe('EditorWorkspace', () => {
       kind: 'audio',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });

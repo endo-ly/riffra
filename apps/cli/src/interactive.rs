@@ -1,8 +1,38 @@
 //! JSON Lines input and response framing shared by CLI backends.
 
-use riffra_control::{ControlRequest, ControlResponse, ErrorCode, ProtocolError};
+use riffra_control::{ControlRequest, ControlResponse, ErrorCode, ProtocolError, RequestOrigin};
 use riffra_runtime::api::ControlCommand;
+use serde::Deserialize;
+use serde_json::Value;
 use std::io::{BufRead, Write};
+
+/// One request line of the interactive input.
+///
+/// The CLI authors every interactive request, so a line names no origin; the
+/// envelope the Host receives carries [`RequestOrigin::Agent`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct InteractiveRequest {
+    request_id: String,
+    command: String,
+    #[serde(default)]
+    expected_project_id: Option<String>,
+    params: Value,
+}
+
+impl InteractiveRequest {
+    /// Builds the request the CLI sends for this input line.
+    fn into_request(self) -> ControlRequest {
+        let mut request = ControlRequest::new(
+            self.request_id,
+            RequestOrigin::Agent,
+            self.command,
+            self.params,
+        );
+        request.expected_project_id = self.expected_project_id;
+        request
+    }
+}
 
 pub(super) fn run(
     reader: impl BufRead,
@@ -32,8 +62,8 @@ pub(super) fn handle_line(
     input_line: Option<usize>,
     mut execute: impl FnMut(ControlRequest, ControlCommand, Option<usize>) -> ControlResponse,
 ) -> ControlResponse {
-    let mut request = match serde_json::from_str::<ControlRequest>(line) {
-        Ok(request) => request,
+    let mut request = match serde_json::from_str::<InteractiveRequest>(line) {
+        Ok(input) => input.into_request(),
         Err(error) => {
             return ControlResponse::failure(
                 request_id_from_json(line),
@@ -99,8 +129,16 @@ mod tests {
     #[test]
     fn json_lines_preserve_request_ids_and_physical_line_numbers() {
         // Arrange
-        let valid = ControlRequest::new("valid", "session.get", serde_json::json!({}));
-        let invalid = serde_json::json!({"requestId":"invalid","command":"","params":{}});
+        let valid = serde_json::json!({
+            "requestId": "valid",
+            "command": "session.get",
+            "params": {},
+        });
+        let invalid = serde_json::json!({
+            "requestId": "invalid",
+            "command": "",
+            "params": {},
+        });
         let input = format!(
             "\n{}\n{}\n{{\n",
             serde_json::to_string(&valid).unwrap(),

@@ -104,7 +104,7 @@ impl HostDispatcher<'_> {
         }))
     }
 
-    pub(super) fn apply_instrument<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn apply_instrument<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         params: InstrumentApplyParams,

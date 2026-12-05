@@ -71,7 +71,7 @@ pub enum CliCommand {
         #[command(subcommand)]
         command: SessionCommand,
     },
-    /// Inspect mutation history and undo or redo changes.
+    /// Inspect the revision history, restore a revision, or undo and redo changes.
     History {
         #[command(subcommand)]
         command: HistoryCommand,
@@ -314,13 +314,20 @@ pub struct SessionSettingsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum HistoryCommand {
-    /// Revert the latest mutation; standalone mode requires --interactive.
+    /// List the revisions of the active Project, its head, and its Score base.
+    List,
+    /// Commit one revision again as a new revision without branching the history.
+    Restore(HistoryRestoreArgs),
+    /// Move the Project back to the previous revision.
     Undo,
-    /// Reapply the latest reverted mutation; standalone mode requires --interactive.
+    /// Move the Project forward to the next revision.
     Redo,
+}
 
-    /// Return the undo and redo stacks of completed mutations.
-    Get,
+#[derive(Debug, Args)]
+pub struct HistoryRestoreArgs {
+    /// Revision number on the line or the Score base.
+    pub revision: u64,
 }
 
 #[derive(Debug, Subcommand)]
@@ -1809,6 +1816,8 @@ pub enum ProjectCommand {
     ImportScore(ProjectImportScoreArgs),
     /// Synchronize the active Project with its linked Score YAML file.
     RebuildScore(ProjectRebuildScoreArgs),
+    /// Write the active Project's Score body back to its linked Score YAML file.
+    RestoreScore,
 }
 
 #[derive(Debug, Subcommand)]
@@ -3182,7 +3191,11 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
             },
         },
         CliCommand::History { command } => match command {
-            HistoryCommand::Get => Canonical::HistoryGet(empty).into(),
+            HistoryCommand::List => Canonical::HistoryList(empty).into(),
+            HistoryCommand::Restore(args) => Canonical::HistoryRestore(HistoryRestoreParams {
+                revision: args.revision,
+            })
+            .into(),
             HistoryCommand::Undo => Canonical::Undo(empty).into(),
             HistoryCommand::Redo => Canonical::Redo(empty).into(),
         },
@@ -3872,6 +3885,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 })
                 .into()
             }
+            ProjectCommand::RestoreScore => Project::ProjectRestoreScore(empty).into(),
         },
         CliCommand::Instrument { command } => match command {
             InstrumentCommand::Definition { .. } => {

@@ -1,9 +1,6 @@
 //! Host identity and bootstrap results.
 
-use super::{
-    AudioState, AudioStatus, PluginEntry, ProjectRecoveryState, ProjectState,
-    RuntimeProjectionStatus,
-};
+use super::{AudioState, AudioStatus, PluginEntry, ProjectState, RuntimeProjectionStatus};
 use riffra_core::CanonicalState;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -20,7 +17,8 @@ pub struct HostBootstrap {
     pub runtime_startup_finished: bool,
     pub runtime_projection: RuntimeProjectionStatus,
     pub audio_status: AudioStatus,
-    pub recovery: ProjectRecoveryState,
+    /// Whether the active Project opened an older revision because the newest could not be read.
+    pub recovered: bool,
     pub safe_mode: bool,
     pub data_root: PathBuf,
     /// Current synchronization state of the linked Score file.

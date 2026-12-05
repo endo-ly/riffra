@@ -130,7 +130,7 @@ describe('transport', () => {
         projectId: 'another-project',
         sequence: boot.canonical.sequence + 1,
       },
-      recovery: boot.recovery,
+      recovered: boot.recovered,
     });
     expect(store.getState().transport.displayTick).toBe(0);
     expect(store.getState().transport.status).toBeNull();

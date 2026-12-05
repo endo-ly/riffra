@@ -35,8 +35,6 @@ pub struct MixBus {
     pub gain_db: f64,
     pub pan: f64,
     pub pan_law: PanLaw,
-    pub muted: bool,
-    pub solo: bool,
     pub effects: Vec<EffectDevice>,
 }
 
@@ -547,8 +545,6 @@ mod tests {
                 gain_db: 0.0,
                 pan: 0.0,
                 pan_law: PanLaw::default(),
-                muted: false,
-                solo: false,
                 effects: Vec::new(),
             });
         }

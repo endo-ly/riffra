@@ -1,5 +1,5 @@
-use crate::{SessionLoadError, SessionStore, now_ms, replace_file};
-use riffra_core::CreativeSession;
+use crate::{ProjectFiles, ProjectLoadError, now_ms, replace_file};
+use riffra_core::{CommitSource, CreativeSession, LoadedProject, Origin, WorkState};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -38,9 +38,9 @@ pub struct ProjectInitialization {
     /// Identity of the loaded Project container.
     pub project_id: String,
     /// Storage bound to the loaded Project container.
-    pub storage: SessionStore,
-    /// The active Project's loaded Session.
-    pub loaded: crate::LoadedSession,
+    pub storage: ProjectFiles,
+    /// The active Project as stored.
+    pub loaded: LoadedProject,
 }
 
 /// Owns Project containers and the DataRoot workspace reference.
@@ -68,7 +68,7 @@ impl ProjectStore {
     ///
     /// Returns an error when the DataRoot layout or `workspace.json` is
     /// invalid, or when the Project cannot be created or loaded.
-    pub fn initialize(&self) -> Result<ProjectInitialization, SessionLoadError> {
+    pub fn initialize(&self) -> Result<ProjectInitialization, ProjectLoadError> {
         fs::create_dir_all(&self.projects_dir)?;
         let projects = self.project_directories()?;
         ensure_shared_directories(&self.data_root)?;
@@ -77,15 +77,13 @@ impl ProjectStore {
             return self.initialize_new_project();
         }
         let project_id = self.read_or_repair_active_project(&projects)?;
-        match self.load(&project_id) {
-            Ok(loaded) => {
-                let storage = self.session_store(&project_id).map_err(invalid_data)?;
-                Ok(ProjectInitialization {
-                    project_id,
-                    storage,
-                    loaded,
-                })
-            }
+        let storage = self.project_files(&project_id).map_err(invalid_data)?;
+        match storage.load() {
+            Ok(loaded) => Ok(ProjectInitialization {
+                project_id,
+                storage,
+                loaded,
+            }),
             Err(error) => {
                 tracing::warn!(
                     project_id = %project_id,
@@ -97,13 +95,18 @@ impl ProjectStore {
         }
     }
 
-    fn initialize_new_project(&self) -> Result<ProjectInitialization, SessionLoadError> {
+    fn initialize_new_project(&self) -> Result<ProjectInitialization, ProjectLoadError> {
         let project_id = new_project_id();
-        let storage = self.session_store(&project_id).map_err(invalid_data)?;
-        storage.save(&CreativeSession::new(now_ms()))?;
+        let storage = self.project_files(&project_id).map_err(invalid_data)?;
+        let session = CreativeSession::new(now_ms());
+        storage.create(
+            &CommitSource::new(Origin::Person, "project.create"),
+            &session,
+            &WorkState::for_song(&session),
+        )?;
         self.write_workspace(&project_id)?;
         Ok(ProjectInitialization {
-            loaded: storage.load_existing()?,
+            loaded: storage.load()?,
             project_id,
             storage,
         })
@@ -113,7 +116,7 @@ impl ProjectStore {
     pub fn list(&self) -> io::Result<Vec<ProjectSummary>> {
         let mut summaries = Vec::new();
         for project_id in self.project_directories()? {
-            let storage = self.session_store(&project_id).map_err(invalid_data)?;
+            let storage = self.project_files(&project_id).map_err(invalid_data)?;
             summaries.push(match storage.summary() {
                 Ok(summary) => summary,
                 Err(error) => ProjectSummary {
@@ -133,20 +136,34 @@ impl ProjectStore {
     }
 
     /// Creates a new Project container without changing the active reference.
-    pub fn create(&self, name: Option<String>) -> io::Result<ProjectSummary> {
-        let project_id = new_project_id();
+    pub fn create(
+        &self,
+        name: Option<String>,
+        source: &CommitSource,
+    ) -> io::Result<ProjectSummary> {
         let mut session = CreativeSession::new(now_ms());
         session.project_name = normalize_project_name(name);
-        let storage = self.session_store(&project_id).map_err(invalid_data)?;
-        storage.save(&session)?;
-        storage.summary()
+        self.create_from_session(&session, &WorkState::for_song(&session), source)
     }
 
-    /// Stores a validated imported Session in a new Project container.
-    pub fn create_from_session(&self, session: &CreativeSession) -> io::Result<ProjectSummary> {
+    /// Stores an imported Session as the first revision of a new Project
+    /// container. Every Asset it references must be registered.
+    pub fn create_from_session(
+        &self,
+        session: &CreativeSession,
+        work: &WorkState,
+        source: &CommitSource,
+    ) -> io::Result<ProjectSummary> {
         let project_id = new_project_id();
-        let storage = self.session_store(&project_id).map_err(invalid_data)?;
-        let result = storage.save(session).and_then(|()| storage.summary());
+        let storage = self.project_files(&project_id).map_err(invalid_data)?;
+        let result = crate::asset::validate_new_references(
+            &self.data_root,
+            &CreativeSession::new(0),
+            session,
+        )
+        .map_err(invalid_data)
+        .and_then(|()| storage.create(source, session, work))
+        .and_then(|()| storage.summary());
         if result.is_err() {
             let directory = self.projects_dir.join(&project_id);
             if directory.exists() {
@@ -176,13 +193,6 @@ impl ProjectStore {
         fs::remove_dir_all(self.projects_dir.join(project_id))
     }
 
-    /// Loads one existing Project and its recovery candidates.
-    pub fn load(&self, project_id: &str) -> Result<crate::LoadedSession, SessionLoadError> {
-        self.session_store(project_id)
-            .map_err(SessionLoadError::from)
-            .and_then(|store| store.load_existing())
-    }
-
     /// Records the Project to open on the next Host startup.
     ///
     /// # Errors
@@ -192,10 +202,12 @@ impl ProjectStore {
         self.persist_workspace(project_id)
     }
 
-    /// Returns a SessionStore fixed to one Project.
-    pub fn session_store(&self, project_id: &str) -> io::Result<SessionStore> {
+    /// Returns the files of one Project. The returned value is the one to load
+    /// the Project with and to keep writing it with, as it remembers what the
+    /// revisions it loaded refer to.
+    pub fn project_files(&self, project_id: &str) -> io::Result<ProjectFiles> {
         validate_project_id(project_id).map_err(invalid_data)?;
-        Ok(SessionStore::new(&self.data_root, project_id))
+        Ok(ProjectFiles::new(&self.data_root, project_id))
     }
 
     fn project_directories(&self) -> io::Result<Vec<String>> {
@@ -302,10 +314,23 @@ fn invalid_data(error: impl std::fmt::Display) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use riffra_core::ProjectStorage as _;
     use std::fs;
 
     fn root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("riffra-project-store-{name}-{}", now_ms()))
+    }
+
+    fn source() -> CommitSource {
+        CommitSource::new(Origin::Person, "project.create")
+    }
+
+    /// Makes a Project unreadable: neither its history nor its revisions parse.
+    fn break_project(project_dir: &Path) {
+        fs::write(project_dir.join("history.json"), b"not-json").unwrap();
+        for entry in fs::read_dir(project_dir.join("revisions")).unwrap() {
+            fs::write(entry.unwrap().path(), b"not-json").unwrap();
+        }
     }
 
     #[test]
@@ -316,14 +341,12 @@ mod tests {
         assert!(root.join("renders").is_dir());
         assert!(!root.join("exports").exists());
 
-        let second = store.create(Some("Alpha".into())).unwrap();
-        let first_storage = store.session_store(&first_id).unwrap();
-        let second_storage = store.session_store(&second.project_id).unwrap();
-        let mut first_session = first_storage.load_existing().unwrap().session;
-        first_session.settings.note = "first".into();
-        first_storage.save(&first_session).unwrap();
-        let mut second_session = second_storage.load_existing().unwrap().session;
-        second_session.settings.note = "second".into();
+        let first_storage = store.project_files(&first_id).unwrap();
+        let mut first_work = first_storage.load().unwrap().work;
+        first_work.note = "first".into();
+        first_storage.write_work(&first_work).unwrap();
+        let mut second_session = CreativeSession::new(now_ms());
+        second_session.project_name = Some("Alpha".into());
         second_session
             .arrangement
             .tracks
@@ -331,7 +354,11 @@ mod tests {
         let mut consumer = riffra_core::Track::instrument("consumer".into(), "Consumer".into());
         consumer.external_audio_source_track_ids = vec!["source".into()];
         second_session.arrangement.tracks.push(consumer);
-        second_storage.save(&second_session).unwrap();
+        let mut second_work = WorkState::for_song(&second_session);
+        second_work.note = "second".into();
+        let second = store
+            .create_from_session(&second_session, &second_work, &source())
+            .unwrap();
 
         assert_eq!(
             store
@@ -348,7 +375,12 @@ mod tests {
 
         let reopened = ProjectStore::new(&root);
         assert_eq!(reopened.initialize().unwrap().project_id, second.project_id);
-        let restored = reopened.load(&second.project_id).unwrap().session;
+        let restored = reopened
+            .project_files(&second.project_id)
+            .unwrap()
+            .load()
+            .unwrap()
+            .head;
         assert_eq!(
             restored.arrangement.tracks[1].external_audio_source_track_ids,
             ["source"]
@@ -356,23 +388,21 @@ mod tests {
         // Projects never share storage.
         assert_eq!(
             reopened
-                .session_store(&first_id)
+                .project_files(&first_id)
                 .unwrap()
-                .load_existing()
+                .load()
                 .unwrap()
-                .session
-                .settings
+                .work
                 .note,
             "first"
         );
         assert_eq!(
             reopened
-                .session_store(&second.project_id)
+                .project_files(&second.project_id)
                 .unwrap()
-                .load_existing()
+                .load()
                 .unwrap()
-                .session
-                .settings
+                .work
                 .note,
             "second"
         );
@@ -393,7 +423,7 @@ mod tests {
         assert!(
             root.join(PROJECTS_DIRECTORY)
                 .join(&project_id)
-                .join("session.json")
+                .join("history.json")
                 .is_file()
         );
         assert_eq!(fs::read(root.join(WORKSPACE_FILE)).unwrap(), b"not-json");
@@ -427,14 +457,8 @@ mod tests {
         let root = root("unreadable");
         let store = ProjectStore::new(&root);
         store.initialize().unwrap();
-        let broken = store.create(Some("Broken".into())).unwrap();
-        fs::write(
-            root.join(PROJECTS_DIRECTORY)
-                .join(&broken.project_id)
-                .join("session.json"),
-            b"not-json",
-        )
-        .unwrap();
+        let broken = store.create(Some("Broken".into()), &source()).unwrap();
+        break_project(&root.join(PROJECTS_DIRECTORY).join(&broken.project_id));
 
         let summary = store
             .list()
@@ -453,15 +477,9 @@ mod tests {
         let root = root("delete");
         let store = ProjectStore::new(&root);
         let active = store.initialize().unwrap().project_id;
-        let broken = store.create(Some("Broken".into())).unwrap();
-        fs::write(
-            root.join(PROJECTS_DIRECTORY)
-                .join(&broken.project_id)
-                .join("session.json"),
-            b"not-json",
-        )
-        .unwrap();
-        let kept = store.create(Some("Kept".into())).unwrap();
+        let broken = store.create(Some("Broken".into()), &source()).unwrap();
+        break_project(&root.join(PROJECTS_DIRECTORY).join(&broken.project_id));
+        let kept = store.create(Some("Kept".into()), &source()).unwrap();
 
         // Act
         let active_result = store.delete(&active);
@@ -504,13 +522,7 @@ mod tests {
         let store = ProjectStore::new(&root);
         let unreadable_id = store.initialize().unwrap().project_id;
         let unreadable_dir = root.join(PROJECTS_DIRECTORY).join(&unreadable_id);
-        let unversioned = serde_json::to_vec(&CreativeSession::new(1_000)).unwrap();
-        fs::write(unreadable_dir.join("session.json"), &unversioned).unwrap();
-        fs::write(
-            unreadable_dir.join("generations").join("1000-1.json"),
-            &unversioned,
-        )
-        .unwrap();
+        break_project(&unreadable_dir);
         let before = directory_snapshot(&unreadable_dir);
 
         // Act
@@ -520,7 +532,7 @@ mod tests {
         // Assert
         let active_id = initialized.project_id;
         assert_ne!(active_id, unreadable_id);
-        assert_eq!(initialized.loaded.session.project_name, None);
+        assert_eq!(initialized.loaded.head.project_name, None);
         let workspace: WorkspaceState =
             serde_json::from_slice(&fs::read(root.join(WORKSPACE_FILE)).unwrap()).unwrap();
         assert_eq!(workspace.active_project_id, active_id);

@@ -67,11 +67,6 @@ function setup(
     pan: 0,
     externalAudioSourceTrackIds: [],
     panLaw: 'equalPower',
-    muted: false,
-    solo: false,
-    armed: false,
-    monitoring: 'off',
-    midiInput: {},
     effects: [],
   });
   session.arrangement.midiClips = [
@@ -340,11 +335,6 @@ describe('MidiEditorPanel', () => {
       pan: 0,
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower',
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       instrument: {
         id: 'device:1',
         name: 'Fake Synth',
@@ -412,11 +402,6 @@ describe('MidiEditorPanel', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.midiClips.push({
@@ -469,11 +454,6 @@ describe('MidiEditorPanel', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.midiClips.push({
@@ -533,11 +513,6 @@ describe('MidiEditorPanel', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.midiClips.push(
@@ -634,11 +609,6 @@ describe('MidiEditorPanel', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.midiClips.push({
@@ -712,11 +682,6 @@ describe('MidiEditorPanel', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.midiClips.push({
@@ -773,11 +738,6 @@ describe('MidiEditorPanel', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       instrument: {
         id: 'device:audition',
         name: 'Fake Synth',
@@ -840,11 +800,6 @@ describe('MidiEditorPanel', () => {
         kind: 'instrument',
         gainDb: 0,
         pan: 0,
-        muted: false,
-        solo: false,
-        armed: false,
-        monitoring: 'off',
-        midiInput: {},
         effects: [],
       });
     }
@@ -910,11 +865,6 @@ describe('MidiEditorPanel', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
     session.arrangement.midiClips.push({
@@ -1019,11 +969,6 @@ describe('MidiEditorPanel', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       instrument: {
         id: 'device:velocity',
         name: 'Fake Synth',

@@ -15,7 +15,7 @@
 //! [`AssetId`]. A failure at any step leaves already-written metadata and files
 //! intact.
 
-use crate::storage::now_ms;
+use crate::now_ms;
 use riffra_core::CreativeSession;
 use riffra_core::{Asset, AssetId, AssetKind, Provenance, ProvenanceOperation};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -704,28 +704,27 @@ pub fn resolve_audio_path(data_root: &Path, value: &str) -> Result<PathBuf, Stri
     Ok(path)
 }
 
-/// Verifies that every canonical AssetId referenced by a session has a
-/// corresponding canonical Asset record.
+/// Verifies that every canonical AssetId that `candidate` references and
+/// `previous` did not has a corresponding canonical Asset record.
 ///
-/// This intentionally does not inspect the content file. A canonical record
-/// whose file has gone missing is still a valid session reference and is
-/// surfaced separately as a missing dependency by the missing-dependency
-/// workflow.
-pub fn validate_session_references(
+/// References `previous` already held are not checked, so a Project can keep
+/// editing a song whose Assets were removed. This intentionally does not
+/// inspect the content file. A canonical record whose file has gone missing is
+/// still a valid session reference and is surfaced separately as a missing
+/// dependency by the missing-dependency workflow.
+pub(crate) fn validate_new_references(
     data_root: &Path,
-    session: &CreativeSession,
+    previous: &CreativeSession,
+    candidate: &CreativeSession,
 ) -> Result<(), String> {
-    let mut references = session
-        .arrangement
-        .audio_clips
-        .iter()
-        .map(|clip| ("arrangement audio clip", clip.id.as_str(), &clip.asset_id))
+    let known = asset_references(previous)
+        .into_iter()
+        .map(|(_, _, asset_id)| asset_id)
+        .collect::<std::collections::HashSet<_>>();
+    let references = asset_references(candidate)
+        .into_iter()
+        .filter(|(_, _, asset_id)| !known.contains(asset_id))
         .collect::<Vec<_>>();
-    references.extend(session.arrangement.midi_clips.iter().filter_map(|clip| {
-        clip.asset_id
-            .as_ref()
-            .map(|asset_id| ("arrangement MIDI clip", clip.id.as_str(), asset_id))
-    }));
     if references.is_empty() {
         return Ok(());
     }
@@ -767,6 +766,23 @@ pub fn validate_session_references(
         }
     }
     Ok(())
+}
+
+/// Lists the Asset references of a session's clips with a description of
+/// where each one is made.
+fn asset_references(session: &CreativeSession) -> Vec<(&'static str, &str, &AssetId)> {
+    let mut references = session
+        .arrangement
+        .audio_clips
+        .iter()
+        .map(|clip| ("arrangement audio clip", clip.id.as_str(), &clip.asset_id))
+        .collect::<Vec<_>>();
+    references.extend(session.arrangement.midi_clips.iter().filter_map(|clip| {
+        clip.asset_id
+            .as_ref()
+            .map(|asset_id| ("arrangement MIDI clip", clip.id.as_str(), asset_id))
+    }));
+    references
 }
 
 /// Builds a collision-resistant destination under the canonical import folder.
@@ -1224,7 +1240,7 @@ mod tests {
     }
 
     #[test]
-    fn session_reference_validation_rejects_unknown_arrangement_asset() {
+    fn reference_validation_rejects_unknown_arrangement_asset() {
         let root = root("validate-clip");
         let asset_id = mint_asset_id();
         let mut session = CreativeSession::new(1_000);
@@ -1242,13 +1258,13 @@ mod tests {
             4_800,
         ));
 
-        let error = validate_session_references(&root, &session).unwrap_err();
+        let error = validate_new_references(&root, &CreativeSession::new(0), &session).unwrap_err();
         assert!(error.contains("arrangement audio clip 'clip:unknown'"));
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn session_reference_validation_rejects_unknown_midi_asset() {
+    fn reference_validation_rejects_unknown_midi_asset() {
         let root = root("validate-midi-clip");
         let asset_id = mint_asset_id();
         let mut session = CreativeSession::new(1_000);
@@ -1271,19 +1287,37 @@ mod tests {
             recording_take_id: None,
         });
 
-        let error = validate_session_references(&root, &session).unwrap_err();
+        let error = validate_new_references(&root, &CreativeSession::new(0), &session).unwrap_err();
         assert!(error.contains("arrangement MIDI clip 'midi-clip:unknown'"));
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn session_reference_validation_skips_the_database_without_references() {
+    fn reference_validation_skips_the_database_without_new_references() {
         // Arrange
-        let root = root("validate-empty");
-        let session = CreativeSession::new(1_000);
+        let root = root("validate-no-new");
+        let mut previous = CreativeSession::new(1_000);
+        previous
+            .arrangement
+            .tracks
+            .push(Track::audio("main".into(), "Main".into()));
+        previous
+            .arrangement
+            .audio_clips
+            .push(AudioClip::full_source(
+                "clip:kept".into(),
+                "kept".into(),
+                "main".into(),
+                mint_asset_id(),
+                TimelineTick(0),
+                48_000,
+                4_800,
+            ));
+        let mut candidate = previous.clone();
+        candidate.project_name = Some("Renamed".into());
 
         // Act
-        let result = validate_session_references(&root, &session);
+        let result = validate_new_references(&root, &previous, &candidate);
 
         // Assert
         assert!(result.is_ok());

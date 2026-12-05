@@ -2,8 +2,8 @@
 
 use riffra_core::Rig;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
@@ -126,7 +126,7 @@ impl RigStore {
             rig: &normalized,
         })
         .map_err(io::Error::other)?;
-        self.write_atomically(&self.path(&normalized.id)?, &payload)
+        crate::write_atomic(&self.path(&normalized.id)?, &payload)
     }
 
     /// Reads the rig played last, as recorded by [`Self::record_played`].
@@ -165,28 +165,7 @@ impl RigStore {
             last_played_rig_id: Some(rig_id.to_owned()),
         })
         .map_err(io::Error::other)?;
-        self.write_atomically(&self.rigs_dir().join(STATE_FILE), &payload)
-    }
-
-    /// Replaces one document under the rigs directory through a synced temporary file.
-    fn write_atomically(&self, destination: &Path, payload: &[u8]) -> io::Result<()> {
-        let rigs_dir = self.rigs_dir();
-        fs::create_dir_all(&rigs_dir)?;
-        let stem = destination
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .expect("rig store documents have UTF-8 names");
-        let temporary = rigs_dir.join(format!(
-            ".{stem}-{}-{}.tmp",
-            std::process::id(),
-            crate::now_ms()
-        ));
-        {
-            let mut file = File::create(&temporary)?;
-            file.write_all(payload)?;
-            file.sync_all()?;
-        }
-        crate::replace_file(&temporary, destination)
+        crate::write_atomic(&self.rigs_dir().join(STATE_FILE), &payload)
     }
 
     /// Deletes one rig document.

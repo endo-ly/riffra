@@ -1,4 +1,4 @@
-import type { MidiClip, Track } from '@/model/generated';
+import type { MidiClip, Track, WorkState } from '@/model/generated';
 import { resolveTrackColor } from '@/model/track-color';
 
 /**
@@ -19,10 +19,14 @@ export function collectGhostNotes(
   activeMidiClip: MidiClip | null,
   midiClips: MidiClip[],
   tracks: Track[],
+  work: WorkState,
 ): MidiGhostNote[] {
   if (!activeMidiClip) return [];
   const trackColors = new Map(
-    tracks.map((track, index) => [track.id, resolveTrackColor(track, index)]),
+    tracks.map((track, index) => [
+      track.id,
+      resolveTrackColor(work.tracks[track.id]?.color, index),
+    ]),
   );
   return midiClips.flatMap((clip) => {
     const trackColor = trackColors.get(clip.trackId);

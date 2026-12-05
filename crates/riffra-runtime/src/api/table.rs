@@ -7,7 +7,7 @@
 use super::decode::{CommandDecodeError, decode_params};
 use super::params::*;
 use super::policy::{CanonicalAccess, CommandExecutor, CommandPolicy, CommandScope};
-use riffra_control::ControlRequest;
+use riffra_control::{ControlRequest, RequestOrigin};
 use riffra_core::application::{SessionInspectionQuery, SessionSettingsPatch};
 use serde::Serialize;
 use serde_json::Value;
@@ -243,10 +243,14 @@ pub enum ControlCommand {
 
 impl ControlCommand {
     /// Wraps this command in a request envelope.
-    pub fn into_request(self, request_id: impl Into<String>) -> ControlRequest {
+    pub fn into_request(
+        self,
+        request_id: impl Into<String>,
+        origin: RequestOrigin,
+    ) -> ControlRequest {
         let name = self.name();
         let mut wire = serde_json::to_value(self).expect("control commands serialize");
-        ControlRequest::new(request_id, name, wire["params"].take())
+        ControlRequest::new(request_id, origin, name, wire["params"].take())
     }
 }
 
@@ -293,9 +297,10 @@ control_commands! {
         SessionInspect = "session.inspect" (SessionInspectionQuery) -> SessionInspection, read, project;
         SessionApply = "session.apply" (SessionApplyParams) -> BatchMutation, mutation, project;
         SessionSettingsUpdate = "session.settings.update" (SessionSettingsPatch) -> ArrangementMutation, mutation(batch), project;
-        HistoryGet = "history.get" (EmptyParams) -> History, read, project;
+        HistoryList = "history.list" (EmptyParams) -> HistoryList, read, project;
         Undo = "history.undo" (EmptyParams) -> ArrangementMutation, mutation, project;
         Redo = "history.redo" (EmptyParams) -> ArrangementMutation, mutation, project;
+        HistoryRestore = "history.restore" (HistoryRestoreParams) -> ArrangementMutation, mutation, project;
         MasterGainSet = "audio.master-gain.set" (MasterGainParams) -> ArrangementMutation, mutation, project;
 
         MixerGet = "mixer.get" (EmptyParams) -> Mixer, read, project;
@@ -429,6 +434,7 @@ control_commands! {
         ProjectImport = "project.import" (ProjectImportParams) -> ProjectActivation, project;
         ProjectImportScore = "project.import-score" (ProjectImportScoreParams) -> ProjectActivation, project;
         ProjectRebuildScore = "project.rebuild-score" (ProjectRebuildScoreParams) -> ScoreRebuild, project;
+        ProjectRestoreScore = "project.restore-score" (EmptyParams) -> ScoreRestore, project;
         MusicExportMidi = "music.export-midi" (MidiExportParams) -> MidiExport, project;
         ProjectExport = "project.export" (ProjectExportParams) -> ProjectExport, project;
         ProjectExportScore = "project.export-score" (ProjectExportScoreParams) -> ScoreExport, project;
@@ -525,7 +531,6 @@ control_commands! {
         TakeComparisonStart = "take.comparison.start" (TakeIdParams) -> AudioStatus, project;
         TakeComparisonSwitch = "take.comparison.switch" (TakeComparisonParams) -> AudioStatus, project;
         TakeComparisonStop = "take.comparison.stop" (EmptyParams) -> AudioStatus, project;
-        ProjectRestoreGeneration = "project.restore-generation" (ProjectRestoreParams) -> ArrangementMutation, project;
 
         RenderStart = "render.start" (RenderStartParams) -> Job, project;
         RenderStems = "render.stems" (RenderStemsParams) -> Job, project;

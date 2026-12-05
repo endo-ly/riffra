@@ -1,4 +1,4 @@
-use riffra_control::{ControlRequest, LocalHostRegistry};
+use riffra_control::{ControlRequest, LocalHostRegistry, RequestOrigin};
 use riffra_runtime::{DawHost, HostConfig, NoopHostEventSink};
 use serde_json::{Value, json};
 use std::fs;
@@ -40,6 +40,7 @@ impl TestHost {
                 .discover(|registration| {
                     ControlRequest::new(
                         format!("riffra-mcp-test-{}", registration.instance_id),
+                        RequestOrigin::Agent,
                         "host.status",
                         json!({}),
                     )

@@ -38,6 +38,7 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
   const { api } = useSessionContext();
   const session = useSession((state) => state.project.boot!.canonical.session);
   const arrangement = session.arrangement;
+  const work = useSession((state) => state.project.boot!.canonical.work);
   const selection = useSession((state) => state.workspace.selection);
   const focusedTrackId = useSession((state) => state.workspace.focusedTrackId);
   const automation = useSession((state) => state.workspace.automation);
@@ -63,7 +64,7 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
   );
   const { pixelsPerTick, timelineWidth, analyses, unavailableClipIds } = props;
   const selectedClipIds = selection.kind === 'clips' ? selection.clipIds : [];
-  const soloActive = arrangement.tracks.some((track) => track.solo);
+  const soloActive = arrangement.tracks.some((track) => work.tracks[track.id]?.solo);
 
   const acceptsDrop = (event: React.DragEvent<HTMLDivElement>) =>
     isBrowserItemDrag(event) || drop.isOsFileDrag(event);

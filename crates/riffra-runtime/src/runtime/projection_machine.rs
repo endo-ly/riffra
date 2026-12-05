@@ -932,7 +932,11 @@ mod tests {
             HashSet::new(),
             HashMap::new(),
         );
-        let (graph, diagnostics) = crate::execution::project_graph(session, &resources);
+        let (graph, diagnostics) = crate::execution::project_graph(
+            session,
+            &riffra_core::WorkState::for_song(session),
+            &resources,
+        );
         Arc::new(ProjectedTimeline {
             snapshot: crate::execution::TimelineSnapshot {
                 project_id: "project:test".into(),

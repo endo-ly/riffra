@@ -173,6 +173,7 @@ impl HostState {
                     self.built_in_instruments.as_ref(),
                     &project_id,
                     &snapshot.session,
+                    &snapshot.work,
                 )?),
                 riffra_core::ProjectionKey {
                     sequence: snapshot.sequence,

@@ -30,6 +30,56 @@ pub(crate) fn empty_built_in_catalog() -> &'static BuiltInInstrumentCatalog {
     })
 }
 
+/// Returns the commit source of an edit a test applies through a Project writer.
+pub(crate) fn commit_source() -> riffra_core::CommitSource {
+    riffra_core::CommitSource::new(riffra_core::Origin::Agent, "test")
+}
+
+/// Builds the canonical state of a test project with the default work state.
+pub(crate) fn app_core(
+    project_id: &str,
+    session: riffra_core::CreativeSession,
+    sequence: u64,
+) -> riffra_core::AppCore {
+    let work = riffra_core::WorkState::for_song(&session);
+    riffra_core::AppCore::detached(project_id.into(), session, work, sequence)
+}
+
+/// Creates the files of a project that holds `session` and opens it at `sequence`.
+pub(crate) fn open_project(
+    root: &Path,
+    project_id: &str,
+    session: riffra_core::CreativeSession,
+    sequence: u64,
+) -> crate::host::open_project::OpenProject {
+    let files = riffra_host::ProjectFiles::new(root, project_id);
+    let work = riffra_core::WorkState::for_song(&session);
+    files.create(&commit_source(), &session, &work).unwrap();
+    crate::host::open_project::OpenProject {
+        core: riffra_core::AppCore::open(project_id.into(), files.load().unwrap(), sequence),
+        storage: files,
+        recovered: false,
+    }
+}
+
+/// Makes every later write of the Project's revisions fail.
+pub(crate) fn break_revision_storage(root: &Path, project_id: &str) {
+    let revisions = root.join("projects").join(project_id).join("revisions");
+    fs::remove_dir_all(&revisions).unwrap();
+    fs::write(revisions, "not a directory").unwrap();
+}
+
+/// Makes `session` the only Project of the data root at `root`, and the one
+/// a Host opens.
+pub(crate) fn prepare_active_project(root: &Path, session: &riffra_core::CreativeSession) {
+    let store = riffra_host::ProjectStore::new(root);
+    let work = riffra_core::WorkState::for_song(session);
+    let summary = store
+        .create_from_session(session, &work, &commit_source())
+        .unwrap();
+    store.write_workspace(&summary.project_id).unwrap();
+}
+
 /// Decodes a wire command, as a Host does for every request.
 pub(crate) fn command(name: &str, params: serde_json::Value) -> crate::api::ControlCommand {
     crate::api::ControlCommand::decode(name, params).unwrap()
@@ -46,6 +96,14 @@ pub(crate) fn output_type(result: &crate::DispatchResult) -> String {
 /// Returns the wire `value` of a dispatched result.
 pub(crate) fn output_value(result: &crate::DispatchResult) -> serde_json::Value {
     serde_json::to_value(&result.output).unwrap()["value"].take()
+}
+
+/// Returns the canonical work state committed by a mutation result.
+pub(crate) fn mutated_work(result: &crate::DispatchResult) -> riffra_core::WorkState {
+    match &result.output {
+        crate::api::ControlOutput::ArrangementMutation(mutation) => mutation.canonical.work.clone(),
+        output => panic!("expected an arrangement mutation, got {output:?}"),
+    }
 }
 
 /// Returns the canonical session committed by a mutation result.

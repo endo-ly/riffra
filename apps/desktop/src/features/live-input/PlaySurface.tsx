@@ -1,5 +1,5 @@
 import { useSession } from '@/session/session-context';
-import { resolveTrackColorById } from '@/model/track-color';
+import { selectTrackColor, selectTrackWork } from '@/session/selectors';
 import type { CSSProperties } from 'react';
 import { drumPadByNote } from '@/features/live-input/model/drum-map';
 import {
@@ -30,7 +30,8 @@ export function PlaySurface({ play }: { play: LivePlay }) {
   const openDevices = useSession((state) => state.workspace.openDevices);
   const { track, settings } = play;
   const instrumentTracks = tracks.filter((item) => item.kind === 'instrument');
-  const trackColor = track ? resolveTrackColorById(tracks, track.id) : null;
+  const trackColor = useSession((state) => (track ? selectTrackColor(state, track.id) : null));
+  const armed = useSession((state) => (track ? selectTrackWork(state, track.id).armed : false));
   const onChooseInstrument = () => {
     if (!track) return;
     setSelection({ kind: 'track', trackId: track.id });
@@ -100,7 +101,7 @@ export function PlaySurface({ play }: { play: LivePlay }) {
         : midiNoteName(note),
     )
     .join(' ');
-  const recording = track.armed && audio.recording.active;
+  const recording = armed && audio.recording.active;
 
   return (
     <div

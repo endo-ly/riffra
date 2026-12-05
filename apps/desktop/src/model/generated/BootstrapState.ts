@@ -2,11 +2,10 @@
 import type { CanonicalState } from "./CanonicalState";
 import type { HostConnectionState } from "./HostConnectionState";
 import type { PluginEntry } from "./PluginEntry";
-import type { ProjectRecoveryState } from "./ProjectRecoveryState";
 import type { ProjectState } from "./ProjectState";
 import type { ScoreSyncStatus } from "./ScoreSyncStatus";
 
 /**
  * Initial state of the Desktop WebView for the connected Host.
  */
-export type BootstrapState = { canonical: CanonicalState, projectState: ProjectState, pluginCatalog: Array<PluginEntry>, runtimeStarted: boolean, runtimeStartupFinished: boolean, recovery: ProjectRecoveryState, safeMode: boolean, nativeAvailable: boolean, dataRoot: string, vst3Root: string, scoreSync: ScoreSyncStatus, hostConnection: HostConnectionState, };
+export type BootstrapState = { canonical: CanonicalState, projectState: ProjectState, pluginCatalog: Array<PluginEntry>, runtimeStarted: boolean, runtimeStartupFinished: boolean, recovered: boolean, safeMode: boolean, nativeAvailable: boolean, dataRoot: string, vst3Root: string, scoreSync: ScoreSyncStatus, hostConnection: HostConnectionState, };

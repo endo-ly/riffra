@@ -1,4 +1,4 @@
-import type { Rig, Track } from '@/model/generated';
+import type { Rig, Track, WorkState } from '@/model/generated';
 
 /** Label of one physical input channel, e.g. `In 1`. */
 export function inputLabel(index: number): string {
@@ -21,13 +21,19 @@ export function nextRigName(rigs: readonly Rig[]): string {
 }
 
 /** The track that monitors the same input as the rig, if any. */
-export function monitoringTrack(tracks: readonly Track[], rig: Rig): Track | undefined {
-  return tracks.find(
-    (track) =>
+export function monitoringTrack(
+  tracks: readonly Track[],
+  work: WorkState,
+  rig: Rig,
+): Track | undefined {
+  return tracks.find((track) => {
+    const trackWork = work.tracks[track.id];
+    return (
       track.kind === 'audio' &&
-      track.audioInput?.channelIndex === rig.audioInput.channelIndex &&
-      (track.monitoring === 'on' || (track.monitoring === 'auto' && track.armed)),
-  );
+      trackWork?.audioInput?.channelIndex === rig.audioInput.channelIndex &&
+      (trackWork.monitoring === 'on' || (trackWork.monitoring === 'auto' && trackWork.armed))
+    );
+  });
 }
 
 /** The rig's effect ids with one effect moved by a signed offset. */

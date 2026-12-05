@@ -46,11 +46,12 @@ pub(crate) struct HostState {
 pub(crate) fn initial_score_sync(
     canonical: &CanonicalState,
 ) -> crate::api::output::ScoreSyncStatus {
-    synced_score_sync(canonical, Vec::new())
+    score_sync_of(canonical, Vec::new())
 }
 
-/// Reports a linked Score as synchronized with its candidate diagnostics.
-pub(crate) fn synced_score_sync(
+/// Reports a linked Score as synchronized, or unreflected when the Project holds
+/// changes the Score file does not have, with its candidate diagnostics.
+pub(crate) fn score_sync_of(
     canonical: &CanonicalState,
     diagnostics: Vec<crate::api::output::ScoreDiagnostic>,
 ) -> crate::api::output::ScoreSyncStatus {
@@ -62,10 +63,12 @@ pub(crate) fn synced_score_sync(
         };
     };
     crate::api::output::ScoreSyncStatus {
-        state: if source.path.is_some() {
-            crate::api::output::ScoreSyncState::Synced
-        } else {
+        state: if source.path.is_none() {
             crate::api::output::ScoreSyncState::Unlinked
+        } else if canonical.history.unreflected {
+            crate::api::output::ScoreSyncState::Unreflected
+        } else {
+            crate::api::output::ScoreSyncState::Synced
         },
         project_id: Some(canonical.project_id.clone()),
         path: source.path.clone(),
@@ -118,6 +121,7 @@ impl HostState {
             project_id: snapshot.canonical.project_id.clone(),
             canonical: riffra_core::CanonicalSnapshot {
                 session: Arc::new(snapshot.canonical.session.clone()),
+                work: Arc::new(snapshot.canonical.work.clone()),
                 sequence: snapshot.canonical.sequence,
             },
         })
@@ -125,11 +129,6 @@ impl HostState {
 
     pub(super) fn bootstrap(&self) -> Result<HostBootstrap, HostError> {
         let snapshot = self.project.read();
-        let recovered_from_generation = snapshot.recovered_from_generation;
-        let storage = self
-            .project_store
-            .session_store(&snapshot.canonical.project_id)
-            .map_err(|error| HostError::State(error.to_string()))?;
         Ok(HostBootstrap {
             canonical: snapshot.canonical.clone(),
             project_state: projects::state(&self.project_store, &snapshot.canonical.project_id)
@@ -143,8 +142,7 @@ impl HostState {
                 .audio
                 .status()
                 .map_err(|error| HostError::State(error.to_string()))?,
-            recovery: projects::recovery(&storage, recovered_from_generation)
-                .map_err(HostError::State)?,
+            recovered: snapshot.recovered,
             safe_mode: self.safe_mode,
             data_root: self.data_root.clone(),
             score_sync: self.score_sync_status(),
@@ -175,14 +173,14 @@ impl HostState {
         Arc::new(Self {
             _lease: lease,
             score_sync: Mutex::new(initial_score_sync(
-                &riffra_core::AppCore::new(String::new(), session.clone(), 0).canonical_state(),
+                &crate::test_support::app_core("", session.clone(), 0).canonical_state(),
             )),
             identity: HostIdentity::new(),
             data_root: data_root.to_path_buf(),
             project: super::open_project::ProjectCell::new(super::open_project::OpenProject {
                 storage: initialized.storage,
-                core: riffra_core::AppCore::new(initialized.project_id, session, 0),
-                recovered_from_generation: false,
+                core: crate::test_support::app_core(&initialized.project_id, session, 0),
+                recovered: false,
             }),
             audio,
             safe_mode,

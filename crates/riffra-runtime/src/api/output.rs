@@ -31,9 +31,7 @@ use riffra_core::application::{
     MusicalHarmonyEventView, MusicalMidiNoteView, MusicalNoteListView, MusicalRegionView,
     SessionInspection,
 };
-use riffra_core::{
-    AssetId, AudioClip, AutomationLane, CreativeSession, HarmonyChord, HistoryState, MidiClip,
-};
+use riffra_core::{AssetId, AudioClip, AutomationLane, HarmonyChord, MidiClip};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -41,17 +39,17 @@ use ts_rs::TS;
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum ControlOutput {
-    Session(CreativeSession),
+    Session(SessionView),
     Timebase(riffra_core::ProjectTimebase),
-    Mixdown(riffra_core::MixdownSettings),
-    Mixer(riffra_core::Mixer),
-    MixBuses(Vec<riffra_core::MixBus>),
+    Mixdown(MixdownView),
+    Mixer(MixerView),
+    MixBuses(Vec<MixBusView>),
     Sends(Vec<riffra_core::Send>),
     SidechainSends(Vec<riffra_core::SidechainSend>),
     InstrumentEvents(Vec<riffra_core::InstrumentControlEvent>),
     InstrumentMidi(InstrumentMidiInspection),
     SessionInspection(SessionInspection),
-    History(HistoryState),
+    HistoryList(HistoryList),
     RenderExport(RenderExportResult),
     RenderList(Vec<RenderHistoryEntry>),
     RenderDelete(RenderDeleteResult),
@@ -74,6 +72,7 @@ pub enum ControlOutput {
     ProjectExport(ProjectExport),
     ScoreRebuild(ScoreRebuild),
     ScoreExport(ScoreExport),
+    ScoreRestore(ScoreRestore),
     ScoreValidation(ScoreValidation),
     ScoreInspection(ScoreInspection),
     ScoreSpec(ScoreSpec),

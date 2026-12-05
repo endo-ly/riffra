@@ -208,8 +208,6 @@ mod tests {
             gain_db: 0.0,
             pan: 0.0,
             pan_law: riffra_core::PanLaw::default(),
-            muted: false,
-            solo: false,
             effects: vec![missing_device("effect:bus", "Bus FX")],
         });
         session

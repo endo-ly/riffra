@@ -5,7 +5,12 @@ import { useState } from 'react';
 import { useStore } from 'zustand';
 import { createSessionStore } from '@/session/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultProjectState, defaultSession } from '@/native/preview/fixtures';
+import {
+  defaultHistory,
+  defaultProjectState,
+  defaultSession,
+  defaultWork,
+} from '@/native/preview/fixtures';
 import { NativeCommandError } from '@/native/invoke';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import type { BootstrapState, ProjectActivationResult } from '@/model/generated';
@@ -36,10 +41,11 @@ function activation(projectId: string): ProjectActivationResult {
     canonical: {
       projectId,
       session: { ...defaultSession(), projectName: 'Next' },
+      work: defaultWork(),
       sequence: 1,
-      history: { canUndo: false, canRedo: false },
+      history: defaultHistory(),
     },
-    recovery: { recoveredFromGeneration: false, recoveryCandidates: [] },
+    recovered: false,
   };
 }
 
@@ -75,24 +81,6 @@ describe('project', () => {
   afterEach(() => {
     delete (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     vi.restoreAllMocks();
-  });
-
-  it('keeps recovery information when the restoration response is stale', async () => {
-    const api = createFakeNativeApi();
-    const recovery = { recoveredFromGeneration: true, recoveryCandidates: [] };
-    const store = createSessionStore(api);
-    store.getState().project.acceptBootstrap({ ...api.bootstrapState, recovery });
-    const canonical = api.bootstrapState.canonical;
-    store.getState().project.acceptCanonical({ ...canonical, sequence: canonical.sequence + 2 });
-    api.setResponse('restoreRecoveryGeneration', () => ({
-      canonical: { ...canonical, sequence: canonical.sequence + 1 },
-      createdEntityIds: {},
-      projection: { state: 'failed', message: 'stale projection' },
-    }));
-    const successSpy = vi.spyOn(notify, 'success');
-    await store.getState().project.restoreRecovery('recovery');
-    expect(store.getState().project.boot?.recovery).toEqual(recovery);
-    expect(successSpy).not.toHaveBeenCalled();
   });
 
   it('accepts an activation event before the matching command response', async () => {

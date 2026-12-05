@@ -3,8 +3,9 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { PluginEntry, Rig, Track } from '@/model/generated';
-import { canonicalState, defaultSession } from '@/native/preview/fixtures';
+import type { PluginEntry, Rig, Track, WorkState } from '@/model/generated';
+import { DEFAULT_TRACK_WORK } from '@/model/work';
+import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { RigControl } from '@/features/rig/RigControl';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
@@ -38,12 +39,6 @@ function monitoringTrack(name = 'Gtr'): Track {
     kind: 'audio',
     gainDb: 0,
     pan: 0,
-    muted: false,
-    solo: false,
-    armed: false,
-    monitoring: 'on',
-    audioInput: { channelIndex: 0 },
-    midiInput: {},
     effects: [],
     panLaw: 'equalPower',
     externalAudioSourceTrackIds: [],
@@ -56,21 +51,23 @@ function renderRig(
     lastPlayedRigId = null,
     rigs = [rig()],
     session = defaultSession(),
+    work = defaultWork(),
     plugins = [],
   } = {} as {
     activeRigId?: string | null;
     lastPlayedRigId?: string | null;
     rigs?: Rig[];
     session?: ReturnType<typeof defaultSession>;
+    work?: WorkState;
     plugins?: PluginEntry[];
   },
 ) {
   const rigState = { rigs, activeRigId, lastPlayedRigId };
   const api = createFakeNativeApi({
-    bootstrapState: { canonical: canonicalState(session) },
+    bootstrapState: { canonical: canonicalState(session, work) },
     rigState,
   });
-  const store = createTestSessionStore(api, { session });
+  const store = createTestSessionStore(api, { session, work });
   store.getState().rig.accept(rigState);
   api.onRigStateChanged((state) => store.getState().rig.accept(state));
   store.getState().catalog.acceptPlugins(plugins);
@@ -210,9 +207,16 @@ describe('RigControl', () => {
     // Arrange
     const session = defaultSession();
     session.arrangement.tracks = [monitoringTrack()];
+    const work = defaultWork();
+    work.tracks['track:1'] = {
+      ...DEFAULT_TRACK_WORK,
+      monitoring: 'on',
+      audioInput: { channelIndex: 0 },
+    };
     const { api } = renderRig({
       activeRigId: 'rig:1',
       session,
+      work,
       plugins: [plugin('Reverb')],
     });
     openPanel('Rig: Live Rig');

@@ -39,19 +39,6 @@ pub struct Track {
     pub kind: TrackKind,
     pub gain_db: f64,
     pub pan: f64,
-    pub muted: bool,
-    pub solo: bool,
-    pub armed: bool,
-    pub monitoring: MonitoringState,
-    /// Presentation color as `#rrggbb`. `None` delegates automatic coloring
-    /// to the presentation layer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub color: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub audio_input: Option<AudioInputRoute>,
-    pub midi_input: MidiInputRoute,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub instrument: Option<TrackInstrument>,
@@ -89,9 +76,12 @@ pub struct TrackPatch {
 
 /// Audio Track input monitoring state. `Auto` monitors only while the track is
 /// armed; `On` always monitors; `Off` never monitors.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum MonitoringState {
+    #[default]
     Off,
     Auto,
     On,
@@ -108,13 +98,6 @@ impl Track {
             kind: TrackKind::Audio,
             gain_db: 0.0,
             pan: 0.0,
-            muted: false,
-            solo: false,
-            armed: false,
-            monitoring: MonitoringState::Off,
-            color: None,
-            audio_input: None,
-            midi_input: MidiInputRoute::default(),
             instrument: None,
             effects: Vec::new(),
             output_bus_id: None,
@@ -143,28 +126,9 @@ impl Track {
             return Err("A Score-owned Track names its Score instrument.".into());
         }
         super::mixer::normalize_mix(&mut self.gain_db, &mut self.pan)?;
-        match self.kind {
-            TrackKind::Audio if self.instrument.is_some() => {
-                return Err(format!(
-                    "Audio Track '{}' cannot host an Instrument.",
-                    self.name
-                ));
-            }
-            TrackKind::Instrument if self.audio_input.is_some() => {
-                return Err(format!(
-                    "Instrument Track '{}' cannot route a physical Audio Input.",
-                    self.name
-                ));
-            }
-            _ => {}
-        }
-        if self
-            .midi_input
-            .channel
-            .is_some_and(|channel| !(1..=16).contains(&channel))
-        {
+        if self.kind == TrackKind::Audio && self.instrument.is_some() {
             return Err(format!(
-                "Track '{}' has an invalid MIDI channel.",
+                "Audio Track '{}' cannot host an Instrument.",
                 self.name
             ));
         }
@@ -192,7 +156,7 @@ mod tests {
     use super::*;
     use crate::domain::arrangement::{Arrangement, AudioClip, Track};
     use crate::domain::asset::{AssetId, mint_asset_id};
-    use crate::domain::timeline::{ProjectTimebase, TimelineLoopRange, TimelineTick};
+    use crate::domain::timeline::{ProjectTimebase, TimelineTick};
 
     fn clip(track_id: &str, asset_id: AssetId) -> AudioClip {
         AudioClip::full_source(
@@ -211,8 +175,6 @@ mod tests {
             mixer: Default::default(),
             revision: 0,
             timebase: ProjectTimebase::default(),
-            loop_range: TimelineLoopRange::default(),
-            punch_range: None,
             tracks: vec![
                 Track::audio("main".into(), "Main".into()),
                 Track {
@@ -222,7 +184,6 @@ mod tests {
             audio_clips: Vec::new(),
             midi_clips: Vec::new(),
             automation_lanes: Vec::new(),
-            markers: Vec::new(),
             regions: Vec::new(),
             harmony_events: Vec::new(),
             recording_sessions: Vec::new(),

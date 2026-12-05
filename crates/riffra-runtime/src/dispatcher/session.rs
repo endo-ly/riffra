@@ -9,33 +9,27 @@ use crate::api::{
 use crate::dispatcher::instrument::{
     OwnedProjectInstrumentSnapshot, cleanup_project_instrument_snapshots, with_snapshot_cleanup,
 };
+use crate::session::context::ScratchStorage;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-struct BatchCandidateStorage;
-
-impl riffra_core::ports::SessionStorage for BatchCandidateStorage {
-    fn save(
-        &self,
-        _session: &riffra_core::CreativeSession,
-    ) -> Result<(), riffra_core::ports::PortError> {
-        Ok(())
-    }
-}
-
 impl HostDispatcher<'_> {
-    pub(super) fn create_instrument_track<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn create_instrument_track<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         canonical: riffra_core::CanonicalState,
         params: crate::api::params::InstrumentTrackCreateParams,
     ) -> Result<ControlOutput, DispatchError> {
         use crate::api::params::InstrumentTrackSource;
-        let mut candidate =
-            riffra_core::AppCore::new(canonical.project_id, canonical.session, canonical.sequence);
-        let memory = BatchCandidateStorage;
+        let mut candidate = riffra_core::AppCore::detached(
+            canonical.project_id,
+            canonical.session,
+            canonical.work,
+            canonical.sequence,
+        );
+        let memory = ScratchStorage;
         let mut owned_snapshots = Vec::new();
-        let mut app = candidate.application(&memory);
+        let mut app = candidate.application(&memory, application.commit_source().clone());
         let mut created = batch_operation(
             self,
             &mut app,
@@ -66,15 +60,18 @@ impl HostDispatcher<'_> {
                 Err(error) => return Err(with_snapshot_cleanup(error, &owned_snapshots)),
             };
         created.extend(assigned);
-        if let Err(error) =
-            application.commit_prepared_candidate(app.canonical_state().session, canonical.sequence)
-        {
+        let candidate = app.canonical_state();
+        if let Err(error) = application.commit_prepared_candidate(
+            candidate.session,
+            candidate.work,
+            canonical.sequence,
+        ) {
             return Err(with_snapshot_cleanup(error.into(), &owned_snapshots));
         }
         self.arrangement_mutation(created, application)
     }
 
-    pub(super) fn apply_batch<S: riffra_core::SessionStorage + ?Sized>(
+    pub(super) fn apply_batch<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         canonical: riffra_core::CanonicalState,
@@ -87,16 +84,20 @@ impl HostDispatcher<'_> {
         }
 
         let applied_commands = params.operations.len();
-        let mut candidate = riffra_core::AppCore::new(
+        let (session, work) = if params.replace {
+            let session = canonical.session.emptied();
+            let work = riffra_core::WorkState::for_song(&session);
+            (session, work)
+        } else {
+            (canonical.session, canonical.work)
+        };
+        let mut candidate = riffra_core::AppCore::detached(
             canonical.project_id.clone(),
-            if params.replace {
-                canonical.session.emptied()
-            } else {
-                canonical.session
-            },
+            session,
+            work,
             canonical.sequence,
         );
-        let memory = BatchCandidateStorage;
+        let memory = ScratchStorage;
         let mut created_entity_counts = BTreeMap::<String, usize>::new();
         let mut created_entity_ids = BTreeMap::<String, Vec<String>>::new();
         let mut device_bindings = BTreeMap::<String, String>::new();
@@ -123,7 +124,7 @@ impl HostDispatcher<'_> {
                 let params = resolve_device_bindings(&command, params, &device_bindings)?;
                 let created = batch_operation(
                     self,
-                    &mut candidate.application(&memory),
+                    &mut candidate.application(&memory, application.commit_source().clone()),
                     &command,
                     params,
                     &mut owned_snapshots,
@@ -151,7 +152,8 @@ impl HostDispatcher<'_> {
             }
         }
 
-        let candidate_session = (*candidate.snapshot().session).clone();
+        let candidate_snapshot = candidate.snapshot();
+        let candidate_session = candidate_snapshot.session.as_ref().clone();
         let referenced_snapshots = candidate_session
             .arrangement
             .tracks
@@ -175,9 +177,11 @@ impl HostDispatcher<'_> {
                 &retained_snapshots,
             ));
         }
-        if let Err(error) =
-            application.commit_prepared_candidate(candidate_session, canonical.sequence)
-        {
+        if let Err(error) = application.commit_prepared_candidate(
+            candidate_session,
+            candidate_snapshot.work.as_ref().clone(),
+            canonical.sequence,
+        ) {
             return Err(with_snapshot_cleanup(error.into(), &retained_snapshots));
         }
 
@@ -242,7 +246,7 @@ fn resolve_device_bindings(
 /// returning the entities it created.
 fn batch_operation(
     dispatcher: &HostDispatcher<'_>,
-    candidate: &mut riffra_core::application::Application<'_, BatchCandidateStorage>,
+    candidate: &mut riffra_core::application::Application<'_, ScratchStorage>,
     name: &str,
     params: Value,
     owned_snapshots: &mut Vec<OwnedProjectInstrumentSnapshot>,
@@ -578,7 +582,7 @@ mod tests {
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command, mutated_session, output_type, output_value};
     use riffra_control::{ErrorCode, new_instance_id};
-    use riffra_host::{ProjectStore, now_ms};
+    use riffra_host::now_ms;
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::fs;
@@ -686,15 +690,9 @@ mod tests {
                 "riffra-dispatcher-timebase-{ppq}-{}",
                 new_instance_id()
             ));
-            let store = ProjectStore::new(&root);
-            let mut initialized = store.initialize().unwrap();
-            if ppq != riffra_core::TIMELINE_PPQ {
-                initialized.loaded.session.arrangement.timebase.ppq = ppq;
-                initialized
-                    .storage
-                    .save(&initialized.loaded.session)
-                    .unwrap();
-            }
+            let mut session = riffra_core::CreativeSession::new(1);
+            session.arrangement.timebase.ppq = ppq;
+            crate::test_support::prepare_active_project(&root, &session);
 
             let dispatcher = Dispatcher::open(
                 root.clone(),
@@ -1124,7 +1122,7 @@ mod tests {
         let state = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let arrangement = &output_value(&state)["arrangement"];
+        let arrangement = &output_value(&state)["session"]["arrangement"];
         assert_eq!(
             arrangement["tracks"][0]["outputBusId"],
             arrangement["mixer"]["buses"][0]["id"]
@@ -1221,10 +1219,11 @@ mod tests {
         let before = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let original_clip_id = output_value(&before)["arrangement"]["midiClips"][0]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let original_clip_id =
+            output_value(&before)["session"]["arrangement"]["midiClips"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
 
         let replaced = dispatcher
             .dispatch(
@@ -1245,7 +1244,7 @@ mod tests {
         let replaced_state = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let clip = &output_value(&replaced_state)["arrangement"]["midiClips"][0];
+        let clip = &output_value(&replaced_state)["session"]["arrangement"]["midiClips"][0];
         assert_eq!(clip["id"], original_clip_id);
         assert_eq!(
             clip["notes"]
@@ -1305,7 +1304,7 @@ mod tests {
             .dispatch(command("session.get", json!({})))
             .unwrap();
         assert_eq!(
-            output_value(&clipped)["arrangement"]["midiClips"][0]["notes"][0]["durationTicks"],
+            output_value(&clipped)["session"]["arrangement"]["midiClips"][0]["notes"][0]["durationTicks"],
             480
         );
 
@@ -1344,7 +1343,7 @@ mod tests {
         let state = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let instrument = &output_value(&state)["arrangement"]["tracks"][0]["instrument"];
+        let instrument = &output_value(&state)["session"]["arrangement"]["tracks"][0]["instrument"];
         assert_eq!(instrument["id"], device_id);
         assert_eq!(instrument["source"]["type"], "vst3");
         assert_eq!(instrument["source"]["path"], "C:\\Plugins\\Synth.vst3");
@@ -1398,8 +1397,8 @@ mod tests {
         let state = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let snapshot_id = output_value(&state)["arrangement"]["tracks"][0]["instrument"]["source"]
-            ["resource"]["snapshotId"]
+        let snapshot_id = output_value(&state)["session"]["arrangement"]["tracks"][0]["instrument"]
+            ["source"]["resource"]["snapshotId"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -1489,7 +1488,7 @@ mod tests {
         let initial = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let initial_value = output_value(&initial);
+        let initial_value = output_value(&initial)["session"].clone();
         let lead_id = initial_value["arrangement"]["tracks"][0]["id"]
             .as_str()
             .unwrap()
@@ -1600,7 +1599,7 @@ mod tests {
         let final_state = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let final_state_value = output_value(&final_state);
+        let final_state_value = output_value(&final_state)["session"].clone();
         let final_arrangement = &final_state_value["arrangement"];
         assert_eq!(final_arrangement["tracks"].as_array().unwrap().len(), 2);
         assert_ne!(final_arrangement["tracks"][0]["id"], lead_id);
@@ -1653,13 +1652,16 @@ mod tests {
         );
         assert_ne!(final_arrangement["mixer"]["buses"][0]["id"], group_id);
 
-        assert_eq!(final_arrangement["markers"], json!([]));
+        let inspected = dispatcher
+            .dispatch(command("session.inspect", json!({})))
+            .unwrap();
+        assert_eq!(output_value(&inspected)["markers"], json!([]));
         assert_eq!(final_arrangement["mixer"]["masterEffects"], json!([]));
         let undone = dispatcher
             .dispatch(command("history.undo", json!({})))
             .unwrap();
         let restored = &output_value(&undone)["canonical"]["session"];
-        let mut expected = output_value(&before_rebuild);
+        let mut expected = output_value(&before_rebuild)["session"].clone();
         expected["arrangement"]["revision"] = restored["arrangement"]["revision"].clone();
         expected["updatedAtMs"] = restored["updatedAtMs"].clone();
         assert_eq!(*restored, expected);
@@ -1718,7 +1720,7 @@ mod tests {
         let session_structure = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let lanes = output_value(&session_structure)["arrangement"]["automationLanes"]
+        let lanes = output_value(&session_structure)["session"]["arrangement"]["automationLanes"]
             .as_array()
             .cloned()
             .unwrap();
@@ -2024,7 +2026,7 @@ mod tests {
         let state = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let arrangement = &output_value(&state)["arrangement"];
+        let arrangement = &output_value(&state)["session"]["arrangement"];
         let buses = arrangement["mixer"]["buses"].as_array().unwrap();
         assert_eq!(buses[0]["effects"][0]["id"], ids[2]);
         assert_eq!(buses[0]["effects"][1]["id"], ids[1]);

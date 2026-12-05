@@ -1,6 +1,6 @@
 import { ProjectBoundRegion } from '@/app/layout/ProjectBoundRegion';
 import type { ReactNode } from 'react';
-import type { CreativeSession } from '@/model/generated';
+import type { CreativeSession, WorkState } from '@/model/generated';
 import { defaultSession } from '@/native/preview/fixtures';
 import { useSessionRuntime } from '@/session/hooks/useSessionRuntime';
 import { EditorWorkspace } from '@/app/workspace/EditorWorkspace';
@@ -18,6 +18,7 @@ function RuntimeBinding() {
 
 interface WorkspaceRenderOptions {
   session?: CreativeSession;
+  work?: WorkState;
   focusedTrackId?: string | null;
 }
 
@@ -39,6 +40,7 @@ export function renderWorkspace(api: FakeNativeApi, options: WorkspaceRenderOpti
       api,
       seed: {
         session: options.session ?? defaultSession(),
+        work: options.work,
         focusedTrackId: options.focusedTrackId ?? null,
       },
     },
@@ -60,11 +62,6 @@ export function offGridAudioMoveSession(): CreativeSession {
       kind: 'audio',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     });
   }

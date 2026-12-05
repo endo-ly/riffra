@@ -1,7 +1,7 @@
 import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
 // @vitest-environment jsdom
-import type { RenderResult } from '@/model/generated';
-import { canonicalState, defaultSession } from '@/native/preview/fixtures';
+import type { MixdownSettings, RenderResult } from '@/model/generated';
+import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { toAssetId } from '@/model/asset-id';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import '@testing-library/jest-dom/vitest';
@@ -38,7 +38,7 @@ it('starts an unchanged mixdown render without committing a settings mutation', 
   }));
   render(
     <TestSessionProvider api={api}>
-      <MixdownDialog session={session} onClose={() => undefined} />
+      <MixdownDialog session={session} work={defaultWork()} onClose={() => undefined} />
     </TestSessionProvider>,
   );
 
@@ -52,11 +52,13 @@ it.each(['measured', 'unavailable'] as const)(
   'saves canonical mastering targets and displays the completed %s WAV',
   async (state) => {
     const session = defaultSession();
+    const work = defaultWork();
     const api = createFakeNativeApi();
-    const setMixdown = vi.fn(async (settings) => {
-      session.settings.mixdown = structuredClone(settings);
+    const setMixdown = vi.fn(async ({ tailSeconds, ...settings }) => {
+      session.settings.mixdown = structuredClone(settings as MixdownSettings);
+      work.render.tailSeconds = tailSeconds ?? work.render.tailSeconds;
       return {
-        canonical: canonicalState(structuredClone(session)),
+        canonical: canonicalState(structuredClone(session), structuredClone(work)),
         createdEntityIds: {},
         projection: { state: 'notRequired' as const },
       };
@@ -130,14 +132,18 @@ it.each(['measured', 'unavailable'] as const)(
     }));
     function Harness() {
       const [current, setCurrent] = useState(structuredClone(session));
+      const [currentWork, setCurrentWork] = useState(structuredClone(work));
       const [store] = useState(() =>
         createTestSessionStore(api, {
-          applyCanonical: (canonical) => setCurrent(canonical.session),
+          applyCanonical: (canonical) => {
+            setCurrent(canonical.session);
+            setCurrentWork(canonical.work);
+          },
         }),
       );
       return (
         <TestSessionProvider api={api} store={store}>
-          <MixdownDialog session={current} onClose={() => undefined} />
+          <MixdownDialog session={current} work={currentWork} onClose={() => undefined} />
         </TestSessionProvider>
       );
     }
@@ -153,7 +159,7 @@ it.each(['measured', 'unavailable'] as const)(
       });
     }
     fireEvent.click(screen.getByRole('button', { name: 'Save and render' }));
-    await waitFor(() => expect(session.settings.mixdown.tailSeconds).toBe(3));
+    await waitFor(() => expect(work.render.tailSeconds).toBe(3));
     if (state === 'measured') {
       expect(session.settings.mixdown.mastering?.integratedLufs).toBe(-16);
       expect(session.settings.mixdown.mastering?.truePeakDb).toBe(-2);

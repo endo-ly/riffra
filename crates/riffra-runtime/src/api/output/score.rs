@@ -309,6 +309,16 @@ pub struct ScoreRebuild {
     pub diagnostics: Vec<ScoreDiagnostic>,
 }
 
+/// Result of writing the head revision's Score body back to the linked file.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreRestore {
+    /// Absolute path of the written Score file.
+    pub path: String,
+    /// Revision that became the score base.
+    pub revision: riffra_core::RevisionNumber,
+}
+
 /// Whether the active Project is synchronized with its linked Score file.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -318,6 +328,11 @@ pub enum ScoreSyncState {
     Unlinked,
     /// The stored Score matches the linked file.
     Synced,
+    /// The Project holds changes the Score file does not have yet.
+    Unreflected,
+    /// The Score file changed while the Project holds changes the file does not
+    /// have, so the file is not applied.
+    Held,
     /// A changed Score file is being read and applied.
     Reading,
     /// The linked file could not be read or applied.

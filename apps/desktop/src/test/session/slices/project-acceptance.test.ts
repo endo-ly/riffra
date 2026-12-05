@@ -34,7 +34,7 @@ describe('project store', () => {
       store.getState().project.acceptActivation({
         canonical: boot.canonical,
         projectState: boot.projectState,
-        recovery: boot.recovery,
+        recovered: boot.recovered,
       });
 
       expect(store.getState().readModel!.tracksById).not.toBe(original.readModel!.tracksById);
@@ -55,11 +55,6 @@ describe('project store', () => {
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed: false,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
       panLaw: 'equalPower',
       externalAudioSourceTrackIds: [],
@@ -218,7 +213,7 @@ describe('project store', () => {
     const activation = {
       canonical: { ...boot.canonical, projectId, sequence: boot.canonical.sequence + 1 },
       projectState: { ...boot.projectState, activeProjectId: projectId },
-      recovery: boot.recovery,
+      recovered: boot.recovered,
     };
     const active = acceptActivation(store, activation) as ProjectStore;
     expect(acceptActivation(active, activation)).toBeNull();

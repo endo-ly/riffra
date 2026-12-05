@@ -34,7 +34,7 @@ impl HostDispatcher<'_> {
 #[cfg(test)]
 mod tests {
     use crate::dispatcher::Dispatcher;
-    use crate::test_support::{command, mutated_session, output_value};
+    use crate::test_support::{command, mutated_session, mutated_work, output_value};
     use riffra_host::now_ms;
     use serde_json::json;
     use std::fs;
@@ -93,7 +93,7 @@ mod tests {
             .dispatch(command("session.get", json!({})))
             .unwrap();
         assert_eq!(
-            output_value(&session)["arrangement"]["tracks"][0]["instrument"]["source"]["parameterValues"]
+            output_value(&session)["session"]["arrangement"]["tracks"][0]["instrument"]["source"]["parameterValues"]
                 [0],
             0.5
         );
@@ -199,10 +199,7 @@ mod tests {
                 json!({"name":"Chorus","position":"5:1"}),
             ))
             .unwrap();
-        assert_eq!(
-            mutated_session(&marker).arrangement.markers[0].tick,
-            4 * 3 * 960
-        );
+        assert_eq!(mutated_work(&marker).markers[0].tick, 4 * 3 * 960);
 
         let looped = dispatcher
             .dispatch(command(
@@ -210,9 +207,9 @@ mod tests {
                 json!({"enabled":true,"start":"5:1","end":"9:1"}),
             ))
             .unwrap();
-        let session = mutated_session(&looped);
-        assert_eq!(session.arrangement.loop_range.start_tick.0, 4 * 3 * 960);
-        assert_eq!(session.arrangement.loop_range.end_tick.0, 8 * 3 * 960);
+        let work = mutated_work(&looped);
+        assert_eq!(work.loop_range.start_tick.0, 4 * 3 * 960);
+        assert_eq!(work.loop_range.end_tick.0, 8 * 3 * 960);
 
         let punched = dispatcher
             .dispatch(command(
@@ -220,9 +217,58 @@ mod tests {
                 json!({"enabled":true,"start":"9:1","end":"13:1"}),
             ))
             .unwrap();
-        let punch = mutated_session(&punched).arrangement.punch_range.unwrap();
+        let punch = mutated_work(&punched).punch_range.unwrap();
         assert_eq!(punch.start_tick.0, 8 * 3 * 960);
         assert_eq!(punch.end_tick.0, 12 * 3 * 960);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn read_commands_return_the_work_state_beside_the_song() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!("riffra-dispatcher-work-reads-{}", now_ms()));
+        let dispatcher = Dispatcher::open(
+            root.clone(),
+            crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
+        )
+        .unwrap();
+        let bus = dispatcher
+            .dispatch(command(
+                "mixer.bus.add",
+                json!({"name":"Group","kind":"group"}),
+            ))
+            .unwrap();
+        let bus_id = output_value(&bus)["createdEntityIds"]["buses"][0]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Act
+        dispatcher
+            .dispatch(command(
+                "mixer.bus.update",
+                json!({"busId": bus_id, "patch": {"muted": true}}),
+            ))
+            .unwrap();
+        dispatcher
+            .dispatch(command(
+                "render.settings.set",
+                json!({"tailSeconds": 2.5, "sampleRate": 48000}),
+            ))
+            .unwrap();
+        let read =
+            |name: &str| output_value(&dispatcher.dispatch(command(name, json!({}))).unwrap());
+
+        // Assert
+        assert_eq!(read("mixer.bus.list")[0]["muted"], true);
+        assert_eq!(read("mixer.get")["buses"][0]["muted"], true);
+        let mixdown = read("render.settings.get");
+        assert_eq!(mixdown["tailSeconds"], 2.5);
+        assert_eq!(mixdown["sampleRate"], 48000);
+        let session = read("session.get");
+        assert_eq!(session["work"]["buses"][bus_id]["muted"], true);
+        assert!(session["session"]["arrangement"]["mixer"]["buses"][0]["muted"].is_null());
         let _ = fs::remove_dir_all(root);
     }
 }

@@ -1,13 +1,120 @@
 //! Canonical session results.
 
 use riffra_core::{
-    AudioInputRoute, CanonicalState, EffectDevice, InstrumentMidiSettings, InstrumentMidiWarning,
-    MidiInputRoute, MonitoringState, MusicalDuration, MusicalPitch, MusicalPosition, Track,
-    TrackInstrument, TrackInstrumentSource, TrackKind,
+    AudioInputRoute, BusWork, CanonicalState, CreativeSession, EffectDevice,
+    InstrumentMidiSettings, InstrumentMidiWarning, LoudnessMastering, MidiInputRoute, MixBus,
+    MixBusKind, MixdownSettings, Mixer, MonitoringState, MusicalDuration, MusicalPitch,
+    MusicalPosition, PanLaw, RenderConditions, Send, SidechainSend, Track, TrackInstrument,
+    TrackInstrumentSource, TrackKind, TrackWork, WorkState,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
+
+/// The revisions on a Project's line, as `history.list` returns them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryList {
+    /// Revisions on the line, oldest first.
+    pub entries: Vec<riffra_core::RevisionMeta>,
+    /// Revision the Project is at.
+    pub head: riffra_core::RevisionNumber,
+    /// Revision whose Score body matches the linked Score file.
+    pub score_base: Option<riffra_core::RevisionMeta>,
+}
+
+/// The song and the work state of a Project, as `session.get` returns them.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionView {
+    pub session: CreativeSession,
+    pub work: WorkState,
+}
+
+/// The mixdown settings `render.settings.get` returns: the song's master
+/// envelope together with the render's execution conditions.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MixdownView {
+    pub musical_end_tick: u64,
+    pub tail_seconds: f64,
+    pub fade_out_seconds: f64,
+    pub mastering: Option<LoudnessMastering>,
+    pub sample_rate: Option<u32>,
+    pub block_size: Option<u32>,
+}
+
+impl MixdownView {
+    pub(crate) fn new(mixdown: &MixdownSettings, render: &RenderConditions) -> Self {
+        Self {
+            musical_end_tick: mixdown.musical_end_tick,
+            tail_seconds: render.tail_seconds,
+            fade_out_seconds: mixdown.fade_out_seconds,
+            mastering: mixdown.mastering.clone(),
+            sample_rate: render.sample_rate,
+            block_size: render.block_size,
+        }
+    }
+}
+
+/// A mixing channel together with its mute and solo.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MixBusView {
+    pub id: String,
+    pub name: String,
+    pub kind: MixBusKind,
+    pub gain_db: f64,
+    pub pan: f64,
+    pub pan_law: PanLaw,
+    pub muted: bool,
+    pub solo: bool,
+    pub effects: Vec<EffectDevice>,
+}
+
+impl MixBusView {
+    pub(crate) fn new(bus: &MixBus, work: BusWork) -> Self {
+        Self {
+            id: bus.id.clone(),
+            name: bus.name.clone(),
+            kind: bus.kind,
+            gain_db: bus.gain_db,
+            pan: bus.pan,
+            pan_law: bus.pan_law,
+            muted: work.muted,
+            solo: work.solo,
+            effects: bus.effects.clone(),
+        }
+    }
+}
+
+/// The mixer with the mute and solo of each Bus.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MixerView {
+    pub master_effects: Vec<EffectDevice>,
+    pub buses: Vec<MixBusView>,
+    pub sends: Vec<Send>,
+    pub sidechain_sends: Vec<SidechainSend>,
+}
+
+impl MixerView {
+    pub(crate) fn new(mixer: &Mixer, work: &WorkState) -> Self {
+        Self {
+            master_effects: mixer.master_effects.clone(),
+            buses: mix_bus_views(&mixer.buses, work),
+            sends: mixer.sends.clone(),
+            sidechain_sends: mixer.sidechain_sends.clone(),
+        }
+    }
+}
+
+pub(crate) fn mix_bus_views(buses: &[MixBus], work: &WorkState) -> Vec<MixBusView> {
+    buses
+        .iter()
+        .map(|bus| MixBusView::new(bus, work.bus(&bus.id)))
+        .collect()
+}
 
 /// Scheduled canonical control values at musical grid positions.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
@@ -150,7 +257,7 @@ pub enum TrackInstrumentSummarySource {
 }
 
 impl TrackSummary {
-    pub(crate) fn from_track(track: &Track) -> Self {
+    pub(crate) fn from_track(track: &Track, work: TrackWork) -> Self {
         Self {
             id: track.id.clone(),
             pan_law: track.pan_law,
@@ -159,13 +266,13 @@ impl TrackSummary {
             kind: track.kind,
             gain_db: track.gain_db,
             pan: track.pan,
-            muted: track.muted,
-            solo: track.solo,
-            armed: track.armed,
-            monitoring: track.monitoring,
-            color: track.color.clone(),
-            audio_input: track.audio_input,
-            midi_input: track.midi_input.clone(),
+            muted: work.muted,
+            solo: work.solo,
+            armed: work.armed,
+            monitoring: work.monitoring,
+            color: work.color,
+            audio_input: work.audio_input,
+            midi_input: work.midi_input,
             instrument: track
                 .instrument
                 .as_ref()

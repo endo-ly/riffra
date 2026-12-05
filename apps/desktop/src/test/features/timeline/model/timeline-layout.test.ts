@@ -1,4 +1,4 @@
-import { defaultSession } from '@/native/preview/fixtures';
+import { defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { describe, expect, it } from 'vitest';
 import type { AudioClip, MidiClip } from '@/model/generated';
 import {
@@ -29,7 +29,11 @@ describe('arrange timeline layout', () => {
       })),
     }));
 
-    const length = timelineLengthTicks(session.arrangement, session.arrangement.timebase);
+    const length = timelineLengthTicks(
+      session.arrangement,
+      defaultWork(),
+      session.arrangement.timebase,
+    );
 
     expect(length).toBe(199999 + 3840 * 2);
   });

@@ -1,17 +1,62 @@
 use riffra_core::application::Application;
-use riffra_core::{AppCore, ApplicationError, CanonicalState};
-use riffra_host::SessionStore;
+use riffra_core::{AppCore, ApplicationError, CanonicalState, CommitSource};
+use riffra_host::ProjectFiles;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 pub(crate) struct OpenProject {
-    pub(crate) storage: SessionStore,
+    pub(crate) storage: ProjectFiles,
     pub(crate) core: AppCore,
-    pub(crate) recovered_from_generation: bool,
+    pub(crate) recovered: bool,
+}
+
+impl OpenProject {
+    /// Opens the Project a data root initialized, starting at sequence 0.
+    pub(crate) fn initialized(initialized: riffra_host::ProjectInitialization) -> Self {
+        Self {
+            storage: initialized.storage,
+            recovered: initialized.loaded.recovered,
+            core: AppCore::open(initialized.project_id, initialized.loaded, 0),
+        }
+    }
 }
 
 pub(crate) struct ProjectSnapshot {
     pub(crate) canonical: CanonicalState,
-    pub(crate) recovered_from_generation: bool,
+    /// The line of revisions the canonical state is at.
+    pub(crate) history: riffra_core::HistoryIndex,
+    pub(crate) recovered: bool,
+    pub(crate) score_link: Option<ScoreLinkView>,
+}
+
+/// What the Score file watcher needs to know about a linked Project.
+pub(crate) struct ScoreLinkView {
+    pub(crate) path: String,
+    /// Score YAML of the score base revision, if the Project has one.
+    pub(crate) base_yaml: Option<Arc<str>>,
+    pub(crate) unreflected: bool,
+}
+
+impl ProjectSnapshot {
+    fn of(project: &OpenProject) -> Self {
+        let canonical = project.core.canonical_state();
+        let history = project.core.history_index().clone();
+        let score_link = canonical
+            .session
+            .score_source
+            .as_ref()
+            .and_then(|source| source.path.clone())
+            .map(|path| ScoreLinkView {
+                path,
+                base_yaml: project.core.score_base_yaml(),
+                unreflected: canonical.history.unreflected,
+            });
+        Self {
+            canonical,
+            history,
+            recovered: project.recovered,
+            score_link,
+        }
+    }
 }
 
 pub(crate) struct ProjectCell {
@@ -21,11 +66,7 @@ pub(crate) struct ProjectCell {
 
 impl ProjectCell {
     pub(crate) fn new(project: OpenProject) -> Self {
-        let canonical = project.core.canonical_state();
-        let published = Arc::new(ProjectSnapshot {
-            canonical,
-            recovered_from_generation: project.recovered_from_generation,
-        });
+        let published = Arc::new(ProjectSnapshot::of(&project));
         Self {
             writer: Mutex::new(project),
             published: RwLock::new(published),
@@ -41,24 +82,26 @@ impl ProjectCell {
         )
     }
 
-    pub(super) fn try_write(&self) -> Option<ProjectWriter<'_>> {
+    pub(super) fn try_write(&self, source: CommitSource) -> Option<ProjectWriter<'_>> {
         match self.writer.try_lock() {
             Ok(project) => Some(ProjectWriter {
                 project,
                 cell: self,
+                source,
             }),
             Err(std::sync::TryLockError::WouldBlock) => None,
             Err(std::sync::TryLockError::Poisoned(_)) => panic!("project writer lock was poisoned"),
         }
     }
 
-    pub(crate) fn write(&self) -> ProjectWriter<'_> {
+    pub(crate) fn write(&self, source: CommitSource) -> ProjectWriter<'_> {
         ProjectWriter {
             project: self
                 .writer
                 .lock()
                 .expect("project writer lock was poisoned"),
             cell: self,
+            source,
         }
     }
 }
@@ -66,6 +109,7 @@ impl ProjectCell {
 pub(crate) struct ProjectWriter<'a> {
     project: MutexGuard<'a, OpenProject>,
     cell: &'a ProjectCell,
+    source: CommitSource,
 }
 
 impl ProjectWriter<'_> {
@@ -73,31 +117,28 @@ impl ProjectWriter<'_> {
         &self.project
     }
 
+    pub(crate) fn source(&self) -> &CommitSource {
+        &self.source
+    }
+
     pub(crate) fn commit<T>(
         &mut self,
-        edit: impl FnOnce(Application<'_, SessionStore>) -> Result<T, ApplicationError>,
+        edit: impl FnOnce(Application<'_, ProjectFiles>) -> Result<T, ApplicationError>,
+    ) -> Result<Committed<T>, ApplicationError> {
+        self.commit_as(self.source.clone(), edit)
+    }
+
+    /// Commits an edit that has its own source rather than the writer's.
+    pub(crate) fn commit_as<T>(
+        &mut self,
+        source: CommitSource,
+        edit: impl FnOnce(Application<'_, ProjectFiles>) -> Result<T, ApplicationError>,
     ) -> Result<Committed<T>, ApplicationError> {
         let OpenProject { core, storage, .. } = &mut *self.project;
-        let value = edit(core.application(storage))?;
+        let value = edit(core.application(storage, source))?;
         Ok(Committed {
             snapshot: self.publish(),
             value,
-        })
-    }
-
-    /// Commits a Session accepted from an authoritative external source.
-    ///
-    /// # Errors
-    /// Returns an error when validation or persistence fails.
-    pub(crate) fn commit_accepted(
-        &mut self,
-        session: riffra_core::CreativeSession,
-    ) -> Result<Committed<()>, ApplicationError> {
-        let OpenProject { core, storage, .. } = &mut *self.project;
-        core.commit_accepted(storage, session)?;
-        Ok(Committed {
-            snapshot: self.publish(),
-            value: (),
         })
     }
 
@@ -107,10 +148,7 @@ impl ProjectWriter<'_> {
     }
 
     fn publish(&self) -> Arc<ProjectSnapshot> {
-        let snapshot = Arc::new(ProjectSnapshot {
-            canonical: self.project.core.canonical_state(),
-            recovered_from_generation: self.project.recovered_from_generation,
-        });
+        let snapshot = Arc::new(ProjectSnapshot::of(&self.project));
         *self
             .cell
             .published
@@ -129,14 +167,11 @@ pub(crate) struct Committed<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::commit_source;
     use riffra_core::{CreativeSession, TrackKind};
 
     fn project(root: &std::path::Path, id: &str, sequence: u64) -> OpenProject {
-        OpenProject {
-            storage: SessionStore::new(root, id),
-            core: AppCore::new(id.into(), CreativeSession::new(1), sequence),
-            recovered_from_generation: false,
-        }
+        crate::test_support::open_project(root, id, CreativeSession::new(1), sequence)
     }
 
     #[test]
@@ -146,7 +181,7 @@ mod tests {
             riffra_control::new_instance_id()
         ));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
-        let _writer = cell.write();
+        let _writer = cell.write(commit_source());
 
         let snapshot = cell.read();
 
@@ -161,7 +196,7 @@ mod tests {
             riffra_control::new_instance_id()
         ));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
-        let mut writer = cell.write();
+        let mut writer = cell.write(commit_source());
 
         let first = writer
             .commit(|mut app| app.add_track_with_created_ids("First", TrackKind::Audio))
@@ -189,13 +224,13 @@ mod tests {
         ));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
         let mut next = project(&root, "01900000-0000-7000-8000-000000000002", 1);
-        next.recovered_from_generation = true;
+        next.recovered = true;
         let expected = next.core.canonical_state();
 
-        cell.write().replace(next);
+        cell.write(commit_source()).replace(next);
 
         assert_eq!(cell.read().canonical, expected);
-        assert!(cell.read().recovered_from_generation);
+        assert!(cell.read().recovered);
     }
     #[test]
     fn concurrent_edits_keep_their_own_commits_and_preserve_prior_changes() {
@@ -214,7 +249,7 @@ mod tests {
             let release = release.clone();
             std::thread::spawn(move || {
                 release.wait();
-                cell.write()
+                cell.write(commit_source())
                     .commit(|mut app| {
                         app.update_session_settings(
                             riffra_core::application::SessionSettingsPatch {
@@ -226,7 +261,7 @@ mod tests {
                     .unwrap()
             })
         };
-        let mut writer = cell.write();
+        let mut writer = cell.write(commit_source());
         let first = writer
             .commit(|mut app| app.add_track_with_created_ids("operation b", TrackKind::Audio))
             .unwrap();
@@ -258,20 +293,21 @@ mod tests {
             "riffra-project-cell-{}",
             riffra_control::new_instance_id()
         ));
-        std::fs::write(&root, "not a directory").unwrap();
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
+        crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
         let before = cell.read();
 
         let failed = cell
-            .write()
+            .write(commit_source())
             .commit(|mut app| app.add_track_with_created_ids("unsaved", TrackKind::Audio));
 
         assert!(failed.is_err());
         assert!(Arc::ptr_eq(&before, &cell.read()));
         assert_eq!(
-            cell.write().project().core.canonical_state(),
+            cell.write(commit_source()).project().core.canonical_state(),
             before.canonical
         );
-        std::fs::remove_file(root).unwrap();
+        drop(cell);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

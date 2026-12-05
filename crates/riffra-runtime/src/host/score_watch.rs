@@ -1,9 +1,10 @@
 //! File watching for the active Project's linked Score YAML.
 
 use super::HostState;
+use super::open_project::{ProjectWriter, ScoreLinkView};
 use crate::api::output::{ScoreDiagnostic, ScoreSyncState, ScoreSyncStatus};
 use riffra_control::ProtocolError;
-use std::path::{Path, PathBuf};
+use riffra_core::{CanonicalState, CommitSource, Origin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,9 +14,65 @@ const SETTLE_TIME: Duration = Duration::from_millis(500);
 
 struct Pending {
     project_id: String,
-    path: PathBuf,
+    path: String,
     yaml: String,
     since: Instant,
+}
+
+impl Pending {
+    fn is(&self, project_id: &str, path: &str, yaml: &str) -> bool {
+        self.project_id == project_id && self.path == path && self.yaml == yaml
+    }
+}
+
+/// What the watcher concludes from the linked Project and its Score file.
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Unlinked,
+    Failed,
+    Synced,
+    Unreflected,
+    Held,
+    Changed,
+}
+
+impl Verdict {
+    fn state(&self) -> ScoreSyncState {
+        match self {
+            Self::Unlinked => ScoreSyncState::Unlinked,
+            Self::Failed => ScoreSyncState::Failed,
+            Self::Synced => ScoreSyncState::Synced,
+            Self::Unreflected => ScoreSyncState::Unreflected,
+            Self::Held => ScoreSyncState::Held,
+            Self::Changed => ScoreSyncState::Reading,
+        }
+    }
+}
+
+/// Judges the Score file against the published state of the Project.
+///
+/// A file equal to the score base but seen while the status is still
+/// `Failed` or `Reading` is `Changed`, so that the rebuild recomputes the
+/// diagnostics the status lost.
+fn judge(link: Option<&ScoreLinkView>, file: Option<&str>, current: ScoreSyncState) -> Verdict {
+    let Some(link) = link else {
+        return Verdict::Unlinked;
+    };
+    let Some(file) = file else {
+        return Verdict::Failed;
+    };
+    let Some(base) = &link.base_yaml else {
+        return Verdict::Held;
+    };
+    match (**base == *file, link.unreflected) {
+        (true, true) => Verdict::Unreflected,
+        (true, false) if matches!(current, ScoreSyncState::Failed | ScoreSyncState::Reading) => {
+            Verdict::Changed
+        }
+        (true, false) => Verdict::Synced,
+        (false, true) => Verdict::Held,
+        (false, false) => Verdict::Changed,
+    }
 }
 
 struct WatcherState {
@@ -66,7 +123,7 @@ impl ScoreWatcher {
 
 fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
     let mut pending: Option<Pending> = None;
-    let mut failed: Option<(String, String, String)> = None;
+    let mut failed: Option<Pending> = None;
     while !worker.stop.load(Ordering::Acquire) {
         std::thread::sleep(POLL_INTERVAL);
         if worker.stop.load(Ordering::Acquire) {
@@ -78,81 +135,54 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
         if state.lifecycle.shutting_down.load(Ordering::Acquire) {
             break;
         }
-        let Some((canonical, path, accepted)) = linked_score(&state) else {
-            pending = None;
-            failed = None;
-            state.set_score_sync(ScoreSyncStatus {
-                project_id: Some(state.project.read().canonical.project_id.clone()),
-                ..ScoreSyncStatus::default()
-            });
-            continue;
-        };
-        let Ok(yaml) = std::fs::read_to_string(&path) else {
-            pending = None;
-            state.set_score_sync(failed_status(
-                &canonical.project_id,
-                &path,
-                vec![ScoreDiagnostic {
-                    severity: crate::api::output::ScoreDiagnosticSeverity::Error,
-                    path: String::new(),
-                    message: format!(
-                        "the linked Score file could not be read: {}",
-                        path.display()
-                    ),
-                    line: 0,
-                    column: 0,
-                    detail: None,
-                }],
-            ));
-            continue;
-        };
+        let snapshot = state.project.read();
+        let link = snapshot.score_link.as_ref();
+        let file = link.and_then(|link| std::fs::read_to_string(&link.path).ok());
         let current = state.score_sync_status();
-        if yaml == accepted && current.state == ScoreSyncState::Synced {
+        let verdict = judge(link, file.as_deref(), current.state);
+        let (Verdict::Changed, Some(link), Some(yaml)) = (&verdict, link, file.as_deref()) else {
             pending = None;
             failed = None;
-            if let Some(updated) = accepted_sync_status(current, &canonical, &path) {
-                state.set_score_sync(updated);
+            let target = status_of(&snapshot.canonical, link, &verdict, &current);
+            if target != current
+                && let Some(_writer) = lock_if_unchanged(&state, file.as_deref(), &verdict)
+            {
+                state.set_score_sync(target);
             }
             continue;
-        }
+        };
+        let project_id = &snapshot.canonical.project_id;
         if failed
             .as_ref()
-            .is_some_and(|(failed_project, failed_path, text)| {
-                *failed_project == canonical.project_id
-                    && *failed_path == path.to_string_lossy()
-                    && *text == yaml
-            })
+            .is_some_and(|item| item.is(project_id, &link.path, yaml))
         {
             continue;
         }
-        match &pending {
-            Some(item)
-                if item.project_id == canonical.project_id
-                    && item.path == path
-                    && item.yaml == yaml => {}
-            _ => {
-                pending = Some(Pending {
-                    project_id: canonical.project_id.clone(),
-                    path: path.clone(),
-                    yaml,
-                    since: Instant::now(),
-                });
-                state.set_score_sync(ScoreSyncStatus {
-                    state: ScoreSyncState::Reading,
-                    project_id: Some(canonical.project_id),
-                    path: Some(path.to_string_lossy().into_owned()),
-                    sequence: Some(canonical.sequence),
-                    updated_at_ms: Some(canonical.session.updated_at_ms),
-                    diagnostics: Vec::new(),
-                });
+        if !pending
+            .as_ref()
+            .is_some_and(|item| item.is(project_id, &link.path, yaml))
+        {
+            let Some(_writer) = lock_if_unchanged(&state, file.as_deref(), &verdict) else {
                 continue;
-            }
-        }
-        let Some(item) = pending.take() else {
+            };
+            pending = Some(Pending {
+                project_id: project_id.clone(),
+                path: link.path.clone(),
+                yaml: yaml.to_owned(),
+                since: Instant::now(),
+            });
+            state.set_score_sync(status_of(
+                &snapshot.canonical,
+                Some(link),
+                &verdict,
+                &current,
+            ));
             continue;
-        };
-        if item.since.elapsed() < SETTLE_TIME {
-            pending = Some(item);
+        }
+        if pending
+            .as_ref()
+            .is_some_and(|item| item.since.elapsed() < SETTLE_TIME)
+        {
             continue;
         }
         if state
@@ -160,63 +190,93 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
             .status()
             .is_ok_and(|status| status.recording.active || status.recording.processing)
         {
-            pending = Some(item);
             continue;
         }
-        match super::project::synchronize_score(&state, &item.project_id, &item.path) {
-            Ok(()) => failed = None,
-            Err(error) => {
-                failed = Some((
-                    item.project_id.clone(),
-                    item.path.to_string_lossy().into_owned(),
-                    item.yaml.clone(),
-                ));
-                state.set_score_sync(failed_status(
-                    &item.project_id,
-                    &item.path,
-                    diagnostics(&error),
-                ));
-            }
+        let Some(mut writer) = lock_if_unchanged(&state, file.as_deref(), &verdict) else {
+            continue;
+        };
+        let item = pending.take();
+        if let Err(error) = super::project::synchronize_score(&state, &mut writer) {
+            state.set_score_sync(failed_status(project_id, &link.path, diagnostics(&error)));
+            failed = item;
         }
     }
 }
 
-fn accepted_sync_status(
-    current: ScoreSyncStatus,
-    canonical: &riffra_core::CanonicalState,
-    path: &Path,
-) -> Option<ScoreSyncStatus> {
-    let same_link = current.state == ScoreSyncState::Synced
-        && current.project_id.as_deref() == Some(&canonical.project_id)
-        && current.path.as_deref() == path.to_str();
-    if same_link && current.sequence == Some(canonical.sequence) {
-        return None;
-    }
-    let diagnostics = if same_link {
-        current.diagnostics
-    } else {
-        Vec::new()
-    };
-    Some(super::state::synced_score_sync(canonical, diagnostics))
+/// Takes the Project's write lock if the verdict still holds under it.
+///
+/// The judgement made on the published state can be stale while another
+/// command is writing, so it is made again once the lock is held.
+fn lock_if_unchanged<'a>(
+    state: &'a HostState,
+    file: Option<&str>,
+    verdict: &Verdict,
+) -> Option<ProjectWriter<'a>> {
+    let writer = state
+        .project
+        .try_write(CommitSource::new(Origin::ScoreFile, "score.rebuild"))?;
+    let snapshot = state.project.read();
+    let current = state.score_sync_status().state;
+    (judge(snapshot.score_link.as_ref(), file, current) == *verdict).then_some(writer)
 }
 
-fn linked_score(state: &HostState) -> Option<(riffra_core::CanonicalState, PathBuf, String)> {
-    let canonical = state.project.read().canonical.clone();
-    let source = canonical.session.score_source.as_ref()?;
-    let path = PathBuf::from(source.path.as_ref()?);
-    let yaml = source.yaml.clone();
-    Some((canonical, path, yaml))
+/// Builds the status the verdict calls for.
+fn status_of(
+    canonical: &CanonicalState,
+    link: Option<&ScoreLinkView>,
+    verdict: &Verdict,
+    current: &ScoreSyncStatus,
+) -> ScoreSyncStatus {
+    let project_id = Some(canonical.project_id.clone());
+    let Some(link) = link else {
+        return ScoreSyncStatus {
+            project_id,
+            ..ScoreSyncStatus::default()
+        };
+    };
+    if *verdict == Verdict::Failed {
+        return failed_status(&canonical.project_id, &link.path, unreadable(&link.path));
+    }
+    let state = verdict.state();
+    let same_link = matches!(
+        current.state,
+        ScoreSyncState::Synced | ScoreSyncState::Unreflected | ScoreSyncState::Held
+    ) && current.project_id == project_id
+        && current.path.as_deref() == Some(&link.path);
+    ScoreSyncStatus {
+        state,
+        project_id,
+        path: Some(link.path.clone()),
+        sequence: Some(canonical.sequence),
+        updated_at_ms: Some(canonical.session.updated_at_ms),
+        diagnostics: if same_link && state != ScoreSyncState::Reading {
+            current.diagnostics.clone()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+fn unreadable(path: &str) -> Vec<ScoreDiagnostic> {
+    vec![ScoreDiagnostic {
+        severity: crate::api::output::ScoreDiagnosticSeverity::Error,
+        path: String::new(),
+        message: format!("the linked Score file could not be read: {path}"),
+        line: 0,
+        column: 0,
+        detail: None,
+    }]
 }
 
 fn failed_status(
     project_id: &str,
-    path: &Path,
+    path: &str,
     diagnostics: Vec<ScoreDiagnostic>,
 ) -> ScoreSyncStatus {
     ScoreSyncStatus {
         state: ScoreSyncState::Failed,
         project_id: Some(project_id.into()),
-        path: Some(path.to_string_lossy().into_owned()),
+        path: Some(path.into()),
         diagnostics,
         ..ScoreSyncStatus::default()
     }
@@ -237,17 +297,7 @@ fn diagnostics(error: &ProtocolError) -> Vec<ScoreDiagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn synced(diagnostics: Vec<ScoreDiagnostic>) -> ScoreSyncStatus {
-        ScoreSyncStatus {
-            state: ScoreSyncState::Synced,
-            project_id: Some("project".into()),
-            path: Some("score.yaml".into()),
-            sequence: Some(7),
-            updated_at_ms: Some(1),
-            diagnostics,
-        }
-    }
+    use std::path::Path;
 
     #[test]
     fn restoring_accepted_yaml_after_failure_recomputes_warnings() {
@@ -314,8 +364,13 @@ mod tests {
             crate::AudioSupervisor::offline("test"),
             true,
         );
+        let _ = state
+            .project
+            .write(crate::test_support::commit_source())
+            .commit(|mut app| app.adopt_head_as_score_base())
+            .unwrap();
         let canonical = state.project.read().canonical.clone();
-        state.set_score_sync(super::super::state::synced_score_sync(
+        state.set_score_sync(super::super::state::score_sync_of(
             &canonical,
             imported.diagnostics.clone(),
         ));
@@ -348,8 +403,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn link(base: Option<&str>, unreflected: bool) -> ScoreLinkView {
+        ScoreLinkView {
+            path: "score.yaml".into(),
+            base_yaml: base.map(Into::into),
+            unreflected,
+        }
+    }
+
     #[test]
-    fn an_unchanged_accepted_score_keeps_its_diagnostics() {
+    fn the_verdict_follows_the_file_the_score_base_and_the_unreflected_flag() {
+        let verdict = |link: Option<ScoreLinkView>, file: Option<&str>, current| {
+            judge(link.as_ref(), file, current)
+        };
+        let synced = ScoreSyncState::Synced;
+
+        assert_eq!(verdict(None, Some("a"), synced), Verdict::Unlinked);
+        assert_eq!(
+            verdict(Some(link(Some("a"), false)), None, synced),
+            Verdict::Failed
+        );
+        assert_eq!(
+            verdict(Some(link(Some("a"), false)), Some("a"), synced),
+            Verdict::Synced
+        );
+        assert_eq!(
+            verdict(Some(link(Some("a"), true)), Some("a"), synced),
+            Verdict::Unreflected
+        );
+        assert_eq!(
+            verdict(Some(link(Some("a"), false)), Some("b"), synced),
+            Verdict::Changed
+        );
+        assert_eq!(
+            verdict(Some(link(Some("a"), true)), Some("b"), synced),
+            Verdict::Held
+        );
+        assert_eq!(
+            verdict(Some(link(None, false)), Some("a"), synced),
+            Verdict::Held
+        );
+        assert_eq!(
+            verdict(
+                Some(link(Some("a"), false)),
+                Some("a"),
+                ScoreSyncState::Failed
+            ),
+            Verdict::Changed
+        );
+    }
+
+    #[test]
+    fn a_settled_status_keeps_its_diagnostics_for_the_same_link_only() {
+        // Arrange
         let warning = ScoreDiagnostic {
             severity: crate::api::output::ScoreDiagnosticSeverity::Warning,
             path: "mix.tracks.drums".into(),
@@ -358,40 +464,29 @@ mod tests {
             column: 2,
             detail: None,
         };
-        let current = synced(vec![warning.clone()]);
-        let mut session = riffra_core::CreativeSession::new(1);
-        session.score_source = Some(riffra_core::ScoreSource {
-            file_name: "score.yaml".into(),
-            yaml: "score".into(),
-            path: Some("score.yaml".into()),
-            bindings: Default::default(),
-            production_inputs: Default::default(),
-        });
-        session
-            .arrangement
-            .tracks
-            .push(riffra_core::Track::instrument(
-                "track".into(),
-                "track".into(),
-            ));
         let mut canonical =
-            riffra_core::AppCore::new("project".into(), session, 7).canonical_state();
-        assert!(
-            accepted_sync_status(current.clone(), &canonical, Path::new("score.yaml")).is_none()
-        );
-        canonical.session.arrangement.tracks[0].muted = true;
-        canonical.session.arrangement.tracks[0].solo = true;
+            crate::test_support::app_core("project", riffra_core::CreativeSession::new(1), 7)
+                .canonical_state();
+        let current = ScoreSyncStatus {
+            state: ScoreSyncState::Synced,
+            project_id: Some("project".into()),
+            path: Some("score.yaml".into()),
+            sequence: Some(7),
+            updated_at_ms: Some(1),
+            diagnostics: vec![warning.clone()],
+        };
+        let held = link(Some("a"), true);
+
+        // Act
         canonical.sequence = 8;
-        let updated =
-            accepted_sync_status(current.clone(), &canonical, Path::new("score.yaml")).unwrap();
-        assert_eq!(updated.sequence, Some(8));
-        assert_eq!(updated.diagnostics, vec![warning]);
+        let same = status_of(&canonical, Some(&held), &Verdict::Held, &current);
         canonical.project_id = "other-project".into();
-        assert!(
-            accepted_sync_status(current, &canonical, Path::new("score.yaml"))
-                .unwrap()
-                .diagnostics
-                .is_empty()
-        );
+        let other = status_of(&canonical, Some(&held), &Verdict::Held, &current);
+
+        // Assert
+        assert_eq!(same.state, ScoreSyncState::Held);
+        assert_eq!(same.sequence, Some(8));
+        assert_eq!(same.diagnostics, vec![warning]);
+        assert!(other.diagnostics.is_empty());
     }
 }

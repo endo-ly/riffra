@@ -5,6 +5,7 @@
 
 mod clips;
 mod device;
+mod history;
 mod instrument;
 mod instrument_event;
 mod library;
@@ -19,6 +20,7 @@ mod track;
 
 pub use clips::*;
 pub use device::*;
+pub use history::*;
 pub use instrument::*;
 pub use instrument_event::*;
 pub use library::*;

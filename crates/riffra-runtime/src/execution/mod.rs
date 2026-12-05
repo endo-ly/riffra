@@ -12,7 +12,7 @@ pub(crate) use rig::project_rig;
 
 use crate::api::output::ProjectionDiagnostics;
 use crate::instrument::BuiltInInstrumentCatalog;
-use riffra_core::CreativeSession;
+use riffra_core::{CreativeSession, WorkState};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,7 +27,8 @@ pub(crate) fn project_session(
     catalog: &BuiltInInstrumentCatalog,
     project_id: &str,
     session: &CreativeSession,
+    work: &WorkState,
 ) -> Result<ProjectedTimeline, String> {
     let resources = resolve(data_root, catalog, session)?;
-    Ok(project(project_id, session, &resources))
+    Ok(project(project_id, session, work, &resources))
 }

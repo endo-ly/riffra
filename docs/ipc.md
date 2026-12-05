@@ -44,12 +44,12 @@ flowchart TB
 
 WebViewからHostへの操作は、すべて `dispatch_control` 1本で送る。Tauri命令として個別に持つのは、Desktop shellが所有する処理である。
 
-| 命令                                                                                | 責務                                                                                 |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `dispatch_control`                                                                  | Control Command(§2.2)を1件デコードし、接続中のHostで実行して結果の `value` を返す    |
-| `get_bootstrap_state`                                                               | CanonicalState・ProjectState・プラグイン一覧・セーフモード・回復候補の初期状態を返す |
-| `get_host_connection_state` / `list_local_hosts` / `switch_host` / `reconnect_host` | Hostの選択・切替・再接続                                                             |
-| `import_midi_bytes`                                                                 | ドロップされたMIDIバイト列を一時ファイルへ書き出し、`asset.import-midi` で取り込む   |
+| 命令                                                                                | 責務                                                                                         |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `dispatch_control`                                                                  | Control Command(§2.2)を1件デコードし、接続中のHostで実行して結果の `value` を返す            |
+| `get_bootstrap_state`                                                               | CanonicalState・ProjectState・プラグイン一覧・セーフモード・復旧したかどうかの初期状態を返す |
+| `get_host_connection_state` / `list_local_hosts` / `switch_host` / `reconnect_host` | Hostの選択・切替・再接続                                                                     |
+| `import_midi_bytes`                                                                 | ドロップされたMIDIバイト列を一時ファイルへ書き出し、`asset.import-midi` で取り込む           |
 
 全命令は `lib.rs` の `invoke_handler` が真実源である。
 
@@ -66,6 +66,7 @@ Hostに頼める操作(Control Command)は、`riffra-runtime` の `api` モジ�
 |          | `project`                               | Project containerの一覧・作成・切替・Import / Export                                                                               |
 |          | `runtime`                               | Live HostのRuntimeを要する。Standaloneは `runtimeUnavailable` を返す                                                               |
 
+- 要求は送信元（`person` / `agent`）を必ず持つ。欠落した要求は `invalidRequest` になる。Desktopは `person`、CLIとMCPは `agent` を送り、Hostは送信元と命令名を版の記録に残す
 - 要求は最初に `ControlCommand::decode` で型付きの命令になる。未知の命令名、未知のParamsキー、型の不一致は `invalidRequest` となり、`details` にJSON Pointer形式の `path`、配列要素の `index`、小さな値の `value` が付く
 - 正準状態を変える命令は `arrangementMutation`(`session.apply` は `batchMutation`)を返す。結果の `type` は `ControlOutput` のvariant名である
 - `rig.*` はHost所有のリグを扱う `host` scope の `runtime` 命令である。Project IDを取らず、Standaloneでは `runtimeUnavailable` を返す。結果はリグ一覧、演奏中のリグ、最後に鳴らしたリグを持つ `rigState` で、`rig.editor.open` だけは `ok` を返す
@@ -77,7 +78,7 @@ Hostに頼める操作(Control Command)は、`riffra-runtime` の `api` モジ�
 - Native音声エラーは `kind`、`operation`、`details` を保ったまま `NativeAudioError`、Hostの `ProtocolError`、Tauriの `NativeCommandError` へ渡る。境界をまたいでも構造化情報は保たれる
 - セーフモード中の音声系・プラグイン系命令は明示エラーを返す(architecture.md「セーフモード」)
 - 要求が失敗したとき、応答には現在の状態と失敗の両方が含まれる
-- 制作状態を変更する命令の応答に含まれる `CanonicalState` は、その操作自身が確定したスナップショットである。`projectId`、`sequence`、セッション、履歴を一体として返す
+- 制作状態を変更する命令の応答に含まれる `CanonicalState` は、その操作自身が確定したスナップショットである。`projectId`、`sequence`、曲の中身、作業状態、履歴を一体として返す
 
 ```json
 {
@@ -106,20 +107,20 @@ Hostに頼める操作(Control Command)は、`riffra-runtime` の `api` モジ�
 
 DesktopのActive Projectは初期bootstrapと `ProjectActivationResult` で確定する。`ProjectState` の一覧応答と名称更新イベントは一覧情報を更新し、現在のActive Project IDを維持する。
 
-| イベント                    | ペイロード                | 意味                                                                                                                                                                                          |
-| --------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runtime-startup-finished`  | `RuntimeStartupFinished`  | スタートアップ時のランタイム初期化完了(セーフモードでは即通知)                                                                                                                                |
-| `audio-status`              | `AudioStatus`             | デバイス、コールバック、安全ミュート理由、MIDI、Preview、音声診断の状態                                                                                                                       |
-| `audio-meters`              | `AudioMeterFrame`         | Project ID、入力・出力ピーク、無効サンプル数、ミュート理由(高頻度)                                                                                                                            |
-| `transport-status`          | `TransportStatus`         | Transportの状態と再生位置、audio clock、現役グラフのsample rate、適用済み命令番号、録音状態、armed track、instrument faults                                                                   |
-| `runtime-projection-status` | `RuntimeProjectionStatus` | 非同期のランタイム投影状態、現役投影の診断、エラーコード、世代・音声環境revision(queued / preparing / active / failed)                                                                        |
-| `runtime-restarted`         | `RuntimeRestarted`        | サイドカー再起動(世代番号)。RustがCoreの最新スナップショットを再投影する                                                                                                                      |
-| `canonical-state-changed`   | `CanonicalState`          | GUI以外のHost操作を含む正準セッション、シーケンス、履歴の変更                                                                                                                                 |
-| `recording-finalized`       | `RecordingFinalized`      | Native処理後の録音Asset登録とArrangement確定の完了結果                                                                                                                                        |
-| `project-state-changed`     | `ProjectState`            | Projectの作成・改名・Importによる一覧の変更                                                                                                                                                   |
-| `project-activated`         | `ProjectActivationResult` | Project切替の確定。Active Projectの一覧、CanonicalState、RecoveryStateを一括で通知する。音声グラフの投影はこの通知を待たずに非同期で進み、進捗と成否は `runtime-projection-status` で通知する |
-| `score-sync-status-changed` | `ScoreSyncStatus`         | リンクされたScore YAMLの同期状態(未リンク / 正常 / 読み込み中 / 失敗)、対象Projectとパス、受理したsequence、最新の診断                                                                        |
-| `rig-state-changed`         | `RigState`                | Host所有のリグ一覧、演奏中のリグ、最後に鳴らしたリグ。Projectの正準状態とは独立して変更される                                                                                                 |
+| イベント                    | ペイロード                | 意味                                                                                                                                                                                             |
+| --------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `runtime-startup-finished`  | `RuntimeStartupFinished`  | スタートアップ時のランタイム初期化完了(セーフモードでは即通知)                                                                                                                                   |
+| `audio-status`              | `AudioStatus`             | デバイス、コールバック、安全ミュート理由、MIDI、Preview、音声診断の状態                                                                                                                          |
+| `audio-meters`              | `AudioMeterFrame`         | Project ID、入力・出力ピーク、無効サンプル数、ミュート理由(高頻度)                                                                                                                               |
+| `transport-status`          | `TransportStatus`         | Transportの状態と再生位置、audio clock、現役グラフのsample rate、適用済み命令番号、録音状態、armed track、instrument faults                                                                      |
+| `runtime-projection-status` | `RuntimeProjectionStatus` | 非同期のランタイム投影状態、現役投影の診断、エラーコード、世代・音声環境revision(queued / preparing / active / failed)                                                                           |
+| `runtime-restarted`         | `RuntimeRestarted`        | サイドカー再起動(世代番号)。RustがCoreの最新スナップショットを再投影する                                                                                                                         |
+| `canonical-state-changed`   | `CanonicalState`          | GUI以外のHost操作を含む曲の中身、作業状態、シーケンス、履歴の変更                                                                                                                                |
+| `recording-finalized`       | `RecordingFinalized`      | Native処理後の録音Asset登録とArrangement確定の完了結果                                                                                                                                           |
+| `project-state-changed`     | `ProjectState`            | Projectの作成・改名・Importによる一覧の変更                                                                                                                                                      |
+| `project-activated`         | `ProjectActivationResult` | Project切替の確定。Active Projectの一覧、CanonicalState、復旧したかどうかを一括で通知する。音声グラフの投影はこの通知を待たずに非同期で進み、進捗と成否は `runtime-projection-status` で通知する |
+| `score-sync-status-changed` | `ScoreSyncStatus`         | リンクされたScore YAMLの同期状態(未リンク / 正常 / 未反映 / 保留 / 読み込み中 / 失敗)、対象Projectとパス、受理したsequence、最新の診断                                                           |
+| `rig-state-changed`         | `RigState`                | Host所有のリグ一覧、演奏中のリグ、最後に鳴らしたリグ。Projectの正準状態とは独立して変更される                                                                                                    |
 
 `audio-meters` はRuntime投影が属する `projectId`、`outputPeakLeft` / `outputPeakRight`、`trackMeters` と `busMeters`(チャンネルID、左右Peak/RMS)を含む。Desktopは現在のActive Projectと `projectId` が一致するframeだけを採用し、Project切替後は旧Projectの値が描画状態へ戻ることがない。高頻度メーターのTrackデータは、低頻度 `audio-status` の到着でも保持される。
 
@@ -290,6 +291,8 @@ Hostが範囲・保存先・Asset登録・Manifestを管理し、Native worker�
 
 実行モードと状態の所有は architecture.md「実行モード」を参照する。DesktopのHostConnectionManagerも同じControl Command(§2.2)とLocalHostClientを利用するため、EmbeddedとAttachedの制作操作は同じHost command境界を通る。CLIの一回実行と `--interactive` の各行も、送信前に `ControlCommand::decode` で型付きの命令になる。
 
+Hostへ送る要求は、送信元（`person` / `agent`）を必ず持つ。Desktopは `person`、CLIとMCPは `agent` を送る。CLIの対話入力行には送信元を書かず、CLIが `agent` として送る。Hostは送信元と命令名を版の記録に残す。
+
 Attached CLIの探索先はregistryのみである。
 
 - 削除: プロセス不存在か別Host確定のときだけ登録を削除する。一時的な到達不能は一覧から外すだけで、登録は残る
@@ -351,7 +354,7 @@ riffra --attach --interactive
 
 ### 7.2 応答とエラー
 
-- 成功応答は対応する正準シーケンスを含む。`result.type` は命令ごとに表(§2.2)で決まる。`session.get` は `"session"`、正準状態の変更は `"arrangementMutation"`(`canonical` + `projection`、sequence一致)、その他は固有型を使う
+- 成功応答は対応する正準シーケンスを含む。`result.type` は命令ごとに表(§2.2)で決まる。`session.get` は `"session"`（曲の中身と作業状態）、正準状態の変更は `"arrangementMutation"`(`canonical` + `projection`、sequence一致)、その他は固有型を使う
 - 結果とsequenceは同一 `CanonicalState` スナップショットから一貫して構築する
 
 ```json
@@ -387,7 +390,7 @@ riffra --attach --interactive
 
 VST3ロードなど書き込み権を一時解放する長期命令では、実行中に正準状態が変化すると `conflict` で中止し、`details` に `expectedSequence` と `currentSequence` を返す。
 
-`history.undo` / `history.redo` の履歴は、Standaloneが自プロセスのもの、serve / Attachedが接続先Hostのものを共有する。Mixerの一時プレビューはHostの現行sequenceを応答へ含めるが、Canonical sequence、履歴、保存、Projectの世代は進まない。所有者と値の契約はサイドカー命令の節(§4.4)を参照する。
+履歴はProjectの保存先に残るため、`history.undo` / `history.redo` / `history.restore` はStandaloneのワンショットでも使える。serve / Attachedでは接続先Hostが開いているProjectの履歴を共有する。Mixerの一時プレビューはHostの現行sequenceを応答へ含めるが、Canonical sequence、履歴、保存は進まない。所有者と値の契約はサイドカー命令の節(§4.4)を参照する。
 
 ### 7.3 制作操作
 
@@ -399,7 +402,7 @@ Sidechain接続は `mixer.sidechain.list` が `sidechainSends` を返す。`mixe
 
 | 分類                   | コマンド                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Session / History      | `session inspect`、`session get`、`session settings update`、`history get`、`history undo`、`history redo`                                                                                                                                                                                                                                                                                                                                                                           |
+| Session / History      | `session inspect`、`session get`、`session settings update`、`history list`、`history restore`、`history undo`、`history redo`                                                                                                                                                                                                                                                                                                                                                       |
 | Track / Routing        | `track list`、`add`、`update`、`remove`、`duplicate`、`reorder`、`audio-input`、`midi-input`                                                                                                                                                                                                                                                                                                                                                                                         |
 | Audio Clip             | `clip audio list`、`add-asset`、`update`、`trim`、`split`、`duplicate`、`crossfade`                                                                                                                                                                                                                                                                                                                                                                                                  |
 | MIDI Clip / Note       | `clip midi list`、`create`、`add-asset`、`update`、`trim`、`split`、`duplicate`、`clip midi note insert/update-many/remove-many/quantize/transform/duplicate`                                                                                                                                                                                                                                                                                                                        |

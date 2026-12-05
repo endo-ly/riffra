@@ -16,7 +16,7 @@ import {
   fakeAudioStatus,
 } from '@/test/support/fake-native-api';
 
-function sessionWithTrack(armed: boolean): CreativeSession {
+function sessionWithTrack(): CreativeSession {
   const session = defaultSession();
   session.arrangement.tracks = [
     {
@@ -27,11 +27,6 @@ function sessionWithTrack(armed: boolean): CreativeSession {
       kind: 'audio',
       gainDb: 0,
       pan: 0,
-      muted: false,
-      solo: false,
-      armed,
-      monitoring: 'off',
-      midiInput: {},
       effects: [],
     },
   ];
@@ -89,7 +84,7 @@ describe('recording', () => {
     api.setResponse('startArrangeRecording', startedAudio);
     api.setFailure('listRecordings', new Error('Inbox unavailable'));
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack(true)));
+    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack()));
 
     try {
       await act(async () => {
@@ -117,7 +112,7 @@ describe('recording', () => {
       expect(result.current.commandError).toBe('audio unavailable');
 
       act(() => {
-        result.current.setSession(sessionWithTrack(true));
+        result.current.setSession(sessionWithTrack());
       });
       expect(api.calls.filter((call) => call === 'startArrangeRecording')).toHaveLength(2);
     } finally {
@@ -129,7 +124,7 @@ describe('recording', () => {
     const api = createFakeNativeApi({ recordings: [] });
     api.setFailure('startArrangeRecording', new Error('No tracks are armed for recording.'));
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack(false)));
+    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack()));
 
     try {
       await act(async () => {
@@ -152,7 +147,7 @@ describe('recording', () => {
       resolveStart = resolve;
     });
     api.setResponse('startArrangeRecording', () => startResponse);
-    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack(true)));
+    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack()));
 
     let firstStart!: Promise<boolean>;
     act(() => {
@@ -178,7 +173,7 @@ describe('recording', () => {
   it('handles Record Another Take failures inside the recording hook', async () => {
     const api = createFakeNativeApi({ recordings: [] });
     api.setFailure('recordAnotherTake', new Error('recording session unavailable'));
-    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack(true)));
+    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack()));
 
     await act(async () => {
       await expect(result.current.startRecordingNow('recording:1')).resolves.toBe(false);
@@ -197,9 +192,7 @@ describe('recording', () => {
     });
     api.setFailure('stopArrangeRecording', new Error('stop failed'));
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const { result } = renderHook(() =>
-      useRecordingHarness(api, sessionWithTrack(true), api.audio),
-    );
+    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack(), api.audio));
 
     try {
       await act(async () => {
@@ -238,7 +231,7 @@ describe('recording', () => {
     const activeAudio = fakeAudioStatus();
     activeAudio.recording.active = true;
     const api = createFakeNativeApi({ recordings: [], audio: activeAudio });
-    const committedSession = sessionWithTrack(false);
+    const committedSession = sessionWithTrack();
     api.setResponse('stopArrangeRecording', {
       canonical: canonicalState(committedSession),
       audio: fakeAudioStatus(),
@@ -248,9 +241,7 @@ describe('recording', () => {
       },
       finalization: { state: 'completed' },
     });
-    const { result } = renderHook(() =>
-      useRecordingHarness(api, sessionWithTrack(true), api.audio),
-    );
+    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack(), api.audio));
 
     await act(async () => {
       await result.current.toggleRecording();
@@ -270,9 +261,7 @@ describe('recording', () => {
       projection: { state: 'notRequired' },
       finalization: { state: 'processing' },
     });
-    const { result } = renderHook(() =>
-      useRecordingHarness(api, sessionWithTrack(true), activeAudio),
-    );
+    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack(), activeAudio));
 
     await act(async () => {
       await result.current.toggleRecording();
@@ -299,16 +288,14 @@ describe('recording', () => {
     const activeAudio = fakeAudioStatus();
     activeAudio.recording.active = true;
     const api = createFakeNativeApi({ recordings: [], audio: activeAudio });
-    const stoppedSession = sessionWithTrack(false);
+    const stoppedSession = sessionWithTrack();
     api.setResponse('stopArrangeRecording', {
       canonical: canonicalState(stoppedSession),
       audio: fakeAudioStatus(),
       projection: { state: 'notRequired' },
       finalization: { state: 'recoveryRequired', message: 'manifest invalid' },
     });
-    const { result } = renderHook(() =>
-      useRecordingHarness(api, sessionWithTrack(true), api.audio),
-    );
+    const { result } = renderHook(() => useRecordingHarness(api, sessionWithTrack(), api.audio));
 
     await act(async () => {
       await result.current.toggleRecording();
@@ -324,7 +311,7 @@ describe('recording', () => {
     processingAudio.recording.processing = true;
     const api = createFakeNativeApi({ recordings: [], audio: processingAudio });
     const { result } = renderHook(() =>
-      useRecordingHarness(api, sessionWithTrack(true), processingAudio),
+      useRecordingHarness(api, sessionWithTrack(), processingAudio),
     );
 
     await act(async () => {

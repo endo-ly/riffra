@@ -4,7 +4,7 @@ use super::*;
 
 impl<'a, S> Application<'a, S>
 where
-    S: SessionStorage + ?Sized,
+    S: ProjectStorage + ?Sized,
 {
     /// Lists Tracks from the canonical production state.
     pub fn list_tracks(&mut self) -> Result<Vec<Track>, ApplicationError> {
@@ -53,7 +53,8 @@ where
         &mut self,
         track_id: &str,
     ) -> Result<ApplicationMutation, ApplicationError> {
-        let mutation = self.commit_arrangement_with_created_ids(|arrangement, created| {
+        let mutation = self.commit_with_created_ids(|session, work, created| {
+            let arrangement = &mut session.arrangement;
             let source_index = arrangement
                 .tracks
                 .iter()
@@ -142,6 +143,8 @@ where
             arrangement
                 .tracks
                 .insert(source_index.saturating_add(1), duplicate);
+            let source_work = work.track(track_id);
+            *work.track_mut(&duplicate_id) = source_work;
 
             let audio_clips = arrangement
                 .audio_clips
@@ -213,7 +216,7 @@ where
         track_id: &str,
         patch: TrackPatch,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, work| {
             let track = session
                 .arrangement
                 .tracks
@@ -242,22 +245,23 @@ where
             if let Some(source) = patch.external_audio_source_track_ids {
                 track.external_audio_source_track_ids = source;
             }
+            let track_work = work.track_mut(track_id);
             if let Some(muted) = patch.muted {
-                track.muted = muted;
+                track_work.muted = muted;
             }
             if let Some(solo) = patch.solo {
-                track.solo = solo;
+                track_work.solo = solo;
             }
             if let Some(armed) = patch.armed {
-                track.armed = armed;
+                track_work.armed = armed;
             }
             if let Some(monitoring) = patch.monitoring {
-                track.monitoring = monitoring;
+                track_work.monitoring = monitoring;
             }
             if let Some(color) = patch.color {
                 let trimmed = color.trim();
                 if trimmed.is_empty() {
-                    track.color = None;
+                    track_work.color = None;
                 } else {
                     if !is_valid_track_color(trimmed) {
                         return Err(crate::DomainError::InvalidClip(
@@ -265,7 +269,7 @@ where
                         )
                         .into());
                     }
-                    track.color = Some(trimmed.to_ascii_lowercase());
+                    track_work.color = Some(trimmed.to_ascii_lowercase());
                 }
             }
             session.arrangement.revision = session.arrangement.revision.saturating_add(1);
@@ -472,7 +476,7 @@ where
         &mut self,
         timebase: ProjectTimebase,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, _work| {
             session.settings.mixdown.musical_end_tick = crate::domain::timeline::rescale_tick(
                 session.settings.mixdown.musical_end_tick,
                 session.arrangement.timebase.ppq,
@@ -492,9 +496,8 @@ where
         start_tick: TimelineTick,
         end_tick: TimelineTick,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.commit_arrangement(|arrangement| {
-            arrangement
-                .update_loop_range(enabled, start_tick, end_tick)
+        self.commit(|_session, work| {
+            work.update_loop_range(enabled, start_tick, end_tick)
                 .map_err(Into::into)
         })
     }
@@ -506,9 +509,8 @@ where
         start_tick: TimelineTick,
         end_tick: TimelineTick,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.commit_arrangement(|arrangement| {
-            arrangement
-                .update_punch_range(enabled, start_tick, end_tick)
+        self.commit(|_session, work| {
+            work.update_punch_range(enabled, start_tick, end_tick)
                 .map_err(Into::into)
         })
     }
@@ -1031,9 +1033,9 @@ where
         name: String,
     ) -> Result<ApplicationMutation, ApplicationError> {
         let id = next_id("marker");
-        let session = self.commit_arrangement(|arrangement| {
+        let session = self.commit(|_session, work| {
             let name = name.trim().chars().take(80).collect::<String>();
-            arrangement.markers.push(Marker {
+            work.markers.push(Marker {
                 id: id.clone(),
                 name: if name.is_empty() {
                     "Marker".into()
@@ -1042,7 +1044,6 @@ where
                 },
                 tick: tick.0,
             });
-            arrangement.revision = arrangement.revision.saturating_add(1);
             Ok(())
         })?;
         Ok(ApplicationMutation::one(session, "markers", id))
@@ -1054,8 +1055,8 @@ where
         marker_id: &str,
         patch: MarkerPatch,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.commit_arrangement(|arrangement| {
-            let marker = arrangement
+        self.commit(|_session, work| {
+            let marker = work
                 .markers
                 .iter_mut()
                 .find(|marker| marker.id == marker_id)
@@ -1073,23 +1074,21 @@ where
             if let Some(tick) = patch.tick {
                 marker.tick = tick.0;
             }
-            arrangement.revision = arrangement.revision.saturating_add(1);
             Ok(())
         })
     }
 
     /// Removes one timeline marker.
     pub fn remove_marker(&mut self, marker_id: &str) -> Result<CreativeSession, ApplicationError> {
-        self.commit_arrangement(|arrangement| {
-            let before = arrangement.markers.len();
-            arrangement.markers.retain(|marker| marker.id != marker_id);
-            if arrangement.markers.len() == before {
+        self.commit(|_session, work| {
+            let before = work.markers.len();
+            work.markers.retain(|marker| marker.id != marker_id);
+            if work.markers.len() == before {
                 return Err(crate::DomainError::InvalidClip(format!(
                     "marker '{marker_id}' is not registered"
                 ))
                 .into());
             }
-            arrangement.revision = arrangement.revision.saturating_add(1);
             Ok(())
         })
     }
@@ -1138,22 +1137,11 @@ pub(super) fn create_midi_clip_in_arrangement(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    struct Storage(AtomicBool);
-    impl SessionStorage for Storage {
-        fn save(&self, _: &CreativeSession) -> Result<(), crate::ports::PortError> {
-            if self.0.load(Ordering::Relaxed) {
-                Err(crate::ports::PortError::Storage("disk full".into()))
-            } else {
-                Ok(())
-            }
-        }
-    }
+    use crate::test_support::{MemoryStorage, commit_source};
 
     #[test]
     fn audio_merge_commits_once_and_preserves_state_on_storage_failure() {
-        let storage = Storage(AtomicBool::new(false));
+        let storage = MemoryStorage::default();
         let mut session = CreativeSession::new(1);
         session
             .arrangement
@@ -1172,18 +1160,18 @@ mod tests {
             .arrangement
             .split_audio_clip("left", TimelineTick(1920), "right".into())
             .unwrap();
-        let mut core = AppCore::new("project:test".into(), session.clone(), 0);
-        storage.0.store(true, Ordering::Relaxed);
+        let mut core = crate::test_support::app_core(session.clone());
+        storage.set_failing(true);
 
         assert!(
-            core.application(&storage)
+            core.application(&storage, commit_source())
                 .merge_audio_clips("left", "right")
                 .is_err()
         );
         assert_eq!(core.canonical_state().sequence, 0);
         assert_eq!(core.canonical_state().session, session);
-        storage.0.store(false, Ordering::Relaxed);
-        core.application(&storage)
+        storage.set_failing(false);
+        core.application(&storage, commit_source())
             .merge_audio_clips("left", "right")
             .unwrap();
 

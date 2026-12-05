@@ -1,6 +1,6 @@
 import type { EditorCommit } from './useTimelineEditor';
 import { useCallback, useEffect, useState, type MutableRefObject, type PointerEvent } from 'react';
-import type { CreativeSession, Marker } from '@/model/generated';
+import type { CreativeSession, Marker, WorkState } from '@/model/generated';
 import { useSessionContext, useSessionStore } from '@/session/session-context';
 import { tickToMusicalPosition } from '@/model/time-format';
 import { isEditableTypingTarget } from '@/shared/input';
@@ -26,6 +26,7 @@ interface PunchPreview {
 
 interface TimelineRulerControllerOptions {
   arrangement: CreativeSession['arrangement'];
+  work: WorkState;
   commit: EditorCommit;
   snapTick: (raw: number, temporaryOff?: boolean) => number;
   pixelsPerTick: number;
@@ -35,6 +36,7 @@ interface TimelineRulerControllerOptions {
 
 export function useTimelineRulerController({
   arrangement,
+  work,
   commit,
   snapTick,
   pixelsPerTick,
@@ -82,33 +84,31 @@ export function useTimelineRulerController({
         range === 'loop'
           ? api.updateTimelineLoopRange(
               false,
-              position(arrangement.loopRange.startTick),
-              position(arrangement.loopRange.endTick),
+              position(work.loopRange.startTick),
+              position(work.loopRange.endTick),
             )
           : api.updateTimelinePunchRange(
               false,
-              position(arrangement.punchRange?.startTick ?? 0),
-              position(arrangement.punchRange?.endTick ?? 0),
+              position(work.punchRange?.startTick ?? 0),
+              position(work.punchRange?.endTick ?? 0),
             );
       void commit(operation);
     },
-    [api, arrangement.loopRange, arrangement.punchRange, commit, position],
+    [api, work.loopRange, work.punchRange, commit, position],
   );
 
   const addMarkerAt = useCallback(
     (tick: number) => {
-      const existing = new Set(arrangement.markers.map((marker) => marker.id));
+      const existing = new Set(work.markers.map((marker) => marker.id));
       void commit(
-        api.addMarker(position(snapTick(tick)), `Marker ${arrangement.markers.length + 1}`),
+        api.addMarker(position(snapTick(tick)), `Marker ${work.markers.length + 1}`),
       ).then((next) => {
         if (!next) return;
-        const created = next.canonical.session.arrangement.markers.find(
-          (marker) => !existing.has(marker.id),
-        );
+        const created = next.canonical.work.markers.find((marker) => !existing.has(marker.id));
         if (created) setSelectedMarkerId(created.id);
       });
     },
-    [api, arrangement.markers, commit, position, snapTick],
+    [api, work.markers, commit, position, snapTick],
   );
 
   const moveMarker = useCallback(
@@ -137,12 +137,12 @@ export function useTimelineRulerController({
 
   const saveMarkerRename = useCallback(() => {
     if (!markerRename) return;
-    const marker = arrangement.markers.find((item) => item.id === markerRename.markerId);
+    const marker = work.markers.find((item) => item.id === markerRename.markerId);
     const next = markerRename.name.trim();
     setMarkerRename(null);
     if (marker && next && next !== marker.name)
       void commit(api.updateMarker(marker.id, { name: next }));
-  }, [api, arrangement.markers, commit, markerRename]);
+  }, [api, work.markers, commit, markerRename]);
 
   const setLoopToSelection = useCallback(() => {
     if (!timeSelection) return;
@@ -215,7 +215,7 @@ export function useTimelineRulerController({
     (event: PointerEvent<HTMLSpanElement>, kind: RangeKind, boundary: 'start' | 'end') => {
       event.stopPropagation();
       event.preventDefault();
-      const range = kind === 'loop' ? arrangement.loopRange : arrangement.punchRange;
+      const range = kind === 'loop' ? work.loopRange : work.punchRange;
       if (!range) return;
       const originX = event.clientX;
       const origin = boundary === 'start' ? range.startTick : range.endTick;
@@ -230,7 +230,7 @@ export function useTimelineRulerController({
         const startTick = boundary === 'start' ? next : range.startTick;
         const endTick = boundary === 'end' ? next : range.endTick;
         if (kind === 'loop')
-          setLoopPreview({ enabled: arrangement.loopRange.enabled, startTick, endTick });
+          setLoopPreview({ enabled: work.loopRange.enabled, startTick, endTick });
         else setPunchPreview({ startTick, endTick });
       };
       const move = (pointer: globalThis.PointerEvent) =>
@@ -246,7 +246,7 @@ export function useTimelineRulerController({
         const operation =
           kind === 'loop'
             ? api.updateTimelineLoopRange(
-                arrangement.loopRange.enabled,
+                work.loopRange.enabled,
                 position(startTick),
                 position(endTick),
               )
@@ -256,16 +256,7 @@ export function useTimelineRulerController({
       startGesture(event, { onMove: move, onEnd: finish, onCancel: clearPreview });
       applyPreview(event.clientX, event.altKey);
     },
-    [
-      api,
-      arrangement.loopRange,
-      arrangement.punchRange,
-      commit,
-      pixelsPerTick,
-      position,
-      snapTick,
-      startGesture,
-    ],
+    [api, work.loopRange, work.punchRange, commit, pixelsPerTick, position, snapTick, startGesture],
   );
 
   const dragLoopHandle = useCallback(
@@ -289,9 +280,7 @@ export function useTimelineRulerController({
       }
       if (event.key === 'Delete' && selectedRange && selectedClipCount === 0) {
         const rangeIsActive =
-          selectedRange === 'loop'
-            ? arrangement.loopRange.enabled
-            : Boolean(arrangement.punchRange);
+          selectedRange === 'loop' ? work.loopRange.enabled : Boolean(work.punchRange);
         if (!rangeIsActive) {
           setSelectedRange(null);
           return true;
@@ -302,7 +291,7 @@ export function useTimelineRulerController({
         return true;
       }
       if (event.key === 'Delete' && selectedMarkerId && selectedClipCount === 0) {
-        const marker = arrangement.markers.find((item) => item.id === selectedMarkerId);
+        const marker = work.markers.find((item) => item.id === selectedMarkerId);
         if (!marker) return false;
         event.preventDefault();
         removeMarker(marker);
@@ -317,9 +306,9 @@ export function useTimelineRulerController({
     },
     [
       addMarkerAt,
-      arrangement.loopRange.enabled,
-      arrangement.markers,
-      arrangement.punchRange,
+      work.loopRange.enabled,
+      work.markers,
+      work.punchRange,
       clearRange,
       clearRulerSelection,
       displayTickRef,

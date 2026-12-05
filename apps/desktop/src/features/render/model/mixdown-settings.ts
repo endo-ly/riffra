@@ -1,6 +1,9 @@
-import type { MixdownSettings } from '@/model/generated';
+import type { MixdownSettings, RenderConditions } from '@/model/generated';
 
-export function sameMixdownSettings(left: MixdownSettings, right: MixdownSettings) {
+/** The mixdown fields the dialog edits: the song's master envelope and the render's tail. */
+export type MixdownForm = MixdownSettings & Pick<RenderConditions, 'tailSeconds'>;
+
+export function sameMixdownForm(left: MixdownForm, right: MixdownForm) {
   const sameMastering =
     left.mastering === null || right.mastering === null
       ? left.mastering === right.mastering
@@ -11,8 +14,6 @@ export function sameMixdownSettings(left: MixdownSettings, right: MixdownSetting
     left.musicalEndTick === right.musicalEndTick &&
     left.tailSeconds === right.tailSeconds &&
     left.fadeOutSeconds === right.fadeOutSeconds &&
-    left.sampleRate === right.sampleRate &&
-    left.blockSize === right.blockSize &&
     sameMastering
   );
 }

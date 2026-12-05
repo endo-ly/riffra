@@ -4,6 +4,7 @@ import type {
   ProjectExport,
   ProjectState,
   ScoreRebuild,
+  ScoreRestore,
   VisualExport,
 } from '@/model/generated';
 import type { SessionSettingsPatch } from '@/model/generated';
@@ -13,7 +14,6 @@ import { dispatchControl } from '@/native/invoke';
 export interface ProjectApi {
   undoSession(): Promise<ArrangementMutationResult>;
   redoSession(): Promise<ArrangementMutationResult>;
-  restoreRecoveryGeneration(fileName: string): Promise<ArrangementMutationResult>;
   exportProject(path: string): Promise<ProjectExport>;
   listProjects(): Promise<ProjectState>;
   createProject(name?: string): Promise<ProjectActivationResult>;
@@ -24,6 +24,7 @@ export interface ProjectApi {
   updateSessionSettings(patch: SessionSettingsPatch): Promise<ArrangementMutationResult>;
   importScore(path: string, bindings: Record<string, string>): Promise<ProjectActivationResult>;
   rebuildScore(path: string | undefined, bindings: Record<string, string>): Promise<ScoreRebuild>;
+  restoreScore(): Promise<ScoreRestore>;
   getVisualSnapshot(): Promise<VisualSnapshot | null>;
   exportVisual(path: string): Promise<VisualExport>;
 }
@@ -34,10 +35,6 @@ async function undoSession(): Promise<ArrangementMutationResult> {
 
 async function redoSession(): Promise<ArrangementMutationResult> {
   return dispatchControl({ command: 'history.redo', params: {} });
-}
-
-async function restoreRecoveryGeneration(fileName: string): Promise<ArrangementMutationResult> {
-  return dispatchControl({ command: 'project.restore-generation', params: { fileName } });
 }
 
 async function exportProject(path: string): Promise<ProjectExport> {
@@ -88,6 +85,10 @@ async function rebuildScore(
   return dispatchControl({ command: 'project.rebuild-score', params: { path, bindings } });
 }
 
+async function restoreScore(): Promise<ScoreRestore> {
+  return dispatchControl({ command: 'project.restore-score', params: {} });
+}
+
 async function getVisualSnapshot(): Promise<VisualSnapshot | null> {
   return dispatchControl({ command: 'project.visual-snapshot', params: {} });
 }
@@ -99,7 +100,6 @@ async function exportVisual(path: string): Promise<VisualExport> {
 export const projectApi: ProjectApi = {
   undoSession,
   redoSession,
-  restoreRecoveryGeneration,
   exportProject,
   listProjects,
   createProject,
@@ -110,6 +110,7 @@ export const projectApi: ProjectApi = {
   updateSessionSettings,
   importScore,
   rebuildScore,
+  restoreScore,
   getVisualSnapshot,
   exportVisual,
 };

@@ -369,7 +369,7 @@ fn current_user_id() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::new_instance_id;
+    use crate::{RequestOrigin, new_instance_id};
 
     fn root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("riffra-registry-{name}-{}", now_ms()))
@@ -475,6 +475,7 @@ mod tests {
                 .discover(|registration| {
                     ControlRequest::new(
                         format!("test-{}", registration.instance_id),
+                        RequestOrigin::Agent,
                         String::new(),
                         serde_json::json!({}),
                     )

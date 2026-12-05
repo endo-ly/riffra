@@ -59,7 +59,7 @@ impl HostDispatcher<'_> {
 mod tests {
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command as request, mutated_session, output_type, output_value};
-    use riffra_control::ControlRequest;
+    use riffra_control::{ControlRequest, RequestOrigin};
     use riffra_host::now_ms;
     use serde_json::json;
     use std::fs;
@@ -97,6 +97,7 @@ mod tests {
         let invalid = dispatcher
             .dispatch_request(ControlRequest::new(
                 "invalid-note",
+                RequestOrigin::Agent,
                 "music.note.insert",
                 json!({
                     "clipId": clip_id,

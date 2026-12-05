@@ -89,23 +89,15 @@ impl DawHost {
                 return Err(HostError::State(error.to_string()));
             }
         };
+        let project = super::open_project::ProjectCell::new(
+            super::open_project::OpenProject::initialized(initialized),
+        );
         let state = Arc::new(HostState {
-            score_sync: Mutex::new(super::state::initial_score_sync(
-                &AppCore::new(
-                    initialized.project_id.clone(),
-                    initialized.loaded.session.clone(),
-                    0,
-                )
-                .canonical_state(),
-            )),
+            score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
             _lease: lease,
             identity: identity.clone(),
             data_root: config.data_root.clone(),
-            project: super::open_project::ProjectCell::new(super::open_project::OpenProject {
-                storage: initialized.storage,
-                core: AppCore::new(initialized.project_id, initialized.loaded.session, 0),
-                recovered_from_generation: initialized.loaded.recovered_from_generation,
-            }),
+            project,
             audio: (*audio).clone(),
             safe_mode: config.safe_mode,
             project_store,
@@ -147,7 +139,12 @@ impl DawHost {
             return Err(HostError::State(error.to_string()));
         }
         if let Ok(canonical) = state.canonical() {
-            library::index::refresh(&state.data_root, &canonical.project_id, &canonical.session);
+            library::index::refresh(
+                &state.data_root,
+                &canonical.project_id,
+                &canonical.session,
+                &canonical.work,
+            );
         }
         let plugin_persistence = persistence::PluginStatePersistenceCoordinator::start(
             Arc::downgrade(&state),
@@ -305,7 +302,7 @@ pub(super) fn default_plugin_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_control::new_instance_id;
+    use riffra_control::{RequestOrigin, new_instance_id};
 
     #[test]
     fn a_data_root_owned_by_another_host_is_reported_as_data_root_in_use() {
@@ -434,6 +431,7 @@ mod tests {
         let response = host.dispatch_control(
             ControlRequest::new(
                 "track-add",
+                RequestOrigin::Agent,
                 "track.add",
                 serde_json::json!({"name": "Synth", "kind": "instrument"}),
             )
@@ -498,6 +496,7 @@ mod tests {
         assert!(
             host.dispatch_control(ControlRequest::new(
                 "before",
+                RequestOrigin::Agent,
                 "host.status",
                 serde_json::json!({})
             ))
@@ -506,6 +505,7 @@ mod tests {
         host.shutdown();
         let response = host.dispatch_control(ControlRequest::new(
             "after",
+            RequestOrigin::Agent,
             "host.status",
             serde_json::json!({}),
         ));

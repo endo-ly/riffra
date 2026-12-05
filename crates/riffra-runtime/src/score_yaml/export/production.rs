@@ -86,16 +86,6 @@ fn meta(export: &mut Export<'_>, document: &mut Map<String, Value>) {
             );
         }
     }
-    if session.settings.mixdown.tail_seconds > 0.0
-        || session.settings.mixdown.sample_rate.is_some()
-        || session.settings.mixdown.block_size.is_some()
-    {
-        omit(
-            &mut export.omissions,
-            "mixdown",
-            "the Score stores only the musical end, fades, and loudness targets",
-        );
-    }
     document.insert("meta".into(), Value::Object(meta));
 }
 

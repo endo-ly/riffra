@@ -6,4 +6,4 @@ import type { PanLaw } from "./PanLaw";
 /**
  * A stereo channel receiving Track outputs or parallel Sends.
  */
-export type MixBus = { id: string, name: string, kind: MixBusKind, gainDb: number, pan: number, panLaw: PanLaw, muted: boolean, solo: boolean, effects: Array<EffectDevice>, };
+export type MixBus = { id: string, name: string, kind: MixBusKind, gainDb: number, pan: number, panLaw: PanLaw, effects: Array<EffectDevice>, };

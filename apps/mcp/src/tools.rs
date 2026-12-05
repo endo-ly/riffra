@@ -101,7 +101,7 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "project",
-        description: "List, create, open, rename, or export Riffra Projects, or import a `.riffra` package or a Score YAML file as a new Project. Open switches the Host's active Project; rebuild_score reapplies the active Project's linked Score file and its library, state, and audio dependencies to the same Project; export_score writes the active Project as a Score YAML song folder and can link the Project to it; export_visual writes the active Project's visual snapshot and the renderer that draws it into a new folder; render the master audio into the same folder with render start and outputPath.",
+        description: "List, create, open, rename, or export Riffra Projects, or import a `.riffra` package or a Score YAML file as a new Project. Open switches the Host's active Project; rebuild_score reapplies the active Project's linked Score file and its library, state, and audio dependencies to the same Project; restore_score writes the active Project's Score body back to its linked file and makes the current revision its score base; export_score writes the active Project as a Score YAML song folder and can link the Project to it; export_visual writes the active Project's visual snapshot and the renderer that draws it into a new folder; render the master audio into the same folder with render start and outputPath.",
         actions: &[
             action("list", "project.list"),
             action("create", "project.create"),
@@ -110,6 +110,7 @@ pub(crate) const TOOLS: &[ToolDef] = &[
             action("import", "project.import"),
             action("import_score", "project.import-score"),
             action("rebuild_score", "project.rebuild-score"),
+            action("restore_score", "project.restore-score"),
             action("export", "project.export"),
             action("export_score", "project.export-score"),
             action("export_visual", "project.export-visual"),
@@ -118,15 +119,8 @@ pub(crate) const TOOLS: &[ToolDef] = &[
         destructive: false,
     },
     ToolDef {
-        name: "project_restore",
-        description: "Restore one saved generation of the active Project.",
-        actions: &[direct("project.restore-generation")],
-        read_only: false,
-        destructive: true,
-    },
-    ToolDef {
         name: "project_delete",
-        description: "Permanently delete a Project that is not the active Project, including its saved generations. Recordings, renders, and imported Assets in the DataRoot are kept.",
+        description: "Permanently delete a Project that is not the active Project, including its revision history. Recordings, renders, and imported Assets in the DataRoot are kept.",
         actions: &[direct("project.delete")],
         read_only: false,
         destructive: true,
@@ -164,9 +158,10 @@ pub(crate) const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "history",
-        description: "Read the Host's mutation history, undo the latest change, or redo it.",
+        description: "List the revisions of the active Project with its head and Score base, restore one revision as a new revision, undo the latest change, or redo it. Restoring commits the song of any revision on the line, or of the Score base, at the end of the line.",
         actions: &[
-            action("get", "history.get"),
+            action("list", "history.list"),
+            action("restore", "history.restore"),
             action("undo", "history.undo"),
             action("redo", "history.redo"),
         ],
@@ -1117,7 +1112,6 @@ mod tests {
             "host_info",
             "host_shutdown",
             "project",
-            "project_restore",
             "project_delete",
             "score",
             "session_read",
@@ -1228,7 +1222,6 @@ mod tests {
         // Arrange
         let expected = [
             "host_shutdown",
-            "project_restore",
             "project_delete",
             "session_edit",
             "history",
@@ -1599,10 +1592,6 @@ mod tests {
         assert!(!tool("host_shutdown")(json!({
             "params": {}
         })));
-        assert!(tool("project_restore")(json!({
-            "params": {"fileName": "generation.riffra"}
-        })));
-        assert!(!tool("project_restore")(json!({})));
         assert!(tool("job")(json!({
             "action": "wait",
             "params": {"id": "job:1", "timeoutMs": 1000}

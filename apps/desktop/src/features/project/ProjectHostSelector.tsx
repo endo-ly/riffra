@@ -521,7 +521,7 @@ export function ProjectHostSelector() {
       {pendingDelete && (
         <ConfirmDialog
           title="Delete Project permanently?"
-          message={`"${pendingDelete.name}" and its saved generations will be removed. Recordings, renders, and imported Assets in the Data Root are kept.`}
+          message={`"${pendingDelete.name}" and its revision history will be removed. Recordings, renders, and imported Assets in the Data Root are kept.`}
           confirmLabel="Delete"
           danger
           onConfirm={() => {

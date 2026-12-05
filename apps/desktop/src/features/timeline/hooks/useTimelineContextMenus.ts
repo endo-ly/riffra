@@ -6,6 +6,7 @@ import type {
   MidiClip,
   ProjectTimebase,
   TrackKind,
+  WorkState,
 } from '@/model/generated';
 import { useSessionContext } from '@/session/session-context';
 import type { ContextMenuItem } from '@/shared/ui/ContextMenu';
@@ -18,6 +19,7 @@ import type { useTimelineRulerController } from './useTimelineRulerController';
 
 interface UseTimelineContextMenusOptions {
   arrangement: CreativeSession['arrangement'];
+  work: WorkState;
   editor: ReturnType<typeof useTimelineEditor>;
   ruler: ReturnType<typeof useTimelineRulerController>;
   lower: { openMidiEditor: (clip: MidiClip) => void };
@@ -33,6 +35,7 @@ interface UseTimelineContextMenusOptions {
 
 export function useTimelineContextMenus({
   arrangement,
+  work,
   editor,
   ruler,
   lower,
@@ -74,12 +77,12 @@ export function useTimelineContextMenus({
         {
           label: 'Clear Loop',
           onClick: () => ruler.clearRange('loop'),
-          disabled: !arrangement.loopRange.enabled,
+          disabled: !work.loopRange.enabled,
         },
         {
           label: 'Clear Punch',
           onClick: () => ruler.clearRange('punch'),
-          disabled: !arrangement.punchRange,
+          disabled: !work.punchRange,
         },
       ],
     });

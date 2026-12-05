@@ -12,16 +12,29 @@ use super::*;
 
 impl<'a, S> Application<'a, S>
 where
-    S: SessionStorage + ?Sized,
+    S: ProjectStorage + ?Sized,
 {
-    /// Undoes the latest committed production edit.
+    /// Moves the head one revision back.
     pub fn undo(&mut self) -> Result<CreativeSession, ApplicationError> {
         self.core.undo(self.storage)
     }
 
-    /// Redoes the latest undone production edit.
+    /// Moves the head one revision forward.
     pub fn redo(&mut self) -> Result<CreativeSession, ApplicationError> {
         self.core.redo(self.storage)
+    }
+
+    /// Commits the song of a revision on the line, or of the score base, as a
+    /// new revision.
+    ///
+    /// # Errors
+    /// Returns an error when the revision is not in the history, cannot be
+    /// read, or the new revision cannot be persisted.
+    pub fn restore(
+        &mut self,
+        revision: crate::domain::revision::RevisionNumber,
+    ) -> Result<CreativeSession, ApplicationError> {
+        self.core.restore(self.storage, &self.source, revision)
     }
 
     /// Returns the current Core-owned history capabilities.
@@ -34,27 +47,46 @@ where
         Ok((*self.core.snapshot().session).clone())
     }
 
-    /// Restores a complete project generation through the canonical commit
-    /// boundary.
-    pub fn restore_project(
+    /// Commits a song built from the linked Score file as the score base.
+    ///
+    /// # Errors
+    /// Returns an error when the candidate is invalid, references an
+    /// unregistered Asset, or cannot be persisted.
+    pub fn commit_score(
         &mut self,
-        session: CreativeSession,
-    ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit_candidate(self.storage, session)
+        candidate: CreativeSession,
+        action: &str,
+    ) -> Result<(), ApplicationError> {
+        self.core
+            .commit_score(self.storage, candidate, action)
+            .map(drop)
     }
 
-    /// Updates session-wide production settings.
+    /// Makes the current revision the score base.
+    ///
+    /// # Errors
+    /// Returns an error when the history cannot be persisted.
+    pub fn adopt_head_as_score_base(&mut self) -> Result<(), ApplicationError> {
+        self.core.adopt_head_as_score_base(self.storage)
+    }
+
+    /// Updates session-wide settings.
     pub fn update_session_settings(
         &mut self,
         patch: SessionSettingsPatch,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit(self.storage, |session| {
+        self.commit(|session, work| {
             if let Some(mixdown) = patch.mixdown {
-                let mixdown = mixdown.applied_to(&session.settings.mixdown);
-                mixdown
+                let settings = mixdown.applied_to(&session.settings.mixdown);
+                settings
                     .validate()
                     .map_err(ApplicationError::InvalidCommand)?;
-                session.settings.mixdown = mixdown;
+                session.settings.mixdown = settings;
+                let render = mixdown.applied_to_render(&work.render);
+                render
+                    .validate()
+                    .map_err(ApplicationError::InvalidCommand)?;
+                work.render = render;
             }
             if let Some(project_name) = patch.project_name {
                 session.project_name = project_name
@@ -66,19 +98,19 @@ where
                     .map_err(ApplicationError::InvalidCommand)?;
             }
             if let Some(loop_enabled) = patch.loop_enabled {
-                session.settings.loop_enabled = loop_enabled;
+                work.loop_enabled = loop_enabled;
             }
             if let Some(count_in_beats) = patch.count_in_beats {
-                session.settings.count_in_beats = count_in_beats.min(8);
+                work.count_in_beats = count_in_beats.min(8);
             }
             if let Some(metronome_enabled) = patch.metronome_enabled {
-                session.settings.metronome_enabled = metronome_enabled;
+                work.metronome_enabled = metronome_enabled;
             }
             if let Some(metronome_sound) = patch.metronome_sound {
-                session.settings.metronome_sound = metronome_sound;
+                work.metronome_sound = metronome_sound;
             }
             if let Some(note) = patch.note {
-                session.settings.note = note;
+                work.note = note;
             }
             Ok(())
         })

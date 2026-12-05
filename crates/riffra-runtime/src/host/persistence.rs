@@ -2,6 +2,7 @@ use super::HostState;
 use super::events::HostEventSubscription;
 use super::rig::{RigChangeError, RigHost, RigPluginStateEvent};
 use crate::execution::GraphPluginState;
+use riffra_core::{CommitSource, Origin};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -519,7 +520,7 @@ impl HostState {
             return Ok(());
         }
         let committed = writer
-            .commit(|mut app| {
+            .commit_as(plugin_state_source(&owner, &device_id), |mut app| {
                 app.persist_plugin_state(
                     &owner,
                     &device_id,
@@ -599,6 +600,21 @@ fn canonical_plugin_state_matches(
         && device.bypassed() == state.bypassed
 }
 
+/// Returns the source of the revision that stores one device's plugin state.
+/// Successive states of the same device merge into one revision.
+fn plugin_state_source(owner: &riffra_core::EffectOwner, device_id: &str) -> CommitSource {
+    let owner = match owner {
+        riffra_core::EffectOwner::Track { id } => format!("track:{id}"),
+        riffra_core::EffectOwner::Bus { id } => format!("bus:{id}"),
+        riffra_core::EffectOwner::Master => "master".to_owned(),
+    };
+    CommitSource {
+        origin: Origin::Person,
+        action: "plugin.state".into(),
+        coalesce: Some(format!("plugin:{owner}:{device_id}")),
+    }
+}
+
 fn flush_plugin_changes(
     state: &std::sync::Weak<HostState>,
     pending: &mut PendingPluginChanges,
@@ -642,9 +658,14 @@ fn flush_plugin_changes(
     }
 
     let mut writer = if final_flush {
-        state.project.write()
+        state
+            .project
+            .write(CommitSource::new(Origin::Person, "plugin.state"))
     } else {
-        match state.project.try_write() {
+        match state
+            .project
+            .try_write(CommitSource::new(Origin::Person, "plugin.state"))
+        {
             Some(writer) => writer,
             None => return failure.map_or(Ok(()), Err),
         }
@@ -677,6 +698,7 @@ fn flush_plugin_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::commit_source;
 
     #[test]
     fn plugin_parameter_changes_coalesce_per_project_and_parameter_index() {
@@ -848,7 +870,7 @@ mod tests {
         frame.event = "plugin-state-final".into();
         let mut pending = PendingPluginChanges::default();
         collect_plugin_change(&mut pending, frame, &mut 0);
-        let writer = state.project.write();
+        let writer = state.project.write(commit_source());
         let storage = writer.project().storage.clone();
 
         flush_plugin_changes(&Arc::downgrade(&state), &mut pending, false).unwrap();
@@ -858,13 +880,23 @@ mod tests {
         flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).unwrap();
 
         assert!(pending.project.is_empty());
-        let saved = storage.load_existing().unwrap();
+        let saved = storage.load().unwrap();
         assert_eq!(
-            saved.session.arrangement.tracks[0].effects[0]
+            saved.head.arrangement.tracks[0].effects[0]
                 .plugin
                 .state_data
                 .as_deref(),
             Some("cHJlc2V0LXN0YXRl")
+        );
+        let head = saved.index.head();
+        assert_eq!(
+            (head.origin, head.action.as_str()),
+            (Origin::Person, "plugin.state")
+        );
+        assert!(
+            head.coalesce
+                .as_deref()
+                .is_some_and(|key| key.starts_with("plugin:track:"))
         );
         let mut confirmed = false;
         while let Ok(event) = events.try_recv() {
@@ -938,7 +970,7 @@ mod tests {
             &mut 0,
         );
         let queued = pending.project.into_values().next().unwrap();
-        let mut writer = state.project.write();
+        let mut writer = state.project.write(commit_source());
 
         state
             .apply_plugin_change(&mut writer, &queued, true)
@@ -974,7 +1006,7 @@ mod tests {
     #[test]
     fn periodic_persistence_cannot_interleave_a_command_with_its_publication() {
         let (root, state) = plugin_host();
-        let mut writer = state.project.write();
+        let mut writer = state.project.write(commit_source());
         let committed = writer
             .commit(|mut app| {
                 app.update_session_settings(riffra_core::application::SessionSettingsPatch {
@@ -1026,7 +1058,7 @@ mod tests {
         drop(
             state
                 .project
-                .write()
+                .write(commit_source())
                 .commit(|mut app| {
                     app.set_device_bypassed(
                         &riffra_core::EffectOwner::Track {
@@ -1060,13 +1092,16 @@ mod tests {
     #[test]
     fn switching_applies_pending_parameters_to_the_project_being_closed() {
         let (root, state) = plugin_host();
-        let next = state.project_store.create(Some("Next".into())).unwrap();
+        let next = state
+            .project_store
+            .create(Some("Next".into()), &commit_source())
+            .unwrap();
         let worker = PluginStatePersistenceCoordinator::start(
             Arc::downgrade(&state),
             state.event_hub.subscribe_plugin_persistence(),
         );
         *state.plugin_persistence_commands.lock().unwrap() = Some(worker.commands.clone());
-        let writer = state.project.write();
+        let writer = state.project.write(commit_source());
         let previous = writer.project().core.canonical_state();
         let storage = writer.project().storage.clone();
         state.events.emit(crate::HostEvent::PluginStateChanged(
@@ -1100,7 +1135,7 @@ mod tests {
         ));
         assert_eq!(state.project.read().canonical.project_id, next.project_id);
         assert_eq!(
-            storage.load_existing().unwrap().session.arrangement.tracks[0].effects[0]
+            storage.load().unwrap().head.arrangement.tracks[0].effects[0]
                 .plugin
                 .parameter_values,
             [0.5]
@@ -1184,13 +1219,16 @@ mod tests {
     fn failed_switch_retains_failed_and_unprocessed_plugin_changes_for_retry() {
         // Arrange
         let (root, state) = plugin_host();
-        let next = state.project_store.create(Some("Next".into())).unwrap();
+        let next = state
+            .project_store
+            .create(Some("Next".into()), &commit_source())
+            .unwrap();
         let worker = PluginStatePersistenceCoordinator::start(
             Arc::downgrade(&state),
             state.event_hub.subscribe_plugin_persistence(),
         );
         *state.plugin_persistence_commands.lock().unwrap() = Some(worker.commands.clone());
-        let mut writer = state.project.write();
+        let mut writer = state.project.write(commit_source());
         let previous = writer.project().core.canonical_state();
         for (device_id, value) in [("deleted", 0.25), ("device:1", 0.75)] {
             state.events.emit(crate::HostEvent::PluginStateChanged(
@@ -1232,7 +1270,7 @@ mod tests {
         drop(writer);
         let failed = super::super::project::dispatch(
             &state,
-            Some(state.project.write()),
+            Some(state.project.write(commit_source())),
             crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
                 project_id: next.project_id,
             }),

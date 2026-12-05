@@ -34,11 +34,6 @@ it('reloads missing dependencies for reference changes and explicit refreshes, w
     kind: 'audio',
     gainDb: 0,
     pan: 0,
-    muted: false,
-    solo: false,
-    armed: false,
-    monitoring: 'off',
-    midiInput: {},
     effects: [],
     panLaw: 'equalPower',
     externalAudioSourceTrackIds: [],
@@ -124,8 +119,6 @@ it('reloads missing dependencies for reference changes and explicit refreshes, w
         gainDb: 0,
         pan: 0,
         panLaw: 'equalPower',
-        muted: false,
-        solo: false,
         effects: [{ ...effect, id: 'effect:bus' }],
       },
     ];
@@ -235,7 +228,7 @@ it('rejects old Project reads and buffered audio when the active Project changes
   store.getState().project.acceptActivation({
     canonical: { ...boot.canonical, projectId: 'another', sequence: boot.canonical.sequence + 1 },
     projectState: { ...boot.projectState, activeProjectId: 'another' },
-    recovery: boot.recovery,
+    recovered: boot.recovered,
   });
   await vi.advanceTimersByTimeAsync(0);
   resolveAudio({ ...api.audio, timelineTick: 960 });

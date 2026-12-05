@@ -20,6 +20,6 @@ pub use endpoint::{
 };
 pub use protocol::{
     CommandResult, ConnectionRole, ControlRequest, ControlResponse, ErrorCode, HelloRequest,
-    HelloResponse, HostEventFrame, ProtocolError,
+    HelloResponse, HostEventFrame, ProtocolError, RequestOrigin,
 };
 pub use registry::{LocalHostDiscovery, LocalHostRegistration, LocalHostRegistry, now_ms};

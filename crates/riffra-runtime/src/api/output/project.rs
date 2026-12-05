@@ -22,32 +22,14 @@ pub struct ProjectState {
     pub projects: Vec<ProjectSummary>,
 }
 
-/// Metadata for one recoverable generation of the active Project.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct RecoveryCandidate {
-    pub file_name: String,
-    pub updated_at_ms: u64,
-    pub session_id: String,
-    pub project_name: Option<String>,
-    pub note: String,
-}
-
-/// Recovery information belonging to the currently active Project.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectRecoveryState {
-    pub recovered_from_generation: bool,
-    pub recovery_candidates: Vec<RecoveryCandidate>,
-}
-
 /// Atomic result of changing the active Project.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectActivationResult {
     pub project_state: ProjectState,
     pub canonical: CanonicalState,
-    pub recovery: ProjectRecoveryState,
+    /// Whether the newest history could not be read and an older revision was opened.
+    pub recovered: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]

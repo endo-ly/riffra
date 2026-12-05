@@ -2,25 +2,26 @@ import type {
   BackgroundJobStatus,
   CreativeSession,
   LoudnessMastering,
-  MixdownSettings,
   RenderRange,
+  WorkState,
 } from '@/model/generated';
 import { chooseRenderDirectory, saveRenderWav } from '@/native/dialog';
 import { errorText } from '@/shared/errors';
 import { useSessionContext } from '@/session/session-context';
 import controls from '@/shared/ui/controls.module.css';
 import { Icon } from '@/shared/ui/Icon';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import styles from './Render.module.css';
 import { Dialog, DialogRow, DialogSection } from '@/shared/ui/Dialog';
 import { fileName } from '@/shared/path';
 import { RenderHistoryPanel } from './RenderHistoryPanel';
 import { RenderMeasurements } from './RenderMeasurements';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
-import { sameMixdownSettings } from '@/features/render/model/mixdown-settings';
+import { sameMixdownForm, type MixdownForm } from '@/features/render/model/mixdown-settings';
 
 interface Props {
   session: CreativeSession;
+  work: WorkState;
   onClose: () => void;
 }
 
@@ -72,7 +73,12 @@ const OUTPUTS: readonly [boolean, string][] = [
 
 export function MixdownDialog(props: Props) {
   const { api, commit: sessionCommit } = useSessionContext();
-  const canonical = props.session.settings.mixdown;
+  const { mixdown } = props.session.settings;
+  const { tailSeconds } = props.work.render;
+  const canonical = useMemo<MixdownForm>(
+    () => ({ ...mixdown, tailSeconds }),
+    [mixdown, tailSeconds],
+  );
   const [enabled, setEnabled] = useState(canonical.mastering !== null);
   const [target, setTarget] = useState<LoudnessMastering>(
     canonical.mastering ?? { integratedLufs: -14, truePeakDb: -1, loudnessRangeLu: 11 },
@@ -141,13 +147,13 @@ export function MixdownDialog(props: Props) {
     setSaving(true);
     setError(null);
     try {
-      const settings: MixdownSettings = {
+      const settings: MixdownForm = {
         ...canonical,
         tailSeconds: tail,
         fadeOutSeconds: fade,
         mastering: enabled ? target : null,
       };
-      if (!sameMixdownSettings(settings, canonical)) {
+      if (!sameMixdownForm(settings, canonical)) {
         const result = await sessionCommit(api.setMixdown(settings));
         if (!alive.current || !result || result.projection.state === 'failed') return;
       }

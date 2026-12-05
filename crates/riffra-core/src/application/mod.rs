@@ -11,15 +11,16 @@ mod session;
 use crate::PreparedSession;
 use crate::app::AppCore;
 use crate::domain::asset::AssetId;
+use crate::domain::revision::CommitSource;
 use crate::domain::{
     Arrangement, AudioClip, AudioClipMove, AudioClipPatch, AudioInputRoute, AudioTakeVariant,
     AutomationInterpolation, AutomationLane, AutomationPoint, AutomationTarget, CreativeSession,
     EffectDevice, FrameRange, Marker, MidiClip, MidiClipMove, MidiClipPatch, MidiEvent,
     MidiInputRoute, MidiNote, ProjectTimebase, TakeAudioSource, TimelineTick, Track,
-    TrackInstrument, TrackKind, TrackPatch, Vst3Plugin,
+    TrackInstrument, TrackKind, TrackPatch, Vst3Plugin, WorkState,
 };
 use crate::errors::ApplicationError;
-use crate::ports::SessionStorage;
+use crate::ports::ProjectStorage;
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
@@ -121,12 +122,20 @@ pub struct MixdownSettingsPatch {
 }
 
 impl MixdownSettingsPatch {
-    fn applied_to(self, current: &crate::MixdownSettings) -> crate::MixdownSettings {
+    fn applied_to(&self, current: &crate::MixdownSettings) -> crate::MixdownSettings {
         crate::MixdownSettings {
             musical_end_tick: self.musical_end_tick.unwrap_or(current.musical_end_tick),
-            tail_seconds: self.tail_seconds.unwrap_or(current.tail_seconds),
             fade_out_seconds: self.fade_out_seconds.unwrap_or(current.fade_out_seconds),
-            mastering: self.mastering.unwrap_or_else(|| current.mastering.clone()),
+            mastering: self
+                .mastering
+                .clone()
+                .unwrap_or_else(|| current.mastering.clone()),
+        }
+    }
+
+    fn applied_to_render(&self, current: &crate::RenderConditions) -> crate::RenderConditions {
+        crate::RenderConditions {
+            tail_seconds: self.tail_seconds.unwrap_or(current.tail_seconds),
             sample_rate: self.sample_rate.unwrap_or(current.sample_rate),
             block_size: self.block_size.unwrap_or(current.block_size),
         }
@@ -225,27 +234,43 @@ pub struct MidiAssetClipPlacement {
 pub struct Application<'a, S: ?Sized> {
     core: &'a mut AppCore,
     storage: &'a S,
+    source: CommitSource,
 }
 
 impl<'a, S> Application<'a, S>
 where
-    S: SessionStorage + ?Sized,
+    S: ProjectStorage + ?Sized,
 {
+    /// Returns the source of the commits this application applies.
+    pub fn commit_source(&self) -> &CommitSource {
+        &self.source
+    }
+
     /// Returns canonical state and history at the current application revision.
     pub fn canonical_state(&self) -> crate::CanonicalState {
         self.core.canonical_state()
     }
 
-    pub(crate) fn new(core: &'a mut AppCore, storage: &'a S) -> Self {
-        Self { core, storage }
+    pub(crate) fn new(core: &'a mut AppCore, storage: &'a S, source: CommitSource) -> Self {
+        Self {
+            core,
+            storage,
+            source,
+        }
+    }
+
+    fn commit<F>(&mut self, edit: F) -> Result<CreativeSession, ApplicationError>
+    where
+        F: FnOnce(&mut CreativeSession, &mut WorkState) -> Result<(), ApplicationError>,
+    {
+        self.core.commit(self.storage, &self.source, edit)
     }
 
     fn commit_arrangement<F>(&mut self, edit: F) -> Result<CreativeSession, ApplicationError>
     where
         F: FnOnce(&mut Arrangement) -> Result<(), ApplicationError>,
     {
-        self.core
-            .commit(self.storage, |session| edit(&mut session.arrangement))
+        self.commit(|session, _work| edit(&mut session.arrangement))
     }
 
     fn commit_arrangement_with_created_ids<F>(
@@ -255,10 +280,24 @@ where
     where
         F: FnOnce(&mut Arrangement, &mut CreatedEntityIds) -> Result<(), ApplicationError>,
     {
+        self.commit_with_created_ids(|session, _work, created| {
+            edit(&mut session.arrangement, created)
+        })
+    }
+
+    fn commit_with_created_ids<F>(
+        &mut self,
+        edit: F,
+    ) -> Result<ApplicationMutation, ApplicationError>
+    where
+        F: FnOnce(
+            &mut CreativeSession,
+            &mut WorkState,
+            &mut CreatedEntityIds,
+        ) -> Result<(), ApplicationError>,
+    {
         let mut created_entity_ids = CreatedEntityIds::new();
-        let session = self.core.commit(self.storage, |session| {
-            edit(&mut session.arrangement, &mut created_entity_ids)
-        })?;
+        let session = self.commit(|session, work| edit(session, work, &mut created_entity_ids))?;
         Ok(ApplicationMutation::new(session, created_entity_ids))
     }
 
@@ -271,7 +310,8 @@ where
         &mut self,
         prepared: PreparedSession,
     ) -> Result<CreativeSession, ApplicationError> {
-        self.core.commit_prepared(self.storage, prepared)
+        self.core
+            .commit_prepared(self.storage, &self.source, prepared)
     }
 
     /// Commits a candidate produced by a compound mutation against its
@@ -282,11 +322,13 @@ where
     pub fn commit_prepared_candidate(
         &mut self,
         candidate: CreativeSession,
+        work: WorkState,
         expected_sequence: u64,
     ) -> Result<CreativeSession, ApplicationError> {
         self.core.commit_prepared(
             self.storage,
-            PreparedSession::new(candidate, expected_sequence),
+            &self.source,
+            PreparedSession::new(candidate, work, expected_sequence),
         )
     }
 }

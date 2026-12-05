@@ -2,6 +2,6 @@
 import type { LoudnessMastering } from "./LoudnessMastering";
 
 /**
- * Project-wide offline render conditions and master mix envelope.
+ * Project-wide master mix envelope.
  */
-export type MixdownSettings = { musicalEndTick: number, tailSeconds: number, fadeOutSeconds: number, mastering: LoudnessMastering | null, sampleRate: number | null, blockSize: number | null, };
+export type MixdownSettings = { musicalEndTick: number, fadeOutSeconds: number, mastering: LoudnessMastering | null, };

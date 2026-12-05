@@ -1,7 +1,7 @@
 use serde::Serialize;
 use ts_rs::TS;
 
-use riffra_runtime::api::output::{PluginEntry, ProjectRecoveryState, ProjectState};
+use riffra_runtime::api::output::{PluginEntry, ProjectState};
 
 /// Initial state of the Desktop WebView for the connected Host.
 #[derive(Clone, Debug, Serialize, TS)]
@@ -12,7 +12,7 @@ pub struct BootstrapState {
     pub plugin_catalog: Vec<PluginEntry>,
     pub runtime_started: bool,
     pub runtime_startup_finished: bool,
-    pub recovery: ProjectRecoveryState,
+    pub recovered: bool,
     pub safe_mode: bool,
     pub native_available: bool,
     pub data_root: String,

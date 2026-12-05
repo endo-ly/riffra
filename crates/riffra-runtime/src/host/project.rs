@@ -5,7 +5,7 @@ use crate::api::{ControlOutput, ProjectCommand};
 use crate::execution::project_session;
 use crate::projects;
 use riffra_control::{ErrorCode, ProtocolError};
-use riffra_core::{CanonicalState, CreativeSession};
+use riffra_core::{CanonicalState, CommitSource, CreativeSession, Origin};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -32,13 +32,21 @@ pub(super) fn dispatch(
         )),
         ProjectCommand::ProjectExportVisual(params) => Ok((
             ControlOutput::VisualExport(
-                crate::visual::export(&current.session, &state.showcase_resources_root, &params)
-                    .map_err(command_error)?,
+                crate::visual::export(
+                    &current.session,
+                    &current.work,
+                    &state.showcase_resources_root,
+                    &params,
+                )
+                .map_err(command_error)?,
             ),
             current.sequence,
         )),
         ProjectCommand::ProjectVisualSnapshot(_) => Ok((
-            ControlOutput::VisualSnapshot(crate::visual::snapshot_optional(&current.session)),
+            ControlOutput::VisualSnapshot(crate::visual::snapshot_optional(
+                &current.session,
+                &current.work,
+            )),
             current.sequence,
         )),
         ProjectCommand::ProjectExport(params) => Ok((
@@ -46,6 +54,7 @@ pub(super) fn dispatch(
                 projects::export(
                     &state.data_root,
                     &current.session,
+                    &current.work,
                     riffra_host::now_ms(),
                     &params.output,
                 )
@@ -115,7 +124,7 @@ pub(super) fn dispatch(
             state.take_pending_plugin_changes(writer)?;
             let summary = state
                 .project_store
-                .create(params.name)
+                .create(params.name, writer.source())
                 .map_err(|error| command_error(error.to_string()))?;
             activate_project(state, writer, &summary.project_id)
         }
@@ -178,7 +187,11 @@ pub(super) fn dispatch(
             }
             let summary = state
                 .project_store
-                .create_from_session(&imported.session)
+                .create_from_session(
+                    &imported.session,
+                    &riffra_core::WorkState::for_song(&imported.session),
+                    &CommitSource::new(Origin::ScoreFile, "score.import"),
+                )
                 .map_err(|error| command_error(error.to_string()))?;
             let result = activate_project(state, writer, &summary.project_id);
             if result.is_ok() {
@@ -193,15 +206,36 @@ pub(super) fn dispatch(
             let result = rebuild_score(state, writer, &params, false)?;
             Ok((ControlOutput::ScoreRebuild(result.clone()), result.sequence))
         }
+        ProjectCommand::ProjectRestoreScore(_) => {
+            let writer = writer.as_mut().expect("project mutation holds the writer");
+            ensure_recording_idle(state)?;
+            let restored = crate::dispatcher::project::restore_score(
+                writer,
+                &state.data_root,
+                &state.built_in_instruments,
+                &state.binaries.plugin_scan,
+                &state.binaries.sonalloy,
+            )
+            .map_err(|error| error.protocol_error())?;
+            let (mutation, restored) = state.publish_commit(restored);
+            state.set_score_sync(super::state::score_sync_of(
+                &mutation.canonical,
+                restored.diagnostics,
+            ));
+            Ok((
+                ControlOutput::ScoreRestore(restored.restore),
+                mutation.canonical.sequence,
+            ))
+        }
         ProjectCommand::ProjectImport(params) => {
             let writer = writer.as_mut().expect("project mutation holds the writer");
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
-            let session =
+            let (session, work) =
                 projects::import(&state.data_root, &params.path).map_err(command_error)?;
             let summary = state
                 .project_store
-                .create_from_session(&session)
+                .create_from_session(&session, &work, writer.source())
                 .map_err(|error| command_error(error.to_string()))?;
             activate_project(state, writer, &summary.project_id)
         }
@@ -253,13 +287,14 @@ fn activate_project(
     let previous_sequence = writer.project().core.canonical_state().sequence;
     let next = super::open_project::OpenProject {
         storage: prepared.storage,
-        core: riffra_core::AppCore::new(
+        recovered: prepared.loaded.recovered,
+        core: riffra_core::AppCore::open(
             project_id.to_owned(),
-            prepared.loaded.session,
+            prepared.loaded,
             previous_sequence + 1,
         ),
-        recovered_from_generation: prepared.loaded.recovered_from_generation,
     };
+    let recovered = next.recovered;
     state
         .project_store
         .write_workspace(project_id)
@@ -269,7 +304,7 @@ fn activate_project(
     let activation = ProjectActivationResult {
         project_state: prepared.project_state,
         canonical: snapshot.canonical.clone(),
-        recovery: prepared.recovery,
+        recovered,
     };
     state.publish_commit(super::open_project::Committed {
         snapshot,
@@ -297,6 +332,7 @@ fn apply_project_runtime_candidate(
     state: &HostState,
     project_id: &str,
     session: &riffra_core::CreativeSession,
+    work: &riffra_core::WorkState,
     key: riffra_core::ProjectionKey,
 ) -> Result<(), ProtocolError> {
     state
@@ -308,6 +344,7 @@ fn apply_project_runtime_candidate(
                     state.built_in_instruments.as_ref(),
                     project_id,
                     session,
+                    work,
                 )
                 .map_err(command_error)?,
             ),
@@ -439,41 +476,53 @@ fn rebuild_score_for(
         path: path.clone(),
         diagnostics: diagnostics.clone(),
     };
-    let Some(candidate) = rebuilt.candidate(&current.session) else {
-        state.set_score_sync(super::state::synced_score_sync(
-            &current,
-            diagnostics.clone(),
-        ));
-        return Ok(result(current.sequence));
-    };
-    if rebuilt.source_changed() {
-        return Err(score_source_changed(path.clone()));
-    }
-    let key = project_projection_key(current.sequence, &candidate);
-    if !state.safe_mode {
-        if let Err(error) =
-            apply_project_runtime_candidate(state, &current.project_id, &candidate, key)
-        {
-            return Err(rebuild_failure(state, &current, error));
+    let committed = match rebuilt.candidate(&current.session) {
+        None if current.history.score_base.as_ref() == Some(&current.history.head) => {
+            state.set_score_sync(super::state::score_sync_of(&current, diagnostics.clone()));
+            return Ok(result(current.sequence));
         }
-        if rebuilt.source_changed() {
-            return Err(restore_source_changed(state, &current, path));
-        }
-        if let Err(error) = state.runtime.commit_candidate_as_canonical(key) {
-            let error = super::audio::graph_failed(format!(
-                "Score rebuild candidate could not be promoted: {error}"
-            ));
-            return Err(rebuild_failure(state, &current, error));
-        }
-    }
-    let committed = match writer.commit_accepted(candidate) {
-        Ok(committed) => committed,
-        Err(error) => {
-            let cause = command_error(error.to_string());
-            if !state.safe_mode {
-                return Err(rebuild_failure(state, &current, cause));
+        None => writer
+            .commit(|mut app| app.adopt_head_as_score_base())
+            .map_err(|error| command_error(error.to_string()))?,
+        Some(candidate) => {
+            if rebuilt.source_changed() {
+                return Err(score_source_changed(path.clone()));
             }
-            return Err(cause);
+            let key = project_projection_key(current.sequence, &candidate);
+            if !state.safe_mode {
+                let mut work = current.work.clone();
+                work.rescale_to(candidate.arrangement.timebase.ppq)
+                    .map_err(|error| command_error(error.to_string()))?;
+                if let Err(error) = apply_project_runtime_candidate(
+                    state,
+                    &current.project_id,
+                    &candidate,
+                    &work,
+                    key,
+                ) {
+                    return Err(rebuild_failure(state, &current, error));
+                }
+                if rebuilt.source_changed() {
+                    return Err(restore_source_changed(state, &current, path));
+                }
+                if let Err(error) = state.runtime.commit_candidate_as_canonical(key) {
+                    let error = super::audio::graph_failed(format!(
+                        "Score rebuild candidate could not be promoted: {error}"
+                    ));
+                    return Err(rebuild_failure(state, &current, error));
+                }
+            }
+            let action = if link { "score.link" } else { "score.rebuild" };
+            match writer.commit(|mut app| app.commit_score(candidate, action)) {
+                Ok(committed) => committed,
+                Err(error) => {
+                    let cause = command_error(error.to_string());
+                    if !state.safe_mode {
+                        return Err(rebuild_failure(state, &current, cause));
+                    }
+                    return Err(cause);
+                }
+            }
         }
     };
     if changed {
@@ -481,7 +530,12 @@ fn rebuild_score_for(
     }
     let canonical = committed.snapshot.canonical.clone();
     let sequence = canonical.sequence;
-    crate::library::index::refresh(&state.data_root, &canonical.project_id, &canonical.session);
+    crate::library::index::refresh(
+        &state.data_root,
+        &canonical.project_id,
+        &canonical.session,
+        &canonical.work,
+    );
     state
         .events
         .emit(crate::HostEvent::CanonicalStateChanged(canonical));
@@ -490,35 +544,21 @@ fn rebuild_score_for(
             .events
             .emit(crate::HostEvent::ProjectStateChanged(project_state));
     }
-    state.set_score_sync(super::state::synced_score_sync(
+    state.set_score_sync(super::state::score_sync_of(
         &committed.snapshot.canonical,
         diagnostics.clone(),
     ));
     Ok(result(sequence))
 }
 
-/// Applies the linked Score file the watcher saw for the given Project.
+/// Rebuilds the active Project from its linked Score file.
 pub(super) fn synchronize_score(
-    state: &std::sync::Arc<HostState>,
-    project_id: &str,
-    path: &std::path::Path,
+    state: &HostState,
+    writer: &mut super::open_project::ProjectWriter<'_>,
 ) -> Result<(), ProtocolError> {
-    let Some(mut writer) = state.project.try_write() else {
-        return Ok(());
-    };
-    let canonical = writer.project().core.canonical_state();
-    let linked = canonical
-        .session
-        .score_source
-        .as_ref()
-        .and_then(|source| source.path.as_deref())
-        .map(std::path::Path::new);
-    if canonical.project_id != project_id || linked != Some(path) {
-        return Ok(());
-    }
     rebuild_score(
         state,
-        &mut writer,
+        writer,
         &crate::api::params::ProjectRebuildScoreParams {
             path: None,
             bindings: BTreeMap::new(),
@@ -561,6 +601,7 @@ pub(super) fn apply_project_runtime_transition(
                     state.built_in_instruments.as_ref(),
                     project_id,
                     &canonical.session,
+                    &canonical.work,
                 )
                 .map_err(command_error)?,
             ),
@@ -615,7 +656,7 @@ fn command_error(message: impl Into<String>) -> ProtocolError {
 #[cfg(test)]
 mod tests {
     use crate::{DawHost, HostConfig, NoopHostEventSink, RuntimeBinaries};
-    use riffra_control::{ControlRequest, ErrorCode, new_instance_id};
+    use riffra_control::{ControlRequest, ErrorCode, RequestOrigin, new_instance_id};
     use serde_json::json;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -645,7 +686,7 @@ mod tests {
             state.event_hub.subscribe_plugin_persistence(),
         );
         *state.plugin_persistence_commands.lock().unwrap() = Some(worker.commands.clone());
-        let mut writer = state.project.write();
+        let mut writer = state.project.write(crate::test_support::commit_source());
         let project_id = writer.project().core.project_id().to_owned();
         state.events.emit(crate::HostEvent::PluginStateFinal(
             crate::PluginStateChanged {
@@ -724,7 +765,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         .unwrap();
         let request = |command: &str, params| {
             host.dispatch_control(
-                ControlRequest::new("score-test", command, params)
+                ControlRequest::new("score-test", RequestOrigin::Agent, command, params)
                     .with_expected_project_id(project_id.clone()),
             )
         };
@@ -769,13 +810,132 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let _ = std::fs::remove_dir_all(data_root);
     }
 
+    fn linked_score_text(first_degree: &str) -> String {
+        format!(
+            r#"{{
+                "meta":{{"title":"Linked","bpm":120,"meter":"4/4","tuning":"12edo","gate":1}},
+                "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
+                "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass"}}}}}}}},
+                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
+                "melodies":{{"theme":["{first_degree} - - - | 3 - - - | 5 - - - | 1' - - -"]}}
+            }}"#
+        )
+    }
+
+    fn register_bass_plugin(data_root: &std::path::Path) {
+        use crate::api::output::{
+            PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
+        };
+
+        let plugin_path = data_root.join("Bass.vst3");
+        std::fs::create_dir_all(&plugin_path).unwrap();
+        crate::plugins::catalog::save(
+            data_root,
+            &ScanReport {
+                root: data_root.to_string_lossy().into_owned(),
+                started_at_ms: 0,
+                finished_at_ms: 0,
+                plugins: vec![PluginEntry {
+                    id: "bass".into(),
+                    name: "Bass".into(),
+                    vendor: None,
+                    version: None,
+                    identifier: Some("bass-class".into()),
+                    format: PluginFormat::Vst3,
+                    role: Some(PluginRole::Instrument),
+                    path: plugin_path.to_string_lossy().into_owned(),
+                    bundle: true,
+                    modified_at_ms: None,
+                    scan_state: PluginScanState::Validated,
+                    realtime_warm_up_seconds: None,
+                    plays_own_score: false,
+                }],
+                issues: Vec::new(),
+            },
+        )
+        .unwrap();
+    }
+
+    fn wait_for_score_state(
+        host: &DawHost,
+        expected: crate::api::output::ScoreSyncState,
+        sequence: Option<u64>,
+    ) -> u64 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let bootstrap = host.bootstrap().unwrap();
+            if bootstrap.score_sync.state == expected
+                && sequence.is_none_or(|sequence| bootstrap.canonical.sequence == sequence)
+            {
+                return bootstrap.canonical.sequence;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "unexpected score status: {:?}",
+                bootstrap.score_sync
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+
+    #[test]
+    fn the_watcher_holds_changes_the_file_does_not_have_until_the_score_is_rebuilt() {
+        use crate::api::output::ScoreSyncState;
+
+        // Arrange
+        let (host, data_root) = open_safe_host("score-unreflected");
+        register_bass_plugin(&data_root);
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(&score, linked_score_text("1")).unwrap();
+        let request = |command: &str, params| {
+            let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+            let response = host.dispatch_control(
+                ControlRequest::new("score-watch-test", RequestOrigin::Agent, command, params)
+                    .with_expected_project_id(project_id),
+            );
+            assert!(response.ok, "{command}: {:?}", response.error);
+        };
+        let wait_for = |expected: ScoreSyncState, sequence: Option<u64>| {
+            wait_for_score_state(&host, expected, sequence)
+        };
+        let settle = || std::thread::sleep(std::time::Duration::from_millis(1500));
+        request("project.import-score", json!({"path": score}));
+        let imported = wait_for(ScoreSyncState::Synced, None);
+        std::fs::write(&score, linked_score_text("2")).unwrap();
+        settle();
+        let rebuilt = wait_for(ScoreSyncState::Synced, None);
+        assert!(rebuilt > imported);
+
+        // Act and assert: undoing the Score revision is not rebuilt from the file
+        request("history.undo", json!({}));
+        let unreflected = wait_for(ScoreSyncState::Unreflected, None);
+        settle();
+        assert_eq!(wait_for(ScoreSyncState::Unreflected, None), unreflected);
+
+        // Act and assert: a changed file is held while the Project has unreflected changes
+        std::fs::write(&score, linked_score_text("3")).unwrap();
+        wait_for(ScoreSyncState::Held, None);
+        settle();
+        assert_eq!(wait_for(ScoreSyncState::Held, None), unreflected);
+
+        // Act and assert: rebuilding from the file discards the unreflected changes
+        request("project.rebuild-score", json!({}));
+        let state = host.canonical_state().unwrap();
+        assert!(!state.history.unreflected);
+        assert!(state.sequence > unreflected);
+        wait_for(ScoreSyncState::Synced, Some(state.sequence));
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
     #[test]
     fn export_score_links_work_state_but_refuses_omissions() {
         let (host, data_root) = open_safe_host("export-score");
         let project_id = host.bootstrap().unwrap().project_state.active_project_id;
         let request = |command: &str, params| {
             host.dispatch_control(
-                ControlRequest::new("export-score-test", command, params)
+                ControlRequest::new("export-score-test", RequestOrigin::Agent, command, params)
                     .with_expected_project_id(project_id.clone()),
             )
         };
@@ -794,7 +954,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         assert!(folder.join("score.yaml").is_file());
         let linked = host.canonical_state().unwrap();
         assert_eq!(linked.session.arrangement.tracks[0].id, track_id);
-        assert!(linked.session.arrangement.tracks[0].muted);
+        assert!(linked.work.track(&track_id).muted);
         assert!(linked.session.score_source.as_ref().unwrap().path.is_some());
         let again = request(
             "project.export-score",
@@ -808,7 +968,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let second_id = host.bootstrap().unwrap().project_state.active_project_id;
         let request = |command: &str, params| {
             host.dispatch_control(
-                ControlRequest::new("export-score-test", command, params)
+                ControlRequest::new("export-score-test", RequestOrigin::Agent, command, params)
                     .with_expected_project_id(second_id.clone()),
             )
         };
@@ -916,6 +1076,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let response = Arc::clone(&state).dispatch_request(
             ControlRequest::new(
                 "audio-length-test",
+                RequestOrigin::Agent,
                 "project.export-score",
                 json!({"path": folder, "link": true}),
             )
@@ -946,7 +1107,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let project_id = host.bootstrap().unwrap().project_state.active_project_id;
         let request = |command: &str, params| {
             host.dispatch_control(
-                ControlRequest::new("midi-test", command, params)
+                ControlRequest::new("midi-test", RequestOrigin::Agent, command, params)
                     .with_expected_project_id(project_id.clone()),
             )
         };
@@ -989,6 +1150,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let response = host.dispatch_control(
             ControlRequest::new(
                 "project-create",
+                RequestOrigin::Agent,
                 "project.create",
                 json!({"name": "Second"}),
             )
@@ -1009,7 +1171,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
             data_root
                 .join("projects")
                 .join(active_project_id)
-                .join("session.json")
+                .join("history.json")
                 .is_file()
         );
 
@@ -1026,6 +1188,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let created = host.dispatch_control(
             ControlRequest::new(
                 "project-create",
+                RequestOrigin::Agent,
                 "project.create",
                 json!({"name": "Second"}),
             )
@@ -1036,8 +1199,13 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let active_project_id = activation.project_state.active_project_id;
         let delete = |id: &str, project_id: &str| {
             host.dispatch_control(
-                ControlRequest::new(id, "project.delete", json!({ "projectId": project_id }))
-                    .with_expected_project_id(active_project_id.clone()),
+                ControlRequest::new(
+                    id,
+                    RequestOrigin::Agent,
+                    "project.delete",
+                    json!({ "projectId": project_id }),
+                )
+                .with_expected_project_id(active_project_id.clone()),
             )
         };
 
@@ -1067,6 +1235,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let created = host.dispatch_control(
             ControlRequest::new(
                 "project-create",
+                RequestOrigin::Agent,
                 "project.create",
                 json!({"name": "Second"}),
             )
@@ -1078,6 +1247,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let stale_export = host.dispatch_control(
             ControlRequest::new(
                 "stale-project-export",
+                RequestOrigin::Agent,
                 "project.export",
                 json!({"output": stale_export_path}),
             )
@@ -1091,8 +1261,13 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         assert!(!stale_export_path.exists());
 
         let stale_transport = host.dispatch_control(
-            ControlRequest::new("host-owned-transport-play", "transport.play", json!({}))
-                .with_expected_project_id(initial_project_id.clone()),
+            ControlRequest::new(
+                "host-owned-transport-play",
+                RequestOrigin::Agent,
+                "transport.play",
+                json!({}),
+            )
+            .with_expected_project_id(initial_project_id.clone()),
         );
         assert!(!stale_transport.ok);
         assert_eq!(
@@ -1103,6 +1278,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let response = host.dispatch_control(
             ControlRequest::new(
                 "stale-track-add",
+                RequestOrigin::Agent,
                 "track.add",
                 json!({"name": "Rejected", "kind": "instrument"}),
             )
@@ -1123,6 +1299,178 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
                 .tracks
                 .len(),
             0
+        );
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    fn linked_score_with_state(first_degree: &str) -> String {
+        format!(
+            r#"{{
+                "meta":{{"title":"Linked","bpm":120,"meter":"4/4","tuning":"12edo","gate":1}},
+                "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
+                "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass","state":"bass-state.json"}}}}}}}},
+                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
+                "melodies":{{"theme":["{first_degree} - - - | 3 - - - | 5 - - - | 1' - - -"]}}
+            }}"#
+        )
+    }
+
+    fn write_bass_state(data_root: &std::path::Path, state_data: Option<&str>) {
+        std::fs::write(
+            data_root.join("bass-state.json"),
+            serde_json::to_vec(&json!({
+                "schemaVersion": 2,
+                "pluginIdentifier": "bass-class",
+                "pluginPath": data_root.join("Bass.vst3").to_string_lossy(),
+                "parameterValues": [],
+                "stateData": state_data,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn restore_score_refuses_a_project_or_revision_it_cannot_write_back() {
+        // Arrange
+        let (host, data_root) = open_safe_host("restore-score-refused");
+        register_bass_plugin(&data_root);
+        write_bass_state(&data_root, None);
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(&score, linked_score_with_state("1")).unwrap();
+        let request = |command: &str, params| {
+            let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+            host.dispatch_control(
+                ControlRequest::new("restore-score-test", RequestOrigin::Agent, command, params)
+                    .with_expected_project_id(project_id),
+            )
+        };
+        let refused_kind = |response: &riffra_control::ControlResponse| {
+            response
+                .error
+                .as_ref()
+                .and_then(|error| error.details.as_ref())
+                .and_then(|details| details.get("kind"))
+                .and_then(|kind| kind.as_str())
+                .map(str::to_owned)
+        };
+
+        // Act and assert: a Project without a linked Score
+        let unlinked = request("project.restore-score", json!({}));
+        assert_eq!(refused_kind(&unlinked).as_deref(), Some("scoreUnlinked"));
+
+        // Arrange: import the linked Score and rebuild it with a second body
+        assert!(request("project.import-score", json!({"path": score})).ok);
+        let synced = request("project.restore-score", json!({}));
+        assert_eq!(refused_kind(&synced).as_deref(), Some("scoreAlreadySynced"));
+        std::fs::write(&score, linked_score_with_state("2")).unwrap();
+        assert!(request("project.rebuild-score", json!({})).ok);
+
+        // Act and assert: a linked revision restored by a person is not from the Score
+        assert!(request("history.restore", json!({"revision": 1})).ok);
+        let not_from_score = request("project.restore-score", json!({}));
+        assert_eq!(
+            refused_kind(&not_from_score).as_deref(),
+            Some("headNotFromScore")
+        );
+
+        // Arrange: return to the imported revision with the score base still ahead
+        assert!(request("history.undo", json!({})).ok);
+        assert!(request("history.undo", json!({})).ok);
+
+        // Act and assert: the file changed outside Riffra
+        std::fs::write(&score, linked_score_with_state("3")).unwrap();
+        let changed = request("project.restore-score", json!({}));
+        assert_eq!(refused_kind(&changed).as_deref(), Some("scoreFileChanged"));
+
+        // Act and assert: a referenced plugin state changed since the revision
+        std::fs::write(&score, linked_score_with_state("2")).unwrap();
+        write_bass_state(&data_root, Some("c2NvcmU="));
+        let dependencies = request("project.restore-score", json!({}));
+        assert_eq!(
+            refused_kind(&dependencies).as_deref(),
+            Some("scoreDependenciesChanged")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&score).unwrap(),
+            linked_score_with_state("2")
+        );
+        assert_eq!(host.canonical_state().unwrap().history.head.number, 1);
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn restore_score_writes_the_head_body_back_and_keeps_the_watcher_synced() {
+        use crate::api::output::ScoreSyncState;
+
+        // Arrange
+        let (host, data_root) = open_safe_host("restore-score");
+        register_bass_plugin(&data_root);
+        let score = data_root.join("linked.score.yaml");
+        std::fs::write(&score, linked_score_text("1")).unwrap();
+        let request = |command: &str, params| {
+            let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+            let response = host.dispatch_control(
+                ControlRequest::new("restore-score-test", RequestOrigin::Agent, command, params)
+                    .with_expected_project_id(project_id),
+            );
+            assert!(response.ok, "{command}: {:?}", response.error);
+            response
+        };
+        request("project.import-score", json!({"path": score}));
+        wait_for_score_state(&host, ScoreSyncState::Synced, None);
+        std::fs::write(&score, linked_score_text("2")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        wait_for_score_state(&host, ScoreSyncState::Synced, None);
+        request("history.undo", json!({}));
+        wait_for_score_state(&host, ScoreSyncState::Unreflected, None);
+        assert_eq!(
+            std::fs::read_to_string(&score).unwrap(),
+            linked_score_text("2")
+        );
+
+        // Act
+        let response = request("project.restore-score", json!({}));
+        let restored: crate::api::output::ScoreRestore =
+            serde_json::from_value(response.result.unwrap().value).unwrap();
+
+        // Assert
+        assert_eq!(
+            restored.path,
+            std::fs::canonicalize(&score)
+                .unwrap()
+                .to_string_lossy()
+                .as_ref()
+        );
+        assert_eq!(restored.revision, 1);
+        assert_eq!(
+            std::fs::read_to_string(&score).unwrap(),
+            linked_score_text("1")
+        );
+        let canonical = host.canonical_state().unwrap();
+        assert_eq!(canonical.history.head.number, 1);
+        assert_eq!(
+            canonical.history.score_base.map(|base| base.number),
+            Some(1)
+        );
+        assert!(!canonical.history.unreflected);
+        let listed: crate::api::output::HistoryList =
+            serde_json::from_value(request("history.list", json!({})).result.unwrap().value)
+                .unwrap();
+        assert_eq!(listed.entries.len(), 2);
+        assert_eq!(listed.head, 1);
+        assert_eq!(listed.score_base.map(|base| base.number), Some(1));
+        wait_for_score_state(&host, ScoreSyncState::Synced, Some(canonical.sequence));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert_eq!(
+            wait_for_score_state(&host, ScoreSyncState::Synced, Some(canonical.sequence)),
+            canonical.sequence
         );
 
         host.shutdown();

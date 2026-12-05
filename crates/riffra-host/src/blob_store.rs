@@ -1,9 +1,8 @@
-//! Content-addressed storage for VST3 plugin state.
+//! Content-addressed storage for the large values a revision refers to.
 //!
-//! A Session document names each plugin state by its SHA-256 and the bytes
-//! live in `plugin-state/` beside it. Inline state makes every save rewrite
-//! the megabytes a sampler holds, and every generation and Undo entry carry
-//! them.
+//! A revision document names each VST3 plugin state and each Score body by
+//! its SHA-256, and the bytes live in `blobs/` beside it. Inline values would
+//! make every revision carry the megabytes a sampler holds.
 
 use riffra_core::CreativeSession;
 use sha2::{Digest, Sha256};
@@ -12,53 +11,59 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 const REFERENCE_PREFIX: &str = "sha256:";
 const HASH_HEX_CHARS: usize = 64;
 
-/// The plugin state blobs of one Project.
-pub(crate) struct PluginStateStore {
+/// The blobs of one Project.
+pub(crate) struct BlobStore {
     directory: PathBuf,
 }
 
-impl PluginStateStore {
+impl BlobStore {
     pub(crate) fn new(project_dir: &Path) -> Self {
         Self {
-            directory: project_dir.join("plugin-state"),
+            directory: project_dir.join("blobs"),
         }
     }
 
-    /// Replaces every inline state with a reference to its blob.
-    pub(crate) fn externalize(&self, session: &mut CreativeSession) -> io::Result<()> {
+    /// Returns a copy of `session` whose plugin states and Score body are
+    /// references to the blobs that now hold them.
+    pub(crate) fn externalize(&self, session: &CreativeSession) -> io::Result<CreativeSession> {
+        let mut session = session.clone();
         let mut failure = None;
         session.for_each_plugin_mut(|plugin| {
             let Some(state) = plugin.state_data.as_deref() else {
                 return;
             };
-            if state.starts_with(REFERENCE_PREFIX) {
-                return;
-            }
             if failure.is_some() {
                 return;
             }
-            match self.store(state) {
+            match self.store(state.as_bytes()) {
                 Ok(reference) => plugin.state_data = Some(reference.into()),
                 Err(error) => failure = Some(error),
             }
         });
-        failure.map_or(Ok(()), Err)
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if let Some(source) = session.score_source.as_mut() {
+            source.yaml = Arc::from(self.store(source.yaml.as_bytes())?);
+        }
+        Ok(session)
     }
 
-    /// Replaces every reference with the blob it names. Inline states written
-    /// before this layout stay as they are.
+    /// Replaces every reference in `session` with the blob it names.
     pub(crate) fn hydrate(&self, session: &mut CreativeSession) -> io::Result<()> {
         let mut failure = None;
         session.for_each_plugin_mut(|plugin| {
-            let Some(state) = plugin.state_data.as_deref() else {
-                return;
-            };
-            let Some(hash) = state.strip_prefix(REFERENCE_PREFIX) else {
+            let Some(hash) = plugin
+                .state_data
+                .as_deref()
+                .and_then(|state| state.strip_prefix(REFERENCE_PREFIX))
+            else {
                 return;
             };
             if failure.is_some() {
@@ -69,26 +74,26 @@ impl PluginStateStore {
                 Err(error) => failure = Some(error),
             }
         });
-        failure.map_or(Ok(()), Err)
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        if let Some(source) = session.score_source.as_mut()
+            && let Some(hash) = source.yaml.strip_prefix(REFERENCE_PREFIX)
+        {
+            source.yaml = Arc::from(self.read(hash)?);
+        }
+        Ok(())
     }
 
-    /// Removes the blobs no Session file refers to. `documents` are the
-    /// active document and the retained generations.
-    pub(crate) fn remove_unreferenced(&self, documents: &[PathBuf]) -> io::Result<()> {
-        let directories = match fs::read_dir(&self.directory) {
-            Ok(directories) => directories,
+    /// Removes the blobs that are not in `referenced`, and the leftovers of
+    /// interrupted stores.
+    pub(crate) fn remove_unreferenced(&self, referenced: &BTreeSet<String>) -> io::Result<()> {
+        let entries = match fs::read_dir(&self.directory) {
+            Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
-        let mut referenced = BTreeSet::new();
-        for document in documents {
-            match fs::read(document) {
-                Ok(payload) => collect_references(&payload, &mut referenced),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-        }
-        for entry in directories {
+        for entry in entries {
             let entry = entry?;
             let file_name = entry.file_name();
             let Some(name) = file_name.to_str() else {
@@ -107,8 +112,8 @@ impl PluginStateStore {
         Ok(())
     }
 
-    fn store(&self, state: &str) -> io::Result<String> {
-        let hash = Sha256::digest(state.as_bytes())
+    fn store(&self, bytes: &[u8]) -> io::Result<String> {
+        let hash = Sha256::digest(bytes)
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
@@ -119,11 +124,11 @@ impl PluginStateStore {
                 .directory
                 .join(format!(".{hash}-{}.tmp", std::process::id()));
             let mut file = fs::File::create(&temporary)?;
-            file.write_all(state.as_bytes())?;
+            file.write_all(bytes)?;
             file.sync_all()?;
             match fs::rename(&temporary, &path) {
                 Ok(()) => {}
-                // Another save stored the same state first.
+                // Another save stored the same blob first.
                 Err(_) if path.is_file() => {
                     let _ = fs::remove_file(&temporary);
                 }
@@ -137,7 +142,7 @@ impl PluginStateStore {
         if hash.len() != HASH_HEX_CHARS || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "plugin state reference is malformed",
+                "blob reference is malformed",
             ));
         }
         let path = self.directory.join(format!("{hash}.bin"));
@@ -145,8 +150,7 @@ impl PluginStateStore {
             io::Error::new(
                 error.kind(),
                 format!(
-                    "plugin state {} is missing from the Project ({}): {error}",
-                    hash,
+                    "blob {hash} is missing from the Project ({}): {error}",
                     path.display()
                 ),
             )
@@ -154,9 +158,10 @@ impl PluginStateStore {
     }
 }
 
-/// Collects every state reference written in a Session document.
-fn collect_references(payload: &[u8], into: &mut BTreeSet<String>) {
+/// Collects every blob reference written in a revision document.
+pub(crate) fn blob_references(payload: &[u8]) -> BTreeSet<String> {
     let prefix = REFERENCE_PREFIX.as_bytes();
+    let mut references = BTreeSet::new();
     let mut index = 0;
     while index + prefix.len() < payload.len() {
         let Some(offset) = payload[index..]
@@ -171,8 +176,9 @@ fn collect_references(payload: &[u8], into: &mut BTreeSet<String>) {
             && let Ok(hash) = std::str::from_utf8(&payload[start..end])
             && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
-            into.insert(hash.to_owned());
+            references.insert(hash.to_owned());
         }
         index = start;
     }
+    references
 }

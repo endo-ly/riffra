@@ -25,18 +25,20 @@ impl HostState {
             &super::open_project::ProjectWriter<'_>,
             super::open_project::Committed<()>,
         ) -> ArrangementMutationResult,
+        source: &riffra_core::CommitSource,
     ) -> Result<SessionContext<'a>, ProtocolError> {
         let storage = match writer.as_ref() {
             Some(writer) => writer.project().storage.clone(),
             None => self
                 .project_store
-                .session_store(&snapshot.project_id)
+                .project_files(&snapshot.project_id)
                 .map_err(|error| command_error(error.to_string()))?,
         };
         Ok(SessionContext {
             project: &self.project,
             snapshot,
             writer,
+            source: source.clone(),
             audio: &self.audio,
             runtime: self.runtime.as_ref(),
             storage,
@@ -82,10 +84,12 @@ impl HostState {
         }
         let ControlRequest {
             request_id,
+            origin,
             command,
             expected_project_id,
             params,
         } = request;
+        let source = crate::dispatcher::request_commit_source(origin, &command);
         let command = match ControlCommand::decode(&command, params) {
             Ok(command) => command,
             Err(error) => return Self::failure(request_id, error.into()),
@@ -106,7 +110,7 @@ impl HostState {
                 ) {
                     return Self::failure(request_id, error);
                 }
-                return match self.dispatch_read_canonical(command, canonical) {
+                return match self.dispatch_read_canonical(command, &snapshot) {
                     Ok((output, sequence)) => {
                         ControlResponse::success(request_id, sequence, output.into())
                     }
@@ -130,7 +134,7 @@ impl HostState {
             })
             && (access != Some(CanonicalAccess::Read) || read_requires_project_writer)
         {
-            Some(self.project.write())
+            Some(self.project.write(source.clone()))
         } else {
             None
         };
@@ -148,10 +152,12 @@ impl HostState {
         let result = match command {
             ControlCommand::Canonical(command) => {
                 let access = command.access();
-                self.dispatch_canonical(command, access, current, writer)
+                self.dispatch_canonical(command, access, current, writer, &source)
             }
             ControlCommand::Project(command) => project::dispatch(self, writer, command, current),
-            ControlCommand::Runtime(command) => self.dispatch_runtime(command, current, writer),
+            ControlCommand::Runtime(command) => {
+                self.dispatch_runtime(command, current, writer, &source)
+            }
         };
         match result {
             Ok((output, sequence)) => ControlResponse::success(request_id, sequence, output.into()),
@@ -167,15 +173,16 @@ impl HostState {
         access: CanonicalAccess,
         current: CanonicalState,
         writer: Option<super::open_project::ProjectWriter<'_>>,
+        source: &riffra_core::CommitSource,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         if access == CanonicalAccess::Read {
-            return self.dispatch_read_canonical(command, &current);
+            return self.dispatch_read_canonical(command, &self.project.read());
         }
         let publish = |_: &super::open_project::ProjectWriter<'_>,
                        committed: super::open_project::Committed<()>| {
             self.publish_commit(committed).0
         };
-        let mut context = self.session_context(writer, current.clone(), &publish)?;
+        let mut context = self.session_context(writer, current.clone(), &publish, source)?;
         let mutation = match command {
             CanonicalCommand::TrackAudioInputSet(params) => session_adapter::set_track_audio_input(
                 &mut context,
@@ -273,6 +280,9 @@ impl HostState {
             }
             CanonicalCommand::Undo(_) => session_adapter::undo(&mut context),
             CanonicalCommand::Redo(_) => session_adapter::redo(&mut context),
+            CanonicalCommand::HistoryRestore(params) => {
+                session_adapter::restore(&mut context, params.revision)
+            }
             command @ (CanonicalCommand::MixBusAdd(_)
             | CanonicalCommand::MixBusUpdate(_)
             | CanonicalCommand::MixBusRemove(_)
@@ -409,7 +419,7 @@ impl HostState {
     fn dispatch_read_canonical(
         &self,
         command: CanonicalCommand,
-        current: &CanonicalState,
+        snapshot: &super::open_project::ProjectSnapshot,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         let dispatcher = HostDispatcher::borrowed(
             &self.project,
@@ -422,7 +432,7 @@ impl HostState {
         )
         .with_audio(&self.audio);
         let result = dispatcher
-            .execute_read_canonical(command, current)
+            .execute_read_canonical(command, snapshot)
             .map_err(|error| error.protocol_error())?;
         Ok((result.output, result.sequence))
     }
@@ -483,6 +493,7 @@ impl HostState {
         command: RuntimeCommand,
         current: CanonicalState,
         mut writer: Option<super::open_project::ProjectWriter<'_>>,
+        source: &riffra_core::CommitSource,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         let sequence = current.sequence;
         let publish = |_: &super::open_project::ProjectWriter<'_>,
@@ -836,7 +847,8 @@ impl HostState {
                 })?))
             }
             RuntimeCommand::PluginEditorOpen(params) => {
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 session_adapter::open_plugin_editor(
                     &mut context,
                     &params.owner,
@@ -961,7 +973,8 @@ impl HostState {
                     .audio
                     .get_plugin_state(&params.owner, &params.device_id)
                     .map_err(audio_error)?;
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 let rollback = || {
                     if let Some(previous_program) = previous_program {
                         let _ = self.audio.set_plugin_program(
@@ -1018,7 +1031,8 @@ impl HostState {
                     .audio
                     .get_plugin_state(&params.owner, &params.device_id)
                     .map_err(audio_error)?;
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 return self.replace_plugin_state(
                     &mut context,
                     (&params.owner, &params.device_id),
@@ -1049,7 +1063,8 @@ impl HostState {
                     state.state_data.as_deref(),
                     &params.operations,
                 )?);
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 return self.replace_plugin_state(
                     &mut context,
                     (&params.owner, &params.device_id),
@@ -1141,7 +1156,8 @@ impl HostState {
                 )
             }
             RuntimeCommand::TakeActivate(params) => {
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 return adapter_mutation(session_adapter::activate_take(
                     &mut context,
                     &params.session_id,
@@ -1149,14 +1165,16 @@ impl HostState {
                 ));
             }
             RuntimeCommand::TakePlaceSeparateClip(params) => {
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 return adapter_mutation(session_adapter::place_take_as_separate_clip(
                     &mut context,
                     &params.take_id,
                 ));
             }
             RuntimeCommand::TakeVariantSet(params) => {
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 return adapter_mutation(session_adapter::set_audio_clip_take_variant(
                     &mut context,
                     &params.clip_id,
@@ -1164,34 +1182,29 @@ impl HostState {
                 ));
             }
             RuntimeCommand::TakeComparisonStart(params) => {
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 ControlOutput::AudioStatus(Box::new(
                     session_adapter::start_take_comparison(&mut context, &params.take_id)
                         .map_err(|error| error.protocol_error())?,
                 ))
             }
             RuntimeCommand::TakeComparisonSwitch(params) => {
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 ControlOutput::AudioStatus(Box::new(
                     session_adapter::switch_take_comparison_variant(&mut context, params.variant)
                         .map_err(|error| error.protocol_error())?,
                 ))
             }
             RuntimeCommand::TakeComparisonStop(_) => {
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
+                let mut context =
+                    self.session_context(writer.take(), current.clone(), &publish, source)?;
                 ControlOutput::AudioStatus(Box::new(
                     session_adapter::stop_take_comparison(&mut context)
                         .map_err(|error| error.protocol_error())?,
                 ))
             }
-            RuntimeCommand::ProjectRestoreGeneration(params) => {
-                let mut context = self.session_context(writer.take(), current.clone(), &publish)?;
-                return adapter_mutation(session_adapter::restore_generation(
-                    &mut context,
-                    &params.file_name,
-                ));
-            }
-
             RuntimeCommand::RenderStart(params) => {
                 ControlOutput::Job(Some(self.start_render(current, params.options)?))
             }
@@ -1211,26 +1224,17 @@ impl HostState {
             RuntimeCommand::RenderList(_) => ControlOutput::RenderList(
                 render::list_renders(&self.data_root).map_err(command_error)?,
             ),
-            RuntimeCommand::RenderDelete(params) => ControlOutput::RenderDelete({
-                let history_sessions = writer
-                    .as_ref()
-                    .ok_or_else(|| {
-                        command_error("render deletion requires an active project writer")
-                    })?
-                    .project()
-                    .core
-                    .history_sessions();
+            RuntimeCommand::RenderDelete(params) => ControlOutput::RenderDelete(
                 render::delete_render(
                     &self.data_root,
                     &self.project_store,
                     &current.project_id,
                     &current.session,
-                    history_sessions,
                     &self.jobs,
                     &params.render_id,
                 )
-                .map_err(command_error)?
-            }),
+                .map_err(command_error)?,
+            ),
             RuntimeCommand::JobGet(params) => ControlOutput::Job(
                 self.jobs
                     .status(&params.id)
@@ -1411,7 +1415,7 @@ impl HostState {
             runtime: Arc::clone(&self.runtime),
             storage: self
                 .project_store
-                .session_store(&snapshot.canonical.project_id)
+                .project_files(&snapshot.canonical.project_id)
                 .map_err(|error| command_error(error.to_string()))?,
             data_root: self.data_root.clone(),
             built_in_instruments: Arc::clone(&self.built_in_instruments),
@@ -1427,6 +1431,7 @@ impl HostState {
         options: Option<RenderOptions>,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
         let session = current.session;
+        let work = current.work;
         let project_id = current.project_id;
         let options = options.unwrap_or_default();
         let data_root = self.data_root.clone();
@@ -1447,6 +1452,7 @@ impl HostState {
                     data_root: &data_root,
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &session,
+                    work: &work,
                     project_id: Some(&project_id),
                     created_at_ms: riffra_host::now_ms(),
                     options,
@@ -1555,8 +1561,9 @@ impl HostState {
     ) -> Result<BackgroundJobStatus, ProtocolError> {
         let jobs = self.jobs.clone();
         let render_access = jobs.lock_render_access().map_err(command_error)?;
-        let prepared = render::prepare_remix(&self.data_root, &current.session, &params)
-            .map_err(|error| ProtocolError::new(ErrorCode::InvalidRequest, error))?;
+        let prepared =
+            render::prepare_remix(&self.data_root, &current.session, &current.work, &params)
+                .map_err(|error| ProtocolError::new(ErrorCode::InvalidRequest, error))?;
         let (id, status) = jobs.start(JobKind::Render);
         drop(render_access);
         let Some(cancelled) = jobs.cancellation_flag(&id) else {
@@ -1606,7 +1613,7 @@ impl HostState {
         current: CanonicalState,
         params: crate::api::params::RenderCaptureParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
-        render::validate_capture_params(&current.session, &params)
+        render::validate_capture_params(&current.session, &current.work, &params)
             .map_err(|error| ProtocolError::new(ErrorCode::InvalidRequest, error))?;
         let data_root = self.data_root.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
@@ -1626,6 +1633,7 @@ impl HostState {
                     data_root: &data_root,
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &current.session,
+                    work: &current.work,
                     project_id: &current.project_id,
                     source_sequence: current.sequence,
                     created_at_ms: riffra_host::now_ms(),
@@ -1685,6 +1693,7 @@ impl HostState {
                     data_root: &data_root,
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &current.session,
+                    work: &current.work,
                     project_id: &current.project_id,
                     source_sequence: current.sequence,
                     created_at_ms: riffra_host::now_ms(),
@@ -1722,7 +1731,12 @@ impl HostState {
         committed: super::open_project::Committed<T>,
     ) -> (ArrangementMutationResult, T) {
         let canonical = committed.snapshot.canonical.clone();
-        library::index::refresh(&self.data_root, &canonical.project_id, &canonical.session);
+        library::index::refresh(
+            &self.data_root,
+            &canonical.project_id,
+            &canonical.session,
+            &canonical.work,
+        );
         self.events
             .emit(HostEvent::CanonicalStateChanged(canonical.clone()));
         let mutation = commit::project_committed(
@@ -2040,8 +2054,8 @@ fn resolve_instrument_preview(
 mod tests {
     use super::*;
     use riffra_control::{
-        HelloRequest, HelloResponse, LocalHostClient, LocalHostRegistry, endpoint_path,
-        new_instance_id, read_endpoint, transport,
+        HelloRequest, HelloResponse, LocalHostClient, LocalHostRegistry, RequestOrigin,
+        endpoint_path, new_instance_id, read_endpoint, transport,
     };
 
     #[test]
@@ -2168,7 +2182,12 @@ mod tests {
         let before = host.canonical_state().unwrap();
 
         let dispatch = |command: &str, params: serde_json::Value| {
-            let response = host.dispatch_control(ControlRequest::new(command, command, params));
+            let response = host.dispatch_control(ControlRequest::new(
+                command,
+                RequestOrigin::Agent,
+                command,
+                params,
+            ));
             assert!(response.ok, "{command}: {:?}", response.error);
             assert_eq!(response.sequence, Some(0), "{command}");
             response.result.unwrap().value
@@ -2189,6 +2208,7 @@ mod tests {
 
         let fixed_category = host.dispatch_control(ControlRequest::new(
             "library.instrument.category.set",
+            RequestOrigin::Agent,
             "library.instrument.category.set",
             serde_json::json!({"instrumentId":"builtin:01-bass","category":"Lead"}),
         ));
@@ -2275,6 +2295,7 @@ mod tests {
 
         let response = host.dispatch_control(ControlRequest::new(
             "missing-project-id",
+            RequestOrigin::Agent,
             "track.add",
             serde_json::json!({"name": "Rejected", "kind": "instrument"}),
         ));
@@ -2328,6 +2349,7 @@ mod tests {
         let descriptor = read_endpoint(&data_root).unwrap();
         let history = host.dispatch_control(ControlRequest::new(
             "history",
+            RequestOrigin::Agent,
             "render.list",
             serde_json::json!({}),
         ));
@@ -2348,8 +2370,13 @@ mod tests {
 
             transport::write_frame(
                 &mut stream,
-                &ControlRequest::new("session-get", "session.get", serde_json::json!({}))
-                    .with_expected_project_id(expected_project_id.clone()),
+                &ControlRequest::new(
+                    "session-get",
+                    RequestOrigin::Agent,
+                    "session.get",
+                    serde_json::json!({}),
+                )
+                .with_expected_project_id(expected_project_id.clone()),
             )
             .unwrap();
             let session_response: ControlResponse = transport::read_frame(&mut stream).unwrap();
@@ -2365,6 +2392,7 @@ mod tests {
 
             let request = ControlRequest::new(
                 "host-test",
+                RequestOrigin::Agent,
                 "track.add",
                 serde_json::json!({"name": "Synth", "kind": "instrument"}),
             )
@@ -2412,6 +2440,7 @@ mod tests {
         let response = client
             .request(&ControlRequest::new(
                 "info",
+                RequestOrigin::Agent,
                 "host.info",
                 serde_json::json!({}),
             ))
@@ -2459,6 +2488,7 @@ mod tests {
         let bootstrap = client
             .request(&ControlRequest::new(
                 "bootstrap",
+                RequestOrigin::Agent,
                 "host.bootstrap",
                 serde_json::json!({}),
             ))
@@ -2473,6 +2503,7 @@ mod tests {
             .request(
                 &ControlRequest::new(
                     "track-add",
+                    RequestOrigin::Agent,
                     "track.add",
                     serde_json::json!({"name": "Synth", "kind": "instrument"}),
                 )
@@ -2503,7 +2534,10 @@ mod tests {
                 crate::api::ControlCommand::from(crate::api::RuntimeCommand::HostStatus(
                     crate::api::params::EmptyParams::default(),
                 ))
-                .into_request(format!("discovery-{}", registration.instance_id))
+                .into_request(
+                    format!("discovery-{}", registration.instance_id),
+                    RequestOrigin::Agent,
+                )
             })
             .unwrap()
             .into_iter()
@@ -2546,7 +2580,12 @@ mod tests {
 
         transport::write_frame(
             &mut stream,
-            &ControlRequest::new("shutdown-request", "host.shutdown", serde_json::json!({})),
+            &ControlRequest::new(
+                "shutdown-request",
+                RequestOrigin::Agent,
+                "host.shutdown",
+                serde_json::json!({}),
+            ),
         )
         .unwrap();
         let shutdown_response: ControlResponse = transport::read_frame(&mut stream).unwrap();
@@ -2555,6 +2594,7 @@ mod tests {
             &mut stream,
             &ControlRequest::new(
                 "after-shutdown",
+                RequestOrigin::Agent,
                 "track.add",
                 serde_json::json!({"name": "Rejected", "kind": "audio"}),
             ),
@@ -2603,6 +2643,7 @@ mod tests {
         let response = host.dispatch_control(
             ControlRequest::new(
                 "track-add",
+                RequestOrigin::Agent,
                 "track.add",
                 serde_json::json!({"name": "Synth", "kind": "instrument"}),
             )
@@ -2629,6 +2670,7 @@ mod tests {
         let marker = host.dispatch_control(
             ControlRequest::new(
                 "marker-add",
+                RequestOrigin::Agent,
                 "music.marker.add",
                 serde_json::json!({"name": "Verse", "position": "1:1"}),
             )
@@ -2653,6 +2695,7 @@ mod tests {
         let settings = host.dispatch_control(
             ControlRequest::new(
                 "session-settings-update",
+                RequestOrigin::Agent,
                 "session.settings.update",
                 serde_json::json!({"note": "authoring note"}),
             )
@@ -2711,6 +2754,7 @@ mod tests {
         let response = host.dispatch_control(
             ControlRequest::new(
                 "master-gain-set",
+                RequestOrigin::Agent,
                 "audio.master-gain.set",
                 serde_json::json!({"gainDb": -9.0}),
             )
@@ -2782,6 +2826,7 @@ mod tests {
         let track_added = host.dispatch_control(
             ControlRequest::new(
                 "track-add",
+                RequestOrigin::Agent,
                 "track.add",
                 serde_json::json!({"name": "Lead", "kind": "instrument"}),
             )
@@ -2798,6 +2843,7 @@ mod tests {
         let response = host.dispatch_control(
             ControlRequest::new(
                 "instrument-apply",
+                RequestOrigin::Agent,
                 "instrument.apply",
                 serde_json::json!({"trackId": track_id, "instrumentId": user_id}),
             )

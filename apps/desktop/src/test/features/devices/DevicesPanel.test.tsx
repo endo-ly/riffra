@@ -69,11 +69,6 @@ const track: Track = {
   kind: 'audio',
   gainDb: 0,
   pan: 0,
-  muted: false,
-  solo: false,
-  armed: false,
-  monitoring: 'off',
-  midiInput: {},
   effects: [effect],
 };
 const parameters: DeviceParameterInfo[] = [
@@ -364,8 +359,6 @@ describe('DevicesPanel', () => {
           gainDb: 0,
           pan: 0,
           panLaw: 'equalPower',
-          muted: false,
-          solo: false,
           effects: [structuredClone(effect)],
         });
       if (kind === 'master')

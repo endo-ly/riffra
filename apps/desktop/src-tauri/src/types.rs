@@ -30,8 +30,8 @@ use riffra_runtime::visual::VisualSnapshot;
 use riffra_runtime::{
     ArrangementMutationResult, AudioAccessMode, AudioChannelInfo, AudioDevicePairing,
     AudioDeviceProbe, AudioDriverInfo, AudioState, AudioStatus, DeviceChannels, MidiDeviceInfo,
-    ProjectActivationResult, ProjectRecoveryState, ProjectState, RecordingFinalizationOutcome,
-    RecordingStatus, RecordingStopResult, RecoveryCandidate, RuntimeProjectionStatus,
+    ProjectActivationResult, ProjectState, RecordingFinalizationOutcome, RecordingStatus,
+    RecordingStopResult, RuntimeProjectionStatus,
 };
 use riffra_runtime::{
     ArrangementProjectionOutcome, AudioDiagnostics, AudioDiagnosticsDevice, AudioDiagnosticsMute,
@@ -103,8 +103,6 @@ fn export_types() {
     DeviceChannels::export_all(&cfg).expect("DeviceChannels bindings");
     MidiDeviceInfo::export_all(&cfg).expect("MidiDeviceInfo bindings");
     RecordingStatus::export_all(&cfg).expect("RecordingStatus bindings");
-    RecoveryCandidate::export_all(&cfg).expect("RecoveryCandidate bindings");
-    ProjectRecoveryState::export_all(&cfg).expect("ProjectRecoveryState bindings");
     AudioStatus::export_all(&cfg).expect("AudioStatus bindings");
     AudioDiagnostics::export_all(&cfg).expect("AudioDiagnostics bindings");
     AudioInstrumentFault::export_all(&cfg).expect("AudioInstrumentFault bindings");
