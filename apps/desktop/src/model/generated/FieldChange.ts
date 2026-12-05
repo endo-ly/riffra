@@ -7,12 +7,4 @@ export type FieldChange = {
 /**
  * camelCase field name, such as `gainDb` or `state`.
  */
-field: string, 
-/**
- * Value in the `from` revision, or `None` when the field has no value or is not readable.
- */
-before: unknown, 
-/**
- * Value in the `to` revision, or `None` when the field has no value or is not readable.
- */
-after: unknown, };
+field: string, before: unknown, after: unknown, };

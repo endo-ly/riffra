@@ -44,8 +44,25 @@ export function initialHistoryData(): HistorySliceData {
   };
 }
 
-export function historyDiffCacheKey(fromNumber: number, toNumber: number): string {
+function historyDiffCacheKey(fromNumber: number, toNumber: number): string {
   return `${fromNumber}:${toNumber}`;
+}
+
+export function resolveHistorySelection(
+  history: Pick<HistorySliceData, 'list' | 'expandedRuns' | 'selectedRowId' | 'diffCache'>,
+): {
+  rows: RevisionRow[];
+  selectedRow: RevisionRow | null;
+  activeDiff: HistoryDiff | null;
+} {
+  const rows = history.list ? buildRevisionRows(history.list, history.expandedRuns) : [];
+  const selectedRow = rows.find((row) => row.id === history.selectedRowId) ?? null;
+  const activeDiff =
+    selectedRow && selectedRow.diff.fromNumber !== null
+      ? (history.diffCache[historyDiffCacheKey(selectedRow.diff.fromNumber, selectedRow.diff.to)] ??
+        null)
+      : null;
+  return { rows, selectedRow, activeDiff };
 }
 
 export function createHistorySlice(

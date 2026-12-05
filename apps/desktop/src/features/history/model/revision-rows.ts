@@ -1,25 +1,20 @@
 import type { HistoryList, Origin, RevisionMeta, RevisionRef } from '@/model/generated';
 
 export interface RevisionRow {
-  /** Stable identifier: `rev:<number>` for single rows, `run:<earliestNumber>` for collapsed runs. */
+  /** `rev:<number>` for single rows, `run:<earliestNumber>` for collapsed runs. */
   id: string;
   kind: 'single' | 'group';
   origin: Origin;
-  /** Key of the consecutive same-origin run this row belongs to when the run has multiple revisions. */
   runKey: string | null;
   runCount: number;
-  /** True on a collapsed group row or the newest row of an expanded run. */
   isRunStart: boolean;
   expanded: boolean;
-  /** Latest revision represented by this row (or the single revision itself). */
   revision: RevisionMeta;
-  /** Earliest revision represented by this row (or the single revision itself). */
   earliestRevision: RevisionMeta;
-  /** Revisions represented by this row, newest first. */
   revisions: RevisionMeta[];
   isCurrent: boolean;
   isScoreBase: boolean;
-  /** Revision number to restore, or `null` when this row contains the current head revision. */
+  /** Target revision to restore, or `null` when this row contains the current head. */
   restoreRevision: number | null;
   diff: {
     from: RevisionRef | null;

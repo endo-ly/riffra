@@ -1,4 +1,3 @@
-import { timelineObjectEndTick } from '@/model/clip-time';
 import type {
   ChangeGroup,
   CreativeSession,
@@ -11,7 +10,7 @@ import type {
   TimeSignatureChange,
 } from '@/model/generated';
 import { formatPan } from '@/model/mix';
-import { tickToBarBeat } from '@/model/timebase';
+import { rescaleTick, tickToBarBeat } from '@/model/timebase';
 
 interface FieldSpec {
   label: string;
@@ -37,10 +36,6 @@ function formatPanValue(value: unknown): string {
   return typeof value === 'number' ? formatPan(value) : formatScalar(value);
 }
 
-function formatSecondsValue(value: unknown): string {
-  return typeof value === 'number' ? formatNumber(value) : formatScalar(value);
-}
-
 const FIELD_SPECS: Record<string, FieldSpec> = {
   gainDb: { label: 'Gain', unit: 'dB' },
   masterDb: { label: 'Master gain', unit: 'dB' },
@@ -59,7 +54,7 @@ const FIELD_SPECS: Record<string, FieldSpec> = {
   startTick: { label: 'Start' },
   endTick: { label: 'End' },
   durationTicks: { label: 'Duration' },
-  fadeOutSeconds: { label: 'Fade out', unit: 's', format: formatSecondsValue },
+  fadeOutSeconds: { label: 'Fade out', unit: 's' },
   musicalEndTick: { label: 'Mixdown end' },
   mastering: { label: 'Mastering' },
   scoreInstrument: { label: 'Score instrument' },
@@ -68,25 +63,17 @@ const FIELD_SPECS: Record<string, FieldSpec> = {
   points: { label: 'Points' },
 };
 
-export function rescaleTick(tick: number, fromPpq: number, toPpq: number): number {
-  if (fromPpq <= 0 || fromPpq === toPpq) return tick;
-  return Math.round((tick * toPpq) / fromPpq);
-}
+const SUBJECT_NOUNS: Partial<Record<LocatedChange['subject']['kind'], string>> = {
+  track: 'Track',
+  bus: 'Bus',
+  region: 'Region',
+  harmony: 'Chord',
+  send: 'Send',
+  sidechain: 'Sidechain',
+  automation: 'Automation',
+  midiEvent: 'MIDI event',
+};
 
-/** Computes the song end tick in `session`'s timebase, matching `entire_arrangement_end_tick`. */
-export function sessionEndTick(session: CreativeSession): number {
-  const { arrangement, settings } = session;
-  let end = settings.mixdown.musicalEndTick;
-  for (const clip of arrangement.audioClips) {
-    end = Math.max(end, timelineObjectEndTick(clip, arrangement.timebase));
-  }
-  for (const clip of arrangement.midiClips) {
-    end = Math.max(end, clip.startTick + clip.durationTicks);
-  }
-  return end;
-}
-
-/** Formats a bar-aligned `TickRange` as `Bar a`, `Bars a–b`, or `Bars a–end`. */
 export function formatBarRange(
   range: TickRange,
   timebase: ProjectTimebase,
@@ -139,7 +126,6 @@ function automationSubjectLabel(
   return 'Automation';
 }
 
-/** Returns the display label for the track or subject column of a `ChangeGroup`. */
 export function formatGroupSubject(
   group: ChangeGroup,
   diff: HistoryDiff,
@@ -190,92 +176,71 @@ export function formatGroupSubject(
   }
 }
 
-function activeBpmAt(changes: TempoChange[], tick: number): number | null {
-  let active: number | null = null;
-  for (const change of changes) {
-    if (change.tick <= tick) active = change.bpm;
-  }
-  return active;
-}
-
-function summarizeTempoChanges(before: unknown, after: unknown): string {
-  if (!Array.isArray(before) || !Array.isArray(after)) return 'Tempo changed';
-  const prev = before as TempoChange[];
-  const next = after as TempoChange[];
+function summarizeTimelineMap<T extends { tick: number }>(
+  before: unknown,
+  after: unknown,
+  equals: (a: T | undefined, b: T | undefined) => boolean,
+  formatTransition: (from: T, to: T) => string,
+  fallback: string,
+): string {
+  if (!Array.isArray(before) || !Array.isArray(after)) return fallback;
+  const prev = before as T[];
+  const next = after as T[];
   const ticks = [...new Set([...prev.map((c) => c.tick), ...next.map((c) => c.tick)])].sort(
     (a, b) => a - b,
   );
-  const changedTicks = ticks.filter((tick) => {
-    const a = prev.find((item) => item.tick === tick)?.bpm;
-    const b = next.find((item) => item.tick === tick)?.bpm;
-    return a !== b;
-  });
-  if (changedTicks.length === 1) {
-    const tick = changedTicks[0];
-    const fromBpm = activeBpmAt(prev, tick);
-    const toBpm = activeBpmAt(next, tick);
-    if (fromBpm !== null && toBpm !== null) {
-      return `${formatNumber(fromBpm)} → ${formatNumber(toBpm)} BPM`;
-    }
-  }
-  return 'Tempo map changed';
-}
-
-function activeMeterAt(changes: TimeSignatureChange[], tick: number): TimeSignatureChange | null {
-  let active: TimeSignatureChange | null = null;
-  for (const change of changes) {
-    if (change.tick <= tick) active = change;
-  }
-  return active;
-}
-
-function summarizeMeterChanges(before: unknown, after: unknown): string {
-  if (!Array.isArray(before) || !Array.isArray(after)) return 'Meter changed';
-  const prev = before as TimeSignatureChange[];
-  const next = after as TimeSignatureChange[];
-  const ticks = [...new Set([...prev.map((c) => c.tick), ...next.map((c) => c.tick)])].sort(
-    (a, b) => a - b,
+  const changedTicks = ticks.filter(
+    (tick) =>
+      !equals(
+        prev.find((item) => item.tick === tick),
+        next.find((item) => item.tick === tick),
+      ),
   );
-  const changedTicks = ticks.filter((tick) => {
-    const a = prev.find((item) => item.tick === tick);
-    const b = next.find((item) => item.tick === tick);
-    return a?.numerator !== b?.numerator || a?.denominator !== b?.denominator;
-  });
   if (changedTicks.length === 1) {
     const tick = changedTicks[0];
-    const fromMeter = activeMeterAt(prev, tick);
-    const toMeter = activeMeterAt(next, tick);
-    if (fromMeter && toMeter) {
-      return `${fromMeter.numerator}/${fromMeter.denominator} → ${toMeter.numerator}/${toMeter.denominator}`;
-    }
+    const activeAt = (items: T[]) => {
+      let active: T | undefined;
+      for (const item of items) {
+        if (item.tick <= tick) active = item;
+      }
+      return active;
+    };
+    const fromItem = activeAt(prev);
+    const toItem = activeAt(next);
+    if (fromItem && toItem) return formatTransition(fromItem, toItem);
   }
-  return 'Meter map changed';
+  return fallback;
 }
 
 function formatFieldChange(field: FieldChange): string {
   if (field.field === 'tempoChanges') {
-    return summarizeTempoChanges(field.before, field.after);
+    return summarizeTimelineMap<TempoChange>(
+      field.before,
+      field.after,
+      (a, b) => a?.bpm === b?.bpm,
+      (from, to) => `${formatNumber(from.bpm)} → ${formatNumber(to.bpm)} BPM`,
+      'Tempo map changed',
+    );
   }
   if (field.field === 'timeSignatureChanges') {
-    return summarizeMeterChanges(field.before, field.after);
+    return summarizeTimelineMap<TimeSignatureChange>(
+      field.before,
+      field.after,
+      (a, b) => a?.numerator === b?.numerator && a?.denominator === b?.denominator,
+      (from, to) => `${from.numerator}/${from.denominator} → ${to.numerator}/${to.denominator}`,
+      'Meter map changed',
+    );
   }
-  if (field.field === 'points') {
-    return 'Automation edited';
-  }
+  if (field.field === 'points') return 'Automation edited';
+  if (field.field === 'muted') return field.after === true ? 'Muted' : 'Unmuted';
+  if (field.field === 'loopEnabled') return field.after === true ? 'Loop enabled' : 'Loop disabled';
+  if (field.field === 'enabled') return field.after === true ? 'Enabled' : 'Disabled';
+
   const spec = FIELD_SPECS[field.field];
   const label = spec?.label ?? field.field;
   const format = spec?.format ?? formatScalar;
   const unitSuffix = spec?.unit ? ` ${spec.unit}` : '';
 
-  if (field.field === 'muted') {
-    return field.after === true ? 'Muted' : 'Unmuted';
-  }
-  if (field.field === 'loopEnabled') {
-    return field.after === true ? 'Loop enabled' : 'Loop disabled';
-  }
-  if (field.field === 'enabled') {
-    return field.after === true ? 'Enabled' : 'Disabled';
-  }
   if (field.before === null || field.before === undefined) {
     if (field.after === null || field.after === undefined) return `${label} changed`;
     return `${label} ${format(field.after)}${unitSuffix}`;
@@ -291,7 +256,7 @@ function isTrackInstrumentDevice(
   session: CreativeSession,
 ): boolean {
   if (subject.owner.kind !== 'track') return false;
-  const trackId = subject.owner.trackId;
+  const { trackId } = subject.owner;
   const track = session.arrangement.tracks.find((item) => item.id === trackId);
   if (track?.instrument?.id === subject.deviceId) return true;
   return subject.deviceId.includes('instrument');
@@ -303,11 +268,8 @@ function formatDeviceChange(change: LocatedChange, session: CreativeSession): st
   const isInstrument = isTrackInstrumentDevice(subject, session);
   const deviceLabel = isInstrument ? 'Instrument' : subject.name || 'Effect';
 
-  if (kind === 'added') {
-    return isInstrument ? `Instrument added (${subject.name})` : `${deviceLabel} added`;
-  }
-  if (kind === 'removed') {
-    return isInstrument ? `Instrument removed (${subject.name})` : `${deviceLabel} removed`;
+  if (kind === 'added' || kind === 'removed') {
+    return isInstrument ? `Instrument ${kind} (${subject.name})` : `${deviceLabel} ${kind}`;
   }
   if (fields.some((field) => field.field === 'kind' || field.field === 'identifier')) {
     return isInstrument ? 'Instrument replaced' : `${deviceLabel} replaced`;
@@ -329,57 +291,15 @@ function formatSingleChange(change: LocatedChange, session: CreativeSession): st
   if (subject.kind === 'device') {
     return formatDeviceChange(change, session);
   }
-  if (kind === 'added') {
-    switch (subject.kind) {
-      case 'track':
-        return 'Track added';
-      case 'bus':
-        return 'Bus added';
-      case 'region':
-        return 'Region added';
-      case 'harmony':
-        return 'Chord added';
-      case 'send':
-        return 'Send added';
-      case 'sidechain':
-        return 'Sidechain added';
-      case 'midiClip':
-        return subject.name ? `Clip "${subject.name}" added` : 'Clip added';
-      case 'audioClip':
-        return subject.name ? `Audio clip "${subject.name}" added` : 'Audio clip added';
-      case 'automation':
-        return 'Automation added';
-      case 'midiEvent':
-        return 'MIDI event added';
-      default:
-        return 'Added';
+  if (kind === 'added' || kind === 'removed') {
+    if (subject.kind === 'midiClip') {
+      return subject.name ? `Clip "${subject.name}" ${kind}` : `Clip ${kind}`;
     }
-  }
-  if (kind === 'removed') {
-    switch (subject.kind) {
-      case 'track':
-        return 'Track removed';
-      case 'bus':
-        return 'Bus removed';
-      case 'region':
-        return 'Region removed';
-      case 'harmony':
-        return 'Chord removed';
-      case 'send':
-        return 'Send removed';
-      case 'sidechain':
-        return 'Sidechain removed';
-      case 'midiClip':
-        return subject.name ? `Clip "${subject.name}" removed` : 'Clip removed';
-      case 'audioClip':
-        return subject.name ? `Audio clip "${subject.name}" removed` : 'Audio clip removed';
-      case 'automation':
-        return 'Automation removed';
-      case 'midiEvent':
-        return 'MIDI event removed';
-      default:
-        return 'Removed';
+    if (subject.kind === 'audioClip') {
+      return subject.name ? `Audio clip "${subject.name}" ${kind}` : `Audio clip ${kind}`;
     }
+    const noun = SUBJECT_NOUNS[subject.kind];
+    return noun ? `${noun} ${kind}` : kind === 'added' ? 'Added' : 'Removed';
   }
 
   if (fields.length === 0) return 'Changed';
@@ -389,7 +309,6 @@ function formatSingleChange(change: LocatedChange, session: CreativeSession): st
     : formatted.join(', ');
 }
 
-/** Returns the human-readable change summary for a `ChangeGroup`. */
 export function formatGroupSummary(
   group: ChangeGroup,
   diff: HistoryDiff,

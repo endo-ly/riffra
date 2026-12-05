@@ -29,9 +29,7 @@ use ts_rs::TS;
 pub struct SongDiff {
     /// PPQ of every tick in this diff; it is the PPQ of the `to` revision.
     pub ppq: u32,
-    /// Every change, subject by subject.
     pub changes: Vec<Change>,
-    /// The changes arranged into the rows a list shows.
     pub groups: Vec<ChangeGroup>,
 }
 
@@ -39,9 +37,7 @@ pub struct SongDiff {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
-    /// What changed.
     pub subject: ChangeSubject,
-    /// Whether the subject was added, removed, or modified.
     pub kind: ChangeKind,
     /// Field-level changes of a modified subject; empty for added and removed subjects.
     pub fields: Vec<FieldChange>,
@@ -53,11 +49,8 @@ pub struct Change {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ChangeKind {
-    /// Only the `to` revision has the subject.
     Added,
-    /// Only the `from` revision has the subject.
     Removed,
-    /// Both revisions have the subject and some of its fields differ.
     Modified,
 }
 
@@ -67,21 +60,17 @@ pub enum ChangeKind {
 pub struct FieldChange {
     /// camelCase field name, such as `gainDb` or `state`.
     pub field: String,
-    /// Value in the `from` revision, or `None` when the field has no value or is not readable.
     #[ts(type = "unknown")]
     pub before: Option<serde_json::Value>,
-    /// Value in the `to` revision, or `None` when the field has no value or is not readable.
     #[ts(type = "unknown")]
     pub after: Option<serde_json::Value>,
 }
 
-/// A half-open tick range at the PPQ of the diff.
+/// A half-open tick range at the PPQ of the diff (`start_tick < end_tick`).
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TickRange {
-    /// First tick of the range.
     pub start_tick: u64,
-    /// First tick after the range; always greater than `start_tick`.
     pub end_tick: u64,
 }
 
@@ -176,17 +165,12 @@ pub struct NoteValue {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeGroup {
-    /// Track the changes belong to, if they belong to one.
     pub track_id: Option<String>,
-    /// Smallest range covering the changes of the group.
     pub range: TickRange,
     /// Indices into `SongDiff::changes`.
     pub changes: Vec<usize>,
-    /// Number of added notes in the group.
     pub notes_added: usize,
-    /// Number of removed notes in the group.
     pub notes_removed: usize,
-    /// Number of modified notes in the group.
     pub notes_modified: usize,
 }
 

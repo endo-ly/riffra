@@ -4,28 +4,8 @@ import type { TickRange } from "./TickRange";
 /**
  * Changes shown together in a list.
  */
-export type ChangeGroup = { 
-/**
- * Track the changes belong to, if they belong to one.
- */
-trackId: string | null, 
-/**
- * Smallest range covering the changes of the group.
- */
-range: TickRange, 
+export type ChangeGroup = { trackId: string | null, range: TickRange, 
 /**
  * Indices into `SongDiff::changes`.
  */
-changes: Array<number>, 
-/**
- * Number of added notes in the group.
- */
-notesAdded: number, 
-/**
- * Number of removed notes in the group.
- */
-notesRemoved: number, 
-/**
- * Number of modified notes in the group.
- */
-notesModified: number, };
+changes: Array<number>, notesAdded: number, notesRemoved: number, notesModified: number, };

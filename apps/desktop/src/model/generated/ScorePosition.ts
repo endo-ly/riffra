@@ -3,20 +3,8 @@
 /**
  * A musical position in the Score form.
  */
-export type ScorePosition = { 
-/**
- * Name of the section the position is in.
- */
-section: string, 
+export type ScorePosition = { section: string, 
 /**
  * One-based occurrence of the section in the form.
  */
-occurrence: number, 
-/**
- * One-based bar of the section.
- */
-bar: number, 
-/**
- * Offset from the start of the bar, in sixteenth-note steps.
- */
-step: string, };
+occurrence: number, bar: number, step: string, };

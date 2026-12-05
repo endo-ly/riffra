@@ -1,10 +1,9 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { rescaleTick } from '@/features/history/model/change-label';
-import { buildRevisionRows } from '@/features/history/model/revision-rows';
 import type { MidiClip, NoteValue } from '@/model/generated';
+import { rescaleTick } from '@/model/timebase';
 import { useSession } from '@/session/session-context';
-import { historyDiffCacheKey } from '@/session/slices/history';
+import { resolveHistorySelection } from '@/session/slices/history';
 
 interface TickSpan {
   startTick: number;
@@ -93,11 +92,12 @@ export function useChangeHighlight(): ChangeHighlight | null {
       return null;
     }
 
-    const rows = buildRevisionRows(list, expandedRuns);
-    const selectedRow = rows.find((row) => row.id === selectedRowId);
-    if (!selectedRow || selectedRow.diff.fromNumber === null) return null;
-
-    const diff = diffCache[historyDiffCacheKey(selectedRow.diff.fromNumber, selectedRow.diff.to)];
+    const { activeDiff: diff } = resolveHistorySelection({
+      list,
+      expandedRuns,
+      selectedRowId,
+      diffCache,
+    });
     if (!diff) return null;
 
     const group = diff.groups[selectedGroupIndex];

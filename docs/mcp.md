@@ -65,7 +65,7 @@ JSON値を持つフィールド `<field>` は、`<field>File`（例: `notesFile`
 
 音源付きトラックの作成は `instrument` の `create_track` を使う。`params.name` と `params.source` を渡し、ライブラリ音源は `{"kind":"library","instrumentId":"builtin:<presetId>"}` または `user:<id>`、VST3は `{"kind":"vst3","pluginPath":"<absolute-path>"}` で選ぶ。VST3はHostのカタログで音源として検証済みのものを指定する。準備・検証・保存の失敗では空のトラックを残さず、成功時は `createdEntityIds.tracks` と `createdEntityIds.devices` で生成IDを返す。既存トラックへの割り当ては同じツールの `apply` または `vst3_set` を使う。
 
-履歴は `history` ツールで扱う。`list` は今の版とscore baseを含む版の一覧を返す。`diff` アクションは2つの版の曲の中身を比べ、トラックごとに、変わった小節の範囲と項目・音符を返す。比べる版は `from` と `to` に版の番号か `head`・`scoreBase`・`previous`（`from` だけ）で指定する。`from: "scoreBase", to: "head"` はscore.yamlにまだない変更をScore上の位置つきで返すので、人やAgentが加えた変更を確かめるときや、YAMLへ反映する前に何が違うかを知りたいときに使う。`from` の版がScoreから作られた版なら、消した音符と変えた音符には、Scoreのどこに書かれていたかも付く。比べるのは曲の中身だけで、作業状態は比べない。`restore` は指定した版（直線上の版かscore base）の曲の中身を新しい版として積み直し、`undo` / `redo` は直線の上を移動する。履歴はProjectと一緒に保存されるため、Hostを起動し直しても続きから戻せる。CLIとMCPからの確定はAgentとして記録される。
+履歴は `history` ツールで扱う。`list` は今の版とscore baseを含む版の一覧を返し、`diff` は2つの版の曲の中身を比べて変わった範囲と項目を返す。`from: "scoreBase", to: "head"` でscore.yamlにまだない変更をScore上の位置つきで得られるため、人の変更や未反映の差分を確かめるときに使う。`restore` は指定した版（直線上の版かscore base）の曲の中身を新しい版として積み直し、`undo` / `redo` は直線の上を移動する。履歴はProjectと一緒に保存されるため、Hostを起動し直しても続きから戻せる。CLIとMCPからの確定はAgentとして記録される。
 
 ScoreにリンクしたProjectでは、`project` の `restore_score` が今の版のScore本文をリンク先のYAMLへ書き戻し、その版をscore baseにする。RiffraがYAMLに書き込むのはこの操作だけである。`rebuild_score` はリンク先のYAMLから作り直して新しい版を積み、捨てた変更は履歴に残るので `history` の `undo` で戻せる。どちらも実行できない場合は理由が `details` に入る。
 

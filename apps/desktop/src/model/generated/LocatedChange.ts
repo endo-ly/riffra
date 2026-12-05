@@ -18,15 +18,7 @@ position?: ScorePosition,
  * Token of the `from` revision's Score body that wrote the removed or
  * modified note.
  */
-location?: ScoreLocation, 
-/**
- * What changed.
- */
-subject: ChangeSubject, 
-/**
- * Whether the subject was added, removed, or modified.
- */
-kind: ChangeKind, 
+location?: ScoreLocation, subject: ChangeSubject, kind: ChangeKind, 
 /**
  * Field-level changes of a modified subject; empty for added and removed subjects.
  */

@@ -1,13 +1,12 @@
 import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { ChangeGroup } from '@/model/generated';
+import { rescaleTick } from '@/model/timebase';
 import { tickToMusicalPosition } from '@/model/time-format';
 import { useSession, useSessionContext } from '@/session/session-context';
-import { historyDiffCacheKey } from '@/session/slices/history';
+import { resolveHistorySelection } from '@/session/slices/history';
+import type { ChangeGroup } from '@/model/generated';
 import { ChangeList } from './ChangeList';
 import styles from './History.module.css';
-import { rescaleTick } from './model/change-label';
-import { buildRevisionRows } from './model/revision-rows';
 import { RevisionList } from './RevisionList';
 
 export function HistoryPanel() {
@@ -61,18 +60,10 @@ export function HistoryPanel() {
     }
   }, [list, headNumber, listLoading, listError, refreshList]);
 
-  const rows = useMemo(
-    () => (list ? buildRevisionRows(list, expandedRuns) : []),
-    [list, expandedRuns],
+  const { rows, selectedRow, activeDiff } = useMemo(
+    () => resolveHistorySelection({ list, expandedRuns, selectedRowId, diffCache }),
+    [list, expandedRuns, selectedRowId, diffCache],
   );
-  const selectedRow = useMemo(
-    () => rows.find((row) => row.id === selectedRowId) ?? null,
-    [rows, selectedRowId],
-  );
-  const activeDiff = useMemo(() => {
-    if (!selectedRow || selectedRow.diff.fromNumber === null) return null;
-    return diffCache[historyDiffCacheKey(selectedRow.diff.fromNumber, selectedRow.diff.to)] ?? null;
-  }, [selectedRow, diffCache]);
 
   useEffect(() => {
     if (

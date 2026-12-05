@@ -13,11 +13,8 @@ use ts_rs::TS;
 pub struct ScoreLocation {
     /// Score field path, such as `melodies.theme`.
     pub path: String,
-    /// One-based line of the token that wrote the note.
     pub line: usize,
-    /// One-based column of the token that wrote the note.
     pub column: usize,
-    /// How the token spells the note.
     pub spelling: Option<String>,
     /// Number of performed notes the same Score token produces.
     pub uses: usize,
@@ -27,13 +24,10 @@ pub struct ScoreLocation {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScorePosition {
-    /// Name of the section the position is in.
     pub section: String,
     /// One-based occurrence of the section in the form.
     pub occurrence: usize,
-    /// One-based bar of the section.
     pub bar: usize,
-    /// Offset from the start of the bar, in sixteenth-note steps.
     pub step: String,
 }
 

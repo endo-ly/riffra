@@ -7,19 +7,7 @@ export type ScoreLocation = {
 /**
  * Score field path, such as `melodies.theme`.
  */
-path: string, 
-/**
- * One-based line of the token that wrote the note.
- */
-line: number, 
-/**
- * One-based column of the token that wrote the note.
- */
-column: number, 
-/**
- * How the token spells the note.
- */
-spelling: string | null, 
+path: string, line: number, column: number, spelling: string | null, 
 /**
  * Number of performed notes the same Score token produces.
  */

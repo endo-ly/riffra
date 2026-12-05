@@ -144,7 +144,7 @@ Mutationでは `result.value.createdEntityIds` に、そのMutationで生成さ�
 | `history redo`                         | 直線の上を1版進む                                                                                                                                   |
 | `history restore <n>`                  | 指定した版（直線上の版か score base）の曲の中身を新しい版として積む。分岐しない                                                                     |
 
-人が Desktop で加えた変更を確かめるときは `history diff` を使う。`--from previous --to head` は直前の版からの変更、`--from score-base --to head` は score.yaml にまだない変更を返す。Score にリンクした Project では、変更に Score 上の位置（セクションの出現・小節・step）が付く。MCP では `history` ツールの `diff`（`history.diff`）に `from`・`to` を渡す。`{"from":"previous","to":"head"}` や `{"from":"scoreBase","to":"head"}` のように指定し、値は版の番号か `head`・`scoreBase`・`previous`（`from` だけ）である。
+人が Desktop で加えた変更を確かめるときは `history diff`（MCP では `history` の `diff`）を使う。直前の変更は `previous` → `head`、score.yaml にまだない変更は `score-base` → `head`（MCP では `scoreBase`）で取れ、Score にリンクした Project では Score 上の位置が付く。
 
 同じ内容になった確定は版を積まない。`session apply` は全体が1つの版として積まれるため、`history undo` でまとめて戻せる。
 

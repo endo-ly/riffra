@@ -65,7 +65,8 @@
 }
 
 .revisionItem {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 38px;
   align-items: center;
   gap: var(--space-1);
   border-radius: var(--radius-sm);

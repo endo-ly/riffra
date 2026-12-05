@@ -1,14 +1,10 @@
+import { sessionEndTick } from '@/model/clip-time';
 import type { ChangeGroup, CreativeSession, HistoryDiff } from '@/model/generated';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import styles from './History.module.css';
-import {
-  formatBarRange,
-  formatGroupSubject,
-  formatGroupSummary,
-  sessionEndTick,
-} from './model/change-label';
+import { formatBarRange, formatGroupSubject, formatGroupSummary } from './model/change-label';
 import type { RevisionRow } from './model/revision-rows';
 
 interface ChangeListProps {
