@@ -222,7 +222,8 @@
             "transposeSemitones": 0,
             "playableNotes": null,
             "keyswitches": []
-          }
+          },
+          "playsOwnScore": false
         },
         "audioClips": [],
         "midiClips": [

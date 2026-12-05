@@ -348,13 +348,15 @@ bool decodeInstrument(const juce::var& value, const juce::String& path, Instrume
     juce::String type;
     if (!tagReader.string("type", type)) return false;
     if (type == "vst3") {
-        ContractReader reader(value, path, {"type", "id", "path", "state", "midi"}, error);
+        ContractReader reader(value, path, {"type", "id", "path", "state", "midi", "playsOwnScore"},
+                              error);
         juce::String actualType;
         Vst3InstrumentSpec instrument;
         juce::var state, midi;
         if (!reader.string("type", actualType) || actualType != type ||
             !reader.string("id", instrument.id) || !reader.string("path", instrument.path) ||
-            !reader.object("state", state) || !reader.object("midi", midi) || !reader.finish())
+            !reader.object("state", state) || !reader.object("midi", midi) ||
+            !reader.boolean("playsOwnScore", instrument.playsOwnScore) || !reader.finish())
             return false;
         if (!decodePluginStateValue(state, child(path, "state"), instrument.state, error))
             return false;

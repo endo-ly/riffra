@@ -89,6 +89,7 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     EXPECT_TRUE(full.graph.tracks[2].instrument.has_value());
     EXPECT_FALSE(
         std::get<Vst3InstrumentSpec>(*full.graph.tracks[2].instrument).state.stateData.has_value());
+    EXPECT_FALSE(std::get<Vst3InstrumentSpec>(*full.graph.tracks[2].instrument).playsOwnScore);
 
     OfflineRenderRequestSpec render;
     error.clear();

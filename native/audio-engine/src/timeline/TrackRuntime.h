@@ -269,7 +269,12 @@ public:
     static constexpr double idleSuspendTailLimitSeconds = 2.0;
     static constexpr float idleSuspendSilencePeak = 1.0e-6f;
 
-    void prepareIdleSuspension() noexcept {
+    void prepareIdleSuspension(const bool enabled = true) noexcept {
+        if (!enabled) {
+            idleSuspendSilentSamples = 0;
+            resetIdleSuspension();
+            return;
+        }
         const auto sampleRate = std::max(1.0, outputSampleRate);
         const auto hold = static_cast<std::int64_t>(std::ceil(idleSuspendHoldSeconds * sampleRate));
         const auto tailLimit =

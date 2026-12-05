@@ -291,6 +291,7 @@ fn project_instrument(
                     path: plugin.path.clone(),
                     state,
                     midi: instrument.midi.clone(),
+                    plays_own_score: resources.own_score_plugin_paths.contains(&plugin.path),
                 }
             })
         }
@@ -767,7 +768,10 @@ mod tests {
         );
         assert!(matches!(
             graph.tracks[1].instrument,
-            Some(GraphInstrument::Vst3 { .. })
+            Some(GraphInstrument::Vst3 {
+                plays_own_score: false,
+                ..
+            })
         ));
         assert!(matches!(
             graph.tracks[2].instrument,
@@ -777,6 +781,13 @@ mod tests {
         let mut own_score_resources = projection_resources;
         own_score_resources.own_score_plugin_paths = HashSet::from(["instrument.vst3".to_owned()]);
         let (own_score, _) = project_graph(&session, &own_score_resources);
+        assert!(matches!(
+            own_score.tracks[1].instrument,
+            Some(GraphInstrument::Vst3 {
+                plays_own_score: true,
+                ..
+            })
+        ));
         let clip = &own_score.tracks[1].midi_clips[0];
         assert!(clip.notes.is_empty());
         assert_eq!(clip.events.len(), 3);

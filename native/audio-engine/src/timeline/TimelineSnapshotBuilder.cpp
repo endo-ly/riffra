@@ -829,8 +829,12 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                     std::max(track.runtime->midiEventCapacity, kSharedDeviceMidiCapacity), error))
                 return false;
         }
+        const auto* vst3Instrument = track.instrument.has_value()
+                                         ? std::get_if<Vst3InstrumentSpec>(&*track.instrument)
+                                         : nullptr;
+        const auto playsOwnScore = vst3Instrument != nullptr && vst3Instrument->playsOwnScore;
         track.runtime->pluginTailSamples = track.runtime->totalPluginTailSamples();
-        track.runtime->prepareIdleSuspension();
+        track.runtime->prepareIdleSuspension(!playsOwnScore);
     }
     const auto chainsEnd = Clock::now();
 

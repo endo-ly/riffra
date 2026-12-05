@@ -171,6 +171,7 @@ pub(crate) enum GraphInstrument {
         path: String,
         state: GraphPluginState,
         midi: riffra_core::InstrumentMidiSettings,
+        plays_own_score: bool,
     },
     Internal {
         id: String,
@@ -478,6 +479,7 @@ mod tests {
                 path: "plugins/instrument.vst3".into(),
                 state: state(None, false),
                 midi: Default::default(),
+                plays_own_score: false,
             }),
             Vec::new(),
         );

@@ -149,6 +149,7 @@ struct Vst3InstrumentSpec final {
     juce::String path;
     PluginStateSpec state;
     InstrumentMidiSpec midi;
+    bool playsOwnScore = false;
     bool operator==(const Vst3InstrumentSpec&) const = default;
 };
 

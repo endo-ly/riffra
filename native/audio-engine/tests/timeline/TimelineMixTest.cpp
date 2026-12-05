@@ -1037,6 +1037,48 @@ TEST(TimelineEngineTest, SuspendsSilentRealtimeTrackAndWakesOnMidi) {
     EXPECT_GT(juce::FloatVectorOperations::findMaximum(left.data(), kBlockSamples), 0.01f);
 }
 
+TEST(TimelineEngineTest, KeepsOwnScoreRealtimeTrackActiveThroughSilence) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    constexpr int kBlockSamples = 256;
+    constexpr double kHoldSamples = TrackRuntime::idleSuspendHoldSeconds * 48'000.0;
+    constexpr int kHoldBlocks = static_cast<int>(kHoldSamples / kBlockSamples) + 1;
+    TimelineEngine engine;
+    juce::String error;
+    InstrumentTrace instrumentTrace;
+    std::vector<int> effectOrder;
+    ASSERT_TRUE(installSilentInstrumentTrack(engine, formats, "track:own-score", kBlockSamples,
+                                             instrumentTrace, effectOrder, error))
+        << error.toStdString();
+    auto ownScoreSnapshot = makeInstrumentSnapshot("track:own-score");
+    ownScoreSnapshot.graph.tracks.front().instrument =
+        Vst3InstrumentSpec{"instrument:idle", "test-instrument.vst3", {}, {}, true};
+    ASSERT_TRUE(loadTestSnapshot(engine, ownScoreSnapshot, formats, 48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    std::array<float, kBlockSamples> left{};
+    std::array<float, kBlockSamples> right{};
+    const std::array<float*, 2> outputChannels{left.data(), right.data()};
+
+    // Act: render silence past the idle-suspend hold window with no incoming MIDI,
+    // then render additional silent blocks.
+    ASSERT_TRUE(engine.play());
+    const auto mixSilence = [&] {
+        left.fill(0.0f);
+        right.fill(0.0f);
+        engine.mix(outputChannels.data(), 2, kBlockSamples);
+    };
+    for (int block = 0; block < kHoldBlocks + 8; ++block) mixSilence();
+    const auto afterHoldInstrumentBlocks = instrumentTrace.processBlockCount;
+    const auto afterHoldEffectBlocks = effectOrder.size();
+    constexpr int kExtraBlocks = 8;
+    for (int block = 0; block < kExtraBlocks; ++block) mixSilence();
+
+    // Assert: own-score instruments keep processing every block past the hold window.
+    EXPECT_EQ(instrumentTrace.processBlockCount, afterHoldInstrumentBlocks + kExtraBlocks);
+    EXPECT_EQ(effectOrder.size(), afterHoldEffectBlocks + static_cast<std::size_t>(kExtraBlocks));
+}
+
 TEST(TimelineEngineTest, RendersEveryIdleOfflineBlockWithoutSuspending) {
     // Arrange
     juce::AudioFormatManager formats;
