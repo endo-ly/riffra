@@ -632,11 +632,21 @@ void TimelineEngine::mixProductionOutput(PreparedTimeline& prepared, float* cons
                                      sampleCount);
     }
     for (auto& route : mixer.busRoutes) route->mix(sampleCount, rangeStart, playing);
-    const auto position = prepared.transportAt(rangeStart - mixer.masterInputLatency, playing);
-    mixer.masterEffects->process(
-        mixer.masterInput.getArrayOfReadPointers(), 2, mixer.masterOutput.getArrayOfWritePointers(),
-        2, sampleCount, nullptr, mixer.masterDeviceAutomation,
-        rangeStart - mixer.masterInputLatency, playing, &mixer.masterEffectAlignment, &position);
+    const auto masterPending = mixer.masterEffects->hasPendingActivity() ||
+                               mixer.masterEffects->hasSidechainInput() ||
+                               !mixer.masterDeviceAutomation.empty();
+    if (mixer.masterIdleSuspension.requiresProcessing(masterPending, mixer.masterInput,
+                                                      sampleCount)) {
+        const auto position = prepared.transportAt(rangeStart - mixer.masterInputLatency, playing);
+        mixer.masterEffects->process(mixer.masterInput.getArrayOfReadPointers(), 2,
+                                     mixer.masterOutput.getArrayOfWritePointers(), 2, sampleCount,
+                                     nullptr, mixer.masterDeviceAutomation,
+                                     rangeStart - mixer.masterInputLatency, playing,
+                                     &mixer.masterEffectAlignment, &position);
+        mixer.masterIdleSuspension.observe(sampleCount, masterPending, mixer.masterOutput);
+    } else {
+        mixer.masterOutput.clear(0, sampleCount);
+    }
     for (int channel = 0; channel < std::min(2, channelCount); ++channel) {
         if (outputChannels[channel] != nullptr)
             juce::FloatVectorOperations::add(outputChannels[channel] + destinationStart,
@@ -765,7 +775,9 @@ void TimelineEngine::mix(const float* const* inputChannels, const int inputChann
                          float* const* outputChannels, const int channelCount,
                          const int sampleCount) noexcept {
     for (auto& capture : outputCaptures) capture->output.clear(0, sampleCount);
+    pool->beginDispatch();
     mixActiveGraph(inputChannels, inputChannelCount, outputChannels, channelCount, sampleCount);
+    pool->endDispatch();
     publishFrame(realtime);
 }
 
@@ -832,7 +844,13 @@ void TimelineEngine::mixActiveGraph(const float* const* inputChannels, const int
         if (rangeSamples <= 0) return;
         for (int offset = 0; offset < rangeSamples;) {
             const auto chunk = std::min(rangeSamples - offset, active->preparedBlockSize);
-            for (auto& track : active->tracks) track->runtime->postEffectClipBuffer.clear(0, chunk);
+            for (auto& track : active->tracks) {
+                auto& runtime = *track->runtime;
+                runtime.postEffectClipBuffer.clear(0, chunk);
+                runtime.trackOutputBuffer.clear(0, chunk);
+                if (runtime.needsPreFaderOutput) runtime.preFaderOutputBuffer.clear(0, chunk);
+                if (runtime.needsRoutedOutput) runtime.routedOutputBuffer.clear(0, chunk);
+            }
             processLiveAudioTracks(*active, inputChannels, inputChannelCount, rangeStart + offset,
                                    destinationStart + offset, chunk);
             processLiveInstrumentTracks(*active, outputChannels, channelCount, rangeStart + offset,

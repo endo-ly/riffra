@@ -983,7 +983,7 @@ TEST(TimelineEngineTest, SuspendsSilentRealtimeTrackAndWakesOnMidi) {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     constexpr int kBlockSamples = 256;
-    constexpr double kHoldSamples = TrackRuntime::idleSuspendHoldSeconds * 48'000.0;
+    constexpr double kHoldSamples = IdleSuspension::holdSeconds * 48'000.0;
     constexpr int kHoldBlocks = static_cast<int>(kHoldSamples / kBlockSamples) + 1;
     TimelineEngine engine;
     juce::String error;
@@ -1042,7 +1042,7 @@ TEST(TimelineEngineTest, KeepsOwnScoreRealtimeTrackActiveThroughSilence) {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     constexpr int kBlockSamples = 256;
-    constexpr double kHoldSamples = TrackRuntime::idleSuspendHoldSeconds * 48'000.0;
+    constexpr double kHoldSamples = IdleSuspension::holdSeconds * 48'000.0;
     constexpr int kHoldBlocks = static_cast<int>(kHoldSamples / kBlockSamples) + 1;
     TimelineEngine engine;
     juce::String error;
@@ -1079,12 +1079,67 @@ TEST(TimelineEngineTest, KeepsOwnScoreRealtimeTrackActiveThroughSilence) {
     EXPECT_EQ(effectOrder.size(), afterHoldEffectBlocks + static_cast<std::size_t>(kExtraBlocks));
 }
 
+TEST(TimelineEngineTest, StoppedBlocksProcessOnlyLiveTracks) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    constexpr int kBlockSamples = 256;
+    auto snapshot = makeTestSnapshot();
+    snapshot.graph.tracks = {makeInstrumentTrack("track:idle-a"),
+                             makeInstrumentTrack("track:idle-b"),
+                             makeInstrumentTrack("track:midi")};
+    auto monitored = makeAudioTrack("track:monitored");
+    monitored.monitorInput = true;
+    monitored.audioInput = AudioInputSpec{0};
+    snapshot.graph.tracks.push_back(monitored);
+    TimelineEngine engine;
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, kBlockSamples, error))
+        << error.toStdString();
+    std::array<ProcessorTrace, 4> traces;
+    for (std::size_t index = 0; index < traces.size(); ++index)
+        ASSERT_TRUE(TimelineEngineTestPeer::installTrackChainDevice(
+            engine, snapshot.graph.tracks[index].id, "effect:stopped",
+            std::make_unique<TestProcessor>(traces[index]), 48'000.0, kBlockSamples, error))
+            << error.toStdString();
+    InstrumentTrace instrumentTrace;
+    auto rack = PluginRackTestPeer::installInstrument(
+        std::make_unique<TestInstrumentProcessor>(instrumentTrace), 48'000.0, kBlockSamples, error);
+    ASSERT_NE(rack, nullptr) << error.toStdString();
+    ASSERT_TRUE(TimelineEngineTestPeer::installTrackInstrument(engine, "track:midi",
+                                                               "instrument:midi", std::move(rack)));
+    ASSERT_EQ(
+        engine.enqueueTargetedMidi("track:midi", juce::MidiMessage::noteOn(1, 60, 0.8f), error),
+        RealtimeRequest::accepted)
+        << error.toStdString();
+    std::array<float, kBlockSamples> left{};
+    std::array<float, kBlockSamples> right{};
+    const std::array<float*, 2> outputChannels{left.data(), right.data()};
+
+    // Act: the transport never leaves the stopped state.
+    engine.mix(outputChannels.data(), 2, kBlockSamples);
+
+    // Assert: only the live MIDI and monitored input paths reached the stage.
+    const auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(graph, nullptr);
+    ASSERT_EQ(graph->tracks.size(), 4u);
+    EXPECT_EQ(graph->tracks[0]->runtime->windowProcessingCount, 0u);
+    EXPECT_EQ(graph->tracks[1]->runtime->windowProcessingCount, 0u);
+    EXPECT_EQ(graph->tracks[2]->runtime->windowProcessingCount, 1u);
+    EXPECT_EQ(graph->tracks[3]->runtime->windowProcessingCount, 1u);
+    EXPECT_EQ(traces[0].processBlockCount, 0);
+    EXPECT_EQ(traces[1].processBlockCount, 0);
+    EXPECT_EQ(traces[2].processBlockCount, 1);
+    EXPECT_EQ(traces[3].processBlockCount, 1);
+    EXPECT_EQ(instrumentTrace.processBlockCount, 1);
+}
+
 TEST(TimelineEngineTest, RendersEveryIdleOfflineBlockWithoutSuspending) {
     // Arrange
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     constexpr int kBlockSamples = 256;
-    constexpr double kHoldSamples = TrackRuntime::idleSuspendHoldSeconds * 48'000.0;
+    constexpr double kHoldSamples = IdleSuspension::holdSeconds * 48'000.0;
     constexpr int kHoldBlocks = static_cast<int>(kHoldSamples / kBlockSamples) + 1;
     constexpr int kBlocks = kHoldBlocks + 16;
     TimelineEngine engine(true);

@@ -132,6 +132,7 @@ target_sources(riffra-engine-core PRIVATE
   src/timeline/ArrangementGraph.h
   src/timeline/ControlGraphRegistry.cpp
   src/timeline/ControlGraphRegistry.h
+  src/timeline/IdleSuspension.h
   src/timeline/MetronomeClicks.cpp
   src/timeline/MetronomeClicks.h
   src/timeline/MidiNoteTransform.h

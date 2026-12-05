@@ -120,8 +120,7 @@ private:
 
     [[nodiscard]] bool awaitStage() noexcept {
         const auto poll = owner.stagePollBudget > std::chrono::microseconds::zero();
-        const auto deadline = poll ? std::chrono::steady_clock::now() + owner.stagePollBudget
-                                   : std::chrono::steady_clock::time_point{};
+        auto deadline = std::chrono::steady_clock::time_point{};
         std::size_t pauses = 0;
         for (;;) {
             const auto current = state.load(std::memory_order_acquire);
@@ -133,12 +132,22 @@ private:
                 continue;
             }
             if (current == State::stopping) return false;
-            if (!poll || (++pauses % kPausesPerClockCheck == 0 &&
-                          std::chrono::steady_clock::now() >= deadline)) {
+            // Poll only while a dispatch is open, and restart the budget after each park.
+            if (!poll || !owner.dispatchActive.load(std::memory_order_acquire)) {
+                pauses = 0;
+                state.wait(State::idle, std::memory_order_relaxed);
+                continue;
+            }
+            if (pauses == 0) {
+                deadline = std::chrono::steady_clock::now() + owner.stagePollBudget;
+            } else if (pauses % kPausesPerClockCheck == 0 &&
+                       std::chrono::steady_clock::now() >= deadline) {
+                pauses = 0;
                 state.wait(State::idle, std::memory_order_relaxed);
                 continue;
             }
             cpuRelax();
+            ++pauses;
         }
     }
 
@@ -172,6 +181,24 @@ TrackProcessingPool::~TrackProcessingPool() {
     for (auto& worker : workers) worker->waitForThreadToExit(-1);
 }
 
+namespace {
+
+void processMixerChannel(MixerChannel& channel, const TrackStageJob& job) noexcept {
+    const auto position =
+        job.graph->transportAt(job.rangeStart - channel.inputLatency, job.playing);
+    channel.process(job.sampleCount, job.rangeStart, job.playing, &position);
+}
+
+}  // namespace
+
+void TrackProcessingPool::beginDispatch() noexcept {
+    dispatchActive.store(true, std::memory_order_release);
+}
+
+void TrackProcessingPool::endDispatch() noexcept {
+    dispatchActive.store(false, std::memory_order_release);
+}
+
 void TrackProcessingPool::prepareDispatchOrder(const std::span<Track* const> stage) noexcept {
     dispatch = {};
     if (stage.size() < 2 || stage.size() > dispatchOrder.size()) return;
@@ -201,14 +228,15 @@ void TrackProcessingPool::processAvailableTracks() noexcept {
         const auto rank = nextTrack.fetch_add(1, std::memory_order_relaxed);
         if (rank >= count) return;
         const auto index = currentDispatch.empty() ? rank : currentDispatch[rank].index;
-        if (currentChannels.empty())
-            processTrackStage(*currentTracks[index], currentJob);
-        else {
+        if (currentChannels.empty()) {
+            auto& track = *currentTracks[index];
+            if (currentJob.kind == TrackStageKind::live && !track.runtime->requiresLiveProcessing())
+                continue;
+            processTrackStage(track, currentJob);
+        } else {
             auto& channel = *currentChannels[index];
-            const auto position = currentJob.graph->transportAt(
-                currentJob.rangeStart - channel.inputLatency, currentJob.playing);
-            channel.process(currentJob.sampleCount, currentJob.rangeStart, currentJob.playing,
-                            &position);
+            if (!channel.requiresProcessing(currentJob.sampleCount)) continue;
+            processMixerChannel(channel, currentJob);
         }
     }
 }
@@ -219,8 +247,23 @@ void TrackProcessingPool::run(const std::span<Track* const> currentTracks,
     tracks = currentTracks;
     channels = {};
     job = currentJob;
+    dispatch = {};
+    auto activeCount = currentTracks.size();
+    std::size_t firstActive = 0;
+    if (currentJob.kind == TrackStageKind::live) {
+        activeCount = 0;
+        for (std::size_t index = 0; index < currentTracks.size(); ++index) {
+            if (!currentTracks[index]->runtime->requiresLiveProcessing()) continue;
+            if (activeCount++ == 0) firstActive = index;
+        }
+        if (activeCount == 0) return;
+    }
+    if (activeCount == 1) {
+        processTrackStage(*currentTracks[firstActive], currentJob);
+        return;
+    }
     prepareDispatchOrder(currentTracks);
-    execute(currentTracks.size());
+    execute(activeCount);
 }
 
 void TrackProcessingPool::runMixer(const std::span<MixerChannel* const> currentChannels,
@@ -234,11 +277,25 @@ void TrackProcessingPool::runMixer(const std::span<MixerChannel* const> currentC
     job.rangeStart = rangeStart;
     job.playing = playing;
     job.graph = &graph;
-    execute(currentChannels.size());
+    std::size_t activeCount = 0;
+    std::size_t firstActive = 0;
+    for (std::size_t index = 0; index < currentChannels.size(); ++index) {
+        if (!currentChannels[index]->requiresProcessing(sampleCount)) {
+            currentChannels[index]->output.clear(0, sampleCount);
+            continue;
+        }
+        if (activeCount++ == 0) firstActive = index;
+    }
+    if (activeCount == 0) return;
+    if (activeCount == 1) {
+        processMixerChannel(*currentChannels[firstActive], job);
+        return;
+    }
+    execute(activeCount);
 }
 
-void TrackProcessingPool::execute(const std::size_t count) noexcept {
-    const auto workerCount = std::min(workers.size(), count - 1);
+void TrackProcessingPool::execute(const std::size_t activeCount) noexcept {
+    const auto workerCount = std::min(workers.size(), activeCount - 1);
     nextTrack.store(0, std::memory_order_relaxed);
     for (std::size_t index = 0; index < workerCount; ++index) workers[index]->offerWork();
     processAvailableTracks();
@@ -265,9 +322,10 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
         }
         const auto inputActive =
             job.allowIdleSuspend && runtime.playbackInputActive(job.sampleCount);
-        const auto skipProcessing = job.allowIdleSuspend && runtime.idleSuspended && !inputActive;
+        const auto skipProcessing =
+            job.allowIdleSuspend && runtime.idleSuspension.suspended() && !inputActive;
         if (!skipProcessing) {
-            if (runtime.idleSuspended) runtime.resetIdleSuspension();
+            if (runtime.idleSuspension.suspended()) runtime.resetIdleSuspension();
             if (runtime.instrumentTrack)
                 TimelineEngine::processInstrumentTrack(*job.graph, track, job.sampleCount,
                                                        &runtime.midiBuffer, job.rangeStart);
