@@ -105,8 +105,17 @@ impl Arrangement {
 
     fn rescale_ticks(&mut self, ppq: u32) -> Result<(), DomainError> {
         let previous_ppq = self.timebase.ppq;
-        let scale = |tick: &mut u64| -> Result<(), DomainError> {
-            *tick = super::timeline::rescale_tick(*tick, previous_ppq, ppq)?;
+        self.map_ticks(|tick| super::timeline::rescale_tick(tick, previous_ppq, ppq))
+    }
+
+    /// Replaces every musical tick the Arrangement stores, including the
+    /// positions of its tempo and meter maps, with `map(tick)`.
+    pub(crate) fn map_ticks<E>(
+        &mut self,
+        mut map: impl FnMut(u64) -> Result<u64, E>,
+    ) -> Result<(), E> {
+        let mut scale = |tick: &mut u64| -> Result<(), E> {
+            *tick = map(*tick)?;
             Ok(())
         };
         for change in &mut self.timebase.tempo_changes {
