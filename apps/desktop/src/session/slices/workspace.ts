@@ -64,7 +64,7 @@ const initialLower = (): LowerAreaState => ({
 });
 const initialPresentation = () => ({
   viewMode: 'edit' as const,
-  showcaseColorMode: 'harmony' as const,
+  showcaseColorMode: 'track' as const,
   showcaseFrame: 'free' as const,
   showcaseClean: false,
 });

@@ -180,8 +180,8 @@ Score YAML から Project を作ると、Project はそのファイルへリン�
 - `project import-score <path>`: YAML を新しい Project として読み込み、リンクする。`--bind ID=DEFINITION` で外部楽器の Definition を結び付ける
 - `project rebuild-score [--path PATH] [--bind ID=DEFINITION]`: アクティブな Project をリンク先の YAML で更新する。`--path` を省略するとリンク先を読む
 - `project export-score <path> [--link]`: アクティブな Project を Score の曲フォルダとして書き出す。`--link` を付けると書き出した YAML を Project の正本にする。リンク済みの Project と、表現できない内容が1件でもある Project はリンクしない。表現できない内容は書き出さずに `omissions` として返す
-- `project export-visual <path>`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む
-  - 完成 WAV は `render start --output-path <path>/master.wav` で同じフォルダへ書き出せる。データと音がずれないよう、2 つの間に Project を編集しない
+- `project export-visual <path> [--with-audio]`: アクティブな Project の可視化データ（`visual.json`）と、それを描くレンダラー（`visual-renderer.js`）を新しいフォルダへ書き出す。フォルダは存在してはならない。時刻は曲頭からの秒で、テンポ・拍子・拍・区間と調・コード進行・トラック分類・実際に鳴るノート・ドラムレーンを含む
+  - `--with-audio`（`--attach` 専用）を付けると、同じフォルダへ `master.wav` も書き出して完了まで待つ。単独で書き出すときは `render start --output-path <path>/master.wav` を使い、2 つの間に Project を編集しない
   - 動画にするとき:
     - `visual-renderer.js` を ES モジュールとして import し、`createStudioConsoleTheme()` の `mount` が解決するのを待ってから、各フレームで `render(snapshot, t, { colorMode, layout })` を呼ぶ。描画は `t` だけで決まる
     - Showcase と同じ見た目にするには、`16:9` は 1920 × 1080、`9:16` は 1080 × 1920 の要素に `mount` する

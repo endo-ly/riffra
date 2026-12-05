@@ -1951,6 +1951,9 @@ pub struct ProjectExportArgs {
 pub struct ProjectExportVisualArgs {
     /// Folder to create; it must not exist.
     pub path: PathBuf,
+    /// Also render the full arrangement to `master.wav` inside the folder and wait for completion (requires --attach).
+    #[arg(long)]
+    pub with_audio: bool,
 }
 
 #[derive(Debug, Args)]
@@ -4808,10 +4811,28 @@ mod tests {
             ])
             .unwrap(),
         );
+        let with_audio = Cli::try_parse_from([
+            "riffra",
+            "--attach",
+            "project",
+            "export-visual",
+            folder.to_str().unwrap(),
+            "--with-audio",
+        ])
+        .unwrap();
 
         // Assert
         assert_eq!(export.name, "project.export-visual");
         assert_eq!(export.params, json!({"path": folder}));
+        assert!(matches!(
+            with_audio.command,
+            Some(CliCommand::Project {
+                command: ProjectCommand::ExportVisual(ProjectExportVisualArgs {
+                    with_audio: true,
+                    ..
+                })
+            })
+        ));
     }
 
     #[test]

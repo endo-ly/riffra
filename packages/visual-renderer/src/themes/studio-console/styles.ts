@@ -275,13 +275,16 @@ export const STUDIO_CONSOLE_STYLES = `${STUDIO_CONSOLE_FONT_FACES}
 }
 
 .sc-root[data-layout="9:16"] .sc-color-key {
+  width: 100%;
   padding-top: 0;
   border-top: 0;
 }
 
 .sc-root[data-layout="9:16"] .sc-legend {
   flex-direction: row;
-  gap: 22px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 18px;
 }
 
 .sc-root[data-layout="9:16"] .sc-legend-item {

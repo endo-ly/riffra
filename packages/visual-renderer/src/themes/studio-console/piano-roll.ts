@@ -56,10 +56,10 @@ export class PianoRollView {
         : new ResizeObserver((entries) => {
             const entry = entries[0];
             if (!entry) return;
-            this.canvasSize = {
-              width: Math.max(1, Math.round(entry.contentRect.width)),
-              height: Math.max(1, Math.round(entry.contentRect.height)),
-            };
+            const width = Math.round(entry.contentRect.width);
+            const height = Math.round(entry.contentRect.height);
+            if (width <= 0 || height <= 0) return;
+            this.canvasSize = { width, height };
             this.requestRender();
             this.markMeasured();
           });

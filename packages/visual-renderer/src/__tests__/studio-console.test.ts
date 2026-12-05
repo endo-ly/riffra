@@ -211,6 +211,40 @@ describe('studio-console theme', () => {
     theme.unmount();
   });
 
+  it('ignores zero-sized ResizeObserver measurements until a positive size arrives', async () => {
+    // Arrange
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    let reportSize: ((sizes: ReportedSize[]) => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        disconnect = vi.fn();
+        constructor(callback: (sizes: ReportedSize[]) => void) {
+          reportSize = callback;
+        }
+      },
+    );
+    const theme = createStudioConsoleTheme();
+    const settled = vi.fn();
+
+    // Act
+    const mounted = theme.mount(container, buildFixture()).then(settled);
+    reportSize?.([{ contentRect: { width: 0, height: 0 } }]);
+    await Promise.resolve();
+    await Promise.resolve();
+    const settledAfterZero = settled.mock.calls.length;
+    reportSize?.([{ contentRect: { width: 640, height: 360 } }]);
+    await mounted;
+
+    // Assert
+    expect(settledAfterZero).toBe(0);
+    expect(settled).toHaveBeenCalledOnce();
+
+    theme.unmount();
+  });
+
   it('resolves mount when it is unmounted before the timeline is ever measured', async () => {
     // Arrange
     const container = document.createElement('div');

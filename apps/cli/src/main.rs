@@ -17,12 +17,12 @@ use riffra_control::{
 };
 use riffra_runtime::Dispatcher;
 use riffra_runtime::api::output::{BackgroundJobStatus, ControlOutput};
-use riffra_runtime::api::params::EmptyParams;
+use riffra_runtime::api::params::{EmptyParams, RenderOptions, RenderRange, RenderStartParams};
 use riffra_runtime::api::{
     CanonicalCommand, ControlCommand, RuntimeCommand, compact_agent_response,
 };
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
@@ -144,6 +144,15 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
     if job_auto_wait && !attach {
         return Err("--wait requires --attach".into());
     }
+    let export_visual_with_audio = matches!(
+        cli.command.as_ref(),
+        Some(CliCommand::Project {
+            command: args::ProjectCommand::ExportVisual(args),
+        }) if args.with_audio
+    );
+    if export_visual_with_audio && !attach {
+        return Err("--with-audio requires --attach".into());
+    }
     if is_host_list {
         if interactive {
             return Err("host list cannot be combined with --interactive".into());
@@ -233,20 +242,11 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
             None,
         )?;
         if job_auto_wait && response.ok {
-            let job_id = match response
-                .result
-                .clone()
-                .and_then(|result| ControlOutput::try_from(result).ok())
-            {
-                Some(ControlOutput::Job(Some(
-                    BackgroundJobStatus::Render { id, .. }
-                    | BackgroundJobStatus::RenderStems { id, .. }
-                    | BackgroundJobStatus::RenderCapture { id, .. }
-                    | BackgroundJobStatus::AnalysisLevels { id, .. },
-                ))) => id,
-                _ => return Err("response did not contain the expected job".into()),
-            };
+            let job_id = extract_job_id(&response)?;
             return wait_and_write_job(&attached, &job_id, None);
+        }
+        if export_visual_with_audio && response.ok {
+            render_visual_export_audio(&attached, &response)?;
         }
         let response = annotate_batch_error(response, batch_operation_lines.as_deref());
         let response = save_plugin_state_response(plugin_state_output.as_deref(), response)?;
@@ -302,6 +302,62 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         return write_audio_diagnostics(&response, json).map_err(RunFailure::Local);
     }
     write_response(&compact_agent_response(response)).map_err(RunFailure::Local)
+}
+
+fn extract_job_id(response: &ControlResponse) -> Result<String, RunFailure> {
+    match response
+        .result
+        .clone()
+        .and_then(|result| ControlOutput::try_from(result).ok())
+    {
+        Some(ControlOutput::Job(Some(
+            BackgroundJobStatus::Render { id, .. }
+            | BackgroundJobStatus::RenderStems { id, .. }
+            | BackgroundJobStatus::RenderCapture { id, .. }
+            | BackgroundJobStatus::AnalysisLevels { id, .. },
+        ))) => Ok(id),
+        _ => Err("response did not contain the expected job".into()),
+    }
+}
+
+fn render_visual_export_audio(
+    attached: &AttachedBackend,
+    export_response: &ControlResponse,
+) -> Result<(), RunFailure> {
+    let exported_path = match export_response
+        .result
+        .clone()
+        .and_then(|result| ControlOutput::try_from(result).ok())
+    {
+        Some(ControlOutput::VisualExport(exported)) => exported.path,
+        _ => return Err("response did not contain the expected visual export".into()),
+    };
+    let output_path = PathBuf::from(exported_path)
+        .join("master.wav")
+        .to_string_lossy()
+        .into_owned();
+    let render_command = ControlCommand::Runtime(RuntimeCommand::RenderStart(RenderStartParams {
+        options: Some(RenderOptions {
+            range: RenderRange::EntireArrangement,
+            normalize: false,
+            track_id: None,
+            render_mode: None,
+            output_path: Some(output_path),
+        }),
+    }));
+    let render_response = attached.request(ONE_SHOT_REQUEST_ID.into(), render_command, None)?;
+    if !render_response.ok {
+        return Err(RunFailure::Protocol(Box::new(render_response)));
+    }
+    let job_id = extract_job_id(&render_response)?;
+    let waited = attached.wait_for_job(&job_id, None)?;
+    if !waited.response.ok {
+        return Err(RunFailure::Protocol(Box::new(waited.response)));
+    }
+    if !waited.completed {
+        return Err(RunFailure::Job(Box::new(waited.response)));
+    }
+    Ok(())
 }
 
 fn wait_and_write_job(
