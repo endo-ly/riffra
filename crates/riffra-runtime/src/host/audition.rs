@@ -145,7 +145,13 @@ impl HostState {
             }
         };
         let canonical = mutation.canonical;
-        let work = audition_work(&canonical.work, session.arrangement.timebase.ppq)?;
+        let work = match audition_work(&canonical.work, session.arrangement.timebase.ppq) {
+            Ok(work) => work,
+            Err(error) => {
+                self.abort_audition(replaced);
+                return Err(error);
+            }
+        };
         let audition = Audition {
             revision,
             range,
