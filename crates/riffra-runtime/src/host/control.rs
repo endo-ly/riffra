@@ -219,6 +219,8 @@ impl HostState {
                     crate::api::output::PluginRole::Instrument,
                 )
                 .map_err(super::control::command_error)?;
+                // A plugin edit prepares its graph in place of the audition.
+                self.end_audition();
                 session_adapter::set_track_vst3_instrument(
                     &mut context,
                     &params.track_id,
@@ -236,6 +238,8 @@ impl HostState {
                     crate::api::output::PluginRole::Effect,
                 )
                 .map_err(super::control::command_error)?;
+                // A plugin edit prepares its graph in place of the audition.
+                self.end_audition();
                 session_adapter::add_effect(&mut context, &params.owner, &path.to_string_lossy())
             }
             CanonicalCommand::EffectRemove(params) => {
@@ -275,6 +279,8 @@ impl HostState {
                 session_adapter::disable_missing_plugin(&mut context, &params.device_id)
             }
             CanonicalCommand::MissingReplacePlugin(params) => {
+                // A plugin edit prepares its graph in place of the audition.
+                self.end_audition();
                 session_adapter::replace_missing_track_plugin(
                     &mut context,
                     &params.device_id,

@@ -618,13 +618,13 @@ mod tests {
     }
 
     #[test]
-    fn an_audition_ends_when_it_is_stopped_another_revision_arrives_recording_starts_or_the_runtime_is_reprojected()
+    fn an_audition_ends_when_it_is_stopped_another_revision_arrives_recording_starts_a_plugin_is_loaded_or_the_runtime_is_reprojected()
      {
         // Arrange
         let root = temp_root("endings");
         let state = host(&root);
         type Trigger = fn(&Arc<HostState>);
-        let triggers: [(&str, Trigger); 5] = [
+        let triggers: [(&str, Trigger); 6] = [
             ("stop", |state| state.end_audition()),
             ("another revision", |state| {
                 let mut canonical = state.canonical().unwrap();
@@ -639,6 +639,21 @@ mod tests {
                         RequestOrigin::Agent,
                         "record.start",
                         serde_json::json!({}),
+                    )
+                    .with_expected_project_id(project_id),
+                );
+            }),
+            ("a plugin edit", |state| {
+                let project_id = state.canonical().unwrap().project_id;
+                let _ = state.dispatch_request(
+                    ControlRequest::new(
+                        "audition-plugin",
+                        RequestOrigin::Agent,
+                        "effect.add",
+                        serde_json::json!({
+                            "owner": {"kind": "master"},
+                            "pluginPath": "missing.vst3",
+                        }),
                     )
                     .with_expected_project_id(project_id),
                 );

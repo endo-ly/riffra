@@ -576,10 +576,8 @@ impl Machine {
         now: Instant,
         effects: &mut Vec<Effect>,
     ) -> CanonicalSubmit {
-        match kind {
-            SubmitKind::Audition => self.audition = Some(projection.clone()),
-            SubmitKind::Candidate => self.audition = None,
-            SubmitKind::Canonical => {}
+        if kind == SubmitKind::Audition {
+            self.audition = Some(projection.clone());
         }
         if kind == SubmitKind::Canonical {
             self.canonical = Some(CanonicalIntent {
