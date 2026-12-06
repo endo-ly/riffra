@@ -1,5 +1,8 @@
 import type { HistoryList, Origin, RevisionMeta, RevisionRef } from '@/model/generated';
 
+/** The row of changes in the head that the linked Score file does not have. */
+export const UNREFLECTED_ROW_ID = 'unreflected';
+
 export interface RevisionRow {
   /** `rev:<number>` for single rows, `run:<earliestNumber>` for collapsed runs. */
   id: string;
@@ -23,6 +26,19 @@ export interface RevisionRow {
   };
 }
 
+/** Row of changes rather than a revision, so it has no revision fields. */
+export interface UnreflectedRow {
+  id: string;
+  kind: 'unreflected';
+  diff: {
+    from: RevisionRef;
+    to: number;
+    fromNumber: number;
+  };
+}
+
+export type HistoryRow = RevisionRow | UnreflectedRow;
+
 const ORIGIN_LABELS: Record<Origin, string> = {
   person: 'You',
   agent: 'Agent',
@@ -31,6 +47,12 @@ const ORIGIN_LABELS: Record<Origin, string> = {
 
 export function originLabel(origin: Origin): string {
   return ORIGIN_LABELS[origin];
+}
+
+interface HistoryRowsOptions {
+  expandedRuns?: Iterable<string>;
+  /** Whether the head has changes the linked Score file does not have. */
+  unreflected?: boolean;
 }
 
 /**
@@ -122,5 +144,20 @@ export function buildRevisionRows(
     }
   }
 
+  return rows;
+}
+
+/** Builds the rows the History list shows, with the changes not in score.yaml first. */
+export function buildHistoryRows(
+  list: HistoryList,
+  { expandedRuns = [], unreflected = false }: HistoryRowsOptions = {},
+): HistoryRow[] {
+  const rows: HistoryRow[] = buildRevisionRows(list, expandedRuns);
+  if (!unreflected || list.scoreBase === null) return rows;
+  rows.unshift({
+    id: UNREFLECTED_ROW_ID,
+    kind: 'unreflected',
+    diff: { from: 'scoreBase', to: list.head, fromNumber: list.scoreBase.number },
+  });
   return rows;
 }

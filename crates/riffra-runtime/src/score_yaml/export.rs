@@ -8,6 +8,8 @@
 mod performance;
 mod production;
 
+pub(super) use production::{PluginStateWriteError, write_plugin_state_file};
+
 use crate::api::output::ScoreExportOmission;
 use crate::instrument::BuiltInInstrumentCatalog;
 use crate::score::{self, emit};

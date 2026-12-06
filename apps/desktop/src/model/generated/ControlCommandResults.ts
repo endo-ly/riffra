@@ -140,6 +140,8 @@ export type ControlCommandResults = {
   'project.import-score': OutputValue<'projectActivation'>;
   'project.rebuild-score': OutputValue<'scoreRebuild'>;
   'project.restore-score': OutputValue<'scoreRestore'>;
+  'project.score.write-plugin-state': OutputValue<'scoreFileWritten'>;
+  'project.score.write-audio': OutputValue<'scoreAudioWritten'>;
   'music.export-midi': OutputValue<'midiExport'>;
   'project.export': OutputValue<'projectExport'>;
   'project.export-score': OutputValue<'scoreExport'>;

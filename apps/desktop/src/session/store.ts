@@ -101,6 +101,7 @@ export function createSessionStore(api: NativeApi): SessionStore {
           (patch) => set((state) => ({ history: { ...state.history, ...patch } })),
           (operation, options) => get().commit(operation, options),
           () => get().scope.generation,
+          () => get().project.boot?.canonical.history.unreflected ?? false,
         ),
         appUpdate: createAppUpdateSlice(
           api,

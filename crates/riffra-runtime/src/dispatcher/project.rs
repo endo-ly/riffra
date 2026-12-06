@@ -1,6 +1,8 @@
 //! Standalone Project container commands.
 use super::{DispatchError, DispatchResult, HostDispatcher};
-use crate::api::output::{ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore};
+use crate::api::output::{
+    HistoryDiff, ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore,
+};
 use crate::api::{ControlOutput, ProjectCommand};
 use crate::host::open_project::{Committed, OpenProject, ProjectWriter};
 use crate::instrument::BuiltInInstrumentCatalog;
@@ -201,6 +203,24 @@ impl HostDispatcher<'_> {
                     .map_err(|error| error.to_string())?;
                 return self.activate_project(writer, &summary.project_id);
             }
+            ProjectCommand::ProjectScoreWritePluginState(params) => {
+                ControlOutput::ScoreFileWritten(
+                    crate::score_yaml::song_folder::write_plugin_state(
+                        &canonical.session,
+                        &self.data_root,
+                        &params,
+                    )
+                    .map_err(song_file_error)?,
+                )
+            }
+            ProjectCommand::ProjectScoreWriteAudio(params) => ControlOutput::ScoreAudioWritten(
+                crate::score_yaml::song_folder::write_audio(
+                    &canonical.session,
+                    &self.data_root,
+                    &params,
+                )
+                .map_err(song_file_error)?,
+            ),
             ProjectCommand::MusicExportMidi(params) => ControlOutput::MidiExport(
                 crate::projects::export_midi(&canonical.session, &params)?,
             ),
@@ -245,7 +265,7 @@ impl HostDispatcher<'_> {
             .score_source
             .as_ref()
             .and_then(|source| source.path.clone());
-        let result = |sequence: u64| ScoreRebuild {
+        let result = |sequence: u64, residual| ScoreRebuild {
             project_id: current.project_id.clone(),
             changed,
             yaml_changed,
@@ -253,17 +273,19 @@ impl HostDispatcher<'_> {
             sequence,
             path: path.clone(),
             diagnostics: diagnostics.clone(),
+            residual,
         };
         let Some(candidate) = rebuilt.candidate(&current.session) else {
             if current.history.score_base.as_ref() == Some(&current.history.head) {
                 return Ok(DispatchResult {
-                    output: ControlOutput::ScoreRebuild(result(current.sequence)),
+                    output: ControlOutput::ScoreRebuild(result(current.sequence, None)),
                     sequence: current.sequence,
                 });
             }
             let committed = writer.commit(|mut app| app.adopt_head_as_score_base())?;
             let sequence = committed.snapshot.canonical.sequence;
-            let output = ControlOutput::ScoreRebuild(result(sequence));
+            let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical);
+            let output = ControlOutput::ScoreRebuild(result(sequence, residual));
             self.publish_standalone(committed);
             return Ok(DispatchResult { output, sequence });
         };
@@ -284,7 +306,8 @@ impl HostDispatcher<'_> {
             rebuilt.retain();
         }
         let sequence = committed.snapshot.canonical.sequence;
-        let output = ControlOutput::ScoreRebuild(result(sequence));
+        let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical);
+        let output = ControlOutput::ScoreRebuild(result(sequence, residual));
         self.publish_standalone(committed);
         Ok(DispatchResult { output, sequence })
     }
@@ -455,6 +478,19 @@ fn already_linked_error() -> DispatchError {
 
 fn export_error(error: crate::score_yaml::export::ExportError) -> DispatchError {
     DispatchError::invalid_request_with_details(error.message, error.details)
+}
+
+/// Maps a refused or failed Score file write to a command result.
+fn song_file_error(error: crate::score_yaml::song_folder::SongFileError) -> DispatchError {
+    let details = error
+        .kind()
+        .map(|kind| serde_json::json!({"domain": "score", "kind": kind}));
+    let message = error.to_string();
+    if error.is_refusal() {
+        DispatchError::InvalidRequest { message, details }
+    } else {
+        DispatchError::CommandFailed(message)
+    }
 }
 
 fn restore_refused(kind: &str, message: &str, path: Option<&str>) -> DispatchError {

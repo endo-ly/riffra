@@ -40,6 +40,49 @@ pub struct HistoryDiff {
     pub groups: Vec<ChangeGroup>,
 }
 
+impl HistoryDiff {
+    /// Compares two revisions of one Project and places every change in the
+    /// Score of the `to` revision.
+    pub(crate) fn between(
+        from: RevisionMeta,
+        from_session: &CreativeSession,
+        to: RevisionMeta,
+        to_session: &CreativeSession,
+    ) -> Self {
+        let diff = riffra_core::diff_songs(from_session, to_session);
+        let changes =
+            crate::score_yaml::locate::locate_changes(from_session, from.origin, to_session, &diff)
+                .into_iter()
+                .zip(diff.changes)
+                .map(|((position, location), change)| LocatedChange {
+                    change,
+                    position,
+                    location,
+                })
+                .collect();
+        Self {
+            from,
+            to,
+            ppq: diff.ppq,
+            changes,
+            groups: diff.groups,
+        }
+    }
+
+    /// Compares a Score rebuild of `previous` with the revision it produced,
+    /// when `previous` held changes the Score file did not have.
+    pub(crate) fn residual(previous: &CanonicalState, rebuilt: &CanonicalState) -> Option<Self> {
+        previous.history.unreflected.then(|| {
+            Self::between(
+                previous.history.head.clone(),
+                &previous.session,
+                rebuilt.history.head.clone(),
+                &rebuilt.session,
+            )
+        })
+    }
+}
+
 /// One change of `history.diff`, placed in the Score.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 pub struct LocatedChange {

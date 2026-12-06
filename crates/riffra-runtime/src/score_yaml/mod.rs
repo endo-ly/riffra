@@ -10,3 +10,4 @@ pub(crate) mod linked;
 pub(crate) mod locate;
 mod parameters;
 mod plugin_source;
+pub(crate) mod song_folder;

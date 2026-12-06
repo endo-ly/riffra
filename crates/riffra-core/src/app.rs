@@ -271,7 +271,6 @@ impl AppCore {
             self.exchange(Arc::clone(&session), work);
             return Ok((*session).clone());
         }
-        self.ensure_score_owned(&candidate)?;
         storage
             .check_new_references(&self.snapshot.session, &candidate)
             .map_err(application_error_from_port)?;
@@ -279,8 +278,7 @@ impl AppCore {
     }
 
     /// Commits a song built from the linked Score file and makes it the score
-    /// base. The Score owns what it builds, so the ownership check does not
-    /// apply, and the work state only follows the new PPQ.
+    /// base. The work state only follows the new PPQ.
     ///
     /// A song equal to the current one adds no revision; the current revision
     /// becomes the score base instead.
@@ -368,9 +366,8 @@ impl AppCore {
     }
 
     /// Commits the song of a revision on the line, or of the score base, as a
-    /// new revision. Neither the Score ownership nor the references are
-    /// checked: the song was valid when it was committed, and a Project may
-    /// return to it.
+    /// new revision. The references are not checked: the song was valid when
+    /// it was committed, and a Project may return to it.
     ///
     /// # Errors
     /// Returns an error when the revision is not in the history, cannot be
@@ -497,17 +494,6 @@ impl AppCore {
         let unchanged = *candidate == *self.snapshot.session;
         candidate.arrangement.revision = revision;
         unchanged
-    }
-
-    fn ensure_score_owned(&self, candidate: &CreativeSession) -> Result<(), ApplicationError> {
-        if is_linked(&self.snapshot.session)
-            && let Some(path) = self.snapshot.session.score_owned_difference(candidate)
-        {
-            return Err(ApplicationError::InvalidCommand(format!(
-                "this Project is linked to a Score that owns `{path}`; edit the Score file and rebuild the Project"
-            )));
-        }
-        Ok(())
     }
 
     fn exchange(&mut self, session: Arc<CreativeSession>, work: WorkState) {
@@ -648,70 +634,29 @@ mod tests {
     }
 
     #[test]
-    fn linked_score_projects_reject_score_owned_edits_and_keep_work_state_editable() {
+    fn a_linked_project_accepts_a_score_owned_edit_and_becomes_unreflected() {
+        // Arrange
         let storage = MemoryStorage::default();
         let mut core = app_core(linked_session());
+        core.adopt_head_as_score_base(&storage).unwrap();
+        let before = core.canonical_state();
+        assert!(!before.history.unreflected);
 
-        let mut work = core.canonical_state().work;
-        work.track_mut("score:track:1").muted = true;
-        work.loop_range.enabled = true;
-        work.loop_range.end_tick = TimelineTick(960);
-        let session = core.canonical_state().session;
-        core.commit_candidate(&storage, &commit_source(), session, work)
-            .expect("work state is editable");
-        let execution = core
-            .application(&storage, commit_source())
-            .update_session_settings(crate::application::SessionSettingsPatch {
-                mixdown: Some(crate::application::MixdownSettingsPatch {
-                    tail_seconds: Some(3.0),
-                    ..Default::default()
-                }),
-                ..Default::default()
+        // Act
+        let committed = core
+            .commit(&storage, &commit_source(), |session, _work| {
+                session.arrangement.midi_clips[0].notes[0].note = 62;
+                Ok(())
             })
-            .expect("execution conditions are editable");
-        assert_eq!(core.canonical_state().work.render.tail_seconds, 3.0);
-        assert_eq!(
-            execution.settings.mixdown,
-            core.canonical_state().session.settings.mixdown
-        );
-        let error = core
-            .application(&storage, commit_source())
-            .update_session_settings(crate::application::SessionSettingsPatch {
-                mixdown: Some(crate::application::MixdownSettingsPatch {
-                    fade_out_seconds: Some(1.0),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
-            .unwrap_err();
-        assert!(error.to_string().contains("`settings.mixdown`"));
+            .unwrap();
 
-        let work = core.canonical_state().work;
-        let mut note = core.canonical_state().session;
-        note.arrangement.midi_clips[0].notes[0].note = 62;
-        let error = core
-            .commit_candidate(&storage, &commit_source(), note, work.clone())
-            .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "invalid command: this Project is linked to a Score that owns `arrangement.midiClips`; edit the Score file and rebuild the Project"
-        );
-
-        let mut muted_clip = core.canonical_state().session;
-        muted_clip.arrangement.midi_clips[0].muted = true;
-        assert!(
-            core.commit_candidate(&storage, &commit_source(), muted_clip, work.clone())
-                .is_err()
-        );
-
-        let mut title = core.canonical_state().session;
-        title.project_name = Some("Renamed".into());
-        assert!(
-            core.commit_candidate(&storage, &commit_source(), title, work)
-                .is_err()
-        );
-        assert_eq!(storage.revision_writes(), 0);
-        assert_eq!(storage.work_writes(), 2);
+        // Assert
+        assert_eq!(committed.arrangement.midi_clips[0].notes[0].note, 62);
+        let after = core.canonical_state();
+        assert_eq!(after.history.head.number, before.history.head.number + 1);
+        assert_eq!(after.history.head.origin, Origin::Agent);
+        assert!(after.history.unreflected);
+        assert_eq!(storage.revision_writes(), 1);
     }
 
     #[test]

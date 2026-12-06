@@ -436,6 +436,8 @@ control_commands! {
         ProjectImportScore = "project.import-score" (ProjectImportScoreParams) -> ProjectActivation, project;
         ProjectRebuildScore = "project.rebuild-score" (ProjectRebuildScoreParams) -> ScoreRebuild, project(long);
         ProjectRestoreScore = "project.restore-score" (EmptyParams) -> ScoreRestore, project;
+        ProjectScoreWritePluginState = "project.score.write-plugin-state" (ScoreWritePluginStateParams) -> ScoreFileWritten, project;
+        ProjectScoreWriteAudio = "project.score.write-audio" (ScoreWriteAudioParams) -> ScoreAudioWritten, project;
         MusicExportMidi = "music.export-midi" (MidiExportParams) -> MidiExport, project;
         ProjectExport = "project.export" (ProjectExportParams) -> ProjectExport, project;
         ProjectExportScore = "project.export-score" (ProjectExportScoreParams) -> ScoreExport, project(long);

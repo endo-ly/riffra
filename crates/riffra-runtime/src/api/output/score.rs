@@ -1,5 +1,7 @@
 //! Score document results.
 
+use crate::api::output::HistoryDiff;
+use crate::score_yaml::locate::ScorePosition;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -307,6 +309,10 @@ pub struct ScoreRebuild {
     pub path: Option<String>,
     /// Diagnostics reported while accepting the Score.
     pub diagnostics: Vec<ScoreDiagnostic>,
+    /// Changes between the unreflected head and the rebuilt revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub residual: Option<HistoryDiff>,
 }
 
 /// Result of writing the head revision's Score body back to the linked file.
@@ -317,6 +323,31 @@ pub struct ScoreRestore {
     pub path: String,
     /// Revision that became the score base.
     pub revision: riffra_core::RevisionNumber,
+}
+
+/// Result of writing a plugin state into the linked song folder.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreFileWritten {
+    /// The path to write in the Score, relative to the song folder.
+    pub path: String,
+}
+
+/// Result of writing an audio clip into the linked song folder.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreAudioWritten {
+    /// The path to write in the Score, relative to the song folder.
+    pub path: String,
+    /// Placement of the clip in the Score form; absent outside the form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub at: Option<ScorePosition>,
+    pub offset_seconds: f64,
+    pub duration_seconds: f64,
+    pub gain_db: f64,
+    pub fade_in_seconds: f64,
+    pub fade_out_seconds: f64,
 }
 
 /// Whether the active Project is synchronized with its linked Score file.

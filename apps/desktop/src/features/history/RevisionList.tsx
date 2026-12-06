@@ -1,10 +1,10 @@
 import controls from '@/shared/ui/controls.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import styles from './History.module.css';
-import { originLabel, type RevisionRow } from './model/revision-rows';
+import { originLabel, type HistoryRow } from './model/revision-rows';
 
 interface RevisionListProps {
-  rows: RevisionRow[];
+  rows: HistoryRow[];
   selectedRowId: string | null;
   loading: boolean;
   error: string | null;
@@ -46,8 +46,10 @@ export function RevisionList({
   onRestore,
 }: RevisionListProps) {
   const selectedRow = rows.find((row) => row.id === selectedRowId) ?? null;
-  const canRestore =
-    selectedRow !== null && !selectedRow.isCurrent && selectedRow.restoreRevision !== null;
+  const restoreRevision =
+    selectedRow !== null && selectedRow.kind !== 'unreflected' && !selectedRow.isCurrent
+      ? selectedRow.restoreRevision
+      : null;
 
   return (
     <section className={styles.versionsPane} aria-label="Versions">
@@ -68,6 +70,26 @@ export function RevisionList({
         <ul className={styles.list} aria-label="Revision list">
           {rows.map((row) => {
             const selected = row.id === selectedRowId;
+            if (row.kind === 'unreflected') {
+              return (
+                <li
+                  key={row.id}
+                  className={styles.revisionItem}
+                  data-selected={selected || undefined}
+                >
+                  <button
+                    type="button"
+                    className={styles.rowButton}
+                    aria-pressed={selected}
+                    onClick={() => onSelectRow(row.id)}
+                  >
+                    <span className={styles.rowIdentity}>
+                      <span className={styles.origin}>Not in score.yaml</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            }
             const groupedChild = row.kind === 'single' && row.runKey !== null;
             const originText = originLabel(row.origin);
             return (
@@ -116,13 +138,13 @@ export function RevisionList({
           })}
         </ul>
       )}
-      {canRestore && (
+      {restoreRevision !== null && (
         <footer className={styles.footer}>
           <button
             type="button"
             className={`${controls.smallButton} ${controls.accent}`}
             disabled={restoring}
-            onClick={() => onRestore(selectedRow.restoreRevision!)}
+            onClick={() => onRestore(restoreRevision)}
           >
             {restoring ? 'Restoring…' : 'Restore this version'}
           </button>

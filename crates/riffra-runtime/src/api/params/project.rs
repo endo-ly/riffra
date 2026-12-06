@@ -122,6 +122,28 @@ pub struct ProjectRebuildScoreParams {
     pub bindings: std::collections::BTreeMap<String, PathBuf>,
 }
 
+/// Writes the state of one device's plugin into the linked song folder.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ScoreWritePluginStateParams {
+    /// Channel owning the device.
+    pub owner: riffra_core::DeviceOwner,
+    /// Device whose plugin state is written.
+    pub device_id: String,
+    /// Path relative to the song folder, such as `states/bass.json`.
+    pub path: String,
+}
+
+/// Writes one audio clip's material into the linked song folder.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ScoreWriteAudioParams {
+    /// Clip whose material is written.
+    pub clip_id: String,
+    /// Path relative to the song folder, such as `audio/take-03.wav`.
+    pub path: String,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProjectExportParams {

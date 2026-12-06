@@ -1841,6 +1841,41 @@ pub enum ProjectCommand {
     RebuildScore(ProjectRebuildScoreArgs),
     /// Write the active Project's Score body back to its linked Score YAML file.
     RestoreScore,
+    /// Write a file the linked Score refers to into the Project's song folder.
+    Score {
+        #[command(subcommand)]
+        command: ProjectScoreCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectScoreCommand {
+    /// Write a VST3's state into the song folder for score.yaml to refer to.
+    WritePluginState(ProjectScoreWritePluginStateArgs),
+    /// Write an audio clip's material into the song folder for score.yaml to refer to.
+    WriteAudio(ProjectScoreWriteAudioArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectScoreWritePluginStateArgs {
+    #[command(flatten)]
+    pub owner: DeviceOwnerArgs,
+    /// ID of the device whose state is written.
+    #[arg(long)]
+    pub device_id: String,
+    /// Path relative to the song folder, such as `states/bass.json`.
+    #[arg(long)]
+    pub path: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ProjectScoreWriteAudioArgs {
+    /// ID of the audio clip whose material is written.
+    #[arg(long)]
+    pub clip_id: String,
+    /// Path relative to the song folder, such as `audio/take-03.wav`.
+    #[arg(long)]
+    pub path: String,
 }
 
 #[derive(Debug, Subcommand)]
@@ -3914,6 +3949,23 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 .into()
             }
             ProjectCommand::RestoreScore => Project::ProjectRestoreScore(empty).into(),
+            ProjectCommand::Score { command } => match command {
+                ProjectScoreCommand::WritePluginState(args) => {
+                    Project::ProjectScoreWritePluginState(ScoreWritePluginStateParams {
+                        owner: args.owner.into_owner()?.into(),
+                        device_id: args.device_id,
+                        path: args.path,
+                    })
+                    .into()
+                }
+                ProjectScoreCommand::WriteAudio(args) => {
+                    Project::ProjectScoreWriteAudio(ScoreWriteAudioParams {
+                        clip_id: args.clip_id,
+                        path: args.path,
+                    })
+                    .into()
+                }
+            },
         },
         CliCommand::Instrument { command } => match command {
             InstrumentCommand::Definition { .. } => {
