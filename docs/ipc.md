@@ -120,6 +120,7 @@ DesktopのActive Projectは初期bootstrapと `ProjectActivationResult` で確�
 | `project-state-changed`     | `ProjectState`            | Projectの作成・改名・Importによる一覧の変更                                                                                                                                                      |
 | `project-activated`         | `ProjectActivationResult` | Project切替の確定。Active Projectの一覧、CanonicalState、復旧したかどうかを一括で通知する。音声グラフの投影はこの通知を待たずに非同期で進み、進捗と成否は `runtime-projection-status` で通知する |
 | `score-sync-status-changed` | `ScoreSyncStatus`         | リンクされたScore YAMLの同期状態(未リンク / 正常 / 未反映 / 保留 / 読み込み中 / 失敗)、対象Projectとパス、受理したsequence、最新の診断                                                           |
+| `audition-status-changed`   | `AuditionStatus`          | 版の試聴の状態(停止 / 準備中 / そのまま鳴らす / 書き出して鳴らす)、聴いている版と範囲、準備中の書き出しジョブ                                                                                    |
 | `rig-state-changed`         | `RigState`                | Host所有のリグ一覧、演奏中のリグ、最後に鳴らしたリグ。Projectの正準状態とは独立して変更される                                                                                                    |
 
 `audio-meters` はRuntime投影が属する `projectId`、`outputPeakLeft` / `outputPeakRight`、`trackMeters` と `busMeters`(チャンネルID、左右Peak/RMS)を含む。Desktopは現在のActive Projectと `projectId` が一致するframeだけを採用し、Project切替後は旧Projectの値が描画状態へ戻ることがない。高頻度メーターのTrackデータは、低頻度 `audio-status` の到着でも保持される。
