@@ -20,7 +20,7 @@ description: >-
 2. **要求と応答** — 要求の形式 / 応答の読み方 / エラーコード
 3. **楽曲を組み立てる** — Session の照会と履歴 / 一括適用(session apply) / Score YAML を正本にする / Track・Clip・Region / 楽曲の入力 / 和声・フレーズ・リズム
 4. **音とミックス** — Device・Plugin / Instrument / ミックス / Automation
-5. **音声と素材** — 録音 / 書き出しと測定 / Asset・解析・Preview
+5. **音声と素材** — 録音 / 版の試聴 / 書き出しと測定 / Asset・解析・Preview
 6. **共通の注意** — 引数と入出力
 
 ## 1. 実行のしかた
@@ -65,7 +65,7 @@ MCPクライアントの設定とツールの一覧は [docs/mcp.md](../../../do
 
 ### Safe Mode の範囲
 
-正準状態の編集はSafe Modeでもそのまま使える。transport、live MIDI送信、`audio probe` 系、`audio driver set`、`plugin scan`、`record start`、`asset preview` は `runtimeUnavailable` になる一方で、`render` とjob管理、`asset`、`analysis`、`plugin catalog list`、`missing list`、`record list` などの管理系は使える。
+正準状態の編集はSafe Modeでもそのまま使える。transport、`audition start`、live MIDI送信、`audio probe` 系、`audio driver set`、`plugin scan`、`record start`、`asset preview` は `runtimeUnavailable` になる一方で、`render` とjob管理、`asset`、`analysis`、`plugin catalog list`、`missing list`、`record list` などの管理系は使える。
 
 ## 2. 要求と応答
 
@@ -389,13 +389,29 @@ Deviceの `value` には正規化数値またはPluginの表示文字列(例:`"2
 
 ## 5. 音声と素材
 
-transport / audio / midi 送信 / record / render / job / asset / plugin 実体の操作 / device parameter set は Live Host(`serve`)+ `--attach` が必要で、Standaloneでは引数の内容にかかわらず `runtimeUnavailable` になる。
+transport / audition / audio / midi 送信 / record / render / job / asset / plugin 実体の操作 / device parameter set は Live Host(`serve`)+ `--attach` が必要で、Standaloneでは引数の内容にかかわらず `runtimeUnavailable` になる。
 
 ### 録音
 
 録音にはarm済み(`track update --armed true`)のTrackが少なくとも1つ必要である。キャプチャはDataRootの `recordings/` 配下に置かれ、`record promote` で正準セッションへ反映する。
 
 Processed Variantに必要な制御信号を録音から再利用できない場合はRaw Takeが保持され、`record list` の `processedUnavailableReason` で理由を確認できる。
+
+### 版の試聴
+
+`audition start` は版を確定せずに鳴らし、`audition stop` は今の版へ戻す。どちらも Live Host(`--attach`)で使う。録音中と加工音の生成中は始められず、Safe Modeでは開始を拒否する。
+
+```powershell
+riffra --attach audition start --revision 44 --start 5:1 --end 13:1
+riffra --attach audition start --revision score-base --start 9:1 --end 17:1
+riffra --attach audition stop
+```
+
+- `--revision` は版の番号か `head`・`score-base`。`--start` / `--end` は他のコマンドと同じ音楽座標で、今の版のテンポ・拍子からティックへ換算される
+- 始めると、範囲がループ範囲になりループが有効になる。再生は transport のコマンドで行い、再生中なら再生位置を保ったまま音が切り替わる。今の版(`head`)を指定すると試聴を終えて `idle` を返す
+- 試聴の状態は `idle`・`live`・`preparing`・`rendered` のいずれかである。`live` はVST3の音源とエフェクトを読み込み直さずに鳴らす試聴、`rendered` は範囲を書き出した音声の試聴で、範囲の外は無音になる
+- 書き出す方式では準備のあいだ `preparing` と `jobId` を返す。`job wait` で書き出しの完了を待てる
+- 試聴は1つだけである。版を積む確定、`history undo`・`history redo`、録音の開始、Projectの切り替え、音声環境の変更、音声エンジンの再起動、`audio projection retry` で終わり、ミュート・ソロ・ループ範囲の変更では続く
 
 ### 書き出しと測定
 

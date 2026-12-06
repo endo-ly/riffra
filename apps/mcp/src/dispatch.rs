@@ -244,7 +244,8 @@ impl BackgroundJobStatusState for BackgroundJobStatus {
             | Self::RenderStems { state, .. }
             | Self::RenderCapture { state, .. }
             | Self::AnalysisLevels { state, .. }
-            | Self::AnalysisMeasure { state, .. } => *state,
+            | Self::AnalysisMeasure { state, .. }
+            | Self::Audition { state, .. } => *state,
         }
     }
 }

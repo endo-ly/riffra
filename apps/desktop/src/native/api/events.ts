@@ -9,6 +9,8 @@ export interface NativeEventApi {
    */
   onAudioStatus(callback: (status: AudioStatus) => void): () => void;
   onAudioMeters(callback: (meters: AudioMeterFrame) => void): () => void;
+  /** Subscribes to the audition the Host plays, or its preparation progress. */
+  onAuditionStatusChanged(callback: (status: AuditionStatus) => void): () => void;
   onCanonicalStateChanged(callback: (state: CanonicalState) => void): () => void;
   onProjectStateChanged(callback: (state: ProjectState) => void): () => void;
   onProjectActivated(callback: (result: ProjectActivationResult) => void): () => void;
@@ -26,6 +28,7 @@ export interface NativeEventApi {
 import type {
   AudioMeterFrame,
   AudioStatus,
+  AuditionStatus,
   CanonicalState,
   ProjectActivationResult,
   ProjectState,
@@ -56,6 +59,8 @@ function subscribe<T>(eventName: string, callback: (payload: T) => void): () => 
 export const eventApi: NativeEventApi = {
   onAudioStatus: (callback) => subscribe<AudioStatus>('audio-status', callback),
   onAudioMeters: (callback) => subscribe<AudioMeterFrame>('audio-meters', callback),
+  onAuditionStatusChanged: (callback) =>
+    subscribe<AuditionStatus>('audition-status-changed', callback),
   onCanonicalStateChanged: (callback) =>
     subscribe<CanonicalState>('canonical-state-changed', callback),
   onProjectStateChanged: (callback) => subscribe<ProjectState>('project-state-changed', callback),

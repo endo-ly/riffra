@@ -26,6 +26,8 @@ pub(crate) mod project;
 mod session;
 mod track;
 
+pub(crate) use canonical::revision_meta;
+
 /// Returns whether a read command holds the Project writer while it runs, because
 /// it writes outside canonical state or reads the Project's revision files.
 pub(crate) fn canonical_read_requires_project_writer(command: &CanonicalCommand) -> bool {

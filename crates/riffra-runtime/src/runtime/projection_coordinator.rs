@@ -70,12 +70,12 @@ impl<D: ProjectionDriver> ProjectionCoordinator<D> {
         })
     }
 
+    /// Submits `input` and returns its outcome. `input` receives the operation
+    /// its waiter completes under when `wait` is set.
     fn submit(
         &self,
-        projection: Arc<ProjectedTimeline>,
-        key: ProjectionKey,
-        canonical: bool,
         wait: bool,
+        input: impl FnOnce(Option<u64>) -> Input,
     ) -> Result<CanonicalSubmit, RuntimeError> {
         let mut machine = self.state.state.lock().expect("projection lock poisoned");
         let mut effects = machine.step(
@@ -83,20 +83,7 @@ impl<D: ProjectionDriver> ProjectionCoordinator<D> {
             Instant::now(),
         );
         let operation = machine.next_operation();
-        let input = if canonical {
-            Input::SubmitCanonical {
-                key,
-                projection,
-                waiter: wait.then_some(operation),
-            }
-        } else {
-            Input::SubmitCandidate {
-                key,
-                projection,
-                waiter: wait.then_some(operation),
-            }
-        };
-        let submitted = machine.step(input, Instant::now());
+        let submitted = machine.step(input(wait.then_some(operation)), Instant::now());
         let result = response(&submitted);
         effects.extend(submitted);
         if matches!(result, Ok(Some(CanonicalSubmit::Adopted)) | Err(_)) {
@@ -114,15 +101,53 @@ impl<D: ProjectionDriver> ProjectionCoordinator<D> {
         key: ProjectionKey,
         canonical: bool,
     ) -> Result<ProjectionOperation, RuntimeError> {
-        match self.submit(projection, key, canonical, true)? {
-            CanonicalSubmit::Deferred(operation) | CanonicalSubmit::Queued(operation) => {
-                Ok(operation)
+        let submitted = self.submit(true, |waiter| {
+            if canonical {
+                Input::SubmitCanonical {
+                    key,
+                    projection,
+                    waiter,
+                }
+            } else {
+                Input::SubmitCandidate {
+                    key,
+                    projection,
+                    waiter,
+                }
             }
-            CanonicalSubmit::Adopted => Ok(ProjectionOperation {
+        })?;
+        Ok(match submitted {
+            CanonicalSubmit::Deferred(operation) | CanonicalSubmit::Queued(operation) => operation,
+            CanonicalSubmit::Adopted => ProjectionOperation {
                 operation_id: 0,
                 key,
-            }),
+            },
+        })
+    }
+
+    /// Projects `projection` as an audition graph on the current canonical key
+    /// and waits until the native runtime has committed it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the projection error when no canonical projection exists to
+    /// audition, when the preparation fails, or when newer work replaced it.
+    pub(crate) fn submit_audition(
+        &self,
+        projection: Arc<ProjectedTimeline>,
+    ) -> Result<RuntimeProjectionStatus, RuntimeError> {
+        let submitted = self.submit(true, |waiter| Input::SubmitAudition { projection, waiter })?;
+        match submitted {
+            CanonicalSubmit::Deferred(operation) | CanonicalSubmit::Queued(operation) => {
+                self.wait_for_operation(operation.operation_id, None)
+            }
+            CanonicalSubmit::Adopted => Ok(self.status()),
         }
+    }
+
+    /// Projects the stored canonical graph again, replacing an audition graph.
+    pub(crate) fn end_audition(&self) {
+        self.step(Input::EndAudition);
     }
 
     pub(crate) fn submit_canonical(
@@ -130,7 +155,11 @@ impl<D: ProjectionDriver> ProjectionCoordinator<D> {
         projection: Arc<ProjectedTimeline>,
         key: ProjectionKey,
     ) -> Result<CanonicalSubmit, RuntimeError> {
-        self.submit(projection, key, true, false)
+        self.submit(false, |waiter| Input::SubmitCanonical {
+            key,
+            projection,
+            waiter,
+        })
     }
 
     fn step(&self, input: Input) {

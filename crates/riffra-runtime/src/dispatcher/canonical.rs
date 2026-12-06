@@ -999,7 +999,7 @@ fn resolve_revisions(
 }
 
 /// Returns the revision a reference names, other than `previous` relative to `to`.
-fn revision_meta(
+pub(crate) fn revision_meta(
     history: &HistoryIndex,
     reference: &RevisionRef,
 ) -> Result<RevisionMeta, DispatchError> {

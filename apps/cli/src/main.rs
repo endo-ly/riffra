@@ -13,12 +13,17 @@ use interactive::with_input_line;
 use output::write_audio_diagnostics;
 use riffra_control::{
     CommandResult, ControlRequest, ControlResponse, ErrorCode, LocalHostDiscovery,
-    LocalHostRegistry, RequestOrigin,
+    LocalHostRegistry, RequestOrigin, new_instance_id,
 };
+use riffra_core::{MusicalPosition, TickRange};
 use riffra_runtime::Dispatcher;
 use riffra_runtime::api::output::{BackgroundJobStatus, ControlOutput};
-use riffra_runtime::api::params::{EmptyParams, RenderOptions, RenderRange, RenderStartParams};
-use riffra_runtime::api::{ControlCommand, RuntimeCommand, compact_agent_response};
+use riffra_runtime::api::params::{
+    AuditionStartParams, EmptyParams, RenderOptions, RenderRange, RenderStartParams,
+};
+use riffra_runtime::api::{
+    CanonicalCommand, ControlCommand, RuntimeCommand, compact_agent_response,
+};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -209,6 +214,19 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         let attached = AttachedBackend::from_discovery(select_host(host_id.as_deref())?);
         return wait_and_write_job(&attached, &job_id, timeout_ms);
     }
+    if let Some(CliCommand::Audition {
+        command: args::AuditionCommand::Start(args),
+    }) = cli.command.as_ref()
+    {
+        if !attach {
+            return Err("audition start requires --attach".into());
+        }
+        if data_root.is_some() {
+            return Err("--data-root cannot be combined with --attach".into());
+        }
+        let attached = AttachedBackend::from_discovery(select_host(host_id.as_deref())?);
+        return start_audition(&attached, args);
+    }
     let command = if interactive {
         None
     } else {
@@ -288,6 +306,43 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         return write_audio_diagnostics(&response, json).map_err(RunFailure::Local);
     }
     write_response(&compact_agent_response(response)).map_err(RunFailure::Local)
+}
+
+/// Starts an audition from musical positions, resolved to ticks by the
+/// timebase of the running Host's active Project.
+fn start_audition(
+    attached: &AttachedBackend,
+    args: &args::AuditionStartArgs,
+) -> Result<(), RunFailure> {
+    let timebase = attached.request(
+        format!("audition-timebase-{}", new_instance_id()),
+        ControlCommand::Canonical(CanonicalCommand::TimebaseGetMap(EmptyParams::default())),
+        None,
+    )?;
+    let timebase = match timebase.result.map(ControlOutput::try_from) {
+        Some(Ok(ControlOutput::Timebase(timebase))) => timebase,
+        _ => return Err("the Host did not return the active Project timebase".into()),
+    };
+    let tick = |position: MusicalPosition| {
+        timebase
+            .musical_position_to_tick(position)
+            .map(|tick| tick.0)
+            .map_err(|error| RunFailure::Local(error.to_string()))
+    };
+    let command = ControlCommand::Runtime(RuntimeCommand::AuditionStart(AuditionStartParams {
+        revision: args.revision.clone(),
+        range: TickRange {
+            start_tick: tick(args.start)?,
+            end_tick: tick(args.end)?,
+        },
+    }));
+    let response =
+        compact_agent_response(attached.request(ONE_SHOT_REQUEST_ID.into(), command, None)?);
+    if response.ok {
+        write_response(&response).map_err(RunFailure::Local)
+    } else {
+        Err(RunFailure::Protocol(Box::new(response)))
+    }
 }
 
 fn extract_job_id(response: &ControlResponse) -> Result<String, RunFailure> {

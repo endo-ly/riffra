@@ -1,0 +1,827 @@
+//! Auditioning one revision, live or rendered, without committing it.
+
+use super::control::{audio_error, command_error, runtime_error, runtime_unavailable};
+use super::open_project::{Committed, ProjectWriter};
+use super::{HostEvent, HostState};
+use crate::api::output::{ArrangementMutationResult, AuditionState, AuditionStatus, JobKind};
+use crate::api::params::AuditionStartParams;
+use crate::execution;
+use crate::jobs;
+use crate::render;
+use riffra_control::{ErrorCode, ProtocolError};
+use riffra_core::{
+    CanonicalState, CommitSource, CreativeSession, EffectOwner, RevisionNumber, TickRange,
+    TimelineTick, Vst3Plugin, WorkState, rescale_tick,
+};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+/// One audition; a Host runs at most one at a time.
+#[derive(Clone)]
+pub(super) struct Audition {
+    /// Revision whose song is heard.
+    revision: RevisionNumber,
+    /// Audible range in the ticks of that revision.
+    range: TickRange,
+    /// Head revision when the audition started; another head ends it.
+    head: RevisionNumber,
+    /// Song content of the revision, kept so work commits can rebuild the
+    /// projection.
+    session: Arc<CreativeSession>,
+    mode: AuditionMode,
+    /// Render job while a rendered audition is prepared.
+    job_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum AuditionMode {
+    Live,
+    Rendered,
+}
+
+impl Audition {
+    fn status(&self) -> AuditionStatus {
+        AuditionStatus {
+            state: match (self.mode, self.job_id.is_some()) {
+                (AuditionMode::Live, _) => AuditionState::Live,
+                (AuditionMode::Rendered, true) => AuditionState::Preparing,
+                (AuditionMode::Rendered, false) => AuditionState::Rendered,
+            },
+            revision: Some(self.revision),
+            range: Some(self.range),
+            job_id: self.job_id.clone(),
+        }
+    }
+}
+
+impl HostState {
+    /// Returns the audition the Host runs, or the idle status.
+    pub(super) fn audition_status(&self) -> AuditionStatus {
+        self.audition
+            .lock()
+            .expect("audition lock was poisoned")
+            .as_ref()
+            .map_or_else(AuditionStatus::default, Audition::status)
+    }
+
+    /// Starts auditioning the revision and range `params` select.
+    ///
+    /// # Errors
+    ///
+    /// Rejects the request in Safe Mode, while recording, for a revision
+    /// reference that names no revision, and for a range that has no positive
+    /// duration or cannot be expressed in the auditioned revision's PPQ.
+    pub(super) fn start_audition(
+        self: &Arc<Self>,
+        params: AuditionStartParams,
+        current: CanonicalState,
+        writer: Option<ProjectWriter<'_>>,
+        source: &CommitSource,
+        publish: &dyn Fn(&ProjectWriter<'_>, Committed<()>) -> ArrangementMutationResult,
+    ) -> Result<(AuditionStatus, u64), ProtocolError> {
+        if self.safe_mode {
+            return Err(runtime_unavailable("Safe Mode keeps auditioning offline"));
+        }
+        let audio = self.audio.status().map_err(audio_error)?;
+        if audio.recording.active || audio.recording.processing {
+            return Err(command_error(
+                "Stop recording before auditioning a revision.",
+            ));
+        }
+        let (revision, session) = {
+            let project = writer
+                .as_ref()
+                .ok_or_else(|| command_error("the audition requires the Project writer"))?
+                .project();
+            let meta =
+                crate::dispatcher::revision_meta(project.core.history_index(), &params.revision)
+                    .map_err(|error| error.protocol_error())?;
+            let session = project
+                .core
+                .revision(&project.storage, meta.number)
+                .map_err(|error| command_error(error.to_string()))?;
+            (meta.number, session)
+        };
+        if params.range.end_tick <= params.range.start_tick {
+            return Err(invalid_audition(
+                "the audition range must have a positive duration",
+            ));
+        }
+        if revision == current.history.head.number {
+            self.end_audition();
+            return Ok((AuditionStatus::default(), current.sequence));
+        }
+        let range = range_in(
+            params.range,
+            current.session.arrangement.timebase.ppq,
+            session.arrangement.timebase.ppq,
+        )?;
+        let mode = if plays_live(&current.session, &session) {
+            AuditionMode::Live
+        } else {
+            AuditionMode::Rendered
+        };
+        let replaced = self.take_audition().is_some();
+        if replaced && mode == AuditionMode::Rendered {
+            // The previous audition stops sounding while this one renders; a
+            // live audition replaces it directly instead.
+            self.runtime.end_audition();
+        }
+        let mut context = self.session_context(writer, current.clone(), publish, source)?;
+        let committed = context.commit(|mut app| {
+            app.update_loop_range(
+                true,
+                TimelineTick(params.range.start_tick),
+                TimelineTick(params.range.end_tick),
+            )
+        });
+        drop(context);
+        let (mutation, _) = match committed {
+            Ok(committed) => committed,
+            Err(error) => {
+                self.abort_audition(replaced);
+                return Err(error.protocol_error());
+            }
+        };
+        let canonical = mutation.canonical;
+        let work = match audition_work(&canonical.work, session.arrangement.timebase.ppq) {
+            Ok(work) => work,
+            Err(error) => {
+                self.abort_audition(replaced);
+                return Err(error);
+            }
+        };
+        let audition = Audition {
+            revision,
+            range,
+            head: current.history.head.number,
+            session: Arc::clone(&session),
+            mode,
+            job_id: None,
+        };
+        let started = match mode {
+            AuditionMode::Live => execution::project_session(
+                &self.data_root,
+                self.built_in_instruments.as_ref(),
+                &canonical.project_id,
+                &session,
+                &work,
+                &self.audio.quarantined_plugin_paths(),
+            )
+            .map(Arc::new)
+            .map_err(command_error)
+            .and_then(|projection| {
+                self.runtime
+                    .submit_audition(projection)
+                    .map_err(runtime_error)
+            })
+            .map(|_| self.install_audition(Some(audition))),
+            AuditionMode::Rendered => {
+                self.start_audition_render(audition, work, &canonical.project_id)
+            }
+        };
+        if let Err(error) = started {
+            self.abort_audition(replaced);
+            return Err(error);
+        }
+        Ok((self.audition_status(), canonical.sequence))
+    }
+
+    /// Ends the audition and returns playback to the head revision.
+    pub(super) fn end_audition(&self) {
+        if self.take_audition().is_some() {
+            self.release_audition();
+        }
+    }
+
+    /// Ends the audition of a Project that is closing and drops its rendered
+    /// cache.
+    pub(super) fn end_audition_for_project(&self, project_id: &str) {
+        self.end_audition();
+        render::remove_audition_cache(&self.data_root, project_id);
+    }
+
+    /// Ends the audition when a commit moved the Project to another revision.
+    /// Called after the commit's projection was submitted, which an audition
+    /// keeps as the canonical intent, so ending it projects the new revision.
+    pub(super) fn end_audition_for_revision(&self, canonical: &CanonicalState) {
+        let moved = self
+            .audition
+            .lock()
+            .expect("audition lock was poisoned")
+            .as_ref()
+            .is_some_and(|audition| audition.head != canonical.history.head.number);
+        if moved {
+            self.end_audition();
+        }
+    }
+
+    /// Rebuilds the audition over the work state a commit changed. The
+    /// auditioned revision stays the same, so the head revision cannot have
+    /// moved here.
+    pub(super) fn rebuild_audition(&self, canonical: &CanonicalState) {
+        let Some(audition) = self
+            .audition
+            .lock()
+            .expect("audition lock was poisoned")
+            .clone()
+        else {
+            return;
+        };
+        let work = audition_work(&canonical.work, audition.session.arrangement.timebase.ppq);
+        let Ok(work) = work else {
+            tracing::warn!("audition work state cannot be expressed at the auditioned revision");
+            self.end_audition();
+            return;
+        };
+        match audition.mode {
+            AuditionMode::Live => {
+                let projection = execution::project_session(
+                    &self.data_root,
+                    self.built_in_instruments.as_ref(),
+                    &canonical.project_id,
+                    &audition.session,
+                    &work,
+                    &self.audio.quarantined_plugin_paths(),
+                );
+                let result = projection.map(Arc::new).and_then(|projection| {
+                    self.runtime
+                        .submit_audition(projection)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                });
+                if let Err(error) = result {
+                    tracing::warn!(%error, "audition projection could not be rebuilt");
+                    self.end_audition();
+                }
+            }
+            AuditionMode::Rendered => {
+                let Some(host) = self.owner() else {
+                    return;
+                };
+                let project_id = canonical.project_id.clone();
+                if let Err(error) = host.start_audition_render(audition, work, &project_id) {
+                    tracing::warn!(error = %error.message, "audition render could not be restarted");
+                    self.end_audition();
+                }
+            }
+        }
+    }
+
+    /// Renders `work` to the audition cache and plays it once the job is done.
+    /// A file already in the cache plays at once, without a job.
+    fn start_audition_render(
+        self: &Arc<Self>,
+        mut audition: Audition,
+        work: WorkState,
+        project_id: &str,
+    ) -> Result<(), ProtocolError> {
+        let output = render::audition_output_path(
+            &self.data_root,
+            project_id,
+            audition.revision,
+            audition.range,
+            &work,
+        )
+        .map_err(command_error)?;
+        if output.is_file() {
+            if let Some(previous) = audition.job_id.take() {
+                self.jobs.cancel(&previous);
+            }
+            let projection = execution::project_audition_audio(
+                &self.data_root,
+                project_id,
+                &audition.session.arrangement.timebase,
+                &work,
+                audition.range,
+                &output,
+            )
+            .map_err(command_error)?;
+            self.runtime
+                .submit_audition(Arc::new(projection))
+                .map_err(runtime_error)?;
+            self.install_audition(Some(audition));
+            return Ok(());
+        }
+        let (job_id, _) = self.jobs.start(JobKind::Audition);
+        let Some(cancelled) = self.jobs.cancellation_flag(&job_id) else {
+            return Err(command_error("audition job could not be registered"));
+        };
+        if let Some(previous) = audition.job_id.replace(job_id.clone()) {
+            self.jobs.cancel(&previous);
+        }
+        self.install_audition(Some(audition.clone()));
+        let data_root = self.data_root.clone();
+        let built_in_instruments = Arc::clone(&self.built_in_instruments);
+        let worker = self.render_worker.clone();
+        let jobs = self.jobs.clone();
+        let host = Arc::downgrade(self);
+        let project_id = project_id.to_owned();
+        let job = job_id.clone();
+        let worker_jobs = jobs.clone();
+        jobs.spawn_worker(&job_id, "riffra-audition-job", move || {
+            worker_jobs.set_running(&job, "Rendering the audition.");
+            let rendered = render::render_audition(
+                &worker,
+                render::AuditionRenderContext {
+                    data_root: &data_root,
+                    built_in_instruments: built_in_instruments.as_ref(),
+                    session: &audition.session,
+                    work: &work,
+                    range: audition.range,
+                },
+                &output,
+                cancelled.as_ref(),
+            );
+            let host = host.upgrade();
+            let prepared = match rendered {
+                Ok(()) => match &host {
+                    Some(host) => host.finish_rendered_audition(&job, &project_id, &output),
+                    None => return,
+                },
+                Err(error) => Err(error),
+            };
+            match prepared {
+                Ok(true) => worker_jobs.complete(
+                    &job,
+                    serde_json::Value::String(output.to_string_lossy().into_owned()),
+                    "Audition audio prepared.",
+                ),
+                Ok(false) => jobs::fail(
+                    &worker_jobs,
+                    &data_root,
+                    &job,
+                    "Audition was replaced before its audio was ready.".into(),
+                ),
+                Err(error) => {
+                    jobs::fail(&worker_jobs, &data_root, &job, error);
+                    if let Some(host) = host {
+                        host.fail_rendered_audition(&job);
+                    }
+                }
+            }
+        })
+        .map_err(|error| {
+            self.jobs.fail(&job_id, error.clone());
+            command_error(format!("audition job could not start: {error}"))
+        })
+    }
+
+    /// Plays the rendered file of `job_id`. Returns whether the job still
+    /// belonged to the running audition.
+    fn finish_rendered_audition(
+        &self,
+        job_id: &str,
+        project_id: &str,
+        output: &Path,
+    ) -> Result<bool, String> {
+        let (session, range) = {
+            let auditions = self.audition.lock().expect("audition lock was poisoned");
+            let Some(audition) = auditions
+                .as_ref()
+                .filter(|audition| audition.job_id.as_deref() == Some(job_id))
+            else {
+                return Ok(false);
+            };
+            (Arc::clone(&audition.session), audition.range)
+        };
+        let canonical = self.project.read();
+        let work = audition_work(&canonical.canonical.work, session.arrangement.timebase.ppq)
+            .map_err(|error| error.message)?;
+        let projection = execution::project_audition_audio(
+            &self.data_root,
+            project_id,
+            &session.arrangement.timebase,
+            &work,
+            range,
+            output,
+        )?;
+        if self
+            .audition
+            .lock()
+            .expect("audition lock was poisoned")
+            .as_ref()
+            .and_then(|audition| audition.job_id.as_deref())
+            != Some(job_id)
+        {
+            return Ok(false);
+        }
+        self.runtime
+            .submit_audition(Arc::new(projection))
+            .map_err(|error| error.to_string())?;
+        let mut auditions = self.audition.lock().expect("audition lock was poisoned");
+        let Some(audition) = auditions
+            .as_mut()
+            .filter(|audition| audition.job_id.as_deref() == Some(job_id))
+        else {
+            return Ok(true);
+        };
+        audition.job_id = None;
+        let status = audition.status();
+        drop(auditions);
+        self.events.emit(HostEvent::AuditionStatusChanged(status));
+        Ok(true)
+    }
+
+    /// Ends the audition whose render job could not prepare it.
+    fn fail_rendered_audition(&self, job_id: &str) {
+        let mut auditions = self.audition.lock().expect("audition lock was poisoned");
+        let owned = auditions
+            .as_ref()
+            .is_some_and(|audition| audition.job_id.as_deref() == Some(job_id));
+        if !owned {
+            return;
+        }
+        auditions.take();
+        drop(auditions);
+        self.release_audition();
+    }
+
+    /// Clears a failed start and returns playback to the audition that sounded
+    /// before it.
+    fn abort_audition(&self, replaced: bool) {
+        let installed = self.take_audition().is_some();
+        if replaced || installed {
+            self.release_audition();
+        }
+    }
+
+    /// Returns playback to the head revision after the audition state is gone.
+    fn release_audition(&self) {
+        self.runtime.end_audition();
+        self.events
+            .emit(HostEvent::AuditionStatusChanged(AuditionStatus::default()));
+    }
+
+    /// Removes the audition and cancels the preparation it was waiting for.
+    fn take_audition(&self) -> Option<Audition> {
+        let audition = self
+            .audition
+            .lock()
+            .expect("audition lock was poisoned")
+            .take();
+        if let Some(job_id) = audition
+            .as_ref()
+            .and_then(|audition| audition.job_id.as_deref())
+        {
+            self.jobs.cancel(job_id);
+        }
+        audition
+    }
+
+    /// Publishes the audition the Host now runs.
+    fn install_audition(&self, next: Option<Audition>) {
+        let previous = self.audition_status();
+        *self.audition.lock().expect("audition lock was poisoned") = next;
+        let status = self.audition_status();
+        if status != previous {
+            self.events.emit(HostEvent::AuditionStatusChanged(status));
+        }
+    }
+}
+
+/// Returns `range` converted from `from_ppq` to `to_ppq`.
+fn range_in(range: TickRange, from_ppq: u32, to_ppq: u32) -> Result<TickRange, ProtocolError> {
+    Ok(TickRange {
+        start_tick: rescale_tick(range.start_tick, from_ppq, to_ppq)
+            .map_err(|error| invalid_audition(error.to_string()))?,
+        end_tick: rescale_tick(range.end_tick, from_ppq, to_ppq)
+            .map_err(|error| invalid_audition(error.to_string()))?,
+    })
+}
+
+/// Returns `work` expressed at `ppq`, the PPQ of the auditioned revision.
+fn audition_work(work: &WorkState, ppq: u32) -> Result<WorkState, ProtocolError> {
+    let mut work = work.clone();
+    work.rescale_to(ppq)
+        .map_err(|error| invalid_audition(error.to_string()))?;
+    Ok(work)
+}
+
+/// Whether the auditioned revision plays on the running graph. The VST3 devices
+/// of both revisions must match exactly, so no plugin is loaded or reloaded for
+/// the audition; differences between built-in instruments are ignored.
+fn plays_live(head: &CreativeSession, selected: &CreativeSession) -> bool {
+    vst3_devices(head) == vst3_devices(selected)
+}
+
+/// Maps every VST3 device of the song by its owner and device ID.
+fn vst3_devices(session: &CreativeSession) -> BTreeMap<(EffectOwner, String), &Vst3Plugin> {
+    let arrangement = &session.arrangement;
+    let mut devices = BTreeMap::new();
+    for track in &arrangement.tracks {
+        let owner = EffectOwner::Track {
+            id: track.id.clone(),
+        };
+        if let Some(instrument) = &track.instrument
+            && let Some(plugin) = instrument.as_vst3()
+        {
+            devices.insert((owner.clone(), instrument.id.clone()), plugin);
+        }
+        for effect in &track.effects {
+            devices.insert((owner.clone(), effect.id.clone()), &effect.plugin);
+        }
+    }
+    for bus in &arrangement.mixer.buses {
+        let owner = EffectOwner::Bus { id: bus.id.clone() };
+        for effect in &bus.effects {
+            devices.insert((owner.clone(), effect.id.clone()), &effect.plugin);
+        }
+    }
+    for effect in &arrangement.mixer.master_effects {
+        devices.insert((EffectOwner::Master, effect.id.clone()), &effect.plugin);
+    }
+    devices
+}
+
+/// Names a refused audition request.
+fn invalid_audition(message: impl Into<String>) -> ProtocolError {
+    ProtocolError::new(ErrorCode::InvalidRequest, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::output::{ControlOutput, JobState};
+    use riffra_control::{ControlRequest, RequestOrigin, new_instance_id};
+    use riffra_core::{EffectDevice, TimelineLoopRange, Track, TrackInstrument};
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn temp_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "riffra-audition-{label}-{}-{}",
+            std::process::id(),
+            new_instance_id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn host(root: &Path) -> Arc<HostState> {
+        HostState::for_test(
+            root,
+            CreativeSession::new(1),
+            crate::AudioSupervisor::offline("test"),
+            false,
+        )
+    }
+
+    fn audition(head: RevisionNumber) -> Audition {
+        Audition {
+            revision: head,
+            range: TickRange {
+                start_tick: 0,
+                end_tick: 960,
+            },
+            head,
+            session: Arc::new(CreativeSession::new(1)),
+            mode: AuditionMode::Live,
+            job_id: None,
+        }
+    }
+
+    fn session_with_built_in(preset: &str) -> CreativeSession {
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::instrument("track:1".into(), "Lead".into());
+        track.instrument = Some(
+            TrackInstrument::built_in(
+                "device:1".into(),
+                "Built In".into(),
+                preset.into(),
+                "{}".into(),
+            )
+            .unwrap(),
+        );
+        session.arrangement.tracks.push(track);
+        session
+    }
+
+    fn session_with_effect(parameter: f32) -> CreativeSession {
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::audio("track:1".into(), "Audio".into());
+        let mut effect =
+            EffectDevice::new("device:1".into(), "Effect".into(), "effect.vst3".into()).unwrap();
+        effect.plugin.parameter_values = vec![parameter];
+        track.effects.push(effect);
+        session.arrangement.tracks.push(track);
+        session
+    }
+
+    #[test]
+    fn the_mode_follows_the_vst3_devices_of_both_revisions() {
+        // Arrange
+        let built_in = (
+            session_with_built_in("preset-a"),
+            session_with_built_in("preset-b"),
+        );
+        let vst3 = (session_with_effect(0.25), session_with_effect(0.75));
+
+        // Act / Assert
+        assert!(plays_live(&built_in.0, &built_in.1));
+        assert!(!plays_live(&vst3.0, &vst3.1));
+    }
+
+    #[test]
+    fn an_audition_ends_when_it_is_stopped_another_revision_arrives_recording_starts_a_plugin_is_loaded_or_the_runtime_is_reprojected()
+     {
+        // Arrange
+        let root = temp_root("endings");
+        let state = host(&root);
+        type Trigger = fn(&Arc<HostState>);
+        let triggers: [(&str, Trigger); 6] = [
+            ("stop", |state| state.end_audition()),
+            ("another revision", |state| {
+                let mut canonical = state.canonical().unwrap();
+                canonical.history.head.number += 1;
+                state.end_audition_for_revision(&canonical);
+            }),
+            ("recording", |state| {
+                let project_id = state.canonical().unwrap().project_id;
+                let _ = state.dispatch_request(
+                    ControlRequest::new(
+                        "audition-record",
+                        RequestOrigin::Agent,
+                        "record.start",
+                        serde_json::json!({}),
+                    )
+                    .with_expected_project_id(project_id),
+                );
+            }),
+            ("a plugin edit", |state| {
+                let project_id = state.canonical().unwrap().project_id;
+                let _ = state.dispatch_request(
+                    ControlRequest::new(
+                        "audition-plugin",
+                        RequestOrigin::Agent,
+                        "effect.add",
+                        serde_json::json!({
+                            "owner": {"kind": "master"},
+                            "pluginPath": "missing.vst3",
+                        }),
+                    )
+                    .with_expected_project_id(project_id),
+                );
+            }),
+            ("a runtime restart", |state| {
+                let _ = state.reproject_after_audio_device_change();
+            }),
+            ("a projection retry", |state| {
+                let project_id = state.canonical().unwrap().project_id;
+                let _ = state.dispatch_request(
+                    ControlRequest::new(
+                        "audition-retry",
+                        RequestOrigin::Agent,
+                        "audio.projection.retry",
+                        serde_json::json!({}),
+                    )
+                    .with_expected_project_id(project_id),
+                );
+            }),
+        ];
+
+        for (label, trigger) in triggers {
+            state.install_audition(Some(audition(1)));
+            assert_eq!(
+                state.audition_status().state,
+                AuditionState::Live,
+                "{label}"
+            );
+
+            // Act
+            trigger(&state);
+
+            // Assert
+            assert_eq!(
+                state.audition_status().state,
+                AuditionState::Idle,
+                "{label}"
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_work_state_change_keeps_the_audition() {
+        // Arrange
+        let root = temp_root("work");
+        let state = host(&root);
+        state.install_audition(Some(audition(1)));
+        let mut canonical = state.canonical().unwrap();
+        canonical.work.loop_range = TimelineLoopRange {
+            enabled: true,
+            start_tick: TimelineTick(480),
+            end_tick: TimelineTick(720),
+        };
+
+        // Act
+        state.end_audition_for_revision(&canonical);
+
+        // Assert
+        assert_eq!(state.audition_status().state, AuditionState::Live);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_closing_project_ends_its_audition_and_drops_its_cache() {
+        // Arrange
+        let root = temp_root("closing");
+        let state = host(&root);
+        state.install_audition(Some(audition(1)));
+        let cache = root.join("cache").join("audition").join("project-1");
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("1-0-960-cached.wav"), b"audio").unwrap();
+
+        // Act
+        state.end_audition_for_project("project-1");
+
+        // Assert
+        assert_eq!(state.audition_status().state, AuditionState::Idle);
+        assert!(!cache.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stopping_a_prepared_audition_cancels_its_render_job() {
+        // Arrange
+        let root = temp_root("preparing");
+        let state = host(&root);
+        let (job_id, _) = state.jobs.start(JobKind::Audition);
+        state.install_audition(Some(Audition {
+            mode: AuditionMode::Rendered,
+            job_id: Some(job_id.clone()),
+            ..audition(1)
+        }));
+        assert_eq!(
+            state.audition_status().state,
+            AuditionState::Preparing,
+            "a rendered audition reports its preparation"
+        );
+
+        // Act
+        state.end_audition();
+
+        // Assert
+        assert_eq!(state.audition_status(), AuditionStatus::default());
+        assert_eq!(
+            state.jobs.status(&job_id).unwrap().state,
+            JobState::Cancelling
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn starting_the_head_revision_ends_the_audition() {
+        // Arrange
+        let root = temp_root("head");
+        let state = host(&root);
+        state.install_audition(Some(audition(1)));
+        let project_id = state.canonical().unwrap().project_id;
+
+        // Act
+        let response = state.dispatch_request(
+            ControlRequest::new(
+                "audition-head",
+                RequestOrigin::Agent,
+                "audition.start",
+                serde_json::json!({
+                    "revision": "head",
+                    "range": {"startTick": 0, "endTick": 960},
+                }),
+            )
+            .with_expected_project_id(project_id),
+        );
+
+        // Assert
+        assert!(response.ok);
+        let status = match ControlOutput::try_from(response.result.unwrap()).unwrap() {
+            ControlOutput::AuditionStatus(status) => status,
+            output => panic!("audition.start must report its status, got {output:?}"),
+        };
+        assert_eq!(status, AuditionStatus::default());
+        assert_eq!(state.audition_status(), AuditionStatus::default());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_head_tick_range_becomes_the_ticks_of_the_auditioned_revision() {
+        // Arrange
+        let range = TickRange {
+            start_tick: 960,
+            end_tick: 1_920,
+        };
+
+        // Act
+        let converted = range_in(range, 960, 480).unwrap();
+
+        // Assert
+        assert_eq!(
+            converted,
+            TickRange {
+                start_tick: 480,
+                end_tick: 960
+            }
+        );
+    }
+}

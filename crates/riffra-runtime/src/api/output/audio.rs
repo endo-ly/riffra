@@ -347,6 +347,8 @@ pub struct RuntimeProjectionStatus {
     #[ts(optional)]
     pub load_progress: Option<RuntimeLoadProgress>,
     pub state: RuntimeProjectionState,
+    /// Whether the active graph is an audition instead of the canonical projection.
+    pub audition: bool,
     pub operation_id: u64,
     pub running_operation_id: Option<u64>,
     pub target_projection_sequence: Option<u64>,

@@ -69,6 +69,7 @@ impl DawHost {
                 HostError::DataRoot(error.to_string())
             }
         })?;
+        crate::render::clear_audition_cache(&config.data_root);
         let project_store = ProjectStore::new(&config.data_root);
         let built_in_instruments =
             crate::instrument::BuiltInInstrumentCatalog::load(&config.built_in_instruments_root)
@@ -115,7 +116,8 @@ impl DawHost {
         let project = super::open_project::ProjectCell::new(
             super::open_project::OpenProject::initialized(initialized),
         );
-        let state = Arc::new(HostState {
+        let state = Arc::new_cyclic(|owner| HostState {
+            owner_weak: owner.clone(),
             score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
             lease: Mutex::new(Some(lease)),
             identity: identity.clone(),
@@ -138,6 +140,7 @@ impl DawHost {
             shutdown_requested: AtomicBool::new(false),
             plugin_persistence_commands: Mutex::new(None),
             rig: Mutex::new(super::rig::RigHost::new(&config.data_root)),
+            audition: Mutex::new(None),
         });
         if let Err(error) = audio.set_restart_preferences(preferences) {
             audio.force_shutdown();

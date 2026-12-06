@@ -1,8 +1,8 @@
 use clap::{Args, Parser, Subcommand};
 use riffra_core::application::{SessionInspectionQuery, SessionSettingsPatch};
 use riffra_core::{
-    AudioClipPatch, FrameRange, MidiClipPatch, PhrasePattern, PhrasePlacement, RenderMode,
-    TimelineTick,
+    AudioClipPatch, FrameRange, MidiClipPatch, MusicalPosition, PhrasePattern, PhrasePlacement,
+    RenderMode, TimelineTick,
 };
 use riffra_runtime::api::client;
 use riffra_runtime::api::output::PluginStateValue;
@@ -27,6 +27,12 @@ fn revision_ref(value: &str) -> Result<RevisionRef, String> {
             format!("`{value}` is not a revision number, `head`, `score-base`, or `previous`")
         }),
     }
+}
+
+fn musical_position(value: &str) -> Result<MusicalPosition, String> {
+    value
+        .parse()
+        .map_err(|error| format!("`{value}` is not a musical position ({error})"))
 }
 
 fn finite_f64(value: &str) -> Result<f64, String> {
@@ -151,6 +157,11 @@ pub enum CliCommand {
     Transport {
         #[command(subcommand)]
         command: TransportCommand,
+    },
+    /// Hear a revision of the active Project without committing it; requires a running Riffra Host accessed with --attach.
+    Audition {
+        #[command(subcommand)]
+        command: AuditionCommand,
     },
     /// Send live MIDI bytes to a Track and panic stuck notes.
     Midi {
@@ -2371,6 +2382,27 @@ pub struct SeekArgs {
 }
 
 #[derive(Debug, Subcommand)]
+pub enum AuditionCommand {
+    /// Play a revision of the active Project as an audition; requires a running Riffra Host accessed with --attach.
+    Start(AuditionStartArgs),
+    /// Stop auditioning and return to the current revision.
+    Stop,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct AuditionStartArgs {
+    /// Revision to audition: a revision number, `head`, or `score-base`.
+    #[arg(long, value_parser = revision_ref)]
+    pub revision: RevisionRef,
+    /// Range start as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation.
+    #[arg(long, value_parser = musical_position)]
+    pub start: MusicalPosition,
+    /// Range end as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be after --start.
+    #[arg(long, value_parser = musical_position)]
+    pub end: MusicalPosition,
+}
+
+#[derive(Debug, Subcommand)]
 pub enum LiveMidiCommand {
     /// Send raw MIDI bytes to a Track's live output; requires a running Riffra Host accessed with --attach and is unavailable in Safe Mode, which keeps MIDI output offline.
     Send(LiveMidiSendArgs),
@@ -4088,6 +4120,14 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 Runtime::TransportSeek(SeekParams { tick: args.tick }).into()
             }
         },
+        CliCommand::Audition { command } => match command {
+            AuditionCommand::Start(_) => {
+                return Err(
+                    "audition start is prepared from the timebase of the running Host".into(),
+                );
+            }
+            AuditionCommand::Stop => Runtime::AuditionStop(empty).into(),
+        },
         CliCommand::Midi { command } => match command {
             LiveMidiCommand::Send(args) => Runtime::MidiSend(MidiSendParams {
                 track_id: args.track_id,
@@ -5436,6 +5476,51 @@ mod tests {
         assert_eq!(named.params, json!({"from": "previous", "to": "scoreBase"}));
         assert_eq!(numbered.params, json!({"from": 3, "to": "head"}));
         assert!(unknown.is_err());
+    }
+
+    #[test]
+    fn audition_start_takes_a_revision_and_a_musical_range() {
+        // Arrange
+        let started = Cli::try_parse_from([
+            "riffra",
+            "audition",
+            "start",
+            "--revision",
+            "3",
+            "--start",
+            "5:1",
+            "--end",
+            "9:1",
+        ])
+        .unwrap();
+        let stopped = wire(Cli::try_parse_from(["riffra", "audition", "stop"]).unwrap());
+        let invalid = Cli::try_parse_from([
+            "riffra",
+            "audition",
+            "start",
+            "--revision",
+            "3",
+            "--start",
+            "five",
+            "--end",
+            "9:1",
+        ]);
+
+        // Act
+        let Some(CliCommand::Audition {
+            command: AuditionCommand::Start(args),
+        }) = started.command
+        else {
+            panic!("audition start must parse into its command");
+        };
+
+        // Assert
+        assert_eq!(serde_json::to_value(&args.revision).unwrap(), json!(3));
+        assert_eq!(args.start, "5:1".parse().unwrap());
+        assert_eq!(args.end, "9:1".parse().unwrap());
+        assert_eq!(stopped.name, "audition.stop");
+        assert_eq!(stopped.params, json!({}));
+        assert!(invalid.is_err());
     }
 
     #[test]

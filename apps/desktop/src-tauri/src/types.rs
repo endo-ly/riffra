@@ -29,9 +29,9 @@ use riffra_runtime::api::{ControlCommand, ControlOutput, typescript_result_map};
 use riffra_runtime::visual::VisualSnapshot;
 use riffra_runtime::{
     ArrangementMutationResult, AudioAccessMode, AudioChannelInfo, AudioDevicePairing,
-    AudioDeviceProbe, AudioDriverInfo, AudioState, AudioStatus, DeviceChannels, MidiDeviceInfo,
-    ProjectActivationResult, ProjectState, RecordingFinalizationOutcome, RecordingStatus,
-    RecordingStopResult, RuntimeProjectionStatus,
+    AudioDeviceProbe, AudioDriverInfo, AudioState, AudioStatus, AuditionState, AuditionStatus,
+    DeviceChannels, MidiDeviceInfo, ProjectActivationResult, ProjectState,
+    RecordingFinalizationOutcome, RecordingStatus, RecordingStopResult, RuntimeProjectionStatus,
 };
 use riffra_runtime::{
     ArrangementProjectionOutcome, AudioDiagnostics, AudioDiagnosticsDevice, AudioDiagnosticsMute,
@@ -140,6 +140,8 @@ fn export_types() {
     ProjectState::export_all(&cfg).expect("ProjectState bindings");
     ProjectActivationResult::export_all(&cfg).expect("ProjectActivationResult bindings");
     ScoreSyncStatus::export_all(&cfg).expect("ScoreSyncStatus bindings");
+    AuditionStatus::export_all(&cfg).expect("AuditionStatus bindings");
+    AuditionState::export_all(&cfg).expect("AuditionState bindings");
     ScoreSyncState::export_all(&cfg).expect("ScoreSyncState bindings");
     ScoreDiagnostic::export_all(&cfg).expect("ScoreDiagnostic bindings");
     ScoreRebuild::export_all(&cfg).expect("ScoreRebuild bindings");

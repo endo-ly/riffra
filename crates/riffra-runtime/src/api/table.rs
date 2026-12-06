@@ -450,6 +450,9 @@ control_commands! {
         HostBootstrap = "host.bootstrap" (EmptyParams) -> HostBootstrap, host;
         HostShutdown = "host.shutdown" (EmptyParams) -> Ok, host;
 
+        AuditionStart = "audition.start" (AuditionStartParams) -> AuditionStatus, project;
+        AuditionStop = "audition.stop" (EmptyParams) -> AuditionStatus, project;
+
         RuntimeProjectionGet = "audio.projection.get" (EmptyParams) -> RuntimeProjection, project;
         RuntimeProjectionRetry = "audio.projection.retry" (EmptyParams) -> RuntimeProjection, project(long);
         TransportPlay = "transport.play" (EmptyParams) -> Ok, project;

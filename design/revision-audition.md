@@ -24,14 +24,18 @@
 
 ### 2.1 試聴が終わるとき
 
-| きっかけ                                           | 動作                             |
-| -------------------------------------------------- | -------------------------------- |
-| `audition.stop`                                    | 今の版の投影に戻す               |
-| 版を積む確定、Undo・Redo                           | 確定の投影を出す前に試聴を終える |
-| Project の切り替え、録音の開始、ランタイムの再起動 | 試聴を終える                     |
-| 書き出しの方式で準備中の `audition.stop`           | 書き出しのジョブを取り消す       |
+| きっかけ                                                                     | 動作                                                                                                                                              |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `audition.stop`                                                              | 今の版の投影に戻す                                                                                                                                |
+| 版を積む確定、Undo・Redo                                                     | 確定の投影を出した後に試聴を終える。確定の投影は 4.2 のとおり canonical の意図の更新だけになるため、試聴を終えたときに新しい版が1回だけ投影される |
+| Project の切り替え、録音の開始、ランタイムの再起動、プラグインを読み込む編集 | 試聴を終える                                                                                                                                      |
+| 書き出しの方式で準備中の `audition.stop`                                     | 書き出しのジョブを取り消す                                                                                                                        |
 
-作業状態だけの確定（ミュートやループ範囲の変更）では試聴を続け、試聴の投影を新しい作業状態で作り直す。
+作業状態だけの確定（ミュートやループ範囲の変更）では試聴を続け、試聴の投影を新しい作業状態で作り直す。作り直しのあいだも前の試聴の graph が鳴り続け、今の版の音は挟まらない。
+
+プラグインを読み込む編集（VST3 の音源の設定、エフェクトの追加、欠けたプラグインの置き換え）は、候補の graph を試聴の代わりに準備するので、Host がその命令の処理の初めに試聴を終える。候補が拒否されても、試聴の表示だけが残ることはない。
+
+別の試聴が鳴っているときに書き出しの方式で試聴を始めるときは、前の試聴を終えてから書き出しを始める。準備のあいだは今の版が鳴る。
 
 ## 3. 方式の選び方
 
@@ -55,17 +59,45 @@
 
 ### 4.2 投影の仕組みへの追加
 
-`runtime/projection_machine.rs` に試聴を足す。
+`runtime/projection_machine.rs` に試聴を足す。投影の仕組みは、canonical の意図と試聴の意図を別に持つ。**目標の graph** は、試聴の意図があれば試聴、なければ canonical である。
 
-- `Graph` の `Origin` に `Audition` を足す
-- 入力 `Input::SubmitAudition { projection }` と `Input::EndAudition` を足す
-  - `SubmitAudition` は、今の canonical の `ProjectionKey` をそのまま使って準備と確定を行い、`origin = Audition` の graph にする
-  - `EndAudition` は、canonical の graph を再び投影する（今の `RestoreCanonical` と同じ動作）
-- `origin = Audition` の graph は、どの key との一致判定でも一致しないものとして扱う。canonical の submit・restore は、active な graph が試聴なら必ず置き換える。key の一致で「すでに active」と見なす今の判定（`active.key == key` を見る箇所）に、`origin != Audition` を条件として足す
-- canonical の新しい submit が来たら、試聴の準備中のジョブは取り消す
-- `RuntimeProjectionStatus` に `audition: bool` を足す
+```rust
+struct Machine {
+    canonical: Option<CanonicalIntent>,
+    /// Graph of the running audition. While it is set, it is the projection
+    /// target and canonical submissions only update the canonical intent.
+    audition: Option<Arc<ProjectedTimeline>>,
+    // ...
+}
+```
+
+- `Graph` の `Origin` に `Audition` を足す。試聴の graph の key は、常に canonical の意図の key にそろえる（準備中に canonical の key が進んでも、確定時と `RestoreCanonical` で合わせる）
+- 入力ごとの動作
+
+| 入力                             | 動作                                                                                                                                                                                               |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SubmitAudition { projection }`  | canonical の意図がなければ拒否する。試聴の意図を `projection` にし、準備と確定を行う。キューにある要求（canonical を含む）は置き換え、準備中の canonical の job は目標でなくなるので準備後に捨てる |
+| `SubmitCanonical`                | canonical の意図を更新する。試聴の意図があるときは**投影しない**。現役の試聴の graph の key を新しい key にそろえ、待ち手には今の状態を返し、結果は `Adopted` とする                               |
+| `EndAudition`                    | 試聴の意図があれば消し、試聴の準備中の job とキューを取り消して、canonical の意図を投影する（現役の graph が canonical の意図と同じなら採用する）。試聴の意図がなければ何もしない                  |
+| ランタイムの世代や音声環境の変化 | 試聴の意図も消す                                                                                                                                                                                   |
+
+- 判定はすべて目標の graph について行う
+  - job が有効か: 試聴の job は試聴の意図と同じ graph のとき、canonical と候補の job は試聴の意図がないときだけ、今までの規則で有効
+  - `ready_for(key)`: job もキューもなく、現役の graph が目標（試聴の意図があれば試聴の graph、なければ試聴でない graph）で、その key が `key`
+  - `pending_for(key)`: 目標の graph を準備中かキューに持ち、その key（試聴なら canonical の意図の key）が `key`
+  - 状態の `Queued`・`Preparing`: 目標の graph の要求がキューにあるか準備中のとき
+- `origin = Audition` の graph は、内容が同じでも canonical の graph として採用しない
+- `RuntimeProjectionStatus` に `audition: bool`（現役の graph が試聴か）を足す
+
+この規則で、試聴中の再生の開始は試聴の graph で始まり、作業状態の確定で今の版が挟まることもない。
 
 `ProjectionCoordinator` と `RuntimeReconciler` に、`submit_audition(projection) -> Result<RuntimeProjectionStatus, RuntimeError>`（準備の完了まで待つ）と `end_audition()` を足す。
+
+Host の確定（`publish_commit`）は、次の順に行う。
+
+1. canonical の投影を出す（試聴中なら意図の更新だけになる）
+2. 版が動いていれば試聴を終える（`EndAudition` が新しい版を投影する）
+3. 試聴が続いていれば、新しい作業状態で試聴を作り直す
 
 ## 5. 書き出して鳴らす方式
 
@@ -74,7 +106,17 @@
 - 書き出す範囲は、試聴の範囲の始点から、終点に作業状態の `render.tail_seconds` を足した位置まで
 - 鳴らす内容は、選んだ版の曲の中身と、今の作業状態（ミュート・ソロを含む）。マスターのエフェクトとマスタリングも含める
 - 今の書き出しの仕組み（`build_render_plan` と `RenderWorker::render_timeline_offline_cancellable`）を使う。ただし、書き出しの履歴（`renders/`）にも素材にも登録しない。`render/audition.rs` に `render_audition(worker, context, range, output: &Path, cancelled)` を足し、書き出し先のファイルだけを作る
-- 書き出し先は `<data_root>/cache/audition/<project-id>/<revision>-<start_tick>-<end_tick>-<work_hash>.wav`。`work_hash` は作業状態の JSON の SHA-256 の先頭16文字。同じ名前のファイルがあれば書き出さずに使う
+- 書き出し先は `<data_root>/cache/audition/<project-id>/<revision>-<start_tick>-<end_tick>-<work_hash>.wav`。`work_hash` は、焼き込まれる作業状態（下の表）の JSON の SHA-256 の先頭16文字。同じ名前のファイルがあれば、ジョブを始めずにそのまま 5.2 の投影をして `Rendered` にする
+
+作業状態の項目は、書き出して鳴らす方式で次のように扱う。
+
+| 区分               | 項目                                                         | 使い方                 |
+| ------------------ | ------------------------------------------------------------ | ---------------------- |
+| 書き出しに焼き込む | トラック・バスのミュートとソロ、`render`                     | 書き出しと `work_hash` |
+| 鳴らすときにかける | ループ範囲、パンチ、メトロノーム、カウントイン               | 5.2 の投影             |
+| 音に関係しない     | マーカー、メモ、トラックの色・録音待機・モニター・入力の経路 | 使わない               |
+
+- `work_hash` は、焼き込む以外の項目を既定値に戻し、既定値のトラックとバスの項目を取り除いた作業状態から作る（`render/audition.rs` の `baked_work`）。残す項目ではなく戻す項目を挙げるのは、`WorkState` に項目が増えたとき、戻し忘れは書き出し直しが増えるだけで済み、古い音を鳴らすことにならないためである。オフラインの書き出しはメトロノームとループを鳴らさない
 - 書き出しはジョブ（`JobKind::Audition`）として行い、進み具合を通知する
 
 ### 5.2 投影
@@ -83,7 +125,7 @@
 
 - 音声トラック1本（ID `audition:track`）に、音声クリップ1つ（ID `audition:clip`、素材 ID `audition:<ファイル名>`）を、範囲の始点に置く
 - トラックとマスターの音量は 0 dB、パンは中央、エフェクトなし、バスなし。テンポと拍子は選んだ版のもの
-- 作業状態は、ループ範囲だけ今のものを使い、ミュート・ソロは既定値にする（書き出しに反映済みのため）
+- 作業状態は、今のもの（選んだ版の PPQ に換算したもの）からトラックとバスの項目を除いて使う。ミュート・ソロは書き出しに反映済みであり、ループ範囲やメトロノームは今の作業状態のとおりに鳴らす
 - `ResolvedResources.audio_paths` に、素材 ID からキャッシュのファイルへの対応を直接入れる。素材の登録（SQLite）はしない。`execution/resolve.rs` に、この対応を足して投影する `project_audition_audio(...)` を足す
 
 ### 5.3 キャッシュ
@@ -132,7 +174,7 @@ pub enum AuditionState {
 }
 ```
 
-- `audition.start` の手順: 録音中なら拒否する。範囲を選んだ版の PPQ に換算する。ループ範囲をその範囲にしてループを有効にする（作業状態の確定）。3章で方式を選ぶ。`live` は準備の完了を待って `Live` を返す。`rendered` はジョブを始めて `Preparing` を返し、書き出しが終わったら投影して `Rendered` にする
+- `audition.start` の手順: 録音中なら拒否する。範囲を選んだ版の PPQ に換算する。ループ範囲をその範囲にしてループを有効にする（作業状態の確定）。3章で方式を選ぶ。`live` は準備の完了を待って `Live` を返す。`rendered` はキャッシュがあればそのまま投影して `Rendered` を返し、なければジョブを始めて `Preparing` を返し、書き出しが終わったら投影して `Rendered` にする
 - 今の版を指した `audition.start` は、試聴を終えて `Idle` を返す
 - 状態が変わるたびに `HostEvent::AuditionStatusChanged(AuditionStatus)` を通知する
 - Safe Mode では `audition.start` を拒否する（再生系の命令と同じ）
@@ -190,19 +232,20 @@ apps/desktop/src/app/status/                       # 通知バーの試聴中の
 ## 10. 不変条件
 
 - 試聴は、ループ範囲の設定のほか、正準状態・履歴・作業状態・保存に触れない
-- 試聴中に版を積む確定をすると、確定の投影より前に試聴が終わる。試聴の graph が canonical と取り違えられることはない
+- 試聴中の canonical の投影は意図の更新だけであり、試聴の graph を置き換えない。版を積む確定では、その意図が記録された後に試聴が終わり、新しい版が1回だけ投影される。試聴の graph が canonical と取り違えられることはない
+- 試聴中の作業状態の確定と再生の開始で、今の版の音が挟まらない
 - `live` の試聴で、VST3 の音源やエフェクトが新たに読み込まれることはない
 - 試聴の書き出しは、書き出しの履歴と素材の登録に現れない
 
 ## 11. テスト
 
-| 置き場所                        | 観点                                                                                                                                       |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `runtime/projection_machine.rs` | 試聴の graph が active のとき、同じ key の canonical の submit と restore が必ず置き換える。canonical の submit で試聴の準備が取り消される |
-| `host/audition.rs`              | 方式の選び方（VST3 の状態だけが違えば `rendered`、内蔵音源だけが違えば `live`）。2.1 の終わり方の各行。作業状態だけの確定では試聴が続く    |
-| `render/audition.rs`            | 書き出しが履歴に登録されない。同じ版・範囲・作業状態ならキャッシュを使う                                                                   |
-| `score_yaml/import.rs`          | 新しく作るトラックとデバイスの ID が 7章の規則になり、前の版から対応したものは前の ID を保つ                                               |
-| Desktop `src/test/`             | `Compare` と切り替えのボタン、`Preparing` の表示、通知バーの `Back to current`                                                             |
+| 置き場所                        | 観点                                                                                                                                                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime/projection_machine.rs` | 試聴中の canonical の submit は意図だけを更新し、試聴の graph が新しい key で準備済みのまま残る。試聴の終了で最新の canonical の意図が投影され、試聴の準備が取り消される。試聴が準備中・キューの canonical の要求に代わる |
+| `host/audition.rs`              | 方式の選び方（VST3 の状態だけが違えば `rendered`、内蔵音源だけが違えば `live`）。2.1 の終わり方の各行。作業状態だけの確定では試聴が続く                                                                                   |
+| `render/audition.rs`            | 書き出しが履歴に登録されない。キャッシュの名前が焼き込まれる作業状態だけで変わる                                                                                                                                          |
+| `score_yaml/import.rs`          | 新しく作るトラックとデバイスの ID が 7章の規則になり、前の版から対応したものは前の ID を保つ                                                                                                                              |
+| Desktop `src/test/`             | `Compare` と切り替えのボタン、`Preparing` の表示、通知バーの `Back to current`                                                                                                                                            |
 
 ## 12. ドキュメント
 

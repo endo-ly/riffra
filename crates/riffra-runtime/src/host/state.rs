@@ -14,7 +14,7 @@ use riffra_core::CanonicalState;
 use riffra_host::{DataRootLease, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 pub(crate) struct HostState {
     pub(super) score_sync: Mutex<crate::api::output::ScoreSyncStatus>,
@@ -40,6 +40,10 @@ pub(crate) struct HostState {
     pub(super) plugin_persistence_commands:
         Mutex<Option<std::sync::mpsc::Sender<super::persistence::PluginPersistenceCommand>>>,
     pub(super) rig: Mutex<super::rig::RigHost>,
+    pub(super) audition: Mutex<Option<super::audition::Audition>>,
+    /// The Arc that owns this state, taken weakly so background work can report
+    /// back without keeping the Host alive.
+    pub(super) owner_weak: Weak<HostState>,
 }
 
 /// Initial Score synchronization state derived from the active Project.
@@ -105,6 +109,11 @@ impl HostState {
 impl HostState {
     pub(super) fn identity(&self) -> &HostIdentity {
         &self.identity
+    }
+
+    /// Returns the Host that owns this state, if it is still running.
+    pub(super) fn owner(&self) -> Option<Arc<HostState>> {
+        self.owner_weak.upgrade()
     }
 
     /// Releases the Data Root lease so another Host can open the root even
@@ -178,7 +187,8 @@ impl HostState {
         let event_hub = HostEventHub::new(Arc::new(crate::NoopHostEventSink));
         let events: SharedHostEventSink = event_hub.clone();
         let runtime = Arc::new(RuntimeReconciler::new(Arc::new(audio.clone())).unwrap());
-        Arc::new(Self {
+        Arc::new_cyclic(|owner| Self {
+            owner_weak: owner.clone(),
             lease: Mutex::new(Some(lease)),
             score_sync: Mutex::new(initial_score_sync(
                 &crate::test_support::app_core("", session.clone(), 0).canonical_state(),
@@ -207,6 +217,7 @@ impl HostState {
             shutdown_requested: AtomicBool::new(false),
             plugin_persistence_commands: Mutex::new(None),
             rig: Mutex::new(super::rig::RigHost::new(data_root)),
+            audition: Mutex::new(None),
         })
     }
 }

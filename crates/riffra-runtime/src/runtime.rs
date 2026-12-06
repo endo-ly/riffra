@@ -243,6 +243,26 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
             .wait_for_operation(operation.operation_id, None)
     }
 
+    /// Projects `projection` as an audition graph on the current canonical key
+    /// and waits until the native runtime has committed it. The canonical
+    /// projection stays unchanged, so [`Self::end_audition`] returns to it.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the projection error when no canonical projection exists to
+    /// audition, when the preparation fails, or when newer work replaced it.
+    pub fn submit_audition(
+        &self,
+        projection: Arc<ProjectedTimeline>,
+    ) -> Result<RuntimeProjectionStatus, RuntimeError> {
+        self.projection.submit_audition(projection)
+    }
+
+    /// Projects the canonical graph again, replacing an active audition.
+    pub fn end_audition(&self) {
+        self.projection.end_audition();
+    }
+
     /// Waits until the native timeline holds the projected graph for `key` so
     /// native device reads cannot run against a graph that is being replaced,
     /// and lets reads proceed when the runtime holds no projection for that
@@ -553,5 +573,31 @@ mod tests {
         let started = Instant::now();
         drop(reconciler);
         assert!(started.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn an_audition_projects_on_the_canonical_key_until_the_canonical_graph_returns() {
+        // Arrange
+        let driver = Arc::new(FakeDriver::new(Duration::from_millis(5)));
+        let reconciler = RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        submit_canonical(&reconciler, snapshot(1), key(1, 1));
+        wait_until(|| reconciler.status().state == RuntimeProjectionState::Active);
+
+        // Act
+        let audition = reconciler.submit_audition(snapshot(7)).unwrap();
+
+        // Assert: the audition graph is active on the canonical key.
+        assert!(audition.audition);
+        assert_eq!(audition.active_projection_sequence, Some(1));
+        assert_eq!(driver.loaded.lock().unwrap().last(), Some(&7));
+
+        // Act
+        reconciler.end_audition();
+
+        // Assert: the canonical graph is projected again.
+        wait_until(|| !reconciler.status().audition);
+        assert_eq!(reconciler.status().state, RuntimeProjectionState::Active);
+        assert_eq!(reconciler.status().active_projection_sequence, Some(1));
+        assert_eq!(driver.loaded.lock().unwrap().last(), Some(&1));
     }
 }

@@ -1,0 +1,348 @@
+//! Rendered auditions: one range of one revision written to the audition cache.
+//!
+//! An audition is heard from a plain WAV file, so it never becomes a Render or
+//! an Asset. The file is named after the revision, the range, and the part of
+//! the work state baked into the audio, which lets an audition whose audio is
+//! unchanged reuse the file already rendered.
+
+use super::{
+    OfflineRenderRequest, PlanOutput, RenderWorker, build_render_plan, render_conditions,
+    render_plan_output,
+};
+use crate::api::params::RenderOptions;
+use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_core::{BusWork, CreativeSession, RevisionNumber, TickRange, TrackWork, WorkState};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
+
+/// Rendered auditions kept per Project.
+const AUDITION_CACHE_LIMIT: usize = 8;
+
+/// The inputs of one rendered audition.
+pub(crate) struct AuditionRenderContext<'a> {
+    pub(crate) data_root: &'a Path,
+    pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
+    /// Song content of the auditioned revision.
+    pub(crate) session: &'a CreativeSession,
+    /// Work state of the audition, expressed at the revision's PPQ.
+    pub(crate) work: &'a WorkState,
+    /// Audible range in the revision's ticks.
+    pub(crate) range: TickRange,
+}
+
+/// Renders the audition into the file the projection plays.
+///
+/// # Errors
+///
+/// Returns an error when the range cannot be rendered, the worker fails, or the
+/// output cannot be mastered.
+pub(crate) fn render_audition(
+    renderer: &RenderWorker,
+    context: AuditionRenderContext<'_>,
+    output: &Path,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    render_audition_with(context, output, Some(cancelled), |request| {
+        renderer.render_timeline_offline_cancellable(request, cancelled)
+    })
+}
+
+/// Renders the audition with the renderer a caller supplies.
+fn render_audition_with(
+    context: AuditionRenderContext<'_>,
+    output: &Path,
+    cancelled: Option<&AtomicBool>,
+    render: impl FnOnce(OfflineRenderRequest) -> Result<Vec<String>, String>,
+) -> Result<(), String> {
+    let AuditionRenderContext {
+        data_root,
+        built_in_instruments,
+        session,
+        work,
+        range,
+    } = context;
+    let conditions = render_conditions(
+        session,
+        work,
+        range.start_tick,
+        range.end_tick,
+        work.render.tail_seconds,
+    )?;
+    let plan = build_render_plan(
+        data_root,
+        built_in_instruments,
+        session,
+        work,
+        riffra_host::now_ms(),
+        &RenderOptions::default(),
+        Some(&conditions),
+    )?;
+    let directory = output
+        .parent()
+        .ok_or_else(|| "audition output has no parent directory".to_string())?;
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("audition cache folder could not be created: {error}"))?;
+    render_plan_output(
+        &plan,
+        PlanOutput {
+            file: output,
+            include_end_events: false,
+            normalize: false,
+            mastering: session.settings.mixdown.mastering.as_ref(),
+            cancelled,
+        },
+        render,
+    )?;
+    prune_audition_cache(directory);
+    Ok(())
+}
+
+/// Returns the cache file of one audition. The part of the work state baked
+/// into the audio is part of the name, so a change heard only at playback or
+/// never heard keeps the file.
+///
+/// # Errors
+///
+/// Returns an error when the work state cannot be encoded.
+pub(crate) fn audition_output_path(
+    data_root: &Path,
+    project_id: &str,
+    revision: RevisionNumber,
+    range: TickRange,
+    work: &WorkState,
+) -> Result<PathBuf, String> {
+    let encoded = serde_json::to_vec(&baked_work(work))
+        .map_err(|error| format!("audition work state could not be encoded: {error}"))?;
+    let digest = Sha256::digest(encoded);
+    let work_hash = digest
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    Ok(data_root
+        .join("cache")
+        .join("audition")
+        .join(project_id)
+        .join(format!(
+            "{revision}-{}-{}-{work_hash}.wav",
+            range.start_tick, range.end_tick
+        )))
+}
+
+/// Returns `work` with every part that does not reach the rendered audio reset:
+/// the playback settings the audition's projection applies, and the settings
+/// for recording and display. The parts left are baked into the audio: mute,
+/// solo, and the render conditions. Naming the parts to reset rather than the
+/// parts to keep makes a part added later cost a render instead of replaying
+/// stale audio.
+fn baked_work(work: &WorkState) -> WorkState {
+    let mut baked = work.clone();
+    baked.loop_range = Default::default();
+    baked.loop_enabled = false;
+    baked.punch_range = None;
+    baked.markers.clear();
+    baked.count_in_beats = 0;
+    baked.metronome_enabled = false;
+    baked.metronome_sound = Default::default();
+    baked.note.clear();
+    let reset = TrackWork::default();
+    for track in baked.tracks.values_mut() {
+        track.armed = reset.armed;
+        track.monitoring = reset.monitoring;
+        track.color = None;
+        track.audio_input = None;
+        track.midi_input = reset.midi_input.clone();
+    }
+    // A Track or Bus without an entry uses the default, so a default entry
+    // must not name another file.
+    baked.tracks.retain(|_, track| *track != reset);
+    baked.buses.retain(|_, bus| *bus != BusWork::default());
+    baked
+}
+
+/// Drops the rendered auditions of a Project that is closing.
+pub(crate) fn remove_audition_cache(data_root: &Path, project_id: &str) {
+    remove_directory(&data_root.join("cache").join("audition").join(project_id));
+}
+
+/// Empties the audition cache of a Host that is starting.
+pub(crate) fn clear_audition_cache(data_root: &Path) {
+    remove_directory(&data_root.join("cache").join("audition"));
+}
+
+/// Keeps the newest [`AUDITION_CACHE_LIMIT`] files of one Project's cache folder.
+fn prune_audition_cache(directory: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    let mut files = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+            let modified = entry.metadata().and_then(|data| data.modified()).ok()?;
+            path.is_file().then_some((modified, path))
+        })
+        .collect::<Vec<(SystemTime, PathBuf)>>();
+    if files.len() <= AUDITION_CACHE_LIMIT {
+        return;
+    }
+    files.sort_by_key(|file| file.0);
+    let excess = files.len() - AUDITION_CACHE_LIMIT;
+    for (_, path) in files.into_iter().take(excess) {
+        if let Err(error) = fs::remove_file(&path) {
+            tracing::warn!(%error, path = %path.display(), "audition cache file could not be removed");
+        }
+    }
+}
+
+/// Removes one cache directory, ignoring its absence.
+fn remove_directory(directory: &Path) {
+    if let Err(error) = fs::remove_dir_all(directory)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, path = %directory.display(), "audition cache could not be removed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use riffra_core::{AssetKind, AudioClip, Marker, TimelineTick, Track};
+
+    struct TempRoot(PathBuf);
+
+    impl TempRoot {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "riffra-audition-render-{}-{}",
+                std::process::id(),
+                riffra_control::new_instance_id()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A song whose only Clip reads a registered WAV file.
+    fn session_with_audio(root: &Path) -> CreativeSession {
+        let source = root.join("sources").join("take.wav");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, crate::render::tests::wav(48_000, 48_000)).unwrap();
+        let asset = crate::asset::register(
+            root,
+            AssetKind::Audio,
+            "Take",
+            &source.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let mut session = CreativeSession::new(1);
+        session
+            .arrangement
+            .tracks
+            .push(Track::audio("track:audio".into(), "Audio".into()));
+        session.arrangement.audio_clips.push(AudioClip::full_source(
+            "clip:audio".into(),
+            "Take".into(),
+            "track:audio".into(),
+            asset,
+            TimelineTick(0),
+            48_000,
+            48_000,
+        ));
+        session
+    }
+
+    fn render_context<'a>(
+        root: &'a Path,
+        session: &'a CreativeSession,
+        work: &'a WorkState,
+        range: TickRange,
+    ) -> AuditionRenderContext<'a> {
+        AuditionRenderContext {
+            data_root: root,
+            built_in_instruments: crate::test_support::empty_built_in_catalog(),
+            session,
+            work,
+            range,
+        }
+    }
+
+    #[test]
+    fn the_cache_file_changes_only_with_the_work_state_baked_into_the_audio() {
+        // Arrange
+        let root = TempRoot::new();
+        let session = session_with_audio(&root.0);
+        let work = WorkState::for_song(&session);
+        let range = TickRange {
+            start_tick: 0,
+            end_tick: 1_920,
+        };
+        let mut played = work.clone();
+        played.loop_enabled = true;
+        played.metronome_enabled = true;
+        played.markers.push(Marker {
+            id: "marker:1".into(),
+            name: "Verse".into(),
+            tick: 0,
+        });
+        played.track_mut("track:audio").color = Some("#336699".into());
+        let mut muted = work.clone();
+        muted.track_mut("track:audio").muted = true;
+        let path =
+            |work: &WorkState| audition_output_path(&root.0, "project-1", 2, range, work).unwrap();
+
+        // Act
+        let (base, played, muted) = (path(&work), path(&played), path(&muted));
+
+        // Assert
+        assert_eq!(base, played);
+        assert_ne!(base, muted);
+    }
+
+    #[test]
+    fn a_rendered_audition_writes_only_its_cache_file() {
+        // Arrange
+        let root = TempRoot::new();
+        let session = session_with_audio(&root.0);
+        let work = WorkState::for_song(&session);
+        let range = TickRange {
+            start_tick: 0,
+            end_tick: 1_920,
+        };
+        let output = audition_output_path(&root.0, "project-1", 2, range, &work).unwrap();
+        let mut destination = None;
+
+        // Act
+        let rendered = render_audition_with(
+            render_context(&root.0, &session, &work, range),
+            &output,
+            None,
+            |request| {
+                destination = Some(request.destination().to_path_buf());
+                fs::write(
+                    request.destination(),
+                    crate::render::tests::wav(request.sample_rate, 512),
+                )
+                .unwrap();
+                Ok(Vec::new())
+            },
+        );
+
+        // Assert
+        assert_eq!(rendered, Ok(()));
+        assert_eq!(destination, Some(output.clone()));
+        assert!(output.is_file());
+        assert!(!root.0.join("renders").exists());
+        assert!(crate::render::list_renders(&root.0).unwrap().is_empty());
+    }
+}

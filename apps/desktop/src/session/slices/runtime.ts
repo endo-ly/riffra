@@ -20,6 +20,7 @@ function projectionFailureMessage(status: RuntimeProjectionStatus): string {
 
 const initialRuntimeProjectionStatus: RuntimeProjectionStatus = {
   state: 'idle',
+  audition: false,
   operationId: 0,
   runningOperationId: null,
   targetProjectionSequence: null,

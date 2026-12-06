@@ -1,6 +1,6 @@
 use crate::api::output::{
-    ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing, RenderResult,
-    RenderStem, RenderStemsResult,
+    MasteringReport, ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing,
+    RenderResult, RenderStem, RenderStemsResult,
 };
 use crate::api::params::{CaptureTarget, RenderOptions, RenderRange};
 use crate::asset;
@@ -14,12 +14,17 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+mod audition;
 mod history;
 mod mastering;
 mod remix;
 mod sections;
 mod worker;
 
+pub(crate) use audition::{
+    AuditionRenderContext, audition_output_path, clear_audition_cache, remove_audition_cache,
+    render_audition,
+};
 pub(crate) use history::resolve_levels_render;
 pub(crate) use history::{delete_render, export_render, list_renders, resolve_measurement_sources};
 pub(crate) use remix::{prepare_remix, render_remix_with_cancellation};
@@ -241,6 +246,55 @@ impl Drop for PendingRenderOutput {
     }
 }
 
+/// How one prepared plan becomes a WAV file.
+struct PlanOutput<'a> {
+    file: &'a Path,
+    include_end_events: bool,
+    normalize: bool,
+    mastering: Option<&'a riffra_core::LoudnessMastering>,
+    cancelled: Option<&'a AtomicBool>,
+}
+
+/// Runs the worker for `plan`, checks its output, and masters the file. Shared
+/// by timeline renders and rendered auditions.
+fn render_plan_output(
+    plan: &RenderPlan,
+    output: PlanOutput<'_>,
+    render: impl FnOnce(OfflineRenderRequest) -> Result<Vec<String>, String>,
+) -> Result<(Vec<String>, Option<Box<MasteringReport>>), String> {
+    let warnings = render(OfflineRenderRequest {
+        include_end_events: output.include_end_events,
+        tail_seconds: plan.tail_seconds,
+        graph: plan.graph.clone(),
+        output: OfflineRenderTarget::Mixdown(output.file.to_path_buf()),
+        start_tick: plan.start_tick,
+        end_tick: plan.end_tick,
+        sample_rate: plan.sample_rate,
+        block_size: plan.block_size,
+        normalize: output.normalize,
+        render_mode: plan.pacing.render_mode,
+    })?;
+    if output
+        .cancelled
+        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return Err("render was cancelled".into());
+    }
+    if !output.file.is_file() {
+        return Err("Native Offline Render completed without producing its WAV output.".into());
+    }
+    let mastering = match output.mastering {
+        Some(target) => Some(Box::new(mastering::master(
+            output.file,
+            target,
+            plan.sample_rate,
+            output.cancelled,
+        )?)),
+        None => None,
+    };
+    Ok((warnings, mastering))
+}
+
 /// Names the pacing a finished render job ran with and why, e.g.
 /// `Realtime stem render completed (Vocal Synth, 30 s warm-up).`.
 pub(crate) fn completion_message(subject: &str, pacing: &RenderPacing) -> String {
@@ -314,34 +368,17 @@ fn render_timeline_pending(
         committed: false,
     };
 
-    let mut automation_warnings = render(OfflineRenderRequest {
-        include_end_events: matches!(options.range, RenderRange::EntireArrangement),
-        tail_seconds: plan.tail_seconds,
-        graph: plan.graph,
-        output: OfflineRenderTarget::Mixdown(plan.output_path.clone()),
-        start_tick: plan.start_tick,
-        end_tick: plan.end_tick,
-        sample_rate: plan.sample_rate,
-        block_size: plan.block_size,
-        normalize: options.normalize && session.settings.mixdown.mastering.is_none(),
-        render_mode: plan.pacing.render_mode,
-    })?;
-    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-        return Err("Timeline render was cancelled.".into());
-    }
-    if !plan.output_path.is_file() {
-        return Err("Native Offline Render completed without producing its WAV output.".into());
-    }
-    let mastering = if let Some(target) = &session.settings.mixdown.mastering {
-        Some(Box::new(mastering::master(
-            &plan.output_path,
-            target,
-            plan.sample_rate,
+    let (mut automation_warnings, mastering) = render_plan_output(
+        &plan,
+        PlanOutput {
+            file: &plan.output_path,
+            include_end_events: matches!(options.range, RenderRange::EntireArrangement),
+            normalize: options.normalize && session.settings.mixdown.mastering.is_none(),
+            mastering: session.settings.mixdown.mastering.as_ref(),
             cancelled,
-        )?))
-    } else {
-        None
-    };
+        },
+        render,
+    )?;
     let (_, rendered_frames) = riffra_host::read_wav_metadata(&plan.output_path)?;
     let section_plan = sections::SectionPlan::new(
         &work.markers,
@@ -563,6 +600,18 @@ fn shared_render_conditions(
     } else {
         0.0
     };
+    render_conditions(session, work, start_tick, end_tick, tail_seconds)
+}
+
+/// Validates one render range given in ticks and fills in its execution
+/// conditions.
+fn render_conditions(
+    session: &CreativeSession,
+    work: &WorkState,
+    start_tick: u64,
+    end_tick: u64,
+    tail_seconds: f64,
+) -> Result<SharedRenderConditions, String> {
     let duration_minutes = (session.arrangement.timebase.ticks_to_seconds(end_tick)
         - session.arrangement.timebase.ticks_to_seconds(start_tick)
         + tail_seconds)

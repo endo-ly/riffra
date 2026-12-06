@@ -79,6 +79,7 @@ const reads: BrowserPreviewReads = {
   getRigState: async () => ({ rigs: [], activeRigId: null, lastPlayedRigId: null }),
   onAudioStatus: noop,
   onAudioMeters: noop,
+  onAuditionStatusChanged: noop,
   onCanonicalStateChanged: noop,
   onProjectStateChanged: noop,
   onProjectActivated: noop,

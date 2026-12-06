@@ -66,8 +66,8 @@ pub struct FieldChange {
     pub after: Option<serde_json::Value>,
 }
 
-/// A half-open tick range at the PPQ of the diff (`start_tick < end_tick`).
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+/// A half-open tick range (`start_tick < end_tick`).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TickRange {
     pub start_tick: u64,

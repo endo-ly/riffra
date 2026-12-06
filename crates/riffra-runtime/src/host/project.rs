@@ -140,6 +140,7 @@ pub(super) fn dispatch(
                 .project_store
                 .delete(&params.project_id)
                 .map_err(|error| command_error(error.to_string()))?;
+            crate::render::remove_audition_cache(&state.data_root, &params.project_id);
             let project_state = project_state(state)?;
             state
                 .events
@@ -293,6 +294,7 @@ fn activate_project(
     writer: &mut super::open_project::ProjectWriter<'_>,
     project_id: &str,
 ) -> Result<(ControlOutput, u64), ProtocolError> {
+    state.end_audition_for_project(&state.project.read().canonical.project_id);
     if !state.safe_mode {
         state
             .audio

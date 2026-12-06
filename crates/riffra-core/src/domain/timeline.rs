@@ -6,11 +6,13 @@ use ts_rs::TS;
 /// Default pulses per quarter note for new session timelines.
 pub const TIMELINE_PPQ: u32 = 960;
 
-pub(crate) fn rescale_tick(
-    tick: u64,
-    from_ppq: u32,
-    to_ppq: u32,
-) -> Result<u64, crate::DomainError> {
+/// Converts `tick` from `from_ppq` to `to_ppq`, requiring an exact position.
+///
+/// # Errors
+///
+/// Returns [`crate::DomainError::InvalidClip`] when `from_ppq` is zero or the
+/// position cannot be represented exactly at `to_ppq`.
+pub fn rescale_tick(tick: u64, from_ppq: u32, to_ppq: u32) -> Result<u64, crate::DomainError> {
     let numerator = u128::from(tick) * u128::from(to_ppq);
     let denominator = u128::from(from_ppq);
     if denominator == 0 || !numerator.is_multiple_of(denominator) {

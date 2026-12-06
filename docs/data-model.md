@@ -299,6 +299,8 @@ flowchart TD
 | session_id | 空文字は不可。新規は `session-<ms>`                                                                                      |
 | 参照の整合 | 曲の中身が新しく増やすアセットIDはすべて登録済みである。過去の版だけが参照する素材は欠落として扱い、読み込みは続けられる |
 
+Scoreから作るTrackとDeviceのIDは、Scoreの楽器・キット・エフェクトのIDから決まる。楽器のTrackは `score:track:<楽器ID>`、同じ楽器のレーンが複数あるときはゲインの昇順で `score:track:<楽器ID>:<n>`(nは2から)、キットのTrackは `score:track:<キットID>` である。音源は `score:device:<楽器IDまたはキットID>:source`、エフェクトは `score:device:<持ち主のID>:effect:<エフェクトID>` である。番号が使用中のIDと重なるときは次の番号を使う。前の版に対応するTrackとDeviceがあるときは、そのIDを保つ。
+
 ### 9.2 時間
 
 | 規則             | 内容                                                                                                                                                                                    |

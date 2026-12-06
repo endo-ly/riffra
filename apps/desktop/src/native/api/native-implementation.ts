@@ -1,6 +1,7 @@
 import type { NativeApi } from '@/native/native-api';
 import { analysisApi } from './analysis';
 import { audioApi } from './audio';
+import { auditionApi } from './audition';
 import { automationApi } from './automation';
 import { bootstrapApi } from './bootstrap';
 import { clipsApi } from './clips';
@@ -37,6 +38,7 @@ export function createNativeApi(): NativeApi {
     ...instrumentLibraryApi,
     ...projectApi,
     ...audioApi,
+    ...auditionApi,
     ...bootstrapApi,
     ...analysisApi,
     ...jobsApi,

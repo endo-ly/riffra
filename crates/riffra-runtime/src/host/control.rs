@@ -219,6 +219,8 @@ impl HostState {
                     crate::api::output::PluginRole::Instrument,
                 )
                 .map_err(super::control::command_error)?;
+                // A plugin edit prepares its graph in place of the audition.
+                self.end_audition();
                 session_adapter::set_track_vst3_instrument(
                     &mut context,
                     &params.track_id,
@@ -236,6 +238,8 @@ impl HostState {
                     crate::api::output::PluginRole::Effect,
                 )
                 .map_err(super::control::command_error)?;
+                // A plugin edit prepares its graph in place of the audition.
+                self.end_audition();
                 session_adapter::add_effect(&mut context, &params.owner, &path.to_string_lossy())
             }
             CanonicalCommand::EffectRemove(params) => {
@@ -275,6 +279,8 @@ impl HostState {
                 session_adapter::disable_missing_plugin(&mut context, &params.device_id)
             }
             CanonicalCommand::MissingReplacePlugin(params) => {
+                // A plugin edit prepares its graph in place of the audition.
+                self.end_audition();
                 session_adapter::replace_missing_track_plugin(
                     &mut context,
                     &params.device_id,
@@ -529,6 +535,16 @@ impl HostState {
                 ControlOutput::Ok(())
             }
 
+            RuntimeCommand::AuditionStart(params) => {
+                let (status, sequence) =
+                    self.start_audition(params, current, writer.take(), source, &publish)?;
+                return Ok((ControlOutput::AuditionStatus(status), sequence));
+            }
+            RuntimeCommand::AuditionStop(_) => {
+                self.end_audition();
+                ControlOutput::AuditionStatus(self.audition_status())
+            }
+
             RuntimeCommand::RuntimeProjectionGet(_) => {
                 ControlOutput::RuntimeProjection(self.runtime.status())
             }
@@ -542,6 +558,7 @@ impl HostState {
                         "Safe Mode keeps runtime projection offline",
                     ));
                 }
+                self.end_audition();
                 self.run_audio_transition(|state| {
                     project::apply_project_runtime_transition(state, &target, &project_id)
                 })?;
@@ -1088,6 +1105,7 @@ impl HostState {
                         "Safe Mode keeps recording input offline",
                     ));
                 }
+                self.end_audition();
                 let context = self.recording_context()?;
                 ControlOutput::AudioStatus(Box::new(
                     match params.recording_session_id.as_deref() {
@@ -1743,6 +1761,9 @@ impl HostState {
         );
         self.events
             .emit(HostEvent::CanonicalStateChanged(canonical.clone()));
+        // During an audition the commit's projection only updates the canonical
+        // intent, so ending the audition afterwards projects the new revision
+        // once, and a work state commit never interrupts the audition.
         let mutation = commit::project_committed(
             canonical,
             self.runtime.as_ref(),
@@ -1751,6 +1772,8 @@ impl HostState {
             &self.audio.quarantined_plugin_paths(),
             self.safe_mode,
         );
+        self.end_audition_for_revision(&mutation.canonical);
+        self.rebuild_audition(&mutation.canonical);
         (mutation, committed.value)
     }
 }
@@ -1780,7 +1803,7 @@ pub(super) fn command_error(message: impl Into<String>) -> ProtocolError {
     ProtocolError::new(ErrorCode::CommandFailed, message)
 }
 
-fn runtime_unavailable(message: impl Into<String>) -> ProtocolError {
+pub(super) fn runtime_unavailable(message: impl Into<String>) -> ProtocolError {
     ProtocolError::new(ErrorCode::RuntimeUnavailable, message)
 }
 

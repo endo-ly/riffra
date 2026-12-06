@@ -10,6 +10,7 @@ import { createFakeNativeApi } from '@/test/support/fake-native-api';
 function status(overrides: Partial<RuntimeProjectionStatus> = {}): RuntimeProjectionStatus {
   return {
     state: 'queued',
+    audition: false,
     operationId: 2,
     runningOperationId: 2,
     targetProjectionSequence: 2,

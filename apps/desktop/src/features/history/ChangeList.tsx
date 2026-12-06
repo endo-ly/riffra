@@ -16,6 +16,7 @@ interface ChangeListProps {
   selectedGroupIndex: number | null;
   onSelectGroup: (index: number | null) => void;
   onListen: (group: ChangeGroup, index: number) => void;
+  onCompare: (group: ChangeGroup, index: number) => void;
 }
 
 export function ChangeList({
@@ -27,6 +28,7 @@ export function ChangeList({
   selectedGroupIndex,
   onSelectGroup,
   onListen,
+  onCompare,
 }: ChangeListProps) {
   const songEndTick = sessionEndTick(session);
 
@@ -90,12 +92,20 @@ export function ChangeList({
                 </button>
                 <button
                   type="button"
-                  className={`${controls.smallButton} ${styles.listenButton}`}
+                  className={`${controls.smallButton} ${styles.rowAction}`}
                   title={`Listen to ${subject} (${barRange})`}
                   onClick={() => onListen(group, index)}
                 >
                   <Icon name="play" />
                   <span>Listen</span>
+                </button>
+                <button
+                  type="button"
+                  className={`${controls.smallButton} ${styles.rowAction}`}
+                  title={`Compare ${subject} (${barRange}) with the previous version`}
+                  onClick={() => onCompare(group, index)}
+                >
+                  Compare
                 </button>
               </li>
             );

@@ -3,6 +3,7 @@
 //! Every params struct rejects unknown keys so that a misspelled field fails
 //! with its JSON path instead of being ignored.
 
+mod audition;
 mod clips;
 mod device;
 mod history;
@@ -18,6 +19,7 @@ mod runtime;
 mod session;
 mod track;
 
+pub use audition::*;
 pub use clips::*;
 pub use device::*;
 pub use history::*;
