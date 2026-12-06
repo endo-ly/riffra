@@ -192,6 +192,7 @@ class FakeNativeControls {
     };
     this.runtimeProjection = {
       state: 'idle',
+      audition: false,
       operationId: 0,
       runningOperationId: null,
       targetProjectionSequence: null,

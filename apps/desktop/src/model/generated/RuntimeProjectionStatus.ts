@@ -6,4 +6,8 @@ import type { RuntimeProjectionState } from "./RuntimeProjectionState";
 /**
  * Observable projection state shared by GUI and headless Hosts.
  */
-export type RuntimeProjectionStatus = { loadProgress?: RuntimeLoadProgress, state: RuntimeProjectionState, operationId: number, runningOperationId: number | null, targetProjectionSequence: number | null, targetSessionRevision: number | null, preparedSessionRevision: number | null, activeProjectionSequence: number | null, activeSessionRevision: number | null, runtimeGeneration: number, audioEnvironmentRevision: number, targetAudioEnvironmentRevision: number | null, preparedAudioEnvironmentRevision: number | null, activeAudioEnvironmentRevision: number | null, activeDiagnostics: ProjectionDiagnostics | null, queuedAtMs: number | null, startedAtMs: number | null, completedAtMs: number | null, lastNativeResponseAtMs: number | null, discardedPreparationCount: number, lastError: string | null, lastErrorCode: string | null, };
+export type RuntimeProjectionStatus = { loadProgress?: RuntimeLoadProgress, state: RuntimeProjectionState, 
+/**
+ * Whether the active graph is an audition instead of the canonical projection.
+ */
+audition: boolean, operationId: number, runningOperationId: number | null, targetProjectionSequence: number | null, targetSessionRevision: number | null, preparedSessionRevision: number | null, activeProjectionSequence: number | null, activeSessionRevision: number | null, runtimeGeneration: number, audioEnvironmentRevision: number, targetAudioEnvironmentRevision: number | null, preparedAudioEnvironmentRevision: number | null, activeAudioEnvironmentRevision: number | null, activeDiagnostics: ProjectionDiagnostics | null, queuedAtMs: number | null, startedAtMs: number | null, completedAtMs: number | null, lastNativeResponseAtMs: number | null, discardedPreparationCount: number, lastError: string | null, lastErrorCode: string | null, };
