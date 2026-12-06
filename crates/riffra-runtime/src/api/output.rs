@@ -4,6 +4,7 @@
 //! camelCase is the `type`.
 
 mod audio;
+mod audition;
 mod device;
 mod host;
 mod job;
@@ -15,6 +16,7 @@ mod score;
 mod session;
 
 pub use audio::*;
+pub use audition::*;
 pub use device::*;
 pub use host::*;
 pub use job::*;
@@ -51,6 +53,7 @@ pub enum ControlOutput {
     SessionInspection(SessionInspection),
     HistoryList(HistoryList),
     HistoryDiff(HistoryDiff),
+    AuditionStatus(AuditionStatus),
     RenderExport(RenderExportResult),
     RenderList(Vec<RenderHistoryEntry>),
     RenderDelete(RenderDeleteResult),

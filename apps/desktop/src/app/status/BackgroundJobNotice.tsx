@@ -10,6 +10,7 @@ const JOB_TITLES: Record<BackgroundJobStatus['kind'], string> = {
   renderCapture: 'Rendering capture',
   analysisMeasure: 'Measuring',
   analysisLevels: 'Analyzing levels',
+  audition: 'Preparing audition',
 };
 
 export function BackgroundJobNotice() {

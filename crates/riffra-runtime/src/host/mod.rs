@@ -1,4 +1,5 @@
 mod audio;
+mod audition;
 mod control;
 mod events;
 mod lifecycle;

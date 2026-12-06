@@ -1,8 +1,17 @@
+use super::{ProjectedTimeline, project};
 use crate::asset;
 use crate::instrument::BuiltInInstrumentCatalog;
-use riffra_core::{CreativeSession, TrackInstrument};
+use riffra_core::{
+    AssetId, AudioClip, CreativeSession, ProjectTimebase, TickRange, TimelineTick, Track,
+    TrackInstrument, WorkState,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// Track that carries the audio of a rendered audition.
+const AUDITION_TRACK_ID: &str = "audition:track";
+/// Clip that places the rendered audition at its range.
+const AUDITION_CLIP_ID: &str = "audition:clip";
 
 /// External resources available to a pure execution-graph projection.
 pub(crate) struct ResolvedResources {
@@ -114,6 +123,61 @@ pub(crate) fn resolve(
         own_score_plugin_paths,
         quarantined_plugin_paths: Vec::new(),
     })
+}
+
+/// Projects one rendered audition file as the song the Host plays.
+///
+/// The clip reads the file through an Asset ID that is resolved here instead of
+/// being registered, so an audition leaves neither an Asset nor a Render behind.
+/// Mute, solo, and effects of the Project are already in the audio, which is why
+/// the projected song holds one neutral Track and only the loop of `work`.
+///
+/// # Errors
+///
+/// Returns an error when the rendered file has no name, its WAV header cannot be
+/// read, or its name is not a valid Asset ID.
+pub(crate) fn project_audition_audio(
+    data_root: &Path,
+    project_id: &str,
+    timebase: &ProjectTimebase,
+    work: &WorkState,
+    range: TickRange,
+    audio: &Path,
+) -> Result<ProjectedTimeline, String> {
+    let (sample_rate, frames) = riffra_host::read_wav_metadata(audio)?;
+    let file_name = audio
+        .file_name()
+        .ok_or_else(|| format!("audition audio has no file name: {}", audio.display()))?
+        .to_string_lossy()
+        .into_owned();
+    let asset_id = AssetId::from_normalized(format!("audition:{file_name}"))
+        .map_err(|error| error.to_string())?;
+    let mut session = CreativeSession::new(0);
+    session.arrangement.timebase = timebase.clone();
+    session.arrangement.tracks.push(Track::audio(
+        AUDITION_TRACK_ID.to_owned(),
+        "Audition".into(),
+    ));
+    session.arrangement.audio_clips.push(AudioClip::full_source(
+        AUDITION_CLIP_ID.to_owned(),
+        file_name,
+        AUDITION_TRACK_ID.to_owned(),
+        asset_id.clone(),
+        TimelineTick(range.start_tick),
+        sample_rate,
+        frames,
+    ));
+    let mut audition_work = WorkState::for_song(&session);
+    audition_work.loop_range = work.loop_range;
+    let resources = ResolvedResources {
+        audio_paths: HashMap::from([(asset_id, audio.to_path_buf())]),
+        existing_plugin_paths: HashSet::new(),
+        built_in_base_dirs: HashMap::new(),
+        data_root: data_root.to_path_buf(),
+        own_score_plugin_paths: HashSet::new(),
+        quarantined_plugin_paths: Vec::new(),
+    };
+    Ok(project(project_id, &session, &audition_work, &resources))
 }
 
 #[cfg(test)]

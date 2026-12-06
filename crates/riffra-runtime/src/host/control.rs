@@ -529,6 +529,16 @@ impl HostState {
                 ControlOutput::Ok(())
             }
 
+            RuntimeCommand::AuditionStart(params) => {
+                let (status, sequence) =
+                    self.start_audition(params, current, writer.take(), source, &publish)?;
+                return Ok((ControlOutput::AuditionStatus(status), sequence));
+            }
+            RuntimeCommand::AuditionStop(_) => {
+                self.end_audition();
+                ControlOutput::AuditionStatus(self.audition_status())
+            }
+
             RuntimeCommand::RuntimeProjectionGet(_) => {
                 ControlOutput::RuntimeProjection(self.runtime.status())
             }
@@ -542,6 +552,7 @@ impl HostState {
                         "Safe Mode keeps runtime projection offline",
                     ));
                 }
+                self.end_audition();
                 self.run_audio_transition(|state| {
                     project::apply_project_runtime_transition(state, &target, &project_id)
                 })?;
@@ -1088,6 +1099,7 @@ impl HostState {
                         "Safe Mode keeps recording input offline",
                     ));
                 }
+                self.end_audition();
                 let context = self.recording_context()?;
                 ControlOutput::AudioStatus(Box::new(
                     match params.recording_session_id.as_deref() {
@@ -1741,6 +1753,7 @@ impl HostState {
             &canonical.session,
             &canonical.work,
         );
+        self.end_audition_for_revision(&canonical);
         self.events
             .emit(HostEvent::CanonicalStateChanged(canonical.clone()));
         let mutation = commit::project_committed(
@@ -1751,6 +1764,7 @@ impl HostState {
             &self.audio.quarantined_plugin_paths(),
             self.safe_mode,
         );
+        self.rebuild_audition(&mutation.canonical);
         (mutation, committed.value)
     }
 }
@@ -1780,7 +1794,7 @@ pub(super) fn command_error(message: impl Into<String>) -> ProtocolError {
     ProtocolError::new(ErrorCode::CommandFailed, message)
 }
 
-fn runtime_unavailable(message: impl Into<String>) -> ProtocolError {
+pub(super) fn runtime_unavailable(message: impl Into<String>) -> ProtocolError {
     ProtocolError::new(ErrorCode::RuntimeUnavailable, message)
 }
 

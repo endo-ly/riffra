@@ -23,6 +23,7 @@ impl JobKind {
             Self::RenderCapture => "render-capture",
             Self::AnalysisMeasure => "analysis-measure",
             Self::AnalysisLevels => "analysis-levels",
+            Self::Audition => "audition",
         }
     }
 }
@@ -119,6 +120,16 @@ pub fn to_background_status(status: JobStatus) -> Result<BackgroundJobStatus, St
                 .map(serde_json::from_value::<AnalysisLevelsResult>)
                 .transpose()
                 .map_err(|error| format!("analysis levels result could not be decoded: {error}"))?,
+        },
+        JobKind::Audition => BackgroundJobStatus::Audition {
+            id,
+            state,
+            progress,
+            message,
+            result: result
+                .map(serde_json::from_value::<String>)
+                .transpose()
+                .map_err(|error| format!("audition result could not be decoded: {error}"))?,
         },
     })
 }

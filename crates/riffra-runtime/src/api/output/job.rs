@@ -33,6 +33,8 @@ pub enum JobKind {
     AnalysisMeasure,
     /// Measures saved Render audio on a musical grid.
     AnalysisLevels,
+    /// Prepares the audio of a rendered audition.
+    Audition,
 }
 
 /// Typed view of a background job, produced from the job registry at the IPC
@@ -82,6 +84,15 @@ pub enum BackgroundJobStatus {
         progress: Option<f32>,
         message: String,
         result: Option<AnalysisLevelsResult>,
+    },
+    /// A rendered audition reports the cached audio file it plays; neither a
+    /// Render nor an Asset is registered for it.
+    Audition {
+        id: String,
+        state: JobState,
+        progress: Option<f32>,
+        message: String,
+        result: Option<String>,
     },
 }
 

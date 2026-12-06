@@ -150,6 +150,7 @@ impl HostState {
     }
 
     pub(super) fn reproject_after_audio_device_change(&self) -> Result<(), String> {
+        self.end_audition();
         self.audio.advance_audio_environment();
         self.runtime.advance_audio_environment();
         let project = self.project_for_audio_environment();

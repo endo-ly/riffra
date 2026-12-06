@@ -1,6 +1,6 @@
 use crate::api::output::{
-    AudioStatus, ProjectActivationResult, ProjectState, RigState, RuntimeProjectionStatus,
-    ScoreSyncStatus,
+    AudioStatus, AuditionStatus, ProjectActivationResult, ProjectState, RigState,
+    RuntimeProjectionStatus, ScoreSyncStatus,
 };
 use crate::model::{
     AudioMeterFrame, PluginParameterChanged, PluginStateChanged, RecordingFinalized,
@@ -24,6 +24,8 @@ pub enum HostEvent {
     ProjectActivated(ProjectActivationResult),
     /// The active Project's linked Score synchronization state changed.
     ScoreSyncStatusChanged(ScoreSyncStatus),
+    /// The auditioned revision or its preparation state changed.
+    AuditionStatusChanged(AuditionStatus),
     /// Startup completed, with the result of the runtime handshake.
     RuntimeStartupFinished(RuntimeStartupFinished),
     /// The latest canonical arrangement projection state.
@@ -70,6 +72,9 @@ impl HostEvent {
             Self::ProjectActivated(value) => ("project-activated", serde_json::to_value(value)),
             Self::ScoreSyncStatusChanged(value) => {
                 ("score-sync-status-changed", serde_json::to_value(value))
+            }
+            Self::AuditionStatusChanged(value) => {
+                ("audition-status-changed", serde_json::to_value(value))
             }
             Self::RuntimeStartupFinished(value) => {
                 ("runtime-startup-finished", serde_json::to_value(value))
