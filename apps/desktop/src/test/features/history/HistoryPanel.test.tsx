@@ -219,6 +219,86 @@ describe('HistoryPanel and WorkspaceLowerArea tab', () => {
     expect(screen.queryByText('Not in score.yaml')).not.toBeInTheDocument();
   });
 
+  it('compares the selected change with the version before it', async () => {
+    // Arrange: session PPQ 960, diff PPQ 480 -> the same bars 5–6 in session ticks
+    const session = defaultSession();
+    const entries = [rev(1, 'person'), rev(2, 'agent')];
+    const list: HistoryList = { entries, head: 2, scoreBase: null };
+    const diff: HistoryDiff = {
+      from: entries[0],
+      to: entries[1],
+      ppq: 480,
+      changes: [],
+      groups: [
+        {
+          trackId: null,
+          range: { startTick: 4 * 1920, endTick: 6 * 1920 },
+          changes: [],
+          notesAdded: 0,
+          notesRemoved: 0,
+          notesModified: 0,
+        },
+      ],
+    };
+    const range = { startTick: 4 * 3840, endTick: 6 * 3840 };
+    const api = createFakeNativeApi({
+      bootstrapState: {
+        canonical: canonicalState(session, undefined, defaultHistory({ head: entries[1] })),
+      },
+    });
+    const loopSpy = vi.spyOn(api, 'updateTimelineLoopRange');
+    const seekSpy = vi.spyOn(api, 'seekTimeline');
+    const playSpy = vi.spyOn(api, 'playTimeline');
+    const startSpy = vi.spyOn(api, 'startAudition').mockResolvedValue({
+      state: 'preparing',
+      revision: 1,
+      range,
+      jobId: 'job:audition',
+    });
+    const stopSpy = vi.spyOn(api, 'stopAudition').mockResolvedValue({ state: 'idle' });
+    api.setResponse('listHistory', list);
+    api.setResponse('diffHistory', diff);
+    const store = createTestSessionStore(api, {
+      session,
+      history: defaultHistory({ head: entries[1] }),
+    });
+    store.getState().workspace.toggleLowerView('history');
+
+    renderWithSession(<Harness />, { api, store });
+    await waitFor(() => expect(screen.getByText('Bars 5–6')).toBeInTheDocument());
+
+    // Act: Compare sets the loop range and plays the current version
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+
+    // Assert: the switch appears with the diff's from revision and Now in front
+    const before = await screen.findByRole('button', { name: 'Before (#1)' });
+    const now = screen.getByRole('button', { name: 'Now' });
+    expect(before).toHaveAttribute('aria-pressed', 'false');
+    expect(now).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(1));
+    expect(loopSpy).toHaveBeenCalledWith(true, '5:1', '7:1');
+    expect(seekSpy).toHaveBeenCalledWith(range.startTick);
+
+    // Act: Before auditions the previous revision
+    fireEvent.click(before);
+
+    // Assert: it asks the Host for the previous revision and waits for the render
+    await waitFor(() => expect(startSpy).toHaveBeenCalledWith({ revision: 1, range }));
+    await waitFor(() => expect(before).toHaveTextContent('Preparing…'));
+    expect(before).toBeDisabled();
+    expect(before).toHaveAttribute('aria-pressed', 'true');
+    expect(now).toHaveAttribute('aria-pressed', 'false');
+
+    // Act: Now ends the audition
+    fireEvent.click(now);
+
+    // Assert: the Host returns to the head revision and the switch follows it
+    await waitFor(() => expect(stopSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(now).toHaveAttribute('aria-pressed', 'true'));
+    expect(before).toHaveAttribute('aria-pressed', 'false');
+    expect(before).toBeEnabled();
+  });
+
   it('sets loop range, seeks to start, and plays when Listen is clicked without deselecting', async () => {
     // Arrange: session PPQ 960, diff PPQ 480 -> bars 5–6 in diff PPQ (4*1920..6*1920) = bars 5–6 in session PPQ (4*3840..6*3840)
     const session = defaultSession();

@@ -1,3 +1,4 @@
+import { AuditionNotice } from './AuditionNotice';
 import { BackgroundJobNotice } from './BackgroundJobNotice';
 import { PreviewModeNotice } from './PreviewModeNotice';
 import { PlaybackNotice } from './PlaybackNotice';
@@ -17,6 +18,7 @@ export function NoticeBar() {
     <div className={styles.noticeBar}>
       <ScoreSyncNotice />
       <PlaybackNotice />
+      <AuditionNotice />
       <MissingDependenciesNotice />
       <SafeModeNotice />
       <RecoveryNotice />

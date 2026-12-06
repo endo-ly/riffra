@@ -3,6 +3,8 @@ import type {
   CreativeSession,
   AudioMeterFrame,
   AudioStatus,
+  AuditionStartParams,
+  AuditionStatus,
   BackgroundJobStatus,
   InstrumentCollection,
   InstrumentLibraryItem,
@@ -148,6 +150,7 @@ interface EventPayloads {
   onRecordingFinalized: RecordingFinalized;
   onScoreSyncStatusChanged: ScoreSyncStatus;
   onRigStateChanged: RigState;
+  onAuditionStatusChanged: AuditionStatus;
 }
 
 class FakeNativeControls {
@@ -163,6 +166,7 @@ class FakeNativeControls {
   hostConnectionState: HostConnectionState;
   missing: MissingDependency[];
   rigState: RigState;
+  audition: AuditionStatus;
 
   private readonly responses = new Map<keyof NativeApi, ResponseValue>();
   private readonly failures = new Map<keyof NativeApi, Error>();
@@ -178,6 +182,7 @@ class FakeNativeControls {
     this.plugins = options.plugins ?? [];
     this.missing = options.missingDependencies ?? [];
     this.rigState = options.rigState ?? { rigs: [], activeRigId: null, lastPlayedRigId: null };
+    this.audition = { state: 'idle' };
     this.bootstrapState = mergeBootstrap(options.bootstrapState);
     this.canonicalSequence = this.bootstrapState.canonical.sequence;
     this.instruments = options.instruments ?? defaultInstrumentLibraryItems();
@@ -286,6 +291,10 @@ class FakeNativeControls {
     this.recordCall('onRigStateChanged');
     return this.subscribe('onRigStateChanged', callback);
   }
+  onAuditionStatusChanged(callback: Parameters<NativeApi['onAuditionStatusChanged']>[0]) {
+    this.recordCall('onAuditionStatusChanged');
+    return this.subscribe('onAuditionStatusChanged', callback);
+  }
   private recordCall(name: keyof NativeApi): void {
     this.calls.push(String(name));
   }
@@ -349,6 +358,11 @@ class FakeNativeControls {
 
   emitRecordingFinalized(event: RecordingFinalized): void {
     this.emit('onRecordingFinalized', event);
+  }
+
+  emitAuditionStatus(status: AuditionStatus): void {
+    this.audition = status;
+    this.emit('onAuditionStatusChanged', status);
   }
 
   emitTransportStatus(status: Partial<TransportStatus> = {}): void {
@@ -838,6 +852,17 @@ class FakeNativeControls {
         return Promise.resolve(this.completedJob('scan', { plugins: this.plugins, issues: [] }));
       case 'getBackgroundJob':
         return Promise.resolve(this.jobs.get(String(arguments_[0])) ?? null);
+      case 'startAudition': {
+        const { revision, range } = arguments_[0] as AuditionStartParams;
+        if (typeof revision !== 'number') {
+          return Promise.reject(new Error('fake startAudition expects a resolved revision number'));
+        }
+        this.audition = { state: 'live', revision, range };
+        return Promise.resolve(this.audition);
+      }
+      case 'stopAudition':
+        this.audition = { state: 'idle' };
+        return Promise.resolve(this.audition);
       case 'cancelBackgroundJob':
         return Promise.resolve(this.jobs.get(String(arguments_[0])) ?? null);
       case 'exportProject':

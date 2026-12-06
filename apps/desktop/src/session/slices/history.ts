@@ -3,10 +3,11 @@ import {
   UNREFLECTED_ROW_ID,
   type HistoryRow,
 } from '@/features/history/model/revision-rows';
-import type { HistoryDiff, HistoryList } from '@/model/generated';
+import type { AuditionStatus, HistoryDiff, HistoryList, TickRange } from '@/model/generated';
 import type { NativeApi } from '@/native/native-api';
 import type { SessionCommit } from '@/session/commit';
 import { errorText } from '@/shared/errors';
+import { notify } from '@/shared/notify';
 
 export interface HistorySliceData {
   list: HistoryList | null;
@@ -20,6 +21,8 @@ export interface HistorySliceData {
   diffError: string | null;
   restoring: boolean;
   hasUnreadRevisions: boolean;
+  /** The revision the Host plays instead of the head, or none. */
+  audition: AuditionStatus;
 }
 
 export interface HistorySlice extends HistorySliceData {
@@ -30,6 +33,12 @@ export interface HistorySlice extends HistorySliceData {
   selectUnreflected(): void;
   toggleRun(runKey: string): void;
   selectGroup(index: number | null): void;
+  /** Auditions a revision's range; a rejected start is reported as a toast. */
+  startAudition(revision: number, range: TickRange): Promise<void>;
+  /** Ends the audition and returns playback to the head revision. */
+  stopAudition(): Promise<void>;
+  /** Takes the audition state the Host reports. */
+  acceptAudition(status: AuditionStatus): void;
   restore(revision: number): Promise<boolean>;
   reset(): void;
 }
@@ -47,6 +56,7 @@ export function initialHistoryData(): HistorySliceData {
     diffError: null,
     restoring: false,
     hasUnreadRevisions: false,
+    audition: { state: 'idle' },
   };
 }
 
@@ -238,6 +248,28 @@ export function createHistorySlice(
     },
     selectGroup(index) {
       update({ selectedGroupIndex: index });
+    },
+    async startAudition(revision, range) {
+      const generation = scopeGeneration();
+      try {
+        const status = await api.startAudition({ revision, range });
+        if (scopeGeneration() === generation) update({ audition: status });
+      } catch (error) {
+        if (scopeGeneration() === generation) notify.error('Audition failed', { cause: error });
+      }
+    },
+    async stopAudition() {
+      const generation = scopeGeneration();
+      try {
+        const status = await api.stopAudition();
+        if (scopeGeneration() === generation) update({ audition: status });
+      } catch (error) {
+        if (scopeGeneration() === generation)
+          notify.error('Could not stop the audition', { cause: error });
+      }
+    },
+    acceptAudition(status) {
+      update({ audition: status });
     },
     async restore(revision) {
       if (get().restoring) return false;

@@ -265,3 +265,16 @@ it('keeps a local seek and newer audio events when initial reads finish late', a
 
   expect(store.getState().audio.status.message).toBe('new event');
 });
+
+it('keeps the audition the Host reports in the history slice', () => {
+  // Arrange
+  const { api, store } = setup();
+  unbind = bindSessionRuntime(store, api);
+  const status = { state: 'live' as const, revision: 4, range: { startTick: 0, endTick: 3840 } };
+
+  // Act
+  api.emitAuditionStatus(status);
+
+  // Assert
+  expect(store.getState().history.audition).toEqual(status);
+});

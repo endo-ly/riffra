@@ -1,5 +1,6 @@
 import type { AudioApi } from '@/native/api/audio';
 import type { AnalysisApi } from '@/native/api/analysis';
+import type { AuditionApi } from '@/native/api/audition';
 import type { AutomationApi } from '@/native/api/automation';
 import type { BootstrapApi } from '@/native/api/bootstrap';
 import type { ClipApi } from '@/native/api/clips';
@@ -32,6 +33,7 @@ export interface NativeApi
     AnalysisApi,
     RenderApi,
     AudioApi,
+    AuditionApi,
     RecordingApi,
     ClipApi,
     TrackApi,

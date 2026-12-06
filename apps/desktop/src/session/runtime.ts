@@ -264,6 +264,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
       store.getState().transport.acceptStatus(status);
     }),
     api.onCanonicalStateChanged((value) => store.getState().project.acceptCanonical(value)),
+    api.onAuditionStatusChanged((status) => store.getState().history.acceptAudition(status)),
     api.onProjectStateChanged((value) => store.getState().project.replaceList(value)),
     api.onProjectActivated((value) => {
       store.getState().project.acceptActivation(value);
