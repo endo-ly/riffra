@@ -2309,9 +2309,12 @@ fn build(
         });
     }
     plan.lanes.sort_by(|first, second| {
-        (first.id.as_str(), first.gain_db.to_bits())
-            .cmp(&(second.id.as_str(), second.gain_db.to_bits()))
+        first
+            .id
+            .cmp(&second.id)
+            .then(first.gain_db.total_cmp(&second.gain_db))
     });
+    let lane_numbers = numbered_lanes(plan);
     let previous_tracks: Vec<&Track> = previous
         .map(|session| {
             session
@@ -2323,6 +2326,7 @@ fn build(
         })
         .unwrap_or_default();
     let claims = match_tracks(plan, &previous_tracks);
+    let mut score_ids = ScoreIds::kept(&claims);
     let mut claimed_tracks = claims
         .values()
         .map(|track| track.id.clone())
@@ -2341,31 +2345,44 @@ fn build(
         }
         let spec = &plan.instruments[&lane.id];
         let claimed = claims.get(&index).copied();
+        let lane_number = lane_numbers[index];
+        // A new lane reserves both ids first so its track and device share a number.
+        let lane_ids = claimed
+            .is_none()
+            .then(|| score_ids.lane(&lane.id, lane_number));
         let resolved = production.get(&format!("instruments.{}.source", lane.id));
         let velocity = resolved.and_then(ResolvedProduction::velocity);
-        let instrument = if let Some(ResolvedProduction::Source { plugin, .. }) = resolved {
-            let (instrument, _) = vst3_instrument(plugin, claimed)?;
-            Some(instrument)
-        } else if let Some(source) = sources.get(&lane.id) {
-            let (mut instrument, reused) = match claimed.and_then(|track| track.instrument.as_ref())
-            {
-                Some(existing) if compatible(existing, source, store)? => (existing.clone(), true),
-                _ => (
-                    assigned(source, store, staged, mode, &mut assignment)?,
-                    false,
+        let (mut instrument, reused) =
+            if let Some(ResolvedProduction::Source { plugin, .. }) = resolved {
+                let (instrument, reused) = vst3_instrument(plugin, claimed)?;
+                (Some(instrument), reused)
+            } else if let Some(source) = sources.get(&lane.id) {
+                match claimed.and_then(|track| track.instrument.as_ref()) {
+                    Some(existing) if compatible(existing, source, store)? => {
+                        (Some(existing.clone()), true)
+                    }
+                    _ => (
+                        Some(assigned(source, store, staged, mode, &mut assignment)?),
+                        false,
+                    ),
+                }
+            } else {
+                (None, false)
+            };
+        if !reused && let Some(instrument) = instrument.as_mut() {
+            instrument.id = match &lane_ids {
+                Some(lane_ids) => lane_ids.source.clone(),
+                None => score_ids.replace_source(
+                    claimed.and_then(|track| track.instrument.as_ref()),
+                    &lane.id,
+                    lane_number,
                 ),
             };
-            if !reused {
-                instrument.id = format!("score:device:{}", riffra_control::new_instance_id());
-            }
-            Some(instrument)
-        } else {
-            None
-        };
+        }
         let mut track = match claimed {
             Some(previous) => previous.clone(),
             None => Track::instrument(
-                format!("score:track:{}", riffra_control::new_instance_id()),
+                lane_ids.expect("a new lane reserves its ids").track,
                 lane.id.clone(),
             ),
         };
@@ -2433,14 +2450,14 @@ fn build(
                 message,
             });
         };
-        let (mut instrument, _) = vst3_instrument(plugin, claimed)?;
+        let (mut instrument, reused) = vst3_instrument(plugin, claimed)?;
         instrument.name = plugin.entry.name.clone();
+        if !reused {
+            instrument.id = score_source_id(kit_id, 1);
+        }
         let mut track = match claimed {
             Some(previous) => previous.clone(),
-            None => Track::instrument(
-                format!("score:track:{}", riffra_control::new_instance_id()),
-                kit_id.clone(),
-            ),
+            None => Track::instrument(score_track_id(kit_id, 1), kit_id.clone()),
         };
         if claimed.is_none() {
             track.name = kit_id.clone();
@@ -2508,12 +2525,7 @@ fn build(
             track.kind == TrackKind::Audio && track.score_instrument.as_deref() == Some(id.as_str())
         });
         let mut track = claimed.map_or_else(
-            || {
-                Track::audio(
-                    format!("score:track:{}", riffra_control::new_instance_id()),
-                    id.clone(),
-                )
-            },
+            || Track::audio(score_track_id(id, 1), id.clone()),
             |track| track.clone(),
         );
         if claimed.is_none() {
@@ -3357,7 +3369,8 @@ fn claim_track<'a>(
         })
 }
 
-/// Builds a VST3 instrument, keeping the previous device when the plugin matches.
+/// Builds a VST3 instrument, keeping the previous device when the plugin
+/// matches. The caller assigns the device id of a new instrument.
 fn vst3_instrument(
     plugin: &plugin_source::ResolvedPlugin,
     previous: Option<&Track>,
@@ -3372,7 +3385,7 @@ fn vst3_instrument(
             .expect("a reused instrument exists")
     } else {
         TrackInstrument::vst3(
-            format!("score:device:{}", riffra_control::new_instance_id()),
+            "score:instrument".into(),
             plugin.entry.name.clone(),
             plugin.plugin.path.clone(),
         )?
@@ -3584,6 +3597,108 @@ fn score_id_component(value: &str) -> String {
     value.replace('%', "%25").replace(':', "%3A")
 }
 
+/// Builds the id of one Score object of `kind`, numbered from the second lane
+/// of an instrument on.
+fn score_lane_id(kind: &str, id: &str, lane: u32) -> String {
+    let id = score_id_component(id);
+    if lane == 1 {
+        format!("score:{kind}:{id}")
+    } else {
+        format!("score:{kind}:{id}:{lane}")
+    }
+}
+
+/// Builds the track id of one Score lane.
+fn score_track_id(id: &str, lane: u32) -> String {
+    score_lane_id("track", id, lane)
+}
+
+/// Builds the source device id of one Score lane.
+fn score_source_id(id: &str, lane: u32) -> String {
+    format!("{}:source", score_lane_id("device", id, lane))
+}
+
+/// Numbers the lanes of every instrument in ascending gain, aligned with
+/// `plan.lanes`.
+fn numbered_lanes(plan: &ScorePlan) -> Vec<u32> {
+    let mut numbers = Vec::with_capacity(plan.lanes.len());
+    let mut instrument: &str = "";
+    let mut number = 0;
+    for lane in &plan.lanes {
+        number = if lane.id == instrument { number + 1 } else { 1 };
+        instrument = &lane.id;
+        numbers.push(number);
+    }
+    numbers
+}
+
+/// The ids reserved for one new Score lane.
+struct LaneIds {
+    track: String,
+    source: String,
+}
+
+/// Reserves the ids the Score import creates, keeping the ids the previous
+/// revision already holds.
+struct ScoreIds {
+    tracks: BTreeSet<String>,
+    devices: BTreeSet<String>,
+}
+
+impl ScoreIds {
+    /// Collects the ids of the tracks the Score pairs with the previous
+    /// revision and of their devices.
+    fn kept(claims: &BTreeMap<usize, &Track>) -> Self {
+        let mut ids = Self {
+            tracks: BTreeSet::new(),
+            devices: BTreeSet::new(),
+        };
+        for track in claims.values() {
+            ids.tracks.insert(track.id.clone());
+            if let Some(instrument) = &track.instrument {
+                ids.devices.insert(instrument.id.clone());
+            }
+        }
+        ids
+    }
+
+    /// Reserves the track and source device ids of one new lane, numbered up
+    /// while either id stays in use.
+    fn lane(&mut self, instrument: &str, mut number: u32) -> LaneIds {
+        loop {
+            let track = score_track_id(instrument, number);
+            let source = score_source_id(instrument, number);
+            if !self.tracks.contains(&track) && !self.devices.contains(&source) {
+                self.tracks.insert(track.clone());
+                self.devices.insert(source.clone());
+                return LaneIds { track, source };
+            }
+            number += 1;
+        }
+    }
+
+    /// Reserves the source device id of one lane that keeps its track but
+    /// replaces its device, whose id becomes free again.
+    fn replace_source(
+        &mut self,
+        replaced: Option<&TrackInstrument>,
+        instrument: &str,
+        mut number: u32,
+    ) -> String {
+        if let Some(replaced) = replaced {
+            self.devices.remove(&replaced.id);
+        }
+        loop {
+            let source = score_source_id(instrument, number);
+            if !self.devices.contains(&source) {
+                self.devices.insert(source.clone());
+                return source;
+            }
+            number += 1;
+        }
+    }
+}
+
 fn canonical_bus_id(kind: score::production::mix::BusKind, id: &str) -> String {
     format!(
         "score:bus:{}:{}",
@@ -3608,7 +3723,7 @@ fn owner_bus(id: &str) -> String {
 }
 
 fn effect_device_id(owner: &str, id: &str) -> String {
-    format!("score:effect:{owner}:{}", score_id_component(id))
+    format!("score:device:{owner}:effect:{}", score_id_component(id))
 }
 
 /// Builds one ordered effect chain from resolved production effects.
@@ -5381,11 +5496,14 @@ mod tests {
         assert_eq!(session.arrangement.tracks.len(), 3);
         let bass = &session.arrangement.tracks[0];
         assert_eq!(bass.score_instrument.as_deref(), Some("bass"));
-        assert!(matches!(
-            bass.instrument.as_ref().expect("bass device").source,
-            TrackInstrumentSource::Vst3(_)
-        ));
-        assert_eq!(bass.effects[0].id, "score:effect:instrument:bass:duck");
+        assert_eq!(bass.id, "score:track:bass");
+        let bass_device = bass.instrument.as_ref().expect("bass device");
+        assert!(matches!(bass_device.source, TrackInstrumentSource::Vst3(_)));
+        assert_eq!(bass_device.id, "score:device:bass:source");
+        assert_eq!(
+            bass.effects[0].id,
+            "score:device:instrument:bass:effect:duck"
+        );
         assert_eq!(session.arrangement.midi_clips[0].notes.len(), 4);
         assert!(
             session.arrangement.midi_clips[0]
@@ -5396,8 +5514,13 @@ mod tests {
 
         let drums = &session.arrangement.tracks[1];
         assert_eq!(drums.score_instrument.as_deref(), Some("kit:drums"));
+        assert_eq!(drums.id, "score:track:drums");
+        assert_eq!(
+            drums.instrument.as_ref().expect("kit device").id,
+            "score:device:drums:source"
+        );
         assert_eq!(drums.gain_db, -2.0);
-        assert_eq!(drums.effects[0].id, "score:effect:kit:drums:kit-eq");
+        assert_eq!(drums.effects[0].id, "score:device:kit:drums:effect:kit-eq");
         let kit_clip = &session.arrangement.midi_clips[1];
         assert_eq!(kit_clip.notes.len(), 2);
         assert!(kit_clip.notes.iter().all(|note| note.velocity == 40));
@@ -5413,6 +5536,7 @@ mod tests {
         let ambience = &session.arrangement.tracks[2];
         assert_eq!(ambience.kind, TrackKind::Audio);
         assert_eq!(ambience.score_instrument.as_deref(), Some("ambience"));
+        assert_eq!(ambience.id, "score:track:ambience");
         assert_eq!(ambience.gain_db, -5.0);
 
         let mixer = &session.arrangement.mixer;
@@ -5427,7 +5551,7 @@ mod tests {
         );
         assert_eq!(
             mixer.sidechain_sends[0].target_device_id,
-            "score:effect:instrument:bass:duck"
+            "score:device:instrument:bass:effect:duck"
         );
         assert!(staged.is_empty());
 
@@ -6673,7 +6797,7 @@ mod tests {
         assert!(lanes.iter().any(|lane| {
             lane.target
                 == AutomationTarget::DeviceParameter {
-                    device_id: "score:effect:instrument:bass:duck".into(),
+                    device_id: "score:device:instrument:bass:effect:duck".into(),
                     parameter_id: "duck-mix".into(),
                 }
                 && lane
@@ -6841,7 +6965,71 @@ mod tests {
             rebuilt_lead.instrument.as_ref().expect("device").id,
             lead_device
         );
+
+        // A lane added beside the kept one numbers only the new track.
+        let mut added_lane = document(&yaml.replace(
+            r#"{"instrument":"lead","melody":"theme"}"#,
+            r#"{"instrument":"lead","melody":"theme","gain_db":-6},"second":{"instrument":"lead","melody":"theme"}"#,
+        ));
+        let rebuilt = build(
+            &mut added_lane,
+            Some(&rebuilt),
+            &store,
+            &mut staged,
+            BuildMode::Stage,
+        )
+        .expect("lane addition rebuild");
+        let added = rebuilt
+            .arrangement
+            .tracks
+            .iter()
+            .find(|track| track.score_instrument.as_deref() == Some("lead") && track.gain_db == 0.0)
+            .expect("added lead lane");
+        assert_eq!(added.id, "score:track:lead:2");
+        assert_eq!(
+            added.instrument.as_ref().expect("device").id,
+            "score:device:lead:2:source"
+        );
+        let kept = rebuilt
+            .arrangement
+            .tracks
+            .iter()
+            .find(|track| {
+                track.score_instrument.as_deref() == Some("lead") && track.gain_db == -6.0
+            })
+            .expect("kept lead lane");
+        assert_eq!(kept.id, lead.id);
+        assert_eq!(kept.instrument.as_ref().expect("device").id, lead_device);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn score_ids_number_new_lanes_around_kept_ids_and_reuse_replaced_ones() {
+        // Arrange
+        let mut kept = Track::instrument("score:track:lead".into(), "lead".into());
+        kept.instrument = Some(
+            TrackInstrument::vst3(
+                "score:device:lead:source".into(),
+                "Lead".into(),
+                "/plugins/Lead.vst3".into(),
+            )
+            .unwrap(),
+        );
+        kept.score_instrument = Some("lead".into());
+        let claims = BTreeMap::from([(0, &kept)]);
+        let mut ids = ScoreIds::kept(&claims);
+
+        // Act
+        let lane = ids.lane("lead", 1);
+        let replacement = ids.replace_source(kept.instrument.as_ref(), "lead", 1);
+
+        // Assert: a new lane numbers around the kept ids, and a replaced device
+        // frees its id for the rule.
+        assert_eq!(
+            (lane.track.as_str(), lane.source.as_str()),
+            ("score:track:lead:2", "score:device:lead:2:source")
+        );
+        assert_eq!(replacement, "score:device:lead:source");
     }
 
     #[test]
