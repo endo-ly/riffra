@@ -787,7 +787,7 @@ fn pair_notes(
 fn note_fields(before: &Note, after: &Note) -> Vec<FieldChange> {
     let (b, a) = (before.value, after.value);
     let mut fields = Vec::new();
-    if before.position != after.position {
+    if before.position != after.position && b.start_tick != a.start_tick {
         fields.push(field_change("startTick", &b.start_tick, &a.start_tick));
     }
     push_field(
@@ -1784,6 +1784,22 @@ mod tests {
                 name: "clip:lead".into(),
             }
         );
+        assert_eq!(field_names(&diff.changes[0]), ["startTick"]);
+    }
+
+    #[test]
+    fn a_note_that_keeps_its_absolute_position_is_not_modified() {
+        // Arrange
+        let from = with_notes(vec![note(60, 960, 480, 100)]);
+        let mut to = with_notes(vec![note(60, 0, 480, 100)]);
+        to.arrangement.midi_clips[0].start_tick = TimelineTick(960);
+
+        // Act
+        let diff = diff_songs(&from, &to);
+
+        // Assert
+        assert!(note_changes_of(&diff).is_empty());
+        assert_eq!(diff.changes.len(), 1);
         assert_eq!(field_names(&diff.changes[0]), ["startTick"]);
     }
 
