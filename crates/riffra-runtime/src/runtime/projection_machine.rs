@@ -108,6 +108,9 @@ struct Counters {
 pub(super) struct Machine {
     environment: Environment,
     canonical: Option<CanonicalIntent>,
+    /// Graph of the running audition. While it is set, it is the projection
+    /// target and canonical submissions only update the canonical intent.
+    audition: Option<Arc<ProjectedTimeline>>,
     active: Option<Graph>,
     job: Option<Job>,
     queued: Option<Request>,
@@ -180,6 +183,7 @@ impl Machine {
                 audio_environment_revision: 0,
             },
             canonical: None,
+            audition: None,
             active: None,
             job: None,
             queued: None,
@@ -304,8 +308,8 @@ impl Machine {
                     intent.key = key;
                     if let Some(active) = self.active.as_mut()
                         && active.environment == self.environment
-                        && !active.origin.is_audition()
-                        && same_projected_graph(&active.projection, &intent.projection)
+                        && (active.origin.is_audition()
+                            || same_projected_graph(&active.projection, &intent.projection))
                     {
                         active.key = key;
                     }
@@ -313,12 +317,14 @@ impl Machine {
                 }
             }
             Input::EndAudition => {
-                if !self.counters.stopped
+                if self.audition.take().is_some()
+                    && !self.counters.stopped
                     && let Some((key, projection)) = self
                         .canonical
                         .as_ref()
                         .map(|intent| (intent.key, intent.projection.clone()))
                 {
+                    self.cancel_audition_preparation(&mut effects);
                     let operation = self.allocate_operation();
                     self.project(
                         (key, projection),
@@ -526,7 +532,7 @@ impl Machine {
                 },
             );
         }
-        if let Some(error) = self.rejection(key, kind) {
+        if let Some(error) = self.rejection(key) {
             if let Some(waiter) = waiter {
                 self.complete(waiter, Err(error.clone()), effects);
             }
@@ -541,7 +547,7 @@ impl Machine {
     }
 
     /// Reports why the machine cannot accept a submission.
-    fn rejection(&self, key: ProjectionKey, kind: SubmitKind) -> Option<RuntimeError> {
+    fn rejection(&self, key: ProjectionKey) -> Option<RuntimeError> {
         if self.counters.stopped {
             return Some(RuntimeError::ShuttingDown);
         }
@@ -554,21 +560,13 @@ impl Machine {
                 message: "a newer canonical projection has already been requested".into(),
             });
         }
-        if kind == SubmitKind::Audition
-            && self
-                .queued
-                .as_ref()
-                .is_some_and(|request| request.origin == Origin::Canonical)
-        {
-            return Some(RuntimeError::Superseded {
-                message: "a canonical projection is queued ahead of the audition".into(),
-            });
-        }
         None
     }
 
     /// Places an accepted projection: adopts an equivalent active graph, joins
-    /// an equivalent preparation, or queues a new one.
+    /// an equivalent preparation, or queues a new one. While an audition is
+    /// the target, a canonical projection only updates the canonical intent;
+    /// ending the audition projects it.
     fn project(
         &mut self,
         (key, projection): (ProjectionKey, Arc<ProjectedTimeline>),
@@ -578,8 +576,12 @@ impl Machine {
         now: Instant,
         effects: &mut Vec<Effect>,
     ) -> CanonicalSubmit {
+        match kind {
+            SubmitKind::Audition => self.audition = Some(projection.clone()),
+            SubmitKind::Candidate => self.audition = None,
+            SubmitKind::Canonical => {}
+        }
         if kind == SubmitKind::Canonical {
-            self.cancel_audition_preparation(effects);
             self.canonical = Some(CanonicalIntent {
                 key,
                 projection: projection.clone(),
@@ -587,6 +589,9 @@ impl Machine {
             self.counters.error = None;
             self.counters.operation = operation;
             self.counters.target = Some(key);
+            if self.audition.is_some() {
+                return self.hold_behind_audition(key, waiter, effects);
+            }
             if self.active_holds(&projection, false) {
                 self.supersede_queued_canonical(effects);
                 self.active.as_mut().expect("active checked").origin = Origin::Canonical;
@@ -668,8 +673,29 @@ impl Machine {
         })
     }
 
-    /// Drops a preparation that projects an audition graph, so canonical work
-    /// never waits behind one.
+    /// Records a canonical projection behind the running audition. The
+    /// audition keeps sounding on the new canonical key.
+    fn hold_behind_audition(
+        &mut self,
+        key: ProjectionKey,
+        waiter: Option<OperationId>,
+        effects: &mut Vec<Effect>,
+    ) -> CanonicalSubmit {
+        if let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|graph| graph.origin.is_audition())
+        {
+            active.key = key;
+        }
+        if let Some(waiter) = waiter {
+            self.complete(waiter, Ok(self.status()), effects);
+        }
+        CanonicalSubmit::Adopted
+    }
+
+    /// Drops a preparation that projects an audition graph, so the canonical
+    /// projection that ends the audition never waits behind one.
     fn cancel_audition_preparation(&mut self, effects: &mut Vec<Effect>) {
         let replaced = RuntimeError::Superseded {
             message: "a canonical projection replaced the audition".into(),
@@ -722,14 +748,19 @@ impl Machine {
         if self.counters.stopped || job.environment != self.environment {
             return false;
         }
+        if job.request.origin.is_audition() {
+            return self.is_audition_target(&job.request);
+        }
+        if self.audition.is_some() {
+            return false;
+        }
         if job.request.origin == Origin::Canonical {
             return self.canonical.as_ref().is_some_and(|intent| {
                 same_projected_graph(&intent.projection, &job.request.projection)
             });
         }
         // A canonical reference to the running graph remains valid even when
-        // a later candidate or audition is queued; the queued request must
-        // wait its turn.
+        // a later candidate is queued; the queued request must wait its turn.
         self.queued.is_none()
             || self.canonical.as_ref().is_some_and(|intent| {
                 same_projected_graph(&intent.projection, &job.request.projection)
@@ -764,6 +795,15 @@ impl Machine {
         }
     }
 
+    /// Whether `request` projects the graph of the running audition.
+    fn is_audition_target(&self, request: &Request) -> bool {
+        request.origin.is_audition()
+            && self
+                .audition
+                .as_ref()
+                .is_some_and(|audition| same_projected_graph(audition, &request.projection))
+    }
+
     fn install_committed_graph(&mut self, request: Request, environment: Environment) {
         // A request newer than the canonical intent keeps its own identity:
         // a Project reload proposes the same graph under the next sequence.
@@ -773,9 +813,16 @@ impl Machine {
                 && intent.key.sequence >= request.key.sequence
                 && same_projected_graph(&intent.projection, &request.projection)
         });
+        // An audition sounds on the canonical key, which may have advanced
+        // while it was prepared.
+        let audition_key = request
+            .origin
+            .is_audition()
+            .then(|| self.canonical.as_ref().map(|intent| intent.key))
+            .flatten();
         self.active = Some(Graph {
             projection: request.projection,
-            key: adopted.map_or(request.key, |intent| intent.key),
+            key: adopted.map_or(audition_key.unwrap_or(request.key), |intent| intent.key),
             environment,
             origin: if adopted.is_some() {
                 Origin::Canonical
@@ -885,6 +932,7 @@ impl Machine {
 
     fn invalidate(&mut self, error: RuntimeError, effects: &mut Vec<Effect>) {
         self.load_progress = None;
+        self.audition = None;
         self.active = None;
         self.queued = None;
         self.counters.error = None;
@@ -910,24 +958,34 @@ impl Machine {
     }
 
     pub(super) fn status(&self) -> RuntimeProjectionStatus {
-        let canonical_job = self
-            .job
-            .as_ref()
-            .filter(|job| job.environment == self.environment && self.is_canonical_job(job));
-        let canonical_queued = self.queued.as_ref().filter(|request| {
-            !request.origin.is_audition()
-                && self.canonical.as_ref().is_some_and(|intent| {
-                    same_projected_graph(&intent.projection, &request.projection)
-                })
+        // The graph the machine works toward: the audition while one runs,
+        // otherwise the canonical projection.
+        let target_job = self.job.as_ref().filter(|job| {
+            job.environment == self.environment
+                && if self.audition.is_some() {
+                    self.is_audition_target(&job.request)
+                } else {
+                    self.is_canonical_job(job)
+                }
+        });
+        let target_queued = self.queued.as_ref().filter(|request| {
+            if self.audition.is_some() {
+                self.is_audition_target(request)
+            } else {
+                !request.origin.is_audition()
+                    && self.canonical.as_ref().is_some_and(|intent| {
+                        same_projected_graph(&intent.projection, &request.projection)
+                    })
+            }
         });
         let active = self.active.as_ref().filter(|graph| {
             graph.environment == self.environment && !matches!(graph.origin, Origin::Candidate(_))
         });
         let state = if self.counters.error.is_some() {
             RuntimeProjectionState::Failed
-        } else if canonical_queued.is_some() {
+        } else if target_queued.is_some() {
             RuntimeProjectionState::Queued
-        } else if canonical_job.is_some() {
+        } else if target_job.is_some() {
             RuntimeProjectionState::Preparing
         } else if active.is_some() {
             RuntimeProjectionState::Active
@@ -940,10 +998,10 @@ impl Machine {
             state,
             audition: active.is_some_and(|graph| graph.origin.is_audition()),
             operation_id: self.counters.operation,
-            running_operation_id: canonical_job.map(|job| job.request.operation),
+            running_operation_id: target_job.map(|job| job.request.operation),
             target_projection_sequence: target.map(|key| key.sequence),
             target_session_revision: target.map(|key| key.session_revision),
-            prepared_session_revision: canonical_job
+            prepared_session_revision: target_job
                 .filter(|job| job.phase == JobPhase::Committing)
                 .map(|job| job.request.key.session_revision),
             active_projection_sequence: active.map(|graph| graph.key.sequence),
@@ -952,7 +1010,7 @@ impl Machine {
             audio_environment_revision: self.environment.audio_environment_revision,
             target_audio_environment_revision: target
                 .map(|_| self.environment.audio_environment_revision),
-            prepared_audio_environment_revision: canonical_job
+            prepared_audio_environment_revision: target_job
                 .filter(|job| job.phase == JobPhase::Committing)
                 .map(|job| job.environment.audio_environment_revision),
             active_audio_environment_revision: active
@@ -982,28 +1040,40 @@ impl Machine {
     pub(super) fn remove_waiter(&mut self, operation: OperationId) {
         self.waiters.remove(&operation);
     }
+    /// Whether the target graph is active for `key`: the audition while one
+    /// runs, otherwise the canonical projection.
     pub(super) fn ready_for(&self, key: ProjectionKey) -> bool {
         self.job.is_none()
             && self.queued.is_none()
             && self.active.as_ref().is_some_and(|graph| {
                 graph.environment == self.environment
-                    && !graph.origin.is_audition()
+                    && graph.origin.is_audition() == self.audition.is_some()
                     && graph.key == key
             })
     }
+
+    /// Whether a preparation in flight produces the target graph for `key`.
     pub(super) fn pending_for(&self, key: ProjectionKey) -> bool {
-        self.job.as_ref().is_some_and(|job| {
-            job.environment == self.environment
-                && !job.request.origin.is_audition()
-                && (job.request.key == key
-                    || self.canonical.as_ref().is_some_and(|intent| {
-                        intent.key == key
-                            && same_projected_graph(&intent.projection, &job.request.projection)
-                    }))
-        }) || self
-            .queued
+        let targets = |request: &Request| {
+            if self.audition.is_some() {
+                self.is_audition_target(request)
+                    && self
+                        .canonical
+                        .as_ref()
+                        .is_some_and(|intent| intent.key == key)
+            } else {
+                !request.origin.is_audition()
+                    && (request.key == key
+                        || self.canonical.as_ref().is_some_and(|intent| {
+                            intent.key == key
+                                && same_projected_graph(&intent.projection, &request.projection)
+                        }))
+            }
+        };
+        self.job
             .as_ref()
-            .is_some_and(|request| !request.origin.is_audition() && request.key == key)
+            .is_some_and(|job| job.environment == self.environment && targets(&job.request))
+            || self.queued.as_ref().is_some_and(targets)
     }
 }
 
@@ -1364,34 +1434,49 @@ mod tests {
     }
 
     #[test]
-    fn an_active_audition_never_stands_for_canonical_work_with_the_same_key() {
-        // Arrange: an audition projects the canonical graph under its key.
+    fn a_canonical_submission_during_an_audition_only_updates_the_intent() {
+        // Arrange: an audition sounds over the canonical graph.
         let now = Instant::now();
         let mut machine = machine(now);
-        let graph = snapshot(20);
-        active(&mut machine, Arc::clone(&graph), key(2, 20), now);
-        let (audition, _) = submit_audition(&mut machine, Arc::clone(&graph), now);
+        active(&mut machine, snapshot(20), key(2, 20), now);
+        let (audition, _) = submit_audition(&mut machine, snapshot(21), now);
         finish(&mut machine, audition, now);
+
+        // Act: a work state commit submits a canonical graph equal to the
+        // audition's.
+        let effects = machine.step(
+            Input::SubmitCanonical {
+                key: key(3, 21),
+                projection: snapshot(21),
+                waiter: None,
+            },
+            now,
+        );
+
+        // Assert: the audition keeps sounding and plays on the new key.
+        no_prepare(&effects);
         assert!(machine.status().audition);
-        assert!(!machine.ready_for(key(2, 20)));
+        assert!(machine.ready_for(key(3, 21)));
 
-        // Act: the canonical state is rewound and the same graph is submitted.
-        machine.step(Input::RestoreCanonical { key: key(1, 10) }, now);
-        let (canonical, effects) = submit(&mut machine, Arc::clone(&graph), key(1, 10), true, now);
+        // Act: the audition ends.
+        machine.step(Input::EndAudition, now);
 
-        // Assert: the audition keeps its identity until canonical work commits.
-        assert_eq!(machine.status().active_projection_sequence, Some(2));
-        assert!(matches!(
-            response(&effects),
-            Ok(Some(CanonicalSubmit::Queued(_)))
-        ));
+        // Assert: the latest canonical intent is projected; the audition graph
+        // never stands for it.
+        let canonical = machine
+            .job
+            .as_ref()
+            .filter(|job| job.request.key == key(3, 21))
+            .map(|job| job.request.operation)
+            .expect("ending the audition prepares the canonical graph");
+        assert!(!machine.ready_for(key(3, 21)));
         finish(&mut machine, canonical, now);
         assert!(!machine.status().audition);
-        assert!(machine.ready_for(key(1, 10)));
+        assert!(machine.ready_for(key(3, 21)));
     }
 
     #[test]
-    fn a_canonical_submission_cancels_a_preparing_audition() {
+    fn ending_an_audition_cancels_its_preparation() {
         // Arrange
         let now = Instant::now();
         let mut machine = machine(now);
@@ -1399,7 +1484,7 @@ mod tests {
         let (audition, _) = submit_audition(&mut machine, snapshot(40), now);
 
         // Act
-        let (canonical, effects) = submit(&mut machine, snapshot(11), key(2, 11), true, now);
+        let ended = machine.step(Input::EndAudition, now);
         let late = machine.step(
             Input::Prepared {
                 operation: audition,
@@ -1408,15 +1493,13 @@ mod tests {
             now,
         );
 
-        // Assert: the audition preparation is dropped instead of committed.
+        // Assert: the audition preparation is dropped and the canonical graph
+        // that is still active stays without a new preparation.
         assert!(matches!(
             machine.result(audition),
             Some(Err(RuntimeError::Superseded { .. }))
         ));
-        assert!(matches!(
-            response(&effects),
-            Ok(Some(CanonicalSubmit::Queued(_)))
-        ));
+        no_prepare(&ended);
         assert!(
             late.iter()
                 .any(|effect| matches!(effect, Effect::Discard(id) if *id == audition))
@@ -1426,35 +1509,47 @@ mod tests {
                 .iter()
                 .any(|effect| matches!(effect, Effect::Commit(_)))
         );
-        finish(&mut machine, canonical, now);
         assert!(!machine.status().audition);
-        assert_eq!(machine.status().active_projection_sequence, Some(2));
+        assert!(machine.ready_for(key(1, 10)));
     }
 
     #[test]
-    fn an_audition_never_takes_the_place_of_queued_canonical_work() {
-        // Arrange: a canonical preparation runs and a newer one is queued.
+    fn an_audition_takes_the_place_of_canonical_work_in_flight() {
+        // Arrange: a canonical preparation runs and a newer one is queued, as
+        // when the audition's loop range commit is still being projected.
         let now = Instant::now();
         let mut machine = machine(now);
         let (running, _) = submit(&mut machine, snapshot(1), key(1, 1), true, now);
         let (queued, _) = submit(&mut machine, snapshot(2), key(2, 2), true, now);
 
         // Act
-        let (_, effects) = submit_audition(&mut machine, snapshot(3), now);
+        let (audition, effects) = submit_audition(&mut machine, snapshot(3), now);
+        let prepared = machine.step(
+            Input::Prepared {
+                operation: running,
+                result: Ok(()),
+            },
+            now,
+        );
 
-        // Assert: the audition is refused and canonical work keeps its place.
+        // Assert: the queued canonical work is replaced and the running one is
+        // discarded, so the audition is prepared next.
         assert!(matches!(
             response(&effects),
-            Err(RuntimeError::Superseded { .. })
+            Ok(Some(CanonicalSubmit::Queued(_)))
         ));
         assert!(matches!(
-            machine.job.as_ref(),
-            Some(job) if job.request.operation == running
+            machine.result(queued),
+            Some(Err(RuntimeError::Superseded { .. }))
         ));
-        assert!(matches!(
-            machine.queued.as_ref(),
-            Some(request) if request.operation == queued
-        ));
+        assert!(
+            prepared
+                .iter()
+                .any(|effect| matches!(effect, Effect::Discard(id) if *id == running))
+        );
+        finish(&mut machine, audition, now);
+        assert!(machine.status().audition);
+        assert!(machine.ready_for(key(2, 2)));
     }
 
     #[test]

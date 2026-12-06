@@ -1753,9 +1753,11 @@ impl HostState {
             &canonical.session,
             &canonical.work,
         );
-        self.end_audition_for_revision(&canonical);
         self.events
             .emit(HostEvent::CanonicalStateChanged(canonical.clone()));
+        // During an audition the commit's projection only updates the canonical
+        // intent, so ending the audition afterwards projects the new revision
+        // once, and a work state commit never interrupts the audition.
         let mutation = commit::project_committed(
             canonical,
             self.runtime.as_ref(),
@@ -1764,6 +1766,7 @@ impl HostState {
             &self.audio.quarantined_plugin_paths(),
             self.safe_mode,
         );
+        self.end_audition_for_revision(&mutation.canonical);
         self.rebuild_audition(&mutation.canonical);
         (mutation, committed.value)
     }

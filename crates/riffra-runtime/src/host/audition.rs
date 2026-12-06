@@ -123,6 +123,11 @@ impl HostState {
             AuditionMode::Rendered
         };
         let replaced = self.take_audition().is_some();
+        if replaced && mode == AuditionMode::Rendered {
+            // The previous audition stops sounding while this one renders; a
+            // live audition replaces it directly instead.
+            self.runtime.end_audition();
+        }
         let mut context = self.session_context(writer, current.clone(), publish, source)?;
         let committed = context.commit(|mut app| {
             app.update_loop_range(
@@ -191,8 +196,9 @@ impl HostState {
         render::remove_audition_cache(&self.data_root, project_id);
     }
 
-    /// Ends the audition when a commit moved the Project to another revision,
-    /// before the commit's projection is submitted.
+    /// Ends the audition when a commit moved the Project to another revision.
+    /// Called after the commit's projection was submitted, which an audition
+    /// keeps as the canonical intent, so ending it projects the new revision.
     pub(super) fn end_audition_for_revision(&self, canonical: &CanonicalState) {
         let moved = self
             .audition
@@ -258,6 +264,7 @@ impl HostState {
     }
 
     /// Renders `work` to the audition cache and plays it once the job is done.
+    /// A file already in the cache plays at once, without a job.
     fn start_audition_render(
         self: &Arc<Self>,
         mut audition: Audition,
@@ -272,6 +279,25 @@ impl HostState {
             &work,
         )
         .map_err(command_error)?;
+        if output.is_file() {
+            if let Some(previous) = audition.job_id.take() {
+                self.jobs.cancel(&previous);
+            }
+            let projection = execution::project_audition_audio(
+                &self.data_root,
+                project_id,
+                &audition.session.arrangement.timebase,
+                &work,
+                audition.range,
+                &output,
+            )
+            .map_err(command_error)?;
+            self.runtime
+                .submit_audition(Arc::new(projection))
+                .map_err(runtime_error)?;
+            self.install_audition(Some(audition));
+            return Ok(());
+        }
         let (job_id, _) = self.jobs.start(JobKind::Audition);
         let Some(cancelled) = self.jobs.cancellation_flag(&job_id) else {
             return Err(command_error("audition job could not be registered"));

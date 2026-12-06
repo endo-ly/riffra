@@ -130,7 +130,8 @@ pub(crate) fn resolve(
 /// The clip reads the file through an Asset ID that is resolved here instead of
 /// being registered, so an audition leaves neither an Asset nor a Render behind.
 /// Mute, solo, and effects of the Project are already in the audio, which is why
-/// the projected song holds one neutral Track and only the loop of `work`.
+/// the projected song holds one neutral Track and `work` applies without its
+/// Track and Bus settings.
 ///
 /// # Errors
 ///
@@ -167,8 +168,9 @@ pub(crate) fn project_audition_audio(
         sample_rate,
         frames,
     ));
-    let mut audition_work = WorkState::for_song(&session);
-    audition_work.loop_range = work.loop_range;
+    let mut audition_work = work.clone();
+    audition_work.tracks.clear();
+    audition_work.buses.clear();
     let resources = ResolvedResources {
         audio_paths: HashMap::from([(asset_id, audio.to_path_buf())]),
         existing_plugin_paths: HashSet::new(),

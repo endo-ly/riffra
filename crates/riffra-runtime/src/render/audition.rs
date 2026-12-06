@@ -1,8 +1,9 @@
 //! Rendered auditions: one range of one revision written to the audition cache.
 //!
 //! An audition is heard from a plain WAV file, so it never becomes a Render or
-//! an Asset. The file is named after the revision, the range, and the work
-//! state, which lets an unchanged audition reuse the file already rendered.
+//! an Asset. The file is named after the revision, the range, and the part of
+//! the work state baked into the audio, which lets an audition whose audio is
+//! unchanged reuse the file already rendered.
 
 use super::{
     OfflineRenderRequest, PlanOutput, RenderWorker, build_render_plan, render_conditions,
@@ -10,7 +11,7 @@ use super::{
 };
 use crate::api::params::RenderOptions;
 use crate::instrument::BuiltInInstrumentCatalog;
-use riffra_core::{CreativeSession, RevisionNumber, TickRange, WorkState};
+use riffra_core::{BusWork, CreativeSession, RevisionNumber, TickRange, TrackWork, WorkState};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,8 +33,7 @@ pub(crate) struct AuditionRenderContext<'a> {
     pub(crate) range: TickRange,
 }
 
-/// Renders the audition into the file the projection plays. The file is written
-/// only when it does not exist yet.
+/// Renders the audition into the file the projection plays.
 ///
 /// # Errors
 ///
@@ -57,9 +57,6 @@ fn render_audition_with(
     cancelled: Option<&AtomicBool>,
     render: impl FnOnce(OfflineRenderRequest) -> Result<Vec<String>, String>,
 ) -> Result<(), String> {
-    if output.is_file() {
-        return Ok(());
-    }
     let AuditionRenderContext {
         data_root,
         built_in_instruments,
@@ -103,8 +100,9 @@ fn render_audition_with(
     Ok(())
 }
 
-/// Returns the cache file of one audition. The work state is part of the name
-/// because its mute, solo, and render conditions are baked into the audio.
+/// Returns the cache file of one audition. The part of the work state baked
+/// into the audio is part of the name, so a change heard only at playback or
+/// never heard keeps the file.
 ///
 /// # Errors
 ///
@@ -116,7 +114,7 @@ pub(crate) fn audition_output_path(
     range: TickRange,
     work: &WorkState,
 ) -> Result<PathBuf, String> {
-    let encoded = serde_json::to_vec(work)
+    let encoded = serde_json::to_vec(&baked_work(work))
         .map_err(|error| format!("audition work state could not be encoded: {error}"))?;
     let digest = Sha256::digest(encoded);
     let work_hash = digest
@@ -132,6 +130,37 @@ pub(crate) fn audition_output_path(
             "{revision}-{}-{}-{work_hash}.wav",
             range.start_tick, range.end_tick
         )))
+}
+
+/// Returns `work` with every part that does not reach the rendered audio reset:
+/// the playback settings the audition's projection applies, and the settings
+/// for recording and display. The parts left are baked into the audio: mute,
+/// solo, and the render conditions. Naming the parts to reset rather than the
+/// parts to keep makes a part added later cost a render instead of replaying
+/// stale audio.
+fn baked_work(work: &WorkState) -> WorkState {
+    let mut baked = work.clone();
+    baked.loop_range = Default::default();
+    baked.loop_enabled = false;
+    baked.punch_range = None;
+    baked.markers.clear();
+    baked.count_in_beats = 0;
+    baked.metronome_enabled = false;
+    baked.metronome_sound = Default::default();
+    baked.note.clear();
+    let reset = TrackWork::default();
+    for track in baked.tracks.values_mut() {
+        track.armed = reset.armed;
+        track.monitoring = reset.monitoring;
+        track.color = None;
+        track.audio_input = None;
+        track.midi_input = reset.midi_input.clone();
+    }
+    // A Track or Bus without an entry uses the default, so a default entry
+    // must not name another file.
+    baked.tracks.retain(|_, track| *track != reset);
+    baked.buses.retain(|_, bus| *bus != BusWork::default());
+    baked
 }
 
 /// Drops the rendered auditions of a Project that is closing.
@@ -181,7 +210,7 @@ fn remove_directory(directory: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_core::{AssetKind, AudioClip, TimelineTick, Track};
+    use riffra_core::{AssetKind, AudioClip, Marker, TimelineTick, Track};
 
     struct TempRoot(PathBuf);
 
@@ -249,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unchanged_audition_reuses_its_cached_file() {
+    fn the_cache_file_changes_only_with_the_work_state_baked_into_the_audio() {
         // Arrange
         let root = TempRoot::new();
         let session = session_with_audio(&root.0);
@@ -258,25 +287,26 @@ mod tests {
             start_tick: 0,
             end_tick: 1_920,
         };
-        let output = audition_output_path(&root.0, "project-1", 2, range, &work).unwrap();
-        fs::create_dir_all(output.parent().unwrap()).unwrap();
-        fs::write(&output, b"cached").unwrap();
+        let mut played = work.clone();
+        played.loop_enabled = true;
+        played.metronome_enabled = true;
+        played.markers.push(Marker {
+            id: "marker:1".into(),
+            name: "Verse".into(),
+            tick: 0,
+        });
+        played.track_mut("track:audio").color = Some("#336699".into());
         let mut muted = work.clone();
         muted.track_mut("track:audio").muted = true;
-        let other = audition_output_path(&root.0, "project-1", 2, range, &muted).unwrap();
+        let path =
+            |work: &WorkState| audition_output_path(&root.0, "project-1", 2, range, work).unwrap();
 
         // Act
-        let rendered = render_audition_with(
-            render_context(&root.0, &session, &work, range),
-            &output,
-            None,
-            |_| panic!("a cached audition must not be rendered again"),
-        );
+        let (base, played, muted) = (path(&work), path(&played), path(&muted));
 
         // Assert
-        assert_eq!(rendered, Ok(()));
-        assert_eq!(fs::read(&output).unwrap(), b"cached");
-        assert_ne!(output, other);
+        assert_eq!(base, played);
+        assert_ne!(base, muted);
     }
 
     #[test]
