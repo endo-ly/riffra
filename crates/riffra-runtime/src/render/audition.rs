@@ -3,7 +3,9 @@
 //! An audition is heard from a plain WAV file, so it never becomes a Render or
 //! an Asset. The file is named after the revision, the range, and the part of
 //! the work state baked into the audio, which lets an audition whose audio is
-//! unchanged reuse the file already rendered.
+//! unchanged reuse the file already rendered. The audio is rendered next to
+//! that file and published by a rename, so a cancelled or failed render never
+//! leaves audio the next audition would play.
 
 use super::{
     OfflineRenderRequest, PlanOutput, RenderWorker, build_render_plan, render_conditions,
@@ -14,12 +16,16 @@ use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{BusWork, CreativeSession, RevisionNumber, TickRange, TrackWork, WorkState};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
 /// Rendered auditions kept per Project.
 const AUDITION_CACHE_LIMIT: usize = 8;
+
+/// Prefix of the hidden file a render fills before the cache file is published.
+const STAGING_PREFIX: &str = ".riffra-audition-";
 
 /// The inputs of one rendered audition.
 pub(crate) struct AuditionRenderContext<'a> {
@@ -38,7 +44,8 @@ pub(crate) struct AuditionRenderContext<'a> {
 /// # Errors
 ///
 /// Returns an error when the range cannot be rendered, the worker fails, or the
-/// output cannot be mastered.
+/// output cannot be mastered. The cache file then stays absent, so the next
+/// audition renders again instead of playing the audio that is left.
 pub(crate) fn render_audition(
     renderer: &RenderWorker,
     context: AuditionRenderContext<'_>,
@@ -85,10 +92,11 @@ fn render_audition_with(
         .ok_or_else(|| "audition output has no parent directory".to_string())?;
     fs::create_dir_all(directory)
         .map_err(|error| format!("audition cache folder could not be created: {error}"))?;
+    let staging = StagingAudition::create(directory)?;
     render_plan_output(
         &plan,
         PlanOutput {
-            file: output,
+            file: &staging.path,
             include_end_events: false,
             normalize: false,
             mastering: session.settings.mixdown.mastering.as_ref(),
@@ -96,8 +104,70 @@ fn render_audition_with(
         },
         render,
     )?;
+    staging.publish(output)?;
     prune_audition_cache(directory);
     Ok(())
+}
+
+/// A hidden file a render fills before the audition cache file is published.
+struct StagingAudition {
+    path: PathBuf,
+    published: bool,
+}
+
+impl StagingAudition {
+    /// Claims a staging name in the directory the cache file belongs to.
+    fn create(directory: &Path) -> Result<Self, String> {
+        loop {
+            let path = directory.join(format!(
+                "{STAGING_PREFIX}{}.tmp",
+                riffra_control::new_instance_id()
+            ));
+            match fs::File::create_new(&path) {
+                Ok(_) => {
+                    return Ok(Self {
+                        path,
+                        published: false,
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(format!(
+                        "audition staging file could not be created: {error}"
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Publishes the rendered audio as the cache file.
+    ///
+    /// A cache file already there belongs to another audition of the same
+    /// revision, range, and work state, so it holds the same audio and stays.
+    fn publish(mut self, destination: &Path) -> Result<(), String> {
+        match crate::fs_atomic::rename_without_replace(&self.path, destination) {
+            Ok(()) => {
+                self.published = true;
+                Ok(())
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            Err(error) => Err(format!(
+                "audition audio could not be published at {}: {error}",
+                destination.display()
+            )),
+        }
+    }
+}
+
+impl Drop for StagingAudition {
+    fn drop(&mut self) {
+        if !self.published
+            && let Err(error) = fs::remove_file(&self.path)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tracing::error!(%error, path = %self.path.display(), "audition staging file cleanup failed");
+        }
+    }
 }
 
 /// Returns the cache file of one audition. The part of the work state baked
@@ -180,6 +250,13 @@ fn prune_audition_cache(directory: &Path) {
     };
     let mut files = entries
         .filter_map(Result::ok)
+        // A staging file belongs to a render in flight, not to the cache.
+        .filter(|entry| {
+            !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(STAGING_PREFIX)
+        })
         .filter_map(|entry| {
             let path = entry.path();
             let modified = entry.metadata().and_then(|data| data.modified()).ok()?;
@@ -309,8 +386,26 @@ mod tests {
         assert_ne!(base, muted);
     }
 
+    /// Names of the files in `directory`, sorted.
+    fn file_names(directory: &Path) -> Vec<String> {
+        let mut names = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    }
+
+    /// Asserts that `output` is the only file next to it.
+    fn assert_only_cache_file(output: &Path) {
+        assert_eq!(
+            file_names(output.parent().unwrap()),
+            vec![output.file_name().unwrap().to_string_lossy()]
+        );
+    }
+
     #[test]
-    fn a_rendered_audition_writes_only_its_cache_file() {
+    fn a_rendered_audition_publishes_the_cache_file_under_its_final_name() {
         // Arrange
         let root = TempRoot::new();
         let session = session_with_audio(&root.0);
@@ -340,9 +435,81 @@ mod tests {
 
         // Assert
         assert_eq!(rendered, Ok(()));
-        assert_eq!(destination, Some(output.clone()));
+        let destination = destination.expect("the audition renderer was called");
+        assert_eq!(destination.parent(), output.parent());
+        assert_ne!(destination, output);
         assert!(output.is_file());
+        assert_only_cache_file(&output);
         assert!(!root.0.join("renders").exists());
         assert!(crate::render::list_renders(&root.0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failed_audition_render_leaves_no_cache_file() {
+        // Arrange
+        let root = TempRoot::new();
+        let session = session_with_audio(&root.0);
+        let work = WorkState::for_song(&session);
+        let range = TickRange {
+            start_tick: 0,
+            end_tick: 1_920,
+        };
+        let output = audition_output_path(&root.0, "project-1", 2, range, &work).unwrap();
+
+        // Act
+        let rendered = render_audition_with(
+            render_context(&root.0, &session, &work, range),
+            &output,
+            None,
+            |request| {
+                fs::write(
+                    request.destination(),
+                    crate::render::tests::wav(request.sample_rate, 512),
+                )
+                .unwrap();
+                Err("the render failed".into())
+            },
+        );
+
+        // Assert
+        assert_eq!(rendered, Err("the render failed".into()));
+        assert!(!output.exists());
+        assert!(file_names(output.parent().unwrap()).is_empty());
+    }
+
+    #[test]
+    fn publishing_an_audition_keeps_the_cache_file_already_published() {
+        // Arrange
+        let root = TempRoot::new();
+        let session = session_with_audio(&root.0);
+        let work = WorkState::for_song(&session);
+        let range = TickRange {
+            start_tick: 0,
+            end_tick: 1_920,
+        };
+        let output = audition_output_path(&root.0, "project-1", 2, range, &work).unwrap();
+        let published = b"audio of the audition that published first";
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        fs::write(&output, published).unwrap();
+
+        // Act
+        let rendered = render_audition_with(
+            render_context(&root.0, &session, &work, range),
+            &output,
+            None,
+            |request| {
+                fs::write(
+                    request.destination(),
+                    crate::render::tests::wav(request.sample_rate, 512),
+                )
+                .unwrap();
+                Ok(Vec::new())
+            },
+        );
+
+        // Assert
+        assert_eq!(rendered, Ok(()));
+        assert_eq!(fs::read(&output).unwrap(), published);
+        assert_only_cache_file(&output);
     }
 }
