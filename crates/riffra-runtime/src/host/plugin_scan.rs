@@ -9,12 +9,16 @@ impl HostState {
             return Err("Safe Mode blocks VST3 discovery and load validation".into());
         }
         let mut report = plugins::discover(&root);
-        plugins::reuse_cached_scan_results(&self.data_root, &mut report);
+        let fingerprints = plugins::fingerprints(&report);
+        plugins::reuse_cached_scan_results(&self.data_root, &mut report, &fingerprints);
         let mut report = plugins::validate_report(report, &self.binaries.plugin_scan)?;
         report.finished_at_ms = now_ms();
         plugins::carry_marks(&self.data_root, &mut report)?;
         plugins::save(&self.data_root, &report)
             .map_err(|error| format!("plugin catalog could not be saved: {error}"))?;
+        if let Err(error) = plugins::save_fingerprints(&self.data_root, &fingerprints) {
+            tracing::warn!(%error, "plugin content fingerprints could not be saved; the next scan revalidates every plugin");
+        }
         library::sync_plugins(&self.data_root, &report.plugins)?;
         Ok(report)
     }
@@ -45,7 +49,8 @@ impl HostState {
                             return;
                         }
                     };
-                plugins::reuse_cached_scan_results(&data_root, &mut report);
+                let fingerprints = plugins::fingerprints(&report);
+                plugins::reuse_cached_scan_results(&data_root, &mut report, &fingerprints);
                 let mut report = match plugins::validate_report_with_cancel(
                     report,
                     &scanner,
@@ -76,6 +81,9 @@ impl HostState {
                         format!("plugin catalog could not be saved: {error}"),
                     );
                     return;
+                }
+                if let Err(error) = plugins::save_fingerprints(&data_root, &fingerprints) {
+                    tracing::warn!(%error, "plugin content fingerprints could not be saved; the next scan revalidates every plugin");
                 }
                 if let Err(error) = library::sync_plugins(&data_root, &report.plugins) {
                     jobs::fail(&registry, &data_root, &job_id, error);

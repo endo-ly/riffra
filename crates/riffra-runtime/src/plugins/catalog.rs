@@ -1,9 +1,12 @@
+use super::fnv1a;
 use crate::api::output::{PluginEntry, PluginRole, PluginScanState, ScanReport};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 #[derive(Deserialize)]
@@ -22,22 +25,41 @@ struct StoredPlugin {
 }
 
 pub fn save(data_root: &Path, report: &ScanReport) -> io::Result<()> {
-    let catalog_dir = data_root.join("plugins");
-    fs::create_dir_all(&catalog_dir)?;
-    let current = catalog_dir.join("catalog.json");
-    let temporary = catalog_dir.join(format!(".catalog-{}.tmp", std::process::id()));
+    write_atomically(
+        &data_root.join("plugins/catalog.json"),
+        &serde_json::to_vec_pretty(report)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
+    )
+}
 
-    let payload = serde_json::to_vec_pretty(report)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+/// Replaces `path` with `payload` through a temporary file in the same directory.
+fn write_atomically(path: &Path, payload: &[u8]) -> io::Result<()> {
+    let directory = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "plugin catalog path has no folder",
+        )
+    })?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "plugin catalog path has no name",
+            )
+        })?;
+    fs::create_dir_all(directory)?;
+    let temporary = directory.join(format!(".{name}-{}.tmp", std::process::id()));
     {
         let mut file = File::create(&temporary)?;
-        file.write_all(&payload)?;
+        file.write_all(payload)?;
         file.sync_all()?;
     }
-    if let Err(error) = fs::rename(&temporary, &current) {
-        if current.exists() {
-            fs::remove_file(&current)?;
-            fs::rename(&temporary, &current)?;
+    if let Err(error) = fs::rename(&temporary, path) {
+        if path.exists() {
+            fs::remove_file(path)?;
+            fs::rename(&temporary, path)?;
         } else {
             return Err(error);
         }
@@ -68,10 +90,206 @@ fn read_report(data_root: &Path) -> io::Result<Option<ScanReport>> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Reuses validation results for plugins whose discovered path and filesystem
-/// timestamp are unchanged. Discovery still runs on every explicit scan, while
-/// the expensive isolated instance load is reserved for new or changed files.
-pub fn reuse_cached_scan_results(data_root: &Path, report: &mut ScanReport) {
+/// Version of the stored fingerprint layout; another version is treated as no cache at all.
+const FINGERPRINTS_VERSION: u32 = 1;
+
+/// Most entries a single bundle fingerprint reads before the bundle is left uncached.
+const MAX_FINGERPRINT_ENTRIES: usize = 8192;
+
+#[derive(Deserialize, Serialize)]
+struct StoredFingerprints {
+    version: u32,
+    fingerprints: BTreeMap<String, String>,
+}
+
+/// Fingerprints the content of every discovered plugin, keyed by catalog path.
+///
+/// A plugin whose content cannot be read is left out, so its cached validation result is
+/// never reused.
+pub(crate) fn fingerprints(report: &ScanReport) -> BTreeMap<String, String> {
+    let mut by_path = BTreeMap::new();
+    for plugin in &report.plugins {
+        if by_path.contains_key(&plugin.path) {
+            continue;
+        }
+        if let Some(fingerprint) = fingerprint(Path::new(&plugin.path)) {
+            by_path.insert(plugin.path.clone(), fingerprint);
+        }
+    }
+    by_path
+}
+
+/// Fingerprints one plugin entry: a file by its size and modification time, a directory bundle
+/// by every entry it holds.
+fn fingerprint(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    let material = if metadata.is_dir() {
+        bundle_material(path)?
+    } else {
+        let mut material = Vec::new();
+        material.extend_from_slice(&metadata.len().to_le_bytes());
+        material.extend_from_slice(&modified_nanos(&metadata)?.to_le_bytes());
+        material
+    };
+    Some(format!("{:016x}", fnv1a(&material)))
+}
+
+/// Collects the material of a bundle tree in a deterministic order.
+///
+/// Symbolic links are not followed; their target string is part of the material instead. The
+/// walk keeps an explicit stack because a bundle can nest arbitrarily deep.
+fn bundle_material(bundle: &Path) -> Option<Vec<u8>> {
+    let mut material = Vec::new();
+    let mut stack = vec![(bundle.to_path_buf(), PathBuf::new())];
+    let mut entries = 0usize;
+    while let Some((directory, relative)) = stack.pop() {
+        let mut children = fs::read_dir(&directory)
+            .ok()?
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        children.sort_by_key(fs::DirEntry::file_name);
+        for child in children {
+            entries += 1;
+            if entries > MAX_FINGERPRINT_ENTRIES {
+                return None;
+            }
+            let path = child.path();
+            let relative_path = relative.join(child.file_name());
+            let file_type = child.file_type().ok()?;
+            let metadata = fs::symlink_metadata(&path).ok()?;
+            let link_target = if file_type.is_symlink() {
+                fs::read_link(&path).ok()
+            } else {
+                None
+            };
+            push_entry_material(
+                &mut material,
+                &relative_path,
+                &file_type,
+                &metadata,
+                link_target.as_deref(),
+            )?;
+            if file_type.is_dir() {
+                stack.push((path, relative_path));
+            }
+        }
+    }
+    Some(material)
+}
+
+/// Appends the length-prefixed identity of one bundle entry, so no two trees share a material.
+fn push_entry_material(
+    material: &mut Vec<u8>,
+    relative: &Path,
+    file_type: &fs::FileType,
+    metadata: &fs::Metadata,
+    link_target: Option<&Path>,
+) -> Option<()> {
+    push_bytes(material, relative.to_string_lossy().as_bytes());
+    material.push(entry_kind(file_type));
+    material.extend_from_slice(&metadata.len().to_le_bytes());
+    material.extend_from_slice(&modified_nanos(metadata)?.to_le_bytes());
+    if let Some(target) = link_target {
+        push_bytes(material, target.to_string_lossy().as_bytes());
+    }
+    Some(())
+}
+
+fn push_bytes(material: &mut Vec<u8>, bytes: &[u8]) {
+    material.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+    material.extend_from_slice(bytes);
+}
+
+/// Byte tag telling the several kinds of entry a bundle can hold apart.
+fn entry_kind(file_type: &fs::FileType) -> u8 {
+    if file_type.is_symlink() {
+        b'l'
+    } else if file_type.is_dir() {
+        b'd'
+    } else if file_type.is_file() {
+        b'f'
+    } else {
+        b'?'
+    }
+}
+
+fn modified_nanos(metadata: &fs::Metadata) -> Option<u128> {
+    let modified = metadata.modified().ok()?;
+    Some(
+        modified
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos(),
+    )
+}
+
+fn fingerprints_path(data_root: &Path) -> PathBuf {
+    data_root.join("plugins/catalog-fingerprints.json")
+}
+
+/// Saves the content fingerprints of the scanned plugins, replacing the previous set.
+///
+/// # Errors
+///
+/// Returns an error when the fingerprint file cannot be written.
+pub(crate) fn save_fingerprints(
+    data_root: &Path,
+    fingerprints: &BTreeMap<String, String>,
+) -> io::Result<()> {
+    write_atomically(
+        &fingerprints_path(data_root),
+        &serde_json::to_vec_pretty(&StoredFingerprints {
+            version: FINGERPRINTS_VERSION,
+            fingerprints: fingerprints.clone(),
+        })
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
+    )
+}
+
+/// Reads the stored fingerprints. An absent, unreadable, or stale file yields an empty set, so
+/// the scan revalidates every plugin instead of trusting content it cannot compare.
+fn load_fingerprints(data_root: &Path) -> BTreeMap<String, String> {
+    let path = fingerprints_path(data_root);
+    let payload = match fs::read(&path) {
+        Ok(payload) => payload,
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                %error,
+                "plugin content fingerprints are unavailable; every plugin is revalidated"
+            );
+            return BTreeMap::new();
+        }
+    };
+    match serde_json::from_slice::<StoredFingerprints>(&payload) {
+        Ok(stored) if stored.version == FINGERPRINTS_VERSION => stored.fingerprints,
+        Ok(stored) => {
+            tracing::warn!(
+                path = %path.display(),
+                version = stored.version,
+                "plugin content fingerprints use an unknown version; every plugin is revalidated"
+            );
+            BTreeMap::new()
+        }
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                %error,
+                "plugin content fingerprints are unreadable; every plugin is revalidated"
+            );
+            BTreeMap::new()
+        }
+    }
+}
+
+/// Reuses validation results for plugins whose discovered path, filesystem timestamp, and
+/// content fingerprint are unchanged. Discovery still runs on every explicit scan, while the
+/// expensive isolated instance load is reserved for new or changed bundles.
+pub fn reuse_cached_scan_results(
+    data_root: &Path,
+    report: &mut ScanReport,
+    fingerprints: &BTreeMap<String, String>,
+) {
     let catalog_path = data_root.join("plugins/catalog.json");
     let Ok(payload) = fs::read(catalog_path) else {
         return;
@@ -79,8 +297,16 @@ pub fn reuse_cached_scan_results(data_root: &Path, report: &mut ScanReport) {
     let Ok(cached) = serde_json::from_slice::<ScanReport>(&payload) else {
         return;
     };
+    let stored_fingerprints = load_fingerprints(data_root);
 
     for plugin in &mut report.plugins {
+        let content_unchanged = matches!(
+            (stored_fingerprints.get(&plugin.path), fingerprints.get(&plugin.path)),
+            (Some(stored), Some(current)) if stored == current
+        );
+        if !content_unchanged {
+            continue;
+        }
         let Some(previous) = cached.plugins.iter().find(|candidate| {
             candidate.path == plugin.path
                 && plugin.modified_at_ms.is_some()
@@ -672,7 +898,9 @@ mod tests {
         discovered.plugins[0].version = None;
         discovered.plugins[0].role = None;
         discovered.plugins[0].scan_state = PluginScanState::Discovered;
-        reuse_cached_scan_results(&root, &mut discovered);
+        let fingerprints = fingerprints(&discovered);
+        save_fingerprints(&root, &fingerprints).unwrap();
+        reuse_cached_scan_results(&root, &mut discovered, &fingerprints);
 
         assert_eq!(discovered.plugins[0].name, "Amp");
         assert_eq!(
@@ -709,6 +937,8 @@ mod tests {
             issues: vec![],
         };
         save(&root, &cached).unwrap();
+        let stored = fingerprints(&cached);
+        save_fingerprints(&root, &stored).unwrap();
 
         let mut discovered = cached.clone();
         discovered.plugins[0].name = "Amp".into();
@@ -716,7 +946,8 @@ mod tests {
         discovered.plugins[0].version = None;
         discovered.plugins[0].identifier = None;
         discovered.plugins[0].scan_state = PluginScanState::Discovered;
-        reuse_cached_scan_results(&root, &mut discovered);
+        assert_eq!(fingerprints(&discovered), stored);
+        reuse_cached_scan_results(&root, &mut discovered, &stored);
 
         assert_eq!(discovered.plugins[0].name, "Amp (validated)");
         assert_eq!(
@@ -730,11 +961,99 @@ mod tests {
         save(&root, &without_identifier).unwrap();
         discovered.plugins[0].scan_state = PluginScanState::Discovered;
         discovered.plugins[0].identifier = None;
-        reuse_cached_scan_results(&root, &mut discovered);
+        reuse_cached_scan_results(&root, &mut discovered, &stored);
         assert_eq!(
             discovered.plugins[0].scan_state,
             PluginScanState::Discovered
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn does_not_reuse_a_bundle_whose_content_changed() {
+        // Arrange
+        let root = test_root();
+        let binary = root.join("VST3/Amp.vst3/Contents/Amp.bin");
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        fs::write(&binary, b"first build").unwrap();
+        let mut cached = crate::plugins::discover(&root);
+        cached.plugins[0].name = "Amp (validated)".into();
+        cached.plugins[0].identifier = Some("VST3-Amp-1234".into());
+        cached.plugins[0].role = Some(PluginRole::Instrument);
+        cached.plugins[0].scan_state = PluginScanState::Validated;
+        save(&root, &cached).unwrap();
+        let stored = fingerprints(&cached);
+        save_fingerprints(&root, &stored).unwrap();
+
+        // Act
+        fs::write(&binary, b"second build with other content").unwrap();
+        let mut discovered = crate::plugins::discover(&root);
+        // A bundle keeps its own timestamp when only its contents change.
+        discovered.plugins[0].modified_at_ms = cached.plugins[0].modified_at_ms;
+        let current = fingerprints(&discovered);
+        reuse_cached_scan_results(&root, &mut discovered, &current);
+
+        // Assert
+        assert_ne!(current, stored);
+        assert_eq!(discovered.plugins[0].name, "Amp");
+        assert_eq!(discovered.plugins[0].identifier, None);
+        assert_eq!(
+            discovered.plugins[0].scan_state,
+            PluginScanState::Discovered
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn does_not_reuse_results_without_content_fingerprints() {
+        // Arrange
+        let root = test_root();
+        fs::create_dir_all(root.join("VST3/Amp.vst3")).unwrap();
+        let mut cached = crate::plugins::discover(&root);
+        cached.plugins[0].name = "Amp (validated)".into();
+        cached.plugins[0].identifier = Some("VST3-Amp-1234".into());
+        cached.plugins[0].role = Some(PluginRole::Instrument);
+        cached.plugins[0].scan_state = PluginScanState::Validated;
+        save(&root, &cached).unwrap();
+        let mut discovered = crate::plugins::discover(&root);
+        let current = fingerprints(&discovered);
+
+        // Act
+        reuse_cached_scan_results(&root, &mut discovered, &current);
+
+        // Assert
+        assert_eq!(
+            discovered.plugins[0].scan_state,
+            PluginScanState::Discovered
+        );
+
+        // A damaged fingerprint file invalidates the cache the same way as a missing one.
+        fs::write(root.join("plugins/catalog-fingerprints.json"), b"[]").unwrap();
+        reuse_cached_scan_results(&root, &mut discovered, &current);
+        assert_eq!(
+            discovered.plugins[0].scan_state,
+            PluginScanState::Discovered
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn saving_the_catalog_keeps_content_fingerprints() {
+        // Arrange
+        let root = test_root();
+        fs::create_dir_all(root.join("VST3/Amp.vst3")).unwrap();
+        let mut report = crate::plugins::discover(&root);
+        report.plugins[0].role = Some(PluginRole::Effect);
+        report.plugins[0].scan_state = PluginScanState::Validated;
+        save(&root, &report).unwrap();
+        let stored = fingerprints(&report);
+        save_fingerprints(&root, &stored).unwrap();
+
+        // Act
+        set_own_score(&root, &report.plugins[0].id, true).unwrap();
+
+        // Assert
+        assert_eq!(load_fingerprints(&root), stored);
         let _ = fs::remove_dir_all(root);
     }
 }
