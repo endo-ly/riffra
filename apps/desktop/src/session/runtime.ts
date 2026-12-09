@@ -296,7 +296,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
           disposed ||
           next === null ||
           store.getState().audio.status !== audioBeforePending ||
-          audioStatusSignature(store.getState().audio.status) === audioStatusSignature(next)
+          audioStatusEqual(store.getState().audio.status, next)
         )
           return;
         store.getState().audio.setStatus(next);
@@ -342,28 +342,42 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
   };
 }
 
-function audioStatusSignature(status: AudioStatus): string {
-  return JSON.stringify([
-    status.state,
-    status.muteReasons,
-    status.driver,
-    status.inputDevice,
-    status.inputChannel,
-    status.inputChannels,
-    status.outputDevice,
-    status.outputChannels,
-    status.sampleRate,
-    status.bufferSize,
-    status.roundTripMs,
-    status.timelineTick,
-    status.recording,
-    status.midiInputs,
-    status.midiOutputs,
-    status.midiInputActive,
-    status.midiMessages,
-    status.lastMidiNote,
-    status.previewing,
-    status.instrumentPreviewing,
-    status.message,
-  ]);
+/**
+ * Whether two audio statuses describe the same engine state. Playback position
+ * travels through the transport, so the timeline tick is not part of it.
+ */
+function audioStatusEqual(a: AudioStatus, b: AudioStatus): boolean {
+  return (
+    a.state === b.state &&
+    a.muteReasons === b.muteReasons &&
+    a.driver === b.driver &&
+    a.inputDevice === b.inputDevice &&
+    a.inputChannel === b.inputChannel &&
+    a.outputDevice === b.outputDevice &&
+    a.sampleRate === b.sampleRate &&
+    a.bufferSize === b.bufferSize &&
+    a.roundTripMs === b.roundTripMs &&
+    a.midiInputActive === b.midiInputActive &&
+    a.midiMessages === b.midiMessages &&
+    a.lastMidiNote === b.lastMidiNote &&
+    a.previewing === b.previewing &&
+    a.instrumentPreviewing === b.instrumentPreviewing &&
+    a.message === b.message &&
+    sameFields(a.recording, b.recording) &&
+    sameFieldsAll(a.inputChannels, b.inputChannels) &&
+    sameFieldsAll(a.outputChannels, b.outputChannels) &&
+    sameFieldsAll(a.midiInputs, b.midiInputs) &&
+    sameFieldsAll(a.midiOutputs, b.midiOutputs)
+  );
+}
+
+function sameFields(a: object, b: object): boolean {
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+}
+
+function sameFieldsAll(a: readonly object[], b: readonly object[]): boolean {
+  return a.length === b.length && a.every((item, index) => sameFields(item, b[index]));
 }

@@ -98,11 +98,13 @@ export function useMidiEditorViewport(
   );
 
   const playheadTickInClip = playheadTick === null ? null : playheadTick - clipStartTick;
+  const lastScrollLeftRef = useRef(0);
 
   // The ruler and velocity lane sit outside the scrolling viewport, so their
   // content follows the lane scroll through transform updates.
-  const syncScrollContent = useCallback(() => {
-    const scrollLeft = laneViewportRef.current?.scrollLeft ?? 0;
+  const syncScrollContent = useCallback((scrollLeft: number) => {
+    if (scrollLeft === lastScrollLeftRef.current) return;
+    lastScrollLeftRef.current = scrollLeft;
     if (rulerContentRef.current) {
       rulerContentRef.current.style.transform = `translate3d(${-scrollLeft}px, 0, 0)`;
     }
@@ -139,11 +141,11 @@ export function useMidiEditorViewport(
       if (frame) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         frame = 0;
-        syncScrollContent();
+        syncScrollContent(viewport.scrollLeft);
       });
     };
     viewport.addEventListener('scroll', onScroll, { passive: true });
-    syncScrollContent();
+    syncScrollContent(viewport.scrollLeft);
     return () => {
       viewport.removeEventListener('scroll', onScroll);
       if (frame) cancelAnimationFrame(frame);
@@ -181,23 +183,27 @@ export function useMidiEditorViewport(
     const viewport = laneViewportRef.current;
     if (!viewport) return;
     let frame = requestAnimationFrame(function follow() {
+      // Read the scroll position before the frame writes anything to the DOM.
+      const left = viewport.scrollLeft;
+      const width = viewport.clientWidth;
       updatePlayhead();
       const tick = playheadTickRef.current - clipStartTick;
       previousPlayheadTickRef.current = tick;
       const headX = LANE_LABEL_WIDTH + tick * pixelsPerTick;
-      const left = viewport.scrollLeft;
-      const followOffset = viewport.clientWidth * 0.32;
+      const followOffset = width * 0.32;
       if (followPausedRef.current) {
-        if (headX < left || headX > left + viewport.clientWidth) {
+        if (headX < left || headX > left + width) {
           followPausedRef.current = false;
         }
       }
       const inClip = tick >= 0 && tick <= visibleTicks;
+      let scrollLeft = left;
       if (inClip && !followPausedRef.current && (headX < left || headX >= left + followOffset)) {
+        scrollLeft = Math.max(0, headX - followOffset);
         programmaticScrollRef.current = true;
-        viewport.scrollLeft = Math.max(0, headX - followOffset);
+        viewport.scrollLeft = scrollLeft;
       }
-      syncScrollContent();
+      syncScrollContent(scrollLeft);
       frame = requestAnimationFrame(follow);
     });
     return () => cancelAnimationFrame(frame);

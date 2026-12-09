@@ -27,10 +27,16 @@
   position: absolute;
   inset: 0 auto 0 var(--space-1-5);
   z-index: 2;
-  display: flex;
+  display: none;
   align-items: center;
   color: var(--piano-key-label);
   pointer-events: none;
+}
+
+.pianoKey[data-hover] .pianoLabel,
+.pianoKey[data-octave] .pianoLabel,
+.pianoKey[data-keyswitch] .pianoLabel {
+  display: flex;
 }
 
 .pianoKey[data-hover] .pianoLabel {

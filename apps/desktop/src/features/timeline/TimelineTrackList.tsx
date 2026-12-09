@@ -1,5 +1,6 @@
-import { Fragment, useMemo, useState } from 'react';
-import type { AudioAnalysis, AutomationTarget } from '@/model/generated';
+import { Fragment, useCallback, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import type { AudioAnalysis, AutomationTarget, MidiClip } from '@/model/generated';
 import { useSession, useSessionContext } from '@/session/session-context';
 import { AutomationLaneEditor } from './AutomationLaneEditor';
 import { TimelineTrack } from './TimelineTrack';
@@ -53,7 +54,7 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
   const closeTrackAutomation = useSession((state) => state.workspace.closeTrackAutomation);
   const closeMixerAutomation = useSession((state) => state.workspace.closeMixerAutomation);
   const automationWarnings = useSession(
-    (state) => state.audio.status.diagnostics.automationWarnings,
+    useShallow((state) => state.audio.status.diagnostics.automationWarnings),
   );
   const [emptyDragOver, setEmptyDragOver] = useState(false);
   const [newTrackDragOver, setNewTrackDragOver] = useState(false);
@@ -67,6 +68,23 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
   const { pixelsPerTick, timelineWidth, analyses, unavailableClipIds } = props;
   const selectedClipIds = selection.kind === 'clips' ? selection.clipIds : [];
   const soloActive = arrangement.tracks.some((track) => work.tracks[track.id]?.solo);
+  const { clearSelectedRange } = props;
+  const { selectClip } = editor;
+  const handleSelectClip = useCallback(
+    (clipId: string, append = false) => {
+      clearSelectedRange();
+      selectClip(clipId, append);
+      const selectedMidiClip = arrangement.midiClips.find((clip) => clip.id === clipId);
+      if (selectedMidiClip && !append && lowerView === 'midiEditor') {
+        keepMidiClipVisible(clipId);
+      }
+    },
+    [arrangement.midiClips, clearSelectedRange, keepMidiClipVisible, lowerView, selectClip],
+  );
+  const handleOpenMidiEditor = useCallback(
+    (clip: MidiClip) => openMidiEditor(clip.id),
+    [openMidiEditor],
+  );
 
   const acceptsDrop = (event: React.DragEvent<HTMLDivElement>) =>
     isBrowserItemDrag(event) || drop.isOsFileDrag(event);
@@ -162,17 +180,10 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
               onMove={editor.beginMove}
               onMoveMidi={editor.beginMidiMove}
               onTrimMidi={editor.beginMidiTrim}
-              onSelect={(clipId, append = false) => {
-                props.clearSelectedRange();
-                editor.selectClip(clipId, append);
-                const selectedMidiClip = arrangement.midiClips.find((clip) => clip.id === clipId);
-                if (selectedMidiClip && !append && lowerView === 'midiEditor') {
-                  keepMidiClipVisible(clipId);
-                }
-              }}
+              onSelect={handleSelectClip}
               onTrim={editor.beginTrim}
               onFade={editor.beginFade}
-              onOpenMidiEditor={(clip) => openMidiEditor(clip.id)}
+              onOpenMidiEditor={handleOpenMidiEditor}
               onAudioClipContextMenu={props.menus.openAudioClipContextMenu}
               onMidiClipContextMenu={props.menus.openMidiClipContextMenu}
               onRename={(name) => void editor.commit(api.updateTrack(track.id, { name }))}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { MetronomeSound, SessionSettingsPatch } from '@/model/generated';
+import type { MetronomeSound, ProjectTimebase, SessionSettingsPatch } from '@/model/generated';
 import clsx from 'clsx';
+import { useShallow } from 'zustand/react/shallow';
 import { formatClock, formatMusicalPosition, tickToMusicalPosition } from '@/model/time-format';
 import { TransportIcon } from './TransportIcon';
 import { useSession, useSessionContext } from '@/session/session-context';
@@ -18,26 +19,46 @@ const METRONOME_SOUNDS: { sound: MetronomeSound; label: string }[] = [
   { sound: 'wood', label: 'Wood' },
 ];
 
+/** The playhead clock, which is the only part of the transport that reads the ticking position. */
+function PlayheadPosition({ timebase }: { timebase: ProjectTimebase }) {
+  const positionTick = useSession((state) => state.transport.displayTick);
+  return (
+    <>
+      <strong>{formatMusicalPosition(positionTick, timebase)}</strong>
+      <small>{formatClock(positionTick, timebase)}</small>
+    </>
+  );
+}
+
 export function TransportControls() {
   const { api, commit } = useSessionContext();
   const session = useSession((state) => state.project.boot!.canonical.session);
   const work = useSession((state) => state.project.boot!.canonical.work);
-  const transport = useSession((state) => state.transport);
-  const recording = useSession((state) => state.recording);
-  const audioRecording = useSession((state) => state.audio.status.recording);
-  const recordingActive = audioRecording.active || audioRecording.processing;
+  const transportStatus = useSession((state) => state.transport.status);
+  const transportActions = useSession(
+    useShallow((state) => ({
+      play: state.transport.play,
+      pause: state.transport.pause,
+      stop: state.transport.stop,
+      goToStart: state.transport.goToStart,
+    })),
+  );
+  const recording = useSession(
+    useShallow((state) => ({
+      toggle: state.recording.toggle,
+      commandPending: state.recording.commandPending,
+      stopPending: state.recording.stopPending,
+    })),
+  );
+  const recordingActive = useSession(
+    (state) => state.audio.status.recording.active || state.audio.status.recording.processing,
+  );
   const recordingCommandPending = recording.commandPending || recording.stopPending;
   const onToggleRecording = recording.toggle;
-  const transportPlaying = transport.status?.state === 'playing';
-  const transportStarting = transport.status?.state === 'starting';
-  const transportPaused = transport.status?.state === 'paused';
-  const {
-    play: onPlay,
-    pause: onPause,
-    stop: onStop,
-    goToStart: onGoToStart,
-    displayTick: positionTick,
-  } = transport;
+  const transportPlaying = transportStatus?.state === 'playing';
+  const transportStarting = transportStatus?.state === 'starting';
+  const transportPaused = transportStatus?.state === 'paused';
+  const { play: onPlay, pause: onPause, stop: onStop, goToStart: onGoToStart } = transportActions;
   const initialBpm = session.arrangement.timebase.tempoChanges[0].bpm;
   const initialNumerator = session.arrangement.timebase.timeSignatureChanges[0].numerator;
   const initialDenominator = session.arrangement.timebase.timeSignatureChanges[0].denominator;
@@ -146,8 +167,7 @@ export function TransportControls() {
         </button>
       </div>
       <output className={styles.position} aria-label="Playhead position">
-        <strong>{formatMusicalPosition(positionTick, session.arrangement.timebase)}</strong>
-        <small>{formatClock(positionTick, session.arrangement.timebase)}</small>
+        <PlayheadPosition timebase={session.arrangement.timebase} />
       </output>
       <div className={styles.timebase} aria-label="Project timebase">
         <label className={styles.tempo}>

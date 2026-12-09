@@ -21,7 +21,7 @@ import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 interface TrackInspectorProps {
   track: Track;
   session: CreativeSession;
-  audio: AudioStatus;
+  audio: Pick<AudioStatus, 'inputChannels' | 'midiInputs'>;
   onOpenDevices: () => void;
 }
 

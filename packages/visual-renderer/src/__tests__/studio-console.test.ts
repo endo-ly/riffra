@@ -105,6 +105,7 @@ function createCanvasRecorder(): {
     save: () => calls.push('save'),
     restore: () => calls.push('restore'),
     scale: (x: number, y: number) => calls.push(`scale:${x},${y}`),
+    translate: (x: number, y: number) => calls.push(`translate:${x.toFixed(1)},${y.toFixed(1)}`),
     rect: (x: number, y: number, w: number, h: number) =>
       calls.push(`rect:${x.toFixed(1)},${y.toFixed(1)},${w.toFixed(1)},${h.toFixed(1)}`),
     clip: () => calls.push('clip'),

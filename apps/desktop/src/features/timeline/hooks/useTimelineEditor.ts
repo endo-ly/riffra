@@ -1,9 +1,9 @@
 import { useSessionCommand } from '@/session/hooks/useSessionCommand';
 import { snapToBar } from '@/model/timebase';
-import { useCallback, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useMemo, useRef, type MutableRefObject } from 'react';
 import type { AudioAnalysis, CreativeSession, WorkState } from '@/model/generated';
 import type { EditorSelection } from '@/model/editor-selection';
-import { type TimelineTool } from '@/features/timeline/model/timeline-layout';
+import { type TimelineTool, TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
 import { timelineObjectEndTick } from '@/model/clip-time';
 import { snapGridTicks, type SnapGrid } from '@/model/clip-grid';
 import { isEditableTypingTarget } from '@/shared/input';
@@ -55,13 +55,34 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
   const sessionCommit = useSessionCommand(JSON.stringify(selection));
   const startGesture = usePointerGesture();
   const commit: EditorCommit = sessionCommit;
-  const [snapGuide, setSnapGuide] = useState<number | null>(null);
-  const [marquee, setMarquee] = useState<{
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-  } | null>(null);
+  // The snap guide and the marquee follow a gesture frame by frame, so they are
+  // written straight to the DOM.
+  const snapGuideRef = useRef<HTMLDivElement>(null);
+  const marqueeRef = useRef<HTMLDivElement>(null);
+  const setSnapGuide = useCallback(
+    (tick: number | null) => {
+      const element = snapGuideRef.current;
+      if (!element) return;
+      element.style.display = tick === null ? 'none' : 'block';
+      if (tick !== null)
+        element.style.transform = `translate3d(${TRACK_HEADER_WIDTH + tick * pixelsPerTick}px, 0, 0)`;
+    },
+    [pixelsPerTick],
+  );
+  const drawMarquee = (
+    rect: { left: number; top: number; width: number; height: number } | null,
+  ) => {
+    const element = marqueeRef.current;
+    if (!element) return;
+    if (!rect) {
+      element.style.display = 'none';
+      return;
+    }
+    element.style.display = 'block';
+    element.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0)`;
+    element.style.width = `${rect.width}px`;
+    element.style.height = `${rect.height}px`;
+  };
   const clipboardRef = useRef<{ audioIds: string[]; midiIds: string[] }>({
     audioIds: [],
     midiIds: [],
@@ -142,7 +163,7 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
     const originX = event.clientX;
     const originY = event.clientY;
     const move = (pointer: PointerEvent) =>
-      setMarquee({
+      drawMarquee({
         left: Math.min(originX, pointer.clientX) - bounds.left,
         top: Math.min(originY, pointer.clientY) - bounds.top,
         width: Math.abs(pointer.clientX - originX),
@@ -161,12 +182,12 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
         },
       );
       setSelectedClipIds(event.ctrlKey ? [...new Set([...selectedClipIds, ...nextIds])] : nextIds);
-      setMarquee(null);
+      drawMarquee(null);
     };
     startGesture(event, {
       onMove: move,
       onEnd: finish,
-      onCancel: () => setMarquee(null),
+      onCancel: () => drawMarquee(null),
     });
   };
 
@@ -274,8 +295,8 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
   );
 
   return {
-    snapGuide,
-    marquee,
+    snapGuideRef,
+    marqueeRef,
     commit,
     snapTick,
     selectClip,

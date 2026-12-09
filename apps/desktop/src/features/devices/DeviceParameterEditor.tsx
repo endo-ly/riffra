@@ -204,11 +204,18 @@ function ParameterControl({
 export function DeviceParameterEditor(props: DeviceParameterEditorProps) {
   const { api } = useSessionContext();
   const playing = useSession((state) => state.transport.status?.state === 'playing');
-  const automationReadActive =
-    playing &&
-    props.automationLanes.some(
-      (lane) => lane.target.kind === 'deviceParameter' && lane.target.deviceId === props.deviceId,
-    );
+  const { automationLanesByParameter, deviceAutomated } = useMemo(() => {
+    const automationLanesByParameter = new Map<string, AutomationLane>();
+    let deviceAutomated = false;
+    for (const lane of props.automationLanes) {
+      if (lane.target.kind !== 'deviceParameter' || lane.target.deviceId !== props.deviceId)
+        continue;
+      deviceAutomated = true;
+      automationLanesByParameter.set(lane.target.parameterId, lane);
+    }
+    return { automationLanesByParameter, deviceAutomated };
+  }, [props.automationLanes, props.deviceId]);
+  const automationReadActive = playing && deviceAutomated;
   const { details, loading, error, saving, mutate } = useDeviceDetails(
     props.owner,
     props.deviceId,
@@ -298,12 +305,9 @@ export function DeviceParameterEditor(props: DeviceParameterEditorProps) {
           {visibleParameters.length > 0 && (
             <div className={styles.parameters} role="group" aria-label="Parameters">
               {visibleParameters.map((parameter) => {
-                const lane = props.automationLanes.find(
-                  (candidate) =>
-                    candidate.target.kind === 'deviceParameter' &&
-                    candidate.target.deviceId === props.deviceId &&
-                    candidate.target.parameterId === parameter.parameterId,
-                );
+                const lane = parameter.parameterId
+                  ? automationLanesByParameter.get(parameter.parameterId)
+                  : undefined;
                 const staticValue = props.parameterValues[parameter.index] ?? parameter.value;
                 return (
                   <ParameterControl

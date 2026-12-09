@@ -20,7 +20,7 @@ vi.mock('@/features/midi-editor/NoteLane', async (importOriginal) => {
   return {
     NoteLane: (props: Parameters<typeof original.NoteLane>[0]) => {
       noteLaneRenders.count += 1;
-      return original.NoteLane(props);
+      return <original.NoteLane {...props} />;
     },
   };
 });
