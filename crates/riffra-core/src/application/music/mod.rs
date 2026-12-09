@@ -638,7 +638,7 @@ where
         clip_id: &str,
         note_id: &str,
         patch: MusicalMidiNotePatch,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         if patch.pitch.is_none()
             && patch.position.is_none()
             && patch.duration.is_none()
@@ -698,7 +698,7 @@ where
         &mut self,
         clip_id: &str,
         note_id: &str,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.remove_midi_note(clip_id, note_id)
     }
 
@@ -708,7 +708,7 @@ where
         clip_id: &str,
         start: Option<MusicalPosition>,
         end: Option<MusicalPosition>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         if start.is_none() && end.is_none() {
             return Err(ApplicationError::InvalidCommand(
                 "MIDI clip resize requires a start or end".into(),
@@ -781,7 +781,7 @@ where
         name: Option<String>,
         start: Option<MusicalPosition>,
         end: Option<MusicalPosition>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let name = name.map(normalize_region_name).transpose()?;
         self.commit_arrangement(|arrangement| {
             let timebase = arrangement.timebase.clone();
@@ -805,7 +805,10 @@ where
     ///
     /// Returns an error when the region is missing or the canonical commit
     /// cannot be persisted.
-    pub fn remove_region(&mut self, region_id: &str) -> Result<CreativeSession, ApplicationError> {
+    pub fn remove_region(
+        &mut self,
+        region_id: &str,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement.remove_region(region_id).map_err(Into::into)
         })

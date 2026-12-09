@@ -12,7 +12,7 @@ where
         &mut self,
         base: &CreativeSession,
         candidate: CreativeSession,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.core.commit_merged(
             self.storage,
             &self.source,
@@ -27,7 +27,7 @@ where
         &mut self,
         clip_id: &str,
         variant: AudioTakeVariant,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             apply_audio_clip_take_variant(session, clip_id, variant)
                 .map_err(ApplicationError::InvalidCommand)
@@ -44,7 +44,7 @@ where
         session_id: &str,
         take_id: &str,
         midi_clip: Option<MidiClip>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let target_take = arrangement
                 .takes
@@ -222,7 +222,7 @@ where
         &mut self,
         old_asset_id: &AssetId,
         new_asset_id: AssetId,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             let mut arrangement_changed = false;
             for clip in &mut session.arrangement.audio_clips {

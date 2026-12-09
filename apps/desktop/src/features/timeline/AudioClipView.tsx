@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { AudioAnalysis, AudioClip, ProjectTimebase } from '@/model/generated';
 import { AudioWaveform } from './AudioWaveform';
 import { clipDurationTicks } from '@/model/clip-time';
@@ -23,7 +24,7 @@ interface AudioClipViewProps {
   onContextMenu?: (event: React.MouseEvent, clip: AudioClip) => void;
 }
 
-export function AudioClipView(props: AudioClipViewProps) {
+export const AudioClipView = memo(function AudioClipView(props: AudioClipViewProps) {
   const { clip } = props;
   const duration = clipDurationTicks(clip, props.timebase);
   const sourceFrames = Math.max(1, clip.sourceRange.end - clip.sourceRange.start);
@@ -102,4 +103,4 @@ export function AudioClipView(props: AudioClipViewProps) {
       />
     </button>
   );
-}
+});

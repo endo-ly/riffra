@@ -41,8 +41,9 @@ void cpuRelax() noexcept {
 
 class ScopedProAudioPriority final {
 public:
-    ScopedProAudioPriority() noexcept {
+    explicit ScopedProAudioPriority(const bool enabled) noexcept {
 #if JUCE_WINDOWS
+        if (!enabled) return;
         library = LoadLibraryW(L"avrt.dll");
         if (library == nullptr) return;
         const auto setCharacteristics = reinterpret_cast<SetCharacteristics>(
@@ -52,6 +53,8 @@ public:
         if (setCharacteristics == nullptr || revertCharacteristics == nullptr) return;
         taskIndex = 0;
         characteristics = setCharacteristics(L"Pro Audio", &taskIndex);
+#else
+        juce::ignoreUnused(enabled);
 #endif
     }
 
@@ -81,10 +84,11 @@ private:
 
 class TrackProcessingPool::Worker final : public juce::Thread {
 public:
-    explicit Worker(TrackProcessingPool& pool) : Thread("Riffra track processing"), owner(pool) {}
+    Worker(TrackProcessingPool& pool, const bool realtime)
+        : Thread("Riffra track processing"), owner(pool), isRealtimeThread(realtime) {}
 
     void run() override {
-        const ScopedProAudioPriority priority;
+        const ScopedProAudioPriority priority(isRealtimeThread);
         for (;;) {
             if (!awaitStage()) return;
             owner.processAvailableTracks();
@@ -152,11 +156,13 @@ private:
     }
 
     TrackProcessingPool& owner;
+    const bool isRealtimeThread;
     alignas(64) std::atomic<State> state{State::idle};
 };
 
 TrackProcessingPool::TrackProcessingPool(const int workerCount,
-                                         const std::chrono::microseconds pollBudget)
+                                         const std::chrono::microseconds pollBudget,
+                                         const bool realtimeThreads)
     : stagePollBudget(pollBudget) {
     const auto limit = std::max(1u, std::thread::hardware_concurrency());
     const auto count = std::min(static_cast<std::size_t>(std::max(0, workerCount)),
@@ -164,9 +170,11 @@ TrackProcessingPool::TrackProcessingPool(const int workerCount,
     workers.reserve(count);
     try {
         for (std::size_t index = 0; index < count; ++index) {
-            auto worker = std::make_unique<Worker>(*this);
-            if (!worker->startRealtimeThread(juce::Thread::RealtimeOptions{}))
-                throw std::runtime_error("could not start realtime track worker");
+            auto worker = std::make_unique<Worker>(*this, realtimeThreads);
+            const auto started = realtimeThreads
+                                     ? worker->startRealtimeThread(juce::Thread::RealtimeOptions{})
+                                     : worker->startThread();
+            if (!started) throw std::runtime_error("could not start track worker");
             workers.push_back(std::move(worker));
         }
     } catch (...) {
@@ -200,7 +208,18 @@ void TrackProcessingPool::endDispatch() noexcept {
 }
 
 void TrackProcessingPool::prepareDispatchOrder(const std::span<Track* const> stage) noexcept {
+    const auto generation = dispatchOrderGeneration.load(std::memory_order_relaxed);
+    if (generation == orderedGeneration && stage.data() == orderedStage &&
+        stage.size() == orderedStageSize) {
+        // A mixer run between two stages clears the active order; the cache still holds it.
+        dispatch = orderedDispatch;
+        return;
+    }
     dispatch = {};
+    orderedStage = stage.data();
+    orderedStageSize = stage.size();
+    orderedGeneration = generation;
+    orderedDispatch = {};
     if (stage.size() < 2 || stage.size() > dispatchOrder.size()) return;
     for (std::size_t index = 0; index < stage.size(); ++index) {
         const auto& runtime = *stage[index]->runtime;
@@ -215,6 +234,7 @@ void TrackProcessingPool::prepareDispatchOrder(const std::span<Track* const> sta
                                                      : left.index < right.index;
               });
     dispatch = entries;
+    orderedDispatch = entries;
 }
 
 void TrackProcessingPool::processAvailableTracks() noexcept {
@@ -247,7 +267,6 @@ void TrackProcessingPool::run(const std::span<Track* const> currentTracks,
     tracks = currentTracks;
     channels = {};
     job = currentJob;
-    dispatch = {};
     auto activeCount = currentTracks.size();
     std::size_t firstActive = 0;
     if (currentJob.kind == TrackStageKind::live) {
@@ -306,7 +325,8 @@ void TrackProcessingPool::execute(const std::size_t activeCount) noexcept {
 
 void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
     auto& runtime = *track.runtime;
-    const auto started = std::chrono::steady_clock::now();
+    const auto started = job.measureLoad ? std::chrono::steady_clock::now()
+                                         : std::chrono::steady_clock::time_point{};
     runtime.trackOutputBuffer.clear(0, job.sampleCount);
     if (runtime.needsPreFaderOutput) runtime.preFaderOutputBuffer.clear(0, job.sampleCount);
     if (runtime.needsRoutedOutput) runtime.routedOutputBuffer.clear(0, job.sampleCount);
@@ -314,7 +334,6 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
     if (job.kind == TrackStageKind::playback) {
         TimelineEngine::mixRange(track, job.rangeStart, 0, job.sampleCount);
         TimelineEngine::scheduleMidi(*job.graph, track, job.rangeStart, job.sampleCount);
-        runtime.processedBuffer.clear(0, job.sampleCount);
         if (!runtime.instrumentTrack) {
             runtime.processTimelineInputDelay(runtime.mixBuffer, job.sampleCount,
                                               runtime.lowLatencyPdcBypassActive());
@@ -344,13 +363,14 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
                 runtime.observeProcessedPlayback(job.sampleCount, inputActive);
         } else if (!runtime.hasPostEffectClips) {
             skipMixOutput = true;
+        } else {
+            runtime.processedBuffer.clear(0, job.sampleCount);
         }
     } else if (runtime.instrumentTrack) {
         TimelineEngine::processLiveInstrumentTrack(*job.graph, track, job.sampleCount,
                                                    job.rangeStart, job.playing);
     } else {
         if (!runtime.monitorInput || runtime.audioInputChannel < 0) return;
-        runtime.processedBuffer.clear(0, job.sampleCount);
         const auto position = job.graph->transportAt(job.rangeStart, false);
         runtime.effects().process(runtime.liveInputBuffer.getArrayOfReadPointers(), 2,
                                   runtime.processedBuffer.getArrayOfWritePointers(), 2,
@@ -360,6 +380,7 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
     if (!skipMixOutput)
         TimelineEngine::mixTrackOutput(track, job.rangeStart, job.sampleCount,
                                        job.transportGainStart, job.transportGainStep, job.playing);
+    if (!job.measureLoad) return;
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
                              std::chrono::steady_clock::now() - started)
                              .count();

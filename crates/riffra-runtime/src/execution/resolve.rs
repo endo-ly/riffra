@@ -45,9 +45,13 @@ pub(super) fn resolve_effects(effects: &[riffra_core::EffectDevice]) -> Resolved
 
 /// Records a plugin path that can be loaded into the execution graph.
 fn record_existing_plugin(existing: &mut HashSet<String>, plugin: &riffra_core::Vst3Plugin) {
-    if !plugin.disabled_placeholder && Path::new(&plugin.path).exists() {
-        existing.insert(plugin.path.clone());
+    if plugin.disabled_placeholder
+        || existing.contains(&plugin.path)
+        || !Path::new(&plugin.path).exists()
+    {
+        return;
     }
+    existing.insert(plugin.path.clone());
 }
 
 /// Resolves only resources referenced by the current session.
@@ -57,16 +61,18 @@ pub(crate) fn resolve(
     session: &CreativeSession,
 ) -> Result<ResolvedResources, String> {
     let mut audio_paths = HashMap::new();
-    let ids = session
-        .arrangement
-        .audio_clips
-        .iter()
-        .map(|clip| clip.asset_id.clone())
-        .collect();
-    for (id, path) in asset::resolve_content_locations(data_root, &ids)? {
-        let path = PathBuf::from(path);
-        if path.is_file() {
-            audio_paths.insert(id, path);
+    if !session.arrangement.audio_clips.is_empty() {
+        let ids = session
+            .arrangement
+            .audio_clips
+            .iter()
+            .map(|clip| clip.asset_id.clone())
+            .collect();
+        for (id, path) in asset::resolve_content_locations(data_root, &ids)? {
+            let path = PathBuf::from(path);
+            if path.is_file() {
+                audio_paths.insert(id, path);
+            }
         }
     }
 

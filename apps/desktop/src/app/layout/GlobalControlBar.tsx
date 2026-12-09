@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { useShallow } from 'zustand/react/shallow';
 import type { AudioStatus } from '@/model/generated';
 import { useSession } from '@/session/session-context';
 import { selectHostReady } from '@/session/selectors';
@@ -34,7 +35,14 @@ const VIEW_MODES: readonly {
 export function GlobalControlBar(ui: GlobalControlBarProps) {
   const project = useSession((state) => state.project);
   const hostConnected = useSession(selectHostReady);
-  const audio = useSession((state) => state.audio);
+  const audio = useSession((state) => state.audio.status);
+  const audioActions = useSession(
+    useShallow((state) => ({
+      toggleMute: state.audio.toggleMute,
+      resetFeedback: state.audio.resetFeedback,
+      recover: state.audio.recover,
+    })),
+  );
   const viewMode = useSession((state) => state.workspace.viewMode);
   const setViewMode = useSession((state) => state.workspace.setViewMode);
   const liveFeedbackSuspected = useAudioFeedbackSuspected();
@@ -42,24 +50,21 @@ export function GlobalControlBar(ui: GlobalControlBarProps) {
   const startupFinished = useSession((state) => state.runtime.startupFinished);
   const preparing = useSession((state) => state.runtime.projection.state === 'preparing');
   const engineTransitionStuck =
-    startupFinished &&
-    !preparing &&
-    audio.status.state === 'muted' &&
-    isEngineTransitionMuteActive(audio.status);
+    startupFinished && !preparing && audio.state === 'muted' && isEngineTransitionMuteActive(audio);
   const props = {
     ...ui,
-    audio: audio.status,
+    audio,
     historyState: project.boot!.canonical.history,
     hostConnected,
     projectSwitching: project.switching,
     viewMode,
     onSetViewMode: setViewMode,
-    isMuted: isEmergencyMuteActive(audio.status),
+    isMuted: isEmergencyMuteActive(audio),
     onUndo: project.undo,
     onRedo: project.redo,
-    onToggleMute: audio.toggleMute,
-    onResetFeedback: audio.resetFeedback,
-    onRecover: audio.recover,
+    onToggleMute: audioActions.toggleMute,
+    onResetFeedback: audioActions.resetFeedback,
+    onRecover: audioActions.recover,
   };
   const audioStateLabel = getAudioStateLabel(props.audio.state);
   const audioDetail = props.audio.feedbackSuspected

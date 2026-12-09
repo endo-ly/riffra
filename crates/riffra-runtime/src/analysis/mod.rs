@@ -3,7 +3,11 @@ pub(crate) mod levels;
 pub(crate) mod measurement;
 
 use crate::api::output::AudioAnalysis;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    io::{self, Read, Seek},
+    path::Path,
+};
 
 pub(crate) struct MeasurementSource {
     pub(crate) path: std::path::PathBuf,
@@ -80,7 +84,11 @@ pub(crate) fn measure_sources(
 
 const WAVEFORM_BINS: usize = 128;
 
-pub use riffra_host::parse_wav;
+/// Frames decoded per read of the WAV payload.
+const CHUNK_FRAMES: usize = 8192;
+
+/// Most samples the spectral peak is computed from.
+const SPECTRUM_SAMPLES: usize = 4096;
 
 pub fn analyze(path: &Path) -> Result<AudioAnalysis, String> {
     if !path.is_file() {
@@ -89,28 +97,24 @@ pub fn analyze(path: &Path) -> Result<AudioAnalysis, String> {
     if path.extension().and_then(|extension| extension.to_str()) != Some("wav") {
         return Err("Only WAV files can be analyzed.".into());
     }
-    let bytes = fs::read(path).map_err(|error| format!("Audio file could not be read: {error}"))?;
-    analyze_bytes(path, &bytes)
-}
-
-fn analyze_bytes(path: &Path, bytes: &[u8]) -> Result<AudioAnalysis, String> {
-    let wav = parse_wav(bytes)?;
-    if wav.channels == 0 || wav.sample_rate == 0 {
-        return Err("WAV has no usable channels or sample rate.".into());
-    }
-    let bytes_per_sample = usize::from(wav.bits_per_sample / 8);
+    let wav = riffra_host::read_wav_structure(path)?;
     if !matches!(wav.format, 1 | 3) || !matches!(wav.bits_per_sample, 8 | 16 | 24 | 32) {
         return Err("WAV must be PCM or 32-bit float with 8/16/24/32-bit samples.".into());
     }
     if wav.format == 3 && wav.bits_per_sample != 32 {
         return Err("Float WAV analysis requires 32-bit samples.".into());
     }
+    let bytes_per_sample = usize::from(wav.bits_per_sample / 8);
     let frame_bytes = bytes_per_sample * usize::from(wav.channels);
-    if frame_bytes == 0 || wav.data_len < frame_bytes {
+    let frames = wav.data_len / frame_bytes;
+    if frames == 0 {
         return Err("WAV contains no complete audio frames.".into());
     }
-    let frames = wav.data_len / frame_bytes;
-    let data = &bytes[wav.data_offset..wav.data_offset + frames * frame_bytes];
+    let mut file =
+        fs::File::open(path).map_err(|error| format!("Audio file could not be read: {error}"))?;
+    file.seek(io::SeekFrom::Start(wav.data_offset as u64))
+        .map_err(|error| format!("Audio file could not be read: {error}"))?;
+    let mut reader = io::BufReader::new(file);
     let mut peak = 0.0_f64;
     let mut clipping_samples = 0_u64;
     let mut sum_mono_sq = 0.0_f64;
@@ -121,49 +125,58 @@ fn analyze_bytes(path: &Path, bytes: &[u8]) -> Result<AudioAnalysis, String> {
     let mut left_right = 0.0_f64;
     let mut waveform_sum = vec![0.0_f64; WAVEFORM_BINS];
     let mut waveform_count = vec![0_u64; WAVEFORM_BINS];
-    let mut spectral_samples = Vec::with_capacity(frames.min(4096));
+    let mut spectral_samples = Vec::with_capacity(frames.min(SPECTRUM_SAMPLES));
+    let mut chunk = vec![0_u8; frame_bytes * CHUNK_FRAMES];
 
-    for frame in 0..frames {
-        let frame_start = frame * frame_bytes;
-        let mut mono = 0.0_f64;
-        let mut left = 0.0_f64;
-        let mut right = 0.0_f64;
-        for channel in 0..usize::from(wav.channels) {
-            let offset = frame_start + channel * bytes_per_sample;
-            let sample = decode_sample(
-                &data[offset..offset + bytes_per_sample],
-                wav.format,
-                wav.bits_per_sample,
-            )?;
-            peak = peak.max(sample.abs());
-            if sample.abs() >= 0.999 {
-                clipping_samples += 1;
+    let mut frame = 0_usize;
+    while frame < frames {
+        let batch = (frames - frame).min(CHUNK_FRAMES);
+        let bytes = &mut chunk[..batch * frame_bytes];
+        reader
+            .read_exact(bytes)
+            .map_err(|error| format!("Audio file could not be read: {error}"))?;
+        for frame_start in (0..bytes.len()).step_by(frame_bytes) {
+            let mut mono = 0.0_f64;
+            let mut left = 0.0_f64;
+            let mut right = 0.0_f64;
+            for channel in 0..usize::from(wav.channels) {
+                let offset = frame_start + channel * bytes_per_sample;
+                let sample = decode_sample(
+                    &bytes[offset..offset + bytes_per_sample],
+                    wav.format,
+                    wav.bits_per_sample,
+                )?;
+                peak = peak.max(sample.abs());
+                if sample.abs() >= 0.999 {
+                    clipping_samples += 1;
+                }
+                mono += sample;
+                if channel == 0 {
+                    left = sample;
+                } else if channel == 1 {
+                    right = sample;
+                }
             }
-            mono += sample;
-            if channel == 0 {
-                left = sample;
-            } else if channel == 1 {
-                right = sample;
+            mono /= f64::from(wav.channels);
+            sum_mono_sq += mono * mono;
+            if frame > 0
+                && ((previous_mono <= 0.0 && mono > 0.0) || (previous_mono >= 0.0 && mono < 0.0))
+            {
+                zero_crossings += 1;
             }
-        }
-        mono /= f64::from(wav.channels);
-        sum_mono_sq += mono * mono;
-        if frame > 0
-            && ((previous_mono <= 0.0 && mono > 0.0) || (previous_mono >= 0.0 && mono < 0.0))
-        {
-            zero_crossings += 1;
-        }
-        previous_mono = mono;
-        let waveform_bin = frame * WAVEFORM_BINS / frames;
-        waveform_sum[waveform_bin] += mono.abs();
-        waveform_count[waveform_bin] += 1;
-        if wav.channels >= 2 {
-            left_sq += left * left;
-            right_sq += right * right;
-            left_right += left * right;
-        }
-        if spectral_samples.len() < 4096 {
-            spectral_samples.push(mono);
+            previous_mono = mono;
+            let waveform_bin = frame * WAVEFORM_BINS / frames;
+            waveform_sum[waveform_bin] += mono.abs();
+            waveform_count[waveform_bin] += 1;
+            if wav.channels >= 2 {
+                left_sq += left * left;
+                right_sq += right * right;
+                left_right += left * right;
+            }
+            if spectral_samples.len() < SPECTRUM_SAMPLES {
+                spectral_samples.push(mono);
+            }
+            frame += 1;
         }
     }
 
@@ -245,25 +258,59 @@ fn spectrum_peak(samples: &[f64], sample_rate: u32) -> Option<f64> {
     if samples.len() < 4 {
         return None;
     }
+    let mut real = vec![0.0_f64; samples.len().next_power_of_two()];
+    real[..samples.len()].copy_from_slice(samples);
+    let mut imaginary = vec![0.0_f64; real.len()];
+    fft(&mut real, &mut imaginary);
+    let size = real.len();
     let bins = (samples.len() / 2).min(256);
     let mut best_bin = 0;
     let mut best_magnitude = 0.0_f64;
     for bin in 1..=bins {
-        let mut real = 0.0;
-        let mut imaginary = 0.0;
-        for (index, sample) in samples.iter().enumerate() {
-            let phase =
-                2.0 * std::f64::consts::PI * bin as f64 * index as f64 / samples.len() as f64;
-            real += sample * phase.cos();
-            imaginary -= sample * phase.sin();
-        }
-        let magnitude = real * real + imaginary * imaginary;
+        let magnitude = real[bin] * real[bin] + imaginary[bin] * imaginary[bin];
         if magnitude > best_magnitude {
             best_magnitude = magnitude;
             best_bin = bin;
         }
     }
-    (best_bin > 0).then(|| best_bin as f64 * f64::from(sample_rate) / samples.len() as f64)
+    (best_bin > 0).then(|| best_bin as f64 * f64::from(sample_rate) / size as f64)
+}
+
+/// Transforms the real and imaginary parts in place with an iterative radix-2 FFT.
+fn fft(real: &mut [f64], imaginary: &mut [f64]) {
+    let size = real.len();
+    let mut reversed = 0;
+    for index in 1..size {
+        let mut bit = size >> 1;
+        while reversed & bit != 0 {
+            reversed ^= bit;
+            bit >>= 1;
+        }
+        reversed |= bit;
+        if index < reversed {
+            real.swap(index, reversed);
+            imaginary.swap(index, reversed);
+        }
+    }
+    let mut length = 2;
+    while length <= size {
+        let half = length / 2;
+        let step = -2.0 * std::f64::consts::PI / length as f64;
+        for start in (0..size).step_by(length) {
+            for offset in 0..half {
+                let (sin, cos) = (step * offset as f64).sin_cos();
+                let even = start + offset;
+                let odd = even + half;
+                let odd_real = real[odd] * cos - imaginary[odd] * sin;
+                let odd_imaginary = real[odd] * sin + imaginary[odd] * cos;
+                real[odd] = real[even] - odd_real;
+                imaginary[odd] = imaginary[even] - odd_imaginary;
+                real[even] += odd_real;
+                imaginary[even] += odd_imaginary;
+            }
+        }
+        length <<= 1;
+    }
 }
 
 fn linear_to_db(value: f64) -> f64 {
@@ -309,7 +356,13 @@ mod tests {
         assert_eq!(result.sample_rate, sample_rate);
         assert_eq!(result.samples, u64::from(samples));
         assert!(result.peak_db > -1.0);
-        assert!(result.spectrum_peak_hz.is_some());
+        let spectrum_peak_hz = result
+            .spectrum_peak_hz
+            .expect("a periodic signal has a spectral peak");
+        assert!(
+            (spectrum_peak_hz - 440.0).abs() < 10.0,
+            "spectral peak {spectrum_peak_hz} Hz is not the 440 Hz tone"
+        );
         assert_eq!(result.waveform.len(), WAVEFORM_BINS);
         let _ = fs::remove_file(root);
     }

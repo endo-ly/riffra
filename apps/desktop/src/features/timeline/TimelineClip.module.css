@@ -61,11 +61,8 @@
 }
 
 .clip.midiClip .waveform path {
-  stroke: none;
-}
-
-.clip.midiClip .waveform rect {
   fill: var(--clip-content);
+  stroke: none;
 }
 
 .clipHeader {

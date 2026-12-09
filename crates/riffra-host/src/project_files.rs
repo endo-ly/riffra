@@ -8,7 +8,7 @@
 //! └─ blobs/<sha256>.bin VST3 plugin states and Score bodies
 //! ```
 
-use crate::blob_store::{BlobStore, blob_references};
+use crate::blob_store::{BlobCache, BlobStore, blob_references};
 use riffra_core::{
     CommitSource, CreativeSession, HISTORY_LIMIT, HistoryIndex, LoadedProject, Origin, PortError,
     ProjectStorage, RevisionMeta, RevisionNumber, RevisionRefs, WorkState, deserialize_history,
@@ -52,6 +52,8 @@ pub struct ProjectFiles {
     /// What each revision refers to, shared by the clones of one Project. It
     /// mirrors the `revisions` of `history.json` and is read on first use.
     refs: Arc<Mutex<Option<BTreeMap<RevisionNumber, RevisionRefs>>>>,
+    /// The blobs and value hashes this Project already stored.
+    blobs: BlobCache,
 }
 
 impl ProjectFiles {
@@ -61,6 +63,7 @@ impl ProjectFiles {
             data_root: data_root.to_path_buf(),
             project_id: project_id.to_owned(),
             refs: Arc::default(),
+            blobs: BlobCache::default(),
         }
     }
 
@@ -75,7 +78,7 @@ impl ProjectFiles {
     }
 
     fn blobs(&self) -> io::Result<BlobStore> {
-        Ok(BlobStore::new(&self.project_dir()?))
+        Ok(BlobStore::new(&self.project_dir()?, self.blobs.clone()))
     }
 
     fn history_path(&self) -> io::Result<PathBuf> {
@@ -405,22 +408,17 @@ impl ProjectFiles {
             let mut refs = self.refs_guard()?;
             let refs = refs.get_or_insert_default();
             let live = live_numbers(index).collect::<BTreeSet<_>>();
-            let kept = refs
-                .iter()
-                .filter(|(number, _)| live.contains(number))
-                .map(|(number, revision)| (*number, revision.clone()))
-                .collect::<BTreeMap<_, _>>();
-            let payload = serialize_history(index, &kept).map_err(invalid_data)?;
+            let kept = refs.len();
+            refs.retain(|number, _| live.contains(number));
+            let dropped = refs.len() != kept;
+            let payload = serialize_history(index, refs).map_err(invalid_data)?;
             fs::create_dir_all(self.project_dir()?)?;
             ensure_storage_capacity(&self.project_dir()?, payload.len() as u64)?;
             write_atomic(&self.history_path()?, &payload)?;
-            let dropped = kept.len() != refs.len();
-            *refs = kept;
             dropped
         };
-        // Collection is housekeeping the next write repeats; it must not fail
-        // a stored revision.
-        if let Err(error) = self.cleanup(index, dropped) {
+        // Only a revision leaving the line leaves files for collection.
+        if dropped && let Err(error) = self.cleanup(index, true) {
             tracing::warn!(%error, "unreferenced project files could not be collected");
         }
         Ok(())

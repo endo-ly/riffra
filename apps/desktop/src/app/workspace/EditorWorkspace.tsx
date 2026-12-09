@@ -16,19 +16,20 @@ import styles from './EditorWorkspace.module.css';
 
 export function EditorWorkspace() {
   const workspaceRef = useRef<HTMLElement>(null);
-  const workspace = useSession((state) => state.workspace);
+  const focusedTrackId = useSession((state) => state.workspace.focusedTrackId);
+  const playSurfaceOpen = useSession(
+    (state) => state.workspace.lower.view === 'playSurface' && !state.workspace.lower.collapsed,
+  );
   const hostReady = useSession(selectHostReady);
   const runtimeReady = useSession(selectRuntimeReady);
-  const track = useSession((state) => selectTrack(state, workspace.focusedTrackId));
-  const playable = useSession((state) =>
-    selectTrackInstrumentPlayable(state, workspace.focusedTrackId),
-  );
+  const track = useSession((state) => selectTrack(state, focusedTrackId));
+  const playable = useSession((state) => selectTrackInstrumentPlayable(state, focusedTrackId));
   const livePlay = useLivePlay({
     track,
     runtimeReady,
     hostConnected: hostReady,
     playable,
-    surfaceOpen: workspace.lower.view === 'playSurface' && !workspace.lower.collapsed,
+    surfaceOpen: playSurfaceOpen,
   });
   useWorkspaceShortcuts(livePlay.toggleComputerKeyboard);
   return (

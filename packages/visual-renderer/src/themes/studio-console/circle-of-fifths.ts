@@ -54,6 +54,25 @@ export class CircleOfFifthsView {
   private readonly rootRipple: SVGCircleElement;
   private readonly centerPrimary: SVGTextElement;
   private readonly centerSecondary: SVGTextElement;
+  /** Last drawn key frame, shape geometry, and center text, to skip unchanged writes. */
+  private keyFrame: {
+    key: VisualKey | undefined;
+    from: VisualKey | undefined;
+    progress: number;
+    chord: VisualChord | undefined;
+  } | null = null;
+  private shapeGeometry: {
+    chord: VisualChord;
+    previous: VisualChord | undefined;
+    contiguous: boolean;
+    morph: number;
+    radius: number;
+    vertices: ShapeVertex[];
+    points: readonly [number, number][];
+    path: string;
+  } | null = null;
+  private writtenPath = '';
+  private center = { primary: '', secondary: '' };
 
   constructor(doc: Document) {
     const C = TOKENS.circle;
@@ -153,6 +172,16 @@ export class CircleOfFifthsView {
     const key = section?.key;
     const from = section ? (findSectionAt(snapshot, section.startSec - 1e-6)?.key ?? key) : key;
     const progress = section ? easeOutCubic((timeSec - section.startSec) / motion.keyMorphSec) : 1;
+    const drawn = this.keyFrame;
+    if (
+      drawn &&
+      drawn.key === key &&
+      drawn.from === from &&
+      drawn.progress === progress &&
+      drawn.chord === chord
+    )
+      return;
+    this.keyFrame = { key, from, progress, chord };
 
     const current = slotSet(key?.scalePcs ?? []);
     const before = slotSet(from?.scalePcs ?? []);
@@ -220,21 +249,19 @@ export class CircleOfFifthsView {
     // A chord after silence grows out from the center instead of gliding.
     const radius = C.chordRadius * (contiguous ? 1 : 0.55 + morph * 0.45);
 
-    const starts = contiguous ? chordVertices(previous).map((vertex) => vertex.angle) : [];
-    const vertices = chordVertices(chord).map((target) => ({
-      angle: lerpAngle(nearestAngle(starts, target.angle), target.angle, morph),
-      root: target.root,
-    }));
-    const points = vertices.map((vertex) => pointAt(vertex.angle, radius));
+    const geometry = this.geometryFor(chord, previous, contiguous, morph, radius);
+    const { vertices, points, path } = geometry;
 
-    const path = describeShape(points);
     this.shapeLine.removeAttribute('visibility');
     this.shapeGlow.removeAttribute('visibility');
-    this.shapeLine.setAttribute('d', path);
+    if (this.writtenPath !== path) {
+      this.writtenPath = path;
+      this.shapeLine.setAttribute('d', path);
+      this.shapeGlow.setAttribute('d', path);
+    }
     this.shapeLine.setAttribute('stroke-width', (1.5 + attack * 1.3).toFixed(2));
     this.shapeLine.setAttribute('opacity', presence.toFixed(3));
     this.shapeLine.setAttribute('visibility', 'visible');
-    this.shapeGlow.setAttribute('d', path);
     this.shapeGlow.setAttribute('stroke-width', (5 + attack * 9).toFixed(2));
     this.shapeGlow.setAttribute('opacity', (presence * (0.18 + attack * 0.6)).toFixed(3));
     this.shapeGlow.setAttribute('visibility', 'visible');
@@ -267,20 +294,68 @@ export class CircleOfFifthsView {
     this.rootRipple.setAttribute('stroke-width', (0.6 + attack * 1.6).toFixed(2));
   }
 
+  /** Returns the chord shape, reusing the previous one while the chord and its morph hold. */
+  private geometryFor(
+    chord: VisualChord,
+    previous: VisualChord | undefined,
+    contiguous: boolean,
+    morph: number,
+    radius: number,
+  ): NonNullable<CircleOfFifthsView['shapeGeometry']> {
+    const cached = this.shapeGeometry;
+    if (
+      cached &&
+      cached.chord === chord &&
+      cached.previous === previous &&
+      cached.contiguous === contiguous &&
+      cached.morph === morph &&
+      cached.radius === radius
+    )
+      return cached;
+    const starts =
+      contiguous && previous !== undefined
+        ? chordVertices(previous).map((vertex) => vertex.angle)
+        : [];
+    const vertices = chordVertices(chord).map((target) => ({
+      angle: lerpAngle(nearestAngle(starts, target.angle), target.angle, morph),
+      root: target.root,
+    }));
+    const points = vertices.map((vertex) => pointAt(vertex.angle, radius));
+    this.shapeGeometry = {
+      chord,
+      previous,
+      contiguous,
+      morph,
+      radius,
+      vertices,
+      points,
+      path: describeShape(points),
+    };
+    return this.shapeGeometry;
+  }
+
   private hideShape(): void {
     for (const element of [this.shapeLine, this.shapeGlow, this.rootRing, this.rootRipple]) {
       hide(element);
     }
     for (const node of this.nodes) hide(node);
+    this.writtenPath = '';
   }
 
   private updateCenter(chord: VisualChord | undefined): void {
     const symbol = chord ? formatMusicSymbol(chord.symbol) : '';
     const degree = chord?.degree ? formatMusicSymbol(chord.degree) : '';
     const primary = degree || symbol;
-    this.centerPrimary.textContent = primary;
-    this.centerPrimary.setAttribute('font-size', centerFontSize(primary));
-    this.centerSecondary.textContent = degree ? symbol : '';
+    const secondary = degree ? symbol : '';
+    if (this.center.primary !== primary) {
+      this.center.primary = primary;
+      this.centerPrimary.textContent = primary;
+      this.centerPrimary.setAttribute('font-size', centerFontSize(primary));
+    }
+    if (this.center.secondary !== secondary) {
+      this.center.secondary = secondary;
+      this.centerSecondary.textContent = secondary;
+    }
   }
 }
 

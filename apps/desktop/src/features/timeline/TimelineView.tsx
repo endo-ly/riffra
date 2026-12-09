@@ -252,13 +252,8 @@ export function TimelineView({ toolbarAccessory }: TimelineViewProps) {
               <button onClick={ruler.setPunchToSelection}>Set Punch</button>
             </div>
           )}
-          {editor.snapGuide != null && (
-            <div
-              className={styles.snapGuide}
-              style={{ left: TRACK_HEADER_WIDTH + editor.snapGuide * pixelsPerTick }}
-            />
-          )}
-          {editor.marquee && <div className={styles.marquee} style={editor.marquee} />}
+          <div ref={editor.snapGuideRef} className={styles.snapGuide} />
+          <div ref={editor.marqueeRef} className={styles.marquee} />
 
           <TimelineTrackList
             editor={editor}

@@ -132,11 +132,15 @@ export function useNoteDrag({
       Math.abs(pointer.clientX - originX) >= NOTE_DRAG_THRESHOLD ||
       Math.abs(pointer.clientY - originY) >= NOTE_DRAG_THRESHOLD;
     let moved = false;
+    let lastPreview: Record<string, MidiNote> | null = null;
     const move = (pointer: PointerEvent) => {
       moved ||= travelled(pointer);
       if (!moved) return;
       preview = updatePreview(pointer);
-      previewNotes = buildPreviewNotes(preview);
+      const nextPreviewNotes = buildPreviewNotes(preview);
+      if (lastPreview && sameDragPreview(lastPreview, nextPreviewNotes)) return;
+      lastPreview = nextPreviewNotes;
+      previewNotes = nextPreviewNotes;
       setDragging((current) =>
         current?.gestureId === gestureId
           ? { ...current, previewNotes, awaitingCanonical: false }
@@ -214,4 +218,20 @@ export function useNoteDrag({
   };
 
   return { dragging, handlePointerDown, suppressNoteClickRef, resetDrag };
+}
+
+/** Whether both previews place every dragged note on the same tick, pitch and length. */
+function sameDragPreview(a: Record<string, MidiNote>, b: Record<string, MidiNote>): boolean {
+  const ids = Object.keys(a);
+  if (ids.length !== Object.keys(b).length) return false;
+  return ids.every((id) => {
+    const left = a[id];
+    const right = b[id];
+    return (
+      right !== undefined &&
+      left.note === right.note &&
+      left.startTick === right.startTick &&
+      left.durationTicks === right.durationTicks
+    );
+  });
 }

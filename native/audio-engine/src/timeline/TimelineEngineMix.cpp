@@ -12,43 +12,35 @@ namespace {
 
 constexpr double kTransportFadeSeconds = 0.005;
 
-struct ChannelMeter final {
-    float peak = 0.0f;
-    float rms = 0.0f;
-};
-
-ChannelMeter measureChannel(const float* samples, const int sampleCount) noexcept {
-    const auto range = juce::FloatVectorOperations::findMinAndMax(samples, sampleCount);
-    auto sumSquares = 0.0;
-    for (int index = 0; index < sampleCount; ++index)
-        sumSquares += static_cast<double>(samples[index]) * samples[index];
-    return {std::max(-range.getStart(), range.getEnd()),
-            static_cast<float>(std::sqrt(sumSquares / static_cast<double>(sampleCount)))};
-}
-
 void mixTrackBlock(TrackRuntime& runtime, const MixAutomationCursor::Gains gains,
                    const int sampleCount, const float transportGain) noexcept {
     auto& routed = runtime.routedOutputBuffer;
     auto& output = runtime.trackOutputBuffer;
     auto& faderInput = runtime.needsPreFaderOutput ? runtime.preFaderOutputBuffer : output;
-    const auto faderInputIsOutput = &faderInput == &output;
+    const auto hasPostEffectClips = runtime.hasPostEffectClips;
     for (int channel = 0; channel < 2; ++channel) {
         const auto gain = channel == 0 ? gains.left : gains.right;
-        auto* mixed = faderInput.getWritePointer(channel);
-        juce::FloatVectorOperations::copy(mixed, runtime.processedBuffer.getReadPointer(channel),
-                                          sampleCount);
-        if (runtime.hasPostEffectClips)
+        const auto* const processed = runtime.processedBuffer.getReadPointer(channel);
+        auto* const mixed = faderInput.getWritePointer(channel);
+        auto* const outputChannel = output.getWritePointer(channel);
+        if (hasPostEffectClips) {
+            juce::FloatVectorOperations::copy(mixed, processed, sampleCount);
             juce::FloatVectorOperations::add(
                 mixed, runtime.postEffectClipBuffer.getReadPointer(channel), sampleCount);
-        auto* outputChannel = output.getWritePointer(channel);
+        }
+        const auto* const faderSource = hasPostEffectClips ? mixed : processed;
         if (runtime.needsRoutedOutput) {
-            auto* routedChannel = routed.getWritePointer(channel);
-            juce::FloatVectorOperations::copyWithMultiply(routedChannel, mixed, gain, sampleCount);
+            auto* const routedChannel = routed.getWritePointer(channel);
+            juce::FloatVectorOperations::copyWithMultiply(routedChannel, faderSource, gain,
+                                                          sampleCount);
             juce::FloatVectorOperations::copy(outputChannel, routedChannel, sampleCount);
-        } else if (faderInputIsOutput) {
-            juce::FloatVectorOperations::multiply(mixed, gain, sampleCount);
+        } else if (!runtime.needsPreFaderOutput) {
+            juce::FloatVectorOperations::copyWithMultiply(mixed, faderSource, gain, sampleCount);
         } else {
-            juce::FloatVectorOperations::copyWithMultiply(outputChannel, mixed, gain, sampleCount);
+            juce::FloatVectorOperations::copyWithMultiply(outputChannel, faderSource, gain,
+                                                          sampleCount);
+            if (!hasPostEffectClips)
+                juce::FloatVectorOperations::copy(mixed, processed, sampleCount);
         }
         if (transportGain != 1.0f) {
             juce::FloatVectorOperations::multiply(outputChannel, transportGain, sampleCount);
@@ -57,8 +49,8 @@ void mixTrackBlock(TrackRuntime& runtime, const MixAutomationCursor::Gains gains
         }
     }
     if (!runtime.mainOutputAudible || sampleCount <= 0) return;
-    const auto left = measureChannel(output.getReadPointer(0), sampleCount);
-    const auto right = measureChannel(output.getReadPointer(1), sampleCount);
+    const auto left = measureChannelLevels(output.getReadPointer(0), sampleCount);
+    const auto right = measureChannelLevels(output.getReadPointer(1), sampleCount);
     runtime.meter.recordBlock(left.peak, right.peak, left.rms, right.rms);
 }
 
@@ -77,7 +69,11 @@ void TimelineEngine::applyMasterGain(float* const* outputChannels, const int cha
         return;
     }
     int segmentIndex = 0;
-    auto cursor = graph->mixer.masterGainAutomation.cursorAt(0);
+    const auto& lane = graph->mixer.masterGainAutomation;
+    const auto amplitude = lane.isAmplitude();
+    auto cursor = lane.cursorAt(0);
+    auto ramp = MixGainRamp{};
+    auto previousPosition = std::numeric_limits<std::int64_t>::min();
     for (int sample = 0; sample < sampleCount; ++sample) {
         while (segmentIndex < realtime.metronomeTransportSegmentCount &&
                sample >=
@@ -98,7 +94,12 @@ void TimelineEngine::applyMasterGain(float* const* outputChannels, const int cha
                     position =
                         graph->loopStartSample + (position - graph->loopEndSample) % loopLength;
                 position -= static_cast<std::int64_t>(graph->summary.maximumLatencySamples);
-                gain = juce::Decibels::decibelsToGain(cursor.valueAt(position, staticGainDb));
+                if (position != previousPosition + 1 || ramp.expired())
+                    ramp.restart(cursor, amplitude, position, position + (sampleCount - sample));
+                gain = ramp.next();
+                previousPosition = position;
+            } else {
+                previousPosition = std::numeric_limits<std::int64_t>::min();
             }
         }
         for (int channel = 0; channel < channelCount; ++channel)
@@ -112,72 +113,95 @@ void TimelineEngine::mixMetronome(float* const* outputChannels, const int channe
     const auto* active = realtime.graph;
     if (active == nullptr || !active->metronome.has_value()) return;
     const auto& clicks = *active->metronome;
-    const auto loopLength = active->loopEndSample - active->loopStartSample;
     const auto playbackOffset = juce::jlimit(0, sampleCount, realtime.lastMixPlaybackOffset);
     const auto countInRemaining = realtime.countInBlockStartRemainingSamples;
     const auto countingIn = realtime.recordingPhase == RecordingPhase::countingIn;
-    const auto clickAt = [](const std::vector<float>& click, const std::int64_t offset) noexcept {
-        return offset >= 0 && offset < static_cast<std::int64_t>(click.size())
-                   ? click[static_cast<std::size_t>(offset)]
-                   : 0.0f;
+    const auto countInEnd = countInRemaining > 0 ? (countingIn ? sampleCount : playbackOffset) : 0;
+    const auto countInBeatSamples = realtime.countInBeatSamples;
+    const auto addClick = [outputChannels, channelCount](
+                              const std::vector<float>& click, const std::size_t offset,
+                              const int destStart, const int count) noexcept {
+        for (int channel = 0; channel < channelCount; ++channel)
+            if (outputChannels[channel] != nullptr)
+                juce::FloatVectorOperations::add(outputChannels[channel] + destStart,
+                                                 click.data() + offset, count);
     };
-    const auto segmentIndexAt = [this](const int destinationSample) noexcept {
-        for (int index = 0; index < realtime.metronomeTransportSegmentCount; ++index) {
-            const auto& segment =
-                realtime.metronomeTransportSegments[static_cast<std::size_t>(index)];
-            if (destinationSample < segment.destinationStart ||
-                destinationSample >= segment.destinationStart + segment.sampleCount)
-                continue;
-            return index;
+
+    // The count-in repeats one beat apart, so only each beat's click window carries sound.
+    if (countInEnd > 0 && countInBeatSamples > 0 && !clicks.beat.empty()) {
+        const auto clickLength = static_cast<std::int64_t>(clicks.beat.size());
+        for (std::int64_t beatStart = countInRemaining % countInBeatSamples; beatStart < countInEnd;
+             beatStart += countInBeatSamples) {
+            const auto length = std::min({countInEnd - beatStart, clickLength,
+                                          static_cast<std::int64_t>(countInBeatSamples)});
+            if (length > 0)
+                addClick(clicks.beat, 0, static_cast<int>(beatStart), static_cast<int>(length));
         }
-        if (realtime.metronomeTransportSegmentCount > 0) {
-            const auto lastIndex = realtime.metronomeTransportSegmentCount - 1;
-            const auto& last =
-                realtime.metronomeTransportSegments[static_cast<std::size_t>(lastIndex)];
-            if (last.active && destinationSample >= last.destinationStart + last.sampleCount)
-                return lastIndex;
-        }
-        return -1;
-    };
-    for (int sample = 0; sample < sampleCount; ++sample) {
-        float value = 0.0f;
-        if (countInRemaining > 0 && sample < (countingIn ? sampleCount : playbackOffset)) {
-            const auto remaining = countInRemaining - sample;
-            const auto offset =
-                (realtime.countInBeatSamples - remaining % realtime.countInBeatSamples) %
-                realtime.countInBeatSamples;
-            value = clickAt(clicks.beat, offset);
-        } else {
-            const auto segmentIndex = segmentIndexAt(sample);
-            if (segmentIndex < 0) continue;
-            const auto& segment =
-                realtime.metronomeTransportSegments[static_cast<std::size_t>(segmentIndex)];
-            const auto segmentOffset = std::max(0, sample - segment.destinationStart);
-            const auto metronomeGain =
-                juce::jlimit(0.0f, 1.0f, segment.gainStart + segment.gainStep * segmentOffset);
-            auto position = segment.rangeStart + sample - segment.destinationStart;
-            if (active->loopEnabled && loopLength > 0 && position >= active->loopEndSample)
-                position =
-                    active->loopStartSample + (position - active->loopEndSample) % loopLength;
-            if (position >= 0) {
-                const auto tick =
-                    active->timebase.sampleToExactTick(position, active->outputSampleRate);
-                const auto meter = active->timebase.meterAt(tick);
-                const auto beatPosition = (meter.bar - std::floor(meter.bar)) * meter.numerator;
-                const auto beat = static_cast<int>(std::floor(beatPosition + 1.0e-9));
-                const auto beatTicks =
-                    static_cast<double>(active->timebase.ppq) * 4.0 / meter.denominator;
-                const auto beatTick = tick - (beatPosition - beat) * beatTicks;
-                const auto offset =
-                    position - active->timebase.tickToSample(
-                                   static_cast<std::uint64_t>(std::llround(beatTick)),
-                                   active->outputSampleRate);
-                value = clickAt(beat == 0 ? clicks.accent : clicks.beat, offset) * metronomeGain;
+    }
+
+    // A segment keeps its tempo and meter, so its beats advance by a constant tick step.
+    const auto firstTransportSample = countInEnd;
+    for (int index = 0; index < realtime.metronomeTransportSegmentCount; ++index) {
+        const auto& segment = realtime.metronomeTransportSegments[static_cast<std::size_t>(index)];
+        if (!segment.active) continue;
+        const auto start = std::max(segment.destinationStart, firstTransportSample);
+        const auto end = std::min(sampleCount, segment.destinationStart + segment.sampleCount);
+        if (end <= start) continue;
+        const auto positionStart =
+            static_cast<std::int64_t>(segment.rangeStart) + start - segment.destinationStart;
+        const auto positionEnd = positionStart + (end - start);
+        const auto windowStart = std::max<std::int64_t>(positionStart, 0);
+        if (windowStart >= positionEnd) continue;
+        const auto tick = active->timebase.sampleToExactTick(windowStart, active->outputSampleRate);
+        const auto meter = active->timebase.meterAt(tick);
+        const auto beatTicks = static_cast<double>(active->timebase.ppq) * 4.0 / meter.denominator;
+        if (!(beatTicks > 0.0) || meter.numerator == 0) continue;
+        auto beat =
+            static_cast<std::int64_t>(std::floor((tick - meter.barStartTick) / beatTicks + 1.0e-9));
+        auto beatTick = meter.barStartTick + static_cast<double>(beat) * beatTicks;
+        for (;;) {
+            const auto beatSample = active->timebase.tickToSample(
+                static_cast<std::uint64_t>(std::llround(beatTick)), active->outputSampleRate);
+            if (beatSample >= positionEnd) break;
+            const auto& click = beat % meter.numerator == 0 ? clicks.accent : clicks.beat;
+            const auto nextBeatSample = active->timebase.tickToSample(
+                static_cast<std::uint64_t>(std::llround(beatTick + beatTicks)),
+                active->outputSampleRate);
+            // Beats shorter than one sample cannot place separate clicks.
+            if (nextBeatSample <= beatSample) break;
+            const auto first = std::max(windowStart, beatSample);
+            const auto last =
+                std::min({positionEnd, beatSample + static_cast<std::int64_t>(click.size()),
+                          nextBeatSample});
+            if (last > first) {
+                const auto destination = static_cast<int>(start + (first - positionStart));
+                const auto count = static_cast<int>(last - first);
+                if (segment.gainStep == 0.0f) {
+                    const auto constant = juce::jlimit(0.0f, 1.0f, segment.gainStart);
+                    if (constant != 0.0f)
+                        for (int channel = 0; channel < channelCount; ++channel)
+                            if (outputChannels[channel] != nullptr)
+                                juce::FloatVectorOperations::addWithMultiply(
+                                    outputChannels[channel] + destination,
+                                    click.data() + static_cast<std::size_t>(first - beatSample),
+                                    constant, count);
+                } else {
+                    for (int sample = 0; sample < count; ++sample) {
+                        const auto gain = juce::jlimit(
+                            0.0f, 1.0f,
+                            segment.gainStart + segment.gainStep * (destination + sample -
+                                                                    segment.destinationStart));
+                        const auto value =
+                            click[static_cast<std::size_t>(first - beatSample + sample)] * gain;
+                        if (value == 0.0f) continue;
+                        for (int channel = 0; channel < channelCount; ++channel)
+                            if (outputChannels[channel] != nullptr)
+                                outputChannels[channel][destination + sample] += value;
+                    }
+                }
             }
-        }
-        if (value == 0.0f) continue;
-        for (int channel = 0; channel < channelCount; ++channel) {
-            if (outputChannels[channel] != nullptr) outputChannels[channel][sample] += value;
+            beatTick += beatTicks;
+            ++beat;
         }
     }
 }
@@ -217,35 +241,59 @@ void TimelineEngine::mixRange(Track& track, const std::int64_t rangeStart,
                 clip.positionableSource->setNextReadPosition(sourceFrame);
                 if (clip.resamplingSource != nullptr) clip.resamplingSource->flushBuffers();
             }
-            clip.scratch.clear();
             const juce::AudioSourceChannelInfo sourceInfo(&clip.scratch, 0, chunk);
             if (clip.resamplingSource != nullptr)
                 clip.resamplingSource->getNextAudioBlock(sourceInfo);
             else
                 clip.positionableSource->getNextAudioBlock(sourceInfo);
-            for (int sample = 0; sample < chunk; ++sample) {
-                const auto position = localSample + sample;
-                auto envelope = 1.0f;
-                if (clip.fadeInSamples > 0 && position < clip.fadeInSamples) {
-                    const auto progress =
-                        static_cast<float>(position) / static_cast<float>(clip.fadeInSamples);
-                    envelope = std::min(envelope, fadeEnvelope(progress, clip.fadeShape));
+            // Only the fade regions shape the envelope, so the steady range transfers as a block.
+            const auto steadyStart = clip.fadeInSamples > 0
+                                         ? static_cast<int>(std::clamp<std::int64_t>(
+                                               clip.fadeInSamples - localSample, 0, chunk))
+                                         : 0;
+            const auto steadyEnd =
+                clip.fadeOutSamples > 0
+                    ? static_cast<int>(std::clamp<std::int64_t>(
+                          clip.durationSamples - clip.fadeOutSamples - localSample, 0, chunk))
+                    : chunk;
+            const auto addEnvelope = [&](const int first, const int last) {
+                for (int sample = first; sample < last; ++sample) {
+                    const auto position = localSample + sample;
+                    auto envelope = 1.0f;
+                    if (clip.fadeInSamples > 0 && position < clip.fadeInSamples) {
+                        const auto progress =
+                            static_cast<float>(position) / static_cast<float>(clip.fadeInSamples);
+                        envelope = std::min(envelope, fadeEnvelope(progress, clip.fadeShape));
+                    }
+                    const auto remainingClip = clip.durationSamples - position - 1;
+                    if (clip.fadeOutSamples > 0 && remainingClip < clip.fadeOutSamples) {
+                        const auto progress =
+                            static_cast<float>(std::max<std::int64_t>(0, remainingClip)) /
+                            static_cast<float>(clip.fadeOutSamples);
+                        envelope = std::min(envelope, fadeEnvelope(progress, clip.fadeShape));
+                    }
+                    const auto source = clip.scratch.getSample(0, sample) * envelope;
+                    destinationBuffer.addSample(0, outputOffset + sample, source * clip.leftGain);
+                    destinationBuffer.addSample(
+                        1, outputOffset + sample,
+                        clip.scratch.getNumChannels() > 1
+                            ? clip.scratch.getSample(1, sample) * envelope * clip.rightGain
+                            : source * clip.rightGain);
                 }
-                const auto remainingClip = clip.durationSamples - position - 1;
-                if (clip.fadeOutSamples > 0 && remainingClip < clip.fadeOutSamples) {
-                    const auto progress =
-                        static_cast<float>(std::max<std::int64_t>(0, remainingClip)) /
-                        static_cast<float>(clip.fadeOutSamples);
-                    envelope = std::min(envelope, fadeEnvelope(progress, clip.fadeShape));
+            };
+            addEnvelope(0, std::min(steadyStart, steadyEnd));
+            if (steadyEnd > steadyStart) {
+                const auto steadyCount = steadyEnd - steadyStart;
+                for (int channel = 0; channel < 2; ++channel) {
+                    const auto gain = channel == 0 ? clip.leftGain : clip.rightGain;
+                    const auto sourceChannel =
+                        channel < clip.scratch.getNumChannels() ? channel : 0;
+                    juce::FloatVectorOperations::addWithMultiply(
+                        destinationBuffer.getWritePointer(channel, outputOffset + steadyStart),
+                        clip.scratch.getReadPointer(sourceChannel, steadyStart), gain, steadyCount);
                 }
-                const auto source = clip.scratch.getSample(0, sample) * envelope;
-                destinationBuffer.addSample(0, outputOffset + sample, source * clip.leftGain);
-                destinationBuffer.addSample(
-                    1, outputOffset + sample,
-                    clip.scratch.getNumChannels() > 1
-                        ? clip.scratch.getSample(1, sample) * envelope * clip.rightGain
-                        : source * clip.rightGain);
             }
+            addEnvelope(std::max(steadyStart, steadyEnd), chunk);
             clip.expectedSourceFrame =
                 sourceFrame +
                 static_cast<std::int64_t>(std::floor(
@@ -289,7 +337,7 @@ void TimelineEngine::processTracks(PreparedTimeline& prepared,
     for (std::size_t stageIndex = 0; stageIndex < prepared.processingStages.size(); ++stageIndex) {
         pool->run(prepared.processingStages[stageIndex],
                   {TrackStageKind::playback, &prepared, rangeStart, destinationStart, sampleCount,
-                   transportGainStart, transportGainStep, true, !offlineMode});
+                   transportGainStart, transportGainStep, true, !offlineMode, !offlineMode});
         mixSidechainStage(prepared, static_cast<int>(stageIndex), rangeStart, sampleCount, true);
     }
     for (auto& capture : outputCaptures) {
@@ -331,7 +379,6 @@ void TimelineEngine::processLiveAudioTracks(PreparedTimeline& prepared,
         auto& track = *trackPtr;
         auto& runtime = *track.runtime;
         if (runtime.instrumentTrack) continue;
-        runtime.liveInputBuffer.clear(0, sampleCount);
         if ((runtime.monitorInput || runtime.armed) && runtime.audioInputChannel >= 0) {
             const auto* source = ArrangementGraph::audioInputSource(
                 runtime.audioInputChannel, physicalInputChannels, physicalInputChannelCount);
@@ -380,6 +427,8 @@ void TimelineEngine::processLiveAudioTracks(PreparedTimeline& prepared,
                     capture.state = RecordingCaptureState::idle;
                 }
             }
+        } else {
+            runtime.liveInputBuffer.clear(0, sampleCount);
         }
     }
 }
@@ -414,7 +463,7 @@ void TimelineEngine::processLiveInstrumentTracks(
     for (std::size_t stageIndex = 0; stageIndex < prepared.processingStages.size(); ++stageIndex) {
         pool->run(prepared.processingStages[stageIndex],
                   {TrackStageKind::live, &prepared, rangeStart, destinationStart, sampleCount, 1.0f,
-                   0.0f, false});
+                   0.0f, false, false, !offlineMode});
         mixSidechainStage(prepared, static_cast<int>(stageIndex), rangeStart, sampleCount, false);
     }
     mixProductionOutput(prepared, outputChannels, channelCount, rangeStart, destinationStart,
@@ -542,45 +591,59 @@ void TimelineEngine::mixTrackOutput(Track& track, const std::int64_t rangeStart,
     float peakRight = 0.0f;
     double sumSquaresLeft = 0.0;
     double sumSquaresRight = 0.0;
+    const auto* const processedLeft = runtime.processedBuffer.getReadPointer(0);
+    const auto* const processedRight = runtime.processedBuffer.getReadPointer(1);
+    const auto* const postEffectInLeft =
+        runtime.hasPostEffectClips ? runtime.postEffectClipBuffer.getReadPointer(0) : nullptr;
+    const auto* const postEffectInRight =
+        runtime.hasPostEffectClips ? runtime.postEffectClipBuffer.getReadPointer(1) : nullptr;
+    auto* const delayLeft = delayed ? runtime.postEffectDelayBuffer.getWritePointer(0) : nullptr;
+    auto* const delayRight = delayed ? runtime.postEffectDelayBuffer.getWritePointer(1) : nullptr;
+    auto* const preFaderLeft =
+        runtime.needsPreFaderOutput ? runtime.preFaderOutputBuffer.getWritePointer(0) : nullptr;
+    auto* const preFaderRight =
+        runtime.needsPreFaderOutput ? runtime.preFaderOutputBuffer.getWritePointer(1) : nullptr;
+    auto* const routedLeft =
+        runtime.needsRoutedOutput ? runtime.routedOutputBuffer.getWritePointer(0) : nullptr;
+    auto* const routedRight =
+        runtime.needsRoutedOutput ? runtime.routedOutputBuffer.getWritePointer(1) : nullptr;
+    auto* const outputLeft = runtime.trackOutputBuffer.getWritePointer(0);
+    auto* const outputRight = runtime.trackOutputBuffer.getWritePointer(1);
     for (int processed = 0; processed < sampleCount; ++processed) {
         const auto gains = mixCursor.next();
         const auto leftGain = gains.left;
         const auto rightGain = gains.right;
-        float left = runtime.processedBuffer.getSample(0, processed);
-        float right = runtime.processedBuffer.getSample(1, processed);
-        auto postEffectLeft = runtime.postEffectClipBuffer.getSample(0, processed);
-        auto postEffectRight = runtime.postEffectClipBuffer.getSample(1, processed);
-        if (postEffectDelaySize > 0) {
+        float left = processedLeft[processed];
+        float right = processedRight[processed];
+        auto postEffectLeft = postEffectInLeft != nullptr ? postEffectInLeft[processed] : 0.0f;
+        auto postEffectRight = postEffectInRight != nullptr ? postEffectInRight[processed] : 0.0f;
+        if (delayed) {
             const auto write = runtime.postEffectDelayWritePosition;
-            runtime.postEffectDelayBuffer.setSample(0, static_cast<int>(write), postEffectLeft);
-            runtime.postEffectDelayBuffer.setSample(1, static_cast<int>(write), postEffectRight);
-            if (postEffectDelay > 0) {
-                const auto read =
-                    (write - postEffectDelay + postEffectDelaySize) % postEffectDelaySize;
-                postEffectLeft = runtime.postEffectDelayBuffer.getSample(0, static_cast<int>(read));
-                postEffectRight =
-                    runtime.postEffectDelayBuffer.getSample(1, static_cast<int>(read));
-            }
+            delayLeft[write] = postEffectLeft;
+            delayRight[write] = postEffectRight;
+            const auto read = (write - postEffectDelay + postEffectDelaySize) % postEffectDelaySize;
+            postEffectLeft = delayLeft[read];
+            postEffectRight = delayRight[read];
             runtime.postEffectDelayWritePosition = (write + 1) % postEffectDelaySize;
         }
         left += postEffectLeft;
         right += postEffectRight;
         const auto sampleGain =
             juce::jlimit(0.0f, 1.0f, transportGainStart + transportGainStep * processed);
-        if (runtime.needsPreFaderOutput) {
-            runtime.preFaderOutputBuffer.setSample(0, processed, left * sampleGain);
-            runtime.preFaderOutputBuffer.setSample(1, processed, right * sampleGain);
+        if (preFaderLeft != nullptr) {
+            preFaderLeft[processed] = left * sampleGain;
+            preFaderRight[processed] = right * sampleGain;
         }
         const auto masterLeft = left * leftGain;
         const auto masterRight = right * rightGain;
-        if (runtime.needsRoutedOutput) {
-            runtime.routedOutputBuffer.setSample(0, processed, masterLeft);
-            runtime.routedOutputBuffer.setSample(1, processed, masterRight);
+        if (routedLeft != nullptr) {
+            routedLeft[processed] = masterLeft;
+            routedRight[processed] = masterRight;
         }
         const auto postFaderLeft = masterLeft * sampleGain;
         const auto postFaderRight = masterRight * sampleGain;
-        runtime.trackOutputBuffer.setSample(0, processed, postFaderLeft);
-        runtime.trackOutputBuffer.setSample(1, processed, postFaderRight);
+        outputLeft[processed] = postFaderLeft;
+        outputRight[processed] = postFaderRight;
         const auto contributionLeft = runtime.mainOutputAudible ? postFaderLeft : 0.0f;
         const auto contributionRight = runtime.mainOutputAudible ? postFaderRight : 0.0f;
         peakLeft = std::max(peakLeft, std::abs(contributionLeft));
@@ -847,6 +910,8 @@ void TimelineEngine::mixActiveGraph(const float* const* inputChannels, const int
             for (auto& track : active->tracks) {
                 auto& runtime = *track->runtime;
                 runtime.postEffectClipBuffer.clear(0, chunk);
+                // The live stage clears the outputs of every Track it processes.
+                if (runtime.requiresLiveProcessing()) continue;
                 runtime.trackOutputBuffer.clear(0, chunk);
                 if (runtime.needsPreFaderOutput) runtime.preFaderOutputBuffer.clear(0, chunk);
                 if (runtime.needsRoutedOutput) runtime.routedOutputBuffer.clear(0, chunk);

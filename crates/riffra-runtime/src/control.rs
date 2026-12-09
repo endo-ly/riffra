@@ -171,8 +171,8 @@ fn handle_client(
 
 fn handle_command_client(state: Weak<HostState>, stream: &mut Box<dyn transport::ReadWrite>) {
     loop {
-        let frame: Value = match transport::read_frame(&mut **stream) {
-            Ok(frame) => frame,
+        let payload = match transport::read_frame_payload(&mut **stream) {
+            Ok(payload) => payload,
             Err(error) => {
                 if matches!(
                     error,
@@ -191,12 +191,7 @@ fn handle_command_client(state: Weak<HostState>, stream: &mut Box<dyn transport:
                 return;
             }
         };
-        let request_id = frame
-            .get("requestId")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let response = match serde_json::from_value::<ControlRequest>(frame) {
+        let response = match serde_json::from_str::<ControlRequest>(&payload) {
             Ok(request) => match state.upgrade() {
                 Some(state) => state.dispatch_request(request),
                 None => riffra_control::ControlResponse::failure(
@@ -206,7 +201,7 @@ fn handle_command_client(state: Weak<HostState>, stream: &mut Box<dyn transport:
                 ),
             },
             Err(error) => riffra_control::ControlResponse::failure(
-                request_id,
+                request_id_of(&payload),
                 None,
                 ProtocolError::new(ErrorCode::InvalidRequest, error.to_string()),
             ),
@@ -215,6 +210,19 @@ fn handle_command_client(state: Weak<HostState>, stream: &mut Box<dyn transport:
             return;
         }
     }
+}
+
+/// Returns the request ID of a frame that could not be decoded as a request.
+fn request_id_of(payload: &str) -> String {
+    serde_json::from_str::<Value>(payload)
+        .ok()
+        .and_then(|frame| {
+            frame
+                .get("requestId")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_default()
 }
 
 /// Writes one command response, replacing a response too large for one frame

@@ -1,4 +1,5 @@
 import type { CSSProperties, Dispatch, SetStateAction, RefObject } from 'react';
+import { memo } from 'react';
 import type { MidiClip, MidiNote } from '@/model/generated';
 import { idsInClientRect } from '@/shared/rect-selection';
 import { isBlackKey, midiNoteName } from '@/model/midi';
@@ -27,8 +28,7 @@ interface NoteLaneProps {
   laneWidth: number;
   pixelsPerTick: number;
   rowHeight: number;
-  hoverPitch: number | null;
-  setHoverPitch: Dispatch<SetStateAction<number | null>>;
+  onHoverPitch: (pitch: number | null) => void;
   tool: 'pointer' | 'draw';
   setNoteContextMenu: Dispatch<SetStateAction<{ x: number; y: number; noteId: string } | null>>;
   editorRef: RefObject<HTMLDivElement | null>;
@@ -66,14 +66,13 @@ interface NoteLaneProps {
 }
 const NOTE_LABEL_MIN_WIDTH = 30;
 const NOTE_LABEL_MIN_HEIGHT = 11;
-export function NoteLane({
+export const NoteLane = memo(function NoteLane({
   clip,
   laneHeight,
   laneWidth,
   pixelsPerTick,
   rowHeight,
-  hoverPitch,
-  setHoverPitch,
+  onHoverPitch,
   tool,
   setNoteContextMenu,
   editorRef,
@@ -110,10 +109,9 @@ export function NoteLane({
       style={{ height: laneHeight, width: laneWidth }}
       onPointerMove={(event) => {
         const bounds = event.currentTarget.getBoundingClientRect();
-        const pitch = pitchFromClientY(event.clientY, bounds.top, rowHeight);
-        if (pitch !== hoverPitch) setHoverPitch(pitch);
+        onHoverPitch(pitchFromClientY(event.clientY, bounds.top, rowHeight));
       }}
-      onPointerLeave={() => setHoverPitch(null)}
+      onPointerLeave={() => onHoverPitch(null)}
       onPointerDown={(event) => {
         setNoteContextMenu(null);
         editorRef.current?.focus();
@@ -253,7 +251,7 @@ export function NoteLane({
         <div
           key={pitch}
           className={`${styles.pitchRow} ${isBlackKey(pitch % 12) ? styles.pitchBlack : ''} ${pitch % 12 === 0 ? styles.pitchOctave : ''}`}
-          data-hover={pitch === hoverPitch || undefined}
+          data-pitch={pitch}
           style={{ top: pitchRowTop(pitch, rowHeight), height: rowHeight }}
         />
       ))}
@@ -332,4 +330,4 @@ export function NoteLane({
       )}
     </div>
   );
-}
+});

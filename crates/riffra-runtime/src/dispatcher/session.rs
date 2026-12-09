@@ -17,14 +17,14 @@ impl HostDispatcher<'_> {
     pub(super) fn create_instrument_track<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
-        canonical: riffra_core::CanonicalState,
+        canonical: &riffra_core::CanonicalState,
         params: crate::api::params::InstrumentTrackCreateParams,
     ) -> Result<ControlOutput, DispatchError> {
         use crate::api::params::InstrumentTrackSource;
         let mut candidate = riffra_core::AppCore::detached(
-            canonical.project_id,
-            canonical.session,
-            canonical.work,
+            canonical.project_id.clone(),
+            canonical.session.clone(),
+            canonical.work.clone(),
             canonical.sequence,
         );
         let memory = ScratchStorage;
@@ -74,7 +74,7 @@ impl HostDispatcher<'_> {
     pub(super) fn apply_batch<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
-        canonical: riffra_core::CanonicalState,
+        canonical: &riffra_core::CanonicalState,
         params: SessionApplyParams,
     ) -> Result<ControlOutput, DispatchError> {
         if params.operations.is_empty() {
@@ -89,7 +89,7 @@ impl HostDispatcher<'_> {
             let work = riffra_core::WorkState::for_song(&session);
             (session, work)
         } else {
-            (canonical.session, canonical.work)
+            (canonical.session.clone(), canonical.work.clone())
         };
         let mut candidate = riffra_core::AppCore::detached(
             canonical.project_id.clone(),
@@ -312,7 +312,7 @@ fn batch_operation(
     }
     let canonical = candidate.canonical_state();
     let _ = access;
-    match dispatcher.run_canonical(candidate, command, canonical)? {
+    match dispatcher.run_canonical(candidate, command, &canonical)? {
         ControlOutput::ArrangementMutation(mutation) => Ok(mutation.created_entity_ids),
         output => unreachable!("batchable commands report arrangement mutations: {output:?}"),
     }

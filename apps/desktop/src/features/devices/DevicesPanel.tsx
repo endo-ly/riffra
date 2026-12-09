@@ -54,7 +54,8 @@ function DevicesPanelContent() {
   const { api } = useSessionContext();
   const session = useSession((state) => state.project.boot!.canonical.session);
   const selection = useSession((state) => state.workspace.selection);
-  const workspace = useSession((state) => state.workspace);
+  const setSelection = useSession((state) => state.workspace.setSelection);
+  const openAutomation = useSession((state) => state.workspace.openAutomation);
   const catalog = useSession((state) => state.catalog);
   const missing = useSession((state) => state.missing);
   const missingDeviceIds = useSession(useShallow(selectMissingDeviceIds));
@@ -124,7 +125,7 @@ function DevicesPanelContent() {
             value={owner ? encodeOwner(owner) : ''}
             onChange={(event) => {
               if (!event.currentTarget.value) return;
-              workspace.setSelection(ownerSelection(decodeOwner(event.currentTarget.value)));
+              setSelection(ownerSelection(decodeOwner(event.currentTarget.value)));
             }}
           >
             {!owner && (
@@ -181,7 +182,7 @@ function DevicesPanelContent() {
                   automationLanes={session.arrangement.automationLanes}
                   onOpenAutomation={(parameter) => {
                     if (parameter.parameterId)
-                      workspace.openAutomation({
+                      openAutomation({
                         kind: 'deviceParameter',
                         deviceId: device.id,
                         parameterId: parameter.parameterId,
@@ -196,7 +197,7 @@ function DevicesPanelContent() {
                   isInstrument={isInstrumentSelected}
                   commit={commit}
                   onOpenSidechainAutomation={(sidechainSendId) =>
-                    workspace.openAutomation({ kind: 'sidechainSendLevel', sidechainSendId })
+                    openAutomation({ kind: 'sidechainSendLevel', sidechainSendId })
                   }
                 />
               )

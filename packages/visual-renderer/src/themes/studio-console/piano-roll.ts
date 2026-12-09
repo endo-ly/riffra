@@ -93,18 +93,28 @@ export class PianoRollView {
     const sustains: VisualSustain[] = [];
     let minNoteMidi = Number.POSITIVE_INFINITY;
     let maxNoteMidi = Number.NEGATIVE_INFINITY;
+    let maxNoteDurationSec = 0;
+    let maxSustainDurationSec = 0;
 
     for (let trackIndex = 0; trackIndex < nonDrumTracks.length; trackIndex += 1) {
       const track = nonDrumTracks[trackIndex];
       for (const note of track.notes) {
         notes.push({ note, trackIndex, category: track.category });
+        const durationSec = note.endSec - note.startSec;
+        if (durationSec > maxNoteDurationSec) maxNoteDurationSec = durationSec;
         if (note.midi < minNoteMidi) minNoteMidi = note.midi;
         if (note.midi > maxNoteMidi) maxNoteMidi = note.midi;
       }
       for (const sustain of track.sustain) {
         sustains.push(sustain);
+        const durationSec = sustain.endSec - sustain.startSec;
+        if (durationSec > maxSustainDurationSec) maxSustainDurationSec = durationSec;
       }
     }
+
+    // Both lists are searched by start time on every frame that draws them.
+    notes.sort((left, right) => left.note.startSec - right.note.startSec);
+    sustains.sort((left, right) => left.startSec - right.startSec);
 
     const { defaultMinMidi, defaultMaxMidi, pitchPadding, minPitchSpan } = TOKENS.timeline;
     let minMidi: number = defaultMinMidi;
@@ -129,6 +139,8 @@ export class PianoRollView {
       snapshot,
       notes,
       sustains,
+      maxNoteDurationSec,
+      maxSustainDurationSec,
       drumLanes: indexDrumLanes(snapshot),
       minMidi,
       maxMidi,

@@ -10,6 +10,9 @@ interface UseLibraryOptions {
   onSearchRequested: (query: string) => void;
 }
 
+/** Delay between the last keystroke and the search, so typing does not search every prefix. */
+const SEARCH_DEBOUNCE_MS = 150;
+
 export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibraryOptions) {
   const { api } = useSessionContext();
   const store = useSessionStore();
@@ -79,20 +82,21 @@ export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibr
     }
   }, [api, onSearchRequested]);
   useEffect(() => {
-    let active = true;
     if (!query) {
       setLibraryResults([]);
-      return () => {
-        active = false;
-      };
+      return;
     }
-    void searchLibrary(query)
-      .then((results) => {
-        if (active) setLibraryResults(results);
-      })
-      .catch((error: unknown) => notify.error('Search failed', { cause: error }));
+    let active = true;
+    const timer = setTimeout(() => {
+      void searchLibrary(query)
+        .then((results) => {
+          if (active) setLibraryResults(results);
+        })
+        .catch((error: unknown) => notify.error('Search failed', { cause: error }));
+    }, SEARCH_DEBOUNCE_MS);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [hostGeneration, query, searchLibrary]);
 

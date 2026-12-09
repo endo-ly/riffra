@@ -995,10 +995,7 @@ mod tests {
         state
             .apply_plugin_change(&mut writer, &duplicate, true)
             .unwrap();
-        assert_eq!(
-            writer.project().core.canonical_state().sequence,
-            saved.sequence
-        );
+        assert_eq!(writer.project().core.snapshot().sequence, saved.sequence);
         drop(writer);
         drop(state);
         let _ = std::fs::remove_dir_all(root);
@@ -1125,7 +1122,7 @@ mod tests {
             crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
                 project_id: next.project_id.clone(),
             }),
-            previous,
+            &previous,
             &commit_source(),
         )
         .unwrap();
@@ -1275,7 +1272,7 @@ mod tests {
             crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
                 project_id: next.project_id,
             }),
-            previous.clone(),
+            &previous,
             &commit_source(),
         );
         // Assert

@@ -2,10 +2,10 @@
 
 #include <JuceHeader.h>
 
+#include <array>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
-#include <vector>
 
 namespace riffra {
 
@@ -35,13 +35,19 @@ public:
     [[nodiscard]] bool finish();
 
 private:
+    /// A Track, the widest contract object, declares 17 keys.
+    static constexpr std::size_t kMaximumExpectedKeys = 24;
+
     [[nodiscard]] bool read(const char* key, juce::var& output);
     [[nodiscard]] bool fail(const char* key, const juce::String& message);
     [[nodiscard]] juce::String fieldPath(const char* key) const;
+    /// Declared identifier of `key`, or nullptr when the reader does not declare it.
+    [[nodiscard]] const juce::Identifier* declaredKey(const char* key) const noexcept;
 
     const juce::var& source;
     juce::String path;
-    std::vector<juce::Identifier> expectedKeys;
+    std::array<juce::Identifier, kMaximumExpectedKeys> expectedKeys;
+    std::size_t expectedKeyCount = 0;
     juce::String& error;
 };
 

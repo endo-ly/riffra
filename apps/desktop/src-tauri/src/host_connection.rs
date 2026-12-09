@@ -3,7 +3,7 @@
 use crate::model::BootstrapState;
 use riffra_control::{
     ControlResponse, HostEventFrame, LocalHostClient, LocalHostDiscovery,
-    LocalHostEventStreamHandle, LocalHostRegistry, RequestOrigin, new_instance_id,
+    LocalHostEventStreamHandle, LocalHostRegistry, ProtocolError, RequestOrigin, new_instance_id,
 };
 use riffra_runtime::api::output::{AudioState, HostInfo};
 use riffra_runtime::api::params::EmptyParams;
@@ -1005,46 +1005,64 @@ impl HostConnectionManager {
             NativeCommandError::command_failed("Host operation barrier was poisoned")
         })?;
         let scope = command.policy().scope;
-        let mut request = command.into_request(
-            format!("desktop-command-{}", new_instance_id()),
-            RequestOrigin::Person,
-        );
-        if scope != CommandScope::Host {
-            let project_id = self.router.active_project().ok_or_else(|| {
+        let expected_project_id = if scope == CommandScope::Host {
+            None
+        } else {
+            Some(self.router.active_project().ok_or_else(|| {
                 NativeCommandError::invalid_request("active Project is not available")
-            })?;
-            request.expected_project_id = Some(project_id);
-        }
-        let (response, attached_generation) = {
+            })?)
+        };
+        let (output, attached_generation) = {
             let active = self.active.read().map_err(|_| {
                 NativeCommandError::command_failed("Host connection lock was poisoned")
             })?;
             match &*active {
-                ActiveHost::Embedded { host, .. } => (Ok(host.dispatch_control(request)), None),
+                ActiveHost::Embedded { host, .. } => (
+                    host.dispatch_command(
+                        command,
+                        RequestOrigin::Person,
+                        expected_project_id.as_deref(),
+                    )
+                    .map(|(output, _sequence)| output)
+                    .map_err(protocol_failure),
+                    None,
+                ),
                 ActiveHost::Attached {
                     client, generation, ..
-                } => (
-                    client.request(&request).map_err(|error| error.to_string()),
-                    Some(*generation),
-                ),
-                ActiveHost::Disconnected { reason, .. } => {
-                    (Err(format!("Host is disconnected: {reason}")), None)
+                } => {
+                    let mut request = command.into_request(
+                        format!("desktop-command-{}", new_instance_id()),
+                        RequestOrigin::Person,
+                    );
+                    request.expected_project_id = expected_project_id;
+                    match client.request(&request) {
+                        Ok(response) => (response_output(response), None),
+                        Err(error) => (
+                            Err(NativeCommandError::host_unavailable(error.to_string())),
+                            Some(*generation),
+                        ),
+                    }
                 }
+                ActiveHost::Disconnected { reason, .. } => (
+                    Err(NativeCommandError::host_unavailable(format!(
+                        "Host is disconnected: {reason}"
+                    ))),
+                    None,
+                ),
             }
         };
-        let response = match response {
-            Ok(response) => response,
+        let output = match output {
+            Ok(output) => output,
             Err(error) => {
                 if let Some(generation) = attached_generation {
                     let _ = self.messages.send(ConnectionMessage::Disconnected {
                         generation,
-                        reason: error.clone(),
+                        reason: error.message.clone(),
                     });
                 }
-                return Err(NativeCommandError::host_unavailable(error));
+                return Err(error);
             }
         };
-        let output = response_output(response)?;
         if let ControlOutput::ProjectActivation(activation) = &output {
             self.router
                 .set_active_project(&activation.project_state.active_project_id);
@@ -1169,21 +1187,24 @@ impl HostConnectionManager {
 
 fn response_output(response: ControlResponse) -> Result<ControlOutput, NativeCommandError> {
     if !response.ok {
-        let error = response.error.map_or_else(
+        return Err(response.error.map_or_else(
             || NativeCommandError::command_failed("Host command failed"),
-            |error| NativeCommandError {
-                code: error.code.to_string(),
-                message: error.message,
-                details: error.details,
-            },
-        );
-        return Err(error);
+            protocol_failure,
+        ));
     }
     let result = response
         .result
         .ok_or_else(|| protocol_violation("Host response did not contain a result"))?;
     ControlOutput::try_from(result)
         .map_err(|error| protocol_violation(format!("Host response could not be decoded: {error}")))
+}
+
+fn protocol_failure(error: ProtocolError) -> NativeCommandError {
+    NativeCommandError {
+        code: error.code.to_string(),
+        message: error.message,
+        details: error.details,
+    }
 }
 
 fn unexpected_output(output: ControlOutput) -> NativeCommandError {

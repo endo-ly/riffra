@@ -11,6 +11,51 @@
 
 namespace riffra {
 
+/// Per-sample linear gains of one prepared automation segment.
+///
+/// A lane that interpolates linearly in dB produces a geometric gain sequence, so a segment needs
+/// one exponential for its start value and one for the per-sample ratio.
+class MixGainRamp final {
+public:
+    /// Starts a segment at `sample`; `cursor` must read the lane this ramp drives.
+    void restart(AutomationRuntime::Cursor& cursor, const bool amplitude, const std::int64_t sample,
+                 const std::int64_t blockEnd) noexcept {
+        const auto segment = cursor.segmentAt(sample, blockEnd, 0.0f);
+        remaining = std::max<std::int64_t>(1, segment.endSample - sample);
+        const auto count = static_cast<double>(remaining);
+        linear = amplitude;
+        if (amplitude) {
+            gain = static_cast<double>(segment.startValue);
+            step = (static_cast<double>(segment.endValue) - gain) / count;
+            return;
+        }
+        gain = std::pow(10.0, static_cast<double>(segment.startValue) / 20.0);
+        ratio = std::pow(
+            10.0, static_cast<double>(segment.endValue - segment.startValue) / (20.0 * count));
+    }
+
+    /// Gain of the current sample; the ramp advances by one sample.
+    [[nodiscard]] float next() noexcept {
+        const auto value =
+            linear ? std::max(0.0f, static_cast<float>(gain)) : static_cast<float>(gain);
+        if (linear)
+            gain += step;
+        else
+            gain *= ratio;
+        --remaining;
+        return value;
+    }
+
+    [[nodiscard]] bool expired() const noexcept { return remaining <= 0; }
+
+private:
+    std::int64_t remaining = 0;
+    double gain = 1.0;
+    double ratio = 1.0;
+    double step = 0.0;
+    bool linear = false;
+};
+
 /// Sample-accurate dB and pan ramps with constant work between point boundaries.
 class MixAutomationCursor final {
 public:

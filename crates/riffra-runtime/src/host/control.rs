@@ -72,14 +72,6 @@ impl HostState {
     }
 
     pub(crate) fn dispatch_request(self: &Arc<Self>, request: ControlRequest) -> ControlResponse {
-        let _lifecycle = match self.lifecycle.enter() {
-            Ok(guard) => guard,
-            Err(error) => return Self::failure(request.request_id, error),
-        };
-        self.dispatch_request_inner(request)
-    }
-
-    fn dispatch_request_inner(self: &Arc<Self>, request: ControlRequest) -> ControlResponse {
         if let Err(error) = request.validate() {
             return Self::failure(request.request_id, error);
         }
@@ -90,33 +82,38 @@ impl HostState {
             expected_project_id,
             params,
         } = request;
-        let source = crate::dispatcher::request_commit_source(origin, &command);
         let command = match ControlCommand::decode(&command, params) {
             Ok(command) => command,
             Err(error) => return Self::failure(request_id, error.into()),
         };
-        let policy = command.policy();
-        let scope = policy.scope;
+        match self.dispatch_command(command, origin, expected_project_id.as_deref()) {
+            Ok((output, sequence)) => ControlResponse::success(request_id, sequence, output.into()),
+            Err(error) => Self::failure(request_id, error),
+        }
+    }
+
+    /// Executes one already decoded command against the live Project.
+    pub(crate) fn dispatch_command(
+        self: &Arc<Self>,
+        command: ControlCommand,
+        origin: RequestOrigin,
+        expected_project_id: Option<&str>,
+    ) -> Result<(ControlOutput, u64), ProtocolError> {
+        let _lifecycle = self.lifecycle.enter()?;
+        let source = crate::dispatcher::request_commit_source(origin, command.name());
+        let scope = command.policy().scope;
         let command = match command {
             ControlCommand::Canonical(command)
                 if command.access() == CanonicalAccess::Read
                     && !crate::dispatcher::canonical_read_requires_project_writer(&command) =>
             {
                 let snapshot = self.project.read();
-                let canonical = &snapshot.canonical;
-                if let Err(error) = crate::dispatcher::validate_project_precondition(
+                crate::dispatcher::validate_project_precondition(
                     scope,
-                    expected_project_id.as_deref(),
-                    &canonical.project_id,
-                ) {
-                    return Self::failure(request_id, error);
-                }
-                return match self.dispatch_read_canonical(command, &snapshot) {
-                    Ok((output, sequence)) => {
-                        ControlResponse::success(request_id, sequence, output.into())
-                    }
-                    Err(error) => Self::failure(request_id, error),
-                };
+                    expected_project_id,
+                    &snapshot.canonical.project_id,
+                )?;
+                return self.dispatch_read_canonical(command, &snapshot);
             }
             command => command,
         };
@@ -139,18 +136,14 @@ impl HostState {
         } else {
             None
         };
-        let current = writer.as_ref().map_or_else(
-            || self.project.read().canonical.clone(),
-            |writer| writer.project().core.canonical_state(),
-        );
-        if let Err(error) = crate::dispatcher::validate_project_precondition(
+        let snapshot = self.project.read();
+        let current = &snapshot.canonical;
+        crate::dispatcher::validate_project_precondition(
             scope,
-            expected_project_id.as_deref(),
+            expected_project_id,
             &current.project_id,
-        ) {
-            return Self::failure(request_id, error);
-        }
-        let result = match command {
+        )?;
+        match command {
             ControlCommand::Canonical(command) => {
                 let access = command.access();
                 self.dispatch_canonical(command, access, current, writer, &source)
@@ -161,10 +154,6 @@ impl HostState {
             ControlCommand::Runtime(command) => {
                 self.dispatch_runtime(command, current, writer, &source)
             }
-        };
-        match result {
-            Ok((output, sequence)) => ControlResponse::success(request_id, sequence, output.into()),
-            Err(error) => Self::failure(request_id, error),
         }
     }
 
@@ -174,7 +163,7 @@ impl HostState {
         &self,
         command: CanonicalCommand,
         access: CanonicalAccess,
-        current: CanonicalState,
+        current: &CanonicalState,
         writer: Option<super::open_project::ProjectWriter<'_>>,
         source: &riffra_core::CommitSource,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
@@ -370,7 +359,7 @@ impl HostState {
             | CanonicalCommand::InstrumentTrackCreate(_)
             | CanonicalCommand::InstrumentApply(_)
             | CanonicalCommand::PluginStateImport(_)) => {
-                return self.dispatch_shared_canonical(command, access, current, &mut context);
+                return self.dispatch_shared_canonical(command, access, &mut context);
             }
             _ => unreachable!("canonical read commands are routed before edit dispatch"),
         }
@@ -384,7 +373,6 @@ impl HostState {
         &self,
         command: CanonicalCommand,
         access: CanonicalAccess,
-        current: CanonicalState,
         context: &mut SessionContext<'_>,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         let dispatcher = HostDispatcher::borrowed(
@@ -401,9 +389,9 @@ impl HostState {
             .writer
             .as_mut()
             .expect("shared canonical mutations hold the project writer");
-        let current_sequence = current.sequence;
+        let current_sequence = context.snapshot.sequence;
         let (result, committed) = dispatcher
-            .execute_canonical(writer, command, access, current)
+            .execute_canonical(writer, command, access, &context.snapshot)
             .map_err(|error| error.protocol_error())?;
         if result.sequence <= current_sequence {
             return Ok((result.output, result.sequence));
@@ -500,7 +488,7 @@ impl HostState {
     fn dispatch_runtime(
         self: &Arc<Self>,
         command: RuntimeCommand,
-        current: CanonicalState,
+        current: &CanonicalState,
         mut writer: Option<super::open_project::ProjectWriter<'_>>,
         source: &riffra_core::CommitSource,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
@@ -521,7 +509,7 @@ impl HostState {
                 instance_id: self.identity().instance_id.clone(),
                 pid: self.identity().pid,
                 data_root: self.data_root.to_string_lossy().into_owned(),
-                project_name: current.session.project_name,
+                project_name: current.session.project_name.clone(),
                 safe_mode: self.safe_mode,
                 runtime_state: self.audio.status().map_err(audio_error)?.state,
             }),
@@ -537,7 +525,7 @@ impl HostState {
 
             RuntimeCommand::AuditionStart(params) => {
                 let (status, sequence) =
-                    self.start_audition(params, current, writer.take(), source, &publish)?;
+                    self.start_audition(params, current.clone(), writer.take(), source, &publish)?;
                 return Ok((ControlOutput::AuditionStatus(status), sequence));
             }
             RuntimeCommand::AuditionStop(_) => {
@@ -881,14 +869,14 @@ impl HostState {
             }
             RuntimeCommand::DeviceInspect(params) => {
                 match canonical_built_in_instrument_inspection(
-                    &current,
+                    current,
                     &params.owner,
                     &params.device_id,
                 )? {
                     Some(inspection) => ControlOutput::DeviceInspection(inspection),
                     None => {
-                        ensure_live_device(&current, &params.owner, &params.device_id)?;
-                        self.wait_for_device_projection(&current)?;
+                        ensure_live_device(current, &params.owner, &params.device_id)?;
+                        self.wait_for_device_projection(current)?;
                         ControlOutput::DeviceInspection(
                             self.audio
                                 .inspect_device(&params.owner, &params.device_id)
@@ -898,8 +886,8 @@ impl HostState {
                 }
             }
             RuntimeCommand::DeviceParameterList(params) => {
-                ensure_live_device(&current, &params.owner, &params.device_id)?;
-                self.wait_for_device_projection(&current)?;
+                ensure_live_device(current, &params.owner, &params.device_id)?;
+                self.wait_for_device_projection(current)?;
                 ControlOutput::DeviceParameters(
                     self.audio
                         .list_device_parameters(&params.owner, &params.device_id)
@@ -907,8 +895,8 @@ impl HostState {
                 )
             }
             RuntimeCommand::DeviceParameterGet(params) => {
-                ensure_live_device(&current, &params.owner, &params.device_id)?;
-                self.wait_for_device_projection(&current)?;
+                ensure_live_device(current, &params.owner, &params.device_id)?;
+                self.wait_for_device_projection(current)?;
                 ControlOutput::DeviceParameter(
                     self.audio
                         .list_device_parameters(&params.owner, &params.device_id)
@@ -924,8 +912,8 @@ impl HostState {
                 )
             }
             RuntimeCommand::DeviceParameterFormat(params) => {
-                ensure_live_device(&current, &params.owner, &params.device_id)?;
-                self.wait_for_device_projection(&current)?;
+                ensure_live_device(current, &params.owner, &params.device_id)?;
+                self.wait_for_device_projection(current)?;
                 let display_value = self
                     .audio
                     .device_parameter_display_value(
@@ -938,8 +926,8 @@ impl HostState {
                 ControlOutput::DeviceParameterText(display_value)
             }
             RuntimeCommand::PluginPresetList(params) => {
-                ensure_live_device(&current, &params.owner, &params.device_id)?;
-                self.wait_for_device_projection(&current)?;
+                ensure_live_device(current, &params.owner, &params.device_id)?;
+                self.wait_for_device_projection(current)?;
                 let presets = self
                     .audio
                     .list_plugin_programs(&params.owner, &params.device_id)
@@ -953,8 +941,8 @@ impl HostState {
                 ControlOutput::PluginPresets(presets)
             }
             RuntimeCommand::PluginPresetGet(params) => {
-                ensure_live_device(&current, &params.owner, &params.device_id)?;
-                self.wait_for_device_projection(&current)?;
+                ensure_live_device(current, &params.owner, &params.device_id)?;
+                self.wait_for_device_projection(current)?;
                 let programs = self
                     .audio
                     .list_plugin_programs(&params.owner, &params.device_id)
@@ -978,8 +966,8 @@ impl HostState {
                     ));
                 }
                 let plugin_path =
-                    canonical_plugin_device(&current, &params.owner, &params.device_id)?;
-                self.wait_for_device_projection(&current)?;
+                    canonical_plugin_device(current, &params.owner, &params.device_id)?;
+                self.wait_for_device_projection(current)?;
                 let programs = self
                     .audio
                     .list_plugin_programs(&params.owner, &params.device_id)
@@ -1038,16 +1026,16 @@ impl HostState {
                 return adapter_mutation(commit.map(|(mutation, _)| mutation));
             }
             RuntimeCommand::PluginStateGet(params) => {
-                let state = self.live_plugin_state(&current, &params.owner, &params.device_id)?;
+                let state = self.live_plugin_state(current, &params.owner, &params.device_id)?;
                 ControlOutput::PluginState(state)
             }
             RuntimeCommand::PluginStateSet(params) => {
                 let plugin_path =
-                    canonical_plugin_device(&current, &params.owner, &params.device_id)?;
+                    canonical_plugin_device(current, &params.owner, &params.device_id)?;
                 let plugin = crate::plugins::validated_entry_at_path(&self.data_root, &plugin_path)
                     .map_err(command_error)?;
                 crate::plugins::validate_plugin_state(&params.state, &plugin)?;
-                self.wait_for_device_projection(&current)?;
+                self.wait_for_device_projection(current)?;
                 let previous_state = self
                     .audio
                     .get_plugin_state(&params.owner, &params.device_id)
@@ -1062,13 +1050,13 @@ impl HostState {
                 );
             }
             RuntimeCommand::PluginStateInspect(params) => {
-                let state = self.live_plugin_state(&current, &params.owner, &params.device_id)?;
+                let state = self.live_plugin_state(current, &params.owner, &params.device_id)?;
                 ControlOutput::PluginStateInspection(state_document::inspect(
                     state.state_data.as_deref(),
                 )?)
             }
             RuntimeCommand::PluginStateRead(params) => {
-                let state = self.live_plugin_state(&current, &params.owner, &params.device_id)?;
+                let state = self.live_plugin_state(current, &params.owner, &params.device_id)?;
                 ControlOutput::PluginStateRead(state_document::read(
                     state.state_data.as_deref(),
                     params.path.as_deref().unwrap_or_default(),
@@ -1077,7 +1065,7 @@ impl HostState {
             }
             RuntimeCommand::PluginStatePatch(params) => {
                 let mut state =
-                    self.live_plugin_state(&current, &params.owner, &params.device_id)?;
+                    self.live_plugin_state(current, &params.owner, &params.device_id)?;
                 let previous_state = plugin_state_value(&state);
                 state.parameter_values.clear();
                 state.state_data = Some(state_document::patch(
@@ -1228,16 +1216,16 @@ impl HostState {
                 ))
             }
             RuntimeCommand::RenderStart(params) => {
-                ControlOutput::Job(Some(self.start_render(current, params.options)?))
+                ControlOutput::Job(Some(self.start_render(current.clone(), params.options)?))
             }
             RuntimeCommand::RenderStems(params) => {
-                ControlOutput::Job(Some(self.start_render_stems(current, params)?))
+                ControlOutput::Job(Some(self.start_render_stems(current.clone(), params)?))
             }
             RuntimeCommand::RenderRemix(params) => {
-                ControlOutput::Job(Some(self.start_render_remix(current, params)?))
+                ControlOutput::Job(Some(self.start_render_remix(current.clone(), params)?))
             }
             RuntimeCommand::RenderCapture(params) => {
-                ControlOutput::Job(Some(self.start_render_capture(current, params)?))
+                ControlOutput::Job(Some(self.start_render_capture(current.clone(), params)?))
             }
             RuntimeCommand::RenderExport(params) => ControlOutput::RenderExport(
                 render::export_render(&self.data_root, &params.render_id, &params.output_path)

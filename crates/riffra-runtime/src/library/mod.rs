@@ -34,6 +34,9 @@ fn open(data_root: &Path) -> Result<Connection, String> {
 /// Model entries (project/plugin/recording-capture) live in `library_entries`.
 /// Provenance relations between canonical Assets use `asset_relations`.
 fn ensure_schema(connection: &Connection) -> Result<(), String> {
+    if riffra_host::library_schema_is_current(connection)? {
+        return Ok(());
+    }
     connection
         .execute_batch("PRAGMA journal_mode = WAL;")
         .map_err(|error| format!("Library schema could not be prepared: {error}"))?;
@@ -63,7 +66,7 @@ fn ensure_schema(connection: &Connection) -> Result<(), String> {
         )
         .map_err(|error| format!("Library schema could not be prepared: {error}"))?;
     instruments::ensure_schema(connection)?;
-    Ok(())
+    riffra_host::mark_library_schema_current(connection)
 }
 
 #[derive(Clone, Copy)]
@@ -72,39 +75,49 @@ enum MetadataUpdate {
     PreserveExisting,
 }
 
+const UPSERT_ENTRY_SQL: &str = "INSERT INTO library_entries
+        (id, name, kind, path, tag, note, created_at_ms, updated_at_ms, stability)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+     ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        kind = excluded.kind,
+        path = excluded.path,
+        tag = CASE WHEN ?10 THEN COALESCE(library_entries.tag, excluded.tag) ELSE excluded.tag END,
+        note = CASE WHEN ?10 THEN COALESCE(library_entries.note, excluded.note) ELSE excluded.note END,
+        updated_at_ms = excluded.updated_at_ms,
+        stability = excluded.stability";
+
 fn upsert_library_entry(
+    statement: &mut rusqlite::Statement<'_>,
+    asset: &LibraryAsset,
+    metadata_update: MetadataUpdate,
+) -> Result<(), String> {
+    statement
+        .execute(params![
+            asset.id,
+            asset.name,
+            asset.kind,
+            asset.path,
+            asset.tag,
+            asset.note,
+            asset.created_at_ms.map(|value| value as i64),
+            asset.updated_at_ms.map(|value| value as i64),
+            asset.stability,
+            matches!(metadata_update, MetadataUpdate::PreserveExisting),
+        ])
+        .map_err(|error| format!("Library entry could not be indexed: {error}"))?;
+    Ok(())
+}
+
+fn upsert_entry(
     connection: &Connection,
     asset: &LibraryAsset,
     metadata_update: MetadataUpdate,
 ) -> Result<(), String> {
-    connection
-        .execute(
-            "INSERT INTO library_entries
-                (id, name, kind, path, tag, note, created_at_ms, updated_at_ms, stability)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-             ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                kind = excluded.kind,
-                path = excluded.path,
-                tag = CASE WHEN ?10 THEN COALESCE(library_entries.tag, excluded.tag) ELSE excluded.tag END,
-                note = CASE WHEN ?10 THEN COALESCE(library_entries.note, excluded.note) ELSE excluded.note END,
-                updated_at_ms = excluded.updated_at_ms,
-                stability = excluded.stability",
-            params![
-                asset.id,
-                asset.name,
-                asset.kind,
-                asset.path,
-                asset.tag,
-                asset.note,
-                asset.created_at_ms.map(|value| value as i64),
-                asset.updated_at_ms.map(|value| value as i64),
-                asset.stability,
-                matches!(metadata_update, MetadataUpdate::PreserveExisting),
-            ],
-        )
-        .map_err(|error| format!("Library entry could not be indexed: {error}"))?;
-    Ok(())
+    let mut statement = connection
+        .prepare(UPSERT_ENTRY_SQL)
+        .map_err(|error| format!("Library entry could not be prepared: {error}"))?;
+    upsert_library_entry(&mut statement, asset, metadata_update)
 }
 
 pub fn sync_session(
@@ -135,64 +148,84 @@ pub fn sync_session(
         updated_at_ms: Some(session.updated_at_ms),
         stability: "saved".into(),
     };
-    upsert_library_entry(&connection, &project, MetadataUpdate::Replace)?;
-    Ok(())
+    upsert_entry(&connection, &project, MetadataUpdate::Replace)
+}
+
+fn with_upsert_transaction(
+    data_root: &Path,
+    write: impl FnOnce(&mut rusqlite::Statement<'_>) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut connection = open(data_root)?;
+    let transaction = connection
+        .transaction()
+        .map_err(|error| format!("Library index transaction could not start: {error}"))?;
+    {
+        let mut statement = transaction
+            .prepare(UPSERT_ENTRY_SQL)
+            .map_err(|error| format!("Library entry could not be prepared: {error}"))?;
+        write(&mut statement)?;
+    }
+    transaction
+        .commit()
+        .map_err(|error| format!("Library index could not be committed: {error}"))
 }
 
 pub fn sync_plugins(data_root: &Path, plugins: &[PluginEntry]) -> Result<(), String> {
-    let connection = open(data_root)?;
-    for plugin in plugins {
-        upsert_library_entry(
-            &connection,
-            &LibraryAsset {
-                id: format!("plugin:{}", plugin.id),
-                name: plugin.name.clone(),
-                kind: "plugin".into(),
-                path: Some(plugin.path.clone()),
-                tag: plugin.vendor.clone(),
-                note: plugin.version.clone(),
-                created_at_ms: plugin.modified_at_ms,
-                updated_at_ms: plugin.modified_at_ms,
-                stability: plugin.scan_state.as_str().to_owned(),
-            },
-            MetadataUpdate::Replace,
-        )?;
-    }
-    Ok(())
+    with_upsert_transaction(data_root, |statement| {
+        for plugin in plugins {
+            upsert_library_entry(
+                statement,
+                &LibraryAsset {
+                    id: format!("plugin:{}", plugin.id),
+                    name: plugin.name.clone(),
+                    kind: "plugin".into(),
+                    path: Some(plugin.path.clone()),
+                    tag: plugin.vendor.clone(),
+                    note: plugin.version.clone(),
+                    created_at_ms: plugin.modified_at_ms,
+                    updated_at_ms: plugin.modified_at_ms,
+                    stability: plugin.scan_state.as_str().to_owned(),
+                },
+                MetadataUpdate::Replace,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 pub fn sync_recordings(data_root: &Path, recordings: &[RecordingAsset]) -> Result<(), String> {
-    let connection = open(data_root)?;
     let indexed_at = now_ms();
-    for recording in recordings {
-        // RecordingCapture is a Capture Domain State, not a Canonical Asset.
-        // Its Library row is a Read Model pointing at the capture; the
-        // canonical Raw/Processed/MIDI outputs are tracked separately as
-        // Canonical Assets of kind Audio/Midi.
-        let recording_id = recording_asset_id(&recording.id);
-        upsert_library_entry(
-            &connection,
-            &LibraryAsset {
-                id: recording_id.clone(),
-                name: recording.name.clone(),
-                kind: "recording".into(),
-                path: recording
-                    .processed_path
-                    .clone()
-                    .or_else(|| recording.raw_path.clone()),
-                tag: None,
-                note: recording
-                    .capture
-                    .as_ref()
-                    .and_then(|value| value.source.clone()),
-                created_at_ms: recording.capture.as_ref().map(|value| value.started_at_ms),
-                updated_at_ms: Some(indexed_at),
-                stability: recording.state.clone(),
-            },
-            MetadataUpdate::PreserveExisting,
-        )?;
-    }
-    Ok(())
+    with_upsert_transaction(data_root, |statement| {
+        for recording in recordings {
+            // RecordingCapture is a Capture Domain State, not a Canonical Asset.
+            // Its Library row is a Read Model pointing at the capture; the
+            // canonical Raw/Processed/MIDI outputs are tracked separately as
+            // Canonical Assets of kind Audio/Midi.
+            let recording_id = recording_asset_id(&recording.id);
+            upsert_library_entry(
+                statement,
+                &LibraryAsset {
+                    id: recording_id.clone(),
+                    name: recording.name.clone(),
+                    kind: "recording".into(),
+                    path: recording
+                        .processed_path
+                        .clone()
+                        .or_else(|| recording.raw_path.clone()),
+                    tag: None,
+                    note: recording
+                        .capture
+                        .as_ref()
+                        .and_then(|value| value.source.clone()),
+                    created_at_ms: recording.capture.as_ref().map(|value| value.started_at_ms),
+                    updated_at_ms: Some(indexed_at),
+                    stability: recording.state.clone(),
+                },
+                MetadataUpdate::PreserveExisting,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 pub fn search(data_root: &Path, query: &str) -> Result<Vec<LibraryAsset>, String> {
@@ -410,8 +443,9 @@ mod tests {
 
     #[test]
     fn indexes_session_and_finds_assets_across_kinds() {
+        // Arrange
         let directory = root("search");
-        let session = CreativeSession::new(now_ms());
+        let mut session = CreativeSession::new(now_ms());
         sync_session(
             &directory,
             TEST_PROJECT_ID,
@@ -419,9 +453,26 @@ mod tests {
             &WorkState::for_song(&session),
         )
         .unwrap();
+
+        // Act
         let results = search(&directory, "project").unwrap();
+
+        // Assert
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].kind, "project");
+
+        // A renamed Project is re-indexed even though the row already exists.
+        session.project_name = Some("Renamed Song".into());
+        sync_session(
+            &directory,
+            TEST_PROJECT_ID,
+            &session,
+            &WorkState::for_song(&session),
+        )
+        .unwrap();
+        let renamed = search(&directory, "Renamed").unwrap();
+        assert_eq!(renamed.len(), 1);
+        assert_eq!(renamed[0].name, "Renamed Song");
         let _ = fs::remove_dir_all(directory);
     }
 

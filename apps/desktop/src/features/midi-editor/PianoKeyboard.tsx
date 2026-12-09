@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { InstrumentMidiSettings } from '@/model/generated';
 import { isBlackKey, midiNoteName } from '@/model/midi';
 import { findKeyswitch, isInstrumentPlayable } from '@/features/midi-editor/model/instrument-notes';
@@ -8,17 +9,15 @@ interface PianoKeyboardProps {
   pitches: number[];
   rowHeight: number;
   laneHeight: number;
-  hoverPitch: number | null;
   instrumentSettings: InstrumentMidiSettings | null;
   onNoteOn: (pitch: number) => void;
   onNoteOff: (pitch: number) => void;
 }
 
-export function PianoKeyboard({
+export const PianoKeyboard = memo(function PianoKeyboard({
   pitches,
   rowHeight,
   laneHeight,
-  hoverPitch,
   instrumentSettings,
   onNoteOn,
   onNoteOff,
@@ -40,7 +39,8 @@ export function PianoKeyboard({
             height: rowHeight,
           }}
           data-piano-key={pitch}
-          data-hover={pitch === hoverPitch || undefined}
+          data-pitch={pitch}
+          data-octave={pitch % 12 === 0 || undefined}
           role="button"
           tabIndex={0}
           aria-label={
@@ -86,14 +86,12 @@ export function PianoKeyboard({
               aria-hidden="true"
             />
           )}
-          {(pitch % 12 === 0 || pitch === hoverPitch || keyswitchFor(pitch)) && (
-            <span className={styles.pianoLabel}>
-              {midiNoteName(pitch)}
-              {keyswitchFor(pitch) ? ` · ${keyswitchFor(pitch)!.name}` : ''}
-            </span>
-          )}
+          <span className={styles.pianoLabel}>
+            {midiNoteName(pitch)}
+            {keyswitchFor(pitch) ? ` · ${keyswitchFor(pitch)!.name}` : ''}
+          </span>
         </div>
       ))}
     </div>
   );
-}
+});

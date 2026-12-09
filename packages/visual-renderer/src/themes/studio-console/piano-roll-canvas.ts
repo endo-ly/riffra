@@ -1,6 +1,6 @@
 import { midiToLabel } from '../../format';
 import type { VisualNote, VisualSnapshot, VisualSustain, VisualTrack } from '../../generated';
-import { findFirstAtOrAfter } from '../../query';
+import { findFirstAtOrAfter, findFirstAtOrAfterBy } from '../../query';
 import type { ColorMode } from '../../types';
 import {
   createTimeAxis,
@@ -25,8 +25,11 @@ export interface IndexedNote {
 
 export interface PianoRollSnapshotCache {
   snapshot: VisualSnapshot;
+  /** Notes and sustains sorted by start time, with the longest of each. */
   notes: IndexedNote[];
   sustains: VisualSustain[];
+  maxNoteDurationSec: number;
+  maxSustainDurationSec: number;
   drumLanes: IndexedDrumLane[];
   minMidi: number;
   maxMidi: number;
@@ -99,7 +102,7 @@ export function drawPianoRollFrame(
   drawNotes(ctx, cache, axis, pitch, timeSec, colorMode);
   ctx.restore();
 
-  if (bands.sustainHeight > 0) drawSustainLane(ctx, cache.sustains, bands, axis, timeSec);
+  if (bands.sustainHeight > 0) drawSustainLane(ctx, cache, bands, axis, timeSec);
   if (bands.drumHeight > 0) {
     drawDrumLanes(ctx, cache.drumLanes, bands.drumTop, bands.drumHeight, axis, timeSec);
   }
@@ -240,18 +243,29 @@ function drawPlayheadWash(
   axis: TimeAxis,
   bands: TimelineBands,
 ): void {
-  const { playhead } = TOKENS.timeline;
   const washWidth = Math.max(36, axis.width * 0.06);
-  const gradient = ctx.createLinearGradient(axis.playheadX - washWidth, 0, axis.playheadX, 0);
+  ctx.save();
+  ctx.translate(axis.playheadX - washWidth, bands.rollTop);
+  ctx.fillStyle = playheadWashGradient(ctx, washWidth);
+  ctx.fillRect(0, 0, washWidth, bands.rollBottom - bands.rollTop);
+  ctx.restore();
+}
+
+const washGradients = new WeakMap<
+  CanvasRenderingContext2D,
+  { width: number; gradient: CanvasGradient }
+>();
+
+/** The playhead wash depends only on its width, so its gradient is built once per canvas. */
+function playheadWashGradient(ctx: CanvasRenderingContext2D, width: number): CanvasGradient {
+  const cached = washGradients.get(ctx);
+  if (cached?.width === width) return cached.gradient;
+  const { playhead } = TOKENS.timeline;
+  const gradient = ctx.createLinearGradient(0, 0, width, 0);
   gradient.addColorStop(0, playhead.washEdge);
   gradient.addColorStop(1, playhead.wash);
-  ctx.fillStyle = gradient;
-  ctx.fillRect(
-    axis.playheadX - washWidth,
-    bands.rollTop,
-    washWidth,
-    bands.rollBottom - bands.rollTop,
-  );
+  washGradients.set(ctx, { width, gradient });
+  return gradient;
 }
 
 function drawNotes(
@@ -263,8 +277,18 @@ function drawNotes(
   colorMode: ColorMode,
 ): void {
   const { categoryAlpha, timeline } = TOKENS;
-  for (const { note, trackIndex, category } of cache.notes) {
-    if (note.endSec < axis.startSec || note.startSec > axis.endSec) continue;
+  const notes = cache.notes;
+  for (
+    let index = findFirstAtOrAfterBy(
+      notes,
+      (item) => item.note.startSec,
+      axis.startSec - cache.maxNoteDurationSec,
+    );
+    index < notes.length && notes[index].note.startSec <= axis.endSec;
+    index += 1
+  ) {
+    const { note, trackIndex, category } = notes[index];
+    if (note.endSec < axis.startSec) continue;
 
     const highlighted =
       cache.isSoloEmphasis && (note.top || note.velocity >= timeline.soloVelocityThreshold);
@@ -289,7 +313,7 @@ function drawNotes(
 
 function drawSustainLane(
   ctx: CanvasRenderingContext2D,
-  sustains: readonly VisualSustain[],
+  cache: PianoRollSnapshotCache,
   bands: TimelineBands,
   axis: TimeAxis,
   timeSec: number,
@@ -300,9 +324,19 @@ function drawSustainLane(
   const height = bands.sustainHeight;
   const barTop = top + 7;
   const barHeight = Math.max(4, height - 14);
+  const sustains = cache.sustains;
 
-  for (const sustain of sustains) {
-    if (sustain.endSec < axis.startSec || sustain.startSec > axis.endSec) continue;
+  for (
+    let index = findFirstAtOrAfterBy(
+      sustains,
+      (sustain) => sustain.startSec,
+      axis.startSec - cache.maxSustainDurationSec,
+    );
+    index < sustains.length && sustains[index].startSec <= axis.endSec;
+    index += 1
+  ) {
+    const sustain = sustains[index];
+    if (sustain.endSec < axis.startSec) continue;
     const x = axis.toX(sustain.startSec);
     const barWidth = axis.toX(sustain.endSec) - x;
     if (barWidth <= 0) continue;

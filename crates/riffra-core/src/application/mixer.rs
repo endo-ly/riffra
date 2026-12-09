@@ -41,7 +41,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
         &mut self,
         id: &str,
         patch: MixBusPatch,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, work| {
             let arrangement = &mut session.arrangement;
             let bus = arrangement
@@ -77,7 +77,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     ///
     /// # Errors
     /// Returns the referencing Track and Send IDs when the Bus is still in use.
-    pub fn remove_mix_bus(&mut self, id: &str) -> Result<CreativeSession, ApplicationError> {
+    pub fn remove_mix_bus(&mut self, id: &str) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let index = arrangement
                 .mixer
@@ -142,7 +142,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
         &mut self,
         track_id: &str,
         bus_id: Option<String>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let track = arrangement
                 .tracks
@@ -190,7 +190,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
         &mut self,
         id: &str,
         patch: SendPatch,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let send = arrangement
                 .mixer
@@ -221,7 +221,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     ///
     /// # Errors
     /// Returns an error for a missing Send or save failure.
-    pub fn remove_send(&mut self, id: &str) -> Result<CreativeSession, ApplicationError> {
+    pub fn remove_send(&mut self, id: &str) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let index = arrangement
                 .mixer
@@ -274,7 +274,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
         &mut self,
         id: &str,
         patch: SidechainSendPatch,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let send = arrangement
                 .mixer
@@ -307,7 +307,10 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     ///
     /// # Errors
     /// Returns an error for a missing Sidechain Send or save failure.
-    pub fn remove_sidechain_send(&mut self, id: &str) -> Result<CreativeSession, ApplicationError> {
+    pub fn remove_sidechain_send(
+        &mut self,
+        id: &str,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let index = arrangement
                 .mixer

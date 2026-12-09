@@ -59,7 +59,7 @@ bool normalizeFile(const juce::File& source, const juce::File& destination,
     }
     auto writer = createWriter(destination, reader->sampleRate, error);
     if (writer == nullptr) return false;
-    constexpr int blockSize = 4096;
+    constexpr int blockSize = 65'536;
     juce::AudioBuffer<float> buffer(2, blockSize);
     std::int64_t position = 0;
     while (position < reader->lengthInSamples) {

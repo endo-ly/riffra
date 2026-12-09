@@ -77,14 +77,28 @@ struct MixerChannel final {
                                    sampleCount, gainDb.load(std::memory_order_acquire),
                                    pan.load(std::memory_order_acquire), unityCenterStereo, playing,
                                    gainPreview.current(), panPreview.current(), linearBalance);
-        for (int sample = 0; sample < sampleCount; ++sample) {
+        if (gainAutomation.empty() && panAutomation.empty()) {
             const auto gains = cursor.next();
-            output.setSample(0, sample, audible ? output.getSample(0, sample) * gains.left : 0.0f);
-            output.setSample(1, sample, audible ? output.getSample(1, sample) * gains.right : 0.0f);
+            if (!audible) {
+                output.clear(0, sampleCount);
+            } else {
+                juce::FloatVectorOperations::multiply(output.getWritePointer(0), gains.left,
+                                                      sampleCount);
+                juce::FloatVectorOperations::multiply(output.getWritePointer(1), gains.right,
+                                                      sampleCount);
+            }
+        } else {
+            for (int sample = 0; sample < sampleCount; ++sample) {
+                const auto gains = cursor.next();
+                output.setSample(0, sample,
+                                 audible ? output.getSample(0, sample) * gains.left : 0.0f);
+                output.setSample(1, sample,
+                                 audible ? output.getSample(1, sample) * gains.right : 0.0f);
+            }
         }
-        meter.recordBlock(
-            output.getMagnitude(0, 0, sampleCount), output.getMagnitude(1, 0, sampleCount),
-            output.getRMSLevel(0, 0, sampleCount), output.getRMSLevel(1, 0, sampleCount));
+        const auto left = measureChannelLevels(output.getReadPointer(0), sampleCount);
+        const auto right = measureChannelLevels(output.getReadPointer(1), sampleCount);
+        meter.recordBlock(left.peak, right.peak, left.rms, right.rms);
     }
 };
 
@@ -110,13 +124,12 @@ struct MixerRoute final {
         const auto latency = sourceBus != nullptr ? sourceBus->outputLatency
                              : track != nullptr   ? track->routeLatencySamples
                                                   : 0;
-        auto cursor = levelAutomation.cursorAt(rangeStart - latency);
         const auto preview = levelPreview.current();
         const auto routeGain = preview ? juce::Decibels::decibelsToGain(*preview)
                                        : gain.load(std::memory_order_acquire);
+        const auto automated = playing && !preview && !levelAutomation.empty();
         delay.add(*source, *destination, sampleCount, routeGain, audible, lowLatency,
-                  playing && !preview && !levelAutomation.empty() ? &cursor : nullptr,
-                  rangeStart - latency);
+                  automated ? &levelAutomation : nullptr, rangeStart - latency);
     }
 };
 

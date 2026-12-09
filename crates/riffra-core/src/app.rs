@@ -211,7 +211,7 @@ impl AppCore {
         storage: &S,
         source: &CommitSource,
         edit: impl FnOnce(&mut CreativeSession, &mut WorkState) -> Result<(), ApplicationError>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let mut session = (*self.snapshot.session).clone();
         let mut work = (*self.snapshot.work).clone();
         edit(&mut session, &mut work)?;
@@ -223,7 +223,7 @@ impl AppCore {
         storage: &S,
         source: &CommitSource,
         prepared: PreparedSession,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         if self.snapshot.sequence != prepared.expected_sequence {
             return Err(ApplicationError::Conflict {
                 expected_sequence: prepared.expected_sequence,
@@ -240,7 +240,7 @@ impl AppCore {
         base: &CreativeSession,
         candidate: CreativeSession,
         merge: impl FnOnce(&CreativeSession, &CreativeSession, CreativeSession) -> CreativeSession,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let candidate = merge(&self.snapshot.session, base, candidate);
         self.commit_candidate(storage, source, candidate, (*self.snapshot.work).clone())
     }
@@ -256,12 +256,12 @@ impl AppCore {
         source: &CommitSource,
         candidate: CreativeSession,
         work: WorkState,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let (mut candidate, work) = validate_pair(candidate, work)?;
         let song_changed = !self.is_unchanged(&mut candidate);
         let work_changed = work != *self.snapshot.work;
         if !song_changed && !work_changed {
-            return Ok((*self.snapshot.session).clone());
+            return Ok(Arc::clone(&self.snapshot.session));
         }
         if !song_changed {
             storage
@@ -269,7 +269,7 @@ impl AppCore {
                 .map_err(application_error_from_port)?;
             let session = Arc::clone(&self.snapshot.session);
             self.exchange(Arc::clone(&session), work);
-            return Ok((*session).clone());
+            return Ok(session);
         }
         storage
             .check_new_references(&self.snapshot.session, &candidate)
@@ -291,7 +291,7 @@ impl AppCore {
         storage: &S,
         candidate: CreativeSession,
         action: &str,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let mut candidate = candidate
             .validate_and_normalize()
             .map_err(ApplicationError::InvalidSession)?;
@@ -301,7 +301,7 @@ impl AppCore {
             .map_err(application_error_from_port)?;
         if self.is_unchanged(&mut candidate) {
             self.adopt_head_as_score_base(storage)?;
-            return Ok((*self.snapshot.session).clone());
+            return Ok(Arc::clone(&self.snapshot.session));
         }
         self.push_revision(
             storage,
@@ -343,7 +343,7 @@ impl AppCore {
     pub(crate) fn undo<S: ProjectStorage + ?Sized>(
         &mut self,
         storage: &S,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let cursor = self
             .history
             .index()
@@ -357,7 +357,7 @@ impl AppCore {
     pub(crate) fn redo<S: ProjectStorage + ?Sized>(
         &mut self,
         storage: &S,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         if !self.history.can_redo() {
             return Err(ApplicationError::HistoryEmpty);
         }
@@ -377,11 +377,11 @@ impl AppCore {
         storage: &S,
         source: &CommitSource,
         number: RevisionNumber,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let restored = self.revision(storage, number)?;
         let mut candidate = (*restored).clone();
         if self.is_unchanged(&mut candidate) {
-            return Ok((*self.snapshot.session).clone());
+            return Ok(Arc::clone(&self.snapshot.session));
         }
         let work = self.work_at(candidate.arrangement.timebase.ppq)?;
         self.push_revision(storage, source, candidate, work, false)
@@ -417,7 +417,7 @@ impl AppCore {
         &mut self,
         storage: &S,
         cursor: usize,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let number = self.history.index().entries[cursor].number;
         let session = self.revision(storage, number)?;
         let work = self.work_at(session.arrangement.timebase.ppq)?;
@@ -432,7 +432,7 @@ impl AppCore {
             .map_err(application_error_from_port)?;
         self.history.adopt(index, Arc::clone(&session));
         self.exchange(Arc::clone(&session), work);
-        Ok((*session).clone())
+        Ok(session)
     }
 
     /// Stores `candidate`, which differs from the head, as a new revision in
@@ -444,7 +444,7 @@ impl AppCore {
         mut candidate: CreativeSession,
         work: WorkState,
         score_base: bool,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         candidate.updated_at_ms =
             next_update_timestamp(self.snapshot.session.updated_at_ms, candidate.updated_at_ms);
         let session = Arc::new(candidate);
@@ -472,7 +472,7 @@ impl AppCore {
             .map_err(application_error_from_port)?;
         self.history.adopt(index, Arc::clone(&session));
         self.exchange(Arc::clone(&session), work);
-        Ok((*session).clone())
+        Ok(session)
     }
 
     /// Returns the current work state expressed in `ppq`.
@@ -561,18 +561,17 @@ mod tests {
         assert_eq!(initial.sequence, 0);
         assert!(!initial.history.can_undo && !initial.history.can_redo);
 
-        let committed = core
-            .application(&storage, commit_source())
+        core.application(&storage, commit_source())
             .add_track_with_created_ids("Main", TrackKind::Audio)
             .unwrap();
 
         let saved = storage.revision_writes();
-        assert_eq!(committed.session.arrangement.tracks.len(), 1);
         assert_eq!(saved, 1);
 
         let canonical = core.canonical_state();
         assert_eq!(canonical.project_id, "project:test");
         assert_eq!(canonical.sequence, 1);
+        assert_eq!(canonical.session.arrangement.tracks.len(), 1);
         assert_eq!(canonical.session.session_id, initial.session.session_id);
         assert!(canonical.history.can_undo);
         assert!(!canonical.history.can_redo);
@@ -679,11 +678,11 @@ mod tests {
             })
             .unwrap();
         let unchanged = core
-            .commit_score(&storage, rebuilt.clone(), "score.rebuild")
+            .commit_score(&storage, (*rebuilt).clone(), "score.rebuild")
             .unwrap();
 
         // Assert
-        assert_eq!(unchanged, rebuilt);
+        assert_eq!(*unchanged, *rebuilt);
         let head = &after_rebuild.history.head;
         assert_eq!(
             (head.origin, head.action.as_str()),
@@ -783,7 +782,7 @@ mod tests {
 
         // Assert
         let after = core.canonical_state();
-        assert_eq!(result.unwrap(), before.session);
+        assert_eq!(*result.unwrap(), before.session);
         assert_eq!(after.session, before.session);
         assert_eq!(after.work, before.work);
         assert_eq!(after.sequence, before.sequence);

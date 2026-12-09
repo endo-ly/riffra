@@ -5,7 +5,7 @@ import {
   type VisualSnapshot,
 } from '@riffra/visual-renderer';
 import { secondsToTicks } from '@/model/timebase';
-import { selectShowcaseClean } from '@/session/selectors';
+import { selectShowcaseClean, selectStoppedPlayheadTick } from '@/session/selectors';
 import { useSession } from '@/session/session-context';
 import type { ShowcaseFrame } from '@/session/slices/workspace';
 import { CleanDisplayExit } from './CleanDisplayExit';
@@ -81,7 +81,7 @@ function ShowcaseStage({
   const clean = useSession(selectShowcaseClean);
   const initialSnapshot = useRef(snapshot);
   const playing = useSession((state) => state.transport.status?.state === 'playing');
-  const displayTick = useSession((state) => state.transport.displayTick);
+  const displayTick = useSession(selectStoppedPlayheadTick);
   const currentSeconds = useSession((state) => state.transport.currentSeconds);
   const seek = useSession((state) => state.transport.seek);
   const timebase = useSession(

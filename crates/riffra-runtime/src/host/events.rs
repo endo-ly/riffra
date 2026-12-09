@@ -106,8 +106,17 @@ impl HostEvent {
         Ok(HostEventFrame::new(event, payload?))
     }
 
-    fn is_coalescible(&self) -> bool {
-        matches!(self, Self::AudioMeters(_) | Self::TransportStatus(_))
+    /// Whether the plugin persistence worker stores this event's payload.
+    fn persisted_by_plugin_worker(&self) -> bool {
+        matches!(
+            self,
+            Self::RuntimeRestarted(_)
+                | Self::PluginStateChanged(_)
+                | Self::PluginStateFinal(_)
+                | Self::PluginParameterChanged(_)
+                | Self::RigPluginStateChanged(_)
+                | Self::RigPluginStateFinal(_)
+        )
     }
 }
 
@@ -154,7 +163,7 @@ struct EventQueueState {
 
 #[derive(Default)]
 struct PendingEvents {
-    frames: VecDeque<HostEventFrame>,
+    frames: VecDeque<Arc<HostEventFrame>>,
     /// Set when the hub closes or the subscription is dropped.
     closed: bool,
 }
@@ -170,7 +179,7 @@ impl EventQueue {
     }
 
     /// Enqueues one frame and reports whether the queue should be kept.
-    fn push(&self, frame: HostEventFrame, telemetry: bool) -> bool {
+    fn push(&self, frame: Arc<HostEventFrame>, telemetry: bool) -> bool {
         let mut pending = self
             .state
             .pending
@@ -233,7 +242,7 @@ impl EventQueueState {
         let mut pending = self.pending.lock().expect("Host event queue was poisoned");
         loop {
             if let Some(frame) = pending.frames.pop_front() {
-                return Ok(frame);
+                return Ok((*frame).clone());
             }
             if pending.closed {
                 return Err(mpsc::RecvError);
@@ -253,7 +262,7 @@ impl EventQueueState {
         let mut pending = self.pending.lock().expect("Host event queue was poisoned");
         loop {
             if let Some(frame) = pending.frames.pop_front() {
-                return Ok(frame);
+                return Ok((*frame).clone());
             }
             if pending.closed {
                 return Err(mpsc::RecvTimeoutError::Disconnected);
@@ -273,7 +282,7 @@ impl EventQueueState {
     fn try_recv(&self) -> Result<HostEventFrame, mpsc::TryRecvError> {
         let mut pending = self.pending.lock().expect("Host event queue was poisoned");
         if let Some(frame) = pending.frames.pop_front() {
-            return Ok(frame);
+            return Ok((*frame).clone());
         }
         if pending.closed {
             return Err(mpsc::TryRecvError::Disconnected);
@@ -343,6 +352,19 @@ impl HostEventHub {
         })
     }
 
+    /// Whether any local subscriber consumes a serialized frame of `event`.
+    fn wants_frame(&self, event: &HostEvent) -> bool {
+        let persisted = event.persisted_by_plugin_worker();
+        self.subscribers
+            .lock()
+            .expect("Host event subscribers lock was poisoned")
+            .iter()
+            .any(|subscriber| match subscriber {
+                HostEventSubscriber::Events(_) => true,
+                HostEventSubscriber::PluginPersistence(_) => persisted,
+            })
+    }
+
     /// Closes all event subscriptions during orderly Host shutdown.
     pub fn close(&self) {
         let _emit_gate = self
@@ -378,42 +400,32 @@ impl HostEventSink for HostEventHub {
         if self.closed.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        self.shell.emit(event.clone());
+        if !self.wants_frame(&event) {
+            self.shell.emit(event);
+            return;
+        }
         let frame = match event.to_control_frame() {
-            Ok(frame) => frame,
+            Ok(frame) => Arc::new(frame),
             Err(error) => {
                 tracing::warn!(error = %error, "local Host event could not be serialized");
+                self.shell.emit(event);
                 return;
             }
         };
-        let telemetry = event.is_coalescible();
+        let persisted = event.persisted_by_plugin_worker();
+        self.shell.emit(event);
+        let telemetry = is_telemetry_frame(&frame.event);
         let mut subscribers = self
             .subscribers
             .lock()
             .expect("Host event subscribers lock was poisoned");
         subscribers.retain(|subscriber| match subscriber {
-            HostEventSubscriber::Events(queue) => queue.push(frame.clone(), telemetry),
+            HostEventSubscriber::Events(queue) => queue.push(Arc::clone(&frame), telemetry),
             HostEventSubscriber::PluginPersistence(subscriber) => {
-                if is_plugin_persistence_event(&frame.event) {
-                    subscriber.send(frame.clone()).is_ok()
-                } else {
-                    true
-                }
+                !persisted || subscriber.send((*frame).clone()).is_ok()
             }
         });
     }
-}
-
-fn is_plugin_persistence_event(event: &str) -> bool {
-    matches!(
-        event,
-        "runtime-restarted"
-            | "plugin-state-changed"
-            | "plugin-state-final"
-            | "plugin-parameter-changed"
-            | "rig-plugin-state-changed"
-            | "rig-plugin-state-final"
-    )
 }
 
 /// A sequence of Host event frames delivered to one local consumer.

@@ -128,8 +128,15 @@ pub enum ControlOutput {
 
 impl From<ControlOutput> for CommandResult {
     fn from(output: ControlOutput) -> Self {
-        let value = serde_json::to_value(output).expect("control outputs serialize");
-        serde_json::from_value(value).expect("control outputs are tagged command results")
+        let mut tagged = serde_json::to_value(output).expect("control outputs serialize");
+        let result_type = tagged["type"]
+            .as_str()
+            .expect("control outputs are tagged with their wire name")
+            .to_owned();
+        Self {
+            result_type,
+            value: tagged["value"].take(),
+        }
     }
 }
 

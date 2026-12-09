@@ -6,8 +6,9 @@ import { selectMissingDeviceIds } from '@/session/selectors';
 import { ownerSelection, selectionOwner } from '@/model/editor-selection';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { MixdownDialog } from '@/features/render/MixdownDialog';
+import { indexMixer } from './model/mixer-index';
 import styles from './Mixer.module.css';
 import { MixerBusChannelStrip } from './MixerBusChannelStrip';
 import { MixerMasterChannelStrip } from './MixerMasterChannelStrip';
@@ -28,21 +29,29 @@ export function MixerPanel() {
   const sessionCommit = useSessionCommand();
   const session = useSession((state) => state.project.boot!.canonical.session);
   const work = useSession((state) => state.project.boot!.canonical.work);
-  const workspace = useSession((state) => state.workspace);
+  const workspaceSelection = useSession((state) => state.workspace.selection);
+  const setSelection = useSession((state) => state.workspace.setSelection);
+  const openDevices = useSession((state) => state.workspace.openDevices);
+  const openAutomation = useSession((state) => state.workspace.openAutomation);
   const missingDeviceIds = useSession(useShallow(selectMissingDeviceIds));
-  const selectedTrackId = workspace.selection.kind === 'track' ? workspace.selection.trackId : null;
-  const selectedOwner = selectionOwner(workspace.selection);
-  const selectOwner = (owner: EffectOwner) => workspace.setSelection(ownerSelection(owner));
+  const selectedTrackId = workspaceSelection.kind === 'track' ? workspaceSelection.trackId : null;
+  const selectedOwner = selectionOwner(workspaceSelection);
+  const selectOwner = (owner: EffectOwner) => setSelection(ownerSelection(owner));
   const openOwnerDevices = (owner: EffectOwner) => {
     selectOwner(owner);
-    workspace.openDevices();
+    openDevices();
   };
-  const selectTrack = (trackId: string) => workspace.setSelection({ kind: 'track', trackId });
+  const selectTrack = (trackId: string) => setSelection({ kind: 'track', trackId });
   const openTrackDevices = (trackId: string) => {
     selectTrack(trackId);
-    workspace.openDevices();
+    openDevices();
   };
   const { arrangement } = session;
+  const tracksById = useSession((state) => state.readModel!.tracksById);
+  const { trackLanes, busNames, sendCounts, automatedBusIds, busesByKind } = useMemo(
+    () => indexMixer(arrangement.automationLanes, arrangement.mixer.buses, arrangement.mixer.sends),
+    [arrangement.automationLanes, arrangement.mixer.buses, arrangement.mixer.sends],
+  );
   const [routingTrackId, setRoutingTrackId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mixdownOpen, setMixdownOpen] = useState(false);
@@ -63,7 +72,7 @@ export function MixerPanel() {
       setBusy(false);
     }
   };
-  const routingTrack = arrangement.tracks.find((track) => track.id === routingTrackId);
+  const routingTrack = routingTrackId ? tracksById.get(routingTrackId) : undefined;
 
   return (
     <div className={styles.panel} aria-label="Mixer" data-mixer-panel>
@@ -76,62 +85,39 @@ export function MixerPanel() {
                 sessionId={session.sessionId}
                 track={track}
                 trackIndex={trackIndex}
-                volumeAutomation={arrangement.automationLanes.find(
-                  (lane) =>
-                    lane.target.kind === 'trackMix' &&
-                    lane.target.trackId === track.id &&
-                    lane.target.parameter === 'volume',
-                )}
-                panAutomation={arrangement.automationLanes.find(
-                  (lane) =>
-                    lane.target.kind === 'trackMix' &&
-                    lane.target.trackId === track.id &&
-                    lane.target.parameter === 'pan',
-                )}
+                volumeAutomation={trackLanes.get(track.id)?.volume}
+                panAutomation={trackLanes.get(track.id)?.pan}
                 selected={selectedTrackId === track.id}
                 missingDeviceIds={missingDeviceIds}
                 onSelect={() => selectTrack(track.id)}
                 onOpenDevices={() => openTrackDevices(track.id)}
                 onOpenAutomation={() =>
-                  workspace.openAutomation({
-                    kind: 'trackMix',
-                    trackId: track.id,
-                    parameter: 'volume',
-                  })
+                  openAutomation({ kind: 'trackMix', trackId: track.id, parameter: 'volume' })
                 }
                 onOpenRouting={() => setRoutingTrackId(track.id)}
-                outputName={
-                  arrangement.mixer.buses.find((bus) => bus.id === track.outputBusId)?.name ??
-                  'Master'
-                }
-                sendCount={
-                  arrangement.mixer.sends.filter((send) => send.trackId === track.id).length
-                }
+                outputName={(track.outputBusId && busNames.get(track.outputBusId)) ?? 'Master'}
+                sendCount={sendCounts.get(track.id) ?? 0}
                 onError={setError}
               />
             ))}
             {(['group', 'return'] as const).flatMap((kind) =>
-              arrangement.mixer.buses
-                .filter((bus) => bus.kind === kind)
-                .map((bus) => (
-                  <MixerBusChannelStrip
-                    key={bus.id}
-                    sessionId={session.sessionId}
-                    bus={bus}
-                    selected={selectedOwner?.kind === 'bus' && selectedOwner.id === bus.id}
-                    missingDeviceIds={missingDeviceIds}
-                    onSelect={() => selectOwner({ kind: 'bus', id: bus.id })}
-                    onOpenDevices={() => openOwnerDevices({ kind: 'bus', id: bus.id })}
-                    onOpenAutomation={() =>
-                      workspace.openAutomation({ kind: 'busMix', busId: bus.id, parameter: 'gain' })
-                    }
-                    onRemove={() => commit(api.removeMixBus(bus.id))}
-                    automated={arrangement.automationLanes.some(
-                      (lane) => lane.target.kind === 'busMix' && lane.target.busId === bus.id,
-                    )}
-                    onError={setError}
-                  />
-                )),
+              busesByKind[kind].map((bus) => (
+                <MixerBusChannelStrip
+                  key={bus.id}
+                  sessionId={session.sessionId}
+                  bus={bus}
+                  selected={selectedOwner?.kind === 'bus' && selectedOwner.id === bus.id}
+                  missingDeviceIds={missingDeviceIds}
+                  onSelect={() => selectOwner({ kind: 'bus', id: bus.id })}
+                  onOpenDevices={() => openOwnerDevices({ kind: 'bus', id: bus.id })}
+                  onOpenAutomation={() =>
+                    openAutomation({ kind: 'busMix', busId: bus.id, parameter: 'gain' })
+                  }
+                  onRemove={() => commit(api.removeMixBus(bus.id))}
+                  automated={automatedBusIds.has(bus.id)}
+                  onError={setError}
+                />
+              )),
             )}
             <div className={styles.addBusColumn}>
               <button
@@ -161,7 +147,7 @@ export function MixerPanel() {
       </div>
 
       <MixerMasterChannelStrip
-        onOpenAutomation={() => workspace.openAutomation({ kind: 'masterGain' })}
+        onOpenAutomation={() => openAutomation({ kind: 'masterGain' })}
         onOpenMixdown={() => setMixdownOpen(true)}
         onOpenDevices={() => openOwnerDevices({ kind: 'master' })}
         onError={setError}
@@ -180,7 +166,7 @@ export function MixerPanel() {
       {routingTrack && (
         <MixerRouting
           sessionId={session.sessionId}
-          onOpenAutomation={workspace.openAutomation}
+          onOpenAutomation={openAutomation}
           arrangement={arrangement}
           track={routingTrack}
           onClose={() => setRoutingTrackId(null)}

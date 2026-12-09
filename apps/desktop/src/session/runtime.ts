@@ -1,3 +1,4 @@
+import { audioStatusEqual } from '@/model/audio-status';
 import type { AudioStatus } from '@/model/generated';
 import type { NativeApi } from '@/native/native-api';
 import { logNativeError } from '@/native/invoke';
@@ -296,7 +297,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
           disposed ||
           next === null ||
           store.getState().audio.status !== audioBeforePending ||
-          audioStatusSignature(store.getState().audio.status) === audioStatusSignature(next)
+          audioStatusEqual(store.getState().audio.status, next)
         )
           return;
         store.getState().audio.setStatus(next);
@@ -340,30 +341,4 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
     hostUnlisten?.();
     startupUnlisten?.();
   };
-}
-
-function audioStatusSignature(status: AudioStatus): string {
-  return JSON.stringify([
-    status.state,
-    status.muteReasons,
-    status.driver,
-    status.inputDevice,
-    status.inputChannel,
-    status.inputChannels,
-    status.outputDevice,
-    status.outputChannels,
-    status.sampleRate,
-    status.bufferSize,
-    status.roundTripMs,
-    status.timelineTick,
-    status.recording,
-    status.midiInputs,
-    status.midiOutputs,
-    status.midiInputActive,
-    status.midiMessages,
-    status.lastMidiNote,
-    status.previewing,
-    status.instrumentPreviewing,
-    status.message,
-  ]);
 }

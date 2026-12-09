@@ -68,8 +68,12 @@ export function MidiVelocityLane(props: MidiVelocityLaneProps) {
         ]),
       );
     };
+    let lastValues: Record<string, number> | null = null;
     const updatePreview = (clientY: number) => {
       const values = valuesAt(clientY);
+      if (lastValues && Object.entries(lastValues).every(([id, value]) => values[id] === value))
+        return;
+      lastValues = values;
       setPreview(values);
       props.onVelocityChange?.(values[note.id] ?? note.velocity);
     };

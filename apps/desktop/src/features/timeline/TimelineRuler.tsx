@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { memo, useMemo, type RefObject } from 'react';
 import type {
   Marker,
   ProjectTimebase,
@@ -41,28 +41,36 @@ interface TimelineRulerProps {
   onSelectMarker: (markerId: string | null) => void;
 }
 
-export function TimelineRuler(props: TimelineRulerProps) {
+export const TimelineRuler = memo(function TimelineRuler(props: TimelineRulerProps) {
   const startGesture = usePointerGesture();
-  const bars: { tick: number; bar: number; end: number; beatTicks: number; numerator: number }[] =
-    [];
-  for (let tick = 0; tick < props.timelineTicks;) {
-    const meter = meterSegment(props.timebase, { tick });
-    const length = meter.beatTicks * meter.numerator;
-    const nextChange = props.timebase.timeSignatureChanges.find(
-      (change) =>
-        change.tick > tick &&
-        (change.numerator !== meter.numerator || change.denominator !== meter.denominator),
-    );
-    const end = Math.min(tick + length, nextChange?.tick ?? Infinity, props.timelineTicks);
-    bars.push({
-      tick,
-      bar: meter.firstBar + Math.floor((tick - meter.tick) / length),
-      end,
-      beatTicks: meter.beatTicks,
-      numerator: meter.numerator,
-    });
-    tick = end;
-  }
+  const bars = useMemo(() => {
+    const bars: {
+      tick: number;
+      bar: number;
+      end: number;
+      beatTicks: number;
+      numerator: number;
+    }[] = [];
+    for (let tick = 0; tick < props.timelineTicks;) {
+      const meter = meterSegment(props.timebase, { tick });
+      const length = meter.beatTicks * meter.numerator;
+      const nextChange = props.timebase.timeSignatureChanges.find(
+        (change) =>
+          change.tick > tick &&
+          (change.numerator !== meter.numerator || change.denominator !== meter.denominator),
+      );
+      const end = Math.min(tick + length, nextChange?.tick ?? Infinity, props.timelineTicks);
+      bars.push({
+        tick,
+        bar: meter.firstBar + Math.floor((tick - meter.tick) / length),
+        end,
+        beatTicks: meter.beatTicks,
+        numerator: meter.numerator,
+      });
+      tick = end;
+    }
+    return bars;
+  }, [props.timebase, props.timelineTicks]);
   const density = timelineGridDensity(props.timebase, props.pixelsPerTick);
   return (
     <>
@@ -310,4 +318,4 @@ export function TimelineRuler(props: TimelineRulerProps) {
       </div>
     </>
   );
-}
+});

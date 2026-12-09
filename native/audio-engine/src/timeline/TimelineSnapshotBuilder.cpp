@@ -32,6 +32,16 @@ constexpr std::size_t kSharedDeviceMidiCapacity = 256;
 /// Enabled sidechain connections grouped by target device.
 using SidechainTargetMap = std::map<juce::String, std::vector<const SidechainSendSpec*>>;
 
+/// Automation lanes of one graph, addressed by the target they drive.
+using AutomationLaneIndex =
+    std::map<std::pair<AutomationTargetKind, juce::String>, const AutomationLaneSpec*>;
+
+AutomationLaneIndex indexAutomationLanes(const ExecutionGraph& graph) {
+    AutomationLaneIndex lanes;
+    for (const auto& lane : graph.automation) lanes.try_emplace({lane.kind, lane.id}, &lane);
+    return lanes;
+}
+
 /// Records the first failure of a parallel phase; later failures are dropped.
 class FirstFailure final {
 public:
@@ -205,11 +215,12 @@ void applyProjectedBypass(InstrumentRuntime* instrument,
         if (auto* rack = instrument->vst3Rack()) rack->setBypassed(vst3->state.bypassed);
 }
 
-AutomationRuntime prepareAutomation(const ExecutionGraph& graph, const PreparedTimeline& prepared,
-                                    AutomationTargetKind kind, const juce::String& id);
+AutomationRuntime prepareAutomation(const AutomationLaneIndex& lanes,
+                                    const PreparedTimeline& prepared, AutomationTargetKind kind,
+                                    const juce::String& id);
 
 /// Creates the mixer routes feeding every prepared auxiliary input.
-bool appendSidechainRoutes(const ExecutionGraph& graph, PreparedTimeline& prepared,
+bool appendSidechainRoutes(const AutomationLaneIndex& lanes, PreparedTimeline& prepared,
                            PluginChain& chain, const std::vector<SidechainAlignment>& entries,
                            juce::String& error) {
     for (const auto& entry : entries) {
@@ -227,7 +238,7 @@ bool appendSidechainRoutes(const ExecutionGraph& graph, PreparedTimeline& prepar
             route->gain.store(juce::Decibels::decibelsToGain(static_cast<float>(send->levelDb)));
             route->audible = !source.muted;
             route->levelAutomation = prepareAutomation(
-                graph, prepared, AutomationTargetKind::sidechainSendLevel, send->id);
+                lanes, prepared, AutomationTargetKind::sidechainSendLevel, send->id);
             if (!prepareRouteDelay(route->delay, entry.alignedLatency - source.routeLatencySamples,
                                    error))
                 return false;
@@ -280,11 +291,12 @@ AutomationRuntime prepareLane(const AutomationLaneSpec& lane, const PreparedTime
     return runtime;
 }
 
-AutomationRuntime prepareAutomation(const ExecutionGraph& graph, const PreparedTimeline& prepared,
+AutomationRuntime prepareAutomation(const AutomationLaneIndex& lanes,
+                                    const PreparedTimeline& prepared,
                                     const AutomationTargetKind kind, const juce::String& id) {
-    for (const auto& lane : graph.automation)
-        if (lane.kind == kind && lane.id == id) return prepareLane(lane, prepared);
-    return {};
+    const auto found = lanes.find({kind, id});
+    if (found == lanes.end()) return {};
+    return prepareLane(*found->second, prepared);
 }
 
 bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prepared,
@@ -657,6 +669,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     }
 
     const auto structureStart = Clock::now();
+    const auto lanes = indexAutomationLanes(graph);
     for (const auto& trackSpec : graph.tracks) {
         auto track = std::make_unique<Track>();
         track->runtime = std::make_unique<TrackRuntime>();
@@ -670,10 +683,6 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         track->runtime->midiChannel = trackSpec.midiInput.channel.has_value()
                                           ? static_cast<int>(*trackSpec.midiInput.channel)
                                           : 0;
-        track->runtime->key =
-            engine.graphRegistry.access([&track](ControlGraphRegistry::State& graphs) {
-                return graphs.trackKeys.keyFor(track->id);
-            });
         track->runtime->gainDb.store(static_cast<float>(trackSpec.gainDb),
                                      std::memory_order_release);
         track->runtime->pan.store(static_cast<float>(trackSpec.pan), std::memory_order_release);
@@ -686,9 +695,9 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                                              : -1;
 
         track->runtime->volumeAutomation =
-            prepareAutomation(graph, *prepared, AutomationTargetKind::trackVolume, trackSpec.id);
+            prepareAutomation(lanes, *prepared, AutomationTargetKind::trackVolume, trackSpec.id);
         track->runtime->panAutomation =
-            prepareAutomation(graph, *prepared, AutomationTargetKind::trackPan, trackSpec.id);
+            prepareAutomation(lanes, *prepared, AutomationTargetKind::trackPan, trackSpec.id);
 
         track->effects = trackSpec.effects;
         track->instrument = trackSpec.instrument;
@@ -703,11 +712,10 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         track->runtime->mixBuffer.setSize(2, maximumBlockSize, false, true, false);
         track->runtime->processedBuffer.setSize(2, maximumBlockSize, false, true, false);
         track->runtime->trackOutputBuffer.setSize(2, maximumBlockSize, false, true, false);
-        track->runtime->routedOutputBuffer.setSize(2, maximumBlockSize, false, true, false);
-        track->runtime->preFaderOutputBuffer.setSize(2, maximumBlockSize, false, true, false);
-        track->runtime->externalInputBuffer.setSize(2, maximumBlockSize);
         track->runtime->postEffectClipBuffer.setSize(2, maximumBlockSize, false, true, false);
         track->runtime->liveInputBuffer.setSize(2, maximumBlockSize, false, true, false);
+        if (!trackSpec.externalAudioSourceTrackIds.empty())
+            track->runtime->externalInputBuffer.setSize(2, maximumBlockSize, false, true, false);
         prepared->tracks.push_back(std::move(track));
     }
     const auto structureEnd = Clock::now();
@@ -745,6 +753,8 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     // never rebuilds the other.
     std::vector<bool> reuseInstrument(prepared->tracks.size(), false);
     engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
+        for (auto& track : prepared->tracks)
+            track->runtime->key = graphs.trackKeys.keyFor(track->id);
         if (graphs.devicesNeedReprepare || graphs.latestCommitted == nullptr) return;
         for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
             auto& track = *prepared->tracks[index];
@@ -968,7 +978,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
             if (!runtime.effectAlignment.prepare(effectDeviceIds(track->effects),
                                                  alignmentDelays(entries), maximumBlockSize, error))
                 return false;
-            if (!appendSidechainRoutes(graph, *prepared, runtime.effects(), entries, error))
+            if (!appendSidechainRoutes(lanes, *prepared, runtime.effects(), entries, error))
                 return false;
             runtime.pluginDelaySamples = runtime.pluginLatencySamples();
             runtime.routeLatencySamples = sourceLatency + runtime.pluginDelaySamples;
@@ -1076,8 +1086,9 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
                                            const SidechainTargetMap& sendsByTargetDevice,
                                            juce::String& error) {
     auto& mixer = prepared.mixer;
+    const auto lanes = indexAutomationLanes(graph);
     mixer.masterGainAutomation =
-        prepareAutomation(graph, prepared, AutomationTargetKind::masterGain, {});
+        prepareAutomation(lanes, prepared, AutomationTargetKind::masterGain, {});
     const auto blockSize = prepared.preparedBlockSize;
     const auto sampleRate = prepared.outputSampleRate;
     mixer.masterInput.setSize(2, blockSize);
@@ -1092,9 +1103,9 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         bus->id = spec.id;
         bus->effectSpecs = spec.effects;
         bus->gainAutomation =
-            prepareAutomation(graph, prepared, AutomationTargetKind::busGain, spec.id);
+            prepareAutomation(lanes, prepared, AutomationTargetKind::busGain, spec.id);
         bus->panAutomation =
-            prepareAutomation(graph, prepared, AutomationTargetKind::busPan, spec.id);
+            prepareAutomation(lanes, prepared, AutomationTargetKind::busPan, spec.id);
         bus->gainDb.store(static_cast<float>(spec.gainDb));
         bus->pan.store(static_cast<float>(spec.pan));
         bus->linearBalance = spec.panLaw == "linearBalance";
@@ -1181,7 +1192,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         route->allowLowLatencyBypass = allowLowLatencyBypass;
         route->sendId = sendId;
         route->levelAutomation =
-            prepareAutomation(graph, prepared, AutomationTargetKind::sendLevel, sendId);
+            prepareAutomation(lanes, prepared, AutomationTargetKind::sendLevel, sendId);
         if (destination != nullptr) {
             destination->hasInput = true;
             destination->hasAudibleInput = destination->hasAudibleInput || audible;
@@ -1250,7 +1261,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         if (!bus.effectAlignment.prepare(effectDeviceIds(bus.effectSpecs), alignmentDelays(entries),
                                          blockSize, error))
             return false;
-        if (!appendSidechainRoutes(graph, prepared, *bus.effects, entries, error)) return false;
+        if (!appendSidechainRoutes(lanes, prepared, *bus.effects, entries, error)) return false;
     }
     for (auto& bus : mixer.buses) {
         const auto* spec = busSpec(bus->id);
@@ -1271,7 +1282,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         if (!mixer.masterEffectAlignment.prepare(effectDeviceIds(mixer.masterEffectSpecs),
                                                  alignmentDelays(entries), blockSize, error))
             return false;
-        if (!appendSidechainRoutes(graph, prepared, *mixer.masterEffects, entries, error))
+        if (!appendSidechainRoutes(lanes, prepared, *mixer.masterEffects, entries, error))
             return false;
     }
     for (auto& route : mixer.trackRoutes) {
@@ -1306,6 +1317,11 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
     }
     for (auto& track : prepared.tracks) {
         auto& runtime = *track->runtime;
+        // Buffers that only some routing configurations read.
+        if (runtime.needsRoutedOutput)
+            runtime.routedOutputBuffer.setSize(2, blockSize, false, true, false);
+        if (runtime.needsPreFaderOutput)
+            runtime.preFaderOutputBuffer.setSize(2, blockSize, false, true, false);
         if (runtime.postEffectCompensationDelaySamples + runtime.timelinePdcDelaySamples +
                 prepared.preparedBlockSize >=
             std::numeric_limits<int>::max()) {

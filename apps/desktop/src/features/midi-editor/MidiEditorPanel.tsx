@@ -34,6 +34,7 @@ import { useMidiEditorViewport } from '@/features/midi-editor/hooks/useMidiEdito
 import { useMidiPreview } from '@/features/midi-editor/hooks/useMidiPreview';
 import { useNoteDrag } from '@/features/midi-editor/hooks/useNoteDrag';
 import { useNoteEditing } from '@/features/midi-editor/hooks/useNoteEditing';
+import { usePitchHover } from '@/features/midi-editor/hooks/usePitchHover';
 import {
   matchMidiClipChangeHighlight,
   useChangeHighlight,
@@ -88,7 +89,7 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
   const editorRef = useRef<HTMLDivElement>(null);
   const [snap, setSnap] = useState<SnapGrid>('1/16');
   const [lastUsedVelocity, setLastUsedVelocity] = useState(96);
-  const [hoverPitch, setHoverPitch] = useState<number | null>(null);
+  const { rollRef, setHoverPitch } = usePitchHover();
   const [tool, setTool] = useState<MidiEditorTool>('pointer');
   const [previewEnabled, setPreviewEnabled] = useState(true);
   const [marquee, setMarquee] = useState<{
@@ -126,27 +127,38 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
   const canvasWidth = LANE_LABEL_WIDTH + laneWidth;
   const snapTicks = snapGridTicks(snap, arrangement.timebase);
   const clipStartTick = clip?.startTick ?? 0;
-  const snapLocalTick = (tick: number, start: number, gridTicks: number) =>
-    snap === 'bar'
-      ? Math.max(0, snapToBar(start + tick, arrangement.timebase) - start)
-      : snapClipTick(tick, start, gridTicks);
-  /** Snaps a clip-local tick to the grid, or keeps it free while Alt is held. */
-  const placeTick = (tick: number, free: boolean) =>
-    free ? Math.max(0, Math.round(tick)) : snapLocalTick(tick, clipStartTick, snapTicks);
-  const barLineTicks = musicalGridTicks(
-    clipStartTick,
-    clipStartTick + visibleTicks,
-    'bar',
-    arrangement.timebase,
-  ).map((tick) => tick - clipStartTick);
-  const beatLineTicks = showsBeatGrid(beatTicks * pixelsPerTick)
-    ? musicalGridTicks(
+  const placeTick = useCallback(
+    (tick: number, free: boolean) => {
+      if (free) return Math.max(0, Math.round(tick));
+      if (snap === 'bar')
+        return Math.max(0, snapToBar(clipStartTick + tick, arrangement.timebase) - clipStartTick);
+      return snapClipTick(tick, clipStartTick, snapTicks);
+    },
+    [arrangement.timebase, clipStartTick, snap, snapTicks],
+  );
+  const barLineTicks = useMemo(
+    () =>
+      musicalGridTicks(
         clipStartTick,
         clipStartTick + visibleTicks,
-        'beat',
+        'bar',
         arrangement.timebase,
-      ).map((tick) => tick - clipStartTick)
-    : [];
+      ).map((tick) => tick - clipStartTick),
+    [arrangement.timebase, clipStartTick, visibleTicks],
+  );
+  const showBeats = showsBeatGrid(beatTicks * pixelsPerTick);
+  const beatLineTicks = useMemo(
+    () =>
+      showBeats
+        ? musicalGridTicks(
+            clipStartTick,
+            clipStartTick + visibleTicks,
+            'beat',
+            arrangement.timebase,
+          ).map((tick) => tick - clipStartTick)
+        : [],
+    [arrangement.timebase, clipStartTick, showBeats, visibleTicks],
+  );
   const subdivisionLineTicks = useMemo(() => {
     if (snapTicks <= 0) return [];
     const pixelsPerSubdivision = snapTicks * pixelsPerTick;
@@ -237,6 +249,38 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
     setNoteContextMenu,
   ]);
 
+  const noteBox = useCallback(
+    (note: MidiNote): CSSProperties => ({
+      left: note.startTick * pixelsPerTick,
+      top: pitchRowTop(note.note, rowHeight),
+      width: Math.max(4, note.durationTicks * pixelsPerTick),
+      height: rowHeight - 1,
+      opacity: Math.max(0.45, 0.4 + (note.velocity / 127) * 0.6),
+    }),
+    [pixelsPerTick, rowHeight],
+  );
+  // While a drag is shown, the dragged note names where it lands: pitch and
+  // start for a move, length for a resize.
+  const draggedNote = dragging?.awaitingCanonical
+    ? undefined
+    : dragging?.previewNotes[dragging.noteId];
+  const dragReadout = useMemo(
+    () =>
+      dragging && draggedNote
+        ? {
+            text:
+              dragging.mode === 'move'
+                ? `${midiNoteName(draggedNote.note)} · ${formatMusicalPosition(clipStartTick + draggedNote.startTick, arrangement.timebase)}`
+                : formatMusicalLength(draggedNote.durationTicks, arrangement.timebase),
+            style: {
+              left: draggedNote.startTick * pixelsPerTick,
+              top: Math.max(0, pitchRowTop(draggedNote.note, rowHeight) - 18),
+            },
+          }
+        : null,
+    [arrangement.timebase, clipStartTick, draggedNote, dragging, pixelsPerTick, rowHeight],
+  );
+
   if (!clip) {
     return (
       <div className={styles.empty} aria-label="MIDI Editor">
@@ -246,31 +290,6 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
   }
 
   const notes = editing.notes;
-  const noteBox = (note: MidiNote): CSSProperties => ({
-    left: note.startTick * pixelsPerTick,
-    top: pitchRowTop(note.note, rowHeight),
-    width: Math.max(4, note.durationTicks * pixelsPerTick),
-    height: rowHeight - 1,
-    opacity: Math.max(0.45, 0.4 + (note.velocity / 127) * 0.6),
-  });
-  // While a drag is shown, the dragged note names where it lands: pitch and
-  // start for a move, length for a resize.
-  const draggedNote = dragging?.awaitingCanonical
-    ? undefined
-    : dragging?.previewNotes[dragging.noteId];
-  const dragReadout =
-    dragging && draggedNote
-      ? {
-          text:
-            dragging.mode === 'move'
-              ? `${midiNoteName(draggedNote.note)} · ${formatMusicalPosition(clipStartTick + draggedNote.startTick, arrangement.timebase)}`
-              : formatMusicalLength(draggedNote.durationTicks, arrangement.timebase),
-          style: {
-            left: draggedNote.startTick * pixelsPerTick,
-            top: Math.max(0, pitchRowTop(draggedNote.note, rowHeight) - 18),
-          },
-        }
-      : null;
 
   return (
     <div
@@ -324,12 +343,11 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
           </div>
         </div>
         <div ref={laneViewportRef} className={styles.laneViewport} data-midi-pitch-viewport>
-          <div className={styles.roll} style={{ width: canvasWidth }}>
+          <div ref={rollRef} className={styles.roll} style={{ width: canvasWidth }}>
             <PianoKeyboard
               pitches={pitchRows}
               rowHeight={rowHeight}
               laneHeight={laneHeight}
-              hoverPitch={hoverPitch}
               instrumentSettings={instrumentSettings}
               onNoteOn={previewNoteOn}
               onNoteOff={previewNoteOff}
@@ -340,8 +358,7 @@ export const MidiEditorPanel = memo(function MidiEditorPanel() {
               laneWidth={laneWidth}
               pixelsPerTick={pixelsPerTick}
               rowHeight={rowHeight}
-              hoverPitch={hoverPitch}
-              setHoverPitch={setHoverPitch}
+              onHoverPitch={setHoverPitch}
               tool={tool}
               setNoteContextMenu={editing.setNoteContextMenu}
               editorRef={editorRef}
