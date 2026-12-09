@@ -85,6 +85,7 @@ bool CrashBreadcrumb::install(const juce::String& path) {
     buffer = static_cast<std::byte*>(view);
 #endif
     std::memset(buffer, 0, kBufferBytes);
+    lastWrittenLength = 0;
     owner.store(0, std::memory_order_relaxed);
     return true;
 }
@@ -92,6 +93,7 @@ bool CrashBreadcrumb::install(const juce::String& path) {
 void CrashBreadcrumb::uninstall() noexcept {
     if (buffer == nullptr) return;
     std::memset(buffer, 0, kBufferBytes);
+    lastWrittenLength = 0;
 #if JUCE_WINDOWS
     UnmapViewOfFile(buffer);
     if (mappingHandle != nullptr) CloseHandle(static_cast<HANDLE>(mappingHandle));
@@ -131,14 +133,16 @@ void CrashBreadcrumb::end(const std::uintptr_t token, const bool exclusive) noex
     if (!exclusive) {
         if (writer.test_and_set(std::memory_order_acquire)) return;
         if (owner.load(std::memory_order_relaxed) == token) {
-            std::memset(buffer, 0, kBufferBytes);
+            std::memset(buffer, 0, lastWrittenLength);
+            lastWrittenLength = 0;
             owner.store(0, std::memory_order_relaxed);
         }
         writer.clear(std::memory_order_release);
         return;
     }
     if (owner.load(std::memory_order_relaxed) == token) {
-        std::memset(buffer, 0, kBufferBytes);
+        std::memset(buffer, 0, lastWrittenLength);
+        lastWrittenLength = 0;
         owner.store(0, std::memory_order_relaxed);
     }
     writer.clear(std::memory_order_release);
@@ -147,10 +151,13 @@ void CrashBreadcrumb::end(const std::uintptr_t token, const bool exclusive) noex
 void CrashBreadcrumb::writeLocked(const std::string_view payload) noexcept {
     if (payload.size() >= kBufferBytes) {
         std::memset(buffer, 0, kBufferBytes);
+        lastWrittenLength = 0;
         return;
     }
     std::memcpy(buffer, payload.data(), payload.size());
-    std::memset(buffer + payload.size(), 0, kBufferBytes - payload.size());
+    if (payload.size() < lastWrittenLength)
+        std::memset(buffer + payload.size(), 0, lastWrittenLength - payload.size());
+    lastWrittenLength = payload.size();
 }
 
 CrashBreadcrumb* activeCrashBreadcrumb() noexcept {

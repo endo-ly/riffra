@@ -56,7 +56,6 @@ public:
     void releaseResources() override { thread.removeTimeSliceClient(this); }
     void setNextReadPosition(juce::int64 position) override {
         nextPosition.store(position, std::memory_order_release);
-        thread.moveToFrontOfQueue(this);
     }
     juce::int64 getNextReadPosition() const override {
         return nextPosition.load(std::memory_order_acquire);
@@ -74,7 +73,6 @@ public:
     }
 
     void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override {
-        info.clearActiveBufferRegion();
         const auto position = getNextReadPosition();
         const auto available = static_cast<int>(std::min<juce::int64>(
             info.numSamples, std::max<juce::int64>(0, reader->lengthInSamples - position)));
@@ -85,7 +83,9 @@ public:
             const auto chunkOffset = static_cast<int>(frame % kChunkSamples);
             const auto count = std::min(available - offset, kChunkSamples - chunkOffset);
             const auto slot = static_cast<int>(chunk % (capacity / kChunkSamples));
-            if (tags[slot].load(std::memory_order_acquire) == chunk) {
+            if (tags[slot].load(std::memory_order_acquire) != chunk) {
+                info.buffer->clear(info.startSample + offset, count);
+            } else {
                 auto* const left = info.buffer->getWritePointer(0, info.startSample + offset);
                 auto* const right = hasRightChannel
                                         ? info.buffer->getWritePointer(1, info.startSample + offset)
@@ -103,6 +103,8 @@ public:
             }
             offset += count;
         }
+        if (available < info.numSamples)
+            info.buffer->clear(info.startSample + available, info.numSamples - available);
         nextPosition.store(position + info.numSamples, std::memory_order_release);
     }
 

@@ -48,6 +48,8 @@ private:
     int fileDescriptor = -1;
 #endif
     std::byte* buffer = nullptr;
+    /// Bytes of `buffer` that hold the current payload; the rest is zero.
+    std::size_t lastWrittenLength = 0;
     std::atomic_flag writer{};
     std::atomic<std::uintptr_t> owner{0};
 };

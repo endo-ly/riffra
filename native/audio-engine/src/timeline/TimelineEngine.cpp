@@ -24,8 +24,9 @@ float fadeEnvelope(const float progress, const int fadeShape) noexcept {
 TimelineEngine::TimelineEngine(const bool offline)
     : offlineMode(offline),
       pool(std::make_unique<TrackProcessingPool>(
-          std::max(0, static_cast<int>(std::thread::hardware_concurrency()) - 2),
-          offline ? std::chrono::microseconds{0} : TrackProcessingPool::realtimeStagePollBudget)),
+          std::max(0, static_cast<int>(std::thread::hardware_concurrency()) - (offline ? 1 : 2)),
+          offline ? std::chrono::microseconds{0} : TrackProcessingPool::realtimeStagePollBudget,
+          !offline)),
       recordingCapture(std::make_unique<RecordingCaptureRuntime>()) {
     if (!offlineMode) readAheadThread.startThread();
     publishFrame(realtime);
@@ -44,6 +45,7 @@ TimelineEngine::~TimelineEngine() {
 
 void TimelineEngine::closeTrackLoadWindow() noexcept {
     if (realtime.graph == nullptr) return;
+    pool->invalidateDispatchOrder();
     for (const auto& track : realtime.graph->tracks) {
         auto& runtime = *track->runtime;
         const auto average = runtime.windowProcessingCount == 0
@@ -506,6 +508,7 @@ void TimelineEngine::publishGraph(RealtimeState& state, PreparedTimeline* const 
     state.publishedMasterGainDb = graph->masterGainDb;
     ++state.discontinuity;
     ++state.graphPublishCount;
+    pool->invalidateDispatchOrder();
     applyLowLatencyMonitoring(state);
 }
 

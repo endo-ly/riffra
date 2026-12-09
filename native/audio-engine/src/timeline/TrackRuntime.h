@@ -31,6 +31,25 @@ struct TrackMeterSnapshot final {
     float rmsRight = 0.0f;
 };
 
+struct ChannelLevels final {
+    float peak = 0.0f;
+    float rms = 0.0f;
+};
+
+/// Peak and RMS of one channel, measured in a single scan.
+[[nodiscard]] inline ChannelLevels measureChannelLevels(const float* const samples,
+                                                        const int sampleCount) noexcept {
+    if (sampleCount <= 0) return {};
+    float peak = 0.0f;
+    double sumSquares = 0.0;
+    for (int index = 0; index < sampleCount; ++index) {
+        const auto value = samples[index];
+        peak = std::max(peak, std::abs(value));
+        sumSquares += static_cast<double>(value) * value;
+    }
+    return {peak, static_cast<float>(std::sqrt(sumSquares / static_cast<double>(sampleCount)))};
+}
+
 /// Holds the largest block meter values until the telemetry thread consumes them.
 /// The audio thread only performs atomic peak-holds; no audio buffer is shared
 /// with the control or telemetry threads.
@@ -160,7 +179,7 @@ public:
 
     void prepareTimelineInputDelay(const int samples) {
         timelineInputDelaySamples = std::max(0, samples);
-        timelineInputDelayBuffer.setSize(2, timelineInputDelaySamples + 1, false, true, false);
+        timelineInputDelayBuffer.setSize(2, timelineInputDelaySamples, false, true, false);
         resetTimelineInputDelay();
     }
 
@@ -173,16 +192,21 @@ public:
         }
         if (!active || timelineInputDelaySamples == 0) return;
 
-        const auto bufferSize = timelineInputDelayBuffer.getNumSamples();
-        for (int sample = 0; sample < sampleCount; ++sample) {
-            const auto read = (timelineInputDelayWritePosition + 1) % bufferSize;
+        const auto size = timelineInputDelayBuffer.getNumSamples();
+        auto time = timelineInputDelayWritePosition;
+        for (int offset = 0; offset < sampleCount;) {
+            const auto count = std::min(sampleCount - offset, size - time);
             for (int channel = 0; channel < 2; ++channel) {
-                const auto value = input.getSample(channel, sample);
-                timelineInputDelayBuffer.setSample(channel, timelineInputDelayWritePosition, value);
-                input.setSample(channel, sample, timelineInputDelayBuffer.getSample(channel, read));
+                auto* const samples = input.getWritePointer(channel, offset);
+                auto* const ring = timelineInputDelayBuffer.getWritePointer(channel, time);
+                // The slot read here holds the sample from one delay length ago.
+                std::swap_ranges(samples, samples + count, ring);
             }
-            timelineInputDelayWritePosition = read;
+            time += count;
+            if (time >= size) time = 0;
+            offset += count;
         }
+        timelineInputDelayWritePosition = time;
     }
 
     void resetTimelineInputDelay() noexcept {

@@ -30,7 +30,7 @@ bool PluginChainAlignment::prepare(const std::vector<juce::String>& deviceIds,
         Delay delay;
         delay.deviceId = deviceId;
         delay.samples = samples;
-        delay.ring.setSize(2, samples + 1, false, true, false);
+        delay.ring.setSize(2, samples, false, true, false);
         delay.ring.clear();
         totalDelaySamples += samples;
         deviceDelayIndices[static_cast<std::size_t>(device - deviceIds.begin())] =
@@ -63,15 +63,22 @@ const float* const* PluginChainAlignment::delayedDeviceInput(const std::size_t d
     if (delayIndex < 0) return nullptr;
     auto& delay = delays[static_cast<std::size_t>(delayIndex)];
     const auto ringSize = delay.ring.getNumSamples();
-    for (int sample = 0; sample < sampleCount; ++sample) {
-        const auto read = (delay.position + 1) % ringSize;
+    auto time = delay.position;
+    for (int offset = 0; offset < sampleCount;) {
+        const auto count = std::min(sampleCount - offset, ringSize - time);
         for (int channel = 0; channel < 2; ++channel) {
-            const auto source = channelCount > 1 ? channel : 0;
-            delay.ring.setSample(channel, delay.position, channels[source][sample]);
-            delayedInputBuffer.setSample(channel, sample, delay.ring.getSample(channel, read));
+            const auto* const input = channels[channelCount > 1 ? channel : 0] + offset;
+            auto* const ring = delay.ring.getWritePointer(channel, time);
+            auto* const delayed = delayedInputBuffer.getWritePointer(channel, offset);
+            // The slot read here holds the sample from one delay length ago.
+            juce::FloatVectorOperations::copy(delayed, ring, count);
+            juce::FloatVectorOperations::copy(ring, input, count);
         }
-        delay.position = read;
+        time += count;
+        if (time >= ringSize) time = 0;
+        offset += count;
     }
+    delay.position = time;
     return delayedInputBuffer.getArrayOfReadPointers();
 }
 

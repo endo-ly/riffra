@@ -11,9 +11,20 @@ ContractReader::ContractReader(const juce::var& value, juce::String objectPath,
                                const std::initializer_list<const char*> expected,
                                juce::String& errorMessage)
     : source(value), path(std::move(objectPath)), error(errorMessage) {
-    expectedKeys.reserve(expected.size());
-    for (const auto* key : expected) expectedKeys.emplace_back(key);
+    if (expected.size() > expectedKeys.size()) {
+        if (error.isEmpty()) error = path + ": reader declares too many keys";
+        return;
+    }
+    expectedKeyCount = expected.size();
+    std::size_t index = 0;
+    for (const auto* key : expected) expectedKeys[index++] = juce::Identifier(key);
     if (!source.isObject() && error.isEmpty()) error = path + ": expected object";
+}
+
+const juce::Identifier* ContractReader::declaredKey(const char* key) const noexcept {
+    for (std::size_t index = 0; index < expectedKeyCount; ++index)
+        if (expectedKeys[index] == juce::StringRef(key)) return &expectedKeys[index];
+    return nullptr;
 }
 
 juce::String ContractReader::fieldPath(const char* key) const {
@@ -27,13 +38,13 @@ bool ContractReader::fail(const char* key, const juce::String& message) {
 
 bool ContractReader::read(const char* key, juce::var& output) {
     if (!error.isEmpty()) return false;
-    const juce::Identifier identifier(key);
-    if (std::find(expectedKeys.begin(), expectedKeys.end(), identifier) == expectedKeys.end())
-        return fail(key, "reader did not declare this key");
-    const auto* object = source.getDynamicObject();
-    if (object == nullptr || !object->hasProperty(identifier))
-        return fail(key, "missing required key");
-    output = object->getProperty(identifier);
+    const auto* const declared = declaredKey(key);
+    if (declared == nullptr) return fail(key, "reader did not declare this key");
+    const auto* const object = source.getDynamicObject();
+    const auto* const found =
+        object != nullptr ? object->getProperties().getVarPointer(*declared) : nullptr;
+    if (found == nullptr) return fail(key, "missing required key");
+    output = *found;
     return true;
 }
 
@@ -201,14 +212,18 @@ bool ContractReader::finish() {
     const auto* object = source.getDynamicObject();
     if (object == nullptr) return false;
     const auto& properties = object->getProperties();
+    if (properties.size() == static_cast<int>(expectedKeyCount)) return true;
+    const auto declared = [this](const juce::Identifier& name) {
+        return std::find(expectedKeys.begin(), expectedKeys.begin() + expectedKeyCount, name) !=
+               expectedKeys.begin() + expectedKeyCount;
+    };
     for (int index = 0; index < properties.size(); ++index) {
         const auto name = properties.getName(index);
-        if (std::find(expectedKeys.begin(), expectedKeys.end(), name) == expectedKeys.end()) {
-            if (error.isEmpty())
-                error = (path.isEmpty() ? name.toString() : path + "." + name.toString()) +
-                        ": unknown key";
-            return false;
-        }
+        if (declared(name)) continue;
+        if (error.isEmpty())
+            error =
+                (path.isEmpty() ? name.toString() : path + "." + name.toString()) + ": unknown key";
+        return false;
     }
     return true;
 }

@@ -157,9 +157,12 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
         for (int channel = 0; channel < numInputChannels; ++channel) {
             if (!timelineEngine.monitoringInputChannel(channel)) continue;
             monitoringActive = true;
-            monitoredInputPeak = std::max(monitoredInputPeak,
-                                          peakForInput(inputChannelData[channel],
-                                                       inputChannelData[channel] != selectedInput));
+            if (inputChannelData[channel] == selectedInput) {
+                monitoredInputPeak = std::max(monitoredInputPeak, rawInputPeak);
+                continue;
+            }
+            monitoredInputPeak =
+                std::max(monitoredInputPeak, peakForInput(inputChannelData[channel], true));
         }
     }
     // An auditioned effect plays the selected input, so it is monitored like a Track route.
@@ -184,9 +187,6 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
     const auto activeMuteReasons = getMuteReasons();
     if (activeMuteReasons != 0u) {
         previewEngine.applyPendingCommands(activeSampleRate.load(std::memory_order_acquire), true);
-        for (int channel = 0; channel < numOutputChannels; ++channel)
-            if (outputChannelData[channel] != nullptr)
-                juce::FloatVectorOperations::clear(outputChannelData[channel], numSamples);
         const auto graphMayRunWhileMuted =
             (activeMuteReasons & ~muteReasonBit(MuteReason::UserEmergency)) == 0u;
         if (graphMayRunWhileMuted)
@@ -210,9 +210,6 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
         previewEngine.applyCommand(panic, activeSampleRate.load(std::memory_order_acquire));
         previewEngine.applyPendingCommands(activeSampleRate.load(std::memory_order_acquire), true);
         timelineEngine.panicActiveGraph();
-        for (int channel = 0; channel < numOutputChannels; ++channel)
-            if (outputChannelData[channel] != nullptr)
-                juce::FloatVectorOperations::clear(outputChannelData[channel], numSamples);
         silenceAndCommit(outputChannelData, numOutputChannels, numSamples, rawInputPeak,
                          projectEpoch);
         recordDuration();
@@ -245,22 +242,50 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
     rigEngine.mix(inputChannelData, numInputChannels, outputChannelData, numOutputChannels,
                   numSamples, activeSampleRate.load(std::memory_order_acquire));
 
-    for (int sample = 0; sample < numSamples; ++sample) {
-        if (currentGainLinear < target)
-            currentGainLinear = std::min(target, currentGainLinear + fadeStep);
-        else
-            currentGainLinear = target;
+    if (currentGainLinear == target) {
         for (int channel = 0; channel < numOutputChannels; ++channel) {
-            const auto* input = outputChannelData[channel];
-            auto value = input != nullptr ? input[sample] : 0.0f;
-            if (!std::isfinite(value)) {
-                value = 0.0f;
+            auto* const samples = outputChannelData[channel];
+            if (samples == nullptr) continue;
+            std::uint64_t invalid = 0;
+            float peak = 0.0f;
+            for (int sample = 0; sample < numSamples; ++sample) {
+                const auto value = samples[sample];
+                if (!std::isfinite(value)) {
+                    ++invalid;
+                    continue;
+                }
+                peak = std::max(peak, std::abs(value));
+            }
+            blockPreLimiterPeak = std::max(blockPreLimiterPeak, peak);
+            if (invalid == 0) continue;
+            for (int sample = 0; sample < numSamples; ++sample) {
+                if (std::isfinite(samples[sample])) continue;
+                samples[sample] = 0.0f;
                 ++blockInvalidSamples;
             }
-            value *= currentGainLinear;
-            blockPreLimiterPeak = std::max(blockPreLimiterPeak, std::abs(value));
-            if (outputChannelData[channel] != nullptr) outputChannelData[channel][sample] = value;
         }
+    } else {
+        const auto startGain = currentGainLinear;
+        auto nextGain = startGain;
+        for (int sample = 0; sample < numSamples; ++sample)
+            nextGain = nextGain < target ? std::min(target, nextGain + fadeStep) : target;
+        for (int channel = 0; channel < numOutputChannels; ++channel) {
+            auto* const samples = outputChannelData[channel];
+            if (samples == nullptr) continue;
+            auto gain = startGain;
+            for (int sample = 0; sample < numSamples; ++sample) {
+                gain = gain < target ? std::min(target, gain + fadeStep) : target;
+                auto value = samples[sample];
+                if (!std::isfinite(value)) {
+                    value = 0.0f;
+                    ++blockInvalidSamples;
+                }
+                value *= gain;
+                blockPreLimiterPeak = std::max(blockPreLimiterPeak, std::abs(value));
+                samples[sample] = value;
+            }
+        }
+        currentGainLinear = nextGain;
     }
 
     bool limiterReady = limiterPrepared && numOutputChannels > 0 &&
@@ -282,24 +307,26 @@ void AudioRenderPipeline::processBlock(const float* const* inputChannelData,
     }
 
     std::uint64_t blockHardClipSamples = 0;
-    for (int sample = 0; sample < numSamples; ++sample) {
-        for (int channel = 0; channel < numOutputChannels; ++channel) {
-            auto* output = outputChannelData[channel];
-            if (output == nullptr) continue;
-            auto value = output[sample];
+    for (int channel = 0; channel < numOutputChannels; ++channel) {
+        auto* const samples = outputChannelData[channel];
+        if (samples == nullptr) continue;
+        float peak = 0.0f;
+        for (int sample = 0; sample < numSamples; ++sample) {
+            auto value = samples[sample];
             if (!std::isfinite(value)) {
                 value = 0.0f;
                 ++blockInvalidSamples;
             }
             if (std::abs(value) > kLimiterCeiling) ++blockHardClipSamples;
             value = juce::jlimit(-kLimiterCeiling, kLimiterCeiling, value);
-            output[sample] = value;
-            blockOutputPeak = std::max(blockOutputPeak, std::abs(value));
-            if (channel == 0)
-                blockOutputPeakLeft = std::max(blockOutputPeakLeft, std::abs(value));
-            else if (channel == 1)
-                blockOutputPeakRight = std::max(blockOutputPeakRight, std::abs(value));
+            samples[sample] = value;
+            peak = std::max(peak, std::abs(value));
         }
+        blockOutputPeak = std::max(blockOutputPeak, peak);
+        if (channel == 0)
+            blockOutputPeakLeft = peak;
+        else if (channel == 1)
+            blockOutputPeakRight = peak;
     }
 
     float reductionDb = 0.0f;
