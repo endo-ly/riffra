@@ -45,22 +45,31 @@ function lastIndexAtOrBefore<T>(
   return found;
 }
 
-/** Returns the index of the first time-ordered item, such as a beat, at or after `targetSec`. */
-export function findFirstAtOrAfter(
-  items: readonly { readonly t: number }[],
+/** Returns the index of the first sorted item whose timestamp from `timeOf` is at or after `targetSec`. */
+export function findFirstAtOrAfterBy<T>(
+  items: readonly T[],
+  timeOf: (item: T) => number,
   targetSec: number,
 ): number {
   let low = 0;
   let high = items.length;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
-    if (items[mid].t < targetSec) {
+    if (timeOf(items[mid]) < targetSec) {
       low = mid + 1;
     } else {
       high = mid;
     }
   }
   return low;
+}
+
+/** Returns the index of the first time-ordered item, such as a beat, at or after `targetSec`. */
+export function findFirstAtOrAfter(
+  items: readonly { readonly t: number }[],
+  targetSec: number,
+): number {
+  return findFirstAtOrAfterBy(items, (item) => item.t, targetSec);
 }
 
 /** Returns the tempo in effect at `timeSec`. */

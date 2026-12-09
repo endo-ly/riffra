@@ -1,6 +1,6 @@
 import { midiToLabel } from '../../format';
 import type { VisualNote, VisualSnapshot, VisualSustain, VisualTrack } from '../../generated';
-import { findFirstAtOrAfter } from '../../query';
+import { findFirstAtOrAfter, findFirstAtOrAfterBy } from '../../query';
 import type { ColorMode } from '../../types';
 import {
   createTimeAxis,
@@ -268,22 +268,6 @@ function playheadWashGradient(ctx: CanvasRenderingContext2D, width: number): Can
   return gradient;
 }
 
-/** Index of the first sorted item whose start time is at or after `timeSec`. */
-function findFirstStarting<T>(
-  items: readonly T[],
-  timeSec: number,
-  startSec: (item: T) => number,
-): number {
-  let low = 0;
-  let high = items.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (startSec(items[middle]) < timeSec) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
 function drawNotes(
   ctx: CanvasRenderingContext2D,
   cache: PianoRollSnapshotCache,
@@ -295,10 +279,10 @@ function drawNotes(
   const { categoryAlpha, timeline } = TOKENS;
   const notes = cache.notes;
   for (
-    let index = findFirstStarting(
+    let index = findFirstAtOrAfterBy(
       notes,
-      axis.startSec - cache.maxNoteDurationSec,
       (item) => item.note.startSec,
+      axis.startSec - cache.maxNoteDurationSec,
     );
     index < notes.length && notes[index].note.startSec <= axis.endSec;
     index += 1
@@ -343,10 +327,10 @@ function drawSustainLane(
   const sustains = cache.sustains;
 
   for (
-    let index = findFirstStarting(
+    let index = findFirstAtOrAfterBy(
       sustains,
-      axis.startSec - cache.maxSustainDurationSec,
       (sustain) => sustain.startSec,
+      axis.startSec - cache.maxSustainDurationSec,
     );
     index < sustains.length && sustains[index].startSec <= axis.endSec;
     index += 1

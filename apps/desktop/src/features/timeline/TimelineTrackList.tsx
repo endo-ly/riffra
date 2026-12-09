@@ -61,6 +61,7 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
   const { sessionId } = session;
   const { timebase } = arrangement;
   const clipsByTrack = useSession((state) => state.readModel!.clipsByTrack);
+  const midiClipsById = useSession((state) => state.readModel!.midiClipsById);
   const trackTimelines = useMemo(
     () => buildTrackTimelines(clipsByTrack, timebase),
     [clipsByTrack, timebase],
@@ -74,12 +75,11 @@ export function TimelineTrackList(props: TimelineTrackListProps) {
     (clipId: string, append = false) => {
       clearSelectedRange();
       selectClip(clipId, append);
-      const selectedMidiClip = arrangement.midiClips.find((clip) => clip.id === clipId);
-      if (selectedMidiClip && !append && lowerView === 'midiEditor') {
+      if (midiClipsById.has(clipId) && !append && lowerView === 'midiEditor') {
         keepMidiClipVisible(clipId);
       }
     },
-    [arrangement.midiClips, clearSelectedRange, keepMidiClipVisible, lowerView, selectClip],
+    [clearSelectedRange, keepMidiClipVisible, lowerView, midiClipsById, selectClip],
   );
   const handleOpenMidiEditor = useCallback(
     (clip: MidiClip) => openMidiEditor(clip.id),

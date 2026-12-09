@@ -1,11 +1,5 @@
 import { useSessionCommand } from '@/session/hooks/useSessionCommand';
-import type {
-  ArrangementMutationResult,
-  AutomationLane,
-  EffectOwner,
-  MixBus,
-  MixBusKind,
-} from '@/model/generated';
+import type { ArrangementMutationResult, EffectOwner, MixBus, MixBusKind } from '@/model/generated';
 import { useSession, useSessionContext } from '@/session/session-context';
 import { useShallow } from 'zustand/react/shallow';
 import { selectMissingDeviceIds } from '@/session/selectors';
@@ -14,6 +8,7 @@ import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
 import { useMemo, useState } from 'react';
 import { MixdownDialog } from '@/features/render/MixdownDialog';
+import { indexMixer } from './model/mixer-index';
 import styles from './Mixer.module.css';
 import { MixerBusChannelStrip } from './MixerBusChannelStrip';
 import { MixerMasterChannelStrip } from './MixerMasterChannelStrip';
@@ -52,32 +47,11 @@ export function MixerPanel() {
     openDevices();
   };
   const { arrangement } = session;
-  const { trackLanes, busNames, sendCounts, automatedBusIds, busesByKind } = useMemo(() => {
-    const trackLanes = new Map<string, { volume?: AutomationLane; pan?: AutomationLane }>();
-    const automatedBusIds = new Set<string>();
-    for (const lane of arrangement.automationLanes) {
-      if (lane.target.kind === 'trackMix') {
-        const lanes = trackLanes.get(lane.target.trackId) ?? {};
-        lanes[lane.target.parameter] = lane;
-        trackLanes.set(lane.target.trackId, lanes);
-      } else if (lane.target.kind === 'busMix') {
-        automatedBusIds.add(lane.target.busId);
-      }
-    }
-    const sendCounts = new Map<string, number>();
-    for (const send of arrangement.mixer.sends)
-      sendCounts.set(send.trackId, (sendCounts.get(send.trackId) ?? 0) + 1);
-    return {
-      trackLanes,
-      busNames: new Map(arrangement.mixer.buses.map((bus) => [bus.id, bus.name])),
-      sendCounts,
-      automatedBusIds,
-      busesByKind: {
-        group: arrangement.mixer.buses.filter((bus) => bus.kind === 'group'),
-        return: arrangement.mixer.buses.filter((bus) => bus.kind === 'return'),
-      },
-    };
-  }, [arrangement.automationLanes, arrangement.mixer.buses, arrangement.mixer.sends]);
+  const tracksById = useSession((state) => state.readModel!.tracksById);
+  const { trackLanes, busNames, sendCounts, automatedBusIds, busesByKind } = useMemo(
+    () => indexMixer(arrangement.automationLanes, arrangement.mixer.buses, arrangement.mixer.sends),
+    [arrangement.automationLanes, arrangement.mixer.buses, arrangement.mixer.sends],
+  );
   const [routingTrackId, setRoutingTrackId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [mixdownOpen, setMixdownOpen] = useState(false);
@@ -98,7 +72,7 @@ export function MixerPanel() {
       setBusy(false);
     }
   };
-  const routingTrack = arrangement.tracks.find((track) => track.id === routingTrackId);
+  const routingTrack = routingTrackId ? tracksById.get(routingTrackId) : undefined;
 
   return (
     <div className={styles.panel} aria-label="Mixer" data-mixer-panel>

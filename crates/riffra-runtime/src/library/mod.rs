@@ -151,78 +151,81 @@ pub fn sync_session(
     upsert_entry(&connection, &project, MetadataUpdate::Replace)
 }
 
-pub fn sync_plugins(data_root: &Path, plugins: &[PluginEntry]) -> Result<(), String> {
+fn with_upsert_transaction(
+    data_root: &Path,
+    write: impl FnOnce(&mut rusqlite::Statement<'_>) -> Result<(), String>,
+) -> Result<(), String> {
     let mut connection = open(data_root)?;
     let transaction = connection
         .transaction()
         .map_err(|error| format!("Library index transaction could not start: {error}"))?;
-    let mut statement = transaction
-        .prepare(UPSERT_ENTRY_SQL)
-        .map_err(|error| format!("Library entry could not be prepared: {error}"))?;
-    for plugin in plugins {
-        upsert_library_entry(
-            &mut statement,
-            &LibraryAsset {
-                id: format!("plugin:{}", plugin.id),
-                name: plugin.name.clone(),
-                kind: "plugin".into(),
-                path: Some(plugin.path.clone()),
-                tag: plugin.vendor.clone(),
-                note: plugin.version.clone(),
-                created_at_ms: plugin.modified_at_ms,
-                updated_at_ms: plugin.modified_at_ms,
-                stability: plugin.scan_state.as_str().to_owned(),
-            },
-            MetadataUpdate::Replace,
-        )?;
+    {
+        let mut statement = transaction
+            .prepare(UPSERT_ENTRY_SQL)
+            .map_err(|error| format!("Library entry could not be prepared: {error}"))?;
+        write(&mut statement)?;
     }
-    drop(statement);
     transaction
         .commit()
         .map_err(|error| format!("Library index could not be committed: {error}"))
 }
 
+pub fn sync_plugins(data_root: &Path, plugins: &[PluginEntry]) -> Result<(), String> {
+    with_upsert_transaction(data_root, |statement| {
+        for plugin in plugins {
+            upsert_library_entry(
+                statement,
+                &LibraryAsset {
+                    id: format!("plugin:{}", plugin.id),
+                    name: plugin.name.clone(),
+                    kind: "plugin".into(),
+                    path: Some(plugin.path.clone()),
+                    tag: plugin.vendor.clone(),
+                    note: plugin.version.clone(),
+                    created_at_ms: plugin.modified_at_ms,
+                    updated_at_ms: plugin.modified_at_ms,
+                    stability: plugin.scan_state.as_str().to_owned(),
+                },
+                MetadataUpdate::Replace,
+            )?;
+        }
+        Ok(())
+    })
+}
+
 pub fn sync_recordings(data_root: &Path, recordings: &[RecordingAsset]) -> Result<(), String> {
-    let mut connection = open(data_root)?;
-    let transaction = connection
-        .transaction()
-        .map_err(|error| format!("Library index transaction could not start: {error}"))?;
-    let mut statement = transaction
-        .prepare(UPSERT_ENTRY_SQL)
-        .map_err(|error| format!("Library entry could not be prepared: {error}"))?;
     let indexed_at = now_ms();
-    for recording in recordings {
-        // RecordingCapture is a Capture Domain State, not a Canonical Asset.
-        // Its Library row is a Read Model pointing at the capture; the
-        // canonical Raw/Processed/MIDI outputs are tracked separately as
-        // Canonical Assets of kind Audio/Midi.
-        let recording_id = recording_asset_id(&recording.id);
-        upsert_library_entry(
-            &mut statement,
-            &LibraryAsset {
-                id: recording_id.clone(),
-                name: recording.name.clone(),
-                kind: "recording".into(),
-                path: recording
-                    .processed_path
-                    .clone()
-                    .or_else(|| recording.raw_path.clone()),
-                tag: None,
-                note: recording
-                    .capture
-                    .as_ref()
-                    .and_then(|value| value.source.clone()),
-                created_at_ms: recording.capture.as_ref().map(|value| value.started_at_ms),
-                updated_at_ms: Some(indexed_at),
-                stability: recording.state.clone(),
-            },
-            MetadataUpdate::PreserveExisting,
-        )?;
-    }
-    drop(statement);
-    transaction
-        .commit()
-        .map_err(|error| format!("Library index could not be committed: {error}"))
+    with_upsert_transaction(data_root, |statement| {
+        for recording in recordings {
+            // RecordingCapture is a Capture Domain State, not a Canonical Asset.
+            // Its Library row is a Read Model pointing at the capture; the
+            // canonical Raw/Processed/MIDI outputs are tracked separately as
+            // Canonical Assets of kind Audio/Midi.
+            let recording_id = recording_asset_id(&recording.id);
+            upsert_library_entry(
+                statement,
+                &LibraryAsset {
+                    id: recording_id.clone(),
+                    name: recording.name.clone(),
+                    kind: "recording".into(),
+                    path: recording
+                        .processed_path
+                        .clone()
+                        .or_else(|| recording.raw_path.clone()),
+                    tag: None,
+                    note: recording
+                        .capture
+                        .as_ref()
+                        .and_then(|value| value.source.clone()),
+                    created_at_ms: recording.capture.as_ref().map(|value| value.started_at_ms),
+                    updated_at_ms: Some(indexed_at),
+                    stability: recording.state.clone(),
+                },
+                MetadataUpdate::PreserveExisting,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 pub fn search(data_root: &Path, query: &str) -> Result<Vec<LibraryAsset>, String> {

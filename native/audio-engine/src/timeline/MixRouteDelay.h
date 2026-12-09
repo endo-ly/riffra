@@ -51,18 +51,20 @@ private:
                                                              sampleCount);
             return;
         }
+        auto* const targetLeft = destination.getWritePointer(0);
+        auto* const targetRight = destination.getWritePointer(1);
+        const auto* const inputLeft = source.getReadPointer(0);
+        const auto* const inputRight = source.getReadPointer(1);
+        auto cursor = automation->cursorAt(rangeStart);
         const auto amplitude = automation->isAmplitude();
         const auto blockEnd = rangeStart + sampleCount;
-        for (int channel = 0; channel < 2; ++channel) {
-            auto* const target = destination.getWritePointer(channel);
-            const auto* const input = source.getReadPointer(channel);
-            auto cursor = automation->cursorAt(rangeStart);
-            auto ramp = MixGainRamp{};
-            ramp.restart(cursor, amplitude, rangeStart, blockEnd);
-            for (int sample = 0; sample < sampleCount; ++sample) {
-                if (ramp.expired()) ramp.restart(cursor, amplitude, rangeStart + sample, blockEnd);
-                target[sample] += input[sample] * ramp.next();
-            }
+        auto ramp = MixGainRamp{};
+        ramp.restart(cursor, amplitude, rangeStart, blockEnd);
+        for (int sample = 0; sample < sampleCount; ++sample) {
+            if (ramp.expired()) ramp.restart(cursor, amplitude, rangeStart + sample, blockEnd);
+            const auto sampleGain = ramp.next();
+            targetLeft[sample] += inputLeft[sample] * sampleGain;
+            targetRight[sample] += inputRight[sample] * sampleGain;
         }
     }
 
