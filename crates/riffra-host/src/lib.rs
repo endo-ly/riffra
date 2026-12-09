@@ -16,10 +16,11 @@ mod rig_store;
 
 pub use asset::{
     discard_output_registration, discard_staged_audio_import, ensure_assets_schema,
-    import_midi_asset, import_midi_bytes, load, register, register_derived,
-    registered_render_asset_count, relocate_content_location, remove_render_assets,
-    render_asset_dependents, render_asset_location_owners, resolve_audio_path,
-    resolve_content_location, resolve_content_locations, stage_audio_import, update_metadata,
+    import_midi_asset, import_midi_bytes, library_schema_is_current, load,
+    mark_library_schema_current, register, register_derived, registered_render_asset_count,
+    relocate_content_location, remove_render_assets, render_asset_dependents,
+    render_asset_location_owners, resolve_audio_path, resolve_content_location,
+    resolve_content_locations, stage_audio_import, update_metadata,
 };
 pub use audio_file::{WavMetadata, parse_wav, read_wav_metadata, read_wav_structure};
 pub use data_root::DataRootLease;

@@ -4,7 +4,7 @@ use riffra_core::{
     MonitoringState, TrackInstrument, TrackInstrumentSource, TrackKind, TrackWork, Vst3Plugin,
     WorkState,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Builds a live snapshot from canonical session state and already-resolved resources.
 pub(crate) fn project(
@@ -37,6 +37,20 @@ pub(crate) fn project_graph(
             diagnostics.unavailable_clip_ids.push(clip.id.clone());
         }
     }
+    let mut audio_clips_by_track: HashMap<&str, Vec<&riffra_core::AudioClip>> = HashMap::new();
+    for clip in &arrangement.audio_clips {
+        audio_clips_by_track
+            .entry(clip.track_id.as_str())
+            .or_default()
+            .push(clip);
+    }
+    let mut midi_clips_by_track: HashMap<&str, Vec<&riffra_core::MidiClip>> = HashMap::new();
+    for clip in &arrangement.midi_clips {
+        midi_clips_by_track
+            .entry(clip.track_id.as_str())
+            .or_default()
+            .push(clip);
+    }
 
     let tracks = arrangement
         .tracks
@@ -50,10 +64,10 @@ pub(crate) fn project_graph(
 
             let effects = project_effects(&track.effects, resources, &mut diagnostics, false);
 
-            let audio_clips = arrangement
-                .audio_clips
-                .iter()
-                .filter(|clip| clip.track_id == track.id)
+            let audio_clips = audio_clips_by_track
+                .get(track.id.as_str())
+                .into_iter()
+                .flatten()
                 .filter_map(|clip| {
                     let path = resources.audio_paths.get(&clip.asset_id)?;
                     Some(GraphAudioClip {
@@ -91,10 +105,10 @@ pub(crate) fn project_graph(
                 .as_ref()
                 .and_then(TrackInstrument::as_vst3)
                 .is_some_and(|plugin| resources.own_score_plugin_paths.contains(&plugin.path));
-            let midi_clips = arrangement
-                .midi_clips
-                .iter()
-                .filter(|clip| clip.track_id == track.id)
+            let midi_clips = midi_clips_by_track
+                .get(track.id.as_str())
+                .into_iter()
+                .flatten()
                 .map(|clip| GraphMidiClip {
                     instrument_control_events: clip.instrument_control_events.clone(),
                     id: clip.id.clone(),

@@ -16,7 +16,7 @@ impl HostDispatcher<'_> {
         &self,
         writer: Option<&mut ProjectWriter<'_>>,
         command: ProjectCommand,
-        canonical: riffra_core::CanonicalState,
+        canonical: &riffra_core::CanonicalState,
     ) -> Result<DispatchResult, DispatchError> {
         let sequence = canonical.sequence;
         let output = match command {

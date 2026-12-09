@@ -11,7 +11,7 @@ where
         &mut self,
         track_id: &str,
         mut settings: crate::InstrumentMidiSettings,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         settings
             .validate_and_normalize()
             .map_err(ApplicationError::InvalidCommand)?;
@@ -43,7 +43,7 @@ where
         &mut self,
         track_id: &str,
         channel_index: Option<u32>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, work| {
             let track = session
                 .arrangement
@@ -67,7 +67,7 @@ where
         &mut self,
         track_id: &str,
         route: MidiInputRoute,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         if route
             .channel
             .is_some_and(|channel| !(1..=16).contains(&channel))
@@ -98,7 +98,7 @@ where
         &mut self,
         track_id: &str,
         instrument: Option<TrackInstrument>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             let track = session
                 .arrangement
@@ -224,7 +224,7 @@ where
         &mut self,
         owner: &crate::EffectOwner,
         device_id: &str,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             let effects = session.arrangement.effects_mut(owner)?;
             crate::domain::plugin::remove_effect(effects, device_id)
@@ -244,7 +244,7 @@ where
         &mut self,
         owner: &crate::EffectOwner,
         ordered_device_ids: Vec<String>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             let effects = session.arrangement.effects_mut(owner)?;
             crate::domain::plugin::reorder_effects(effects, &ordered_device_ids)
@@ -263,7 +263,7 @@ where
         owner: &crate::EffectOwner,
         device_id: &str,
         bypassed: bool,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             find_device_mut(session, owner, device_id)?.set_bypassed(bypassed);
             session.arrangement.revision = session.arrangement.revision.saturating_add(1);
@@ -282,7 +282,7 @@ where
         device_id: &str,
         parameter_index: usize,
         value: f32,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         if !value.is_finite() {
             return Err(ApplicationError::InvalidCommand(
                 "track device parameter value must be finite".into(),
@@ -359,7 +359,7 @@ where
         parameter_values: Vec<f32>,
         state_data: Option<String>,
         bypassed: bool,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             let mut device = find_device_mut(session, owner, device_id)?;
             device.set_bypassed(bypassed);
@@ -375,7 +375,7 @@ where
     pub fn disable_missing_plugin(
         &mut self,
         device_id: &str,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             let plugin = find_any_device_mut(session, device_id)?
                 .into_plugin("built-in instruments cannot be disabled as missing plugins")?;
@@ -395,7 +395,7 @@ where
         &mut self,
         device_id: &str,
         device: EffectDevice,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         if device.id != device_id {
             return Err(ApplicationError::InvalidCommand(
                 "replacement track device id must match the existing device".into(),
@@ -427,7 +427,7 @@ where
         &mut self,
         device_id: &str,
         instrument: TrackInstrument,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         if instrument.id != device_id || instrument.as_vst3().is_none() {
             return Err(ApplicationError::InvalidCommand(
                 "replacement instrument must be a VST3 instrument with the existing id".into(),

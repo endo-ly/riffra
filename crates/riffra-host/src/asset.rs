@@ -18,12 +18,19 @@
 use crate::now_ms;
 use riffra_core::CreativeSession;
 use riffra_core::{Asset, AssetId, AssetKind, Provenance, ProvenanceOperation};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use std::collections::HashMap;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 const DERIVED_FROM: &str = "derived-from";
+
+/// Bytes read from each file per step of a content comparison.
+const CONTENT_COMPARE_CHUNK: usize = 64 * 1024;
+
+/// Most Asset ids one content-location query binds at a time.
+const ASSET_LOOKUP_CHUNK: usize = 512;
 
 fn database_path(data_root: &Path) -> PathBuf {
     data_root.join("library").join("riffra.db")
@@ -67,7 +74,35 @@ pub fn ensure_assets_schema(connection: &Connection) -> Result<(), String> {
         .map_err(|error| format!("Asset schema could not be prepared: {error}"))
 }
 
+/// Version of the shared Library database schema.
+///
+/// The canonical Asset store and the Library read model write one database
+/// file, whose version lives in the file header. Reading and writing Assets
+/// works before the read model exists, so this module never marks a version:
+/// only the owner of the complete schema does, through
+/// [`mark_library_schema_current`].
+const LIBRARY_SCHEMA_VERSION: i64 = 1;
+
+/// Reports whether the database already holds the complete schema of this
+/// build.
+pub fn library_schema_is_current(connection: &Connection) -> Result<bool, String> {
+    connection
+        .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+        .map(|version| version == LIBRARY_SCHEMA_VERSION)
+        .map_err(|error| format!("Library schema version could not be read: {error}"))
+}
+
+/// Marks the database as holding the complete schema of this build.
+pub fn mark_library_schema_current(connection: &Connection) -> Result<(), String> {
+    connection
+        .execute_batch(&format!("PRAGMA user_version = {LIBRARY_SCHEMA_VERSION};"))
+        .map_err(|error| format!("Library schema version could not be stored: {error}"))
+}
+
 fn ensure_schema(connection: &Connection) -> Result<(), String> {
+    if library_schema_is_current(connection)? {
+        return Ok(());
+    }
     connection
         .execute_batch("PRAGMA journal_mode = WAL;")
         .map_err(|error| format!("Asset schema could not be prepared: {error}"))?;
@@ -247,10 +282,32 @@ fn same_content(existing: &str, incoming: &str) -> bool {
     if existing == incoming {
         return true;
     }
-    match (std::fs::read(existing), std::fs::read(incoming)) {
-        (Ok(existing), Ok(incoming)) => existing == incoming,
-        _ => false,
+    let (Ok(existing_meta), Ok(incoming_meta)) = (fs::metadata(existing), fs::metadata(incoming))
+    else {
+        return false;
+    };
+    if existing_meta.len() != incoming_meta.len() {
+        return false;
     }
+    let mut remaining = existing_meta.len();
+    let (Ok(existing), Ok(incoming)) = (fs::File::open(existing), fs::File::open(incoming)) else {
+        return false;
+    };
+    let mut existing = io::BufReader::new(existing);
+    let mut incoming = io::BufReader::new(incoming);
+    let mut existing_chunk = [0_u8; CONTENT_COMPARE_CHUNK];
+    let mut incoming_chunk = [0_u8; CONTENT_COMPARE_CHUNK];
+    while remaining > 0 {
+        let len = remaining.min(CONTENT_COMPARE_CHUNK as u64) as usize;
+        if existing.read_exact(&mut existing_chunk[..len]).is_err()
+            || incoming.read_exact(&mut incoming_chunk[..len]).is_err()
+            || existing_chunk[..len] != incoming_chunk[..len]
+        {
+            return false;
+        }
+        remaining -= len as u64;
+    }
+    true
 }
 
 /// Registers a new production asset derived from canonical source assets.
@@ -655,29 +712,38 @@ pub fn resolve_content_locations(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut connection = open(data_root)?;
-    let transaction = connection
-        .transaction()
-        .map_err(|error| error.to_string())?;
-    let mut result = HashMap::new();
-    {
-        let mut statement = transaction
-            .prepare("SELECT content_location FROM assets WHERE id = ?1")
+    let connection = open(data_root)?;
+    let ids = ids.iter().collect::<Vec<_>>();
+    let mut result = HashMap::with_capacity(ids.len());
+    for chunk in ids.chunks(ASSET_LOOKUP_CHUNK) {
+        let placeholders = std::iter::repeat_n("?", chunk.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut statement = connection
+            .prepare(&format!(
+                "SELECT id, content_location FROM assets WHERE id IN ({placeholders})"
+            ))
             .map_err(|error| error.to_string())?;
-        for id in ids {
-            let location: Option<String> = statement
-                .query_row(params![id.as_str()], |row| row.get(0))
-                .optional()
-                .map_err(|error| format!("asset content location could not be read: {error}"))?;
-            if let Some(location) = location {
-                if location.is_empty() {
-                    return Err("asset content location is empty".into());
-                }
-                result.insert(id.clone(), location);
+        let rows = statement
+            .query_map(
+                params_from_iter(chunk.iter().map(|id| id.as_str())),
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )
+            .map_err(|error| format!("asset content location could not be read: {error}"))?;
+        for row in rows {
+            let (id, location) =
+                row.map_err(|error| format!("asset content location could not be read: {error}"))?;
+            let Some(location) = location else {
+                continue;
+            };
+            if location.is_empty() {
+                return Err("asset content location is empty".into());
             }
+            let id = AssetId::from_normalized(&id)
+                .map_err(|error| format!("asset id could not be read: {error}"))?;
+            result.insert(id, location);
         }
     }
-    transaction.commit().map_err(|error| error.to_string())?;
     Ok(result)
 }
 

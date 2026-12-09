@@ -379,7 +379,7 @@ mod tests {
                 None,
             )
             .unwrap();
-        let mut session = clip.session.clone();
+        let mut session = (*clip.session).clone();
         let midi_clip = &mut session.arrangement.midi_clips[0];
         midi_clip.notes = (0..crate::domain::arrangement::MAX_MIDI_NOTES_PER_CLIP - 1)
             .map(|index| MidiNote {

@@ -12,6 +12,7 @@ use crate::domain::{
 use crate::errors::ApplicationError;
 use crate::ports::ProjectStorage;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// Input for one harmony event, using either a chord symbol or explicit tones.
 #[derive(Clone, Debug, Deserialize, Serialize, ts_rs::TS, schemars::JsonSchema)]
@@ -161,7 +162,7 @@ where
         &mut self,
         event_id: &str,
         patch: HarmonyEventPatch,
-    ) -> Result<crate::domain::CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let current = arrangement
                 .harmony_events
@@ -236,7 +237,7 @@ where
     pub fn remove_harmony_events(
         &mut self,
         event_ids: Vec<String>,
-    ) -> Result<crate::domain::CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .remove_harmony_events(event_ids)

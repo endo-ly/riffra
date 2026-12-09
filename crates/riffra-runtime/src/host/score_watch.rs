@@ -75,6 +75,33 @@ fn judge(link: Option<&ScoreLinkView>, file: Option<&str>, current: ScoreSyncSta
     }
 }
 
+/// The linked Score file as it was last read.
+#[derive(Default)]
+struct WatchedFile {
+    path: String,
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    content: Option<String>,
+}
+
+impl WatchedFile {
+    /// Returns the file's text, reading it only when its metadata changed.
+    fn read(&mut self, path: &str) -> Option<&str> {
+        let metadata = std::fs::metadata(path).ok();
+        let modified = metadata
+            .as_ref()
+            .and_then(|metadata| metadata.modified().ok());
+        let len = metadata.as_ref().map_or(0, |metadata| metadata.len());
+        if self.path != path || self.modified != modified || self.len != len {
+            self.path = path.to_owned();
+            self.modified = modified;
+            self.len = len;
+            self.content = std::fs::read_to_string(path).ok();
+        }
+        self.content.as_deref()
+    }
+}
+
 struct WatcherState {
     stop: Arc<AtomicBool>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -124,6 +151,7 @@ impl ScoreWatcher {
 fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
     let mut pending: Option<Pending> = None;
     let mut failed: Option<Pending> = None;
+    let mut watched = WatchedFile::default();
     while !worker.stop.load(Ordering::Acquire) {
         std::thread::sleep(POLL_INTERVAL);
         if worker.stop.load(Ordering::Acquire) {
@@ -137,15 +165,15 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
         }
         let snapshot = state.project.read();
         let link = snapshot.score_link.as_ref();
-        let file = link.and_then(|link| std::fs::read_to_string(&link.path).ok());
+        let file = link.and_then(|link| watched.read(&link.path));
         let current = state.score_sync_status();
-        let verdict = judge(link, file.as_deref(), current.state);
-        let (Verdict::Changed, Some(link), Some(yaml)) = (&verdict, link, file.as_deref()) else {
+        let verdict = judge(link, file, current.state);
+        let (Verdict::Changed, Some(link), Some(yaml)) = (&verdict, link, file) else {
             pending = None;
             failed = None;
             let target = status_of(&snapshot.canonical, link, &verdict, &current);
             if target != current
-                && let Some(_writer) = lock_if_unchanged(&state, file.as_deref(), &verdict)
+                && let Some(_writer) = lock_if_unchanged(&state, file, &verdict)
             {
                 state.set_score_sync(target);
             }
@@ -162,7 +190,7 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
             .as_ref()
             .is_some_and(|item| item.is(project_id, &link.path, yaml))
         {
-            let Some(_writer) = lock_if_unchanged(&state, file.as_deref(), &verdict) else {
+            let Some(_writer) = lock_if_unchanged(&state, file, &verdict) else {
                 continue;
             };
             pending = Some(Pending {
@@ -192,7 +220,7 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
         {
             continue;
         }
-        let Some(mut writer) = lock_if_unchanged(&state, file.as_deref(), &verdict) else {
+        let Some(mut writer) = lock_if_unchanged(&state, file, &verdict) else {
             continue;
         };
         let item = pending.take();

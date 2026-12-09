@@ -17,7 +17,7 @@ pub(super) fn dispatch(
     state: &HostState,
     mut writer: Option<super::open_project::ProjectWriter<'_>>,
     command: ProjectCommand,
-    current: CanonicalState,
+    current: &CanonicalState,
     source: &CommitSource,
 ) -> Result<(ControlOutput, u64), ProtocolError> {
     match command {
@@ -97,11 +97,11 @@ pub(super) fn dispatch(
             }
             let path = plan.write().map_err(export_error)?;
             let linked = plan.linked_session(&current.session);
-            let mut write = deferred_score_write(state, source.clone(), &current);
+            let mut write = deferred_score_write(state, source.clone(), current);
             let rebuild = rebuild_score_for(
                 state,
                 &mut write,
-                &current,
+                current,
                 &crate::api::params::ProjectRebuildScoreParams {
                     path: Some(path.clone()),
                     bindings: BTreeMap::new(),
@@ -204,8 +204,8 @@ pub(super) fn dispatch(
             result
         }
         ProjectCommand::ProjectRebuildScore(params) => {
-            let mut write = deferred_score_write(state, source.clone(), &current);
-            let result = rebuild_score_for(state, &mut write, &current, &params, false, None)?;
+            let mut write = deferred_score_write(state, source.clone(), current);
+            let result = rebuild_score_for(state, &mut write, current, &params, false, None)?;
             Ok((ControlOutput::ScoreRebuild(result.clone()), result.sequence))
         }
         ProjectCommand::ProjectRestoreScore(_) => {
@@ -310,7 +310,7 @@ fn activate_project(
             .stop_and_discard_play_intent()
             .map_err(super::control::runtime_error)?;
     }
-    let previous_sequence = writer.project().core.canonical_state().sequence;
+    let previous_sequence = writer.project().core.snapshot().sequence;
     let next = super::open_project::OpenProject {
         storage: prepared.storage,
         recovered: prepared.loaded.recovered,
@@ -486,15 +486,16 @@ impl ScoreWrite<'_, '_> {
                 expected,
             } => {
                 let mut writer = state.project.write(source.clone());
-                let current = writer.project().core.canonical_state();
-                if current.project_id != expected.project_id {
+                let core = &writer.project().core;
+                if core.project_id() != expected.project_id {
                     return Err(ProtocolError::project_conflict(
                         &expected.project_id,
-                        &current.project_id,
+                        core.project_id(),
                     ));
                 }
-                if current.sequence != expected.sequence {
-                    return Err(ProtocolError::conflict(expected.sequence, current.sequence));
+                let current_sequence = core.snapshot().sequence;
+                if current_sequence != expected.sequence {
+                    return Err(ProtocolError::conflict(expected.sequence, current_sequence));
                 }
                 edit(&mut writer)
             }

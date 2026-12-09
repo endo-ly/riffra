@@ -2,11 +2,12 @@ use super::fnv1a;
 use crate::api::output::{PluginEntry, PluginRole, PluginScanState, ScanReport};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    sync::{Arc, Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Deserialize)]
@@ -25,11 +26,68 @@ struct StoredPlugin {
 }
 
 pub fn save(data_root: &Path, report: &ScanReport) -> io::Result<()> {
+    let path = data_root.join("plugins/catalog.json");
     write_atomically(
-        &data_root.join("plugins/catalog.json"),
+        &path,
         &serde_json::to_vec_pretty(report)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
-    )
+    )?;
+    remember_catalog(&path, Some(Arc::new(report.clone())));
+    Ok(())
+}
+
+/// The catalog file as it was last read.
+#[derive(Default)]
+struct CachedCatalog {
+    /// Modification time and length of the file the cached report came from.
+    modified: Option<(SystemTime, u64)>,
+    report: Option<Arc<ScanReport>>,
+}
+
+fn catalog_cache() -> &'static Mutex<HashMap<PathBuf, CachedCatalog>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedCatalog>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn catalog_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+fn remember_catalog(path: &Path, report: Option<Arc<ScanReport>>) {
+    let cached = CachedCatalog {
+        modified: catalog_stamp(path),
+        report,
+    };
+    catalog_cache()
+        .lock()
+        .expect("plugin catalog cache lock was poisoned")
+        .insert(path.to_path_buf(), cached);
+}
+
+/// Reads the catalog report, parsing the file again only when it changed.
+fn cached_report(data_root: &Path) -> io::Result<Option<Arc<ScanReport>>> {
+    let path = data_root.join("plugins/catalog.json");
+    let modified = catalog_stamp(&path);
+    let cached = catalog_cache()
+        .lock()
+        .expect("plugin catalog cache lock was poisoned")
+        .get(&path)
+        .filter(|cached| cached.modified == modified)
+        .map(|cached| cached.report.clone());
+    if let Some(report) = cached {
+        return Ok(report);
+    }
+    let report = match fs::read(&path) {
+        Ok(payload) => Some(Arc::new(
+            serde_json::from_slice::<ScanReport>(&payload)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    remember_catalog(&path, report.clone());
+    Ok(report)
 }
 
 /// Replaces `path` with `payload` through a temporary file in the same directory.
@@ -75,19 +133,13 @@ fn write_atomically(path: &Path, payload: &[u8]) -> io::Result<()> {
 /// Returns an error when the catalog cannot be read or decoded. A missing
 /// catalog is represented by an empty entry list.
 pub fn load(data_root: &Path) -> io::Result<Vec<PluginEntry>> {
-    Ok(read_report(data_root)?.map_or_else(Vec::new, |report| report.plugins))
+    Ok(cached_report(data_root)?
+        .as_deref()
+        .map_or_else(Vec::new, |report| report.plugins.clone()))
 }
 
 fn read_report(data_root: &Path) -> io::Result<Option<ScanReport>> {
-    let catalog_path = data_root.join("plugins/catalog.json");
-    let payload = match fs::read(catalog_path) {
-        Ok(payload) => payload,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    serde_json::from_slice(&payload)
-        .map(Some)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    Ok(cached_report(data_root)?.map(|report| (*report).clone()))
 }
 
 /// Version of the stored fingerprint layout; another version is treated as no cache at all.

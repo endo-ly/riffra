@@ -77,11 +77,10 @@ where
     Ok(())
 }
 
-/// Reads one length-prefixed JSON frame.
-pub fn read_frame<R, T>(reader: &mut R) -> Result<T, TransportError>
+/// Reads one length-prefixed frame as its JSON text.
+pub fn read_frame_payload<R>(reader: &mut R) -> Result<String, TransportError>
 where
     R: Read + ?Sized,
-    T: DeserializeOwned,
 {
     let mut length_bytes = [0; 4];
     reader.read_exact(&mut length_bytes)?;
@@ -89,8 +88,16 @@ where
     check_frame_size(size)?;
     let mut payload = vec![0; size];
     reader.read_exact(&mut payload)?;
-    let payload = String::from_utf8(payload).map_err(|_| TransportError::InvalidUtf8)?;
-    Ok(serde_json::from_str(&payload)?)
+    String::from_utf8(payload).map_err(|_| TransportError::InvalidUtf8)
+}
+
+/// Reads one length-prefixed JSON frame.
+pub fn read_frame<R, T>(reader: &mut R) -> Result<T, TransportError>
+where
+    R: Read + ?Sized,
+    T: DeserializeOwned,
+{
+    Ok(serde_json::from_str(&read_frame_payload(reader)?)?)
 }
 
 fn check_frame_size(size: usize) -> Result<(), TransportError> {

@@ -22,6 +22,7 @@ use crate::domain::{
 use crate::errors::ApplicationError;
 use crate::ports::ProjectStorage;
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 use uuid::Uuid;
 
 pub use music::{
@@ -44,21 +45,22 @@ pub type CreatedEntityIds = BTreeMap<String, Vec<String>>;
 /// Canonical result plus the identities explicitly allocated by the mutation.
 #[derive(Debug)]
 pub struct ApplicationMutation {
-    /// Canonical session after the atomic mutation.
-    pub session: CreativeSession,
+    /// Canonical session after the atomic mutation, shared with the canonical
+    /// snapshot that published it.
+    pub session: Arc<CreativeSession>,
     /// Entity IDs allocated while applying this mutation, grouped by entity kind.
     pub created_entity_ids: CreatedEntityIds,
 }
 
 impl ApplicationMutation {
-    fn new(session: CreativeSession, created_entity_ids: CreatedEntityIds) -> Self {
+    fn new(session: Arc<CreativeSession>, created_entity_ids: CreatedEntityIds) -> Self {
         Self {
             session,
             created_entity_ids,
         }
     }
 
-    fn one(session: CreativeSession, kind: &str, id: String) -> Self {
+    fn one(session: Arc<CreativeSession>, kind: &str, id: String) -> Self {
         let mut created_entity_ids = CreatedEntityIds::new();
         created_entity_ids.insert(kind.into(), vec![id]);
         Self::new(session, created_entity_ids)
@@ -259,14 +261,14 @@ where
         }
     }
 
-    fn commit<F>(&mut self, edit: F) -> Result<CreativeSession, ApplicationError>
+    fn commit<F>(&mut self, edit: F) -> Result<Arc<CreativeSession>, ApplicationError>
     where
         F: FnOnce(&mut CreativeSession, &mut WorkState) -> Result<(), ApplicationError>,
     {
         self.core.commit(self.storage, &self.source, edit)
     }
 
-    fn commit_arrangement<F>(&mut self, edit: F) -> Result<CreativeSession, ApplicationError>
+    fn commit_arrangement<F>(&mut self, edit: F) -> Result<Arc<CreativeSession>, ApplicationError>
     where
         F: FnOnce(&mut Arrangement) -> Result<(), ApplicationError>,
     {
@@ -309,7 +311,7 @@ where
     pub fn commit_prepared(
         &mut self,
         prepared: PreparedSession,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.core
             .commit_prepared(self.storage, &self.source, prepared)
     }
@@ -324,7 +326,7 @@ where
         candidate: CreativeSession,
         work: WorkState,
         expected_sequence: u64,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.core.commit_prepared(
             self.storage,
             &self.source,

@@ -15,12 +15,12 @@ where
     S: ProjectStorage + ?Sized,
 {
     /// Moves the head one revision back.
-    pub fn undo(&mut self) -> Result<CreativeSession, ApplicationError> {
+    pub fn undo(&mut self) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.core.undo(self.storage)
     }
 
     /// Moves the head one revision forward.
-    pub fn redo(&mut self) -> Result<CreativeSession, ApplicationError> {
+    pub fn redo(&mut self) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.core.redo(self.storage)
     }
 
@@ -33,7 +33,7 @@ where
     pub fn restore(
         &mut self,
         revision: crate::domain::revision::RevisionNumber,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.core.restore(self.storage, &self.source, revision)
     }
 
@@ -43,8 +43,8 @@ where
     }
 
     /// Returns the canonical production snapshot.
-    pub fn get_session(&self) -> Result<CreativeSession, ApplicationError> {
-        Ok((*self.core.snapshot().session).clone())
+    pub fn get_session(&self) -> Result<Arc<CreativeSession>, ApplicationError> {
+        Ok(Arc::clone(&self.core.snapshot().session))
     }
 
     /// Commits a song built from the linked Score file as the score base.
@@ -74,7 +74,7 @@ where
     pub fn update_session_settings(
         &mut self,
         patch: SessionSettingsPatch,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, work| {
             if let Some(mixdown) = patch.mixdown {
                 let settings = mixdown.applied_to(&session.settings.mixdown);

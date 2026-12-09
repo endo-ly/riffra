@@ -22,6 +22,7 @@ pub(crate) use state::HostState;
 use crate::api::output::AudioStatus;
 use crate::api::output::{BackgroundJobStatus, JobKind};
 use crate::api::params::{AudioDriverConfig, RenderOptions};
+use crate::api::{ControlCommand, ControlOutput};
 use crate::asset::application::{AssetPreviewContext, AssetPreviewOptions};
 use crate::audio::AudioSupervisor;
 use crate::binaries::RuntimeBinaries;
@@ -39,7 +40,9 @@ use crate::{
     active_device_matches_preferences, load_or_default,
 };
 use crate::{analysis, library, missing, plugins};
-use riffra_control::{ControlRequest, ControlResponse, ErrorCode, HostIdentity, ProtocolError};
+use riffra_control::{
+    ControlRequest, ControlResponse, ErrorCode, HostIdentity, ProtocolError, RequestOrigin,
+};
 use riffra_core::CanonicalState;
 use riffra_host::{DataRootLease, ProjectStore, now_ms};
 use std::path::PathBuf;
@@ -118,6 +121,21 @@ impl DawHost {
     /// Dispatches one shared Control request through the in-process Host.
     pub fn dispatch_control(&self, request: ControlRequest) -> ControlResponse {
         self.state.dispatch_request(request)
+    }
+
+    /// Executes one already decoded command through the in-process Host,
+    /// returning its typed output and canonical revision.
+    ///
+    /// # Errors
+    /// Returns the same protocol error a request failure would carry.
+    pub fn dispatch_command(
+        &self,
+        command: ControlCommand,
+        origin: RequestOrigin,
+        expected_project_id: Option<&str>,
+    ) -> Result<(ControlOutput, u64), ProtocolError> {
+        self.state
+            .dispatch_command(command, origin, expected_project_id)
     }
 
     /// Returns the identity allocated for this Host process.

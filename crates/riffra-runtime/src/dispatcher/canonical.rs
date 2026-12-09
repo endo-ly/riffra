@@ -276,9 +276,9 @@ impl HostDispatcher<'_> {
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         command: CanonicalCommand,
-        canonical: CanonicalState,
+        canonical: &CanonicalState,
     ) -> Result<ControlOutput, DispatchError> {
-        self.validate_sidechain_activation(&command, &canonical)?;
+        self.validate_sidechain_activation(&command, canonical)?;
         let timebase = canonical.session.arrangement.timebase.clone();
         let tick = |position| {
             timebase

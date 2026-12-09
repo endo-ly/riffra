@@ -133,13 +133,14 @@ impl DispatchError {
         Self::RuntimeUnavailable("this command requires --attach to a running Riffra Host".into())
     }
 
-    fn attach_input_value(mut self, params: &Value) -> Self {
+    fn attach_input_value(mut self, command: &CanonicalCommand) -> Self {
         if let Self::InvalidRequest {
             details: Some(Value::Object(details)),
             ..
         } = &mut self
         {
-            attach_input_value(details, params);
+            let wire = serde_json::to_value(command).expect("canonical commands serialize");
+            attach_input_value(details, &wire["params"]);
         }
         self
     }
@@ -385,11 +386,9 @@ impl<'a> HostDispatcher<'a> {
 
         let mut writer =
             (policy.scope != CommandScope::Host).then(|| self.core.cell().write(source.clone()));
-        let canonical = writer.as_ref().map_or_else(
-            || self.core.cell().read().canonical.clone(),
-            |writer| writer.project().core.canonical_state(),
-        );
-        validate_dispatch_preconditions(policy.scope, expected_project_id, &canonical)?;
+        let snapshot = self.core.cell().read();
+        let canonical = &snapshot.canonical;
+        validate_dispatch_preconditions(policy.scope, expected_project_id, canonical)?;
         match command {
             ControlCommand::Canonical(command) if command.access() == CanonicalAccess::Read => {
                 let snapshot = self.core.cell().read();
@@ -455,22 +454,25 @@ impl<'a> HostDispatcher<'a> {
         writer: &mut crate::host::open_project::ProjectWriter<'_>,
         command: CanonicalCommand,
         access: CanonicalAccess,
-        canonical: riffra_core::CanonicalState,
+        canonical: &riffra_core::CanonicalState,
     ) -> Result<(DispatchResult, crate::host::open_project::Committed<()>), DispatchError> {
-        let mut wire = serde_json::to_value(&command).expect("canonical commands serialize");
-        let params = wire["params"].take();
         let read_sequence = canonical.sequence;
+        // Only a rejected edit needs the command's wire params to explain its input.
+        let rejected = command.clone();
         let mut failure = None;
         let committed = writer
             .commit(|mut application| {
                 self.run_canonical(&mut application, command, canonical)
                     .map_err(|error| {
                         let message = error.to_string();
-                        failure = Some(error.attach_input_value(&params));
+                        failure = Some(error);
                         riffra_core::ApplicationError::InvalidCommand(message)
                     })
             })
-            .map_err(|error| failure.unwrap_or_else(|| error.into()))?;
+            .map_err(|error| match failure {
+                Some(failure) => failure.attach_input_value(&rejected),
+                None => error.into(),
+            })?;
         let output = committed.value;
         let sequence = match access {
             CanonicalAccess::Read => read_sequence,
@@ -501,7 +503,7 @@ impl<'a> HostDispatcher<'a> {
 
     fn edited<S: ProjectStorage + ?Sized>(
         &self,
-        _session: CreativeSession,
+        _session: Arc<CreativeSession>,
         application: &riffra_core::application::Application<'_, S>,
     ) -> Result<ControlOutput, DispatchError> {
         self.arrangement_mutation(BTreeMap::new(), application)
@@ -977,7 +979,7 @@ mod tests {
             let mut writer = project.write(crate::test_support::commit_source());
             let canonical = writer.project().core.canonical_state();
             dispatcher
-                .execute_canonical(&mut writer, command, access, canonical)
+                .execute_canonical(&mut writer, command, access, &canonical)
                 .map(|(result, _)| result)
         };
         let track = execute("track.add", json!({"name":"Lead","kind":"instrument"})).unwrap();

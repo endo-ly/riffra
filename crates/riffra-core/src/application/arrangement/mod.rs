@@ -42,7 +42,10 @@ where
     }
 
     /// Removes a Track and its owned Timeline objects.
-    pub fn remove_track(&mut self, track_id: &str) -> Result<CreativeSession, ApplicationError> {
+    pub fn remove_track(
+        &mut self,
+        track_id: &str,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement.remove_track(track_id).map_err(Into::into)
         })
@@ -215,7 +218,7 @@ where
         &mut self,
         track_id: &str,
         patch: TrackPatch,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, work| {
             let track = session
                 .arrangement
@@ -282,7 +285,7 @@ where
         &mut self,
         track_id: &str,
         target_index: usize,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .reorder_track(track_id, target_index)
@@ -295,7 +298,7 @@ where
         &mut self,
         clip: AudioClip,
         asset_exists: impl Fn(&crate::domain::asset::AssetId) -> bool,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .add_audio_clip(clip, asset_exists)
@@ -367,7 +370,10 @@ where
     }
 
     /// Adds an already-validated MIDI Clip.
-    pub fn add_midi_clip(&mut self, clip: MidiClip) -> Result<CreativeSession, ApplicationError> {
+    pub fn add_midi_clip(
+        &mut self,
+        clip: MidiClip,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| arrangement.add_midi_clip(clip).map_err(Into::into))
     }
 
@@ -475,7 +481,7 @@ where
     pub fn update_timebase(
         &mut self,
         timebase: ProjectTimebase,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             session.settings.mixdown.musical_end_tick = crate::domain::timeline::rescale_tick(
                 session.settings.mixdown.musical_end_tick,
@@ -495,7 +501,7 @@ where
         enabled: bool,
         start_tick: TimelineTick,
         end_tick: TimelineTick,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|_session, work| {
             work.update_loop_range(enabled, start_tick, end_tick)
                 .map_err(Into::into)
@@ -508,7 +514,7 @@ where
         enabled: bool,
         start_tick: TimelineTick,
         end_tick: TimelineTick,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|_session, work| {
             work.update_punch_range(enabled, start_tick, end_tick)
                 .map_err(Into::into)
@@ -520,7 +526,7 @@ where
         &mut self,
         clip_id: &str,
         patch: AudioClipPatch,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .update_audio_clip(clip_id, patch)
@@ -533,7 +539,7 @@ where
         &mut self,
         clip_id: &str,
         patch: MidiClipPatch,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .update_midi_clip(clip_id, patch)
@@ -545,7 +551,7 @@ where
     pub fn move_audio_clips(
         &mut self,
         moves: Vec<AudioClipMove>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement.move_audio_clips(moves).map_err(Into::into)
         })
@@ -555,7 +561,7 @@ where
     pub fn move_midi_clips(
         &mut self,
         moves: Vec<MidiClipMove>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement.move_midi_clips(moves).map_err(Into::into)
         })
@@ -566,7 +572,7 @@ where
         &mut self,
         audio_clip_ids: Vec<String>,
         midi_clip_ids: Vec<String>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .remove_timeline_clips(&audio_clip_ids, &midi_clip_ids)
@@ -616,7 +622,7 @@ where
         start_tick: TimelineTick,
         source_range: FrameRange,
         source_frames: u64,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .trim_audio_clip(clip_id, start_tick, source_range, source_frames)
@@ -663,7 +669,7 @@ where
         clip_id: &str,
         start_tick: TimelineTick,
         duration_ticks: u64,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .trim_midi_clip(clip_id, start_tick, duration_ticks)
@@ -679,7 +685,7 @@ where
         &mut self,
         first_id: &str,
         second_id: &str,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .merge_audio_clips(first_id, second_id)
@@ -695,7 +701,7 @@ where
         &mut self,
         first_id: &str,
         second_id: &str,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .merge_midi_clips(first_id, second_id)
@@ -799,7 +805,7 @@ where
         &mut self,
         clip_id: &str,
         updates: Vec<MidiNoteUpdate>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         if updates.is_empty() {
             return Err(ApplicationError::InvalidCommand(
                 "at least one midi note update is required".into(),
@@ -879,7 +885,7 @@ where
         &mut self,
         clip_id: &str,
         note_id: &str,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let clip = arrangement
                 .midi_clips
@@ -913,7 +919,7 @@ where
         &mut self,
         clip_id: &str,
         note_ids: Vec<String>,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .remove_midi_notes(clip_id, &note_ids)
@@ -927,7 +933,10 @@ where
     /// # Errors
     ///
     /// Returns an error when the Clip is unknown or persistence fails.
-    pub fn clear_midi_notes(&mut self, clip_id: &str) -> Result<CreativeSession, ApplicationError> {
+    pub fn clear_midi_notes(
+        &mut self,
+        clip_id: &str,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement.clear_midi_notes(clip_id).map_err(Into::into)
         })
@@ -944,7 +953,7 @@ where
         note_ids: Vec<String>,
         transpose_semitones: i16,
         velocity_offset: i16,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let clip = arrangement
                 .midi_clips
@@ -999,7 +1008,7 @@ where
         clip_id: &str,
         note_ids: Vec<String>,
         grid_ticks: u64,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .quantize_midi_notes(clip_id, &note_ids, grid_ticks)
@@ -1054,7 +1063,7 @@ where
         &mut self,
         marker_id: &str,
         patch: MarkerPatch,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|_session, work| {
             let marker = work
                 .markers
@@ -1079,7 +1088,10 @@ where
     }
 
     /// Removes one timeline marker.
-    pub fn remove_marker(&mut self, marker_id: &str) -> Result<CreativeSession, ApplicationError> {
+    pub fn remove_marker(
+        &mut self,
+        marker_id: &str,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|_session, work| {
             let before = work.markers.len();
             work.markers.retain(|marker| marker.id != marker_id);
@@ -1098,7 +1110,7 @@ where
         &mut self,
         first_id: &str,
         second_id: &str,
-    ) -> Result<CreativeSession, ApplicationError> {
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             arrangement
                 .crossfade_audio_clips(first_id, second_id)
