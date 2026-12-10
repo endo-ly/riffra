@@ -136,8 +136,7 @@ struct NativeEffectSpec final {
 using EffectDeviceSpec = std::variant<Vst3EffectSpec, NativeEffectSpec>;
 
 inline const juce::String& effectDeviceId(const EffectDeviceSpec& device) {
-    return std::visit([](const auto& effect) -> const juce::String& { return effect.id; },
-                      device);
+    return std::visit([](const auto& effect) -> const juce::String& { return effect.id; }, device);
 }
 
 /// Whether two effect projections carry the same devices in the same order.

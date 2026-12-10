@@ -31,8 +31,7 @@ InternalEffectTypeSpec eqType() {
 }
 
 InternalEffectTypeSpec compressorType() {
-    return projectedType(
-        {effects::InternalEffectKind::compressor, effects::CompressorMode::clean});
+    return projectedType({effects::InternalEffectKind::compressor, effects::CompressorMode::clean});
 }
 
 InternalEffectTypeSpec utilityType() {
@@ -45,8 +44,7 @@ bool writeSineWave(const juce::File& file, const double sampleRate, const int fr
     std::ofstream stream(file.getFullPathName().toStdString(), std::ios::binary | std::ios::trunc);
     if (!stream) return false;
     constexpr std::uint16_t kChannels = 2;
-    const auto dataBytes =
-        static_cast<std::uint32_t>(frames) * kChannels * sizeof(std::int16_t);
+    const auto dataBytes = static_cast<std::uint32_t>(frames) * kChannels * sizeof(std::int16_t);
     const auto byteRate = static_cast<std::uint32_t>(sampleRate) * kChannels *
                           static_cast<std::uint32_t>(sizeof(std::int16_t));
     const auto writeU16 = [&stream](const std::uint16_t value) {
@@ -68,9 +66,8 @@ bool writeSineWave(const juce::File& file, const double sampleRate, const int fr
     stream.write("data", 4);
     writeU32(dataBytes);
     for (int index = 0; index < frames; ++index) {
-        const auto value = static_cast<std::int16_t>(
-            std::lround(amplitude * 32767.0 *
-                        std::sin(2.0 * std::numbers::pi * hz * index / sampleRate)));
+        const auto value = static_cast<std::int16_t>(std::lround(
+            amplitude * 32767.0 * std::sin(2.0 * std::numbers::pi * hz * index / sampleRate)));
         stream.write(reinterpret_cast<const char*>(&value), sizeof(value));
         stream.write(reinterpret_cast<const char*>(&value), sizeof(value));
     }
@@ -178,8 +175,7 @@ TEST(InternalEffectIntegrationTest, RendersTheSameOfflineOutputAtAnyBlockSize) {
         juce::String error;
         const auto file = directory.get().getChildFile(name + ".wav");
         EXPECT_TRUE(renderTestSnapshot(snapshot.graph, formats, file, 0, kEndTick, kSampleRate,
-                                       static_cast<std::uint32_t>(blockSize), false, result,
-                                       error))
+                                       static_cast<std::uint32_t>(blockSize), false, result, error))
             << error;
         return readWaveform(file, formats, 24'000);
     };
@@ -221,8 +217,8 @@ TEST(InternalEffectIntegrationTest, AppliesMidGesturePreviewToTheCommittedGraph)
     shortValues.pop_back();
     const auto rejected = engine.previewInternalEffectParams(owner, "fx:trim", shortValues, error);
     juce::String unknownError;
-    const auto unknown = engine.previewInternalEffectParams(owner, "fx:missing", values,
-                                                           unknownError);
+    const auto unknown =
+        engine.previewInternalEffectParams(owner, "fx:missing", values, unknownError);
 
     // Assert
     EXPECT_TRUE(applied) << error;
@@ -244,9 +240,11 @@ TEST(InternalEffectIntegrationTest, DrivesNativeParametersFromAutomationAtAnyBlo
     const auto trimIndex = effects::test::parameterIndex(utilityType(), "output_db");
     const auto& trimSpec = effectSpec(utilityType()).parameters[trimIndex];
     snapshot.graph.automation = {
-        {AutomationTargetKind::deviceParameter, "fx:trim",
+        {AutomationTargetKind::deviceParameter,
+         "fx:trim",
          juce::String(trimSpec.id.data(), static_cast<int>(trimSpec.id.size())),
-         AutomationInterpolationSpec::linear, {{0, 0.5}, {96, 0.0}}}};
+         AutomationInterpolationSpec::linear,
+         {{0, 0.5}, {96, 0.0}}}};
 
     const auto mixWithBlocks = [&](const std::vector<int>& blocks) {
         TimelineEngine engine;
@@ -296,17 +294,17 @@ TEST(InternalEffectIntegrationTest, PlaysANativeEffectThroughTheRig) {
     juce::String error;
     auto values = effects::test::defaultValues(eqType());
     values[effects::test::parameterIndex(eqType(), "band3_gain_db")] = 6.0;
-    const RigProjectionSpec projection{"rig-1", 1, 0, 0.0,
-                                       {nativeEffect("fx:eq", eqType(), std::move(values))}};
+    const RigProjectionSpec projection{
+        "rig-1", 1, 0, 0.0, {nativeEffect("fx:eq", eqType(), std::move(values))}};
     ASSERT_TRUE(engine.install(projection, kSampleRate, kMaximumBlockSize, error)) << error;
     ASSERT_TRUE(engine.monitorsInput());
 
     // Act: a 1 kHz sine plays through the boosted band.
     std::vector<float> input(4096);
     for (std::size_t index = 0; index < input.size(); ++index)
-        input[index] = static_cast<float>(
-            0.25 * std::sin(2.0 * std::numbers::pi * 1000.0 * static_cast<double>(index) /
-                            kSampleRate));
+        input[index] =
+            static_cast<float>(0.25 * std::sin(2.0 * std::numbers::pi * 1000.0 *
+                                               static_cast<double>(index) / kSampleRate));
     std::vector<float> left(input.size(), 0.0f);
     std::vector<float> right(input.size(), 0.0f);
     for (std::size_t offset = 0; offset < input.size(); offset += 256) {

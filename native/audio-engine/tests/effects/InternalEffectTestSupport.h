@@ -128,7 +128,8 @@ struct StereoBuffer final {
     StereoBuffer buffer(size);
     const auto omega = 2.0 * std::numbers::pi * hz / sampleRate;
     for (std::size_t index = 0; index < size; ++index) {
-        const auto value = static_cast<float>(amplitude * std::sin(omega * static_cast<double>(index)));
+        const auto value =
+            static_cast<float>(amplitude * std::sin(omega * static_cast<double>(index)));
         buffer.left[index] = value;
         buffer.right[index] = value;
     }
@@ -166,9 +167,10 @@ struct StereoBuffer final {
 }
 
 /// Renders `input` through one effect in blocks of `blockSize`.
-[[nodiscard]] inline StereoBuffer render(
-    InternalEffectRuntime& effect, const StereoBuffer& input, const int blockSize,
-    const std::span<PluginParameterAutomation> automation = {}, const std::int64_t startSample = 0) {
+[[nodiscard]] inline StereoBuffer render(InternalEffectRuntime& effect, const StereoBuffer& input,
+                                         const int blockSize,
+                                         const std::span<PluginParameterAutomation> automation = {},
+                                         const std::int64_t startSample = 0) {
     StereoBuffer output(input.size());
     const auto renderRange = [&](const std::size_t from, const std::size_t to) {
         for (auto offset = from; offset < to;) {
@@ -188,14 +190,13 @@ struct StereoBuffer final {
 }
 
 /// Largest absolute sample difference of two buffers.
-[[nodiscard]] inline double maximumDifference(const StereoBuffer& left,
-                                              const StereoBuffer& right) {
+[[nodiscard]] inline double maximumDifference(const StereoBuffer& left, const StereoBuffer& right) {
     auto difference = 0.0;
     for (std::size_t index = 0; index < left.size(); ++index) {
         difference = std::max(difference, std::abs(static_cast<double>(left.left[index]) -
-                                                  static_cast<double>(right.left[index])));
+                                                   static_cast<double>(right.left[index])));
         difference = std::max(difference, std::abs(static_cast<double>(left.right[index]) -
-                                                  static_cast<double>(right.right[index])));
+                                                   static_cast<double>(right.right[index])));
     }
     return difference;
 }
@@ -208,9 +209,9 @@ struct StereoBuffer final {
 }
 
 /// Sine magnitude at `hz` over `[begin, end)`.
-[[nodiscard]] inline double magnitudeAt(const std::vector<float>& samples,
-                                        const double sampleRate, const double hz,
-                                        const std::size_t begin, const std::size_t end) {
+[[nodiscard]] inline double magnitudeAt(const std::vector<float>& samples, const double sampleRate,
+                                        const double hz, const std::size_t begin,
+                                        const std::size_t end) {
     double real = 0.0;
     double imaginary = 0.0;
     const auto omega = 2.0 * std::numbers::pi * hz / sampleRate;
@@ -285,9 +286,9 @@ inline void applyHighPass(std::vector<float>& samples, const double sampleRate, 
     const auto& parameter = effect.catalog().parameters[index];
     AutomationRuntime lane;
     lane.setPoints(std::move(points), stepped);
-    return PluginParameterAutomation{&effect, index,
-                                     normalizeParameter(parameter, parameter.defaultValue),
-                                     nullptr, std::move(lane), 0};
+    return PluginParameterAutomation{
+        &effect, index,           normalizeParameter(parameter, parameter.defaultValue),
+        nullptr, std::move(lane), 0};
 }
 
 }  // namespace riffra::effects::test

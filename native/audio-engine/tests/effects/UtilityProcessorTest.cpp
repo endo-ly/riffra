@@ -31,9 +31,9 @@ std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, doub
 }
 
 TEST(UtilityProcessorTest, KeepsAMonoInputBitExactUnderMonoBass) {
-    auto effect = test::makeRuntime(utilityType(), kSampleRate, kMaximumBlockSize,
-                                    valuesWith({{"mono_bass_enabled", 1.0},
-                                                {"mono_below_hz", 150.0}}));
+    auto effect =
+        test::makeRuntime(utilityType(), kSampleRate, kMaximumBlockSize,
+                          valuesWith({{"mono_bass_enabled", 1.0}, {"mono_below_hz", 150.0}}));
     auto input = test::whiteNoise(4096, 0.5, 3U);
     input.right = input.left;
 
@@ -43,15 +43,15 @@ TEST(UtilityProcessorTest, KeepsAMonoInputBitExactUnderMonoBass) {
 }
 
 TEST(UtilityProcessorTest, AttenuatesLowSideContent) {
-    auto effect = test::makeRuntime(utilityType(), kSampleRate, kMaximumBlockSize,
-                                    valuesWith({{"mono_bass_enabled", 1.0},
-                                                {"mono_below_hz", 150.0}}));
+    auto effect =
+        test::makeRuntime(utilityType(), kSampleRate, kMaximumBlockSize,
+                          valuesWith({{"mono_bass_enabled", 1.0}, {"mono_below_hz", 150.0}}));
     const auto input = test::antiPhaseSine(kLength, kSampleRate, 60.0, 0.25);
 
     const auto output = test::render(*effect, input, 256);
 
-    const auto gain = test::steadyGainDecibels(input.left, output.left, kSampleRate, 60.0,
-                                               kSteadyBegin);
+    const auto gain =
+        test::steadyGainDecibels(input.left, output.left, kSampleRate, 60.0, kSteadyBegin);
     EXPECT_LT(gain, -30.0);
 }
 
@@ -67,10 +67,9 @@ TEST(UtilityProcessorTest, CollapsesTheSideToMonoAtZeroWidth) {
     for (std::size_t index = kSteadyBegin; index < kLength; ++index)
         difference = std::max(difference, std::abs(output.left[index] - output.right[index]));
     EXPECT_EQ(difference, 0.0f);
-    EXPECT_NEAR(output.left[kSteadyBegin], 0.375f * std::sin(2.0 * 3.141592653589793 *
-                                                             1000.0 *
-                                                             static_cast<double>(kSteadyBegin) /
-                                                             kSampleRate),
+    EXPECT_NEAR(output.left[kSteadyBegin],
+                0.375f * std::sin(2.0 * 3.141592653589793 * 1000.0 *
+                                  static_cast<double>(kSteadyBegin) / kSampleRate),
                 1.0e-4);
 }
 
@@ -99,9 +98,8 @@ TEST(UtilityProcessorTest, CrossfadesAPolaritySwitch) {
                     slice.left.begin());
         std::copy_n(input.right.begin() + static_cast<std::ptrdiff_t>(offset), count,
                     slice.right.begin());
-        const auto rendered =
-            test::render(*effect, slice, static_cast<int>(count), {},
-                         static_cast<std::int64_t>(offset));
+        const auto rendered = test::render(*effect, slice, static_cast<int>(count), {},
+                                           static_cast<std::int64_t>(offset));
         std::copy(rendered.left.begin(), rendered.left.end(),
                   output.left.begin() + static_cast<std::ptrdiff_t>(offset));
         std::copy(rendered.right.begin(), rendered.right.end(),

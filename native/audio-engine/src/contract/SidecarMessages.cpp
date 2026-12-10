@@ -227,8 +227,7 @@ ObjectBuilder audioStatusFields(const AudioStatusSpec& status) {
         .set("previewing", status.previewing)
         .set("instrumentPreviewing", status.instrumentPreviewing)
         .set("muteReasons", integer(status.muteReasons))
-        .set("internalEffectMeters",
-             array(status.internalEffectMeters, encodeInternalEffectMeter))
+        .set("internalEffectMeters", array(status.internalEffectMeters, encodeInternalEffectMeter))
         .set("diagnostics", encodeDiagnostics(status.diagnostics));
     return builder;
 }

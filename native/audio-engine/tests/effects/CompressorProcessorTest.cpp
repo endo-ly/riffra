@@ -30,8 +30,7 @@ std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, doub
 }
 
 /// Gain reduction one setting reports for one steady input.
-double reportedReduction(const std::vector<double>& values,
-                         const test::StereoBuffer& input) {
+double reportedReduction(const std::vector<double>& values, const test::StereoBuffer& input) {
     auto effect = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
     test::render(*effect, input, 256);
     return static_cast<double>(effect->consumeGainReduction().peakDb);
@@ -52,8 +51,8 @@ TEST(CompressorProcessorTest, ReportsTheHardKneeLaw) {
 
     // A 5 ms RMS detector reports the steady level, so the law is exact.
     // 0.5 RMS is -6.02 dBFS, so the static reduction is -0.75 * 13.98 dB.
-    EXPECT_NEAR(reportedReduction(values, test::sine(kLength, kSampleRate, 1000.0, 0.7071)),
-                -10.48, 0.05);
+    EXPECT_NEAR(reportedReduction(values, test::sine(kLength, kSampleRate, 1000.0, 0.7071)), -10.48,
+                0.05);
     EXPECT_NEAR(reportedReduction(
                     values, test::sine(kLength, kSampleRate, 1000.0, amplitudeForRmsLevel(-20.0))),
                 0.0, 0.05);
@@ -78,9 +77,12 @@ TEST(CompressorProcessorTest, ReportsTheSoftKneeLaw) {
 }
 
 TEST(CompressorProcessorTest, DetectsTheLevelWithEitherDetector) {
-    const auto shared = std::initializer_list<std::pair<const char*, double>>{
-        {"threshold_db", -20.0}, {"ratio", 4.0}, {"knee_db", 0.0},
-        {"attack_ms", 0.1},      {"release_ms", 5.0}};
+    const auto shared =
+        std::initializer_list<std::pair<const char*, double>>{{"threshold_db", -20.0},
+                                                              {"ratio", 4.0},
+                                                              {"knee_db", 0.0},
+                                                              {"attack_ms", 0.1},
+                                                              {"release_ms", 5.0}};
     const auto input = test::sine(kLength, kSampleRate, 1000.0, 0.5);
 
     const auto peak = reportedReduction(valuesWith(shared), input);
@@ -102,10 +104,10 @@ TEST(CompressorProcessorTest, LinksBothChannels) {
 
     const auto output = test::render(*effect, input, 256);
 
-    const auto left = test::steadyGainDecibels(input.left, output.left, kSampleRate, 1000.0,
-                                               kSteadyBegin);
-    const auto right = test::steadyGainDecibels(input.right, output.right, kSampleRate, 1000.0,
-                                                kSteadyBegin);
+    const auto left =
+        test::steadyGainDecibels(input.left, output.left, kSampleRate, 1000.0, kSteadyBegin);
+    const auto right =
+        test::steadyGainDecibels(input.right, output.right, kSampleRate, 1000.0, kSteadyBegin);
     EXPECT_LT(left, -3.0);
     EXPECT_NEAR(left, right, 0.1);
 }
@@ -142,16 +144,12 @@ TEST(CompressorProcessorTest, ReleasesWithTheRequestedTimeConstant) {
 TEST(CompressorProcessorTest, IgnoresTheFundamentalThroughItsSidechainFilter) {
     const auto input = test::sine(kLength, kSampleRate, 50.0, 0.5);
     const auto withoutFilter = reportedReduction(
-        valuesWith({{"threshold_db", -40.0},
-                    {"ratio", 8.0},
-                    {"knee_db", 0.0},
-                    {"sc_hpf_hz", 20.0}}),
+        valuesWith(
+            {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"sc_hpf_hz", 20.0}}),
         input);
     const auto withFilter = reportedReduction(
-        valuesWith({{"threshold_db", -40.0},
-                    {"ratio", 8.0},
-                    {"knee_db", 0.0},
-                    {"sc_hpf_hz", 300.0}}),
+        valuesWith(
+            {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"sc_hpf_hz", 300.0}}),
         input);
 
     EXPECT_LT(withoutFilter, -20.0);
@@ -209,7 +207,8 @@ TEST(CompressorProcessorTest, ReportsTheReductionItApplies) {
 }
 
 TEST(CompressorProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {
-    const auto values = valuesWith({{"threshold_db", -30.0}, {"ratio", 6.0}, {"release_ms", 120.0}});
+    const auto values =
+        valuesWith({{"threshold_db", -30.0}, {"ratio", 6.0}, {"release_ms", 120.0}});
     const auto input = test::sine(4096, kSampleRate, 1000.0, 0.5);
     auto skipped = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
     auto rendered = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);

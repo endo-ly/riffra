@@ -412,8 +412,7 @@ bool decodeCommand(const juce::var& value, SidecarCommandSpec& output, juce::Str
             const auto item = values.getReference(index);
             if ((!item.isDouble() && !item.isInt() && !item.isInt64()) ||
                 !std::isfinite(static_cast<double>(item)))
-                return fail(error,
-                            field("parameterValues") + "[" + juce::String(index) + "]",
+                return fail(error, field("parameterValues") + "[" + juce::String(index) + "]",
                             "expected finite number");
             command.parameterValues.push_back(static_cast<double>(item));
         }

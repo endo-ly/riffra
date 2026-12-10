@@ -939,10 +939,9 @@ bool validateMixerGraph(const ExecutionGraph& graph, juce::String& error) {
             return false;
         }
         const auto isTrackEffect = [&](const juce::String& deviceId) {
-            return std::any_of(source->effects.begin(), source->effects.end(),
-                               [&](const auto& effect) {
-                                   return effectDeviceId(effect) == deviceId;
-                               });
+            return std::any_of(
+                source->effects.begin(), source->effects.end(),
+                [&](const auto& effect) { return effectDeviceId(effect) == deviceId; });
         };
         if (instrumentIds.contains(send.targetDeviceId) ||
             !effectDeviceIds.contains(send.targetDeviceId) || isTrackEffect(send.targetDeviceId)) {
