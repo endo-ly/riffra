@@ -130,12 +130,17 @@ void TimelineEngine::mixMetronome(float* const* outputChannels, const int channe
     // The count-in repeats one beat apart, so only each beat's click window carries sound.
     if (countInEnd > 0 && countInBeatSamples > 0 && !clicks.beat.empty()) {
         const auto clickLength = static_cast<std::int64_t>(clicks.beat.size());
-        for (std::int64_t beatStart = countInRemaining % countInBeatSamples; beatStart < countInEnd;
+        const auto countInSamples = static_cast<std::int64_t>(countInEnd);
+        const auto offsetInBeat = countInRemaining % countInBeatSamples;
+        // The click of the beat at or before the block start keeps sounding into the block.
+        for (std::int64_t beatStart = offsetInBeat - countInBeatSamples; beatStart < countInSamples;
              beatStart += countInBeatSamples) {
-            const auto length = std::min({countInEnd - beatStart, clickLength,
-                                          static_cast<std::int64_t>(countInBeatSamples)});
-            if (length > 0)
-                addClick(clicks.beat, 0, static_cast<int>(beatStart), static_cast<int>(length));
+            const auto first = std::max<std::int64_t>(0, beatStart);
+            const auto last =
+                std::min({countInSamples, beatStart + clickLength, beatStart + countInBeatSamples});
+            if (last > first)
+                addClick(clicks.beat, static_cast<std::size_t>(first - beatStart),
+                         static_cast<int>(first), static_cast<int>(last - first));
         }
     }
 
