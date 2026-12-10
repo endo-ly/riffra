@@ -56,15 +56,19 @@ struct InternalEffectMeter final {
     float averageDb = 0.0f;
 };
 
+class PluginChain;
+
+/// Prepared instances a chain may adopt instead of loading them again.
+struct PluginChainReuse final {
+    const PluginChain* previous = nullptr;
+    /// Whether a plugin's persisted state must also match to adopt its instance.
+    bool matchPersistedState = true;
+};
+
 /// Ordered execution of one effect chain mixing VST3 plugins and native effects.
 class PluginChain final {
 public:
-    /// Prepared instances a chain may adopt instead of loading them again.
-    struct Reuse final {
-        const PluginChain* previous = nullptr;
-        /// Whether a plugin's persisted state must also match to adopt its instance.
-        bool matchPersistedState = true;
-    };
+    using Reuse = PluginChainReuse;
 
     /// Prepares one runtime per projected device. Every plugin load and state
     /// restore runs as its own `pluginSteps` step; the chain is published only
