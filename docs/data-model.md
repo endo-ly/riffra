@@ -193,7 +193,8 @@ Assetの検索では、未登録、登録済みの内容ファイル欠落、保
 | `TrackInstrument`            | Instrument Trackに割り当てる音源。id、name、bypassed、実装source、MIDI移調、演奏可能音域、Keyswitch設定を持つ                            |
 | `TrackInstrumentSource`      | `internal`(同梱definition本文とBuilt-in preset ID)または `vst3`(`Vst3Plugin`)を表す判別付きsource                                        |
 | `InternalInstrumentResource` | 同梱Built-in presetの識別子。definition本文を正準状態に保存し、resourceの絶対pathは保存対象外である                                      |
-| `EffectDevice`               | Track・Bus・Master・リグが所有する順序付きエフェクト列の要素。id、name、bypassed、`Vst3Plugin` を持つ                                    |
+| `EffectDevice`               | Track・Bus・Master・リグが所有する順序付きエフェクト列の要素。id、name、bypassed、実装sourceを持つ                                       |
+| `EffectDeviceSource`         | `internal`(`InternalEffect`)または `vst3`(`Vst3Plugin`)を表す判別付きsource                                                              |
 | `Vst3Plugin`                 | VST3プラグインの永続状態。path、パラメータ値、プラグイン状態データ(不透明文字列)、欠落プラグインを無効化した状態(`disabled_placeholder`) |
 
 `TrackInstrument` と `EffectDevice` は別々に管理し、VST3の永続状態はどちらも `Vst3Plugin` で表す。Built-in音源とVST3音源は同じInstrument RuntimeからRealtimeとOffline Renderへ接続され、Built-in音源にはVST3 editorや外部plugin pathは割り当てられない。
@@ -351,7 +352,7 @@ Scoreから作るTrackとDeviceのIDは、Scoreの楽器・キット・エフェ
 
 ## 10. 文書の版
 
-Project の文書は `{"schemaVersion": 4, ...}` の形をとる。版の文書（`revisions/`）、作業状態（`work.json`）、履歴の索引（`history.json`）、`.riffra` パッケージのセッション文書がある。読み込みでは版を先に確認し、現行の版のみを正準状態として検証する。版が欠落している文書や未対応の版は拒否し、保存時は常に現行の版を書く。
+Project の文書は `{"schemaVersion": 5, ...}` の形をとる。版の文書（`revisions/`）、作業状態（`work.json`）、履歴の索引（`history.json`）、`.riffra` パッケージのセッション文書がある。読み込みでは版を先に確認し、現行の版のみを正準状態として検証する。版が欠落している文書や未対応の版は拒否し、保存時は常に現行の版を書く。
 
 | 方針         | 内容                                                                                                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

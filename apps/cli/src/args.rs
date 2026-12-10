@@ -4056,6 +4056,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 owner: args.owner.into_owner()?,
                 plugin_path: args.plugin_path,
                 plugin_id: args.plugin_id,
+                native: None,
             })
             .into(),
             EffectCommand::Remove(args) => Canonical::EffectRemove(DeviceParams {

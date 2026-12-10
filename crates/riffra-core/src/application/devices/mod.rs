@@ -188,6 +188,108 @@ where
         ))
     }
 
+    /// Adds a native effect and returns its Core-allocated identity.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown owner, an invalid effect, or failed save.
+    pub fn add_internal_effect_with_created_ids(
+        &mut self,
+        owner: &crate::EffectOwner,
+        name: String,
+        effect: crate::InternalEffect,
+    ) -> Result<super::ApplicationMutation, ApplicationError> {
+        let device_id = next_id("device:effect");
+        let device = EffectDevice::internal(device_id.clone(), name, effect)
+            .map_err(ApplicationError::InvalidCommand)?;
+        let session = self.commit(|session, _work| {
+            let effects = session.arrangement.effects_mut(owner)?;
+            crate::domain::plugin::push_effect(effects, device)
+                .map_err(ApplicationError::InvalidCommand)?;
+            session.arrangement.revision = session.arrangement.revision.saturating_add(1);
+            Ok(())
+        })?;
+        Ok(super::ApplicationMutation::one(
+            session, "devices", device_id,
+        ))
+    }
+
+    /// Builds a native effect insertion and returns the allocated device ID.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown owner or an invalid effect.
+    pub fn prepare_internal_effect_with_created_id(
+        &self,
+        owner: &crate::EffectOwner,
+        name: String,
+        effect: crate::InternalEffect,
+    ) -> Result<(crate::PreparedSession, String), ApplicationError> {
+        let device_id = next_id("device:effect");
+        PreparedSession::from_snapshot(&self.core.snapshot(), |session, _work| {
+            let effects = session.arrangement.effects_mut(owner)?;
+            crate::domain::plugin::push_effect(
+                effects,
+                EffectDevice::internal(device_id.clone(), name, effect)
+                    .map_err(ApplicationError::InvalidCommand)?,
+            )
+            .map_err(ApplicationError::InvalidCommand)?;
+            session.arrangement.revision = session.arrangement.revision.saturating_add(1);
+            Ok(())
+        })
+        .map(|prepared| (prepared, device_id))
+    }
+
+    /// Applies native effect parameters as one canonical edit.
+    ///
+    /// A changed effect type must stay in the same catalog family; switching a
+    /// mode replaces the parameter set with the defaults of the new catalog
+    /// before `params` is applied over it.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown owner or device, a device that is not a
+    /// native effect, an effect type of another family, a parameter outside the
+    /// catalog, or failed save.
+    pub fn set_internal_effect(
+        &mut self,
+        owner: &crate::EffectOwner,
+        device_id: &str,
+        effect_type: Option<crate::InternalEffectType>,
+        params: std::collections::BTreeMap<String, crate::InternalParamValue>,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
+        self.commit(|session, _work| {
+            let effect = session
+                .arrangement
+                .effects_mut(owner)?
+                .iter_mut()
+                .find(|device| device.id == device_id)
+                .ok_or_else(|| crate::DomainError::UnknownDevice {
+                    owner: owner.clone(),
+                    device_id: device_id.to_owned(),
+                })?;
+            let internal = effect.as_internal_mut().ok_or_else(|| {
+                ApplicationError::InvalidCommand(
+                    "VST3 effects keep their parameters in the plugin".into(),
+                )
+            })?;
+            if let Some(effect_type) = effect_type
+                && effect_type != internal.effect_type
+            {
+                if !internal.effect_type.same_kind(effect_type) {
+                    return Err(ApplicationError::InvalidCommand(
+                        "native effect type cannot change its catalog family".into(),
+                    ));
+                }
+                internal.params.clear();
+                internal.effect_type = effect_type;
+            }
+            internal.params.extend(params);
+            internal
+                .validate_and_normalize()
+                .map_err(ApplicationError::InvalidCommand)?;
+            session.arrangement.revision = session.arrangement.revision.saturating_add(1);
+            Ok(())
+        })
+    }
+
     /// Builds a channel effect insertion and returns the allocated device ID.
     ///
     /// The prepared session is still uncommitted; the ID is returned so the
@@ -290,7 +392,7 @@ where
         }
         self.commit(|session, _work| {
             let parameter_values = &mut find_device_mut(session, owner, device_id)?
-                .into_plugin("built-in instruments do not expose parameters")?
+                .into_plugin("internal devices do not expose parameters")?
                 .parameter_values;
             if parameter_values.len() <= parameter_index {
                 parameter_values.resize(parameter_index + 1, 0.0);
@@ -363,7 +465,7 @@ where
         self.commit(|session, _work| {
             let mut device = find_device_mut(session, owner, device_id)?;
             device.set_bypassed(bypassed);
-            let plugin = device.into_plugin("built-in instruments do not expose plugin state")?;
+            let plugin = device.into_plugin("internal devices do not expose plugin state")?;
             crate::domain::plugin::apply_plugin_state(plugin, parameter_values, state_data)
                 .map_err(ApplicationError::InvalidCommand)?;
             session.arrangement.revision = session.arrangement.revision.saturating_add(1);
@@ -378,7 +480,7 @@ where
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
             let plugin = find_any_device_mut(session, device_id)?
-                .into_plugin("built-in instruments cannot be disabled as missing plugins")?;
+                .into_plugin("internal devices cannot be disabled as missing plugins")?;
             if plugin.disabled_placeholder {
                 return Err(ApplicationError::InvalidCommand(format!(
                     "track device is already disabled: {device_id}"
@@ -409,7 +511,8 @@ where
                     ));
                 }
                 DeviceMut::Effect(current) => {
-                    let changed = current.plugin.path != device.plugin.path;
+                    let changed = current.as_vst3().map(|plugin| plugin.path.as_str())
+                        != device.as_vst3().map(|plugin| plugin.path.as_str());
                     *current = device;
                     changed
                 }
@@ -485,7 +588,7 @@ where
                     changed
                 }
                 DeviceMut::Effect(current) => {
-                    let changed = current.plugin.path != path;
+                    let changed = current.as_vst3().is_some_and(|plugin| plugin.path != path);
                     *current = EffectDevice::new(device_id.to_owned(), name, path)
                         .map_err(ApplicationError::InvalidCommand)?;
                     changed

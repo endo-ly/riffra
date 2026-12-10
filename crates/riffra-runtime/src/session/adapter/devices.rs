@@ -209,6 +209,45 @@ pub(crate) fn add_effect(
     )
 }
 
+pub(crate) fn add_internal_effect(
+    context: &mut SessionContext<'_>,
+    owner: &riffra_core::EffectOwner,
+    spec: crate::api::params::NativeEffectAddSpec,
+) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+    let name = spec.name.unwrap_or_else(|| {
+        riffra_core::InternalEffectCatalog::display_name(spec.effect_type).into()
+    });
+    let effect = riffra_core::InternalEffect {
+        effect_type: spec.effect_type,
+        params: spec.params.unwrap_or_default(),
+    };
+    let (prepared, device_id) = context
+        .prepare_core()
+        .application(&context.storage, context.source.clone())
+        .prepare_internal_effect_with_created_id(owner, name, effect)
+        .map_err(AdapterError::from)?;
+    commit_device_arrangement_with_created_ids(
+        context,
+        prepared,
+        std::collections::BTreeMap::from([(String::from("devices"), vec![device_id])]),
+    )
+}
+
+pub fn set_internal_effect(
+    context: &mut SessionContext<'_>,
+    params: crate::api::params::InternalEffectSetParams,
+) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+    let committed = context.commit(|mut app| {
+        app.set_internal_effect(
+            &params.owner,
+            &params.device_id,
+            params.effect_type,
+            params.params,
+        )
+    })?;
+    Ok(committed.0)
+}
+
 pub fn remove_effect(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
@@ -307,6 +346,11 @@ pub fn set_device_parameter(
             .arrangement
             .device(owner, device_id)
             .map_err(|error| AdapterError::command(error.to_string()))?;
+        if device.internal_effect().is_some() {
+            return Err(AdapterError::command(
+                "native effects are not addressed by VST3 parameter index",
+            ));
+        }
         if device.plugin().is_none() {
             return Err(AdapterError::command(
                 "built-in instruments do not expose parameters",
@@ -360,7 +404,7 @@ pub fn set_device_parameter(
                 parameter_changes(&before, after, parameter_index)?;
             Ok(crate::api::output::DeviceParameterMutationResult {
                 mutation,
-                parameter,
+                parameter: Box::new(parameter),
                 changed_parameters,
             })
         }
@@ -417,6 +461,9 @@ pub fn open_plugin_editor(
         .arrangement
         .device(owner, device_id)
         .map_err(|error| AdapterError::command(error.to_string()))?;
+    if device.internal_effect().is_some() {
+        return Err("native effects do not provide a plugin editor".into());
+    }
     if device.plugin().is_none() {
         return Err("built-in instruments do not provide a plugin editor".into());
     }
@@ -894,7 +941,8 @@ mod tests {
             .value;
         assert_eq!(
             saved.arrangement.tracks[0].effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .parameter_values,
             [0.25, 0.75]
         );
@@ -932,8 +980,9 @@ mod tests {
             &restored.arrangement.mixer.buses[0].effects[0],
             &restored.arrangement.mixer.master_effects[0],
         ] {
-            assert_eq!(device.plugin.parameter_values, [0.25, 0.75]);
-            assert_eq!(device.plugin.state_data.as_deref(), Some("opaque-state"));
+            let plugin = device.as_vst3().unwrap();
+            assert_eq!(plugin.parameter_values, [0.25, 0.75]);
+            assert_eq!(plugin.state_data.as_deref(), Some("opaque-state"));
             assert!(device.bypassed);
         }
         let _ = std::fs::remove_dir_all(root);

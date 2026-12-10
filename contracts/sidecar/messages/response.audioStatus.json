@@ -75,6 +75,13 @@
     "previewing": true,
     "instrumentPreviewing": false,
     "muteReasons": 1,
+    "internalEffectMeters": [
+      {
+        "deviceId": "device:compressor",
+        "grDbPeak": -3.5,
+        "grDbAvg": -2.0
+      }
+    ],
     "diagnostics": {
       "realtime": {
         "callbackCount": 1000,

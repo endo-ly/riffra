@@ -419,14 +419,16 @@ impl<'a> DeviceMut<'a> {
         }
     }
 
-    /// Returns the device's VST3 plugin, or `built_in_error` for a built-in
-    /// instrument.
-    fn into_plugin(self, built_in_error: &str) -> Result<&'a mut Vst3Plugin, ApplicationError> {
+    /// Returns the device's VST3 plugin, or `internal_error` for a device
+    /// that Riffra executes itself.
+    fn into_plugin(self, internal_error: &str) -> Result<&'a mut Vst3Plugin, ApplicationError> {
         match self {
             Self::Instrument(instrument) => instrument
                 .as_vst3_mut()
-                .ok_or_else(|| ApplicationError::InvalidCommand(built_in_error.into())),
-            Self::Effect(device) => Ok(&mut device.plugin),
+                .ok_or_else(|| ApplicationError::InvalidCommand(internal_error.into())),
+            Self::Effect(device) => device
+                .as_vst3_mut()
+                .ok_or_else(|| ApplicationError::InvalidCommand(internal_error.into())),
         }
     }
 }

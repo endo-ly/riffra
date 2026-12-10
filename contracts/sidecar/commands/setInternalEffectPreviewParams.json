@@ -1,0 +1,16 @@
+{
+  "requestId": 1,
+  "command": {
+    "type": "setInternalEffectPreviewParams",
+    "owner": {
+      "kind": "track",
+      "id": "track-1"
+    },
+    "deviceId": "device-1",
+    "parameterValues": [
+      -18.0,
+      3.5,
+      120.0
+    ]
+  }
+}

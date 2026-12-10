@@ -100,7 +100,27 @@ impl Rig {
     /// Returns a description when the plugin descriptor or chain is invalid.
     pub fn add_effect(&mut self, name: String, path: String) -> Result<String, String> {
         let device_id = format!("device:effect:{}", Uuid::now_v7());
-        let device = EffectDevice::new(device_id.clone(), name, path)?;
+        let device = EffectDevice::new(device_id, name, path)?;
+        self.insert_effect(device)
+    }
+
+    /// Inserts one native effect with a newly allocated identity and returns it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the effect or chain is invalid.
+    pub fn add_internal_effect(
+        &mut self,
+        name: String,
+        effect: crate::InternalEffect,
+    ) -> Result<String, String> {
+        let device_id = format!("device:effect:{}", Uuid::now_v7());
+        let device = EffectDevice::internal(device_id, name, effect)?;
+        self.insert_effect(device)
+    }
+
+    fn insert_effect(&mut self, device: EffectDevice) -> Result<String, String> {
+        let device_id = device.id.clone();
         plugin::push_effect(&mut self.effects, device)?;
         Ok(device_id)
     }
@@ -251,7 +271,7 @@ mod tests {
         // Assert
         assert_ne!(duplicate.id, original.id);
         assert_ne!(duplicate.effects[0].id, original.effects[0].id);
-        assert_eq!(duplicate.effects[0].plugin, original.effects[0].plugin);
+        assert_eq!(duplicate.effects[0].source, original.effects[0].source);
         assert_eq!(duplicate.name, "Live copy");
     }
 }

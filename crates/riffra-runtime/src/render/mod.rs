@@ -1564,7 +1564,12 @@ fn resolve_pacing(
                 .as_ref()
                 .and_then(riffra_core::TrackInstrument::as_vst3)
                 .into_iter()
-                .chain(track.effects.iter().map(|effect| &effect.plugin))
+                .chain(
+                    track
+                        .effects
+                        .iter()
+                        .filter_map(riffra_core::EffectDevice::as_vst3),
+                )
         })
         .chain(
             arrangement
@@ -1573,7 +1578,7 @@ fn resolve_pacing(
                 .iter()
                 .flat_map(|bus| &bus.effects)
                 .chain(&arrangement.mixer.master_effects)
-                .map(|effect| &effect.plugin),
+                .filter_map(riffra_core::EffectDevice::as_vst3),
         )
         .filter(|plugin| !plugin.disabled_placeholder);
     let mut realtime_plugins = Vec::new();
@@ -3637,12 +3642,12 @@ pub(super) mod tests {
             id: id.into(),
             name: "Effect".into(),
             bypassed: false,
-            plugin: riffra_core::Vst3Plugin {
+            source: riffra_core::EffectDeviceSource::Vst3(riffra_core::Vst3Plugin {
                 path: plugin.to_string_lossy().into_owned(),
                 parameter_values: Vec::new(),
                 state_data: None,
                 disabled_placeholder: false,
-            },
+            }),
         };
         let mut session = session_with_clips();
         session.arrangement.tracks[0]

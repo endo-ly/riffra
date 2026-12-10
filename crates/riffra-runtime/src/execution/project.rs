@@ -259,7 +259,7 @@ pub(crate) fn project_graph(
         .flat_map(|track| track.effects.iter())
         .chain(graph.mixer.buses.iter().flat_map(|bus| bus.effects.iter()))
         .chain(graph.mixer.master_effects.iter())
-        .map(|effect| effect.id.as_str())
+        .map(|effect| effect.id())
         .collect();
     let executable_device_ids: HashSet<_> = graph
         .tracks
@@ -349,27 +349,39 @@ fn project_instrument(
     }
 }
 
-/// Projects the effect chain of one channel. A bypassed device is applied by
-/// the native chain itself, so only a channel whose chain must carry it — the
-/// rig, whose prepared chain survives projections — passes `include_bypassed`.
+/// Projects the effect chain of one channel in execution order.
+///
+/// A bypassed VST3 device is applied by the native chain itself, so only a
+/// channel whose chain must carry it — the rig, whose prepared chain survives
+/// projections — passes `include_bypassed`. A native effect is always
+/// projected so that toggling it never reloads the VST3 plugins beside it.
 pub(super) fn project_effects(
     effects: &[riffra_core::EffectDevice],
     resources: &ResolvedResources,
     diagnostics: &mut ProjectionDiagnostics,
     include_bypassed: bool,
-) -> Vec<GraphPluginDevice> {
+) -> Vec<GraphEffectDevice> {
     effects
         .iter()
-        .filter(|device| include_bypassed || !device.bypassed)
-        .filter_map(|device| {
-            plugin_state(&device.id, &device.plugin, resources, diagnostics).map(|mut state| {
-                state.bypassed = device.bypassed;
-                GraphPluginDevice {
+        .filter(|device| include_bypassed || !device.bypassed || device.as_internal().is_some())
+        .filter_map(|device| match &device.source {
+            riffra_core::EffectDeviceSource::Internal(internal) => {
+                Some(GraphEffectDevice::Internal {
                     id: device.id.clone(),
-                    path: device.plugin.path.clone(),
+                    effect_type: internal.effect_type,
+                    bypassed: device.bypassed,
+                    parameter_values: internal.projection_values(),
+                })
+            }
+            riffra_core::EffectDeviceSource::Vst3(plugin) => {
+                let mut state = plugin_state(&device.id, plugin, resources, diagnostics)?;
+                state.bypassed = device.bypassed;
+                Some(GraphEffectDevice::Vst3 {
+                    id: device.id.clone(),
+                    path: plugin.path.clone(),
                     state,
-                }
-            })
+                })
+            }
         })
         .collect()
 }
@@ -436,8 +448,49 @@ mod tests {
 
     fn plugin_device(id: &str, name: &str, path: &str, disabled: bool) -> EffectDevice {
         let mut device = EffectDevice::new(id.into(), name.into(), path.into()).unwrap();
-        device.plugin.disabled_placeholder = disabled;
+        device.as_vst3_mut().unwrap().disabled_placeholder = disabled;
         device
+    }
+
+    #[test]
+    fn native_effects_are_projected_even_while_bypassed() {
+        // Arrange
+        let mut native = EffectDevice::internal(
+            "device:native".into(),
+            "Compressor".into(),
+            riffra_core::InternalEffect::new(riffra_core::InternalEffectType::Compressor(
+                riffra_core::CompressorMode::Clean,
+            )),
+        )
+        .unwrap();
+        native.bypassed = true;
+        let mut bypassed_vst3 = plugin_device("device:vst3", "FX", "fx.vst3", false);
+        bypassed_vst3.bypassed = true;
+        let effects = vec![bypassed_vst3, native];
+        let mut diagnostics = ProjectionDiagnostics::default();
+
+        // Act
+        let projected = project_effects(&effects, &resources(), &mut diagnostics, false);
+
+        // Assert
+        assert_eq!(projected.len(), 1);
+        match &projected[0] {
+            GraphEffectDevice::Internal {
+                id,
+                effect_type,
+                bypassed,
+                parameter_values,
+            } => {
+                assert_eq!(id, "device:native");
+                assert_eq!(
+                    *effect_type,
+                    riffra_core::InternalEffectType::Compressor(riffra_core::CompressorMode::Clean)
+                );
+                assert!(*bypassed);
+                assert_eq!(parameter_values.len(), 10);
+            }
+            device => panic!("unexpected device: {device:?}"),
+        }
     }
 
     fn resources() -> ResolvedResources {
@@ -743,8 +796,8 @@ mod tests {
         assert_eq!(graph.master_gain_db, -6.0);
         assert_eq!(graph.tracks[0].output_bus_id.as_deref(), Some("bus:group"));
         assert_eq!(graph.mixer.buses.len(), 2);
-        assert_eq!(graph.mixer.buses[1].effects[0].id, "bus:return:fx");
-        assert_eq!(graph.mixer.master_effects[0].id, "device:master");
+        assert_eq!(graph.mixer.buses[1].effects[0].id(), "bus:return:fx");
+        assert_eq!(graph.mixer.master_effects[0].id(), "device:master");
         assert_eq!(graph.mixer.sends, session.arrangement.mixer.sends);
         assert_eq!(
             graph.mixer.sidechain_sends,
@@ -1202,7 +1255,7 @@ mod tests {
             target
                 .effects
                 .iter()
-                .map(|effect| effect.id.as_str())
+                .map(|effect| effect.id())
                 .collect::<Vec<_>>(),
             ["device:available"]
         );

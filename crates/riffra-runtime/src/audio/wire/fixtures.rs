@@ -117,6 +117,11 @@ fn command_samples() -> Vec<SidecarCommand> {
             device_id: device(),
             bypassed: true,
         },
+        SidecarCommand::SetInternalEffectPreviewParams {
+            owner: riffra_core::EffectOwner::Track { id: track() },
+            device_id: device(),
+            parameter_values: vec![-18.0, 3.5, 120.0],
+        },
         SidecarCommand::SetDeviceParameter {
             owner: riffra_core::EffectOwner::Track { id: track() },
             device_id: device(),

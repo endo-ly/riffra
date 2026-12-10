@@ -236,14 +236,83 @@ bool decodePluginStateValue(const juce::var& value, const juce::String& path,
     return true;
 }
 
-bool decodePluginDevice(const juce::var& value, const juce::String& path, PluginDeviceSpec& output,
-                        juce::String& error) {
-    ContractReader reader(value, path, {"id", "path", "state"}, error);
-    juce::var state;
-    if (!reader.string("id", output.id) || !reader.string("path", output.path) ||
-        !reader.object("state", state) || !reader.finish())
+bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
+                              InternalEffectTypeSpec& output, juce::String& error) {
+    juce::String kind;
+    ContractReader tagReader(value, path, {"kind"}, error);
+    if (!tagReader.string("kind", kind)) return false;
+    if (kind == "eq") {
+        ContractReader reader(value, path, {"kind"}, error);
+        juce::String ignoredKind;
+        if (!reader.string("kind", ignoredKind) || !reader.finish()) return false;
+        output.kind = InternalEffectKindSpec::eq;
+        return true;
+    }
+    if (kind == "utility") {
+        ContractReader reader(value, path, {"kind"}, error);
+        juce::String ignoredKind;
+        if (!reader.string("kind", ignoredKind) || !reader.finish()) return false;
+        output.kind = InternalEffectKindSpec::utility;
+        return true;
+    }
+    if (kind != "compressor") return fail(error, child(path, "kind"), unknownValue(kind));
+    ContractReader reader(value, path, {"kind", "mode"}, error);
+    juce::String ignoredKind;
+    juce::String mode;
+    if (!reader.string("kind", ignoredKind) || !reader.string("mode", mode) || !reader.finish())
         return false;
-    return decodePluginStateValue(state, child(path, "state"), output.state, error);
+    if (mode != "clean") return fail(error, child(path, "mode"), unknownValue(mode));
+    output.kind = InternalEffectKindSpec::compressor;
+    output.mode = CompressorModeSpec::clean;
+    return true;
+}
+
+bool decodeEffectDevice(const juce::var& value, const juce::String& path, EffectDeviceSpec& output,
+                        juce::String& error) {
+    juce::String type;
+    ContractReader tagReader(value, path, {"type"}, error);
+    if (!tagReader.string("type", type)) return false;
+    if (type == "vst3") {
+        ContractReader reader(value, path, {"type", "id", "path", "state"}, error);
+        juce::String ignoredType;
+        juce::var state;
+        Vst3EffectSpec device;
+        if (!reader.string("type", ignoredType) || !reader.string("id", device.id) ||
+            !reader.string("path", device.path) || !reader.object("state", state) ||
+            !reader.finish())
+            return false;
+        if (!decodePluginStateValue(state, child(path, "state"), device.state, error)) return false;
+        output = std::move(device);
+        return true;
+    }
+    if (type == "internal") {
+        ContractReader reader(value, path,
+                              {"type", "id", "effectType", "bypassed", "parameterValues"}, error);
+        juce::String ignoredType;
+        juce::var effectType;
+        juce::Array<juce::var> parameters;
+        NativeEffectSpec device;
+        if (!reader.string("type", ignoredType) || !reader.string("id", device.id) ||
+            !reader.object("effectType", effectType) ||
+            !reader.boolean("bypassed", device.bypassed) ||
+            !reader.array("parameterValues", parameters) || !reader.finish())
+            return false;
+        if (!decodeInternalEffectType(effectType, child(path, "effectType"), device.effectType,
+                                      error))
+            return false;
+        device.parameterValues.reserve(static_cast<std::size_t>(parameters.size()));
+        for (int index = 0; index < parameters.size(); ++index) {
+            const auto item = parameters.getReference(index);
+            if ((!item.isDouble() && !item.isInt() && !item.isInt64()) ||
+                !std::isfinite(static_cast<double>(item)))
+                return fail(error, element(child(path, "parameterValues"), index),
+                            "expected finite number");
+            device.parameterValues.push_back(static_cast<double>(item));
+        }
+        output = std::move(device);
+        return true;
+    }
+    return fail(error, child(path, "type"), unknownValue(type));
 }
 
 bool decodeMidiNoteArray(const juce::Array<juce::var>& source, const juce::String& path,
@@ -679,8 +748,8 @@ bool decodeTrack(const juce::var& value, const juce::String& path, TrackSpec& ou
         return fail(error, child(child(path, "midiInput"), "channel"), "must be in 1..=16");
 
     for (int index = 0; index < effects.size(); ++index) {
-        PluginDeviceSpec device;
-        if (!decodePluginDevice(effects.getReference(index), element(child(path, "effects"), index),
+        EffectDeviceSpec device;
+        if (!decodeEffectDevice(effects.getReference(index), element(child(path, "effects"), index),
                                 device, error))
             return false;
         output.effects.push_back(std::move(device));
@@ -708,10 +777,10 @@ bool decodeTrack(const juce::var& value, const juce::String& path, TrackSpec& ou
 }
 
 bool decodeEffects(const juce::Array<juce::var>& values, const juce::String& path,
-                   std::vector<PluginDeviceSpec>& output, juce::String& error) {
+                   std::vector<EffectDeviceSpec>& output, juce::String& error) {
     for (int index = 0; index < values.size(); ++index) {
-        PluginDeviceSpec device;
-        if (!decodePluginDevice(values[index], element(path, index), device, error)) return false;
+        EffectDeviceSpec device;
+        if (!decodeEffectDevice(values[index], element(path, index), device, error)) return false;
         output.push_back(std::move(device));
     }
     return true;
@@ -799,11 +868,12 @@ bool decodeMixer(const juce::var& value, const juce::String& path, MixerSpec& ou
 bool validateMixerGraph(const ExecutionGraph& graph, juce::String& error) {
     std::set<juce::String> channelIds, deviceIds, effectDeviceIds, instrumentIds, sendIds;
     std::set<std::pair<juce::String, juce::String>> routes;
-    const auto effectsValid = [&](const std::vector<PluginDeviceSpec>& effects) {
-        for (const auto& effect : effects)
-            if (effect.id.isEmpty() || !deviceIds.insert(effect.id).second ||
-                !effectDeviceIds.insert(effect.id).second)
+    const auto effectsValid = [&](const std::vector<EffectDeviceSpec>& effects) {
+        for (const auto& effect : effects) {
+            const auto& id = effectDeviceId(effect);
+            if (id.isEmpty() || !deviceIds.insert(id).second || !effectDeviceIds.insert(id).second)
                 return false;
+        }
         return true;
     };
     for (const auto& track : graph.tracks) {
@@ -870,7 +940,9 @@ bool validateMixerGraph(const ExecutionGraph& graph, juce::String& error) {
         }
         const auto isTrackEffect = [&](const juce::String& deviceId) {
             return std::any_of(source->effects.begin(), source->effects.end(),
-                               [&](const auto& effect) { return effect.id == deviceId; });
+                               [&](const auto& effect) {
+                                   return effectDeviceId(effect) == deviceId;
+                               });
         };
         if (instrumentIds.contains(send.targetDeviceId) ||
             !effectDeviceIds.contains(send.targetDeviceId) || isTrackEffect(send.targetDeviceId)) {
@@ -1012,11 +1084,11 @@ bool decodeRigProjection(const juce::var& value, RigProjectionSpec& output, juce
     output.effects.reserve(static_cast<std::size_t>(effects.size()));
     for (int index = 0; index < effects.size(); ++index) {
         const auto path = element("projection.effects", index);
-        PluginDeviceSpec device;
-        if (!decodePluginDevice(effects.getReference(index), path, device, error)) return false;
-        if (device.id.isEmpty() || device.path.isEmpty())
-            return fail(error, path, "requires non-empty id and path");
-        if (!deviceIds.insert(device.id).second)
+        EffectDeviceSpec device;
+        if (!decodeEffectDevice(effects.getReference(index), path, device, error)) return false;
+        const auto& id = effectDeviceId(device);
+        if (id.isEmpty()) return fail(error, path, "requires a non-empty id");
+        if (!deviceIds.insert(id).second)
             return fail(error, child(path, "id"), "must be unique inside the rig");
         output.effects.push_back(std::move(device));
     }

@@ -357,6 +357,18 @@ pub struct TakeComparisonParams {
     pub variant: AudioTakeVariant,
 }
 
+/// Transient native effect parameters applied to the running instance.
+///
+/// Canonical state is changed only by effect.native.set.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct InternalEffectPreviewParams {
+    pub owner: riffra_core::EffectOwner,
+    pub device_id: String,
+    /// Physical values in catalog index order.
+    pub parameter_values: Vec<f64>,
+}
+
 /// Transient Send level; canonical state is changed only by send.update.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

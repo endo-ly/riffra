@@ -240,6 +240,16 @@ impl Arrangement {
             .then_some(EffectOwner::Master)
     }
 
+    /// Returns one effect device by its globally unique identity.
+    pub(crate) fn effect_device(&self, device_id: &str) -> Option<&EffectDevice> {
+        self.tracks
+            .iter()
+            .flat_map(|track| &track.effects)
+            .chain(self.mixer.buses.iter().flat_map(|bus| &bus.effects))
+            .chain(&self.mixer.master_effects)
+            .find(|device| device.id == device_id)
+    }
+
     /// Resolves a device without changing its canonical state.
     ///
     /// # Errors
@@ -412,7 +422,17 @@ impl Arrangement {
                         send.id
                     ));
                 }
-                Some(_) => {}
+                Some(_) => {
+                    if let Some(effect) = self.effect_device(&send.target_device_id)
+                        && let Some(internal) = effect.as_internal()
+                        && !crate::InternalEffectCatalog::supports_sidechain(internal.effect_type)
+                    {
+                        return Err(format!(
+                            "sidechain send '{}' target '{}' does not accept a sidechain input",
+                            send.id, send.target_device_id
+                        ));
+                    }
+                }
             }
             if !sidechain_routes.insert((&send.source_track_id, &send.target_device_id)) {
                 return Err("a track can sidechain to the same device only once".into());
@@ -634,6 +654,60 @@ mod tests {
             // Assert
             assert!(result.is_err());
         }
+    }
+
+    #[test]
+    fn sidechain_sends_require_a_native_effect_that_accepts_them() {
+        // Arrange
+        let mut session = CreativeSession::new(1);
+        session
+            .arrangement
+            .tracks
+            .push(Track::audio("track:source".into(), "Source".into()));
+        let mut target = Track::audio("track:target".into(), "Target".into());
+        target.effects.push(native_effect(
+            "device:compressor",
+            crate::InternalEffectType::Compressor(crate::CompressorMode::Clean),
+        ));
+        session.arrangement.tracks.push(target);
+        session
+            .arrangement
+            .mixer
+            .sidechain_sends
+            .push(SidechainSend {
+                id: "sidechain:source".into(),
+                source_track_id: "track:source".into(),
+                target_device_id: "device:compressor".into(),
+                level_db: -6.0,
+                position: SendPosition::PreFader,
+                enabled: true,
+            });
+
+        // Act / Assert
+        session.clone().validate_and_normalize().unwrap();
+        for effect_type in [
+            crate::InternalEffectType::Eq,
+            crate::InternalEffectType::Utility,
+        ] {
+            let mut rejected = session.clone();
+            rejected.arrangement.tracks[1].effects[0] =
+                native_effect("device:compressor", effect_type);
+            assert!(
+                rejected
+                    .validate_and_normalize()
+                    .unwrap_err()
+                    .contains("does not accept a sidechain input")
+            );
+        }
+    }
+
+    fn native_effect(id: &str, effect_type: crate::InternalEffectType) -> EffectDevice {
+        EffectDevice::internal(
+            id.into(),
+            crate::InternalEffectCatalog::display_name(effect_type).into(),
+            crate::InternalEffect::new(effect_type),
+        )
+        .unwrap()
     }
 
     #[test]

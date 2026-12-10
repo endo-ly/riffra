@@ -219,17 +219,36 @@ impl HostState {
             CanonicalCommand::InstrumentClear(params) => {
                 session_adapter::clear_track_instrument(&mut context, &params.track_id)
             }
-            CanonicalCommand::EffectAdd(params) => {
-                let path = crate::plugins::selected_plugin_path(
-                    &self.data_root,
-                    params.plugin_path.as_deref(),
-                    params.plugin_id.as_deref(),
-                    crate::api::output::PluginRole::Effect,
-                )
-                .map_err(super::control::command_error)?;
-                // A plugin edit prepares its graph in place of the audition.
-                self.end_audition();
-                session_adapter::add_effect(&mut context, &params.owner, &path.to_string_lossy())
+            CanonicalCommand::EffectAdd(params) => match params.native {
+                Some(spec) => {
+                    if params.plugin_path.is_some() || params.plugin_id.is_some() {
+                        return Err(super::control::command_error(
+                            "select exactly one of native, pluginPath, or pluginId",
+                        ));
+                    }
+                    // A plugin edit prepares its graph in place of the audition.
+                    self.end_audition();
+                    session_adapter::add_internal_effect(&mut context, &params.owner, spec)
+                }
+                None => {
+                    let path = crate::plugins::selected_plugin_path(
+                        &self.data_root,
+                        params.plugin_path.as_deref(),
+                        params.plugin_id.as_deref(),
+                        crate::api::output::PluginRole::Effect,
+                    )
+                    .map_err(super::control::command_error)?;
+                    // A plugin edit prepares its graph in place of the audition.
+                    self.end_audition();
+                    session_adapter::add_effect(
+                        &mut context,
+                        &params.owner,
+                        &path.to_string_lossy(),
+                    )
+                }
+            },
+            CanonicalCommand::InternalEffectSet(params) => {
+                session_adapter::set_internal_effect(&mut context, params)
             }
             CanonicalCommand::EffectRemove(params) => {
                 session_adapter::remove_effect(&mut context, &params.owner, &params.device_id)
@@ -607,6 +626,16 @@ impl HostState {
                 self.ensure_transport_online()?;
                 self.audio
                     .preview_automation_value(&params.target, params.value, params.preview_token)
+                    .map_err(audio_error)?;
+                ControlOutput::Ok(())
+            }
+            RuntimeCommand::InternalEffectPreview(params) => {
+                self.audio
+                    .preview_internal_effect_params(
+                        &params.owner,
+                        &params.device_id,
+                        params.parameter_values,
+                    )
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
@@ -1910,6 +1939,11 @@ fn canonical_plugin_device(
         .arrangement
         .device(owner, device_id)
         .map_err(|error| command_error(error.to_string()))?;
+    if device.internal_effect().is_some() {
+        return Err(command_error(
+            "native effects do not expose VST3 plugin controls",
+        ));
+    }
     let plugin = device
         .plugin()
         .ok_or_else(|| command_error("built-in instruments do not expose VST3 plugin controls"))?;

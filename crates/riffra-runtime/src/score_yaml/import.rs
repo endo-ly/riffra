@@ -351,7 +351,7 @@ fn previous_effect_plugin<'a>(
         )
         .chain(&session.arrangement.mixer.master_effects)
         .find(|effect| effect.id == device_id)
-        .map(|effect| &effect.plugin)
+        .and_then(|effect| effect.as_vst3())
 }
 
 fn parameter_value_json(value: &score::production::ParameterValue) -> Value {
@@ -1520,10 +1520,14 @@ pub(crate) fn inspect(
                         .cloned()
                         .unwrap_or_else(|| effect.id.clone()),
                     plugin_name: effect.name.clone(),
-                    plugin_identifier: plugins_by_path
-                        .get(&effect.plugin.path)
+                    plugin_identifier: effect
+                        .as_vst3()
+                        .and_then(|plugin| plugins_by_path.get(&plugin.path))
                         .and_then(|entry| entry.identifier.clone()),
-                    plugin_path: effect.plugin.path.clone(),
+                    plugin_path: effect
+                        .as_vst3()
+                        .map(|plugin| plugin.path.clone())
+                        .unwrap_or_default(),
                     bypassed: effect.bypassed,
                 });
             }
@@ -3748,7 +3752,7 @@ fn effect_chain(
             id: effect_device_id(owner, &effect.id),
             name: plugin.entry.name.clone(),
             bypassed: *bypassed,
-            plugin: plugin.plugin.clone(),
+            source: riffra_core::EffectDeviceSource::Vst3(plugin.plugin.clone()),
         });
     }
     Ok(chain)
@@ -6018,7 +6022,10 @@ mod tests {
             .as_vst3_mut()
             .unwrap()
             .parameter_values[0] = 0.9;
-        edited.arrangement.tracks[0].effects[0].plugin.state_data = Some("bWFudWFs".into());
+        edited.arrangement.tracks[0].effects[0]
+            .as_vst3_mut()
+            .unwrap()
+            .state_data = Some("bWFudWFs".into());
 
         let outcome = rebuild_with_probe(
             RebuildInput {
@@ -6052,9 +6059,9 @@ mod tests {
                 .parameter_values,
             [0.5]
         );
-        assert_eq!(track.effects[0].plugin.parameter_values, [0.5]);
+        assert_eq!(track.effects[0].as_vst3().unwrap().parameter_values, [0.5]);
         assert_eq!(
-            track.effects[0].plugin.state_data.as_deref(),
+            track.effects[0].as_vst3().unwrap().state_data.as_deref(),
             Some("c2NvcmU=")
         );
         let unchanged = rebuild(

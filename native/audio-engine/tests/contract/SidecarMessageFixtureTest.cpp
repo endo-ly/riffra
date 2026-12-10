@@ -58,6 +58,7 @@ AudioStatusSpec audioStatus() {
     status.previewing = true;
     status.instrumentPreviewing = false;
     status.muteReasons = 1;
+    status.internalEffectMeters = {{"device:compressor", -3.5, -2.0}};
     status.diagnostics.realtime.callbackCount = 1'000;
     status.diagnostics.realtime.window.callbackCount = 100;
     status.diagnostics.realtime.window.overruns = 2;

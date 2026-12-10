@@ -102,23 +102,22 @@ impl RigHost {
         else {
             return Ok(());
         };
+        let Some(plugin) = device.as_vst3() else {
+            return Ok(());
+        };
         if change
             .source_plugin_path
             .as_deref()
-            .is_some_and(|path| !path.is_empty() && path != device.plugin.path)
+            .is_some_and(|path| !path.is_empty() && path != plugin.path)
         {
             tracing::debug!(rig_id = %change.rig_id, device_id = %change.device_id,
                 "discarding rig plugin state captured for another plugin");
             return Ok(());
         }
-        let canonical_state_data = device
-            .plugin
-            .state_data
-            .as_deref()
-            .filter(|v| !v.is_empty());
+        let canonical_state_data = plugin.state_data.as_deref().filter(|v| !v.is_empty());
         let runtime_state_data = change.state_data.as_deref().filter(|v| !v.is_empty());
         let bypassed = device.bypassed;
-        if device.plugin.parameter_values == change.parameter_values
+        if plugin.parameter_values == change.parameter_values
             && canonical_state_data == runtime_state_data
         {
             return Ok(());
@@ -138,7 +137,7 @@ fn projected_effects(projection: &RigProjection) -> Vec<(String, String)> {
     projection
         .effects
         .iter()
-        .map(|effect| (effect.id.clone(), effect.path.clone()))
+        .map(|effect| (effect.id().to_owned(), effect.implementation()))
         .collect()
 }
 
@@ -336,7 +335,29 @@ impl HostState {
             rig_id,
             plugin_path,
             plugin_id,
+            native,
         } = params;
+        if let Some(native) = native {
+            if plugin_path.is_some() || plugin_id.is_some() {
+                return Err(invalid_rig_request(
+                    "select exactly one of native, pluginPath, or pluginId",
+                ));
+            }
+            let name = native.name.unwrap_or_else(|| {
+                riffra_core::InternalEffectCatalog::display_name(native.effect_type).into()
+            });
+            return self.edit_rig(&rig_id, |rig| {
+                rig.add_internal_effect(
+                    name,
+                    riffra_core::InternalEffect {
+                        effect_type: native.effect_type,
+                        params: native.params.unwrap_or_default(),
+                    },
+                )
+                .map_err(invalid_rig_request)?;
+                Ok(())
+            });
+        }
         let path = crate::plugins::selected_plugin_path(
             &self.data_root,
             plugin_path.as_deref(),
@@ -439,7 +460,10 @@ impl HostState {
             .iter()
             .find(|device| device.id == params.device_id)
             .ok_or_else(|| invalid_rig_request("rig effect is not registered"))?;
-        if device.bypassed || device.plugin.disabled_placeholder {
+        let plugin = device
+            .as_vst3()
+            .ok_or_else(|| invalid_rig_request("native effects do not provide a plugin editor"))?;
+        if device.bypassed || plugin.disabled_placeholder {
             return Err(invalid_rig_request("a bypassed rig effect has no editor"));
         }
         self.audio
@@ -563,6 +587,7 @@ mod tests {
         };
         let with_effect = state
             .add_rig_effect(RigEffectAddParams {
+                native: None,
                 rig_id: first_id.clone(),
                 plugin_path: Some("C:/Plugins/Delay.vst3".into()),
                 plugin_id: None,
@@ -655,6 +680,7 @@ mod tests {
         let rig_id = created.rigs[0].id.clone();
         let with_effect = state
             .add_rig_effect(RigEffectAddParams {
+                native: None,
                 rig_id: rig_id.clone(),
                 plugin_path: Some("C:/Plugins/Delay.vst3".into()),
                 plugin_id: None,
@@ -718,8 +744,9 @@ mod tests {
             .into_iter()
             .find(|effect| effect.id == device_id)
             .unwrap();
-        assert_eq!(device.plugin.parameter_values, [0.5]);
-        assert_eq!(device.plugin.state_data.as_deref(), None);
+        let plugin = device.as_vst3().unwrap();
+        assert_eq!(plugin.parameter_values, [0.5]);
+        assert_eq!(plugin.state_data.as_deref(), None);
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }

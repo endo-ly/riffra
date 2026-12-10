@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-const RIG_SCHEMA_VERSION: u32 = 1;
+const RIG_SCHEMA_VERSION: u32 = 2;
 const STATE_SCHEMA_VERSION: u32 = 1;
 const STATE_FILE: &str = "state.json";
 
@@ -268,6 +268,12 @@ mod tests {
         first
             .add_effect("Delay".into(), "Delay.vst3".into())
             .unwrap();
+        first
+            .add_internal_effect(
+                "Utility".into(),
+                riffra_core::InternalEffect::new(riffra_core::InternalEffectType::Utility),
+            )
+            .unwrap();
         let second = Rig::create("Second".into(), 1).unwrap();
 
         // Act
@@ -310,7 +316,7 @@ mod tests {
         store.save(&rig).unwrap();
         fs::write(
             store.path(&rig.id).unwrap(),
-            br#"{"schemaVersion":2,"rig":{}}"#,
+            br#"{"schemaVersion":3,"rig":{}}"#,
         )
         .unwrap();
         assert!(store.list().is_err());

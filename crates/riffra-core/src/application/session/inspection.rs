@@ -527,7 +527,9 @@ impl EffectInspection {
             id: device.id.clone(),
             name: device.name.clone(),
             bypassed: device.bypassed,
-            disabled_placeholder: device.plugin.disabled_placeholder,
+            disabled_placeholder: device
+                .as_vst3()
+                .is_some_and(|plugin| plugin.disabled_placeholder),
         }
     }
 }

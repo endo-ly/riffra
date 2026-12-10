@@ -565,18 +565,18 @@ fn effects(
     let mut result = Vec::with_capacity(effects.len());
     for effect in effects {
         let (_, id) = &ids.effects[&effect.id];
-        let entry = plugin_entry(export, &effect.plugin, PluginRole::Effect, &effect.name)?;
+        let plugin = effect.as_vst3().ok_or_else(|| {
+            ExportError::new(format!(
+                "effect '{}' is a native effect and has no VST3 declaration",
+                effect.name
+            ))
+        })?;
+        let entry = plugin_entry(export, plugin, PluginRole::Effect, &effect.name)?;
         let mut vst3 = json!({"plugin": entry.name});
         if let Some(identifier) = &entry.identifier {
             vst3["identifier"] = json!(identifier);
         }
-        if let Some(state) = state_file(
-            export,
-            scope,
-            &format!("effects/{id}"),
-            &entry,
-            &effect.plugin,
-        )? {
+        if let Some(state) = state_file(export, scope, &format!("effects/{id}"), &entry, plugin)? {
             vst3["state"] = json!(state);
         }
         let mut declaration = json!({"id": id, "vst3": vst3});
@@ -1184,7 +1184,7 @@ fn parameter_name(
                     track
                         .effects
                         .iter()
-                        .map(|effect| (effect.id.clone(), &effect.plugin)),
+                        .filter_map(|effect| Some((effect.id.clone(), effect.as_vst3()?))),
                 )
         })
         .chain(
@@ -1197,7 +1197,7 @@ fn parameter_name(
                 .flat_map(|bus| {
                     bus.effects
                         .iter()
-                        .map(|effect| (effect.id.clone(), &effect.plugin))
+                        .filter_map(|effect| Some((effect.id.clone(), effect.as_vst3()?)))
                 }),
         )
         .chain(
@@ -1207,7 +1207,7 @@ fn parameter_name(
                 .mixer
                 .master_effects
                 .iter()
-                .map(|effect| (effect.id.clone(), &effect.plugin)),
+                .filter_map(|effect| Some((effect.id.clone(), effect.as_vst3()?))),
         )
         .find(|(id, _)| id == device_id);
     let Some((_, plugin)) = plugin else {

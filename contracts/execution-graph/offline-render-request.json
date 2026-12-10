@@ -194,6 +194,7 @@
         },
         "effects": [
           {
+            "type": "vst3",
             "id": "fx-1",
             "path": "plugins/fx.vst3",
             "state": {
@@ -204,6 +205,27 @@
               ],
               "bypassed": false
             }
+          },
+          {
+            "type": "internal",
+            "id": "fx-native",
+            "effectType": {
+              "kind": "compressor",
+              "mode": "clean"
+            },
+            "bypassed": true,
+            "parameterValues": [
+              0.0,
+              -18.0,
+              2.0,
+              10.0,
+              100.0,
+              6.0,
+              20.0,
+              0.0,
+              100.0,
+              0.0
+            ]
           }
         ],
         "instrument": {
@@ -288,6 +310,7 @@
     "mixer": {
       "masterEffects": [
         {
+          "type": "vst3",
           "id": "device:master",
           "path": "fx.vst3",
           "state": {
@@ -321,6 +344,7 @@
           "solo": false,
           "effects": [
             {
+              "type": "vst3",
               "id": "device:return",
               "path": "fx.vst3",
               "state": {

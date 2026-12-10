@@ -63,6 +63,7 @@ impl AudioSupervisor {
                 previewing: false,
                 instrument_previewing: false,
                 mute_reasons: 0,
+                internal_effect_meters: Vec::new(),
                 diagnostics: Default::default(),
                 message: message.into(),
             })),
@@ -125,6 +126,7 @@ impl AudioSupervisor {
             previewing: false,
             instrument_previewing: false,
             mute_reasons: 0,
+            internal_effect_meters: Vec::new(),
             diagnostics: Default::default(),
             message: "Native audio sidecar is starting with the startup guard active.".into(),
         }));

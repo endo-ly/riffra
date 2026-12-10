@@ -11,7 +11,7 @@ pub use document::*;
 
 use crate::domain::arrangement::*;
 use crate::domain::instrument::TrackInstrument;
-use crate::domain::plugin::Vst3Plugin;
+use crate::domain::plugin::{EffectDevice, Vst3Plugin};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -21,12 +21,16 @@ impl CreativeSession {
     pub fn for_each_plugin_mut(&mut self, mut visit: impl FnMut(&mut Vst3Plugin)) {
         let mixer = &mut self.arrangement.mixer;
         for bus in &mut mixer.buses {
-            for effect in &mut bus.effects {
-                visit(&mut effect.plugin);
+            for plugin in bus.effects.iter_mut().filter_map(EffectDevice::as_vst3_mut) {
+                visit(plugin);
             }
         }
-        for effect in &mut mixer.master_effects {
-            visit(&mut effect.plugin);
+        for plugin in mixer
+            .master_effects
+            .iter_mut()
+            .filter_map(EffectDevice::as_vst3_mut)
+        {
+            visit(plugin);
         }
         for track in &mut self.arrangement.tracks {
             if let Some(plugin) = track
@@ -36,8 +40,12 @@ impl CreativeSession {
             {
                 visit(plugin);
             }
-            for effect in &mut track.effects {
-                visit(&mut effect.plugin);
+            for plugin in track
+                .effects
+                .iter_mut()
+                .filter_map(EffectDevice::as_vst3_mut)
+            {
+                visit(plugin);
             }
         }
     }

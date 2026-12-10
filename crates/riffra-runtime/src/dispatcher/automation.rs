@@ -310,12 +310,12 @@ mod tests {
                 id: "device:1".into(),
                 name: "Effect".into(),
                 bypassed: false,
-                plugin: riffra_core::Vst3Plugin {
+                source: riffra_core::EffectDeviceSource::Vst3(riffra_core::Vst3Plugin {
                     path: "effect.vst3".into(),
                     parameter_values: vec![],
                     state_data: None,
                     disabled_placeholder: false,
-                },
+                }),
             });
         let device = AutomationEvaluateParams {
             target: AutomationTarget::DeviceParameter {

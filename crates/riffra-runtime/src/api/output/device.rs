@@ -49,7 +49,11 @@ pub struct DeviceParameterChoice {
     pub display_value: String,
 }
 
-/// One runtime-reported plugin parameter.
+/// One runtime-reported device parameter.
+///
+/// `value` is always the normalized value an editor sends back. Native effects
+/// additionally report the physical value and its contract so that callers can
+/// work in physical units without reimplementing the parameter curves.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceParameterInfo {
@@ -66,6 +70,22 @@ pub struct DeviceParameterInfo {
     pub discrete: bool,
     pub step_count: u32,
     pub choices: Vec<DeviceParameterChoice>,
+    /// Physical value of a native effect parameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub native_value: Option<riffra_core::InternalParamValue>,
+    /// Physical unit of a native effect parameter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unit: Option<riffra_core::ParameterUnit>,
+    /// Lower bound of a native effect parameter in its physical unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub min: Option<f64>,
+    /// Upper bound of a native effect parameter in its physical unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max: Option<f64>,
 }
 
 /// Result of setting one plugin parameter on a live Host.
@@ -74,7 +94,7 @@ pub struct DeviceParameterInfo {
 pub struct DeviceParameterMutationResult {
     pub mutation: super::ArrangementMutationResult,
     /// The parameter that was set, read back after the change.
-    pub parameter: DeviceParameterInfo,
+    pub parameter: Box<DeviceParameterInfo>,
     /// Other parameters whose name, display value, or value changed.
     pub changed_parameters: Vec<DeviceParameterInfo>,
 }

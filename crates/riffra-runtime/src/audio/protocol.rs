@@ -12,8 +12,8 @@ use super::wire::{
 };
 use crate::HostEvent;
 use crate::api::output::{
-    AudioChannelInfo, AudioDiagnostics, AudioInstrumentFault, AudioState, AudioStatus,
-    MidiDeviceInfo, RecordingStatus,
+    AudioChannelInfo, AudioDiagnostics, AudioInstrumentFault, AudioInternalEffectMeter, AudioState,
+    AudioStatus, MidiDeviceInfo, RecordingStatus,
 };
 use crate::model::{
     AudioMeterFrame, PluginParameterChanged, PluginStateChanged, RecordingPhase,
@@ -119,6 +119,15 @@ fn audio_status_from_wire(status: WireAudioStatus) -> AudioStatus {
         previewing: status.previewing,
         instrument_previewing: status.instrument_previewing,
         mute_reasons: status.mute_reasons,
+        internal_effect_meters: status
+            .internal_effect_meters
+            .into_iter()
+            .map(|meter| AudioInternalEffectMeter {
+                device_id: meter.device_id,
+                gr_db_peak: meter.gr_db_peak,
+                gr_db_avg: meter.gr_db_avg,
+            })
+            .collect(),
         diagnostics: AudioDiagnostics {
             realtime: diagnostics.realtime,
             track_loads: diagnostics.track_loads,

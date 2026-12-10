@@ -29,7 +29,9 @@ pub struct RigUpdateParams {
     pub gain_db: Option<f64>,
 }
 
-/// Adds a VST3 effect to a rig.
+/// Adds an effect to a rig.
+///
+/// Exactly one of `native`, `pluginPath`, or `pluginId` selects the effect.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
@@ -37,6 +39,7 @@ pub struct RigEffectAddParams {
     pub rig_id: String,
     pub plugin_path: Option<String>,
     pub plugin_id: Option<String>,
+    pub native: Option<super::NativeEffectAddSpec>,
 }
 
 /// Identifies one effect of a rig.

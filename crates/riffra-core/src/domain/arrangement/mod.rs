@@ -1834,6 +1834,7 @@ impl Arrangement {
                     lane.id
                 ));
             }
+            arrangement.validate_automation_interpolation(lane)?;
             if !lane_keys.insert(&lane.target) {
                 return Err(format!("automation lane '{}' duplicates a target", lane.id));
             }

@@ -1189,6 +1189,8 @@ mod tests {
                 "clip.midi.note.add",
                 "clip.midi.note.clear",
                 "clip.midi.note.update",
+                "effect.native.preview",
+                "effect.native.set",
                 "instrument.list",
                 "project.visual-snapshot",
                 "rig.create",

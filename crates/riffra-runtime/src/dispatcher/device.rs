@@ -4,8 +4,8 @@ use super::{DispatchError, HostDispatcher, parse_asset_id};
 use crate::api::ControlOutput;
 use crate::api::output::PluginRole;
 use crate::api::params::{
-    EffectAddParams, MissingPluginReplaceParams, MissingRelinkParams, PluginPathParams,
-    PluginStateImportParams,
+    EffectAddParams, InternalEffectSetParams, MissingPluginReplaceParams, MissingRelinkParams,
+    NativeEffectAddSpec, PluginPathParams, PluginStateImportParams,
 };
 use crate::plugins;
 use riffra_core::AssetKind;
@@ -114,6 +114,14 @@ impl HostDispatcher<'_> {
         application: &mut riffra_core::application::Application<'_, S>,
         params: EffectAddParams,
     ) -> Result<ControlOutput, DispatchError> {
+        if let Some(native) = params.native {
+            if params.plugin_path.is_some() || params.plugin_id.is_some() {
+                return Err(DispatchError::invalid_request(
+                    "select exactly one of native, pluginPath, or pluginId",
+                ));
+            }
+            return self.add_internal_effect(application, &params.owner, native);
+        }
         let (name, plugin_path) = self.plugin_for_slot(
             &plugins::selected_plugin_path(
                 &self.data_root,
@@ -128,6 +136,49 @@ impl HostDispatcher<'_> {
                 &params.owner,
                 name,
                 plugin_path.to_string_lossy().into_owned(),
+            )?,
+            application,
+        )
+    }
+
+    fn add_internal_effect<S: riffra_core::ProjectStorage + ?Sized>(
+        &self,
+        application: &mut riffra_core::application::Application<'_, S>,
+        owner: &riffra_core::EffectOwner,
+        spec: NativeEffectAddSpec,
+    ) -> Result<ControlOutput, DispatchError> {
+        let NativeEffectAddSpec {
+            effect_type,
+            name,
+            params,
+        } = spec;
+        let name = name.unwrap_or_else(|| {
+            riffra_core::InternalEffectCatalog::display_name(effect_type).into()
+        });
+        self.created(
+            application.add_internal_effect_with_created_ids(
+                owner,
+                name,
+                riffra_core::InternalEffect {
+                    effect_type,
+                    params: params.unwrap_or_default(),
+                },
+            )?,
+            application,
+        )
+    }
+
+    pub(super) fn set_internal_effect<S: riffra_core::ProjectStorage + ?Sized>(
+        &self,
+        application: &mut riffra_core::application::Application<'_, S>,
+        params: InternalEffectSetParams,
+    ) -> Result<ControlOutput, DispatchError> {
+        self.edited(
+            application.set_internal_effect(
+                &params.owner,
+                &params.device_id,
+                params.effect_type,
+                params.params,
             )?,
             application,
         )
@@ -206,8 +257,11 @@ impl HostDispatcher<'_> {
             .cloned()
             .ok_or_else(|| format!("track device is not registered: {}", params.device_id))?;
         replacement.name = name;
-        replacement.plugin.path = path.to_string_lossy().into_owned();
-        replacement.plugin.disabled_placeholder = false;
+        let plugin = replacement
+            .as_vst3_mut()
+            .ok_or("native effects do not reference a plugin binary")?;
+        plugin.path = path.to_string_lossy().into_owned();
+        plugin.disabled_placeholder = false;
         self.edited(
             application.replace_track_plugin(&params.device_id, replacement)?,
             application,
@@ -273,6 +327,71 @@ mod tests {
     }
 
     #[test]
+    fn native_effect_parameters_are_applied_as_one_revision() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!("riffra-dispatcher-native-{}", now_ms()));
+        let dispatcher = Dispatcher::open(
+            root.clone(),
+            crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
+        )
+        .unwrap();
+        let track = dispatcher
+            .dispatch(request("track.add", json!({"name":"Vocal","kind":"audio"})))
+            .unwrap();
+        let track_id = mutated_session(&track).arrangement.tracks[0].id.clone();
+        let owner = json!({"kind":"track","id":track_id});
+        let added = dispatcher
+            .dispatch(request(
+                "effect.add",
+                json!({
+                    "owner": owner,
+                    "native": {"effectType": {"kind": "compressor", "mode": "clean"}},
+                }),
+            ))
+            .unwrap();
+        let added_session = mutated_session(&added);
+        let device_id = added_session.arrangement.tracks[0].effects[0].id.clone();
+        let revision = added_session.arrangement.revision;
+
+        // Act
+        let result = dispatcher.dispatch(request(
+            "effect.native.set",
+            json!({
+                "owner": owner,
+                "deviceId": device_id,
+                "params": {"threshold_db": -24.0, "ratio": 4.0},
+            }),
+        ));
+        let family_change = dispatcher.dispatch(request(
+            "effect.native.set",
+            json!({
+                "owner": owner,
+                "deviceId": device_id,
+                "effectType": {"kind": "utility"},
+                "params": {},
+            }),
+        ));
+
+        // Assert
+        let session = mutated_session(&result.unwrap());
+        let effect = session.arrangement.tracks[0].effects[0]
+            .as_internal()
+            .unwrap();
+        assert_eq!(
+            effect.params["threshold_db"],
+            riffra_core::InternalParamValue::Number(-24.0)
+        );
+        assert_eq!(
+            effect.params["ratio"],
+            riffra_core::InternalParamValue::Number(4.0)
+        );
+        assert_eq!(session.arrangement.revision, revision + 1);
+        assert!(family_change.is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn standalone_dispatcher_stores_plugin_paths_and_imports_state_by_identity() {
         let root = std::env::temp_dir().join(format!("riffra-dispatcher-plugins-{}", now_ms()));
         let dispatcher = Dispatcher::open(
@@ -312,7 +431,7 @@ mod tests {
             &instrument.source,
             riffra_core::TrackInstrumentSource::Vst3(plugin) if plugin.path == instrument_path
         ));
-        assert_eq!(track.effects[0].plugin.path, effect_path);
+        assert_eq!(track.effects[0].as_vst3().unwrap().path, effect_path);
 
         let effect_id = track.effects[0].id.clone();
         let owner = json!({"kind":"track","id":track_id});
@@ -329,8 +448,9 @@ mod tests {
         let imported = dispatcher.core.cell().read().canonical.clone().session;
         let effect = &imported.arrangement.tracks[0].effects[0];
         assert!(effect.bypassed);
-        assert_eq!(effect.plugin.parameter_values, [0.75]);
-        assert_eq!(effect.plugin.state_data.as_deref(), Some("c3RhdGU="));
+        let plugin = effect.as_vst3().unwrap();
+        assert_eq!(plugin.parameter_values, [0.75]);
+        assert_eq!(plugin.state_data.as_deref(), Some("c3RhdGU="));
 
         let _ = fs::remove_dir_all(root);
     }

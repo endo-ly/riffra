@@ -2,6 +2,7 @@
 
 use crate::api::output::{PluginStateSnapshot, PluginStateTree, PluginStateValue};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 /// Loads a VST3 into a Track's instrument slot or effect chain.
@@ -15,6 +16,8 @@ pub struct PluginPathParams {
 }
 
 /// Inserts an effect into a Track, Bus, or Master chain.
+///
+/// Exactly one of `native`, `pluginPath`, or `pluginId` selects the effect.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
@@ -22,6 +25,30 @@ pub struct EffectAddParams {
     pub owner: riffra_core::EffectOwner,
     pub plugin_path: Option<String>,
     pub plugin_id: Option<String>,
+    pub native: Option<NativeEffectAddSpec>,
+}
+
+/// Selects one native effect by its catalog type.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct NativeEffectAddSpec {
+    pub effect_type: riffra_core::InternalEffectType,
+    /// Display name; the catalog default is used when omitted.
+    pub name: Option<String>,
+    /// Physical parameter values; omitted parameters keep their catalog default.
+    pub params: Option<BTreeMap<String, riffra_core::InternalParamValue>>,
+}
+
+/// Applies several parameters of one native effect as a single edit.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[ts(optional_fields = nullable)]
+pub struct InternalEffectSetParams {
+    pub owner: riffra_core::EffectOwner,
+    pub device_id: String,
+    pub effect_type: Option<riffra_core::InternalEffectType>,
+    pub params: BTreeMap<String, riffra_core::InternalParamValue>,
 }
 
 /// Screen point in physical pixels that a native plugin editor window centers on.

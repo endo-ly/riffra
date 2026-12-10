@@ -520,17 +520,23 @@ fn vst3_devices(session: &CreativeSession) -> BTreeMap<(EffectOwner, String), &V
             devices.insert((owner.clone(), instrument.id.clone()), plugin);
         }
         for effect in &track.effects {
-            devices.insert((owner.clone(), effect.id.clone()), &effect.plugin);
+            if let Some(plugin) = effect.as_vst3() {
+                devices.insert((owner.clone(), effect.id.clone()), plugin);
+            }
         }
     }
     for bus in &arrangement.mixer.buses {
         let owner = EffectOwner::Bus { id: bus.id.clone() };
         for effect in &bus.effects {
-            devices.insert((owner.clone(), effect.id.clone()), &effect.plugin);
+            if let Some(plugin) = effect.as_vst3() {
+                devices.insert((owner.clone(), effect.id.clone()), plugin);
+            }
         }
     }
     for effect in &arrangement.mixer.master_effects {
-        devices.insert((EffectOwner::Master, effect.id.clone()), &effect.plugin);
+        if let Some(plugin) = effect.as_vst3() {
+            devices.insert((EffectOwner::Master, effect.id.clone()), plugin);
+        }
     }
     devices
 }
@@ -603,7 +609,7 @@ mod tests {
         let mut track = Track::audio("track:1".into(), "Audio".into());
         let mut effect =
             EffectDevice::new("device:1".into(), "Effect".into(), "effect.vst3".into()).unwrap();
-        effect.plugin.parameter_values = vec![parameter];
+        effect.as_vst3_mut().unwrap().parameter_values = vec![parameter];
         track.effects.push(effect);
         session.arrangement.tracks.push(track);
         session

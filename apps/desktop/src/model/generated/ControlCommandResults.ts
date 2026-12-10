@@ -124,6 +124,7 @@ export type ControlCommandResults = {
   'plugin.state.import': OutputValue<'arrangementMutation'>;
   'instrument.clear': OutputValue<'arrangementMutation'>;
   'effect.add': OutputValue<'arrangementMutation'>;
+  'effect.native.set': OutputValue<'arrangementMutation'>;
   'effect.remove': OutputValue<'arrangementMutation'>;
   'effect.reorder': OutputValue<'arrangementMutation'>;
   'device.bypass': OutputValue<'arrangementMutation'>;
@@ -165,6 +166,7 @@ export type ControlCommandResults = {
   'mixer.sidechain.preview': OutputValue<'ok'>;
   'mixer.channel.preview': OutputValue<'ok'>;
   'automation.preview': OutputValue<'ok'>;
+  'effect.native.preview': OutputValue<'ok'>;
   'audio.status': OutputValue<'audioStatus'>;
   'audio.diagnostics': OutputValue<'audioDiagnostics'>;
   'audio.probe': OutputValue<'audioProbe'>;

@@ -141,21 +141,61 @@ impl super::Arrangement {
                 device_id,
                 parameter_id,
             } => {
-                !parameter_id.trim().is_empty()
-                    && (self.tracks.iter().any(|track| {
-                        track.instrument.as_ref().is_some_and(|device| {
-                            device.id == *device_id
-                                && matches!(device.source, crate::TrackInstrumentSource::Vst3(_))
-                        })
-                    }) || self
-                        .tracks
-                        .iter()
-                        .flat_map(|track| &track.effects)
-                        .chain(self.mixer.buses.iter().flat_map(|bus| &bus.effects))
-                        .chain(&self.mixer.master_effects)
-                        .any(|device| device.id == *device_id))
+                if parameter_id.trim().is_empty() {
+                    return false;
+                }
+                self.tracks.iter().any(|track| {
+                    track.instrument.as_ref().is_some_and(|device| {
+                        device.id == *device_id
+                            && matches!(device.source, crate::TrackInstrumentSource::Vst3(_))
+                    })
+                }) || self.effect_device(device_id).is_some_and(|device| {
+                    match device.as_internal() {
+                        Some(effect) => crate::InternalEffectCatalog::spec(effect.effect_type)
+                            .parameter(parameter_id)
+                            .is_some_and(|parameter| parameter.automatable),
+                        None => true,
+                    }
+                })
             }
         }
+    }
+
+    /// Validates the interpolation a native effect parameter requires.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when a discrete native parameter carries an
+    /// interpolated lane.
+    pub(crate) fn validate_automation_interpolation(
+        &self,
+        lane: &AutomationLane,
+    ) -> Result<(), String> {
+        let AutomationTarget::DeviceParameter {
+            device_id,
+            parameter_id,
+        } = &lane.target
+        else {
+            return Ok(());
+        };
+        let Some(parameter) = self
+            .effect_device(device_id)
+            .and_then(crate::EffectDevice::as_internal)
+            .and_then(|effect| {
+                crate::InternalEffectCatalog::spec(effect.effect_type).parameter(parameter_id)
+            })
+        else {
+            return Ok(());
+        };
+        if parameter.unit.is_discrete()
+            && !matches!(lane.interpolation, AutomationInterpolation::Step)
+        {
+            return Err(format!(
+                "automation lane '{}' requires step interpolation for the discrete parameter '{parameter_id}'",
+                lane.id
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -236,6 +276,53 @@ mod tests {
     use super::*;
     use crate::domain::arrangement::{Arrangement, Track};
     use crate::domain::timeline::TimelineTick;
+
+    #[test]
+    fn native_effect_lanes_require_registered_automatable_parameters() {
+        // Arrange
+        let mut arrangement = Arrangement::default();
+        let mut track = Track::audio("main".into(), "Main".into());
+        track.effects.push(
+            crate::EffectDevice::internal(
+                "device:eq".into(),
+                "EQ".into(),
+                crate::InternalEffect::new(crate::InternalEffectType::Eq),
+            )
+            .unwrap(),
+        );
+        arrangement.tracks.push(track);
+        let lane = |parameter_id: &str, interpolation| AutomationLane {
+            id: "automation:eq".into(),
+            target: AutomationTarget::DeviceParameter {
+                device_id: "device:eq".into(),
+                parameter_id: parameter_id.into(),
+            },
+            interpolation,
+            points: vec![AutomationPoint {
+                id: "point".into(),
+                tick: TimelineTick(0),
+                value: 0.5,
+            }],
+        };
+
+        // Act / Assert
+        for (parameter_id, interpolation, accepted) in [
+            ("hpf_hz", AutomationInterpolation::Linear, true),
+            ("band1_enabled", AutomationInterpolation::Step, true),
+            ("band1_enabled", AutomationInterpolation::Linear, false),
+            ("hpf_enabled", AutomationInterpolation::Step, false),
+            ("hpf_slope", AutomationInterpolation::Step, false),
+            ("missing", AutomationInterpolation::Linear, false),
+        ] {
+            let mut candidate = arrangement.clone();
+            candidate.automation_lanes = vec![lane(parameter_id, interpolation)];
+            assert_eq!(
+                Arrangement::validate_and_normalize(&mut candidate).is_ok(),
+                accepted,
+                "{parameter_id} with {interpolation:?}"
+            );
+        }
+    }
 
     #[test]
     fn automation_points_are_canonical_and_follow_track_ownership() {

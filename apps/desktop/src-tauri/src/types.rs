@@ -10,11 +10,12 @@ use crate::model::BootstrapState;
 use riffra_core::{
     Arrangement, AssetId, AudioClip, AudioClipMove, AudioClipPatch, AudioInputRoute,
     AudioTakeVariant, AutomationInterpolation, AutomationLane, AutomationPoint, AutomationTarget,
-    CanonicalState, CreativeSession, EffectDevice, FrameDuration, FrameRange, HarmonyChord,
-    HarmonyEvent, HistoryState, Marker, MidiClip, MidiClipMove, MidiClipPatch, MidiInputRoute,
-    MidiNote, MonitoringState, MusicalNoteName, ProjectTimebase, RecordingPassRecord,
-    RecordingSessionRecord, RecordingSessionTrackSlot, RecordingTakeRecord, Rig, SessionSettings,
-    TimelineLoopRange, TimelineRegion, Track, TrackKind, Vst3Plugin,
+    CanonicalState, CompressorMode, CreativeSession, EffectDevice, EffectDeviceSource,
+    FrameDuration, FrameRange, HarmonyChord, HarmonyEvent, HistoryState, InternalEffect,
+    InternalEffectType, InternalParamValue, Marker, MidiClip, MidiClipMove, MidiClipPatch,
+    MidiInputRoute, MidiNote, MonitoringState, MusicalNoteName, ParameterUnit, ProjectTimebase,
+    RecordingPassRecord, RecordingSessionRecord, RecordingSessionTrackSlot, RecordingTakeRecord,
+    Rig, SessionSettings, TimelineLoopRange, TimelineRegion, Track, TrackKind, Vst3Plugin,
 };
 use riffra_runtime::api::output::{
     AudioAnalysis, BackgroundJobStatus, DropoutInformation, JobKind, JobState, LibraryAsset,
@@ -23,15 +24,17 @@ use riffra_runtime::api::output::{
     RenderStemsResult, ScanIssue, ScanReport,
 };
 use riffra_runtime::api::params::{
-    AudioDriverConfig, RenderOptions, RenderRange, RenderStemsParams,
+    AudioDriverConfig, InternalEffectPreviewParams, InternalEffectSetParams, NativeEffectAddSpec,
+    RenderOptions, RenderRange, RenderStemsParams,
 };
 use riffra_runtime::api::{ControlCommand, ControlOutput, typescript_result_map};
 use riffra_runtime::visual::VisualSnapshot;
 use riffra_runtime::{
     ArrangementMutationResult, AudioAccessMode, AudioChannelInfo, AudioDevicePairing,
-    AudioDeviceProbe, AudioDriverInfo, AudioState, AudioStatus, AuditionState, AuditionStatus,
-    DeviceChannels, MidiDeviceInfo, ProjectActivationResult, ProjectState,
-    RecordingFinalizationOutcome, RecordingStatus, RecordingStopResult, RuntimeProjectionStatus,
+    AudioDeviceProbe, AudioDriverInfo, AudioInternalEffectMeter, AudioState, AudioStatus,
+    AuditionState, AuditionStatus, DeviceChannels, MidiDeviceInfo, ProjectActivationResult,
+    ProjectState, RecordingFinalizationOutcome, RecordingStatus, RecordingStopResult,
+    RuntimeProjectionStatus,
 };
 use riffra_runtime::{
     ArrangementProjectionOutcome, AudioDiagnostics, AudioDiagnosticsDevice, AudioDiagnosticsMute,
@@ -42,7 +45,8 @@ use riffra_runtime::{
     RuntimeRestarted, RuntimeStartupFinished, ScoreChordInspection, ScoreDiagnostic,
     ScoreInspection, ScoreInstrumentInspection, ScoreLaneInspection, ScoreRebuild,
     ScoreSectionInspection, ScoreSummary, ScoreSyncState, ScoreSyncStatus, ScoreValidation,
-    TrackAudioMeter, TrackEffectSummary, TrackSummary, TransportState, TransportStatus,
+    TrackAudioMeter, TrackEffectSummary, TrackEffectSummarySource, TrackSummary, TransportState,
+    TransportStatus,
 };
 use riffra_runtime::{InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin};
 use ts_rs::{Config, TS};
@@ -60,7 +64,16 @@ fn export_types() {
     FrameDuration::export_all(&cfg).expect("FrameDuration bindings");
     Marker::export_all(&cfg).expect("Marker bindings");
     Vst3Plugin::export_all(&cfg).expect("Vst3Plugin bindings");
+    CompressorMode::export_all(&cfg).expect("CompressorMode bindings");
+    InternalEffectType::export_all(&cfg).expect("InternalEffectType bindings");
+    InternalParamValue::export_all(&cfg).expect("InternalParamValue bindings");
+    InternalEffect::export_all(&cfg).expect("InternalEffect bindings");
+    EffectDeviceSource::export_all(&cfg).expect("EffectDeviceSource bindings");
     EffectDevice::export_all(&cfg).expect("EffectDevice bindings");
+    ParameterUnit::export_all(&cfg).expect("ParameterUnit bindings");
+    NativeEffectAddSpec::export_all(&cfg).expect("NativeEffectAddSpec bindings");
+    InternalEffectSetParams::export_all(&cfg).expect("InternalEffectSetParams bindings");
+    InternalEffectPreviewParams::export_all(&cfg).expect("InternalEffectPreviewParams bindings");
     ProjectTimebase::export_all(&cfg).expect("ProjectTimebase bindings");
     TimelineLoopRange::export_all(&cfg).expect("TimelineLoopRange bindings");
     TimelineRegion::export_all(&cfg).expect("TimelineRegion bindings");
@@ -104,6 +117,7 @@ fn export_types() {
     MidiDeviceInfo::export_all(&cfg).expect("MidiDeviceInfo bindings");
     RecordingStatus::export_all(&cfg).expect("RecordingStatus bindings");
     AudioStatus::export_all(&cfg).expect("AudioStatus bindings");
+    AudioInternalEffectMeter::export_all(&cfg).expect("AudioInternalEffectMeter bindings");
     AudioDiagnostics::export_all(&cfg).expect("AudioDiagnostics bindings");
     AudioInstrumentFault::export_all(&cfg).expect("AudioInstrumentFault bindings");
     AudioDiagnosticsReport::export_all(&cfg).expect("AudioDiagnosticsReport bindings");
@@ -127,6 +141,7 @@ fn export_types() {
     RecordingFinalizationOutcome::export_all(&cfg).expect("RecordingFinalizationOutcome bindings");
     ArrangementMutationResult::export_all(&cfg).expect("ArrangementMutationResult bindings");
     ArrangementProjectionOutcome::export_all(&cfg).expect("ArrangementProjectionOutcome bindings");
+    TrackEffectSummarySource::export_all(&cfg).expect("TrackEffectSummarySource bindings");
     TrackEffectSummary::export_all(&cfg).expect("TrackEffectSummary bindings");
     TrackSummary::export_all(&cfg).expect("TrackSummary bindings");
     DeviceCapabilities::export_all(&cfg).expect("DeviceCapabilities bindings");

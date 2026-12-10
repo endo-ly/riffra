@@ -93,6 +93,13 @@ struct SetDeviceBypassedCommand final {
     bool bypassed = false;
 };
 
+/// Applies transient parameters of one native effect to the running instance.
+struct SetInternalEffectPreviewParamsCommand final {
+    EffectOwnerSpec owner;
+    juce::String deviceId;
+    std::vector<double> parameterValues;
+};
+
 struct SetDeviceParameterCommand final {
     EffectOwnerSpec owner;
     juce::String deviceId;
@@ -235,7 +242,8 @@ using SidecarCommandSpec = std::variant<
     CommitTimelineSnapshotCommand, DiscardTimelineSnapshotCommand, WaitForTimelineIdleCommand,
     TransportCommand, SetMidiListeningCommand, SetLiveMidiTargetCommand, SendTrackMidiCommand,
     PanicTrackMidiCommand, SetChannelMixCommand, SetSendLevelCommand, SetDeviceBypassedCommand,
-    SetDeviceParameterCommand, PreviewAutomationValueCommand, GetDeviceCommand,
+    SetInternalEffectPreviewParamsCommand, SetDeviceParameterCommand,
+    PreviewAutomationValueCommand, GetDeviceCommand,
     SetPluginStateCommand, SetDeviceProgramCommand, OpenPluginEditorCommand,
     ClosePluginEditorCommand, PreviewSampleCommand, PreviewInstrumentCommand, StopPreviewCommand,
     StopInstrumentPreviewCommand, OpenPluginAuditionCommand, OpenRigCommand, CloseRigCommand,
@@ -250,7 +258,7 @@ struct SidecarRequestSpec final {
 };
 
 /// Every command `type` accepted on stdin.
-inline constexpr std::array<std::string_view, 50> kSidecarCommandTypes{
+inline constexpr std::array<std::string_view, 51> kSidecarCommandTypes{
     "status",
     "setEmergencyMute",
     "setFeedbackProtection",
@@ -274,6 +282,7 @@ inline constexpr std::array<std::string_view, 50> kSidecarCommandTypes{
     "setSendLevel",
     "previewAutomationValue",
     "setDeviceBypassed",
+    "setInternalEffectPreviewParams",
     "setDeviceParameter",
     "getDeviceStatus",
     "getDeviceParameters",
