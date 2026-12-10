@@ -496,7 +496,7 @@ instruments:
 - `trigger_note_midi`：打撃・単発音を鳴らす MIDI ノート（0〜127）。キット部品では必須。それ以外の楽器で省略すると、`validate`・`inspect` は警告して MIDI ノート 60 で展開し、`import-score`・`rebuild-score` はエラーにする。
 - `bass_floor_midi` / `bass_ceiling_midi`：`register: bass` の配置範囲（省略時 28〜39）。
 - `audio_input: <id>`：入力能力のある内蔵音源のみ許可。対象不存在・自己参照・循環・チャンネル数不一致はエラー。Part Gain のみ適用後の音声を渡す。
-- `effects`：楽器個別の VST3 エフェクトチェイン（7.5）。
+- `effects`：楽器個別のエフェクトチェイン（7.5）。
 - 技術的な `*_midi` は演奏エンジンの MIDI ノート配置用であり、**メロディ・コードの音高を書くための第 2 記法とはしない。**
 
 ### 7.2 演奏 Lane と追加ゲイン
@@ -551,7 +551,44 @@ kits:
 
 ### 7.5 エフェクト (`effects`)
 
-`effects[]` は必須の `id`（チェイン内一意）と `vst3`、任意の `bypassed`（既定 `false`）からなる。Instrument Track・Audio Track・Kit Track・Bus・Master に付けられる。
+`effects[]` は必須の `id`（チェイン内一意）と、排他的な `vst3` または `native`、任意の `bypassed`（既定 `false`）からなる。Instrument Track・Audio Track・Kit Track・Bus・Master に付けられる。
+
+```yaml
+instruments:
+  vocal:
+    preset: LEAD/001-analog-saw-lead
+    effects:
+      - id: vocal-eq
+        native:
+          type: eq
+          params: { hpf_enabled: true, hpf_hz: 90, band2_hz: 320, band2_gain_db: -2.5 }
+      - id: vocal-comp
+        native:
+          type: compressor
+          mode: clean
+          params:
+            detector: rms
+            threshold_db: -18
+            ratio: 3.5
+            attack_ms: 12
+            release_ms: 120
+            knee_db: 6
+            sc_hpf_hz: 100
+            makeup_db: 2.0
+            mix: 85
+      - id: widen
+        native:
+          type: utility
+          params: { width: 120, mono_bass_enabled: true, mono_below_hz: 120 }
+```
+
+BusとMasterでは `mix.buses.<id>.effects` と `mix.master.effects` に同じ形で並べる。
+
+- `vst3` と `native` の同時指定・両方省略はエラー。
+- `native` は `type`、任意の `mode`、任意の `params` を持つ。`type` は `eq`・`compressor`・`utility`。モードを持つのは `compressor` だけで、`mode` は `clean`（省略時 `clean`）を受理し、モードを持たないエフェクトへの `mode` 指定はエラー。
+- `params` は安定パラメータ ID から物理値への対応。省略したパラメータはカタログの既定値になる（`eq` の既定値は完全なフラット）。未定義の ID、型不一致、非有限値、範囲外の数値、未登録の離散ラベルはエラー。
+- 内蔵エフェクトの値は物理単位（Hz・dB・ms・%・比率・Q）で書く。離散パラメータはラベル文字列で書き、YAML 数値を書いた場合（`hpf_slope: 24`）は配列インデックスではなく `"24"` のラベルとして照合する。
+- `vst3` は対象プラグインと状態を指定する（7.3 の `source.vst3` と同じ項目）。
 
 ## 8. 演奏イベント・マクロ・奏法制御
 
@@ -659,7 +696,7 @@ mix:
 - `sends` のキーは Return Bus。値は dB 数値（`post`、`enabled: true`）または `{level_db, position, enabled}`（`position: pre | post` 既定 `post`、`enabled` 既定 `true`）。
 - 複数ゲインレーンの通常楽器では、同じ出力と Send を全レーンへ適用する。
 - `mix.buses.<id>` は `{kind: group | return, gain_db: 0, pan: 0, effects: []}`。Bus の主出力は Master 固定（Bus→Bus、Group→Return、Bus からの Send は不可）。
-- `mix.sidechain[]` は `{from, to, level_db, position, enabled}`。`from` は楽器またはキット、`to` は `{instrument, effect}` / `{kit, effect}` / `{bus, effect}` / `{master: true, effect}`。宛先が sidechain 非対応、または送り元と宛先が同一トラックの場合はエラー。sidechain は信号の配線で、それ自体は音量を下げない。キックに合わせて音量を下げるのはダッキングで書く。
+- `mix.sidechain[]` は `{from, to, level_db, position, enabled}`。`from` は楽器またはキット、`to` は `{instrument, effect}` / `{kit, effect}` / `{bus, effect}` / `{master: true, effect}`。宛先が sidechain 非対応、または送り元と宛先が同一トラックの場合はエラー。内蔵エフェクトを宛先にできるのは、補助入力を宣言する `compressor` だけである。sidechain は信号の配線で、それ自体は音量を下げない。キックに合わせて音量を下げるのはダッキングで書く。
 - `mix.master.gain_db` は `-90..=0` dB。`mix.master.effects` はマスターのエフェクトチェイン。
 
 ### 9.2 オートメーション (`mix.automation`)
@@ -686,7 +723,8 @@ mix:
 ```
 
 - `section` は `form` にあるセクション名、`occurrence` は 1 始まりの出現番号（省略時は全出現へ展開）。`at` はセクション内の `{bar, step}` または `{bar, offset_quarters}`（範囲外はエラー）。
-- `interpolation` は `linear | step`（既定 `linear`）。正規化値は 0〜1、表示値文字列は VST3 の `DeviceParameter` のみ許可、離散パラメーターは `step` 必須。
+- `interpolation` は `linear | step`（既定 `linear`）。VST3 の `DeviceParameter` は正規化値 0〜1 と表示値文字列、内蔵エフェクトの `DeviceParameter` は物理値（数値・真偽値・離散ラベル）を受理する。内蔵エフェクトの値はカタログのカーブで正規化し、`linear` は正規化（カーブ）空間で補間するので、`Hz` と `Q` は幾何的（オクターブ等間隔）に変化する。離散パラメーターは `step` 必須。
+- 内蔵エフェクトの `parameter` はカタログの安定 ID（`threshold_db` など）で指定する。`automatable: false` のパラメータとカタログにない ID はエラー。
 - 同対象への複数指定は補間一致時のみ統合し、同 Tick に異なる値を与える指定はエラー。`source.vst3.params` は初期値であり、同パラメーターをオートメーションできる。
 - `part_gains` がある楽器への Track 音量オートメーションはエラー。なければ明示的音量オートメーションを優先する。
 - 複数ゲインレーンでは Track Mix・Send・Sidechain を全レーンへ適用する。宛先エフェクトが一意に選べない場合はエラー。
@@ -751,7 +789,8 @@ mix:
 | `instruments.<id>.source`                                | `vst3{plugin,identifier,state,patch,params},velocity,articulations,voisona`                                                                                                                                                                                                                      | 本番 VST3 音源（`voisona` は未実装拡張）                                                |
 | `instruments.<id>.articulations`                         | `accent{velocity}`, `staccato{gate,velocity}`, `tenuto{gate,velocity}`                                                                                                                                                                                                                           | 奏法記号の効き方                                                                        |
 | `kits.<id>`                                              | `source,effects`                                                                                                                                                                                                                                                                                 | ドラム部品を集約する VST3 キット                                                        |
-| `effects[]`                                              | `id,vst3,bypassed`                                                                                                                                                                                                                                                                               | Track / Bus / Master / Kit の VST3 エフェクト                                           |
+| `effects[]`                                              | `id,vst3,native,bypassed`                                                                                                                                                                                                                                                                        | Track / Bus / Master / Kit のエフェクト                                                 |
+| `effects[].native`                                       | `type,mode,params`                                                                                                                                                                                                                                                                               | 内蔵エフェクトの種別と物理パラメータ                                                    |
 | `mix`                                                    | `tracks,buses,sidechain,master,automation,ducking`                                                                                                                                                                                                                                               | ミキシングとオートメーション                                                            |
 | `mix.ducking[]`                                          | `from,to,section,occurrence,depth_db,release_quarters`                                                                                                                                                                                                                                           | トリガーの音符ごとに下げる Track 音量                                                   |
 | `placements[]`                                           | `instrument,at,melody/degree/chord,velocity,duration_steps,duration_quarters,transpose,gain_db,tonic,register,mark,slice_steps,take_notes,voicing,voicing_floor_midi,add_root_degree`                                                                                                            | 明示的発音                                                                              |

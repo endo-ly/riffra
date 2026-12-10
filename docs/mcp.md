@@ -65,6 +65,8 @@ JSON値を持つフィールド `<field>` は、`<field>File`（例: `notesFile`
 
 音源付きトラックの作成は `instrument` の `create_track` を使う。`params.name` と `params.source` を渡し、ライブラリ音源は `{"kind":"library","instrumentId":"builtin:<presetId>"}` または `user:<id>`、VST3は `{"kind":"vst3","pluginPath":"<absolute-path>"}` で選ぶ。VST3はHostのカタログで音源として検証済みのものを指定する。準備・検証・保存の失敗では空のトラックを残さず、成功時は `createdEntityIds.tracks` と `createdEntityIds.devices` で生成IDを返す。既存トラックへの割り当ては同じツールの `apply` または `vst3_set` を使う。
 
+エフェクトは `effect` の `add` で追加し、VST3は `pluginPath`、内蔵エフェクトは `native`（`effectType` と任意の `params`）で選ぶ。内蔵エフェクトの複数パラメータは `session_edit` の `apply` で `effect.native.set` として並べ、1回の変更にまとめる。値は物理単位（Hz・dB・ms・%）で扱い、`device` の `parameter_list` が単位・範囲・正規化値を返す。
+
 履歴は `history` ツールで扱う。`list` は今の版とscore baseを含む版の一覧を返し、`diff` は2つの版の曲の中身を比べて変わった範囲と項目を返す。`from: "scoreBase", to: "head"` でscore.yamlにまだない変更をScore上の位置つきで得られるため、人の変更や未反映の差分を確かめるときに使う。`restore` は指定した版（直線上の版かscore base）の曲の中身を新しい版として積み直し、`undo` / `redo` は直線の上を移動する。履歴はProjectと一緒に保存されるため、Hostを起動し直しても続きから戻せる。CLIとMCPからの確定はAgentとして記録される。
 
 ScoreにリンクしたProjectでも、GUI・CLI・MCPからの編集はすべて受け付ける。Scoreが持つ部分を変えると未反映になり、そのあいだに外でYAMLが変わると、取り込まずに保留する。未反映の変更をScoreへ畳むのはAIの仕事である。`history` の `diff` を `from: "scoreBase", to: "head"` で読み、`score.yaml` を直し、`rebuild_score` で取り込む。
