@@ -604,6 +604,23 @@ mod tests {
         let ControlOutput::RigState(duplicated) = duplicated else {
             panic!("unexpected duplicate output");
         };
+        let with_native = state
+            .add_rig_effect(RigEffectAddParams {
+                native: Some(crate::api::params::NativeEffectAddSpec {
+                    effect_type: riffra_core::InternalEffectType::Compressor(
+                        riffra_core::CompressorMode::Clean,
+                    ),
+                    name: None,
+                    params: None,
+                }),
+                rig_id: first_id.clone(),
+                plugin_path: None,
+                plugin_id: None,
+            })
+            .unwrap();
+        let ControlOutput::RigState(with_native) = with_native else {
+            panic!("unexpected native effect output");
+        };
         let device_id = with_effect.rigs[0].effects[0].id.clone();
 
         // Assert
@@ -611,6 +628,8 @@ mod tests {
         assert_eq!(updated.rigs[0].audio_input.channel_index, 2);
         assert_eq!(updated.rigs[0].gain_db, -6.0);
         assert_eq!(store.load(&first_id).unwrap().effects[0].id, device_id);
+        assert_eq!(with_native.rigs[0].effects[1].name, "Compressor");
+        assert!(with_native.rigs[0].effects[1].as_internal().is_some());
         assert_eq!(duplicated.rigs.len(), 2);
         assert_ne!(duplicated.rigs[1].id, first_id);
 

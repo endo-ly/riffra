@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "effects/InternalEffectTestSupport.h"
 #include "support/TimelineTestSupport.h"
 
 namespace riffra {
@@ -157,10 +158,17 @@ TEST(TimelineEngineTest, StreamsOfflineProcessingForASingleLongRecordingSegment)
     juce::String error;
     constexpr int kBlockSamples = 512;
     constexpr int kRecordingSamples = 100'000;
-    ASSERT_TRUE(loadTestSnapshot(engine, makeAudioTrackSnapshot(1, false, true), formats, 48'000.0,
-                                 kBlockSamples, error));
+    auto snapshot = makeAudioTrackSnapshot(1, false, true);
+    // The offline pass replays the captured take through the native effect chain.
+    const auto utilityType = riffra::effects::test::projectedType(
+        {riffra::effects::InternalEffectKind::utility, riffra::effects::CompressorMode::clean});
+    auto trim = riffra::effects::test::defaultValues(utilityType);
+    trim[riffra::effects::test::parameterIndex(utilityType, "output_db")] = -12.0;
+    snapshot.graph.tracks.front().effects.push_back(
+        riffra::effects::test::nativeEffect("fx:trim", utilityType, std::move(trim)));
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, kBlockSamples, error));
     test::TemporaryDirectory directory;
-    CaptureIsolationSink captureSink(directory.get());
+    LoopDataCaptureSink captureSink(directory.get());
     engine.setRecordingSink(&captureSink);
     std::array<float, kBlockSamples> input{};
     input.fill(0.05f);
@@ -188,12 +196,13 @@ TEST(TimelineEngineTest, StreamsOfflineProcessingForASingleLongRecordingSegment)
     EXPECT_TRUE(finalized);
     EXPECT_EQ(captureOffset, 0);
     EXPECT_EQ(captureSamples, kRecordingSamples);
-    EXPECT_EQ(captureSink.beginCount, 1);
-    EXPECT_EQ(captureSink.endCount, 1);
-    EXPECT_EQ(captureSink.totalRawSamples, kRecordingSamples);
-    EXPECT_EQ(captureSink.totalProcessedSamples, kRecordingSamples);
+    EXPECT_EQ(captureSink.segmentCount, 1);
+    EXPECT_EQ(captureSink.totalRaw, kRecordingSamples);
+    EXPECT_EQ(captureSink.totalProcessed, kRecordingSamples);
     EXPECT_GT(captureSink.offlineProcessedWriteCalls, 1);
     EXPECT_LE(captureSink.maxOfflineProcessedWriteSize, kBlockSamples);
+    ASSERT_FALSE(captureSink.processedLeft.empty());
+    EXPECT_NEAR(captureSink.processedLeft[captureSink.processedLeft.size() / 2], 0.01256f, 0.0005f);
 }
 
 TEST(TimelineRecordingTest, RecordingStartQueueFullLeavesNoSessionOrSinkAndCanRetry) {
@@ -563,7 +572,7 @@ TEST(TimelineEngineTest, ReplaysCapturedSidechainForProcessedTakesAndKeepsRawWhe
         target.monitorInput = true;
         target.audioInput = AudioInputSpec{0};
         target.panLaw = "unityCenterStereo";
-        target.effects.push_back({"fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+        target.effects.push_back(vst3Effect("fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
         snapshot.graph.tracks = {source, target};
         snapshot.graph.mixer.sidechainSends = {
             {"send:aux", "source", "fx:target", 0.0, SendPositionSpec::postFader, true}};

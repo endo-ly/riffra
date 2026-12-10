@@ -54,7 +54,7 @@ TEST(OfflineRendererTest, RendersBuiltInAndAutomatedVst3InstrumentsThroughOfflin
             auto& track = snapshot.graph.tracks.front();
             track.panLaw = "unityCenterStereo";
             track.instrument =
-                Vst3InstrumentSpec{"instrument:vst", RIFFRA_TEST_INSTRUMENT_BUNDLE_PATH, {}};
+                Vst3InstrumentSpec{"instrument:vst", RIFFRA_TEST_INSTRUMENT_BUNDLE_PATH, {}, {}};
             track.midiClips[0].notes[0].durationTicks = 960;
             snapshot.graph.automation = {{AutomationTargetKind::deviceParameter,
                                           "instrument:vst",
@@ -148,7 +148,7 @@ TEST(OfflineRendererTest, OfflineRendererReturnsIdenticalFrameCountWithAndWithou
     test::TemporaryDirectory directory;
     auto effectSnapshot = makeBuiltInInstrumentSnapshot("track:latency-effect");
     effectSnapshot.graph.tracks.front().effects.push_back(
-        {"fx:offline", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}});
+        vst3Effect("fx:offline", RIFFRA_TEST_EFFECT_BUNDLE_PATH));
     OfflineRenderer::Result plainResult;
     OfflineRenderer::Result effectResult;
     juce::String error;

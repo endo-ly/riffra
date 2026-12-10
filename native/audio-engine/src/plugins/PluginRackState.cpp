@@ -373,11 +373,12 @@ void PluginRack::applyAutomation(std::span<PluginParameterAutomation> bindings,
     if (!playing) return;
     for (auto& binding : bindings) {
         auto& restore = parameterQueue->automationRestore[binding.parameterIndex];
-        if (restore.parameter == nullptr) restore = {binding.parameter, binding.staticValue};
+        if (restore.parameter == nullptr)
+            restore = {binding.parameter, static_cast<float>(binding.staticValue)};
         auto cursor = binding.lane.cursorAt(timelineSample - binding.inputLatency);
         const auto preview = parameterQueue->automationPreview[binding.parameterIndex].current();
-        const auto value = preview.value_or(
-            cursor.valueAt(timelineSample - binding.inputLatency, binding.staticValue));
+        const auto value = preview.value_or(cursor.valueAt(
+            timelineSample - binding.inputLatency, static_cast<float>(binding.staticValue)));
         if (binding.parameter->getValue() != value) binding.parameter->setValue(value);
         automationActive.store(true, std::memory_order_release);
     }
@@ -769,7 +770,8 @@ std::optional<PluginParameterAutomation> PluginRack::bindAutomation(
         error = "automation parameter storage requires device reprepare";
         return std::nullopt;
     }
-    return PluginParameterAutomation{this, resolved, std::move(lane), staticValue, index};
+    return PluginParameterAutomation{nullptr, index, static_cast<double>(staticValue), resolved,
+                                     std::move(lane)};
 }
 
 bool PluginRack::setAutomationPreview(const juce::String& parameterId,

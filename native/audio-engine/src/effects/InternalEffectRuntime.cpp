@@ -1,0 +1,293 @@
+#include "InternalEffectRuntime.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string_view>
+
+namespace riffra {
+namespace {
+
+/// Grid phase of one absolute sample position.
+[[nodiscard]] int gridPhase(const std::int64_t timelineSample) noexcept {
+    const auto remainder = timelineSample % effects::kControlGridSamples;
+    return static_cast<int>(remainder < 0 ? remainder + effects::kControlGridSamples : remainder);
+}
+
+[[nodiscard]] bool isFinite(const float* const* channels, const int channelCount, const int offset,
+                            const int count) noexcept {
+    for (auto channel = 0; channel < channelCount; ++channel) {
+        if (channels[channel] == nullptr) continue;
+        for (auto index = 0; index < count; ++index)
+            if (!std::isfinite(channels[channel][offset + index])) return false;
+    }
+    return true;
+}
+
+void clearRange(float* const* channels, const int channelCount, const int offset,
+                const int count) noexcept {
+    for (auto channel = 0; channel < channelCount; ++channel)
+        if (channels[channel] != nullptr)
+            juce::FloatVectorOperations::clear(channels[channel] + offset, count);
+}
+
+/// Whether a catalog parameter ID names `value`.
+[[nodiscard]] bool matchesId(const std::string_view id, const juce::String& value) noexcept {
+    return std::string_view(value.toRawUTF8(), static_cast<std::size_t>(value.length())) == id;
+}
+
+void copyInput(const float* const* inputChannels, const int inputChannelCount,
+               float* const* outputChannels, const int channelCount, const int offset,
+               const int count) noexcept {
+    for (auto channel = 0; channel < channelCount; ++channel) {
+        auto* const destination = outputChannels[channel];
+        if (destination == nullptr) continue;
+        const auto* const source = inputChannelCount > 0
+                                       ? inputChannels[std::min(channel, inputChannelCount - 1)]
+                                       : nullptr;
+        if (source != nullptr)
+            juce::FloatVectorOperations::copy(destination + offset, source + offset, count);
+        else
+            juce::FloatVectorOperations::clear(destination + offset, count);
+    }
+}
+
+}  // namespace
+
+InternalEffectRuntime::InternalEffectRuntime(const NativeEffectSpec& device,
+                                             const effects::InternalEffectSpec& catalogSpec,
+                                             const double sampleRate, const int maximumBlockSize)
+    : id(device.id), specification(&catalogSpec) {
+    processor = effects::createProcessor(catalogSpec);
+    parameterCount = catalogSpec.parameters.size();
+    processor->prepare(sampleRate, maximumBlockSize);
+    wetBuffer.setSize(2, maximumBlockSize, false, true, false);
+    wet.prepare(sampleRate);
+    wet.snapTo(device.bypassed ? 0.0 : 1.0);
+    wetMix.snapTo(wet.value());
+    applyProjection(device);
+    processor->reset();
+}
+
+std::unique_ptr<InternalEffectRuntime> InternalEffectRuntime::create(const NativeEffectSpec& device,
+                                                                     const double sampleRate,
+                                                                     const int maximumBlockSize,
+                                                                     juce::String& error) {
+    const auto* catalogSpec = effects::findProjectedEffectSpec(device.effectType);
+    if (catalogSpec == nullptr) {
+        error = "Native effect type is not registered: " + device.id;
+        return nullptr;
+    }
+    if (device.parameterValues.size() != catalogSpec->parameters.size()) {
+        error = "Native effect parameter count does not match its catalog: " + device.id;
+        return nullptr;
+    }
+    if (!(sampleRate > 0.0) || maximumBlockSize <= 0) {
+        error = "Native effect requires an active audio format: " + device.id;
+        return nullptr;
+    }
+    return std::unique_ptr<InternalEffectRuntime>(
+        new InternalEffectRuntime(device, *catalogSpec, sampleRate, maximumBlockSize));
+}
+
+bool InternalEffectRuntime::matches(const InternalEffectTypeSpec& type) const noexcept {
+    return effects::findProjectedEffectSpec(type) == specification;
+}
+
+void InternalEffectRuntime::applyProjection(const NativeEffectSpec& device) noexcept {
+    const auto count = std::min(parameterCount, device.parameterValues.size());
+    for (std::size_t index = 0; index < count; ++index)
+        projections[index].store(device.parameterValues[index], std::memory_order_relaxed);
+    bypassedTarget.store(device.bypassed, std::memory_order_release);
+}
+
+void InternalEffectRuntime::applyPreviewValues(std::span<const double> values) noexcept {
+    const auto count = std::min(parameterCount, values.size());
+    for (std::size_t index = 0; index < count; ++index)
+        projections[index].store(values[index], std::memory_order_relaxed);
+}
+
+std::optional<PluginParameterAutomation> InternalEffectRuntime::bindAutomation(
+    const juce::String& parameterId, AutomationRuntime lane, const bool stepped,
+    AutomationBindingFailure& failure, juce::String& error) {
+    failure = AutomationBindingFailure::invalidParameter;
+    const auto& parameters = specification->parameters;
+    std::size_t resolved = parameters.size();
+    for (std::size_t index = 0; index < parameters.size(); ++index) {
+        if (!matchesId(parameters[index].id, parameterId)) continue;
+        if (resolved != parameters.size()) {
+            failure = AutomationBindingFailure::laneUnavailable;
+            error = "automation parameter ID is ambiguous: " + parameterId;
+            return std::nullopt;
+        }
+        resolved = index;
+    }
+    if (resolved == parameters.size()) {
+        failure = AutomationBindingFailure::laneUnavailable;
+        error = "automation parameter ID is not present: " + parameterId;
+        return std::nullopt;
+    }
+    const auto& parameter = parameters[resolved];
+    if (!parameter.automatable) {
+        failure = AutomationBindingFailure::laneUnavailable;
+        error = "automation parameter is not automatable: " + parameterId;
+        return std::nullopt;
+    }
+    if (parameter.curve == effects::ParameterCurve::discrete && !stepped) {
+        failure = AutomationBindingFailure::laneUnavailable;
+        error = "automation parameter requires step interpolation: " + parameterId;
+        return std::nullopt;
+    }
+    const auto staticValue = effects::normalizeParameter(
+        parameter, projections[resolved].load(std::memory_order_relaxed));
+    return PluginParameterAutomation{this, resolved, staticValue, nullptr, std::move(lane)};
+}
+
+void InternalEffectRuntime::setBypassed(const bool bypassed) noexcept {
+    bypassedTarget.store(bypassed, std::memory_order_release);
+}
+
+PluginSidechainCapability InternalEffectRuntime::sidechainCapability() const noexcept {
+    PluginSidechainCapability capability;
+    capability.available = specification->supportsSidechain;
+    capability.mono = specification->supportsSidechain;
+    capability.stereo = specification->supportsSidechain;
+    capability.channels = specification->supportsSidechain ? 2 : 0;
+    return capability;
+}
+
+void InternalEffectRuntime::applyControlGrid(std::span<PluginParameterAutomation> automation,
+                                             const std::int64_t timelineSample,
+                                             const bool playing) noexcept {
+    auto targets = std::array<double, effects::kMaximumInternalParameters>{};
+    for (std::size_t index = 0; index < parameterCount; ++index)
+        targets[index] = projections[index].load(std::memory_order_relaxed);
+    auto immediateMask = 0U;
+    auto written = false;
+    if (playing) {
+        for (const auto& binding : automation) {
+            const auto index = binding.parameterIndex;
+            if (index >= parameterCount) continue;
+            const auto position = timelineSample - binding.inputLatency;
+            auto cursor = binding.lane.cursorAt(position);
+            const auto normalized =
+                cursor.valueAt(position, static_cast<float>(binding.staticValue));
+            targets[index] =
+                effects::denormalizeParameter(specification->parameters[index], normalized);
+            if (!binding.lane.stepped()) immediateMask |= 1U << index;
+            written = true;
+        }
+    }
+    driven.store(written, std::memory_order_release);
+    processor->setParameterValues(std::span<const double>(targets.data(), targets.size()),
+                                  immediateMask);
+}
+
+void InternalEffectRuntime::process(const float* const* inputChannels, const int inputChannelCount,
+                                    const float* const* auxChannels, const int auxChannelCount,
+                                    float* const* outputChannels, const int outputChannelCount,
+                                    const int numSamples, const juce::MidiBuffer* midi,
+                                    std::span<PluginParameterAutomation> automation,
+                                    const std::int64_t timelineSample, const bool playing,
+                                    const PluginTransportPosition* transport) noexcept {
+    juce::ignoreUnused(midi, transport);
+    if (numSamples <= 0 || outputChannels == nullptr || outputChannelCount <= 0) return;
+    const juce::ScopedNoDenormals noDenormals;
+    const auto channelCount = std::min(2, outputChannelCount);
+    auto* const wetChannels = wetBuffer.getArrayOfWritePointers();
+    auto offset = 0;
+    auto phase = gridPhase(timelineSample);
+    while (offset < numSamples) {
+        const auto segment = std::min(numSamples - offset, effects::kControlGridSamples - phase);
+        wet.setGoal(bypassedTarget.load(std::memory_order_acquire) ? 0.0 : 1.0);
+        const auto before = wet.value();
+        wet.advance(segment);
+        const auto after = wet.value();
+        wetMix.moveTo(after, segment);
+        applyControlGrid(automation, timelineSample + offset, playing);
+        const auto fullyWet = before == 1.0 && after == 1.0;
+        const auto fullyDry = before == 0.0 && after == 0.0;
+        float* const* const rendered = fullyWet ? outputChannels : wetChannels;
+        const auto renderedChannels = fullyWet ? channelCount : 2;
+        auto segmentInput = std::array<const float*, 2>{};
+        auto segmentAux = std::array<const float*, 2>{};
+        auto segmentOutput = std::array<float*, 2>{};
+        for (auto channel = 0; channel < 2; ++channel) {
+            segmentOutput[channel] = channel < renderedChannels && rendered[channel] != nullptr
+                                         ? rendered[channel] + offset
+                                         : nullptr;
+            if (inputChannelCount > 0)
+                segmentInput[channel] =
+                    inputChannels[std::min(channel, inputChannelCount - 1)] + offset;
+            if (auxChannelCount > 0 &&
+                auxChannels[std::min(channel, auxChannelCount - 1)] != nullptr)
+                segmentAux[channel] = auxChannels[std::min(channel, auxChannelCount - 1)] + offset;
+        }
+        const effects::InternalEffectBlock block{segmentInput.data(),
+                                                 inputChannelCount > 0 ? 2 : 0,
+                                                 segmentAux.data(),
+                                                 auxChannelCount,
+                                                 segmentOutput.data(),
+                                                 renderedChannels,
+                                                 segment,
+                                                 phase};
+        processor->process(block);
+        if (!isFinite(rendered, renderedChannels, offset, segment)) {
+            // A non-finite sample invalidates the processor state, so the whole
+            // block is silenced and the processor restarts from rest.
+            clearRange(outputChannels, channelCount, 0, numSamples);
+            processor->reset();
+            wet.snapToGoal();
+            wetMix.snapTo(wet.value());
+            return;
+        }
+        if (fullyDry) {
+            copyInput(inputChannels, inputChannelCount, outputChannels, channelCount, offset,
+                      segment);
+        } else if (!fullyWet) {
+            for (auto index = 0; index < segment; ++index) {
+                const auto mix = static_cast<float>(wetMix.next());
+                for (auto channel = 0; channel < channelCount; ++channel) {
+                    auto* const destination = outputChannels[channel];
+                    if (destination == nullptr) continue;
+                    const auto* const source =
+                        inputChannelCount > 0
+                            ? inputChannels[std::min(channel, inputChannelCount - 1)]
+                            : nullptr;
+                    const auto dry = source != nullptr ? source[offset + index] : 0.0f;
+                    const auto wetSample = wetChannels[std::min(channel, 1)][offset + index];
+                    destination[offset + index] = dry + (wetSample - dry) * mix;
+                }
+            }
+        }
+        offset += segment;
+        phase = (phase + segment) % effects::kControlGridSamples;
+    }
+    const auto reduction = processor->consumeGainReduction();
+    peakReductionDb.store(reduction.peakDb, std::memory_order_release);
+    averageReductionDb.store(reduction.averageDb, std::memory_order_release);
+}
+
+void InternalEffectRuntime::advanceSilence(const int numSamples) noexcept {
+    if (numSamples <= 0) return;
+    wet.setGoal(bypassedTarget.load(std::memory_order_acquire) ? 0.0 : 1.0);
+    wet.advance(numSamples);
+    wetMix.snapTo(wet.value());
+    processor->advanceSilence(numSamples);
+}
+
+void InternalEffectRuntime::reset() noexcept {
+    processor->reset();
+    driven.store(false, std::memory_order_release);
+    wet.setGoal(bypassedTarget.load(std::memory_order_acquire) ? 0.0 : 1.0);
+    wet.snapToGoal();
+    wetMix.snapTo(wet.value());
+    peakReductionDb.store(0.0f, std::memory_order_release);
+    averageReductionDb.store(0.0f, std::memory_order_release);
+}
+
+effects::InternalGainReduction InternalEffectRuntime::consumeGainReduction() noexcept {
+    return {peakReductionDb.exchange(0.0f, std::memory_order_acq_rel),
+            averageReductionDb.exchange(0.0f, std::memory_order_acq_rel)};
+}
+
+}  // namespace riffra

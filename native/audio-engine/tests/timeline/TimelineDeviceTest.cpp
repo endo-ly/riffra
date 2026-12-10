@@ -11,12 +11,12 @@ namespace riffra {
 TEST(TimelineEngineTest, KeepsCanonicalTrackStateWhenDeviceRuntimeIsReused) {
     EXPECT_TRUE(TimelineEngineTestPeer::canonicalTrackStateSurvivesReusableDeviceCommit());
 
-    const PluginDeviceSpec original{
+    const Vst3EffectSpec original{
         "device:test", "C:\\test\\Effect.vst3", {std::nullopt, {0.1f, 0.2f}, false}};
-    const PluginDeviceSpec edited{
+    const Vst3EffectSpec edited{
         "device:test", "C:\\test\\Effect.vst3", {std::nullopt, {0.8f, 0.9f}, true}};
-    EXPECT_TRUE(sameEffectTopology(std::vector<PluginDeviceSpec>{original},
-                                   std::vector<PluginDeviceSpec>{edited}));
+    EXPECT_TRUE(sameEffectTopology(std::vector<EffectDeviceSpec>{original},
+                                   std::vector<EffectDeviceSpec>{edited}));
 }
 TEST(TimelineEngineTest, AppliesEditorEditsToTheInstrumentRuntime) {
     // Arrange
@@ -82,7 +82,7 @@ TEST(TimelineDeviceTest, DroppingTheInstrumentKeepsTheSharedEffectChain) {
     juce::String error;
     auto snapshot = makeBuiltInInstrumentSnapshot("track:parked");
     snapshot.graph.tracks.front().effects.push_back(
-        {"fx:parked", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}});
+        vst3Effect("fx:parked", RIFFRA_TEST_EFFECT_BUNDLE_PATH));
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 512, error)) << error;
     const auto* first = TimelineEngineTestPeer::committedGraph(engine);
     const auto* firstEffects = &first->tracks.front()->runtime->effects();
@@ -116,7 +116,7 @@ TEST(TimelineDeviceTest, AProjectionStatesWhetherASharedDevicePlays) {
     juce::String error;
     auto snapshot = makeBuiltInInstrumentSnapshot("track:bypass");
     snapshot.graph.tracks.front().effects.push_back(
-        {"fx:bypass", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}});
+        vst3Effect("fx:bypass", RIFFRA_TEST_EFFECT_BUNDLE_PATH));
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 512, error)) << error;
     const auto trackOwner = EffectOwnerSpec{EffectOwnerKindSpec::track, "track:bypass"};
     ASSERT_TRUE(engine.setDeviceBypassed(trackOwner, "fx:bypass", true, error)) << error;

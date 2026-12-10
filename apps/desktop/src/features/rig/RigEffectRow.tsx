@@ -64,16 +64,18 @@ export function RigEffectRow(props: RigEffectRowProps) {
       >
         Bypass
       </button>
-      <button
-        type="button"
-        className={controls.iconButton}
-        aria-label={`Open ${effect.name} editor`}
-        title="Open plug-in editor"
-        disabled={effect.bypassed || effect.plugin.disabledPlaceholder}
-        onClick={props.onOpenEditor}
-      >
-        <Icon name="maximize" />
-      </button>
+      {effect.source.type === 'vst3' && (
+        <button
+          type="button"
+          className={controls.iconButton}
+          aria-label={`Open ${effect.name} editor`}
+          title="Open plug-in editor"
+          disabled={effect.bypassed || effect.source.disabledPlaceholder}
+          onClick={props.onOpenEditor}
+        >
+          <Icon name="maximize" />
+        </button>
+      )}
     </div>
   );
 }

@@ -20,9 +20,10 @@ riffra::TimelineSnapshotSpec makeSnapshot(const juce::String& effectPath,
     instrumentTrack.id = "track:instrument";
     instrumentTrack.kind = riffra::TrackKindSpec::instrument;
     instrumentTrack.armed = true;
-    instrumentTrack.effects.push_back({"device:instrument-effect", effectPath, {}});
+    instrumentTrack.effects.push_back(
+        riffra::Vst3EffectSpec{"device:instrument-effect", effectPath, {}});
     instrumentTrack.instrument =
-        riffra::Vst3InstrumentSpec{"device:instrument", instrumentPath, {}};
+        riffra::Vst3InstrumentSpec{"device:instrument", instrumentPath, {}, {}};
     snapshot.graph.tracks.push_back(std::move(instrumentTrack));
 
     riffra::TrackSpec audioTrack;
@@ -30,7 +31,7 @@ riffra::TimelineSnapshotSpec makeSnapshot(const juce::String& effectPath,
     audioTrack.kind = riffra::TrackKindSpec::audio;
     audioTrack.armed = true;
     audioTrack.monitorInput = true;
-    audioTrack.effects.push_back({"device:audio-effect", effectPath, {}});
+    audioTrack.effects.push_back(riffra::Vst3EffectSpec{"device:audio-effect", effectPath, {}});
     snapshot.graph.tracks.push_back(std::move(audioTrack));
     return snapshot;
 }

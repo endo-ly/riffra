@@ -207,7 +207,7 @@ TEST(AudioRenderPipelineTest, MixesTheRigAfterMasterGain) {
         1,
         0,
         0.0,
-        {PluginDeviceSpec{"effect:rig", RIFFRA_TEST_EFFECT_BUNDLE_PATH, PluginStateSpec{}}}};
+        {Vst3EffectSpec{"effect:rig", RIFFRA_TEST_EFFECT_BUNDLE_PATH, PluginStateSpec{}}}};
     std::array<float, kBlockSize> input{};
     for (int sample = 0; sample < kBlockSize; ++sample)
         input[static_cast<std::size_t>(sample)] = sample % 2 == 0 ? 0.1f : -0.1f;
@@ -254,7 +254,7 @@ TEST(AudioRenderPipelineTest, DetectsFeedbackOnTheRigInput) {
         1,
         0,
         0.0,
-        {PluginDeviceSpec{"effect:rig", RIFFRA_TEST_EFFECT_BUNDLE_PATH, PluginStateSpec{}}}};
+        {Vst3EffectSpec{"effect:rig", RIFFRA_TEST_EFFECT_BUNDLE_PATH, PluginStateSpec{}}}};
     juce::String error;
     ASSERT_TRUE(callback.rig().install(projection, 48'000.0, kBlockSize, error)) << error;
     callback.setUserEmergencyMute(false);

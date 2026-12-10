@@ -107,10 +107,24 @@ target_sources(riffra-engine-core PRIVATE
   src/protocol/ProtocolChannel.h
   src/automation/AutomationRuntime.h
   src/automation/MixAutomation.h
+  src/effects/CompressorProcessor.cpp
+  src/effects/CompressorProcessor.h
+  src/effects/EqProcessor.cpp
+  src/effects/EqProcessor.h
+  src/effects/InternalDspPrimitives.h
+  src/effects/InternalEffectCatalog.h
+  src/effects/InternalEffectProcessor.h
+  src/effects/InternalEffectRegistry.cpp
+  src/effects/InternalEffectRegistry.h
+  src/effects/InternalEffectRuntime.cpp
+  src/effects/InternalEffectRuntime.h
+  src/effects/UtilityProcessor.cpp
+  src/effects/UtilityProcessor.h
   src/plugins/FaultInjection.cpp
   src/plugins/FaultInjection.h
   src/plugins/CrashBreadcrumb.cpp
   src/plugins/CrashBreadcrumb.h
+  src/plugins/EffectRuntime.h
   src/plugins/PluginChain.cpp
   src/plugins/PluginChain.h
   src/plugins/PluginEditorHost.cpp
@@ -534,6 +548,11 @@ if(BUILD_TESTING)
     tests/contract/SidecarContractTest.cpp
     tests/contract/SidecarMessageFixtureTest.cpp
     tests/device/AudioDeviceControllerTest.cpp
+    tests/effects/CompressorProcessorTest.cpp
+    tests/effects/EqProcessorTest.cpp
+    tests/effects/InternalEffectIntegrationTest.cpp
+    tests/effects/InternalEffectSmokeTest.cpp
+    tests/effects/UtilityProcessorTest.cpp
     tests/device/AudioDeviceServiceTest.cpp
     tests/device/MidiInputServiceTest.cpp
     tests/instruments/SonalloyInstrumentRuntimeTest.cpp
@@ -541,6 +560,7 @@ if(BUILD_TESTING)
     tests/pipeline/AudioRenderPipelineTest.cpp
     tests/pipeline/AudioSafetyDspTest.cpp
     tests/plugins/CrashBreadcrumbTest.cpp
+    tests/plugins/PluginChainInternalEffectTest.cpp
     tests/plugins/PluginChainTest.cpp
     tests/plugins/PluginEditorHostTest.cpp
     tests/plugins/PluginRackTest.cpp

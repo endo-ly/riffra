@@ -1,0 +1,101 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+
+#include "InternalDspPrimitives.h"
+#include "InternalEffectProcessor.h"
+#include "InternalEffectRegistry.h"
+#include "contract/ExecutionGraph.h"
+#include "plugins/EffectRuntime.h"
+
+namespace riffra {
+
+/// Runtime of one native effect.
+///
+/// Everything the runtime needs is allocated by `create` on the worker thread:
+/// the audio thread only reads published atomics, processes the processor into
+/// a prepared buffer, and publishes gain reduction meters. Automation and
+/// parameter smoothing run on the fixed control grid so the output never
+/// depends on the audio block size.
+class InternalEffectRuntime final : public EffectRuntime {
+public:
+    /// Creates and primes the runtime. Worker thread only.
+    [[nodiscard]] static std::unique_ptr<InternalEffectRuntime> create(
+        const NativeEffectSpec& device, double sampleRate, int maximumBlockSize,
+        juce::String& error);
+
+    /// Publishes the projected parameter values and bypass of this device. Any
+    /// control thread; the audio thread reads them lock-free.
+    void applyProjection(const NativeEffectSpec& device) noexcept;
+
+    /// Applies mid-gesture GUI values without a new projection.
+    void applyPreviewValues(std::span<const double> values) noexcept;
+
+    /// Binds one automation lane to a catalog parameter of this effect.
+    [[nodiscard]] std::optional<PluginParameterAutomation> bindAutomation(
+        const juce::String& parameterId, AutomationRuntime lane, bool stepped,
+        AutomationBindingFailure& failure, juce::String& error);
+    /// Whether a lane wrote this effect during the last processed block.
+    [[nodiscard]] bool automationActive() const noexcept {
+        return driven.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] const effects::InternalEffectSpec& catalog() const noexcept {
+        return *specification;
+    }
+    /// Whether this runtime already runs the projected catalog identity.
+    [[nodiscard]] bool matches(const InternalEffectTypeSpec& type) const noexcept;
+
+    [[nodiscard]] const juce::String& deviceId() const noexcept override { return id; }
+    [[nodiscard]] bool isInternal() const noexcept override { return true; }
+
+    void setBypassed(bool bypassed) noexcept override;
+
+    void reset() noexcept override;
+    void allNotesOff() noexcept override {}
+    void advanceSilence(int numSamples) noexcept override;
+
+    void process(const float* const* inputChannels, int inputChannelCount,
+                 const float* const* auxChannels, int auxChannelCount, float* const* outputChannels,
+                 int outputChannelCount, int numSamples, const juce::MidiBuffer* midi,
+                 std::span<PluginParameterAutomation> automation, std::int64_t timelineSample,
+                 bool playing, const PluginTransportPosition* transport) noexcept override;
+
+    [[nodiscard]] int latencySamples() const noexcept override {
+        return processor->latencySamples();
+    }
+    [[nodiscard]] int tailSamples() const noexcept override { return processor->tailSamples(); }
+    [[nodiscard]] bool hasPendingActivity() const noexcept override { return false; }
+    [[nodiscard]] PluginSidechainCapability sidechainCapability() const noexcept override;
+    [[nodiscard]] effects::InternalGainReduction consumeGainReduction() noexcept override;
+
+private:
+    InternalEffectRuntime(const NativeEffectSpec& device,
+                          const effects::InternalEffectSpec& catalogSpec, double sampleRate,
+                          int maximumBlockSize);
+
+    void applyControlGrid(std::span<PluginParameterAutomation> automation,
+                          std::int64_t timelineSample, bool playing) noexcept;
+
+    juce::String id;
+    const effects::InternalEffectSpec* specification = nullptr;
+    std::unique_ptr<effects::InternalEffectProcessor> processor;
+    juce::AudioBuffer<float> wetBuffer;
+    std::array<std::atomic<double>, effects::kMaximumInternalParameters> projections{};
+    std::size_t parameterCount = 0;
+    std::atomic<bool> bypassedTarget{false};
+    effects::Crossfade wet;
+    effects::SegmentRamp wetMix;
+    std::atomic<float> peakReductionDb{0.0f};
+    std::atomic<float> averageReductionDb{0.0f};
+    std::atomic<bool> driven{false};
+};
+
+}  // namespace riffra

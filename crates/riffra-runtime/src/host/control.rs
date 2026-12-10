@@ -2,8 +2,8 @@ use super::lifecycle::default_plugin_root;
 use super::project;
 use super::*;
 use crate::api::output::{
-    ArrangementMutationResult, DeviceCapabilities, DeviceInspection, HostInfo, HostStatus,
-    InstrumentPreviewDefinition, PluginPresetInfo, PluginStateSnapshot,
+    ArrangementMutationResult, DeviceCapabilities, DeviceInspection, DeviceParameterInfo, HostInfo,
+    HostStatus, InstrumentPreviewDefinition, PluginPresetInfo, PluginStateSnapshot,
 };
 use crate::api::{
     CanonicalAccess, CanonicalCommand, CommandScope, ControlCommand, ControlOutput, RuntimeCommand,
@@ -630,13 +630,45 @@ impl HostState {
                 ControlOutput::Ok(())
             }
             RuntimeCommand::InternalEffectPreview(params) => {
-                self.audio
-                    .preview_internal_effect_params(
-                        &params.owner,
-                        &params.device_id,
-                        params.parameter_values,
-                    )
-                    .map_err(audio_error)?;
+                let Some((_, effect)) = crate::dispatcher::internal_effect_device(
+                    &current.session.arrangement,
+                    &params.owner,
+                    &params.device_id,
+                )
+                .map_err(command_error)?
+                else {
+                    return Err(ProtocolError::new(
+                        ErrorCode::InvalidRequest,
+                        "effect.native.preview targets a native effect; VST3 effects preview through device.parameter.set",
+                    ));
+                };
+                let expected = riffra_core::InternalEffectCatalog::spec(effect.effect_type)
+                    .parameters
+                    .len();
+                if params.parameter_values.len() != expected
+                    || params
+                        .parameter_values
+                        .iter()
+                        .any(|value| !value.is_finite())
+                {
+                    return Err(ProtocolError::new(
+                        ErrorCode::InvalidRequest,
+                        format!(
+                            "effect.native.preview requires {expected} finite parameter values in catalog order"
+                        ),
+                    ));
+                }
+                // Safe Mode keeps the audio engine offline; the preview is
+                // transient and leaves no canonical state behind.
+                if !self.safe_mode {
+                    self.audio
+                        .preview_internal_effect_params(
+                            &params.owner,
+                            &params.device_id,
+                            params.parameter_values,
+                        )
+                        .map_err(audio_error)?;
+                }
                 ControlOutput::Ok(())
             }
             RuntimeCommand::MasterGainPreview(params) => {
@@ -897,11 +929,7 @@ impl HostState {
                 ControlOutput::Ok(())
             }
             RuntimeCommand::DeviceInspect(params) => {
-                match canonical_built_in_instrument_inspection(
-                    current,
-                    &params.owner,
-                    &params.device_id,
-                )? {
+                match canonical_device_inspection(current, &params.owner, &params.device_id)? {
                     Some(inspection) => ControlOutput::DeviceInspection(inspection),
                     None => {
                         ensure_live_device(current, &params.owner, &params.device_id)?;
@@ -915,21 +943,34 @@ impl HostState {
                 }
             }
             RuntimeCommand::DeviceParameterList(params) => {
-                ensure_live_device(current, &params.owner, &params.device_id)?;
-                self.wait_for_device_projection(current)?;
-                ControlOutput::DeviceParameters(
-                    self.audio
-                        .list_device_parameters(&params.owner, &params.device_id)
-                        .map_err(audio_error)?,
-                )
+                match canonical_internal_parameters(current, &params.owner, &params.device_id)? {
+                    Some(parameters) => ControlOutput::DeviceParameters(parameters),
+                    None => {
+                        ensure_live_device(current, &params.owner, &params.device_id)?;
+                        self.wait_for_device_projection(current)?;
+                        ControlOutput::DeviceParameters(
+                            self.audio
+                                .list_device_parameters(&params.owner, &params.device_id)
+                                .map_err(audio_error)?,
+                        )
+                    }
+                }
             }
             RuntimeCommand::DeviceParameterGet(params) => {
-                ensure_live_device(current, &params.owner, &params.device_id)?;
-                self.wait_for_device_projection(current)?;
+                let internal =
+                    canonical_internal_parameters(current, &params.owner, &params.device_id)?;
+                let parameters = match internal {
+                    Some(parameters) => parameters,
+                    None => {
+                        ensure_live_device(current, &params.owner, &params.device_id)?;
+                        self.wait_for_device_projection(current)?;
+                        self.audio
+                            .list_device_parameters(&params.owner, &params.device_id)
+                            .map_err(audio_error)?
+                    }
+                };
                 ControlOutput::DeviceParameter(
-                    self.audio
-                        .list_device_parameters(&params.owner, &params.device_id)
-                        .map_err(audio_error)?
+                    parameters
                         .into_iter()
                         .find(|parameter| parameter.index == params.parameter_index)
                         .ok_or_else(|| {
@@ -941,17 +982,32 @@ impl HostState {
                 )
             }
             RuntimeCommand::DeviceParameterFormat(params) => {
-                ensure_live_device(current, &params.owner, &params.device_id)?;
-                self.wait_for_device_projection(current)?;
-                let display_value = self
-                    .audio
-                    .device_parameter_display_value(
-                        &params.owner,
-                        &params.device_id,
+                let display_value = match crate::dispatcher::internal_effect_device(
+                    &current.session.arrangement,
+                    &params.owner,
+                    &params.device_id,
+                )
+                .map_err(command_error)?
+                {
+                    Some((_, effect)) => crate::dispatcher::internal_parameter_display(
+                        effect,
                         params.parameter_index,
                         params.value,
                     )
-                    .map_err(audio_error)?;
+                    .map_err(command_error)?,
+                    None => {
+                        ensure_live_device(current, &params.owner, &params.device_id)?;
+                        self.wait_for_device_projection(current)?;
+                        self.audio
+                            .device_parameter_display_value(
+                                &params.owner,
+                                &params.device_id,
+                                params.parameter_index,
+                                params.value,
+                            )
+                            .map_err(audio_error)?
+                    }
+                };
                 ControlOutput::DeviceParameterText(display_value)
             }
             RuntimeCommand::PluginPresetList(params) => {
@@ -1963,7 +2019,7 @@ fn ensure_live_device(
     canonical_plugin_device(canonical, owner, device_id).map(|_| ())
 }
 
-fn canonical_built_in_instrument_inspection(
+fn canonical_device_inspection(
     canonical: &CanonicalState,
     owner: &riffra_core::EffectOwner,
     device_id: &str,
@@ -1973,20 +2029,36 @@ fn canonical_built_in_instrument_inspection(
         .arrangement
         .device(owner, device_id)
         .map_err(|error| command_error(error.to_string()))?;
-    if let riffra_core::DeviceRef::Instrument(instrument) = device
-        && instrument.as_vst3().is_none()
-    {
-        return Ok(Some(DeviceInspection {
-            id: instrument.id.clone(),
-            name: instrument.name.clone(),
-            source: "builtin".into(),
-            bypassed: instrument.bypassed,
-            capabilities: DeviceCapabilities::default(),
-            parameter_count: 0,
-            state_persisted: false,
-        }));
+    match device {
+        riffra_core::DeviceRef::Instrument(instrument) if instrument.as_vst3().is_none() => {
+            Ok(Some(DeviceInspection {
+                id: instrument.id.clone(),
+                name: instrument.name.clone(),
+                source: "builtin".into(),
+                bypassed: instrument.bypassed,
+                capabilities: DeviceCapabilities::default(),
+                parameter_count: 0,
+                state_persisted: false,
+            }))
+        }
+        riffra_core::DeviceRef::Effect(effect) => Ok(effect
+            .as_internal()
+            .map(|internal| crate::dispatcher::internal_effect_inspection(effect, internal))),
+        riffra_core::DeviceRef::Instrument(_) => Ok(None),
     }
-    Ok(None)
+}
+
+/// Returns the parameters of a native effect without querying the runtime.
+fn canonical_internal_parameters(
+    canonical: &CanonicalState,
+    owner: &riffra_core::EffectOwner,
+    device_id: &str,
+) -> Result<Option<Vec<DeviceParameterInfo>>, ProtocolError> {
+    Ok(
+        crate::dispatcher::internal_effect_device(&canonical.session.arrangement, owner, device_id)
+            .map_err(command_error)?
+            .map(|(_, effect)| crate::dispatcher::internal_effect_parameters(effect)),
+    )
 }
 
 fn plugin_state_snapshot(
@@ -2976,6 +3048,294 @@ mod tests {
         }
 
         drop(held);
+        drop(state);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    fn native_effect_host(label: &str) -> (std::path::PathBuf, Arc<HostState>) {
+        let data_root = std::env::temp_dir().join(format!(
+            "riffra-runtime-native-{label}-{}-{}",
+            std::process::id(),
+            new_instance_id()
+        ));
+        let mut session = riffra_core::CreativeSession::new(1);
+        let mut track = riffra_core::Track::audio("track:1".into(), "Track".into());
+        track.effects.push(
+            riffra_core::EffectDevice::internal(
+                "device:comp".into(),
+                "Compressor".into(),
+                riffra_core::InternalEffect::new(riffra_core::InternalEffectType::Compressor(
+                    riffra_core::CompressorMode::Clean,
+                )),
+            )
+            .unwrap(),
+        );
+        session.arrangement.tracks.push(track);
+        let state = HostState::for_test(
+            &data_root,
+            session,
+            crate::AudioSupervisor::offline("test"),
+            true,
+        );
+        (data_root, state)
+    }
+
+    fn native_request(
+        state: &HostState,
+        command: &str,
+        params: serde_json::Value,
+    ) -> ControlRequest {
+        let project_id = state.canonical().unwrap().project_id;
+        ControlRequest::new(command, RequestOrigin::Agent, command, params)
+            .with_expected_project_id(project_id)
+    }
+
+    #[test]
+    fn native_effect_commands_run_without_the_runtime() {
+        // Arrange: Safe Mode leaves the sidecar offline, so every answer comes
+        // from the catalog and canonical state.
+        let (data_root, state) = native_effect_host("parameters");
+        let device = serde_json::json!({"kind":"track","id":"track:1"});
+
+        // Act
+        let list = state.dispatch_request(native_request(
+            &state,
+            "device.parameter.list",
+            serde_json::json!({"owner":device, "deviceId":"device:comp"}),
+        ));
+
+        // Assert
+        let ControlOutput::DeviceParameters(parameters) =
+            ControlOutput::try_from(list.result.unwrap()).unwrap()
+        else {
+            panic!("device.parameter.list returns parameters");
+        };
+        assert_eq!(parameters.len(), 10);
+        let detector = &parameters[0];
+        assert_eq!(detector.parameter_id.as_deref(), Some("detector"));
+        assert!(detector.discrete);
+        assert_eq!(detector.step_count, 2);
+        assert_eq!(detector.display_value, "peak");
+        assert_eq!(
+            detector
+                .choices
+                .iter()
+                .map(|choice| (choice.value, choice.display_value.as_str()))
+                .collect::<Vec<_>>(),
+            [(0.0, "peak"), (1.0, "rms")]
+        );
+        let threshold = &parameters[1];
+        assert_eq!(threshold.parameter_id.as_deref(), Some("threshold_db"));
+        assert_eq!(
+            threshold.native_value,
+            Some(riffra_core::InternalParamValue::Number(-18.0))
+        );
+        assert_eq!(threshold.unit, Some(riffra_core::ParameterUnit::Db));
+        assert_eq!((threshold.min, threshold.max), (Some(-60.0), Some(0.0)));
+        assert!((threshold.value - 0.7).abs() < 1e-6);
+        assert!((threshold.default_value - 0.7).abs() < 1e-6);
+        assert_eq!(threshold.display_value, "-18 dB");
+        assert_eq!(threshold.label, "dB");
+
+        // Act
+        let get = state.dispatch_request(native_request(
+            &state,
+            "device.parameter.get",
+            serde_json::json!({"owner":device, "deviceId":"device:comp", "parameterIndex":1}),
+        ));
+        let format = state.dispatch_request(native_request(
+            &state,
+            "device.parameter.format",
+            serde_json::json!({"owner":device, "deviceId":"device:comp", "parameterIndex":1, "value":0.0}),
+        ));
+        let set = state.dispatch_request(native_request(
+            &state,
+            "device.parameter.set",
+            serde_json::json!({"owner":device, "deviceId":"device:comp", "parameterIndex":1, "value":0.0}),
+        ));
+
+        // Assert
+        let ControlOutput::DeviceParameter(got) =
+            ControlOutput::try_from(get.result.unwrap()).unwrap()
+        else {
+            panic!("device.parameter.get returns one parameter");
+        };
+        assert_eq!(got.index, 1);
+        let ControlOutput::DeviceParameterText(text) =
+            ControlOutput::try_from(format.result.unwrap()).unwrap()
+        else {
+            panic!("device.parameter.format returns text");
+        };
+        assert_eq!(text, "-60 dB");
+        let ControlOutput::DeviceParameterMutation(mutation) =
+            ControlOutput::try_from(set.result.unwrap()).unwrap()
+        else {
+            panic!("device.parameter.set returns the changed parameter");
+        };
+        assert_eq!(
+            mutation.parameter.native_value,
+            Some(riffra_core::InternalParamValue::Number(-60.0))
+        );
+        assert_eq!(mutation.parameter.display_value, "-60 dB");
+        assert!(mutation.changed_parameters.is_empty());
+        assert_eq!(
+            mutation.mutation.canonical.session.arrangement.tracks[0].effects[0]
+                .as_internal()
+                .unwrap()
+                .params["threshold_db"],
+            riffra_core::InternalParamValue::Number(-60.0)
+        );
+
+        // Act: one commit applies several native parameters
+        let native_set = state.dispatch_request(native_request(
+            &state,
+            "effect.native.set",
+            serde_json::json!({
+                "owner":device,
+                "deviceId":"device:comp",
+                "params":{"ratio":4.0, "detector":"rms"},
+            }),
+        ));
+        // Act: adding a native effect prepares no plugin runtime
+        let added = state.dispatch_request(native_request(
+            &state,
+            "effect.add",
+            serde_json::json!({
+                "owner":device,
+                "native":{"effectType":{"kind":"utility"}},
+            }),
+        ));
+
+        let bypassed = state.dispatch_request(native_request(
+            &state,
+            "device.bypass",
+            serde_json::json!({"owner":device, "deviceId":"device:comp", "bypassed":true}),
+        ));
+
+        // Assert
+        assert!(native_set.ok, "{:?}", native_set.error);
+        let ratio = state.canonical().unwrap().session.arrangement.tracks[0].effects[0]
+            .as_internal()
+            .unwrap()
+            .params["ratio"]
+            .clone();
+        assert_eq!(ratio, riffra_core::InternalParamValue::Number(4.0));
+        assert!(added.ok, "{:?}", added.error);
+        assert!(bypassed.ok, "{:?}", bypassed.error);
+        assert!(
+            state.canonical().unwrap().session.arrangement.tracks[0].effects[0].bypassed,
+            "a native effect bypass needs no live instance"
+        );
+
+        // Act: display text cannot address a native parameter
+        let rejected = state.dispatch_request(native_request(
+            &state,
+            "device.parameter.set",
+            serde_json::json!({"owner":device, "deviceId":"device:comp", "parameterIndex":1, "display":"-6 dB"}),
+        ));
+
+        // Assert
+        assert!(!rejected.ok);
+        assert!(
+            rejected
+                .error
+                .unwrap()
+                .message
+                .contains("effect.native.set")
+        );
+        drop(state);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn native_effect_preview_validates_its_values_and_skips_the_offline_runtime() {
+        // Arrange
+        let (data_root, state) = native_effect_host("preview");
+        let owner = serde_json::json!({"kind":"track","id":"track:1"});
+
+        // Act
+        let accepted = state.dispatch_request(native_request(
+            &state,
+            "effect.native.preview",
+            serde_json::json!({
+                "owner":owner,
+                "deviceId":"device:comp",
+                "parameterValues":[0.0, -30.0, 4.0, 10.0, 100.0, 6.0, 20.0, 0.0, 100.0, 0.0],
+            }),
+        ));
+        let wrong_length = state.dispatch_request(native_request(
+            &state,
+            "effect.native.preview",
+            serde_json::json!({"owner":owner, "deviceId":"device:comp", "parameterValues":[-30.0]}),
+        ));
+
+        // Assert
+        assert!(accepted.ok, "{:?}", accepted.error);
+        assert!(!wrong_length.ok);
+        assert!(
+            wrong_length
+                .error
+                .unwrap()
+                .message
+                .contains("10 finite parameter values")
+        );
+        drop(state);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn vst3_only_commands_reject_native_effects() {
+        // Arrange
+        let (data_root, state) = native_effect_host("vst3-only");
+        let owner = serde_json::json!({"kind":"track","id":"track:1"});
+        let replacement = data_root.join("Replacement.vst3");
+        std::fs::create_dir_all(&replacement).unwrap();
+        let cases = [
+            (
+                "plugin.editor.open",
+                serde_json::json!({"owner":owner, "deviceId":"device:comp"}),
+                "do not provide a plugin editor",
+            ),
+            (
+                "plugin.state.get",
+                serde_json::json!({"owner":owner, "deviceId":"device:comp"}),
+                "do not expose VST3 plugin controls",
+            ),
+            (
+                "plugin.state.set",
+                serde_json::json!({"owner":owner, "deviceId":"device:comp", "state":{"schemaVersion":2,"pluginIdentifier":"p","pluginPath":"p.vst3","parameterValues":[]}}),
+                "do not expose VST3 plugin controls",
+            ),
+            (
+                "plugin.preset.set",
+                serde_json::json!({"owner":owner, "deviceId":"device:comp", "presetIndex":0}),
+                "do not expose VST3 plugin controls",
+            ),
+            (
+                "plugin.state.import",
+                serde_json::json!({"owner":owner, "deviceId":"device:comp", "state":{"schemaVersion":2,"pluginIdentifier":"p","pluginPath":"p.vst3","parameterValues":[]}}),
+                "do not expose VST3 plugin state",
+            ),
+            (
+                "missing.replace-plugin",
+                serde_json::json!({"deviceId":"device:comp", "newPath":replacement.to_string_lossy()}),
+                "do not reference a VST3 plugin",
+            ),
+        ];
+
+        for (command, params, expected) in cases {
+            // Act
+            let response = state.dispatch_request(native_request(&state, command, params));
+
+            // Assert
+            assert!(!response.ok, "{command} accepted a native effect");
+            let error = response.error.unwrap();
+            assert!(
+                error.message.contains(expected),
+                "{command}: {}",
+                error.message
+            );
+        }
         drop(state);
         let _ = std::fs::remove_dir_all(data_root);
     }

@@ -18,6 +18,7 @@
 #include "ArrangementGraph.h"
 #include "MidiScheduler.h"
 #include "TrackRuntime.h"
+#include "effects/InternalEffectRuntime.h"
 #include "instruments/SonalloyInstrumentRuntime.h"
 #include "instruments/Vst3InstrumentRuntime.h"
 
@@ -153,16 +154,17 @@ bool prepareRouteDelay(MixRouteDelay& delay, const std::int64_t samples, juce::S
 /// Computes the sidechain alignment of every device in `specs`: the timeline
 /// latency each main input must carry so its auxiliary inputs stay in sync,
 /// and the extra delay inserted in front of it.
-bool computeSidechainAlignment(const PluginChain& chain, const std::vector<PluginDeviceSpec>& specs,
+bool computeSidechainAlignment(const PluginChain& chain, const std::vector<EffectDeviceSpec>& specs,
                                const SidechainTargetMap& sendsByTargetDevice,
                                const PreparedTimeline& prepared, const std::int64_t baseLatency,
                                std::vector<SidechainAlignment>& entries, juce::String& error) {
     auto inputLatency = baseLatency;
     for (const auto& spec : specs) {
+        const auto& deviceId = effectDeviceId(spec);
         SidechainAlignment entry;
-        entry.deviceId = spec.id;
-        const auto found = sendsByTargetDevice.find(spec.id);
-        if (found != sendsByTargetDevice.end() && chain.sidechainBuffer(spec.id) != nullptr)
+        entry.deviceId = deviceId;
+        const auto found = sendsByTargetDevice.find(deviceId);
+        if (found != sendsByTargetDevice.end() && chain.sidechainBuffer(deviceId) != nullptr)
             entry.sends = found->second;
         std::int64_t latestSource = 0;
         for (const auto* send : entry.sends)
@@ -176,7 +178,8 @@ bool computeSidechainAlignment(const PluginChain& chain, const std::vector<Plugi
             return false;
         }
         entry.mainInputDelay = static_cast<int>(delay);
-        inputLatency += chain.findDevice(spec.id)->latencySamples() + delay;
+        const auto* runtime = chain.findRuntime(deviceId);
+        inputLatency += (runtime != nullptr ? runtime->latencySamples() : 0) + delay;
         entries.push_back(std::move(entry));
     }
     return true;
@@ -190,10 +193,10 @@ std::vector<std::pair<juce::String, int>> alignmentDelays(
     return delays;
 }
 
-std::vector<juce::String> effectDeviceIds(const std::vector<PluginDeviceSpec>& specs) {
+std::vector<juce::String> effectDeviceIds(const std::vector<EffectDeviceSpec>& specs) {
     std::vector<juce::String> ids;
     ids.reserve(specs.size());
-    for (const auto& spec : specs) ids.push_back(spec.id);
+    for (const auto& spec : specs) ids.push_back(effectDeviceId(spec));
     return ids;
 }
 
@@ -203,11 +206,6 @@ std::vector<juce::String> effectDeviceIds(const std::vector<PluginDeviceSpec>& s
 /// graph, and a projection that fails to commit leaves them muted. Every
 /// projection is therefore authoritative for the bypass state of every
 /// instance it carries.
-void applyProjectedBypass(PluginChain& chain, const std::vector<PluginDeviceSpec>& specs) {
-    for (const auto& spec : specs)
-        if (auto* rack = chain.findDevice(spec.id)) rack->setBypassed(spec.state.bypassed);
-}
-
 void applyProjectedBypass(InstrumentRuntime* instrument,
                           const std::optional<InstrumentSpec>& spec) {
     if (instrument == nullptr || !spec.has_value()) return;
@@ -308,24 +306,29 @@ bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prep
             error = kLoadCancelledMessage;
             return false;
         }
-        PluginRack* rack = nullptr;
+        EffectRuntime* device = nullptr;
+        PluginRack* plugin = nullptr;
+        InternalEffectRuntime* native = nullptr;
         std::int64_t inputLatency = 0;
         const PluginStateSpec* state = nullptr;
         std::vector<PluginParameterAutomation>* bindings = nullptr;
         const auto findEffect = [&](PluginChain& chain, const PluginChainAlignment& alignment,
-                                    const std::vector<PluginDeviceSpec>& specs,
+                                    const std::vector<EffectDeviceSpec>& specs,
                                     std::vector<PluginParameterAutomation>& target) {
             std::int64_t latency = 0;
             for (const auto& spec : specs) {
-                auto* effect = chain.findDevice(spec.id);
-                if (spec.id != lane.id) {
-                    if (effect != nullptr)
-                        latency += effect->latencySamples() + alignment.delaySamples(spec.id);
+                const auto& deviceId = effectDeviceId(spec);
+                auto* runtime = chain.findRuntime(deviceId);
+                if (deviceId != lane.id) {
+                    if (runtime != nullptr)
+                        latency += runtime->latencySamples() + alignment.delaySamples(deviceId);
                     continue;
                 }
-                inputLatency = latency + alignment.delaySamples(spec.id);
-                rack = effect;
-                state = &spec.state;
+                inputLatency = latency + alignment.delaySamples(deviceId);
+                device = runtime;
+                plugin = runtime != nullptr ? runtime->vst3() : nullptr;
+                native = dynamic_cast<InternalEffectRuntime*>(runtime);
+                if (const auto* vst3 = std::get_if<Vst3EffectSpec>(&spec)) state = &vst3->state;
                 bindings = &target;
             }
         };
@@ -335,7 +338,7 @@ bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prep
                 std::holds_alternative<Vst3InstrumentSpec>(*track->instrument)) {
                 const auto& instrument = std::get<Vst3InstrumentSpec>(*track->instrument);
                 if (instrument.id == lane.id && runtime.instrument() != nullptr) {
-                    rack = runtime.instrument()->vst3Rack();
+                    plugin = runtime.instrument()->vst3Rack();
                     state = &instrument.state;
                     bindings = &runtime.deviceAutomation;
                 }
@@ -349,17 +352,23 @@ bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prep
         findEffect(*prepared.mixer.masterEffects, prepared.mixer.masterEffectAlignment,
                    prepared.mixer.masterEffectSpecs, prepared.mixer.masterDeviceAutomation);
         juce::String warning;
-        if (rack == nullptr || state == nullptr)
+        if ((plugin == nullptr && state == nullptr) && native == nullptr)
             warning = "automation device is unavailable";
         else {
             AutomationBindingFailure failure = AutomationBindingFailure::invalidParameter;
             std::optional<PluginParameterAutomation> binding;
             runPluginStep(pluginSteps, [&] {
-                binding = rack->bindAutomation(
-                    lane.parameterId, prepareLane(lane, prepared), *state,
-                    lane.interpolation == AutomationInterpolationSpec::step, failure, warning);
+                if (native != nullptr)
+                    binding = native->bindAutomation(
+                        lane.parameterId, prepareLane(lane, prepared),
+                        lane.interpolation == AutomationInterpolationSpec::step, failure, warning);
+                else if (plugin != nullptr && state != nullptr)
+                    binding = plugin->bindAutomation(
+                        lane.parameterId, prepareLane(lane, prepared), *state,
+                        lane.interpolation == AutomationInterpolationSpec::step, failure, warning);
             });
             if (binding.has_value()) {
+                binding->effect = native != nullptr ? static_cast<EffectRuntime*>(native) : device;
                 binding->inputLatency = inputLatency;
                 bindings->push_back(std::move(*binding));
             } else if (failure != AutomationBindingFailure::laneUnavailable) {
@@ -372,7 +381,7 @@ bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prep
                                                           warning);
     }
     const auto byDevice = [](const auto& left, const auto& right) {
-        return std::less<PluginRack*>{}(left.rack, right.rack);
+        return std::less<EffectRuntime*>{}(left.effect, right.effect);
     };
     for (auto& track : prepared.tracks)
         std::sort(track->runtime->deviceAutomation.begin(), track->runtime->deviceAutomation.end(),
@@ -752,6 +761,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     // instrument are shared independently, so dropping or restoring one
     // never rebuilds the other.
     std::vector<bool> reuseInstrument(prepared->tracks.size(), false);
+    std::vector<std::shared_ptr<PluginChain>> previousEffectChains(prepared->tracks.size());
     engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
         for (auto& track : prepared->tracks)
             track->runtime->key = graphs.trackKeys.keyFor(track->id);
@@ -763,6 +773,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                 existing->runtime->outputSampleRate != track.runtime->outputSampleRate ||
                 existing->runtime->preparedBlockSize != track.runtime->preparedBlockSize)
                 continue;
+            previousEffectChains[index] = existing->runtime->effectChainHandle();
             if (sameEffectTopology(existing->effects, track.effects) &&
                 existing->runtime->effects().usesSameSidechainTargets(graph.mixer.sidechainSends)) {
                 track.reuseEffects = existing->effects == track.effects;
@@ -779,7 +790,6 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     });
     for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
         auto& track = *prepared->tracks[index];
-        if (track.reuseEffects) applyProjectedBypass(track.runtime->effects(), track.effects);
         if (reuseInstrument[index])
             applyProjectedBypass(track.runtime->instrument(), track.instrument);
     }
@@ -839,14 +849,18 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         }
         auto& track = *prepared->tracks[index];
         if (!track.reuseEffects &&
-            !track.runtime->effects().load(track.effects, graph.mixer.sidechainSends,
-                                           outputSampleRate, maximumBlockSize, processingMode,
-                                           error, track.id + "/track-effect",
-                                           deviceObserver(track.id), pluginSteps, cancellation))
+            !track.runtime->effects().load(
+                track.effects, graph.mixer.sidechainSends, outputSampleRate, maximumBlockSize,
+                processingMode, error, track.id + "/track-effect", deviceObserver(track.id),
+                pluginSteps, cancellation, {previousEffectChains[index].get(), true}))
             return false;
+        if (track.reuseEffects && !track.runtime->effects().adopt(track.effects)) {
+            error = track.id + ": committed effect chain does not match its projection.";
+            return false;
+        }
         if (track.reuseEffects)
             for (const auto& spec : track.effects)
-                report(track.id, spec.id, spec.path, LoadPhase::deviceReady);
+                report(track.id, effectDeviceId(spec), {}, LoadPhase::deviceReady);
         if (reuseInstrument[index]) {
             report(track.id, track.instrumentDeviceId, {}, LoadPhase::deviceReady);
         } else {
@@ -930,7 +944,9 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         for (const auto& send : snapshot.graph.mixer.sidechainSends) {
             if (!send.enabled) continue;
             if (!std::any_of(effects.begin(), effects.end(),
-                             [&](const auto& spec) { return spec.id == send.targetDeviceId; }) ||
+                             [&](const auto& spec) {
+                                 return effectDeviceId(spec) == send.targetDeviceId;
+                             }) ||
                 runtime.effects().sidechainBuffer(send.targetDeviceId) == nullptr)
                 continue;
             trackDependencies[index].push_back(
@@ -1114,6 +1130,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         bus->input.setSize(2, blockSize);
         bus->output.setSize(2, blockSize);
         bool reused = false;
+        std::shared_ptr<PluginChain> previousChain;
         engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
             const auto* previous = graphs.latestCommitted;
             if (previous == nullptr || graphs.devicesNeedReprepare ||
@@ -1121,20 +1138,27 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
                 previous->outputSampleRate != sampleRate)
                 return;
             const auto* existing = previous->mixer.findBus(spec.id);
-            if (existing != nullptr && existing->effectSpecs == spec.effects &&
-                existing->effects->usesSameSidechainTargets(graph.mixer.sidechainSends)) {
+            if (existing == nullptr ||
+                !existing->effects->usesSameSidechainTargets(graph.mixer.sidechainSends))
+                return;
+            previousChain = existing->effects;
+            if (existing->effectSpecs == spec.effects) {
                 bus->effects = existing->effects;
                 reused = true;
             }
         });
-        if (!reused && !bus->effects->load(spec.effects, graph.mixer.sidechainSends, sampleRate,
-                                           blockSize, mode, error, spec.id + "/bus-effect",
-                                           deviceObserver(spec.id), pluginSteps, cancellation))
+        if (!reused &&
+            !bus->effects->load(spec.effects, graph.mixer.sidechainSends, sampleRate, blockSize,
+                                mode, error, spec.id + "/bus-effect", deviceObserver(spec.id),
+                                pluginSteps, cancellation, {previousChain.get(), true}))
             return false;
         if (reused) {
-            applyProjectedBypass(*bus->effects, spec.effects);
+            if (!bus->effects->adopt(spec.effects)) {
+                error = spec.id + ": committed effect chain does not match its projection.";
+                return false;
+            }
             for (const auto& device : spec.effects)
-                report(spec.id, device.id, device.path, LoadPhase::deviceReady);
+                report(spec.id, effectDeviceId(device), {}, LoadPhase::deviceReady);
         }
         bus->prepareIdleSuspension(mode == PluginProcessingMode::realtime, sampleRate);
         prepared.summary.pluginCount += static_cast<std::uint64_t>(bus->effects->size());
@@ -1143,25 +1167,31 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
     }
     mixer.masterEffectSpecs = graph.mixer.masterEffects;
     bool masterReused = false;
+    std::shared_ptr<PluginChain> previousMasterChain;
     engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
         const auto* previous = graphs.latestCommitted;
-        if (previous != nullptr && !graphs.devicesNeedReprepare &&
-            previous->preparedBlockSize == blockSize && previous->outputSampleRate == sampleRate &&
-            previous->mixer.masterEffectSpecs == mixer.masterEffectSpecs &&
-            previous->mixer.masterEffects->usesSameSidechainTargets(graph.mixer.sidechainSends)) {
+        if (previous == nullptr || graphs.devicesNeedReprepare ||
+            previous->preparedBlockSize != blockSize || previous->outputSampleRate != sampleRate ||
+            !previous->mixer.masterEffects->usesSameSidechainTargets(graph.mixer.sidechainSends))
+            return;
+        previousMasterChain = previous->mixer.masterEffects;
+        if (previous->mixer.masterEffectSpecs == mixer.masterEffectSpecs) {
             mixer.masterEffects = previous->mixer.masterEffects;
             masterReused = true;
         }
     });
-    if (!masterReused &&
-        !mixer.masterEffects->load(mixer.masterEffectSpecs, graph.mixer.sidechainSends, sampleRate,
-                                   blockSize, mode, error, "master-effect",
-                                   deviceObserver("master"), pluginSteps, cancellation))
+    if (!masterReused && !mixer.masterEffects->load(
+                             mixer.masterEffectSpecs, graph.mixer.sidechainSends, sampleRate,
+                             blockSize, mode, error, "master-effect", deviceObserver("master"),
+                             pluginSteps, cancellation, {previousMasterChain.get(), true}))
         return false;
     if (masterReused) {
-        applyProjectedBypass(*mixer.masterEffects, mixer.masterEffectSpecs);
+        if (!mixer.masterEffects->adopt(mixer.masterEffectSpecs)) {
+            error = "master: committed effect chain does not match its projection.";
+            return false;
+        }
         for (const auto& device : mixer.masterEffectSpecs)
-            report("master", device.id, device.path, LoadPhase::deviceReady);
+            report("master", effectDeviceId(device), {}, LoadPhase::deviceReady);
     }
     mixer.masterIdleSuspension.prepare(mode == PluginProcessingMode::realtime, sampleRate,
                                        mixer.masterEffects->tailSamples());
@@ -1227,11 +1257,11 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
                             return send.enabled && send.sourceTrackId == spec.id &&
                                    hasPreparedSidechainTarget(send.targetDeviceId);
                         });
-        const auto ownsSidechainTarget =
-            std::any_of(prepared.tracks[index]->effects.begin(),
-                        prepared.tracks[index]->effects.end(), [&](const auto& effect) {
-                            return track.effects().sidechainBuffer(effect.id) != nullptr;
-                        });
+        const auto ownsSidechainTarget = std::any_of(
+            prepared.tracks[index]->effects.begin(), prepared.tracks[index]->effects.end(),
+            [&](const auto& effect) {
+                return track.effects().sidechainBuffer(effectDeviceId(effect)) != nullptr;
+            });
         const auto mainSelected = audibility.mainRoute(spec.solo, group != nullptr && group->solo);
         track.needsRoutedOutput = hasExternalAudioDependents;
         track.mainOutputAudible =

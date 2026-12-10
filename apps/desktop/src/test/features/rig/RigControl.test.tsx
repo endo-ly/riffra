@@ -16,7 +16,12 @@ const effect = {
   id: 'effect:delay',
   name: 'Delay',
   bypassed: false,
-  plugin: { path: 'Delay.vst3', parameterValues: [], disabledPlaceholder: false },
+  source: {
+    type: 'vst3' as const,
+    path: 'Delay.vst3',
+    parameterValues: [],
+    disabledPlaceholder: false,
+  },
 };
 
 function rig(overrides: Partial<Rig> = {}): Rig {
@@ -240,6 +245,10 @@ describe('RigControl', () => {
           .map((button) => button.getAttribute('aria-label')),
       ).toEqual(['Bypass Reverb', 'Bypass Delay']),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Add Effect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Compressor — Native effect' }));
+    expect(await screen.findByText('Compressor')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open Compressor editor' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Open Reverb editor' }));
     fireEvent.click(screen.getByRole('button', { name: 'Remove Reverb' }));
     await waitFor(() => expect(screen.queryByText('Reverb')).not.toBeInTheDocument());

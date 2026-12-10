@@ -1,4 +1,10 @@
-import type { Arrangement, EffectDevice, EffectOwner, Track } from '@/model/generated';
+import type {
+  Arrangement,
+  EffectDevice,
+  EffectDeviceSource,
+  EffectOwner,
+  Track,
+} from '@/model/generated';
 
 /** Presentation target for the shared device chain. */
 export interface DeviceTarget {
@@ -20,6 +26,15 @@ export function resolveDeviceTarget(
   }
   const track = arrangement.tracks.find((item) => item.id === owner.id);
   return track ? { owner, name: track.name, effects: track.effects, track } : null;
+}
+
+/** An effect executed by the native engine rather than a VST3 plug-in. */
+export type NativeEffectDevice = EffectDevice & {
+  source: Extract<EffectDeviceSource, { type: 'internal' }>;
+};
+
+export function isNativeEffect(device: EffectDevice | undefined): device is NativeEffectDevice {
+  return device?.source.type === 'internal';
 }
 
 /** True when the track's instrument is an active, available VST3 plug-in whose editor can open directly. */

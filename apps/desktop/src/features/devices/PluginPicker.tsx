@@ -1,5 +1,11 @@
 import { matchesInstrumentQuery, matchesPluginQuery } from '@/model/instrument-search';
-import type { InstrumentLibraryItem, PluginEntry, PluginRole } from '@/model/generated';
+import type {
+  InternalEffectType,
+  InstrumentLibraryItem,
+  PluginEntry,
+  PluginRole,
+} from '@/model/generated';
+import type { NativeEffectChoice } from '@/model/native-effects';
 import { Modal } from '@/shared/ui/Modal';
 import { useMemo, useState } from 'react';
 import styles from './Picker.module.css';
@@ -12,18 +18,30 @@ interface PluginPickerProps {
   plugins: PluginEntry[];
   /** Built-in and user instruments listed before the VST3 instruments. */
   instruments?: PickerInstrument[];
+  /** Native effects listed before the VST3 effects. */
+  nativeEffects?: readonly NativeEffectChoice[];
   onSelectPlugin: (plugin: PluginEntry) => void;
   onSelectInstrument?: (instrumentId: string) => void;
+  onSelectNativeEffect?: (effectType: InternalEffectType) => void;
   onClose: () => void;
 }
 
 export function PluginPicker(props: PluginPickerProps) {
   const [query, setQuery] = useState('');
   const hasInstruments = props.instruments !== undefined;
+  const hasNativeEffects = (props.nativeEffects?.length ?? 0) > 0;
+  const normalizedQuery = query.trim().toLowerCase();
   const filteredInstruments = useMemo(
     () =>
       (props.instruments ?? []).filter((instrument) => matchesInstrumentQuery(instrument, query)),
     [props.instruments, query],
+  );
+  const filteredNativeEffects = useMemo(
+    () =>
+      (props.nativeEffects ?? []).filter(
+        (effect) => !normalizedQuery || effect.label.toLowerCase().includes(normalizedQuery),
+      ),
+    [props.nativeEffects, normalizedQuery],
   );
   const filteredPlugins = useMemo(
     () =>
@@ -50,7 +68,13 @@ export function PluginPicker(props: PluginPickerProps) {
       <input
         autoFocus
         type="text"
-        placeholder={hasInstruments ? 'Search instruments and plugins...' : 'Search plugins...'}
+        placeholder={
+          hasInstruments
+            ? 'Search instruments and plugins...'
+            : hasNativeEffects
+              ? 'Search effects and plugins...'
+              : 'Search plugins...'
+        }
         value={query}
         onChange={(event) => setQuery(event.currentTarget.value)}
       />
@@ -74,6 +98,27 @@ export function PluginPicker(props: PluginPickerProps) {
               <p className={styles.pluginPickerEmpty}>No instruments match your search.</p>
             )}
             <strong>External Instruments</strong>
+          </>
+        )}
+        {hasNativeEffects && (
+          <>
+            <strong>Native Effects</strong>
+            {filteredNativeEffects.map((effect) => (
+              <button
+                key={effect.label}
+                type="button"
+                className={styles.pluginPickerItem}
+                aria-label={`${effect.label} — Native effect`}
+                onClick={() => props.onSelectNativeEffect?.(effect.effectType)}
+              >
+                <span>{effect.label}</span>
+                <small>Native</small>
+              </button>
+            ))}
+            {!filteredNativeEffects.length && (
+              <p className={styles.pluginPickerEmpty}>No native effects match your search.</p>
+            )}
+            <strong>VST3 Effects</strong>
           </>
         )}
         {!filteredPlugins.length && (

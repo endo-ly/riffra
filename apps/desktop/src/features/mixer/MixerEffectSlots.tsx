@@ -59,8 +59,10 @@ export function MixerEffectSlots({
         </button>
       )}
       {effects.map((effect) => {
-        const missing = effect.plugin.disabledPlaceholder || missingDeviceIds.includes(effect.id);
-        const editorReady = !effect.bypassed && !missing;
+        const missing =
+          effect.source.type === 'vst3' &&
+          (effect.source.disabledPlaceholder || missingDeviceIds.includes(effect.id));
+        const editorReady = effect.source.type === 'vst3' && !effect.bypassed && !missing;
         return (
           <button
             key={effect.id}
@@ -78,7 +80,9 @@ export function MixerEffectSlots({
                 ? `${effect.name} (missing) — open Devices`
                 : effect.bypassed
                   ? `${effect.name} (bypassed) — open Devices`
-                  : `Open ${effect.name} editor`
+                  : effect.source.type === 'vst3'
+                    ? `Open ${effect.name} editor`
+                    : `${effect.name} — open Devices`
             }
           >
             <Icon name="module" />

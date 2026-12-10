@@ -1,4 +1,5 @@
 import type { RigState } from '@/model/generated';
+import type { EffectAddSource } from '@/native/api/devices';
 import type { NativeApi } from '@/native/native-api';
 import { notify } from '@/shared/notify';
 
@@ -16,7 +17,7 @@ export interface RigSlice {
   /** Duplicates a rig and resolves to the copy's id, or `null` when the Host refused it. */
   duplicate(rigId: string): Promise<string | null>;
   remove(rigId: string): Promise<void>;
-  addEffect(rigId: string, pluginPath: string): Promise<void>;
+  addEffect(rigId: string, source: EffectAddSource): Promise<void>;
   removeEffect(rigId: string, deviceId: string): Promise<void>;
   moveEffect(rigId: string, orderedDeviceIds: string[]): Promise<void>;
   setEffectBypassed(rigId: string, deviceId: string, bypassed: boolean): Promise<void>;
@@ -66,8 +67,8 @@ export function createRigSlice(
     async remove(rigId) {
       await run('Rig deletion failed', () => api.deleteRig(rigId));
     },
-    async addEffect(rigId, pluginPath) {
-      await run('Effect could not be added', () => api.addRigEffect(rigId, pluginPath));
+    async addEffect(rigId, source) {
+      await run('Effect could not be added', () => api.addRigEffect(rigId, source));
     },
     async removeEffect(rigId, deviceId) {
       await run('Effect could not be removed', () => api.removeRigEffect(rigId, deviceId));

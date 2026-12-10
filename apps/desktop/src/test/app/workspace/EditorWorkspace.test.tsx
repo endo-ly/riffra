@@ -323,7 +323,8 @@ describe('EditorWorkspace', () => {
           id: 'device:amp',
           name: 'Amplitube',
           bypassed: false,
-          plugin: {
+          source: {
+            type: 'vst3',
             path: 'C:/Plugins/Amplitube.vst3',
             parameterValues: [],
             disabledPlaceholder: false,
@@ -333,7 +334,8 @@ describe('EditorWorkspace', () => {
           id: 'device:disabled',
           name: 'Disabled Effect',
           bypassed: false,
-          plugin: {
+          source: {
+            type: 'vst3',
             path: 'C:/Plugins/Disabled.vst3',
             parameterValues: [],
             disabledPlaceholder: true,

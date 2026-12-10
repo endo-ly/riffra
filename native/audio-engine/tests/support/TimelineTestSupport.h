@@ -26,6 +26,12 @@
 namespace riffra {
 namespace {
 
+/// One VST3 device of a prepared test effect chain.
+Vst3EffectSpec vst3Effect(const juce::String& id, const juce::String& path,
+                          PluginStateSpec state = {}) {
+    return Vst3EffectSpec{id, path, std::move(state)};
+}
+
 TimelineSnapshotSpec makeTestSnapshot() {
     TimelineSnapshotSpec snapshot;
     snapshot.projectId = "test-project";
@@ -408,7 +414,11 @@ public:
                                const double sampleRate, const int blockSize, juce::String& error) {
         auto rack = PluginRackTestPeer::install(std::move(processor), sampleRate, blockSize, error);
         if (rack == nullptr) return false;
-        chain.devices.push_back(PluginChain::Device{id, std::move(rack), {}});
+        PluginChain::Device device;
+        device.spec = Vst3EffectSpec{id, {}, {}};
+        device.effect = std::make_shared<Vst3EffectRuntime>(std::move(rack), id, juce::String{});
+        device.sidechain = device.effect->sidechainCapability();
+        chain.devices.push_back(std::move(device));
         chain.prepareBuffers(blockSize);
         return true;
     }

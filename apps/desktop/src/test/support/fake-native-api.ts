@@ -1,6 +1,7 @@
 import type {
   ArrangementMutationResult,
   CreativeSession,
+  EffectDevice,
   AudioMeterFrame,
   AudioStatus,
   AuditionStartParams,
@@ -17,7 +18,9 @@ import type {
   PluginEntry,
   HostConnectionState,
   HostTarget,
+  InternalEffectType,
   LocalHostInfo,
+  NativeEffectAddSpec,
   ProjectActivationResult,
   RecordingFinalized,
   RigState,
@@ -33,6 +36,18 @@ import type { HostConnectionBootstrap } from '@/native/api/host-connection';
 import type { HostConnectionChangedEvent } from '@/native/api/host-connection';
 
 type ResponseValue = unknown | ((...arguments_: unknown[]) => unknown);
+
+/** Catalog display name of one native effect, as the Host reports it. */
+function nativeEffectName(effectType: InternalEffectType): string {
+  switch (effectType.kind) {
+    case 'eq':
+      return 'EQ';
+    case 'compressor':
+      return 'Compressor';
+    case 'utility':
+      return 'Utility';
+  }
+}
 
 export interface FakeNativeApiOptions {
   bootstrapState?: Partial<BootstrapState>;
@@ -89,6 +104,7 @@ export function fakeAudioStatus(overrides: Partial<AudioStatus> = {}): AudioStat
     bufferSize: 480,
     roundTripMs: 8,
     timelineTick: null,
+    internalEffectMeters: [],
     recording,
     midiInputs: [],
     midiOutputs: [],
@@ -737,29 +753,37 @@ class FakeNativeControls {
         return Promise.resolve(this.rigState);
       }
       case 'addRigEffect': {
-        const [rigId, pluginPath] = arguments_ as [string, string];
+        const [rigId, source] = arguments_ as [
+          string,
+          { pluginPath: string } | { native: NativeEffectAddSpec },
+        ];
+        const added: EffectDevice =
+          'pluginPath' in source
+            ? {
+                id: `effect:test-${++this.rigSequence}`,
+                name: source.pluginPath.replace(/^.*[\\/]/, '').replace(/\.vst3$/i, ''),
+                bypassed: false,
+                source: {
+                  type: 'vst3',
+                  path: source.pluginPath,
+                  parameterValues: [],
+                  disabledPlaceholder: false,
+                },
+              }
+            : {
+                id: `effect:test-${++this.rigSequence}`,
+                name: source.native.name ?? nativeEffectName(source.native.effectType),
+                bypassed: false,
+                source: {
+                  type: 'internal',
+                  effectType: source.native.effectType,
+                  params: source.native.params ?? {},
+                },
+              };
         this.rigState = {
           ...this.rigState,
-          rigs: this.rigState.rigs.map((rig) =>
-            rig.id !== rigId
-              ? rig
-              : {
-                  ...rig,
-                  effects: [
-                    ...rig.effects,
-                    {
-                      id: `effect:test-${++this.rigSequence}`,
-                      name: pluginPath.replace(/^.*[\\/]/, '').replace(/\.vst3$/i, ''),
-                      bypassed: false,
-                      plugin: {
-                        path: pluginPath,
-                        parameterValues: [],
-                        stateData: undefined,
-                        disabledPlaceholder: false,
-                      },
-                    },
-                  ],
-                },
+          rigs: this.rigState.rigs.map((item) =>
+            item.id !== rigId ? item : { ...item, effects: [...item.effects, added] },
           ),
         };
         this.emitRigState();
@@ -995,6 +1019,7 @@ const arrangementMutationMethodNames = new Set<keyof NativeApi>([
   'updateSidechainSend',
   'removeSidechainSend',
   'addEffect',
+  'setNativeEffectParams',
   'removeEffect',
   'reorderEffects',
   'setDeviceBypassed',
@@ -1045,6 +1070,7 @@ const voidMethodNames = new Set<keyof NativeApi>([
   'previewSendLevel',
   'previewSidechainSendLevel',
   'previewChannelMix',
+  'previewNativeEffectParams',
   'openPluginEditor',
   'playTimeline',
   'pauseTimeline',

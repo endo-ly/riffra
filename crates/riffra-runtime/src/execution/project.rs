@@ -468,9 +468,13 @@ mod tests {
         bypassed_vst3.bypassed = true;
         let effects = vec![bypassed_vst3, native];
         let mut diagnostics = ProjectionDiagnostics::default();
+        // A crash breadcrumb names a native effect by its catalog identity; the
+        // device still belongs to the graph.
+        let mut resources = resources();
+        resources.quarantined_plugin_paths = vec!["internal:compressor:clean".into()];
 
         // Act
-        let projected = project_effects(&effects, &resources(), &mut diagnostics, false);
+        let projected = project_effects(&effects, &resources, &mut diagnostics, false);
 
         // Assert
         assert_eq!(projected.len(), 1);

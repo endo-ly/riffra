@@ -103,12 +103,13 @@ bool TimelineEngine::finalizeRecording(juce::String& error) {
             OfflineRecordingTrack offline{track->id, track->effects, {}, {}};
             for (const auto& effect : track->effects) {
                 auto& chain = track->runtime->effects();
+                const auto& deviceId = effectDeviceId(effect);
                 offline.mainInputDelays.emplace_back(
-                    effect.id, track->runtime->effectAlignment.delaySamples(effect.id));
-                if (chain.sidechainBuffer(effect.id) != nullptr)
-                    offline.sidechainInputs.push_back({"capture:" + effect.id,
+                    deviceId, track->runtime->effectAlignment.delaySamples(deviceId));
+                if (chain.sidechainBuffer(deviceId) != nullptr)
+                    offline.sidechainInputs.push_back({"capture:" + deviceId,
                                                        {},
-                                                       effect.id,
+                                                       deviceId,
                                                        0.0,
                                                        SendPositionSpec::postFader,
                                                        true});
@@ -196,7 +197,7 @@ bool TimelineEngine::generateProcessedVariants(
             return false;
         std::vector<juce::String> deviceIds;
         deviceIds.reserve(track.effects.size());
-        for (const auto& effect : track.effects) deviceIds.push_back(effect.id);
+        for (const auto& effect : track.effects) deviceIds.push_back(effectDeviceId(effect));
         PluginChainAlignment offlineAlignment;
         if (!offlineAlignment.prepare(deviceIds, track.mainInputDelays, blockSize, error))
             return false;
@@ -319,8 +320,9 @@ RecordingConfiguration TimelineEngine::recordingConfiguration() const {
             value.pluginTailSamples = static_cast<int>(track->runtime->pluginTailSamples);
 
             for (const auto& effect : track->effects) {
-                if (track->runtime->effects().sidechainBuffer(effect.id) != nullptr)
-                    value.sidechainInputs.push_back(effect.id);
+                const auto& deviceId = effectDeviceId(effect);
+                if (track->runtime->effects().sidechainBuffer(deviceId) != nullptr)
+                    value.sidechainInputs.push_back(deviceId);
             }
 
             result.tracks.push_back(std::move(value));

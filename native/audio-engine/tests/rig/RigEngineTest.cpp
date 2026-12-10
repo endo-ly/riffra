@@ -18,17 +18,17 @@ constexpr int kBlockSize = 256;
 /// Gain every instance of the test effect applies to its input.
 constexpr float kTestEffectGain = 0.5f;
 
-RigProjectionSpec projection(std::vector<PluginDeviceSpec> effects, const double gainDb = 0.0,
+RigProjectionSpec projection(std::vector<EffectDeviceSpec> effects, const double gainDb = 0.0,
                              const std::uint32_t channel = 0) {
     return RigProjectionSpec{"rig-1", 1, channel, gainDb, std::move(effects)};
 }
 
-PluginDeviceSpec effect(const juce::String& id,
-                        const juce::String& path = RIFFRA_TEST_EFFECT_BUNDLE_PATH,
-                        const bool bypassed = false) {
+Vst3EffectSpec effect(const juce::String& id,
+                      const juce::String& path = RIFFRA_TEST_EFFECT_BUNDLE_PATH,
+                      const bool bypassed = false) {
     PluginStateSpec state;
     state.bypassed = bypassed;
-    return PluginDeviceSpec{id, path, std::move(state)};
+    return Vst3EffectSpec{id, path, std::move(state)};
 }
 
 std::array<std::array<float, kBlockSize>, 2> mixOnce(RigEngine& engine, const float first,
@@ -74,7 +74,7 @@ TEST(RigEngineTest, ReusesTheChainWhenTheEffectOrderIsUnchanged) {
     // Arrange: the second instance holds the state its editor captured.
     RigEngine engine;
     juce::String error;
-    PluginDeviceSpec live = effect("effect:2");
+    auto live = effect("effect:2");
     live.state.parameterValues = {1.0f};
     ASSERT_TRUE(engine.install(projection({effect("effect:1"), std::move(live)}), kSampleRate,
                                kBlockSize, error))
@@ -86,7 +86,7 @@ TEST(RigEngineTest, ReusesTheChainWhenTheEffectOrderIsUnchanged) {
 
     // Act: the same order carries a new bypass and gain, and a state the store
     // still held before the editor captured 1.0.
-    PluginDeviceSpec stored = effect("effect:2");
+    auto stored = effect("effect:2");
     stored.state.parameterValues = {0.0f};
     ASSERT_TRUE(engine.install(
         projection({effect("effect:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, true), std::move(stored)},
@@ -111,7 +111,7 @@ TEST(RigEngineTest, ReusesTheChainWhenTheEffectOrderIsUnchanged) {
     EXPECT_NEAR(output[0][kBlockSize - 1], expected, 1e-6f);
 }
 
-TEST(RigEngineTest, RebuildsTheChainWhenTheEffectOrderChanges) {
+TEST(RigEngineTest, KeepsTheInstancesWhenTheEffectOrderChanges) {
     // Arrange
     RigEngine engine;
     juce::String error;
@@ -130,9 +130,11 @@ TEST(RigEngineTest, RebuildsTheChainWhenTheEffectOrderChanges) {
     const auto reordered = engine.findRack("effect:1");
     const auto moved = engine.findRack("effect:2");
 
-    // Assert
-    EXPECT_NE(reordered.get(), first.get());
-    EXPECT_NE(moved.get(), second.get());
+    // Assert: reordering reprocesses the chain but never reloads its plugins.
+    ASSERT_NE(reordered, nullptr);
+    ASSERT_NE(moved, nullptr);
+    EXPECT_EQ(reordered.get(), first.get());
+    EXPECT_EQ(moved.get(), second.get());
 }
 
 TEST(RigEngineTest, RebuildsTheChainWhenAnotherRigCarriesTheSameEffects) {

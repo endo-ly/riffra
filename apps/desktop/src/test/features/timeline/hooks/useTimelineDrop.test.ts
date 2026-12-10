@@ -290,7 +290,7 @@ describe('useArrangeDrop', () => {
     await waitFor(() =>
       expect(api.addEffect).toHaveBeenCalledWith(
         { kind: 'track', id: 'track:keys' },
-        'C:/VST3/Verb.vst3',
+        { pluginPath: 'C:/VST3/Verb.vst3' },
       ),
     );
 

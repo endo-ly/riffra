@@ -114,6 +114,7 @@ AudioStatusSpec AudioStatusBuilder::currentStatus(juce::AudioDeviceManager& mana
         diagnostics.instrumentFaults = graph->instrumentFaults;
         diagnostics.trackLoads = graph->trackLoads;
     }
+    status.internalEffectMeters = timeline.internalEffectMeters();
     const auto projectIdentityAfter = timeline.activeProjectMeterIdentity();
     if (projectIdentity.meterEpoch != projectIdentityAfter.meterEpoch ||
         projectIdentity.projectId != projectIdentityAfter.projectId) {

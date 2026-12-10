@@ -1,4 +1,5 @@
 import type { RigState } from '@/model/generated';
+import type { EffectAddSource } from '@/native/api/devices';
 import { dispatchControl } from '@/native/invoke';
 
 export interface RigApi {
@@ -10,7 +11,7 @@ export interface RigApi {
   ): Promise<RigState>;
   duplicateRig(rigId: string): Promise<RigState>;
   deleteRig(rigId: string): Promise<RigState>;
-  addRigEffect(rigId: string, pluginPath: string): Promise<RigState>;
+  addRigEffect(rigId: string, source: EffectAddSource): Promise<RigState>;
   removeRigEffect(rigId: string, deviceId: string): Promise<RigState>;
   moveRigEffect(rigId: string, orderedDeviceIds: string[]): Promise<RigState>;
   setRigEffectBypassed(rigId: string, deviceId: string, bypassed: boolean): Promise<RigState>;
@@ -42,8 +43,8 @@ function deleteRig(rigId: string) {
   return dispatchControl({ command: 'rig.delete', params: { rigId } });
 }
 
-function addRigEffect(rigId: string, pluginPath: string) {
-  return dispatchControl({ command: 'rig.effect.add', params: { rigId, pluginPath } });
+function addRigEffect(rigId: string, source: EffectAddSource) {
+  return dispatchControl({ command: 'rig.effect.add', params: { rigId, ...source } });
 }
 
 function removeRigEffect(rigId: string, deviceId: string) {

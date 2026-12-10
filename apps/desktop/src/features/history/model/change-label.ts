@@ -232,6 +232,7 @@ function formatFieldChange(field: FieldChange): string {
     );
   }
   if (field.field === 'points') return 'Automation edited';
+  if (field.field === 'parameters') return 'Parameters changed';
   if (field.field === 'muted') return field.after === true ? 'Muted' : 'Unmuted';
   if (field.field === 'loopEnabled') return field.after === true ? 'Loop enabled' : 'Loop disabled';
   if (field.field === 'enabled') return field.after === true ? 'Enabled' : 'Disabled';
@@ -277,7 +278,7 @@ function formatDeviceChange(change: LocatedChange, session: CreativeSession): st
   if (fields.length === 1 && fields[0].field === 'bypassed') {
     return fields[0].after === true ? `${deviceLabel} bypassed` : `${deviceLabel} enabled`;
   }
-  if (fields.length === 1 && fields[0].field === 'parameterValues') {
+  if (fields.length === 1 && ['parameterValues', 'parameters'].includes(fields[0].field)) {
     return `${deviceLabel} parameters changed`;
   }
   if (fields.length === 1 && fields[0].field === 'state') {

@@ -27,6 +27,10 @@ mod session;
 mod track;
 
 pub(crate) use canonical::revision_meta;
+pub(crate) use device::{
+    internal_effect_device, internal_effect_inspection, internal_effect_parameters,
+    internal_parameter_at, internal_parameter_display,
+};
 
 /// Returns whether a read command holds the Project writer while it runs, because
 /// it writes outside canonical state or reads the Project's revision files.

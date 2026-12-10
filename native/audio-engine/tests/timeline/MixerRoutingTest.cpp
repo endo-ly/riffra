@@ -124,29 +124,30 @@ TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateM
     first.panLaw = "unityCenterStereo";
     first.outputBusId = "bus:group";
     first.audioClips.push_back(clip);
-    first.effects.push_back({"fx:first", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}});
+    first.effects.push_back(vst3Effect("fx:first", RIFFRA_TEST_EFFECT_BUNDLE_PATH));
     auto second = makeAudioTrack("track:second");
     second.panLaw = "unityCenterStereo";
     clip.id = "clip:second";
     second.audioClips.push_back(clip);
-    second.effects = {{"fx:second:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}},
-                      {"fx:second:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+    second.effects = {vst3Effect("fx:second:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH),
+                      vst3Effect("fx:second:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
     snapshot.graph.tracks = {first, second};
     MixBusSpec group;
     group.id = "bus:group";
-    group.effects = {{"fx:group", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+    group.effects = {vst3Effect("fx:group", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
     auto returnBus = group;
     returnBus.id = "bus:return";
     returnBus.kind = MixBusKindSpec::returnBus;
-    returnBus.effects.front().id = "fx:return";
+    std::get<Vst3EffectSpec>(returnBus.effects.front()).id = "fx:return";
     snapshot.graph.mixer.buses = {group, returnBus};
     snapshot.graph.mixer.sends = {
         {"send:first", first.id, returnBus.id, 0.0, SendPositionSpec::preFader, true}};
-    snapshot.graph.mixer.masterEffects = {{"fx:master", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+    snapshot.graph.mixer.masterEffects = {vst3Effect("fx:master", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
 
     for (const bool masterBypassed : {false, true}) {
         auto candidate = snapshot;
-        candidate.graph.mixer.masterEffects.front().state.bypassed = masterBypassed;
+        std::get<Vst3EffectSpec>(candidate.graph.mixer.masterEffects.front()).state.bypassed =
+            masterBypassed;
         TimelineEngine engine(true);
         juce::String error;
         ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
@@ -245,14 +246,16 @@ TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateM
             ASSERT_TRUE(engine.setDeviceBypassed(owner, id, true, error));
             EXPECT_TRUE(engine.devicePersistedState(owner, id, error)->bypassed);
         }
-        for (auto& busSpec : candidate.graph.mixer.buses) {
+        const auto captureState = [&engine, &error](const EffectOwnerSpec& owner,
+                                                    EffectDeviceSpec& spec) {
+            std::get<Vst3EffectSpec>(spec).state =
+                *engine.devicePersistedState(owner, effectDeviceId(spec), error);
+        };
+        for (auto& busSpec : candidate.graph.mixer.buses)
             for (auto& effect : busSpec.effects)
-                effect.state = *engine.devicePersistedState(
-                    EffectOwnerSpec{EffectOwnerKindSpec::bus, busSpec.id}, effect.id, error);
-        }
+                captureState(EffectOwnerSpec{EffectOwnerKindSpec::bus, busSpec.id}, effect);
         for (auto& effect : candidate.graph.mixer.masterEffects)
-            effect.state = *engine.devicePersistedState(
-                EffectOwnerSpec{EffectOwnerKindSpec::master, {}}, effect.id, error);
+            captureState(EffectOwnerSpec{EffectOwnerKindSpec::master, {}}, effect);
         candidate.graph.mixer.buses[0].gainDb = -9.0;
         ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
         graph = TimelineEngineTestPeer::committedGraph(engine);
@@ -383,23 +386,22 @@ TEST(MixerRoutingTest, SendsSidechainAudioToSupportedTargetsAndKeepsUnsupportedT
             if (target == Target::track || target == Target::unsupported) {
                 auto owner = makeAudioTrack("track:target");
                 owner.panLaw = "unityCenterStereo";
-                owner.effects.push_back({"fx:target",
-                                         target == Target::track ? RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH
-                                                                 : RIFFRA_TEST_EFFECT_BUNDLE_PATH,
-                                         {}});
+                owner.effects.push_back(vst3Effect(
+                    "fx:target", target == Target::track ? RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH
+                                                         : RIFFRA_TEST_EFFECT_BUNDLE_PATH));
                 deviceId = "fx:target";
                 snapshot.graph.tracks.push_back(std::move(owner));
             } else if (target == Target::group) {
                 MixBusSpec group;
                 group.id = "bus:group";
                 group.panLaw = "unityCenterStereo";
-                group.effects.push_back({"fx:group", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+                group.effects.push_back(vst3Effect("fx:group", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
                 deviceId = "fx:group";
                 snapshot.graph.mixer.buses.push_back(std::move(group));
             } else {
                 deviceId = "fx:master";
                 snapshot.graph.mixer.masterEffects.push_back(
-                    {deviceId, RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+                    vst3Effect(deviceId, RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
             }
             if (withSend)
                 snapshot.graph.mixer.sidechainSends.push_back({"send:sidechain", "track:source",
@@ -486,13 +488,13 @@ TEST(MixerRoutingTest, AlignsMultipleSidechainSourcesWithTheTargetDeviceLatency)
         auto latent = makeAudioTrack("track:latent");
         latent.panLaw = "unityCenterStereo";
         latent.audioClips.push_back(makeClip("clip:latent", loud));
-        latent.effects.push_back({"fx:latent", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}});
+        latent.effects.push_back(vst3Effect("fx:latent", RIFFRA_TEST_EFFECT_BUNDLE_PATH));
         auto dry = makeAudioTrack("track:dry");
         dry.panLaw = "unityCenterStereo";
         dry.audioClips.push_back(makeClip("clip:dry", quiet));
         auto target = makeAudioTrack("track:target");
         target.panLaw = "unityCenterStereo";
-        target.effects.push_back({"fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+        target.effects.push_back(vst3Effect("fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
         snapshot.graph.tracks = {latent, dry, target};
         if (withSend) {
             snapshot.graph.mixer.sidechainSends.push_back({"send:latent", "track:latent",
@@ -598,7 +600,7 @@ TEST(MixerRoutingTest, AppliesSidechainSendLevelPositionMuteAndSolo) {
         auto target = makeAudioTrack("track:target");
         target.panLaw = "unityCenterStereo";
         target.solo = testCase.targetSolo;
-        target.effects.push_back({"fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+        target.effects.push_back(vst3Effect("fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
         snapshot.graph.tracks = {audio, target};
         if (testCase.sendEnabled)
             snapshot.graph.mixer.sidechainSends.push_back({"send:sidechain", "track:source",
@@ -645,7 +647,7 @@ TEST(MixerRoutingTest, SidechainSendLevelFollowsAutomationInRealtimeAndOffline) 
     audio.audioClips.push_back(clip);
     auto target = makeAudioTrack("track:target");
     target.panLaw = "unityCenterStereo";
-    target.effects.push_back({"fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+    target.effects.push_back(vst3Effect("fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
     snapshot.graph.tracks = {audio, target};
     snapshot.graph.mixer.sidechainSends.push_back(
         {"send:sidechain", "track:source", "fx:target", 0.0, SendPositionSpec::postFader, true});
@@ -753,7 +755,7 @@ TEST(MixerRoutingTest, OverridesSidechainSendLevelControlOnThePreparedRoute) {
     audio.audioClips.push_back(clip);
     auto target = makeAudioTrack("track:target");
     target.panLaw = "unityCenterStereo";
-    target.effects.push_back({"fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+    target.effects.push_back(vst3Effect("fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
     snapshot.graph.tracks = {audio, target};
     snapshot.graph.mixer.sidechainSends.push_back(
         {"send:sidechain", "track:source", "fx:target", 0.0, SendPositionSpec::postFader, true});
@@ -780,9 +782,9 @@ TEST(MixerRoutingTest, RejectsCyclicSidechainRoutes) {
     formats.registerBasicFormats();
     auto snapshot = makeTestSnapshot();
     auto first = makeAudioTrack("track:first");
-    first.effects.push_back({"fx:first", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+    first.effects.push_back(vst3Effect("fx:first", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
     auto second = makeAudioTrack("track:second");
-    second.effects.push_back({"fx:second", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+    second.effects.push_back(vst3Effect("fx:second", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
     snapshot.graph.tracks = {first, second};
     snapshot.graph.mixer.sidechainSends = {
         {"send:first", "track:first", "fx:second", 0.0, SendPositionSpec::postFader, true},
@@ -830,13 +832,13 @@ TEST(MixerRoutingTest, LowLatencyMonitoringKeepsTimelinePdcAcrossMasterAndGroupR
     auto highLatencyTrack = makeAudioTrack("track:high-latency");
     highLatencyTrack.panLaw = "unityCenterStereo";
     highLatencyTrack.audioClips.push_back(makeClip("clip:high-latency"));
-    highLatencyTrack.effects = {{"fx:high:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}},
-                                {"fx:high:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}},
-                                {"fx:high:3", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+    highLatencyTrack.effects = {vst3Effect("fx:high:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH),
+                                vst3Effect("fx:high:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH),
+                                vst3Effect("fx:high:3", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
     snapshot.graph.tracks = {monitoredTrack, highLatencyTrack};
     MixBusSpec group;
     group.id = "bus:group";
-    group.effects = {{"fx:group", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+    group.effects = {vst3Effect("fx:group", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
     snapshot.graph.mixer.buses.push_back(group);
 
     for (const auto throughGroup : {true, false}) {
@@ -922,9 +924,9 @@ TEST(MixerRoutingTest, DisablesLowLatencyPdcBypassForDependentOrAutomatedTracks)
         auto highLatencyTrack = makeAudioTrack("track:high-latency");
         highLatencyTrack.audioClips.push_back(clip);
         highLatencyTrack.audioClips.back().id = "clip:high-latency";
-        highLatencyTrack.effects = {{"fx:high:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}},
-                                    {"fx:high:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}},
-                                    {"fx:high:3", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+        highLatencyTrack.effects = {vst3Effect("fx:high:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH),
+                                    vst3Effect("fx:high:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH),
+                                    vst3Effect("fx:high:3", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
         snapshot.graph.tracks = {monitoredTrack};
         if (restriction == Restriction::externalAudioSource) {
             auto consumer = makeInstrumentTrack("track:consumer");
@@ -1019,9 +1021,9 @@ TEST(MixerRoutingTest, LowLatencyMidiMonitoringKeepsTimelineEventsAtPdcOffset) {
     instrumentTrack.midiClips.push_back(
         MidiClipSpec{"midi:timeline", 0, 960, false, false, {{0, 120, 60, 100, 1}}, {}});
     auto latencyTrack = makeAudioTrack("track:latency");
-    latencyTrack.effects = {{"fx:latency:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}},
-                            {"fx:latency:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}},
-                            {"fx:latency:3", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+    latencyTrack.effects = {vst3Effect("fx:latency:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH),
+                            vst3Effect("fx:latency:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH),
+                            vst3Effect("fx:latency:3", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
     snapshot.graph.tracks = {instrumentTrack, latencyTrack};
     TimelineEngine engine;
     juce::String error;
@@ -1060,11 +1062,11 @@ TEST(MixerRoutingTest, DisconnectedBusEffectsDoNotChangeMasterLatency) {
     snapshot.graph.tracks.push_back(track);
     MixBusSpec group;
     group.id = "bus:group";
-    group.effects = {{"fx:group", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+    group.effects = {vst3Effect("fx:group", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
     auto returnBus = group;
     returnBus.id = "bus:return";
     returnBus.kind = MixBusKindSpec::returnBus;
-    returnBus.effects.front().id = "fx:return";
+    std::get<Vst3EffectSpec>(returnBus.effects.front()).id = "fx:return";
     snapshot.graph.mixer.buses = {group, returnBus};
     snapshot.graph.mixer.sends = {
         {"send:source", track.id, returnBus.id, 0.0, SendPositionSpec::postFader, false}};

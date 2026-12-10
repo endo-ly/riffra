@@ -103,6 +103,7 @@ private:
     void handle(const PreviewAutomationValueCommand& command, CommandResponder responder);
     void handle(const SetChannelMixCommand& command, CommandResponder responder);
     void handle(const SetDeviceBypassedCommand& command, CommandResponder responder);
+    void handle(const SetInternalEffectPreviewParamsCommand& command, CommandResponder responder);
     void handle(const SetDeviceParameterCommand& command, CommandResponder responder);
     void handle(const GetDeviceCommand& command, CommandResponder responder);
     void handle(const SetPluginStateCommand& command, CommandResponder responder);

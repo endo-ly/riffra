@@ -50,9 +50,28 @@ export function AutomationLaneEditor(props: Props) {
     if (ownerKind === 'master') return { kind: 'master' };
     return ownerKind && ownerId !== null ? { kind: ownerKind, id: ownerId } : null;
   }, [ownerKind, ownerId]);
-  const devices = owner ? automationDevices(props.session, owner) : [];
-  const deviceKey = JSON.stringify(
-    devices.map((device) => [device.id, device.bypassed, device.plugin]),
+  const devices = useMemo(
+    () => (owner ? automationDevices(props.session, owner) : []),
+    [props.session, owner],
+  );
+  const available = useMemo(
+    // A bypassed VST3 holds no plug-in instance, so its parameters cannot be
+    // listed until it is unbypassed. Native effects answer from the catalog.
+    () =>
+      devices.filter(
+        (device) =>
+          device.source.type === 'internal' ||
+          (!device.bypassed && !device.source.disabledPlaceholder),
+      ),
+    [devices],
+  );
+  // A parameter list only changes with a device's identity or committed values.
+  const parameterKey = JSON.stringify(
+    available.map((device) =>
+      device.source.type === 'vst3'
+        ? [device.id, device.source.path, device.source.parameterValues]
+        : [device.id, device.source.effectType, device.source.params],
+    ),
   );
   const [parameters, setParameters] = useState<Record<string, DeviceParameterInfo[]>>({});
   const [error, setError] = useState<string | null>(null);
@@ -61,13 +80,9 @@ export function AutomationLaneEditor(props: Props) {
     setParameters({});
     setError(null);
     if (!owner) return;
-    // Bypassed devices hold no plugin instance, so their parameters cannot
-    // be listed until they are unbypassed.
-    const available = (
-      JSON.parse(deviceKey) as [string, boolean, { disabledPlaceholder: boolean }][]
-    ).filter(([, bypassed, plugin]) => !bypassed && !plugin.disabledPlaceholder);
+    const deviceIds = (JSON.parse(parameterKey) as [string, ...unknown[]][]).map(([id]) => id);
     void Promise.allSettled(
-      available.map(async ([id]) => [id, await api.listDeviceParameters(owner, id)] as const),
+      deviceIds.map(async (id) => [id, await api.listDeviceParameters(owner, id)] as const),
     ).then((results) => {
       if (disposed) return;
       const entries: [string, DeviceParameterInfo[]][] = [];
@@ -80,7 +95,7 @@ export function AutomationLaneEditor(props: Props) {
     return () => {
       disposed = true;
     };
-  }, [owner, deviceKey, props.session.sessionId, api]);
+  }, [owner, parameterKey, props.session.sessionId, api]);
   const deviceId = props.target.kind === 'deviceParameter' ? props.target.deviceId : undefined;
   const parameterId =
     props.target.kind === 'deviceParameter' ? props.target.parameterId : undefined;

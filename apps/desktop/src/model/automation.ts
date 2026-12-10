@@ -5,6 +5,8 @@ import type {
   AutomationTarget,
   CreativeSession,
   DeviceParameterInfo,
+  EffectDevice,
+  EffectDeviceSource,
   EffectOwner,
   ProjectTimebase,
 } from './generated';
@@ -77,28 +79,50 @@ export function automationOwner(
   }
 }
 
+interface AutomationDevice {
+  id: string;
+  name: string;
+  bypassed: boolean;
+  source: EffectDeviceSource;
+}
+
+/** The effect chain one Track, Bus, or Master owns. */
+function effectChain(arrangement: Arrangement, owner: EffectOwner): readonly EffectDevice[] {
+  switch (owner.kind) {
+    case 'master':
+      return arrangement.mixer.masterEffects;
+    case 'bus':
+      return arrangement.mixer.buses.find((bus) => bus.id === owner.id)?.effects ?? [];
+    case 'track':
+      return arrangement.tracks.find((track) => track.id === owner.id)?.effects ?? [];
+  }
+}
+
+/** One effect of an owner's chain. */
+export function effectDevice(
+  arrangement: Arrangement,
+  owner: EffectOwner,
+  deviceId: string,
+): EffectDevice | undefined {
+  return effectChain(arrangement, owner).find((effect) => effect.id === deviceId);
+}
+
 export function automationDevices(session: CreativeSession, owner: EffectOwner) {
   const arrangement = session.arrangement;
   const track =
     owner.kind === 'track' ? arrangement.tracks.find((track) => track.id === owner.id) : undefined;
-  const effects =
-    owner.kind === 'master'
-      ? arrangement.mixer.masterEffects
-      : owner.kind === 'bus'
-        ? (arrangement.mixer.buses.find((bus) => bus.id === owner.id)?.effects ?? [])
-        : (track?.effects ?? []);
-  const devices = effects.map((effect) => ({
+  const devices: AutomationDevice[] = effectChain(arrangement, owner).map((effect) => ({
     id: effect.id,
     name: effect.name,
     bypassed: effect.bypassed,
-    plugin: effect.plugin,
+    source: effect.source,
   }));
   if (track?.instrument?.source.type === 'vst3')
     devices.unshift({
       id: track.instrument.id,
       name: track.instrument.name,
       bypassed: track.instrument.bypassed,
-      plugin: track.instrument.source,
+      source: track.instrument.source,
     });
   return devices;
 }
@@ -209,7 +233,7 @@ export function automationOptions(
           parameterId: parameter.parameterId,
         },
         name: `${device.name} · ${parameter.name ?? parameter.parameterId}`,
-        staticValue: device.plugin.parameterValues[parameter.index],
+        staticValue: parameter.value,
         min: 0,
         max: 1,
         unit: 'normalized',

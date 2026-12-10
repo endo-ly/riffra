@@ -44,7 +44,7 @@ TEST(TimelineEngineTest, KeepsUnavailableAutomationLanesAsGraphDiagnostics) {
     auto candidate = makeInstrumentSnapshot("track:automation");
     candidate.revision = 2;
     candidate.graph.tracks.front().instrument =
-        Vst3InstrumentSpec{"instrument:automation", "test-instrument.vst3", {}};
+        Vst3InstrumentSpec{"instrument:automation", "test-instrument.vst3", {}, {}};
     candidate.graph.automation = {
         {AutomationTargetKind::deviceParameter,
          "instrument:automation",
@@ -90,7 +90,7 @@ TimelineSnapshotSpec makeEffectChainSnapshot(const juce::String& trackId,
     auto snapshot = makeTestSnapshot();
     auto track = makeAudioTrack(trackId);
     for (const auto& deviceId : deviceIds)
-        track.effects.push_back(PluginDeviceSpec{deviceId, RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}});
+        track.effects.push_back(Vst3EffectSpec{deviceId, RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}});
     snapshot.graph.tracks.push_back(std::move(track));
     return snapshot;
 }

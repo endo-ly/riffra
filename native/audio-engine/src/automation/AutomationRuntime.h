@@ -141,6 +141,9 @@ public:
 
     [[nodiscard]] bool isAmplitude() const noexcept { return amplitude; }
 
+    /// Whether the lane holds each point instead of interpolating towards the next.
+    [[nodiscard]] bool stepped() const noexcept { return step; }
+
     [[nodiscard]] bool empty() const noexcept { return points.empty(); }
 
     [[nodiscard]] Cursor cursorAt(const std::int64_t sample) const noexcept {

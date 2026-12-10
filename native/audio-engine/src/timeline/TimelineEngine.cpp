@@ -647,6 +647,22 @@ std::vector<BusMeterSpec> TimelineEngine::busMeterSnapshot() {
         });
 }
 
+std::vector<InternalEffectMeterSpec> TimelineEngine::internalEffectMeters() {
+    return visitActiveGraph(
+        std::vector<InternalEffectMeterSpec>{},
+        [](const PreparedTimeline& graph, const RealtimeFrame&) {
+            std::vector<InternalEffectMeterSpec> meters;
+            const auto append = [&meters](PluginChain& chain) {
+                for (auto& meter : chain.consumeInternalEffectMeters())
+                    meters.push_back({meter.deviceId, meter.peakDb, meter.averageDb});
+            };
+            for (const auto& track : graph.tracks) append(track->runtime->effects());
+            for (const auto& bus : graph.mixer.buses) append(*bus->effects);
+            append(*graph.mixer.masterEffects);
+            return meters;
+        });
+}
+
 TimelineEngine::ActiveProjectMeterIdentity TimelineEngine::activeProjectMeterIdentity() const {
     return visitActiveGraph(
         ActiveProjectMeterIdentity{}, [](const PreparedTimeline& graph, const RealtimeFrame&) {

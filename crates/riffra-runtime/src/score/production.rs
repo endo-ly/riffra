@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use riffra_core::KeySwitchMode;
-use serde_json::Value;
+use riffra_core::{
+    CompressorMode, InternalEffect, InternalEffectCatalog, InternalEffectType, InternalParamValue,
+    KeySwitchMode, ParameterUnit,
+};
+use serde_json::{Map, Value};
 
 use super::{Error, Result, array, fields, integer, number, object, string};
 use crate::api::params::PluginStatePatchOperation;
@@ -30,16 +33,35 @@ pub(crate) struct Vst3Spec {
     pub(crate) params: BTreeMap<String, ParameterValue>,
 }
 
+/// A Score parameter or automation value before its target decides its type.
+///
+/// A VST3 target reads `Number` as a normalized value and `Text` as display
+/// text. A native effect reads all three as physical values.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ParameterValue {
-    Normalized(f64),
-    Display(String),
+    Number(f64),
+    Text(String),
+    Bool(bool),
+}
+
+/// The declaration of one channel effect: an external VST3 or a native effect.
+#[derive(Debug, Clone)]
+pub(crate) enum EffectSource {
+    Vst3(Vst3Spec),
+    Native(NativeSpec),
+}
+
+/// A native effect declared by its catalog identity and physical parameters.
+#[derive(Debug, Clone)]
+pub(crate) struct NativeSpec {
+    pub(crate) effect_type: InternalEffectType,
+    pub(crate) params: BTreeMap<String, InternalParamValue>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct EffectSpec {
     pub(crate) id: String,
-    pub(crate) vst3: Vst3Spec,
+    pub(crate) source: EffectSource,
     pub(crate) bypassed: Option<bool>,
 }
 
@@ -225,7 +247,7 @@ pub(super) fn parse_effects(value: &Value, path: &str) -> Result<Vec<EffectSpec>
     let mut effects = Vec::new();
     for (index, value) in array(value, path)?.iter().enumerate() {
         let item_path = format!("{path}[{index}]");
-        fields(value, &["id", "vst3", "bypassed"], &item_path)?;
+        fields(value, &["id", "vst3", "native", "bypassed"], &item_path)?;
         let id = super::text_field(value, "id", &item_path)?;
         if id.is_empty() || !ids.insert(id.to_owned()) {
             return Err(Error::new(
@@ -233,10 +255,20 @@ pub(super) fn parse_effects(value: &Value, path: &str) -> Result<Vec<EffectSpec>
                 "effect id must be nonempty and unique in its chain",
             ));
         }
-        let vst3 = parse_vst3(
-            super::required(value, "vst3", &item_path)?,
-            &format!("{item_path}.vst3"),
-        )?;
+        let source = match (value.get("vst3"), value.get("native")) {
+            (Some(vst3), None) => {
+                EffectSource::Vst3(parse_vst3(vst3, &format!("{item_path}.vst3"))?)
+            }
+            (None, Some(native)) => {
+                EffectSource::Native(parse_native(native, &format!("{item_path}.native"))?)
+            }
+            _ => {
+                return Err(Error::new(
+                    &item_path,
+                    "effect must declare exactly one of vst3 or native",
+                ));
+            }
+        };
         let bypassed = value
             .get("bypassed")
             .map(|v| {
@@ -247,11 +279,162 @@ pub(super) fn parse_effects(value: &Value, path: &str) -> Result<Vec<EffectSpec>
             .transpose()?;
         effects.push(EffectSpec {
             id: id.to_owned(),
-            vst3,
+            source,
             bypassed,
         });
     }
     Ok(effects)
+}
+
+/// Parses one native effect declaration against its catalog entry.
+fn parse_native(value: &Value, path: &str) -> Result<NativeSpec> {
+    fields(value, &["type", "mode", "params"], path)?;
+    let effect_type = native_effect_type(
+        super::text_field(value, "type", path)?,
+        optional_string(value, "mode", path)?.as_deref(),
+        path,
+    )?;
+    let spec = InternalEffectCatalog::spec(effect_type);
+    let mut params = BTreeMap::new();
+    if let Some(values) = value.get("params") {
+        for (id, value) in object(values, &format!("{path}.params"))? {
+            let param_path = format!("{path}.params.{id}");
+            let parameter = spec.parameter(id).ok_or_else(|| {
+                Error::new(
+                    &param_path,
+                    format!("effect '{}' has no parameter '{id}'", spec.display_name),
+                )
+            })?;
+            let parsed = match parameter.unit {
+                ParameterUnit::Bool => InternalParamValue::Bool(
+                    value
+                        .as_bool()
+                        .ok_or_else(|| Error::new(&param_path, "expected a boolean"))?,
+                ),
+                ParameterUnit::Discrete => {
+                    let label = match value {
+                        Value::String(label) => label.clone(),
+                        Value::Number(number) => {
+                            discrete_label(number.as_f64().ok_or_else(|| {
+                                Error::new(&param_path, "expected a discrete label")
+                            })?)
+                        }
+                        _ => {
+                            return Err(Error::new(&param_path, "expected a discrete label"));
+                        }
+                    };
+                    if parameter.choice_index(&label).is_none() {
+                        return Err(Error::new(
+                            param_path,
+                            format!("expected one of {}", parameter.choices.join(", ")),
+                        ));
+                    }
+                    InternalParamValue::Choice(label)
+                }
+                _ => InternalParamValue::Number(number(value, &param_path)?),
+            };
+            params.insert(id.clone(), parsed);
+        }
+    }
+    let mut effect = InternalEffect {
+        effect_type,
+        params,
+    };
+    effect
+        .validate_and_normalize()
+        .map_err(|message| Error::new(format!("{path}.params"), message))?;
+    Ok(NativeSpec {
+        effect_type,
+        params: effect.params,
+    })
+}
+
+/// Resolves the catalog identity a Score names. A mode is required only by the
+/// effects whose parameter set differs between modes.
+fn native_effect_type(kind: &str, mode: Option<&str>, path: &str) -> Result<InternalEffectType> {
+    let mode_path = format!("{path}.mode");
+    match kind {
+        "eq" | "utility" => {
+            if mode.is_some() {
+                return Err(Error::new(
+                    mode_path,
+                    format!("native effect '{kind}' has no modes"),
+                ));
+            }
+            Ok(if kind == "eq" {
+                InternalEffectType::Eq
+            } else {
+                InternalEffectType::Utility
+            })
+        }
+        "compressor" => match mode.unwrap_or("clean") {
+            "clean" => Ok(InternalEffectType::Compressor(CompressorMode::Clean)),
+            other => Err(Error::new(
+                mode_path,
+                format!("unknown compressor mode '{other}'"),
+            )),
+        },
+        other => Err(Error::new(
+            format!("{path}.type"),
+            format!("unknown native effect type '{other}'"),
+        )),
+    }
+}
+
+/// Formats a YAML number as the label a discrete parameter registers, so that
+/// `hpf_slope: 24` names the `"24"` choice instead of an index.
+pub(crate) fn discrete_label(number: f64) -> String {
+    if number.fract() == 0.0 {
+        format!("{number:.0}")
+    } else {
+        number.to_string()
+    }
+}
+
+/// Renders one persisted physical value as Score YAML.
+pub(crate) fn param_value_json(value: &InternalParamValue) -> Value {
+    match value {
+        InternalParamValue::Number(number) => Value::from(*number),
+        InternalParamValue::Bool(value) => Value::Bool(*value),
+        InternalParamValue::Choice(label) => Value::String(label.clone()),
+    }
+}
+
+/// Renders a native effect declaration as Score YAML, omitting the parameters
+/// that keep their catalog default.
+pub(crate) fn native_spec_json(
+    effect_type: InternalEffectType,
+    params: &BTreeMap<String, InternalParamValue>,
+) -> Value {
+    let catalog = InternalEffectCatalog::spec(effect_type);
+    let mut declaration = Map::new();
+    declaration.insert(
+        "type".into(),
+        Value::String(
+            match effect_type {
+                InternalEffectType::Eq => "eq",
+                InternalEffectType::Compressor(CompressorMode::Clean) => "compressor",
+                InternalEffectType::Utility => "utility",
+            }
+            .into(),
+        ),
+    );
+    if matches!(effect_type, InternalEffectType::Compressor(_)) {
+        declaration.insert("mode".into(), Value::String("clean".into()));
+    }
+    let params = params
+        .iter()
+        .filter(|(id, value)| {
+            catalog
+                .parameter(id)
+                .is_none_or(|parameter| parameter.default != **value)
+        })
+        .map(|(id, value)| (id.clone(), param_value_json(value)))
+        .collect::<Map<_, _>>();
+    if !params.is_empty() {
+        declaration.insert("params".into(), Value::Object(params));
+    }
+    Value::Object(declaration)
 }
 
 fn optional_string(value: &Value, key: &str, path: &str) -> Result<Option<String>> {
@@ -440,15 +623,17 @@ fn parse_vst3(value: &Value, path: &str) -> Result<Vst3Spec> {
             }
             let parameter = if value.is_object() {
                 fields(value, &["display"], &param_path)?;
-                ParameterValue::Display(
-                    super::text_field(value, "display", &param_path)?.to_owned(),
-                )
-            } else {
-                let normalized = number(value, &param_path)?;
+                ParameterValue::Text(super::text_field(value, "display", &param_path)?.to_owned())
+            } else if let Some(normalized) = value.as_f64() {
                 if !(0.0..=1.0).contains(&normalized) {
                     return Err(Error::new(param_path, "expected normalized value 0..1"));
                 }
-                ParameterValue::Normalized(normalized)
+                ParameterValue::Number(normalized)
+            } else {
+                return Err(Error::new(
+                    param_path,
+                    "expected normalized value 0..1 or a display value",
+                ));
             };
             params.insert(key.clone(), parameter);
         }
@@ -525,8 +710,8 @@ mod tests {
             }
         ));
         let params = source.vst3.params;
-        assert!(matches!(params["Mix"], ParameterValue::Normalized(0.5)));
-        assert!(matches!(&params["Mode"], ParameterValue::Display(value) if value == "Wide"));
+        assert!(matches!(params["Mix"], ParameterValue::Number(0.5)));
+        assert!(matches!(&params["Mode"], ParameterValue::Text(value) if value == "Wide"));
 
         for (replacement, path) in [
             (json!({"use":"bass"}), "instruments.bass.source.use"),
@@ -581,7 +766,10 @@ mod tests {
         ]);
         let parsed = parse_effects(&effects, "instruments.bass.effects").unwrap();
         assert_eq!(parsed[0].id, "eq");
-        assert_eq!(parsed[1].vst3.plugin, "Compressor");
+        assert!(matches!(
+            &parsed[1].source,
+            EffectSource::Vst3(vst3) if vst3.plugin == "Compressor"
+        ));
         assert_eq!(parsed[1].bypassed, Some(true));
 
         let duplicate =
@@ -595,10 +783,104 @@ mod tests {
             parse_effects(&obsolete, "effects").unwrap_err().path,
             "effects[0].use"
         );
-        let missing = json!([{"id":"eq"}]);
+        for effect in [
+            json!({"id":"eq"}),
+            json!({"id":"eq", "vst3":{"plugin":"a"}, "native":{"type":"eq"}}),
+        ] {
+            assert_eq!(
+                parse_effects(&json!([effect]), "effects").unwrap_err().path,
+                "effects[0]"
+            );
+        }
+    }
+
+    #[test]
+    fn native_effects_resolve_their_catalog_type_mode_and_discrete_labels() {
+        // Arrange
+        let effects = json!([
+            {"id":"vocal-eq", "native":{"type":"eq", "params":{
+                "hpf_enabled":true, "hpf_slope":24, "band5_type":"high_shelf", "band2_gain_db":-2.5
+            }}},
+            {"id":"vocal-comp", "native":{"type":"compressor", "params":{"ratio":3.5}}},
+            {"id":"bass-util", "native":{"type":"utility"}, "bypassed":true},
+        ]);
+
+        // Act
+        let parsed = parse_effects(&effects, "effects").unwrap();
+
+        // Assert
+        let EffectSource::Native(eq) = &parsed[0].source else {
+            panic!("eq must be a native effect")
+        };
+        assert_eq!(eq.effect_type, InternalEffectType::Eq);
         assert_eq!(
-            parse_effects(&missing, "effects").unwrap_err().path,
-            "effects[0].vst3"
+            eq.params["hpf_slope"],
+            InternalParamValue::Choice("24".into()),
+            "a numeric discrete value names its label"
         );
+        assert_eq!(
+            eq.params["band5_type"],
+            InternalParamValue::Choice("high_shelf".into())
+        );
+        assert_eq!(eq.params["band2_gain_db"], InternalParamValue::Number(-2.5));
+        assert_eq!(eq.params["hpf_enabled"], InternalParamValue::Bool(true));
+        let EffectSource::Native(compressor) = &parsed[1].source else {
+            panic!("compressor must be a native effect")
+        };
+        assert_eq!(
+            compressor.effect_type,
+            InternalEffectType::Compressor(CompressorMode::Clean),
+            "the default mode is clean"
+        );
+        let EffectSource::Native(utility) = &parsed[2].source else {
+            panic!("utility must be a native effect")
+        };
+        assert_eq!(utility.effect_type, InternalEffectType::Utility);
+        assert_eq!(parsed[2].bypassed, Some(true));
+    }
+
+    #[test]
+    fn native_effects_reject_unregistered_types_modes_and_parameters() {
+        for (native, path) in [
+            (
+                json!({"type":"eq", "mode":"clean"}),
+                "effects[0].native.mode",
+            ),
+            (
+                json!({"type":"utility", "mode":"clean"}),
+                "effects[0].native.mode",
+            ),
+            (
+                json!({"type":"compressor", "mode":"glue"}),
+                "effects[0].native.mode",
+            ),
+            (json!({"type":"reverb"}), "effects[0].native.type"),
+            (
+                json!({"type":"eq", "params":{"ratio":2.0}}),
+                "effects[0].native.params.ratio",
+            ),
+            (
+                json!({"type":"eq", "params":{"hpf_slope":12.5}}),
+                "effects[0].native.params.hpf_slope",
+            ),
+            (
+                json!({"type":"eq", "params":{"hpf_slope":"36"}}),
+                "effects[0].native.params.hpf_slope",
+            ),
+            (
+                json!({"type":"eq", "params":{"output_db":30}}),
+                "effects[0].native.params",
+            ),
+            (
+                json!({"type":"utility", "params":{"width":true}}),
+                "effects[0].native.params.width",
+            ),
+        ] {
+            // Act
+            let result = parse_effects(&json!([{"id":"fx", "native":native}]), "effects");
+
+            // Assert
+            assert_eq!(result.unwrap_err().path, path);
+        }
     }
 }

@@ -241,7 +241,7 @@ impl Arrangement {
     }
 
     /// Returns one effect device by its globally unique identity.
-    pub(crate) fn effect_device(&self, device_id: &str) -> Option<&EffectDevice> {
+    pub fn effect_device(&self, device_id: &str) -> Option<&EffectDevice> {
         self.tracks
             .iter()
             .flat_map(|track| &track.effects)

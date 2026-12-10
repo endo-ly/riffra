@@ -70,7 +70,7 @@ struct PreparedTimeline final {
         std::vector<std::unique_ptr<Clip>> clips;
         std::unique_ptr<TrackRuntime> runtime;
         juce::String instrumentDeviceId;
-        std::vector<PluginDeviceSpec> effects;
+        std::vector<EffectDeviceSpec> effects;
         std::optional<InstrumentSpec> instrument;
         // The effect chain is shared with the committed graph only when both
         // topology and persisted state match it. A state change receives newly
@@ -134,22 +134,37 @@ struct PreparedTimeline final {
                 loopEndPpq};
     }
 
+    /// Starts automation read on every plugin bound by a lane. Native effects
+    /// publish their own analysis state, so only plugins need the handshake.
     void beginAutomationRead() noexcept {
-        for (auto& track : tracks)
-            for (auto& binding : track->runtime->deviceAutomation)
-                binding.rack->beginAutomationRead();
-        for (auto& bus : mixer.buses)
-            for (auto& binding : bus->deviceAutomation) binding.rack->beginAutomationRead();
-        for (auto& binding : mixer.masterDeviceAutomation) binding.rack->beginAutomationRead();
+        visitAutomationPlugins([](PluginRack& rack) { rack.beginAutomationRead(); });
     }
 
+    /// Restores every plugin's static parameter values after an automation read.
     void restoreAutomation() noexcept {
-        for (auto& track : tracks)
+        visitAutomationPlugins([](PluginRack& rack) { rack.restoreAutomation(); });
+    }
+
+    /// Runs `visit` with the plugin of every lane the graph binds. A lane on an
+    /// instrument resolves to the Track's instrument rack, which carries no
+    /// effect runtime of its own.
+    template <typename Visit>
+    void visitAutomationPlugins(Visit&& visit) noexcept {
+        const auto visitBinding = [&visit](const PluginParameterAutomation& binding,
+                                           PluginRack* instrumentRack) {
+            auto* rack = binding.effect != nullptr ? binding.effect->vst3() : instrumentRack;
+            if (rack != nullptr) visit(*rack);
+        };
+        for (auto& track : tracks) {
+            PluginRack* instrumentRack = nullptr;
+            if (track->runtime->instrument() != nullptr)
+                instrumentRack = track->runtime->instrument()->vst3Rack();
             for (auto& binding : track->runtime->deviceAutomation)
-                binding.rack->restoreAutomation();
+                visitBinding(binding, instrumentRack);
+        }
         for (auto& bus : mixer.buses)
-            for (auto& binding : bus->deviceAutomation) binding.rack->restoreAutomation();
-        for (auto& binding : mixer.masterDeviceAutomation) binding.rack->restoreAutomation();
+            for (auto& binding : bus->deviceAutomation) visitBinding(binding, nullptr);
+        for (auto& binding : mixer.masterDeviceAutomation) visitBinding(binding, nullptr);
     }
 
     [[nodiscard]] Track* findTrack(const juce::String& trackId) const noexcept {

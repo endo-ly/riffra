@@ -616,22 +616,26 @@ fn parse_automation(value: &Value) -> Result<Vec<Automation>> {
                         "display values require a plugin parameter target",
                     ));
                 }
-                ParameterValue::Display(display.to_owned())
-            } else {
-                let numeric = number(raw, &format!("{point_path}.value"))?;
-                if device && !(0.0..=1.0).contains(&numeric) {
+                ParameterValue::Text(display.to_owned())
+            } else if let Some(flag) = raw.as_bool() {
+                if !device {
                     return Err(Error::new(
                         format!("{point_path}.value"),
-                        "expected normalized value 0..1",
+                        "boolean values require a native effect parameter target",
                     ));
                 }
+                ParameterValue::Bool(flag)
+            } else {
+                // A device target decides below whether the number is a
+                // normalized plugin value or a physical native value.
+                let numeric = number(raw, &format!("{point_path}.value"))?;
                 if matches!(&target, AutomationTarget::Track { parameter, .. } | AutomationTarget::Bus { parameter, .. } if parameter == "pan")
                 {
                     pan(numeric, &format!("{point_path}.value"))?;
                 } else if !device {
                     gain(numeric, &format!("{point_path}.value"))?;
                 }
-                ParameterValue::Normalized(numeric)
+                ParameterValue::Number(numeric)
             };
             points.push(Point { at, value });
         }
@@ -914,7 +918,7 @@ fn ducking_lanes(
                             bar: Bar::Number(bar),
                             offset: BigRational::new(BigInt::from(tick - start), ppq.clone()),
                         },
-                        value: ParameterValue::Normalized(*value),
+                        value: ParameterValue::Number(*value),
                     }
                 })
                 .collect();
@@ -1121,7 +1125,7 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
                 continue;
             }
             for (point_index, point) in automation.points.iter().enumerate() {
-                if let ParameterValue::Normalized(value) = point.value {
+                if let ParameterValue::Number(value) = point.value {
                     let valid = match &automation.target {
                         AutomationTarget::Master => (-90.0..=0.0).contains(&value),
                         AutomationTarget::Send { .. } | AutomationTarget::Sidechain { .. } => {
@@ -1159,7 +1163,7 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
                     ));
                 }
                 let key = (automation.target.clone(), start + offset);
-                if let ParameterValue::Normalized(value) = point.value
+                if let ParameterValue::Number(value) = point.value
                     && let Some(previous) = values.insert(key, value)
                     && previous != value
                 {

@@ -63,7 +63,9 @@ function dependencyKey(session: CreativeSession): string {
     dependencies.push([owner, id, name, source.path, source.disabledPlaceholder]);
   };
   const effects = (owner: string, devices: readonly EffectDevice[]) => {
-    for (const device of devices) plugin(owner, device.id, device.name, device.plugin);
+    for (const device of devices) {
+      if (device.source.type === 'vst3') plugin(owner, device.id, device.name, device.source);
+    }
   };
   for (const track of arrangement.tracks) {
     if (track.instrument?.source.type === 'vst3')

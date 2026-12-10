@@ -3010,7 +3010,7 @@ mod tests {
             lane.points
                 .iter()
                 .map(|point| {
-                    let production::ParameterValue::Normalized(value) = point.value else {
+                    let production::ParameterValue::Number(value) = point.value else {
                         panic!("ducking writes dB values");
                     };
                     (plan.position_tick(&plan.sections[0], &point.at), value)

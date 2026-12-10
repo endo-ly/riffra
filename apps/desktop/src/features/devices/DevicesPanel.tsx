@@ -6,10 +6,11 @@ import { useSession, useSessionContext } from '@/session/session-context';
 import { useShallow } from 'zustand/react/shallow';
 import { selectMissingDeviceIds } from '@/session/selectors';
 import { ownerSelection, selectionOwner, type EditorSelection } from '@/model/editor-selection';
-import { resolveDeviceTarget } from '@/features/devices/model/device-target';
+import { isNativeEffect, resolveDeviceTarget } from '@/features/devices/model/device-target';
 import { useInstrumentMidiInspection } from '@/session/hooks/useInstrumentMidiInspection';
 import { selectTrackColor } from '@/session/selectors';
 import { DeviceParameterEditor } from './DeviceParameterEditor';
+import { NativeEffectParameterEditor } from './NativeEffectParameterEditor';
 import { DeviceChain } from './DeviceChain';
 import { InstrumentMidiSettingsEditor } from './InstrumentMidiSettingsEditor';
 import controls from '@/shared/ui/controls.module.css';
@@ -82,14 +83,12 @@ function DevicesPanelContent() {
       target?.effects.some((item) => item.id === selectedDeviceId))
       ? selectedDeviceId
       : defaultDeviceId;
+  const selectedEffect = target?.effects.find((item) => item.id === effectiveSelectedDeviceId);
   const device =
-    track?.instrument?.id === effectiveSelectedDeviceId
-      ? track.instrument
-      : target?.effects.find((item) => item.id === effectiveSelectedDeviceId);
+    track?.instrument?.id === effectiveSelectedDeviceId ? track.instrument : selectedEffect;
   const isInstrumentSelected = Boolean(track?.instrument && device?.id === track.instrument.id);
-  const plugin =
-    device &&
-    ('plugin' in device ? device.plugin : device.source.type === 'vst3' ? device.source : null);
+  const plugin = device?.source.type === 'vst3' ? device.source : null;
+  const nativeEffect = isNativeEffect(selectedEffect) ? selectedEffect : null;
   const unavailable = Boolean(
     plugin && (plugin.disabledPlaceholder || missingDeviceIds.includes(device!.id)),
   );
@@ -173,7 +172,30 @@ function DevicesPanelContent() {
         )}
         {target && (
           <div className={styles.workbench} data-midi={isInstrumentSelected}>
-            {device && plugin && !unavailable ? (
+            {nativeEffect ? (
+              <NativeEffectParameterEditor
+                key={`${session.sessionId}:${JSON.stringify(target.owner)}:${nativeEffect.id}:${JSON.stringify(nativeEffect.source.effectType)}`}
+                automationLanes={session.arrangement.automationLanes}
+                arrangement={session.arrangement}
+                onOpenAutomation={(parameter) => {
+                  if (parameter.parameterId)
+                    openAutomation({
+                      kind: 'deviceParameter',
+                      deviceId: nativeEffect.id,
+                      parameterId: parameter.parameterId,
+                    });
+                }}
+                owner={target.owner}
+                deviceId={nativeEffect.id}
+                name={nativeEffect.name}
+                sourceParams={nativeEffect.source.params}
+                onOpenSidechainAutomation={(sidechainSendId) =>
+                  openAutomation({ kind: 'sidechainSendLevel', sidechainSendId })
+                }
+                commit={commit}
+                onError={setError}
+              />
+            ) : device && plugin && !unavailable ? (
               device.bypassed ? (
                 <p className={controls.placeholder}>Bypassed · unbypass to edit this device.</p>
               ) : (

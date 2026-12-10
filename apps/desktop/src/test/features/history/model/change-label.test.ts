@@ -64,7 +64,12 @@ describe('change-label', () => {
             id: 'fx:reverb',
             name: 'Reverb',
             bypassed: true,
-            plugin: { path: 'Reverb.vst3', parameterValues: [], disabledPlaceholder: false },
+            source: {
+              type: 'vst3',
+              path: 'Reverb.vst3',
+              parameterValues: [],
+              disabledPlaceholder: false,
+            },
           },
         ],
       },
@@ -167,5 +172,45 @@ describe('change-label', () => {
     expect(formatGroupSummary(groups[2], diff, session)).toBe('120 → 124 BPM');
     expect(formatGroupSummary(groups[3], diff, session)).toBe('Instrument replaced');
     expect(formatGroupSummary(groups[4], diff, session)).toBe('Reverb bypassed');
+  });
+
+  it('labels a native effect parameter edit by its device', () => {
+    // Arrange
+    const session = defaultSession();
+    session.arrangement.mixer.masterEffects = [
+      {
+        id: 'fx:eq',
+        name: 'EQ',
+        bypassed: false,
+        source: { type: 'internal', effectType: { kind: 'eq' }, params: {} },
+      },
+    ];
+    const change: LocatedChange = {
+      subject: { kind: 'device', owner: { kind: 'master' }, deviceId: 'fx:eq', name: 'EQ' },
+      kind: 'modified',
+      fields: [
+        {
+          field: 'parameters',
+          before: { output_db: 0 },
+          after: { output_db: 3 },
+        },
+      ],
+      range: { startTick: 0, endTick: 4 * BAR_TICKS },
+    };
+    const groups: ChangeGroup[] = [
+      {
+        trackId: null,
+        range: change.range,
+        changes: [0],
+        notesAdded: 0,
+        notesRemoved: 0,
+        notesModified: 0,
+      },
+    ];
+    const diff = makeDiff([change], groups);
+
+    // Act & Assert
+    expect(formatGroupSubject(groups[0], diff, session)).toBe('Master');
+    expect(formatGroupSummary(groups[0], diff, session)).toBe('EQ parameters changed');
   });
 });

@@ -203,6 +203,12 @@ public:
                                 std::uint64_t previewToken, juce::String& error);
     bool setDeviceBypassed(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
                            bool bypassed, juce::String& error) noexcept;
+    /// Applies a mid-gesture parameter change to a prepared native effect without
+    /// changing the canonical graph.
+    bool previewInternalEffectParams(const EffectOwnerSpec& deviceOwner,
+                                     const juce::String& deviceId,
+                                     std::span<const double> parameterValues,
+                                     juce::String& error) noexcept;
     bool setDeviceParameter(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
                             int parameterIndex, std::optional<float> value, juce::String& error,
                             const std::optional<juce::String>& display = {},
@@ -241,6 +247,8 @@ public:
 
     // Active-graph observation. Any non-realtime thread.
     [[nodiscard]] TimelineStatus status() const;
+    /// Consumes the latest gain reduction of every native effect of the active graph.
+    [[nodiscard]] std::vector<InternalEffectMeterSpec> internalEffectMeters();
     /// Consumes the latest post-fader stereo meter snapshot for each active track.
     [[nodiscard]] std::vector<TrackMeterSpec> meterSnapshot();
     [[nodiscard]] std::vector<BusMeterSpec> busMeterSnapshot();
@@ -347,7 +355,7 @@ private:
 
     struct OfflineRecordingTrack final {
         juce::String id;
-        std::vector<PluginDeviceSpec> effects;
+        std::vector<EffectDeviceSpec> effects;
         std::vector<SidechainSendSpec> sidechainInputs;
         std::vector<std::pair<juce::String, int>> mainInputDelays;
     };

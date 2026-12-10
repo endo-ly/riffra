@@ -6,8 +6,8 @@ use super::{
 };
 use crate::api::output::{PluginRole, PluginStateSnapshot};
 use riffra_core::{
-    AutomationInterpolation, AutomationTarget, BusMixParameter, EffectDevice, MixBusKind,
-    SendPosition, TrackInstrumentSource, TrackMixParameter,
+    AutomationInterpolation, AutomationTarget, BusMixParameter, EffectDevice, EffectDeviceSource,
+    InternalParameterSpec, MixBusKind, SendPosition, TrackInstrumentSource, TrackMixParameter,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -565,21 +565,28 @@ fn effects(
     let mut result = Vec::with_capacity(effects.len());
     for effect in effects {
         let (_, id) = &ids.effects[&effect.id];
-        let plugin = effect.as_vst3().ok_or_else(|| {
-            ExportError::new(format!(
-                "effect '{}' is a native effect and has no VST3 declaration",
-                effect.name
-            ))
-        })?;
-        let entry = plugin_entry(export, plugin, PluginRole::Effect, &effect.name)?;
-        let mut vst3 = json!({"plugin": entry.name});
-        if let Some(identifier) = &entry.identifier {
-            vst3["identifier"] = json!(identifier);
+        let mut declaration = json!({"id": id});
+        match &effect.source {
+            EffectDeviceSource::Vst3(plugin) => {
+                let entry = plugin_entry(export, plugin, PluginRole::Effect, &effect.name)?;
+                let mut vst3 = json!({"plugin": entry.name});
+                if let Some(identifier) = &entry.identifier {
+                    vst3["identifier"] = json!(identifier);
+                }
+                if let Some(state) =
+                    state_file(export, scope, &format!("effects/{id}"), &entry, plugin)?
+                {
+                    vst3["state"] = json!(state);
+                }
+                declaration["vst3"] = vst3;
+            }
+            EffectDeviceSource::Internal(internal) => {
+                declaration["native"] = crate::score::production::native_spec_json(
+                    internal.effect_type,
+                    &internal.params,
+                );
+            }
         }
-        if let Some(state) = state_file(export, scope, &format!("effects/{id}"), &entry, plugin)? {
-            vst3["state"] = json!(state);
-        }
-        let mut declaration = json!({"id": id, "vst3": vst3});
         if effect.bypassed {
             declaration["bypassed"] = json!(true);
         }
@@ -869,11 +876,23 @@ fn automation(export: &mut Export<'_>, ids: &MixIds) -> Vec<Value> {
                 continue;
             };
             let section_ref = &export.sections[section];
+            let value = match &target_spec {
+                AutomationTarget::DeviceParameter {
+                    device_id,
+                    parameter_id,
+                } => match internal_parameter(export, device_id, parameter_id) {
+                    Some(parameter) => crate::score::production::param_value_json(
+                        &parameter.from_normalized(point.value),
+                    ),
+                    None => json!(point.value + offset),
+                },
+                _ => json!(point.value + offset),
+            };
             groups.entry((section, occurrence)).or_default().push((
                 point.tick.0,
                 json!({
                     "at": section_ref.position(point.tick.0, export.ppq),
-                    "value": point.value + offset,
+                    "value": value,
                 }),
             ));
         }
@@ -1086,23 +1105,27 @@ fn automation_target(
             device_id,
             parameter_id,
         } => {
-            let name = match parameter_name(export, device_id, parameter_id) {
-                Ok(Some(name)) => name,
-                Ok(None) => {
-                    omit(
-                        &mut export.omissions,
-                        format!("automation \"{lane_id}\""),
-                        "the plugin parameter name is not available",
-                    );
-                    return None;
-                }
-                Err(reason) => {
-                    omit(
-                        &mut export.omissions,
-                        format!("automation \"{lane_id}\""),
-                        reason,
-                    );
-                    return None;
+            let name = if internal_parameter(export, device_id, parameter_id).is_some() {
+                parameter_id.clone()
+            } else {
+                match parameter_name(export, device_id, parameter_id) {
+                    Ok(Some(name)) => name,
+                    Ok(None) => {
+                        omit(
+                            &mut export.omissions,
+                            format!("automation \"{lane_id}\""),
+                            "the plugin parameter name is not available",
+                        );
+                        return None;
+                    }
+                    Err(reason) => {
+                        omit(
+                            &mut export.omissions,
+                            format!("automation \"{lane_id}\""),
+                            reason,
+                        );
+                        return None;
+                    }
                 }
             };
             if let Some((owner, effect)) = ids.effects.get(device_id) {
@@ -1157,6 +1180,20 @@ fn automation_target(
         }
     };
     Some(target)
+}
+
+/// Resolves a native effect parameter from the catalog.
+fn internal_parameter(
+    export: &Export<'_>,
+    device_id: &str,
+    parameter_id: &str,
+) -> Option<&'static InternalParameterSpec> {
+    let internal = export
+        .session
+        .arrangement
+        .effect_device(device_id)?
+        .as_internal()?;
+    riffra_core::InternalEffectCatalog::spec(internal.effect_type).parameter(parameter_id)
 }
 
 /// Resolves a stable plugin parameter ID to its Score selector.
