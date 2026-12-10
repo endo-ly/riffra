@@ -120,6 +120,7 @@ AudioStatusSpec AudioStatusBuilder::currentStatus(juce::AudioDeviceManager& mana
         projectIdentity.projectId != projectIdentityAfter.projectId) {
         status.inputPeak = 0.0;
         status.outputPeak = 0.0;
+        status.internalEffectMeters.clear();
         diagnostics.preLimiterPeak = 0.0;
         diagnostics.limiterGainReductionDb = 0.0;
     }
