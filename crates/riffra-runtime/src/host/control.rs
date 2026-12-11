@@ -866,6 +866,10 @@ impl HostState {
             RuntimeCommand::RigEffectRemove(params) => self.remove_rig_effect(params)?,
             RuntimeCommand::RigEffectMove(params) => self.move_rig_effect(params)?,
             RuntimeCommand::RigEffectUpdate(params) => self.update_rig_effect(params)?,
+            RuntimeCommand::RigEffectNativeSet(params) => self.set_rig_internal_effect(params)?,
+            RuntimeCommand::RigEffectParameterList(params) => {
+                self.list_rig_effect_parameters(params)?
+            }
             RuntimeCommand::RigStart(params) => self.start_rig(params)?,
             RuntimeCommand::RigStop(_) => self.stop_rig()?,
             RuntimeCommand::RigEditorOpen(params) => self.open_rig_editor(params)?,

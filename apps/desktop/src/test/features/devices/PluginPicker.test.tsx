@@ -76,8 +76,13 @@ describe('PluginPicker', () => {
       </TestSessionProvider>,
     );
 
-    expect(screen.getByText('Native Effects')).toBeInTheDocument();
-    expect(screen.getByText('VST3 Effects')).toBeInTheDocument();
+    const nativeHeading = screen.getByText('Native Effects');
+    const vst3Heading = screen.getByText('VST3 Effects');
+    expect(nativeHeading).toBeInTheDocument();
+    expect(vst3Heading).toBeInTheDocument();
+    expect(
+      nativeHeading.compareDocumentPosition(vst3Heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.queryByText('Instruments')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Compressor — Native effect' }));
     expect(onSelectNativeEffect).toHaveBeenCalledWith({ kind: 'compressor', mode: 'clean' });

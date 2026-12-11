@@ -152,6 +152,21 @@ impl Rig {
         plugin::set_effect_bypassed(&mut self.effects, device_id, bypassed)
     }
 
+    /// Updates one native effect's mode or physical parameters.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the device is not registered, is a VST3
+    /// plugin, switches catalog families, or carries invalid parameters.
+    pub fn set_internal_effect(
+        &mut self,
+        device_id: &str,
+        effect_type: Option<crate::InternalEffectType>,
+        params: std::collections::BTreeMap<String, crate::InternalParamValue>,
+    ) -> Result<(), String> {
+        plugin::update_internal_effect(&mut self.effects, device_id, effect_type, params)
+    }
+
     /// Stores a plugin state captured from a native editor.
     ///
     /// # Errors

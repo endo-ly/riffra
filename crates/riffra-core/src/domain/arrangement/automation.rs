@@ -161,37 +161,51 @@ impl super::Arrangement {
         }
     }
 
-    /// Validates the interpolation a native effect parameter requires.
+    /// Validates one lane's target and native-parameter automation rules in a single pass.
     ///
     /// # Errors
     ///
-    /// Returns a description when a discrete native parameter carries an
-    /// interpolated lane.
-    pub(crate) fn validate_automation_interpolation(
+    /// Returns a description when the target does not exist, a native parameter
+    /// is not automatable, or a discrete native parameter uses linear interpolation.
+    pub(crate) fn validate_automation_lane_target(
         &self,
         lane: &AutomationLane,
     ) -> Result<(), String> {
-        let AutomationTarget::DeviceParameter {
+        if let AutomationTarget::DeviceParameter {
             device_id,
             parameter_id,
         } = &lane.target
-        else {
-            return Ok(());
-        };
-        let Some(parameter) = self
-            .effect_device(device_id)
-            .and_then(crate::EffectDevice::as_internal)
-            .and_then(|effect| {
-                crate::InternalEffectCatalog::spec(effect.effect_type).parameter(parameter_id)
-            })
-        else {
-            return Ok(());
-        };
-        if parameter.unit.is_discrete()
-            && !matches!(lane.interpolation, AutomationInterpolation::Step)
+            && let Some(effect) = self
+                .effect_device(device_id)
+                .and_then(crate::EffectDevice::as_internal)
         {
+            let Some(parameter) =
+                crate::InternalEffectCatalog::spec(effect.effect_type).parameter(parameter_id)
+            else {
+                return Err(format!(
+                    "automation lane '{}' references an unknown parameter '{parameter_id}'",
+                    lane.id
+                ));
+            };
+            if !parameter.automatable {
+                return Err(format!(
+                    "automation lane '{}' targets parameter '{parameter_id}' which is not automatable",
+                    lane.id
+                ));
+            }
+            if parameter.unit.is_discrete()
+                && !matches!(lane.interpolation, AutomationInterpolation::Step)
+            {
+                return Err(format!(
+                    "automation lane '{}' requires step interpolation for the discrete parameter '{parameter_id}'",
+                    lane.id
+                ));
+            }
+            return Ok(());
+        }
+        if !self.has_automation_target(&lane.target) {
             return Err(format!(
-                "automation lane '{}' requires step interpolation for the discrete parameter '{parameter_id}'",
+                "automation lane '{}' references an unknown target",
                 lane.id
             ));
         }

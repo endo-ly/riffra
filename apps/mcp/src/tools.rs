@@ -1199,6 +1199,8 @@ mod tests {
                 "rig.editor.open",
                 "rig.effect.add",
                 "rig.effect.move",
+                "rig.effect.native.set",
+                "rig.effect.parameter.list",
                 "rig.effect.remove",
                 "rig.effect.update",
                 "rig.list",

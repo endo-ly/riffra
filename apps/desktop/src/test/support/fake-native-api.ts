@@ -838,6 +838,63 @@ class FakeNativeControls {
         this.emitRigState();
         return Promise.resolve(this.rigState);
       }
+      case 'listRigEffectParameters': {
+        const [rigId, deviceId] = arguments_ as [string, string];
+        const rig = this.rigState.rigs.find((item) => item.id === rigId);
+        const effect = rig?.effects.find((item) => item.id === deviceId);
+        if (!effect || effect.source.type !== 'internal') return Promise.resolve([]);
+        return Promise.resolve(
+          Object.entries(effect.source.params).map(([id, value], index) => ({
+            parameterId: id,
+            index,
+            name: id,
+            value: typeof value === 'number' ? 0.5 : value === true ? 1 : 0,
+            defaultValue: 0.5,
+            automatable: true,
+            displayValue: String(value),
+            label: '',
+            discrete: typeof value !== 'number',
+            stepCount: typeof value === 'boolean' ? 2 : 0,
+            choices: [],
+            nativeValue: value,
+            unit: typeof value === 'boolean' ? 'bool' : 'db',
+            min: typeof value === 'number' ? -24 : null,
+            max: typeof value === 'number' ? 24 : null,
+          })),
+        );
+      }
+      case 'setRigNativeEffectParams': {
+        const [rigId, deviceId, params, effectType] = arguments_ as [
+          string,
+          string,
+          Record<string, number | boolean | string>,
+          EffectDevice['source'] extends { type: 'internal'; effectType: infer T } ? T : never,
+        ];
+        this.rigState = {
+          ...this.rigState,
+          rigs: this.rigState.rigs.map((rig) =>
+            rig.id !== rigId
+              ? rig
+              : {
+                  ...rig,
+                  effects: rig.effects.map((effect) =>
+                    effect.id === deviceId && effect.source.type === 'internal'
+                      ? {
+                          ...effect,
+                          source: {
+                            ...effect.source,
+                            ...(effectType ? { effectType } : {}),
+                            params: { ...effect.source.params, ...params },
+                          },
+                        }
+                      : effect,
+                  ),
+                },
+          ),
+        };
+        this.emitRigState();
+        return Promise.resolve(this.rigState);
+      }
       case 'startRig': {
         const [rigId] = arguments_ as [string];
         if (!this.rigState.rigs.some((rig) => rig.id === rigId))

@@ -395,6 +395,41 @@ impl HostState {
         })
     }
 
+    pub(super) fn set_rig_internal_effect(
+        &self,
+        params: crate::api::params::RigEffectNativeSetParams,
+    ) -> Result<ControlOutput, ProtocolError> {
+        let crate::api::params::RigEffectNativeSetParams {
+            rig_id,
+            device_id,
+            effect_type,
+            params,
+        } = params;
+        self.edit_rig(&rig_id, |rig| {
+            rig.set_internal_effect(&device_id, effect_type, params.clone())
+                .map_err(invalid_rig_request)
+        })
+    }
+
+    pub(super) fn list_rig_effect_parameters(
+        &self,
+        params: RigDeviceParams,
+    ) -> Result<ControlOutput, ProtocolError> {
+        let host = self.lock_rig()?;
+        let rig = load_rig(&host, &params.rig_id)?;
+        let device = rig
+            .effects
+            .iter()
+            .find(|effect| effect.id == params.device_id)
+            .ok_or_else(|| invalid_rig_request("channel effect is not registered"))?;
+        let internal = device.as_internal().ok_or_else(|| {
+            invalid_rig_request("rig.effect.parameter.list targets a native effect")
+        })?;
+        Ok(ControlOutput::DeviceParameters(
+            crate::dispatcher::internal_effect_parameters(internal),
+        ))
+    }
+
     pub(super) fn start_rig(
         &self,
         params: crate::api::params::RigIdParams,
@@ -758,6 +793,62 @@ mod tests {
         let plugin = device.as_vst3().unwrap();
         assert_eq!(plugin.parameter_values, [0.5]);
         assert_eq!(plugin.state_data.as_deref(), None);
+
+        // Native rig effects list parameters from the catalog and persist physical updates.
+        let added_native = state
+            .add_rig_effect(RigEffectAddParams {
+                rig_id: created.rigs[0].id.clone(),
+                plugin_path: None,
+                plugin_id: None,
+                native: Some(crate::api::params::NativeEffectAddSpec {
+                    effect_type: riffra_core::InternalEffectType::Utility,
+                    name: None,
+                    params: None,
+                }),
+            })
+            .unwrap();
+        let ControlOutput::RigState(added_native) = added_native else {
+            panic!("unexpected rig output");
+        };
+        let native_id = added_native.rigs[0]
+            .effects
+            .iter()
+            .find(|effect| effect.as_internal().is_some())
+            .unwrap()
+            .id
+            .clone();
+        let listed = state
+            .list_rig_effect_parameters(RigDeviceParams {
+                rig_id: created.rigs[0].id.clone(),
+                device_id: native_id.clone(),
+            })
+            .unwrap();
+        let ControlOutput::DeviceParameters(parameters) = listed else {
+            panic!("unexpected parameter output");
+        };
+        assert_eq!(parameters.len(), 7);
+        state
+            .set_rig_internal_effect(crate::api::params::RigEffectNativeSetParams {
+                rig_id: created.rigs[0].id.clone(),
+                device_id: native_id.clone(),
+                effect_type: None,
+                params: std::collections::BTreeMap::from([(
+                    "output_db".into(),
+                    riffra_core::InternalParamValue::Number(-6.0),
+                )]),
+            })
+            .unwrap();
+        let saved_native = store
+            .load(&created.rigs[0].id)
+            .unwrap()
+            .effects
+            .into_iter()
+            .find(|effect| effect.id == native_id)
+            .unwrap();
+        assert_eq!(
+            saved_native.as_internal().unwrap().params["output_db"],
+            riffra_core::InternalParamValue::Number(-6.0)
+        );
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }

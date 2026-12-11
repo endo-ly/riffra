@@ -254,6 +254,29 @@ pub(crate) fn apply_effect_state(
     Ok(())
 }
 
+/// Applies parameter and mode updates to one native effect in a channel chain.
+pub(crate) fn update_internal_effect(
+    effects: &mut [EffectDevice],
+    device_id: &str,
+    effect_type: Option<InternalEffectType>,
+    params: std::collections::BTreeMap<String, InternalParamValue>,
+) -> Result<(), String> {
+    let internal = find_effect_mut(effects, device_id)?
+        .as_internal_mut()
+        .ok_or("VST3 effects keep their parameters in the plugin")?;
+    if let Some(effect_type) = effect_type
+        && effect_type != internal.effect_type
+    {
+        if !internal.effect_type.same_kind(effect_type) {
+            return Err("native effect type cannot change its catalog family".into());
+        }
+        internal.params.clear();
+        internal.effect_type = effect_type;
+    }
+    internal.params.extend(params);
+    internal.validate_and_normalize()
+}
+
 /// Returns one effect of a channel chain.
 pub(crate) fn find_effect_mut<'a>(
     effects: &'a mut [EffectDevice],

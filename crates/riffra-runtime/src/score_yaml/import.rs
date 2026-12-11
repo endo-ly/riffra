@@ -5285,6 +5285,67 @@ mod tests {
                 validation.diagnostics
             );
         }
+
+        // Act / Assert: VST3 device parameter automation still rejects values above 1.0 at resolution.
+        let vst3_out_of_range = r#"{
+            "meta":{"title":"Vst3Auto","bpm":120,"meter":"4/4","tuning":"12edo"},
+            "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
+            "sections":{"verse":{"lines":{"main":{"instrument":"bass","melody":"theme"}}}},
+            "melodies":{"theme":["1:16"]},
+            "instruments":{"bass":{"source":{"vst3":{"plugin":"Bass"}}}},
+            "mix":{"automation":[{
+                "target":{"source":"bass","parameter":"Cutoff"},
+                "section":"verse",
+                "interpolation":"linear",
+                "points":[{"at":{"bar":1,"step":1},"value":1.5}]
+            }]}
+        }"#;
+        let vst3_path = root.join("auto-vst3-range.yaml");
+        std::fs::write(&vst3_path, vst3_out_of_range).unwrap();
+        let Err(vst3_err) = read_with_probe(
+            ReadInput {
+                path: &vst3_path,
+                bindings: &BTreeMap::new(),
+                explicit: &std::collections::BTreeSet::new(),
+                data_root: &root,
+                catalog,
+                scanner: Path::new("unused-scanner"),
+                sonalloy: Path::new("unavailable-sonalloy"),
+                previous: None,
+            },
+            Some(vst3_out_of_range),
+            &|_, _, _| {
+                Ok(serde_json::from_value(json!({
+                    "type": "parameters",
+                    "path": "",
+                    "parameters": [{
+                        "parameterId": "cutoff",
+                        "index": 0,
+                        "name": "Cutoff",
+                        "defaultValue": 0.5,
+                        "automatable": true,
+                        "discrete": false,
+                        "choices": []
+                    }],
+                    "parameterValues": [0.5],
+                    "stateData": null,
+                    "conversions": []
+                }))
+                .unwrap())
+            },
+            &|_| Ok(json!({})),
+        ) else {
+            panic!("VST3 value > 1.0 must fail validation");
+        };
+        assert!(
+            vst3_err.message.contains("expected normalized value 0..1"),
+            "{:?}",
+            vst3_err
+        );
+        assert_eq!(
+            vst3_err.details.get("path").and_then(Value::as_str),
+            Some("mix.automation[0].points[0]")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

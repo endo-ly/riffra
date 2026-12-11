@@ -40,10 +40,11 @@ private:
         Crossfade enabled;
         Crossfade slope;
         SvfStage stages[2];
+        std::array<SvfCoefficients, 2> fromCoefficients{};
+        std::array<SvfCoefficients, 2> activeCoefficients{};
         bool lowPass = false;
         bool sloping = false;
         int slopeIndex = 1;
-        int previousSlopeIndex = 1;
     };
 
     /// One peaking or shelving band.
@@ -60,8 +61,9 @@ private:
         Crossfade enabled;
         Crossfade shapeBlend;
         SvfStage stage;
+        SvfCoefficients fromCoefficients{};
+        SvfCoefficients activeCoefficients{};
         int shapeIndex = 0;
-        int previousShapeIndex = 0;
         bool shaping = false;
     };
 

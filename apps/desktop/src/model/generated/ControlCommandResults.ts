@@ -202,6 +202,8 @@ export type ControlCommandResults = {
   'rig.effect.remove': OutputValue<'rigState'>;
   'rig.effect.move': OutputValue<'rigState'>;
   'rig.effect.update': OutputValue<'rigState'>;
+  'rig.effect.native.set': OutputValue<'rigState'>;
+  'rig.effect.parameter.list': OutputValue<'deviceParameters'>;
   'rig.start': OutputValue<'rigState'>;
   'rig.stop': OutputValue<'rigState'>;
   'rig.editor.open': OutputValue<'ok'>;

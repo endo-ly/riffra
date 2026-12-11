@@ -390,6 +390,7 @@ export type { RigDeviceBypassParams } from './RigDeviceBypassParams';
 export type { RigDeviceParams } from './RigDeviceParams';
 export type { RigEditorOpenParams } from './RigEditorOpenParams';
 export type { RigEffectAddParams } from './RigEffectAddParams';
+export type { RigEffectNativeSetParams } from './RigEffectNativeSetParams';
 export type { RigEffectReorderParams } from './RigEffectReorderParams';
 export type { RigIdParams } from './RigIdParams';
 export type { RigState } from './RigState';

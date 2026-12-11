@@ -61,7 +61,7 @@ void EqProcessor::EdgeFilter::prepare(const double sampleRate) noexcept {
 
 void EqProcessor::EdgeFilter::setTarget(const int nextSlopeIndex, const bool nextEnabled) noexcept {
     if (nextSlopeIndex != slopeIndex) {
-        previousSlopeIndex = slopeIndex;
+        fromCoefficients = activeCoefficients;
         slopeIndex = nextSlopeIndex;
         slope.snapTo(0.0);
         slope.setGoal(1.0);
@@ -74,17 +74,13 @@ void EqProcessor::EdgeFilter::snapToTargets() noexcept {
     hz.snapToTarget();
     enabled.snapToGoal();
     slope.snapToGoal();
-    previousSlopeIndex = slopeIndex;
     sloping = false;
 }
 
 void EqProcessor::EdgeFilter::advance(const int samples) noexcept {
     hz.advance(samples);
     enabled.advance(samples);
-    if (sloping && slope.advance(samples) == 1.0) {
-        previousSlopeIndex = slopeIndex;
-        sloping = false;
-    }
+    if (sloping && slope.advance(samples) == 1.0) sloping = false;
 }
 
 void EqProcessor::EdgeFilter::reset() noexcept {
@@ -102,7 +98,7 @@ void EqProcessor::Band::prepare(const double sampleRate) noexcept {
 
 void EqProcessor::Band::setTarget(const int nextShapeIndex, const bool nextEnabled) noexcept {
     if (nextShapeIndex != shapeIndex) {
-        previousShapeIndex = shapeIndex;
+        fromCoefficients = activeCoefficients;
         shapeIndex = nextShapeIndex;
         shapeBlend.snapTo(0.0);
         shapeBlend.setGoal(1.0);
@@ -117,7 +113,6 @@ void EqProcessor::Band::snapToTargets() noexcept {
     gainDb.snapToTarget();
     enabled.snapToGoal();
     shapeBlend.snapToGoal();
-    previousShapeIndex = shapeIndex;
     shaping = false;
 }
 
@@ -126,10 +121,7 @@ void EqProcessor::Band::advance(const int samples) noexcept {
     q.advance(samples);
     gainDb.advance(samples);
     enabled.advance(samples);
-    if (shaping && shapeBlend.advance(samples) == 1.0) {
-        previousShapeIndex = shapeIndex;
-        shaping = false;
-    }
+    if (shaping && shapeBlend.advance(samples) == 1.0) shaping = false;
 }
 
 void EqProcessor::Band::reset() noexcept { stage.reset(); }
@@ -180,15 +172,16 @@ void EqProcessor::beginSegment(const int samples) noexcept {
     for (auto& band : bands) band.advance(samples);
     outputDb.advance(samples);
     for (auto* filter : {&highPass, &lowPass}) {
-        const auto from =
-            makeEdge(filter->lowPass, filter->previousSlopeIndex, filter->hz.value(), sampleRate);
         const auto to =
             makeEdge(filter->lowPass, filter->slopeIndex, filter->hz.value(), sampleRate);
         const auto slopeAmount = filter->slope.value();
         const auto opened = filter->enabled.value();
         for (std::size_t stage = 0; stage < 2; ++stage) {
-            auto coefficients = blendSvf(from[stage], to[stage], slopeAmount);
-            coefficients = blendSvf(withPassThroughMix(coefficients), coefficients, opened);
+            const auto blended =
+                filter->sloping ? blendSvf(filter->fromCoefficients[stage], to[stage], slopeAmount)
+                                : to[stage];
+            filter->activeCoefficients[stage] = blended;
+            auto coefficients = blendSvf(withPassThroughMix(blended), blended, opened);
             filter->stages[stage].moveTo(coefficients, samples);
         }
     }
@@ -197,8 +190,11 @@ void EqProcessor::beginSegment(const int samples) noexcept {
         const auto gain = band.gainDb.value() * band.enabled.value();
         const auto hz = band.hz.value();
         const auto q = band.q.value();
-        auto coefficients = blendSvf(makeShape(band.previousShapeIndex, hz, sampleRate, q, gain),
-                                     makeShape(band.shapeIndex, hz, sampleRate, q, gain), amount);
+        const auto target = makeShape(band.shapeIndex, hz, sampleRate, q, gain);
+        const auto blended =
+            band.shaping ? blendSvf(band.fromCoefficients, target, amount) : target;
+        band.activeCoefficients = blended;
+        auto coefficients = blended;
         if (std::abs(gain) < kSilentBandDb) coefficients = withPassThroughMix(coefficients);
         band.stage.moveTo(coefficients, samples);
     }

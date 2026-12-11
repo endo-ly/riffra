@@ -1,4 +1,9 @@
-import type { RigState } from '@/model/generated';
+import type {
+  DeviceParameterInfo,
+  InternalEffectType,
+  InternalParamValue,
+  RigState,
+} from '@/model/generated';
 import type { EffectAddSource } from '@/native/api/devices';
 import { dispatchControl } from '@/native/invoke';
 
@@ -15,6 +20,13 @@ export interface RigApi {
   removeRigEffect(rigId: string, deviceId: string): Promise<RigState>;
   moveRigEffect(rigId: string, orderedDeviceIds: string[]): Promise<RigState>;
   setRigEffectBypassed(rigId: string, deviceId: string, bypassed: boolean): Promise<RigState>;
+  listRigEffectParameters(rigId: string, deviceId: string): Promise<DeviceParameterInfo[]>;
+  setRigNativeEffectParams(
+    rigId: string,
+    deviceId: string,
+    params: Record<string, InternalParamValue>,
+    effectType?: InternalEffectType,
+  ): Promise<RigState>;
   startRig(rigId: string): Promise<RigState>;
   stopRig(): Promise<RigState>;
   openRigEditor(rigId: string, deviceId: string): Promise<void>;
@@ -65,6 +77,30 @@ function setRigEffectBypassed(rigId: string, deviceId: string, bypassed: boolean
   });
 }
 
+function listRigEffectParameters(rigId: string, deviceId: string) {
+  return dispatchControl({
+    command: 'rig.effect.parameter.list',
+    params: { rigId, deviceId },
+  });
+}
+
+function setRigNativeEffectParams(
+  rigId: string,
+  deviceId: string,
+  params: Record<string, InternalParamValue>,
+  effectType?: InternalEffectType,
+) {
+  return dispatchControl({
+    command: 'rig.effect.native.set',
+    params: {
+      rigId,
+      deviceId,
+      ...(effectType ? { effectType } : {}),
+      params,
+    },
+  });
+}
+
 function startRig(rigId: string) {
   return dispatchControl({ command: 'rig.start', params: { rigId } });
 }
@@ -87,6 +123,8 @@ export const rigApi: RigApi = {
   removeRigEffect,
   moveRigEffect,
   setRigEffectBypassed,
+  listRigEffectParameters,
+  setRigNativeEffectParams,
   startRig,
   stopRig,
   openRigEditor,

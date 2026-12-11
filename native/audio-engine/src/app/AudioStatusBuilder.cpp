@@ -124,6 +124,10 @@ AudioStatusSpec AudioStatusBuilder::currentStatus(juce::AudioDeviceManager& mana
         diagnostics.preLimiterPeak = 0.0;
         diagnostics.limiterGainReductionDb = 0.0;
     }
+    for (const auto& meter : pipeline.rig().consumeInternalEffectMeters()) {
+        status.internalEffectMeters.push_back({meter.deviceId, static_cast<double>(meter.peakDb),
+                                               static_cast<double>(meter.averageDb)});
+    }
 
     status.midiInputs = midiDevices(juce::MidiInput::getAvailableDevices());
     status.midiOutputs = midiDevices(juce::MidiOutput::getAvailableDevices());

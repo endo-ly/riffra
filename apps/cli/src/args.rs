@@ -45,6 +45,37 @@ fn finite_f64(value: &str) -> Result<f64, String> {
     Ok(parsed)
 }
 
+fn parse_native_effect_type(
+    kind: &str,
+    mode: Option<&str>,
+) -> Result<riffra_core::InternalEffectType, RequestError> {
+    match kind {
+        "eq" | "utility" => {
+            if mode.is_some() {
+                return Err(RequestError::Usage(format!(
+                    "native effect '{kind}' does not accept --native-mode"
+                )));
+            }
+            Ok(if kind == "eq" {
+                riffra_core::InternalEffectType::Eq
+            } else {
+                riffra_core::InternalEffectType::Utility
+            })
+        }
+        "compressor" => match mode.unwrap_or("clean") {
+            "clean" => Ok(riffra_core::InternalEffectType::Compressor(
+                riffra_core::CompressorMode::Clean,
+            )),
+            other => Err(RequestError::Usage(format!(
+                "unknown compressor mode '{other}'"
+            ))),
+        },
+        other => Err(RequestError::Usage(format!(
+            "unknown native effect type '{other}' (expected eq, compressor, or utility)"
+        ))),
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "riffra",
@@ -2234,12 +2265,41 @@ pub struct EffectAddArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum EffectCommand {
-    /// Insert a VST3 effect into a Track, Bus, or Master chain.
+    /// Insert a VST3 or native effect into a Track, Bus, or Master chain.
     Add(EffectAddArgs),
     /// Remove one effect device from a Track, Bus, or Master chain.
     Remove(EffectRemoveArgs),
     /// Reorder the effect devices on a Track, Bus, or Master chain to the supplied id order.
     Reorder(EffectReorderArgs),
+    /// Edit a native effect's mode or physical parameters.
+    Native {
+        #[command(subcommand)]
+        command: NativeEffectCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum NativeEffectCommand {
+    /// Apply one or more physical parameter values (or a same-family mode switch) in a single edit.
+    Set(NativeEffectSetArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct NativeEffectSetArgs {
+    #[command(flatten)]
+    pub owner: DeviceOwnerArgs,
+    /// Id of the native effect device to update.
+    #[arg(long)]
+    pub device_id: String,
+    /// JSON object mapping catalog parameter IDs to physical values (number, bool, or discrete label).
+    #[arg(long)]
+    pub params_json: String,
+    /// Optional native effect kind (`eq`, `compressor`, or `utility`) when switching modes.
+    #[arg(long)]
+    pub native_type: Option<String>,
+    /// Mode of a native effect that supports modes (e.g. `clean` for `compressor`).
+    #[arg(long, requires = "native_type")]
+    pub native_mode: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -4066,53 +4126,20 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
         },
         CliCommand::Effect { command } => match command {
             EffectCommand::Add(args) => {
-                let native = match args.native_type.as_deref() {
-                    Some("eq") => {
-                        if args.native_mode.is_some() {
-                            return Err(RequestError::Usage(
-                                "native effect 'eq' does not accept --native-mode".into(),
-                            ));
-                        }
-                        Some(NativeEffectAddSpec {
-                            effect_type: riffra_core::InternalEffectType::Eq,
+                let native = args
+                    .native_type
+                    .as_deref()
+                    .map(|kind| {
+                        Ok::<_, RequestError>(NativeEffectAddSpec {
+                            effect_type: parse_native_effect_type(
+                                kind,
+                                args.native_mode.as_deref(),
+                            )?,
                             name: args.native_name,
                             params: None,
                         })
-                    }
-                    Some("utility") => {
-                        if args.native_mode.is_some() {
-                            return Err(RequestError::Usage(
-                                "native effect 'utility' does not accept --native-mode".into(),
-                            ));
-                        }
-                        Some(NativeEffectAddSpec {
-                            effect_type: riffra_core::InternalEffectType::Utility,
-                            name: args.native_name,
-                            params: None,
-                        })
-                    }
-                    Some("compressor") => {
-                        let mode = match args.native_mode.as_deref().unwrap_or("clean") {
-                            "clean" => riffra_core::CompressorMode::Clean,
-                            other => {
-                                return Err(RequestError::Usage(format!(
-                                    "unknown compressor mode '{other}'"
-                                )));
-                            }
-                        };
-                        Some(NativeEffectAddSpec {
-                            effect_type: riffra_core::InternalEffectType::Compressor(mode),
-                            name: args.native_name,
-                            params: None,
-                        })
-                    }
-                    Some(other) => {
-                        return Err(RequestError::Usage(format!(
-                            "unknown native effect type '{other}' (expected eq, compressor, or utility)"
-                        )));
-                    }
-                    None => None,
-                };
+                    })
+                    .transpose()?;
                 Canonical::EffectAdd(EffectAddParams {
                     owner: args.owner.into_owner()?,
                     plugin_path: args.plugin_path,
@@ -4131,6 +4158,28 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 device_ids: id_list(args.device_ids, args.device_ids_json, "device-ids")?,
             })
             .into(),
+            EffectCommand::Native { command } => match command {
+                NativeEffectCommand::Set(args) => {
+                    let effect_type = args
+                        .native_type
+                        .as_deref()
+                        .map(|kind| parse_native_effect_type(kind, args.native_mode.as_deref()))
+                        .transpose()?;
+                    let params: std::collections::BTreeMap<
+                        String,
+                        riffra_core::InternalParamValue,
+                    > = serde_json::from_str(&args.params_json).map_err(|error| {
+                        RequestError::Usage(format!("invalid --params-json: {error}"))
+                    })?;
+                    Canonical::InternalEffectSet(InternalEffectSetParams {
+                        owner: args.owner.into_owner()?,
+                        device_id: args.device_id,
+                        effect_type,
+                        params,
+                    })
+                    .into()
+                }
+            },
         },
         CliCommand::Device { command } => match command {
             DeviceCommand::Bypass(args) => Canonical::DeviceBypass(DeviceBypassParams {

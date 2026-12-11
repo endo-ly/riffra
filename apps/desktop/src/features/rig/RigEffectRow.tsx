@@ -9,8 +9,11 @@ interface RigEffectRowProps {
   first: boolean;
   /** Whether the effect is the last of the chain and cannot move down. */
   last: boolean;
+  /** Whether inline parameters are expanded for a native effect. */
+  parametersOpen?: boolean;
   onBypass: () => void;
   onOpenEditor: () => void;
+  onToggleParameters?: () => void;
   /** Moves the effect by a signed offset in the chain. */
   onMove: (offset: number) => void;
   onRemove: () => void;
@@ -64,7 +67,7 @@ export function RigEffectRow(props: RigEffectRowProps) {
       >
         Bypass
       </button>
-      {effect.source.type === 'vst3' && (
+      {effect.source.type === 'vst3' ? (
         <button
           type="button"
           className={controls.iconButton}
@@ -74,6 +77,17 @@ export function RigEffectRow(props: RigEffectRowProps) {
           onClick={props.onOpenEditor}
         >
           <Icon name="maximize" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={controls.iconButton}
+          aria-label={`Edit ${effect.name} parameters`}
+          aria-expanded={props.parametersOpen ?? false}
+          title="Edit parameters"
+          onClick={props.onToggleParameters}
+        >
+          <Icon name="chevron" className={props.parametersOpen ? styles.up : styles.down} />
         </button>
       )}
     </div>

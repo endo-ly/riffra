@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Rig, Track } from '@/model/generated';
 import { formatGainDb, MIX_GAIN_DB } from '@/model/mix';
 import { selectWork } from '@/session/selectors';
@@ -8,6 +9,7 @@ import { ValueSlider } from '@/shared/ui/ValueSlider';
 import { useRigGain } from './hooks/useRigGain';
 import { inputChoices, inputLabel, monitoringTrack, movedEffectIds } from './model/rig';
 import { RigEffectRow } from './RigEffectRow';
+import { RigNativeParameterEditor } from './RigNativeParameterEditor';
 import styles from './RigDetail.module.css';
 
 const NO_TRACKS: readonly Track[] = [];
@@ -21,6 +23,7 @@ interface RigDetailProps {
 /** One rig's signal path: input, effects in order, then volume. */
 export function RigDetail({ rig, playing, onPickEffect }: RigDetailProps) {
   const rigStore = useSession((state) => state.rig);
+  const [expandedDeviceId, setExpandedDeviceId] = useState<string | null>(null);
   // A rig outlives the Project, so it is shown while no Project is loaded too.
   const tracks = useSession(
     (state) => state.project.boot?.canonical.session.arrangement.tracks ?? NO_TRACKS,
@@ -60,21 +63,35 @@ export function RigDetail({ rig, playing, onPickEffect }: RigDetailProps) {
             ))}
           </select>
         </li>
-        {rig.effects.map((effect, index) => (
-          <li key={effect.id} className={styles.stage} data-bypassed={effect.bypassed}>
-            <RigEffectRow
-              effect={effect}
-              first={index === 0}
-              last={index + 1 === rig.effects.length}
-              onBypass={() => void rigStore.setEffectBypassed(rig.id, effect.id, !effect.bypassed)}
-              onOpenEditor={() => void rigStore.openEditor(rig.id, effect.id)}
-              onMove={(offset) =>
-                void rigStore.moveEffect(rig.id, movedEffectIds(rig, index, offset))
-              }
-              onRemove={() => void rigStore.removeEffect(rig.id, effect.id)}
-            />
-          </li>
-        ))}
+        {rig.effects.map((effect, index) => {
+          const parametersOpen =
+            effect.source.type === 'internal' && expandedDeviceId === effect.id;
+          return (
+            <li key={effect.id} className={styles.stage} data-bypassed={effect.bypassed}>
+              <RigEffectRow
+                effect={effect}
+                first={index === 0}
+                last={index + 1 === rig.effects.length}
+                parametersOpen={parametersOpen}
+                onBypass={() =>
+                  void rigStore.setEffectBypassed(rig.id, effect.id, !effect.bypassed)
+                }
+                onOpenEditor={() => void rigStore.openEditor(rig.id, effect.id)}
+                onToggleParameters={() =>
+                  setExpandedDeviceId((current) => (current === effect.id ? null : effect.id))
+                }
+                onMove={(offset) =>
+                  void rigStore.moveEffect(rig.id, movedEffectIds(rig, index, offset))
+                }
+                onRemove={() => {
+                  if (expandedDeviceId === effect.id) setExpandedDeviceId(null);
+                  void rigStore.removeEffect(rig.id, effect.id);
+                }}
+              />
+              {parametersOpen && <RigNativeParameterEditor rigId={rig.id} effect={effect} />}
+            </li>
+          );
+        })}
         <li className={styles.add}>
           <button type="button" className={styles.addEffect} onClick={onPickEffect}>
             <Icon name="plus" /> Add Effect

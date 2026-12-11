@@ -249,6 +249,8 @@ describe('RigControl', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Compressor — Native effect' }));
     expect(await screen.findByText('Compressor')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Open Compressor editor' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Compressor parameters' }));
+    await waitFor(() => expect(api.calls).toContain('listRigEffectParameters'));
     fireEvent.click(screen.getByRole('button', { name: 'Open Reverb editor' }));
     fireEvent.click(screen.getByRole('button', { name: 'Remove Reverb' }));
     await waitFor(() => expect(screen.queryByText('Reverb')).not.toBeInTheDocument());

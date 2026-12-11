@@ -8,7 +8,7 @@
 
 namespace riffra {
 
-RigEngine::Use::Use(RigEngine& owner) noexcept : engine(owner) {
+RigEngine::Use::Use(const RigEngine& owner) noexcept : engine(owner) {
     engine.users.fetch_add(1, std::memory_order_seq_cst);
     current = engine.active.load(std::memory_order_seq_cst);
 }
@@ -127,6 +127,13 @@ std::uint64_t RigEngine::revision() {
     const Use use(*this);
     const auto* current = use.get();
     return current != nullptr ? current->projection.revision : 0;
+}
+
+std::vector<InternalEffectMeter> RigEngine::consumeInternalEffectMeters() const {
+    const Use use(*this);
+    const auto* current = use.get();
+    if (current == nullptr || current->chain == nullptr) return {};
+    return current->chain->consumeInternalEffectMeters();
 }
 
 bool RigEngine::monitorsInput() noexcept {

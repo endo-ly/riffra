@@ -506,6 +506,8 @@ control_commands! {
         RigEffectRemove = "rig.effect.remove" (RigDeviceParams) -> RigState, host;
         RigEffectMove = "rig.effect.move" (RigEffectReorderParams) -> RigState, host;
         RigEffectUpdate = "rig.effect.update" (RigDeviceBypassParams) -> RigState, host;
+        RigEffectNativeSet = "rig.effect.native.set" (RigEffectNativeSetParams) -> RigState, host;
+        RigEffectParameterList = "rig.effect.parameter.list" (RigDeviceParams) -> DeviceParameters, host;
         RigStart = "rig.start" (RigIdParams) -> RigState, host;
         RigStop = "rig.stop" (EmptyParams) -> RigState, host;
         RigEditorOpen = "rig.editor.open" (RigEditorOpenParams) -> Ok, host;

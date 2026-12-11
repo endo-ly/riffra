@@ -1,4 +1,4 @@
-import type { RigState } from '@/model/generated';
+import type { InternalEffectType, InternalParamValue, RigState } from '@/model/generated';
 import type { EffectAddSource } from '@/native/api/devices';
 import type { NativeApi } from '@/native/native-api';
 import { notify } from '@/shared/notify';
@@ -21,6 +21,12 @@ export interface RigSlice {
   removeEffect(rigId: string, deviceId: string): Promise<void>;
   moveEffect(rigId: string, orderedDeviceIds: string[]): Promise<void>;
   setEffectBypassed(rigId: string, deviceId: string, bypassed: boolean): Promise<void>;
+  setNativeEffectParams(
+    rigId: string,
+    deviceId: string,
+    params: Record<string, InternalParamValue>,
+    effectType?: InternalEffectType,
+  ): Promise<void>;
   start(rigId: string): Promise<void>;
   stop(): Promise<void>;
   openEditor(rigId: string, deviceId: string): Promise<void>;
@@ -79,6 +85,11 @@ export function createRigSlice(
     async setEffectBypassed(rigId, deviceId, bypassed) {
       await run('Bypass could not be changed', () =>
         api.setRigEffectBypassed(rigId, deviceId, bypassed),
+      );
+    },
+    async setNativeEffectParams(rigId, deviceId, params, effectType) {
+      await run('Effect parameters could not be saved', () =>
+        api.setRigNativeEffectParams(rigId, deviceId, params, effectType),
       );
     },
     async start(rigId) {

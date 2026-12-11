@@ -256,34 +256,15 @@ where
         params: std::collections::BTreeMap<String, crate::InternalParamValue>,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
-            let effect = session
-                .arrangement
-                .effects_mut(owner)?
-                .iter_mut()
-                .find(|device| device.id == device_id)
-                .ok_or_else(|| crate::DomainError::UnknownDevice {
+            let effects = session.arrangement.effects_mut(owner)?;
+            if !effects.iter().any(|device| device.id == device_id) {
+                return Err(crate::DomainError::UnknownDevice {
                     owner: owner.clone(),
                     device_id: device_id.to_owned(),
-                })?;
-            let internal = effect.as_internal_mut().ok_or_else(|| {
-                ApplicationError::InvalidCommand(
-                    "VST3 effects keep their parameters in the plugin".into(),
-                )
-            })?;
-            if let Some(effect_type) = effect_type
-                && effect_type != internal.effect_type
-            {
-                if !internal.effect_type.same_kind(effect_type) {
-                    return Err(ApplicationError::InvalidCommand(
-                        "native effect type cannot change its catalog family".into(),
-                    ));
                 }
-                internal.params.clear();
-                internal.effect_type = effect_type;
+                .into());
             }
-            internal.params.extend(params);
-            internal
-                .validate_and_normalize()
+            crate::domain::plugin::update_internal_effect(effects, device_id, effect_type, params)
                 .map_err(ApplicationError::InvalidCommand)?;
             session.arrangement.revision = session.arrangement.revision.saturating_add(1);
             Ok(())
