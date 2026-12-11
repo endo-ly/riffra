@@ -84,15 +84,6 @@ public:
     [[nodiscard]] effects::InternalGainReduction consumeGainReduction() noexcept override;
 
 private:
-    /// Musical position one control-grid head reads from the transport.
-    struct GridPosition final {
-        double bpm = 120.0;
-        double ppqPosition = 0.0;
-        std::int64_t samplePosition = 0;
-        bool transportPlaying = false;
-        bool hasTransport = false;
-    };
-
     InternalEffectRuntime(const NativeEffectSpec& device,
                           const effects::InternalEffectSpec& catalogSpec, double sampleRate,
                           int maximumBlockSize);
@@ -101,7 +92,7 @@ private:
         const juce::String& parameterId) const noexcept;
     void applyControlGrid(std::span<PluginParameterAutomation> automation,
                           std::int64_t timelineSample, bool playing) noexcept;
-    [[nodiscard]] GridPosition gridPositionAt(
+    [[nodiscard]] effects::EffectTransport gridPositionAt(
         std::int64_t sample, bool playing, const PluginTransportPosition* transport) const noexcept;
     /// Fills the delayed dry signal of `count` samples and advances the dry ring.
     void delayDry(const float* const* inputChannels, int inputChannelCount, int offset,

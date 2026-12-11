@@ -223,15 +223,14 @@ void InternalEffectRuntime::applyControlGrid(std::span<PluginParameterAutomation
                                   immediateMask);
 }
 
-InternalEffectRuntime::GridPosition InternalEffectRuntime::gridPositionAt(
+effects::EffectTransport InternalEffectRuntime::gridPositionAt(
     const std::int64_t sample, const bool playing,
     const PluginTransportPosition* transport) const noexcept {
-    GridPosition position;
+    effects::EffectTransport position;
     position.samplePosition = sample;
-    position.transportPlaying = playing;
+    position.playing = playing;
     if (transport == nullptr) return position;
     jassert(transport->timebase != nullptr);
-    if (transport->timebase == nullptr) return position;
     position.hasTransport = true;
     const auto& timebase = *transport->timebase;
     if (sample < 0) {
@@ -246,7 +245,6 @@ InternalEffectRuntime::GridPosition InternalEffectRuntime::gridPositionAt(
 
 void InternalEffectRuntime::delayDry(const float* const* inputChannels, const int inputChannelCount,
                                      const int offset, const int count) noexcept {
-    if (latency <= 0) return;
     auto* const* const ring = dryDelayRing.getArrayOfWritePointers();
     auto* const* const delayed = delayedDry.getArrayOfWritePointers();
     const auto ringSize = dryDelayRing.getNumSamples();
@@ -264,7 +262,6 @@ void InternalEffectRuntime::delayDry(const float* const* inputChannels, const in
 }
 
 void InternalEffectRuntime::clearDryDelay() noexcept {
-    if (latency <= 0) return;
     dryDelayRing.clear();
     delayedDry.clear();
     dryWriteIndex = 0;
@@ -298,7 +295,7 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
             applyControlGrid(automation, timelineSample + offset, playing);
         }
         const auto grid = gridPositionAt(timelineSample + offset, playing, transport);
-        delayDry(inputChannels, inputChannelCount, offset, segment);
+        if (latency > 0) delayDry(inputChannels, inputChannelCount, offset, segment);
         const auto fullyWet = segmentWetStart == 1.0 && segmentWetEnd == 1.0;
         const auto fullyDry = segmentWetStart == 0.0 && segmentWetEnd == 0.0;
         float* const* const rendered = fullyWet ? outputChannels : wetChannels;
@@ -332,11 +329,7 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
                                                  renderedChannels,
                                                  segment,
                                                  phase,
-                                                 grid.bpm,
-                                                 grid.ppqPosition,
-                                                 grid.samplePosition,
-                                                 grid.transportPlaying,
-                                                 grid.hasTransport};
+                                                 grid};
         processor->process(block);
         const auto wetValid = isFinite(rendered, renderedChannels, offset, segment);
         const auto dryValid =

@@ -581,6 +581,17 @@ private:
     return value - std::floor(value);
 }
 
+/// Musical position a native effect reads at a control-grid head.
+struct EffectTransport final {
+    double bpm = 120.0;
+    double ppqPosition = 0.0;
+    std::int64_t samplePosition = 0;
+    bool playing = false;
+    /// Whether a timeline supplied the position; false when the effect runs
+    /// without one.
+    bool hasTransport = false;
+};
+
 /// Low-frequency oscillator whose phase follows the transport.
 ///
 /// A synced oscillator counts its cycle in beats, an asynchronous one in hertz.
@@ -588,15 +599,6 @@ private:
 /// depends on the audio block size and an offline render reproduces a live one.
 class TempoSyncedLfo final {
 public:
-    /// Musical position of the control grid the oscillator runs at.
-    struct Transport final {
-        double bpm = 120.0;
-        double ppqPosition = 0.0;
-        std::int64_t samplePosition = 0;
-        bool playing = false;
-        bool hasTransport = false;
-    };
-
     void prepare(const double rate) noexcept {
         sampleRate = std::max(1.0, rate);
         reset();
@@ -622,7 +624,7 @@ public:
     }
 
     /// Aligns the phase to the transport at the head of one control grid.
-    void advanceControlGrid(const Transport& transport) noexcept {
+    void advanceControlGrid(const EffectTransport& transport) noexcept {
         discontinuity = false;
         const auto snap = std::exchange(snapWithoutCrossfade, false);
         const auto playing = transport.hasTransport && transport.playing;

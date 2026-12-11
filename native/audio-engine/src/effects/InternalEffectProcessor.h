@@ -6,6 +6,7 @@
 #include <span>
 #include <string_view>
 
+#include "InternalDspPrimitives.h"
 #include "InternalEffectCatalog.h"
 
 namespace riffra::effects {
@@ -41,13 +42,7 @@ struct InternalEffectBlock final {
     /// Offset of the first sample inside the absolute automation control grid.
     int controlPhase = 0;
     /// Musical position of the first sample of the block on a control-grid head.
-    double bpm = 120.0;
-    double ppqPosition = 0.0;
-    std::int64_t samplePosition = 0;
-    bool transportPlaying = false;
-    /// Whether a transport carried the musical position; false when the effect
-    /// runs without a timeline.
-    bool hasTransport = false;
+    EffectTransport transport;
 };
 
 /// Peak and average gain reduction of one block, in negative dB.

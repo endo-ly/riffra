@@ -216,7 +216,7 @@ TEST(InternalDspPrimitivesTest, TempoSyncedLfoFollowsTheTransportPhase) {
     TempoSyncedLfo lfo;
     lfo.prepare(kSampleRate);
     lfo.setTargets(true, 4.0, 1.0, 0.0);
-    TempoSyncedLfo::Transport transport;
+    EffectTransport transport;
     transport.hasTransport = true;
     transport.playing = true;
     transport.bpm = 120.0;
@@ -240,7 +240,7 @@ TEST(InternalDspPrimitivesTest, TempoSyncedLfoFlagsASeekAndStaysQuietAfterSilenc
     TempoSyncedLfo lfo;
     lfo.prepare(kSampleRate);
     lfo.setTargets(true, 4.0, 1.0, 0.0);
-    TempoSyncedLfo::Transport transport;
+    EffectTransport transport;
     transport.hasTransport = true;
     transport.playing = true;
     transport.bpm = 120.0;
@@ -268,7 +268,7 @@ TEST(InternalDspPrimitivesTest, TempoSyncedLfoIntegratesAFreeRateAndFlagsJumps) 
     TempoSyncedLfo lfo;
     lfo.prepare(kSampleRate);
     lfo.setTargets(false, 1.0, 1.0, 90.0);
-    TempoSyncedLfo::Transport transport;
+    EffectTransport transport;
     transport.hasTransport = true;
     transport.playing = true;
 
@@ -306,7 +306,7 @@ TEST(InternalDspPrimitivesTest, TempoSyncedLfoFreeRunsWhileStopped) {
     TempoSyncedLfo lfo;
     lfo.prepare(kSampleRate);
     lfo.setTargets(false, 1.0, 1.0, 0.0);
-    TempoSyncedLfo::Transport transport;
+    EffectTransport transport;
     transport.hasTransport = true;
     transport.playing = false;
 
