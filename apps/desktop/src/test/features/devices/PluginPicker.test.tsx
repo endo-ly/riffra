@@ -84,6 +84,17 @@ describe('PluginPicker', () => {
       nativeHeading.compareDocumentPosition(vst3Heading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(screen.queryByText('Instruments')).not.toBeInTheDocument();
+    const nativeEffectButtons = screen.getAllByRole('button', { name: / — Native effect$/ });
+    expect(nativeEffectButtons.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'EQ — Native effect',
+      'Compressor — Native effect',
+      'Utility — Native effect',
+      'Transient Shaper — Native effect',
+      'Filter — Native effect',
+      'Delay — Native effect',
+      'Phaser — Native effect',
+      'Flanger — Native effect',
+    ]);
     fireEvent.click(screen.getByRole('button', { name: 'Compressor — Native effect' }));
     expect(onSelectNativeEffect).toHaveBeenCalledWith({ kind: 'compressor', mode: 'clean' });
     fireEvent.click(screen.getByRole('button', { name: 'External Reverb — Example Vendor' }));
