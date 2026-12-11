@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "effects/InternalEffectRuntime.h"
+#include "plugins/PluginTransportPosition.h"
+#include "timeline/TimelineTimebase.h"
 
 namespace riffra::effects::test {
 
@@ -29,6 +31,21 @@ namespace riffra::effects::test {
             break;
         case InternalEffectKind::utility:
             projected.kind = InternalEffectKindSpec::utility;
+            break;
+        case InternalEffectKind::transient_shaper:
+            projected.kind = InternalEffectKindSpec::transient_shaper;
+            break;
+        case InternalEffectKind::filter:
+            projected.kind = InternalEffectKindSpec::filter;
+            break;
+        case InternalEffectKind::delay:
+            projected.kind = InternalEffectKindSpec::delay;
+            break;
+        case InternalEffectKind::phaser:
+            projected.kind = InternalEffectKindSpec::phaser;
+            break;
+        case InternalEffectKind::flanger:
+            projected.kind = InternalEffectKindSpec::flanger;
             break;
     }
     projected.mode = CompressorModeSpec::clean;
@@ -51,6 +68,16 @@ namespace riffra::effects::test {
             return "compressor";
         case InternalEffectKindSpec::utility:
             return "utility";
+        case InternalEffectKindSpec::transient_shaper:
+            return "transient_shaper";
+        case InternalEffectKindSpec::filter:
+            return "filter";
+        case InternalEffectKindSpec::delay:
+            return "delay";
+        case InternalEffectKindSpec::phaser:
+            return "phaser";
+        case InternalEffectKindSpec::flanger:
+            return "flanger";
     }
     return {};
 }
@@ -88,11 +115,12 @@ namespace riffra::effects::test {
 
 [[nodiscard]] inline std::unique_ptr<InternalEffectRuntime> makeRuntime(
     const InternalEffectTypeSpec& type, const double sampleRate, const int maximumBlockSize,
-    std::vector<double> values = {}) {
+    std::vector<double> values = {}, const bool bypassed = false) {
     if (values.empty()) values = defaultValues(type);
     juce::String error;
     auto runtime = InternalEffectRuntime::create(
-        nativeEffect("effect:test", type, std::move(values)), sampleRate, maximumBlockSize, error);
+        nativeEffect("effect:test", type, std::move(values), bypassed), sampleRate,
+        maximumBlockSize, error);
     jassert(runtime != nullptr && error.isEmpty());
     return runtime;
 }
@@ -166,11 +194,20 @@ struct StereoBuffer final {
     return buffer;
 }
 
+/// Transport of one sample on a prepared timeline.
+[[nodiscard]] inline PluginTransportPosition timelineTransport(const TimelineTimebase& timebase,
+                                                               const double sampleRate,
+                                                               const std::int64_t sample,
+                                                               const bool playing) {
+    return timebase.transportAt(sample, sampleRate, playing, false, false, 0.0, 0.0);
+}
+
 /// Renders `input` through one effect in blocks of `blockSize`.
 [[nodiscard]] inline StereoBuffer render(InternalEffectRuntime& effect, const StereoBuffer& input,
                                          const int blockSize,
                                          const std::span<PluginParameterAutomation> automation = {},
-                                         const std::int64_t startSample = 0) {
+                                         const std::int64_t startSample = 0,
+                                         const PluginTransportPosition* transport = nullptr) {
     StereoBuffer output(input.size());
     const auto renderRange = [&](const std::size_t from, const std::size_t to) {
         for (auto offset = from; offset < to;) {
@@ -181,7 +218,7 @@ struct StereoBuffer final {
                                                 output.right.data() + offset};
             effect.process(inputs.data(), 2, nullptr, 0, outputs.data(), 2, count, nullptr,
                            automation, startSample + static_cast<std::int64_t>(offset), true,
-                           nullptr);
+                           transport);
             offset += static_cast<std::size_t>(count);
         }
     };

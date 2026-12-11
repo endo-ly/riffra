@@ -110,7 +110,16 @@ struct Vst3EffectSpec final {
 };
 
 /// Family of a native effect.
-enum class InternalEffectKindSpec { eq, compressor, utility };
+enum class InternalEffectKindSpec {
+    eq,
+    compressor,
+    utility,
+    transient_shaper,
+    filter,
+    delay,
+    phaser,
+    flanger,
+};
 
 /// Detection and gain law of the native compressor.
 enum class CompressorModeSpec { clean };
@@ -148,9 +157,19 @@ inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
         case InternalEffectKindSpec::eq:
             return "internal:eq";
         case InternalEffectKindSpec::compressor:
-            return "internal:compressor:clean";
+            return "internal:compressor";
         case InternalEffectKindSpec::utility:
             return "internal:utility";
+        case InternalEffectKindSpec::transient_shaper:
+            return "internal:transient_shaper";
+        case InternalEffectKindSpec::filter:
+            return "internal:filter";
+        case InternalEffectKindSpec::delay:
+            return "internal:delay";
+        case InternalEffectKindSpec::phaser:
+            return "internal:phaser";
+        case InternalEffectKindSpec::flanger:
+            return "internal:flanger";
     }
     return "internal:unknown";
 }

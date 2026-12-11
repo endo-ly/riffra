@@ -4,7 +4,12 @@
 #include <cmath>
 
 #include "CompressorProcessor.h"
+#include "DelayProcessor.h"
 #include "EqProcessor.h"
+#include "FilterProcessor.h"
+#include "FlangerProcessor.h"
+#include "PhaserProcessor.h"
+#include "TransientShaperProcessor.h"
 #include "UtilityProcessor.h"
 
 namespace riffra::effects {
@@ -21,6 +26,21 @@ namespace {
             break;
         case InternalEffectKindSpec::utility:
             result.kind = InternalEffectKind::utility;
+            break;
+        case InternalEffectKindSpec::transient_shaper:
+            result.kind = InternalEffectKind::transient_shaper;
+            break;
+        case InternalEffectKindSpec::filter:
+            result.kind = InternalEffectKind::filter;
+            break;
+        case InternalEffectKindSpec::delay:
+            result.kind = InternalEffectKind::delay;
+            break;
+        case InternalEffectKindSpec::phaser:
+            result.kind = InternalEffectKind::phaser;
+            break;
+        case InternalEffectKindSpec::flanger:
+            result.kind = InternalEffectKind::flanger;
             break;
     }
     result.mode = CompressorMode::clean;
@@ -41,6 +61,16 @@ std::unique_ptr<InternalEffectProcessor> createProcessor(const InternalEffectSpe
             return std::make_unique<CompressorProcessor>();
         case InternalEffectKind::utility:
             return std::make_unique<UtilityProcessor>();
+        case InternalEffectKind::transient_shaper:
+            return std::make_unique<TransientShaperProcessor>();
+        case InternalEffectKind::filter:
+            return std::make_unique<FilterProcessor>();
+        case InternalEffectKind::delay:
+            return std::make_unique<DelayProcessor>();
+        case InternalEffectKind::phaser:
+            return std::make_unique<PhaserProcessor>();
+        case InternalEffectKind::flanger:
+            return std::make_unique<FlangerProcessor>();
     }
     return nullptr;
 }

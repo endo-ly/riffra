@@ -241,26 +241,30 @@ bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
     juce::String kind;
     ContractReader tagReader(value, path, {"kind"}, error);
     if (!tagReader.string("kind", kind)) return false;
-    if (kind == "eq") {
-        if (!tagReader.finish()) return false;
-        output.kind = InternalEffectKindSpec::eq;
+    if (kind == "compressor") {
+        ContractReader reader(value, path, {"kind", "mode"}, error);
+        juce::String ignoredKind;
+        juce::String mode;
+        if (!reader.string("kind", ignoredKind) || !reader.string("mode", mode) || !reader.finish())
+            return false;
+        if (mode != "clean") return fail(error, child(path, "mode"), unknownValue(mode));
+        output.kind = InternalEffectKindSpec::compressor;
+        output.mode = CompressorModeSpec::clean;
         return true;
     }
-    if (kind == "utility") {
+    const auto acceptModeLess = [&](const InternalEffectKindSpec decoded) {
         if (!tagReader.finish()) return false;
-        output.kind = InternalEffectKindSpec::utility;
+        output.kind = decoded;
         return true;
-    }
-    if (kind != "compressor") return fail(error, child(path, "kind"), unknownValue(kind));
-    ContractReader reader(value, path, {"kind", "mode"}, error);
-    juce::String ignoredKind;
-    juce::String mode;
-    if (!reader.string("kind", ignoredKind) || !reader.string("mode", mode) || !reader.finish())
-        return false;
-    if (mode != "clean") return fail(error, child(path, "mode"), unknownValue(mode));
-    output.kind = InternalEffectKindSpec::compressor;
-    output.mode = CompressorModeSpec::clean;
-    return true;
+    };
+    if (kind == "eq") return acceptModeLess(InternalEffectKindSpec::eq);
+    if (kind == "utility") return acceptModeLess(InternalEffectKindSpec::utility);
+    if (kind == "transient_shaper") return acceptModeLess(InternalEffectKindSpec::transient_shaper);
+    if (kind == "filter") return acceptModeLess(InternalEffectKindSpec::filter);
+    if (kind == "delay") return acceptModeLess(InternalEffectKindSpec::delay);
+    if (kind == "phaser") return acceptModeLess(InternalEffectKindSpec::phaser);
+    if (kind == "flanger") return acceptModeLess(InternalEffectKindSpec::flanger);
+    return fail(error, child(path, "kind"), unknownValue(kind));
 }
 
 bool decodeEffectDevice(const juce::var& value, const juce::String& path, EffectDeviceSpec& output,
