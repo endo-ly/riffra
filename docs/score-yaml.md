@@ -562,6 +562,10 @@ instruments:
         native:
           type: eq
           params: { hpf_enabled: true, hpf_hz: 90, band2_hz: 320, band2_gain_db: -2.5 }
+      - id: vocal-shape
+        native:
+          type: transient_shaper
+          params: { attack: 35, sustain: -20 }
       - id: vocal-comp
         native:
           type: compressor
@@ -576,18 +580,35 @@ instruments:
             sc_hpf_hz: 100
             makeup_db: 2.0
             mix: 85
+      - id: vocal-sweep
+        native:
+          type: filter
+          params: { filter_type: low_pass, slope: 24, cutoff_hz: 1200, resonance: 35, drive_db: 6 }
       - id: widen
         native:
           type: utility
           params: { width: 120, mono_bass_enabled: true, mono_below_hz: 120 }
+      - id: vocal-space
+        native:
+          type: delay
+          params:
+            routing: ping_pong
+            sync: true
+            note_division: 1/8d
+            feedback: 40
+            hp_hz: 250
+            lp_hz: 4500
+            ducking: 55
+            mix: 25
 ```
 
 BusとMasterでは `mix.buses.<id>.effects` と `mix.master.effects` に同じ形で並べる。
 
 - `vst3` と `native` の同時指定・両方省略はエラー。
-- `native` は `type`、任意の `mode`、任意の `params` を持つ。`type` は `eq`・`compressor`・`utility`。モードを持つのは `compressor` だけで、`mode` は `clean`（省略時 `clean`）を受理し、モードを持たないエフェクトへの `mode` 指定はエラー。
+- `native` は `type`、任意の `mode`、任意の `params` を持つ。`type` は `eq`・`compressor`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`。モードを持つのは `compressor` だけで、`mode` は `clean`（省略時 `clean`）を受理し、モードを持たないエフェクトへの `mode` 指定はエラー。
 - `params` は安定パラメータ ID から物理値への対応。省略したパラメータはカタログの既定値になる（`eq` の既定値は完全なフラット）。未定義の ID、型不一致、非有限値、範囲外の数値、未登録の離散ラベルはエラー。
-- 内蔵エフェクトの値は物理単位（Hz・dB・ms・%・比率・Q）で書く。離散パラメータはラベル文字列で書き、YAML 数値を書いた場合（`hpf_slope: 24`）は配列インデックスではなく `"24"` のラベルとして照合する。
+- 内蔵エフェクトの値は物理単位（Hz・dB・ms・%・比率・Q・度）で書く。離散パラメータはラベル文字列で書き（`filter_type: low_pass`、`note_division: 1/8d`）、YAML 数値を書いた場合（`hpf_slope: 24`、`stages: 6`）は配列インデックスではなく `"24"` のラベルとして照合する。
+- `delay` のルーティングは `mode` と区別するため `routing`（`stereo` / `ping_pong`）で指定する。
 - `vst3` は対象プラグインと状態を指定する（7.3 の `source.vst3` と同じ項目）。
 
 ## 8. 演奏イベント・マクロ・奏法制御
