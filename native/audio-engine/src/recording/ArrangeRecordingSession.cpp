@@ -315,16 +315,17 @@ juce::File ArrangeRecordingSession::prepareRawForReading(const juce::String& tra
     return found->audio->flushRaw();
 }
 
-std::vector<std::pair<std::uint64_t, std::uint64_t>> ArrangeRecordingSession::getRawSegmentRanges(
+std::vector<CapturedSegment> ArrangeRecordingSession::getRawSegments(
     const juce::String& trackId) noexcept {
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> result;
+    std::vector<CapturedSegment> result;
     auto* found = findTrack(trackId);
     if (found == nullptr) return result;
     result.reserve(found->captureSegmentCount);
     for (std::size_t i = 0; i < found->captureSegmentCount; ++i) {
         const auto& segment = found->captureSegments[i];
         if (segment.rawFileEndSample > segment.rawFileStartSample)
-            result.emplace_back(segment.rawFileStartSample, segment.rawFileEndSample);
+            result.push_back({segment.rawFileStartSample, segment.rawFileEndSample,
+                              static_cast<std::int64_t>(segment.timelineStartSample)});
     }
     return result;
 }

@@ -431,7 +431,8 @@ private:
     void finishTransportFade(PreparedTimeline& timeline) noexcept;
     bool generateProcessedVariants(double sampleRate, int blockSize,
                                    const std::vector<OfflineRecordingTrack>& tracks,
-                                   ArrangementCaptureSink* sink, juce::String& error,
+                                   const TimelineTimebase& timebase, ArrangementCaptureSink* sink,
+                                   juce::String& error,
                                    const ProcessingProgressCallback& progress) noexcept;
     [[nodiscard]] static InstrumentProcessContext instrumentProcessContext(
         const PreparedTimeline& timeline, std::int64_t rangeStart, bool playing) noexcept;
@@ -479,6 +480,8 @@ private:
     std::vector<OfflineRecordingTrack> finalizedRecordingTracks;
     double finalizedRecordingSampleRate = 0.0;
     int finalizedRecordingBlockSize = 0;
+    /// Tempo map the finalized takes were recorded against.
+    TimelineTimebase finalizedRecordingTimebase;
     std::function<void(std::uint64_t)> projectBoundaryCallback;
 };
 

@@ -116,22 +116,8 @@ struct PreparedTimeline final {
 
     [[nodiscard]] PluginTransportPosition transportAt(std::int64_t sample,
                                                       bool playing) const noexcept {
-        sample = std::max<std::int64_t>(0, sample);
-        const auto tick = timebase.sampleToExactTick(sample, outputSampleRate);
-        const auto meter = timebase.meterAt(tick);
-        const auto ppq = static_cast<double>(timebase.ppq);
-        return {sample,
-                outputSampleRate,
-                tick / ppq,
-                timebase.tempoAt(static_cast<std::uint64_t>(tick)),
-                meter.barStartTick / ppq,
-                meter.numerator,
-                meter.denominator,
-                playing,
-                playing && recording,
-                loopEnabled,
-                loopStartPpq,
-                loopEndPpq};
+        return timebase.transportAt(sample, outputSampleRate, playing, recording, loopEnabled,
+                                    loopStartPpq, loopEndPpq);
     }
 
     /// Starts automation read on every plugin bound by a lane. Native effects

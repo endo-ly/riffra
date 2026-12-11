@@ -29,6 +29,7 @@ RealtimeRequest TimelineEngine::startRecording(const int countInBeats, juce::Str
         finalizedRecordingTracks.clear();
         finalizedRecordingSampleRate = 0.0;
         finalizedRecordingBlockSize = 0;
+        finalizedRecordingTimebase = {};
     }
     return RealtimeRequest::accepted;
 }
@@ -93,10 +94,12 @@ bool TimelineEngine::finalizeRecording(juce::String& error) {
     finalizedRecordingTracks.clear();
     finalizedRecordingSampleRate = 0.0;
     finalizedRecordingBlockSize = 0;
+    finalizedRecordingTimebase = {};
     if (controlRecordingSink == nullptr) return true;
     visitActiveGraph(false, [this](const PreparedTimeline& graph, const RealtimeFrame&) {
         finalizedRecordingSampleRate = graph.outputSampleRate;
         finalizedRecordingBlockSize = graph.preparedBlockSize;
+        finalizedRecordingTimebase = graph.timebase;
         finalizedRecordingTracks.reserve(graph.tracks.size());
         for (const auto& track : graph.tracks) {
             if (track->runtime->instrumentTrack || !track->runtime->armed) continue;
@@ -123,6 +126,7 @@ bool TimelineEngine::finalizeRecording(juce::String& error) {
     finalizedRecordingTracks.clear();
     finalizedRecordingSampleRate = 0.0;
     finalizedRecordingBlockSize = 0;
+    finalizedRecordingTimebase = {};
     return false;
 }
 
@@ -133,23 +137,27 @@ bool TimelineEngine::processFinalizedRecording(
     std::vector<OfflineRecordingTrack> tracks;
     double sampleRate;
     int blockSize;
+    TimelineTimebase timebase;
     {
         const std::lock_guard lock(finalizedRecordingMutex);
         sampleRate = finalizedRecordingSampleRate;
         blockSize = finalizedRecordingBlockSize;
+        timebase = finalizedRecordingTimebase;
         tracks = std::move(finalizedRecordingTracks);
         finalizedRecordingSampleRate = 0.0;
         finalizedRecordingBlockSize = 0;
+        finalizedRecordingTimebase = {};
     }
     const auto generated =
-        generateProcessedVariants(sampleRate, blockSize, tracks, sink, error, progress);
+        generateProcessedVariants(sampleRate, blockSize, tracks, timebase, sink, error, progress);
     return generated && recordingCapture->captureErrors() == 0;
 }
 
 bool TimelineEngine::generateProcessedVariants(
     const double sampleRate, const int preparedBlockSize,
-    const std::vector<OfflineRecordingTrack>& tracks, ArrangementCaptureSink* const sink,
-    juce::String& error, const ProcessingProgressCallback& progress) noexcept {
+    const std::vector<OfflineRecordingTrack>& tracks, const TimelineTimebase& timebase,
+    ArrangementCaptureSink* const sink, juce::String& error,
+    const ProcessingProgressCallback& progress) noexcept {
     if (sink == nullptr || sampleRate <= 0.0) return true;
     const auto blockSize = std::max(1, preparedBlockSize);
     juce::AudioFormatManager formatReader;
@@ -159,7 +167,7 @@ bool TimelineEngine::generateProcessedVariants(
         const auto rawFile = sink->prepareRawForReading(track.id);
         if (rawFile == juce::File{}) continue;
         if (progress) progress();
-        const auto segments = sink->getRawSegmentRanges(track.id);
+        const auto segments = sink->getRawSegments(track.id);
         if (segments.empty()) continue;
         // Open the flushed raw file as a stream so that non-.wav extensions
         // (e.g. .partial) are accepted by the AudioFormatManager readers.
@@ -209,14 +217,16 @@ bool TimelineEngine::generateProcessedVariants(
             return false;
         }
         const auto delay = static_cast<int>(std::max<std::int64_t>(0, totalDelay));
-        for (const auto& [segStart, segEnd] : segments) {
-            const auto segmentLength = segEnd - segStart;
+        for (const auto& segment : segments) {
+            const auto segmentLength = segment.rawEndSample - segment.rawStartSample;
             if (segmentLength > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
                 error = "Recorded audio segment is too large for offline processing.";
                 return false;
             }
             const auto segmentSamples = static_cast<int>(segmentLength);
             if (segmentSamples <= 0) continue;
+            const auto segStart = static_cast<std::int64_t>(segment.rawStartSample);
+            auto timelineSample = segment.timelineStartSample;
             offlineEffects.reset();
             offlineAlignment.reset();
             juce::AudioBuffer<float> blockBuffer(2, blockSize);
@@ -267,9 +277,12 @@ bool TimelineEngine::generateProcessedVariants(
                         return false;
                     }
                 }
+                const auto transport =
+                    timebase.transportAt(timelineSample, sampleRate, true, false, false, 0.0, 0.0);
                 offlineEffects.process(blockBuffer.getArrayOfReadPointers(), 2,
                                        processedBlock.getArrayOfWritePointers(), 2, count, nullptr,
-                                       {}, 0, false, &offlineAlignment);
+                                       {}, timelineSample, true, &offlineAlignment, &transport);
+                timelineSample += count;
                 if (!consumeProcessedBlock(count)) return false;
                 if (progress) progress();
                 remaining -= count;
@@ -280,9 +293,12 @@ bool TimelineEngine::generateProcessedVariants(
                 const auto count = blockSize;
                 blockBuffer.clear();
                 offlineEffects.clearSidechainBuffers();
+                const auto transport =
+                    timebase.transportAt(timelineSample, sampleRate, true, false, false, 0.0, 0.0);
                 offlineEffects.process(blockBuffer.getArrayOfReadPointers(), 2,
                                        processedBlock.getArrayOfWritePointers(), 2, count, nullptr,
-                                       {}, 0, false, &offlineAlignment);
+                                       {}, timelineSample, true, &offlineAlignment, &transport);
+                timelineSample += count;
                 if (!consumeProcessedBlock(count)) return false;
                 if (progress) progress();
             }

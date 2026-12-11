@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "contract/ExecutionGraph.h"
+#include "plugins/PluginTransportPosition.h"
 
 namespace riffra {
 
@@ -52,6 +53,31 @@ struct TimelineTimebase final {
             return static_cast<double>(point.tick) + remaining * ticksPerSecond;
         }
         return 0.0;
+    }
+
+    /// Transport position of one sample of this timebase.
+    [[nodiscard]] PluginTransportPosition transportAt(const std::int64_t sample,
+                                                      const double sampleRate, const bool playing,
+                                                      const bool recording, const bool looping,
+                                                      const double loopStartPpq,
+                                                      const double loopEndPpq) const noexcept {
+        const auto position = std::max<std::int64_t>(0, sample);
+        const auto tick = sampleToExactTick(position, sampleRate);
+        const auto meter = meterAt(tick);
+        const auto quarterNotes = static_cast<double>(ppq);
+        return {position,
+                sampleRate,
+                tick / quarterNotes,
+                tempoAt(static_cast<std::uint64_t>(tick)),
+                meter.barStartTick / quarterNotes,
+                meter.numerator,
+                meter.denominator,
+                playing,
+                playing && recording,
+                looping,
+                loopStartPpq,
+                loopEndPpq,
+                this};
     }
 
     [[nodiscard]] double tempoAt(const std::uint64_t tick) const noexcept {
