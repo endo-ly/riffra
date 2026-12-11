@@ -446,11 +446,12 @@ private:
 ///
 /// Storage is 32-bit float so a four second line stays small, while the cubic
 /// Hermite interpolation runs in double precision. The reachable delay starts
-/// two frames behind the write cursor, the first position whose interpolation
-/// window is entirely written.
+/// one frame behind the newest frame; taps older than the written history read
+/// silence.
 class FractionalDelayLine final {
 public:
     /// Allocates `maximumDelaySamples` reachable frames for both channels.
+    /// `maximumDelaySamples` must be positive.
     void prepare(int maximumDelaySamples);
 
     /// Zeroes the history and the pending-activity record.
@@ -700,8 +701,9 @@ private:
 };
 
 inline void FractionalDelayLine::prepare(const int maximumDelaySamples) {
-    maximumDelay = std::max(2, maximumDelaySamples);
-    length = static_cast<std::size_t>(maximumDelay) + 2;
+    maximumDelay = maximumDelaySamples;
+    // The window of the largest delay reaches two frames past it.
+    length = static_cast<std::size_t>(maximumDelay) + 3;
     for (auto& channel : frames) channel.assign(length, 0.0f);
     clear();
 }
@@ -714,7 +716,6 @@ inline void FractionalDelayLine::clear() noexcept {
 }
 
 inline void FractionalDelayLine::write(const float left, const float right) noexcept {
-    if (length == 0) return;
     frames[0][writeIndex] = left;
     frames[1][writeIndex] = right;
     if (std::abs(left) > kDelaySignalFloor) lastLoudFrame[0] = written;
@@ -725,7 +726,7 @@ inline void FractionalDelayLine::write(const float left, const float right) noex
 
 inline float FractionalDelayLine::sampleAt(const int channel,
                                            const std::int64_t distance) const noexcept {
-    if (distance < 0 || distance >= written) return 0.0f;
+    if (distance >= written) return 0.0f;
     const auto newest = static_cast<std::int64_t>(writeIndex == 0 ? length - 1 : writeIndex - 1);
     const auto index = newest - distance;
     return frames[channel][static_cast<std::size_t>(
@@ -734,8 +735,7 @@ inline float FractionalDelayLine::sampleAt(const int channel,
 
 inline float FractionalDelayLine::read(const int channel,
                                        const double delaySamples) const noexcept {
-    if (length == 0) return 0.0f;
-    const auto delay = std::clamp(delaySamples, 2.0, static_cast<double>(maximumDelay));
+    const auto delay = std::clamp(delaySamples, 1.0, static_cast<double>(maximumDelay));
     const auto whole = static_cast<std::int64_t>(std::floor(delay));
     const auto offset = 1.0 - (delay - static_cast<double>(whole));
     // The interpolation window of a position `whole + offset` frames behind the

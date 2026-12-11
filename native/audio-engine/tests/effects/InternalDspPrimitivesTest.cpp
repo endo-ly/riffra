@@ -77,17 +77,23 @@ TEST(InternalDspPrimitivesTest, FractionalDelayLineReadsWholeAndInterpolatedFram
     // Arrange
     FractionalDelayLine line;
     line.prepare(64);
-    for (int index = 0; index < 32; ++index) line.write(static_cast<float>(index), 0.0f);
+    for (int index = 0; index < 128; ++index) line.write(static_cast<float>(index), 0.0f);
 
-    // Act / Assert
-    EXPECT_FLOAT_EQ(line.read(0, 2.0), 29.0f);
-    EXPECT_FLOAT_EQ(line.read(0, 5.0), 26.0f);
-    // A linear ramp is reproduced exactly by the cubic interpolation.
-    EXPECT_NEAR(line.read(0, 4.5), 26.5, 1.0e-5);
-    EXPECT_NEAR(line.read(0, 10.25), 20.75, 1.0e-5);
-    // The interpolation window never reaches past the newest frame.
-    EXPECT_FLOAT_EQ(line.read(0, 1.0), 29.0f);
-    EXPECT_FLOAT_EQ(line.read(0, 1'000.0), 0.0f);
+    // Act / Assert: the newest frame is 127, and a linear ramp is reproduced
+    // exactly by the cubic interpolation.
+    EXPECT_FLOAT_EQ(line.read(0, 1.0), 126.0f);
+    EXPECT_FLOAT_EQ(line.read(0, 2.0), 125.0f);
+    EXPECT_NEAR(line.read(0, 4.5), 122.5, 1.0e-5);
+    EXPECT_NEAR(line.read(0, 10.25), 116.75, 1.0e-5);
+    // The whole interpolation window of the largest delay is still stored.
+    EXPECT_FLOAT_EQ(line.read(0, 64.0), 63.0f);
+    EXPECT_NEAR(line.read(0, 63.5), 63.5, 1.0e-5);
+
+    // A delay reaching past the written history reads silence.
+    FractionalDelayLine shortLine;
+    shortLine.prepare(64);
+    for (int index = 0; index < 4; ++index) shortLine.write(static_cast<float>(index), 0.0f);
+    EXPECT_FLOAT_EQ(shortLine.read(0, 16.0), 0.0f);
 }
 
 TEST(InternalDspPrimitivesTest, FractionalDelayLineReportsItsRemainingSignal) {
