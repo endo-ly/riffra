@@ -2217,7 +2217,7 @@ pub struct EffectAddArgs {
         required_unless_present_any = ["plugin_path", "native_type"]
     )]
     pub plugin_id: Option<String>,
-    /// Native effect kind (`eq`, `compressor`, or `utility`).
+    /// Native effect kind from the built-in catalog (e.g. `eq`, `compressor`, or `delay`).
     #[arg(
         long,
         conflicts_with_all = ["plugin_path", "plugin_id"],
@@ -2263,7 +2263,7 @@ pub struct NativeEffectSetArgs {
     /// JSON object mapping catalog parameter IDs to physical values (number, bool, or discrete label).
     #[arg(long)]
     pub params_json: String,
-    /// Optional native effect kind (`eq`, `compressor`, or `utility`) when switching modes.
+    /// Optional native effect kind from the built-in catalog (e.g. `eq`, `compressor`, or `delay`) when switching modes.
     #[arg(long)]
     pub native_type: Option<String>,
     /// Mode of a native effect that supports modes (e.g. `clean` for `compressor`).
@@ -5289,6 +5289,82 @@ mod tests {
             json!({ "sidechainSendId": "sidechain-send:1" })
         );
         assert_eq!(sidechain_list.name, "mixer.sidechain.list");
+    }
+
+    #[test]
+    fn effect_commands_resolve_native_effect_kinds_from_the_catalog() {
+        // Arrange
+        let kinds = ["transient_shaper", "filter", "delay", "phaser", "flanger"];
+
+        // Act / Assert
+        for kind in kinds {
+            let add = wire(
+                Cli::try_parse_from([
+                    "riffra",
+                    "effect",
+                    "add",
+                    "--track-id",
+                    "track:1",
+                    "--native-type",
+                    kind,
+                ])
+                .unwrap(),
+            );
+            assert_eq!(add.name, "effect.add");
+            assert_eq!(
+                add.params["native"],
+                json!({"effectType": {"kind": kind}, "name": null, "params": null})
+            );
+
+            let set = wire(
+                Cli::try_parse_from([
+                    "riffra",
+                    "effect",
+                    "native",
+                    "set",
+                    "--master",
+                    "--device-id",
+                    "device:1",
+                    "--native-type",
+                    kind,
+                    "--params-json",
+                    r#"{"mix":50}"#,
+                ])
+                .unwrap(),
+            );
+            assert_eq!(set.name, "effect.native.set");
+            assert_eq!(set.params["effectType"], json!({"kind": kind}));
+            assert_eq!(set.params["params"], json!({"mix": 50.0}));
+        }
+
+        // Act / Assert: an unregistered kind and a mode on a kind without modes
+        // fail before a request is built
+        let unknown = Cli::try_parse_from([
+            "riffra",
+            "effect",
+            "add",
+            "--track-id",
+            "track:1",
+            "--native-type",
+            "reverb",
+        ])
+        .unwrap()
+        .request();
+        let mode = Cli::try_parse_from([
+            "riffra",
+            "effect",
+            "add",
+            "--track-id",
+            "track:1",
+            "--native-type",
+            "delay",
+            "--native-mode",
+            "clean",
+        ])
+        .unwrap()
+        .request();
+        assert!(unknown.is_err());
+        assert!(mode.is_err());
     }
 
     #[test]
