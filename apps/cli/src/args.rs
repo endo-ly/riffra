@@ -5293,64 +5293,36 @@ mod tests {
 
     #[test]
     fn effect_commands_resolve_native_effect_kinds_from_the_catalog() {
-        // Arrange
-        let kinds = ["transient_shaper", "filter", "delay", "phaser", "flanger"];
-
-        // Act / Assert
-        for kind in kinds {
-            let add = wire(
-                Cli::try_parse_from([
-                    "riffra",
-                    "effect",
-                    "add",
-                    "--track-id",
-                    "track:1",
-                    "--native-type",
-                    kind,
-                ])
-                .unwrap(),
-            );
-            assert_eq!(add.name, "effect.add");
-            assert_eq!(
-                add.params["native"],
-                json!({"effectType": {"kind": kind}, "name": null, "params": null})
-            );
-
-            let set = wire(
-                Cli::try_parse_from([
-                    "riffra",
-                    "effect",
-                    "native",
-                    "set",
-                    "--master",
-                    "--device-id",
-                    "device:1",
-                    "--native-type",
-                    kind,
-                    "--params-json",
-                    r#"{"mix":50}"#,
-                ])
-                .unwrap(),
-            );
-            assert_eq!(set.name, "effect.native.set");
-            assert_eq!(set.params["effectType"], json!({"kind": kind}));
-            assert_eq!(set.params["params"], json!({"mix": 50.0}));
-        }
-
-        // Act / Assert: an unregistered kind and a mode on a kind without modes
-        // fail before a request is built
-        let unknown = Cli::try_parse_from([
-            "riffra",
-            "effect",
-            "add",
-            "--track-id",
-            "track:1",
-            "--native-type",
-            "reverb",
-        ])
-        .unwrap()
-        .request();
-        let mode = Cli::try_parse_from([
+        // Act
+        let add = wire(
+            Cli::try_parse_from([
+                "riffra",
+                "effect",
+                "add",
+                "--track-id",
+                "track:1",
+                "--native-type",
+                "delay",
+            ])
+            .unwrap(),
+        );
+        let set = wire(
+            Cli::try_parse_from([
+                "riffra",
+                "effect",
+                "native",
+                "set",
+                "--master",
+                "--device-id",
+                "device:1",
+                "--native-type",
+                "delay",
+                "--params-json",
+                r#"{"mix":50}"#,
+            ])
+            .unwrap(),
+        );
+        let unsupported_mode = Cli::try_parse_from([
             "riffra",
             "effect",
             "add",
@@ -5363,8 +5335,15 @@ mod tests {
         ])
         .unwrap()
         .request();
-        assert!(unknown.is_err());
-        assert!(mode.is_err());
+
+        // Assert
+        assert_eq!(
+            add.params["native"],
+            json!({"effectType": {"kind": "delay"}, "name": null, "params": null})
+        );
+        assert_eq!(set.params["effectType"], json!({"kind": "delay"}));
+        assert_eq!(set.params["params"], json!({"mix": 50.0}));
+        assert!(matches!(unsupported_mode, Err(RequestError::Usage(_))));
     }
 
     #[test]

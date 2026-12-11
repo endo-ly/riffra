@@ -1380,7 +1380,7 @@ mod tests {
                 "owner": {"kind": "track", "id": "track:1"},
                 "native": {
                     "effectType": {"kind": "delay"},
-                    "params": {"routing": "ping_pong", "noteDivision": "1/8d"}
+                    "params": {"routing": "ping_pong", "note_division": "1/8d"}
                 }
             }
         });
@@ -1407,7 +1407,7 @@ mod tests {
         );
         assert_eq!(
             decoded["params"]["native"]["params"],
-            json!({"routing": "ping_pong", "noteDivision": "1/8d"})
+            json!({"routing": "ping_pong", "note_division": "1/8d"})
         );
     }
 
