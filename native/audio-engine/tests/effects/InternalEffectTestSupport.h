@@ -113,6 +113,16 @@ namespace riffra::effects::test {
     return catalog.parameters.size();
 }
 
+/// Projection value that selects the choice carrying `value`.
+[[nodiscard]] inline double choiceForValue(const InternalEffectTypeSpec& type,
+                                           const std::string& id, const double value) {
+    const auto& parameter = effectSpec(type).parameters[parameterIndex(type, id)];
+    for (std::size_t index = 0; index < parameter.choiceCount; ++index)
+        if (parameter.choiceValues[index] == value) return static_cast<double>(index);
+    jassert(false);
+    return 0.0;
+}
+
 /// Projection values of one catalog identity with parameter overrides applied.
 [[nodiscard]] inline std::vector<double> valuesWith(
     const InternalEffectTypeSpec& type,
