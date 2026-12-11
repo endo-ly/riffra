@@ -134,35 +134,28 @@ void EqProcessor::prepare(const double value, const int) {
     lowPass.prepare(sampleRate);
     for (auto& band : bands) band.prepare(sampleRate);
     output.prepare(sampleRate);
-    std::array<double, kMaximumInternalParameters> defaults{};
-    for (std::size_t index = 0; index < eqParameters.size(); ++index)
-        defaults[index] = eqParameters[index].defaultValue;
-    setParameterValues(std::span<const double>(defaults.data(), eqParameters.size()), ~0U);
+    setCatalogDefaults(*this, eqParameters);
     reset();
 }
 
 void EqProcessor::setParameterValues(std::span<const double> values,
                                      const std::uint32_t immediateMask) noexcept {
     if (values.size() < eqParameters.size()) return;
-    const auto apply = [&](ParameterSmoother& smoother, const std::size_t index) {
-        if (isImmediate(immediateMask, index))
-            smoother.snapTo(values[index]);
-        else
-            smoother.setTarget(values[index]);
-    };
-    apply(highPass.hz, kHpfHz);
-    apply(lowPass.hz, kLpfHz);
+    applyParameter(highPass.hz, values, kHpfHz, immediateMask);
+    applyParameter(lowPass.hz, values, kLpfHz, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
-    highPass.setTarget(static_cast<int>(std::lround(values[kHpfSlope])),
+    highPass.setTarget(static_cast<int>(choiceIndex(eqParameters[kHpfSlope], values[kHpfSlope])),
                        values[kHpfEnabled] >= 0.5);
-    lowPass.setTarget(static_cast<int>(std::lround(values[kLpfSlope])), values[kLpfEnabled] >= 0.5);
+    lowPass.setTarget(static_cast<int>(choiceIndex(eqParameters[kLpfSlope], values[kLpfSlope])),
+                      values[kLpfEnabled] >= 0.5);
     for (std::size_t index = 0; index < bands.size(); ++index) {
         const auto base = kFirstBandParameter + index * kBandParameterStride;
         auto& band = bands[index];
-        band.setTarget(static_cast<int>(std::lround(values[base + 1])), values[base] >= 0.5);
-        apply(band.hz, base + 2);
-        apply(band.gainDb, base + 3);
-        apply(band.q, base + 4);
+        band.setTarget(static_cast<int>(choiceIndex(eqParameters[base + 1], values[base + 1])),
+                       values[base] >= 0.5);
+        applyParameter(band.hz, values, base + 2, immediateMask);
+        applyParameter(band.gainDb, values, base + 3, immediateMask);
+        applyParameter(band.q, values, base + 4, immediateMask);
     }
 }
 
@@ -219,11 +212,7 @@ void EqProcessor::process(const InternalEffectBlock& block) noexcept {
             for (auto channel = 0; channel < channelCount; ++channel) {
                 auto* const destination = block.output[channel];
                 if (destination == nullptr) continue;
-                const auto* const source =
-                    block.inputChannelCount > 0
-                        ? block.input[std::min(channel, block.inputChannelCount - 1)]
-                        : nullptr;
-                auto value = source != nullptr ? static_cast<double>(source[offset + sample]) : 0.0;
+                auto value = block.inputSample(channel, offset + sample);
                 value = highPass.stages[0].process(value, channel);
                 value = highPass.stages[1].process(value, channel);
                 for (auto& band : bands) value = band.stage.process(value, channel);

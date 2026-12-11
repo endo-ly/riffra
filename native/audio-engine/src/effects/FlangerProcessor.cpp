@@ -41,19 +41,6 @@ constexpr double kTapFrameOffset = 1.0;
     return samples - kTapFrameOffset;
 }
 
-/// Beats of one LFO note division label.
-[[nodiscard]] double noteDivisionBeats(const std::size_t index) noexcept {
-    const auto values = flangerParameters[kNoteDivision].choiceValues;
-    return values[std::min(index, values.size() - 1)];
-}
-
-/// Label index of one projection value of the note division.
-[[nodiscard]] std::size_t noteDivisionIndex(const double value) noexcept {
-    const auto choices = flangerParameters[kNoteDivision].choiceCount;
-    return static_cast<std::size_t>(
-        std::clamp<long>(std::lround(value), 0, static_cast<long>(choices) - 1));
-}
-
 }  // namespace
 
 void FlangerProcessor::prepare(const double value, const int) {
@@ -70,31 +57,22 @@ void FlangerProcessor::prepare(const double value, const int) {
     output.prepare(sampleRate);
     line.prepare(static_cast<int>(std::ceil(kLineMilliseconds * 0.001 * sampleRate)));
     for (auto& blocker : dcBlockers) blocker.prepare(sampleRate);
-    std::array<double, kMaximumInternalParameters> defaults{};
-    for (std::size_t index = 0; index < flangerParameters.size(); ++index)
-        defaults[index] = flangerParameters[index].defaultValue;
-    setParameterValues(std::span<const double>(defaults.data(), flangerParameters.size()), ~0U);
+    setCatalogDefaults(*this, flangerParameters);
     reset();
 }
 
 void FlangerProcessor::setParameterValues(const std::span<const double> values,
                                           const std::uint32_t immediateMask) noexcept {
     if (values.size() < flangerParameters.size()) return;
-    const auto apply = [&](ParameterSmoother& smoother, const std::size_t index) {
-        if (isImmediate(immediateMask, index))
-            smoother.snapTo(values[index]);
-        else
-            smoother.setTarget(values[index]);
-    };
-    apply(rateHz, kRateHz);
-    apply(delayMs, kDelayMs);
-    apply(depth, kDepth);
-    apply(feedback, kFeedback);
-    apply(stereoPhaseDegrees, kStereoPhaseDegrees);
-    apply(mix, kMix);
+    applyParameter(rateHz, values, kRateHz, immediateMask);
+    applyParameter(delayMs, values, kDelayMs, immediateMask);
+    applyParameter(depth, values, kDepth, immediateMask);
+    applyParameter(feedback, values, kFeedback, immediateMask);
+    applyParameter(stereoPhaseDegrees, values, kStereoPhaseDegrees, immediateMask);
+    applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
     syncTarget = values[kSync] >= 0.5;
-    divisionTarget = noteDivisionIndex(values[kNoteDivision]);
+    divisionTarget = choiceIndex(flangerParameters[kNoteDivision], values[kNoteDivision]);
 }
 
 void FlangerProcessor::beginSegment(const EffectTransport& transport, const int samples) noexcept {
@@ -109,8 +87,8 @@ void FlangerProcessor::beginSegment(const EffectTransport& transport, const int 
     depthAmount.moveTo(kModulationOctaves * depth.value() * 0.01, samples);
     feedbackAmount.moveTo(feedback.value() * 0.01, samples);
     mixAmount.moveTo(mix.value() * 0.01, samples);
-    lfo.setTargets(syncTarget, noteDivisionBeats(divisionTarget), rateHz.value(),
-                   stereoPhaseDegrees.value());
+    lfo.setTargets(syncTarget, choiceValue(flangerParameters[kNoteDivision], divisionTarget),
+                   rateHz.value(), stereoPhaseDegrees.value());
     lfo.advanceControlGrid(transport);
     if (!lfoInitialized) {
         lfoInitialized = true;
@@ -136,13 +114,6 @@ void FlangerProcessor::process(const InternalEffectBlock& block) noexcept {
     while (offset < block.numSamples) {
         const auto segment = std::min(block.numSamples - offset, kControlGridSamples - phase);
         if (phase == 0) beginSegment(block.transport, kControlGridSamples);
-        const auto* const inputLeftSource = block.inputChannelCount > 0 ? block.input[0] : nullptr;
-        const auto* const inputRightSource =
-            block.inputChannelCount > 1 ? block.input[1] : inputLeftSource;
-        const auto* const dryLeftSource =
-            block.inputChannelCount > 0 ? block.delayedDry[0] : nullptr;
-        const auto* const dryRightSource =
-            block.inputChannelCount > 1 ? block.delayedDry[1] : dryLeftSource;
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
             const auto amount = tapFade.advance(1);
@@ -151,15 +122,10 @@ void FlangerProcessor::process(const InternalEffectBlock& block) noexcept {
             const auto feedbackGain = feedbackAmount.next();
             const auto wetAmount = mixAmount.next();
             const auto trim = output.next();
-            const auto inputLeft =
-                inputLeftSource != nullptr ? static_cast<double>(inputLeftSource[index]) : 0.0;
-            const auto inputRight =
-                inputRightSource != nullptr ? static_cast<double>(inputRightSource[index]) : 0.0;
-            const auto dryLeft =
-                dryLeftSource != nullptr ? static_cast<double>(dryLeftSource[index]) : 0.0;
-            const auto dryRight =
-                dryRightSource != nullptr ? static_cast<double>(dryRightSource[index]) : 0.0;
-            const std::array<double, 2> input{inputLeft, inputRight};
+            const auto dryLeft = block.drySample(0, index);
+            const auto dryRight = block.drySample(1, index);
+            const std::array<double, 2> input{block.inputSample(0, index),
+                                              block.inputSample(1, index)};
             auto tapped = std::array<double, 2>{};
             auto returned = std::array<double, 2>{};
             for (auto channel = 0; channel < 2; ++channel) {

@@ -35,23 +35,8 @@ constexpr double kTailSeconds = 0.3;
 
 /// Stage count of one projection value of the stage parameter.
 [[nodiscard]] std::size_t stageCount(const double value) noexcept {
-    const auto values = phaserParameters[kStages].choiceValues;
-    const auto index =
-        std::clamp<long>(std::lround(value), 0, static_cast<long>(values.size()) - 1);
-    return static_cast<std::size_t>(std::llround(values[static_cast<std::size_t>(index)]));
-}
-
-/// Beats of one LFO note division label.
-[[nodiscard]] double noteDivisionBeats(const std::size_t index) noexcept {
-    const auto values = phaserParameters[kNoteDivision].choiceValues;
-    return values[std::min(index, values.size() - 1)];
-}
-
-/// Label index of one projection value of the note division.
-[[nodiscard]] std::size_t noteDivisionIndex(const double value) noexcept {
-    const auto choices = phaserParameters[kNoteDivision].choiceCount;
     return static_cast<std::size_t>(
-        std::clamp<long>(std::lround(value), 0, static_cast<long>(choices) - 1));
+        std::lround(selectedChoiceValue(phaserParameters[kStages], value)));
 }
 
 }  // namespace
@@ -71,32 +56,23 @@ void PhaserProcessor::prepare(const double value, const int) {
     lfo.prepare(sampleRate);
     stageFade.prepare(sampleRate);
     output.prepare(sampleRate);
-    std::array<double, kMaximumInternalParameters> defaults{};
-    for (std::size_t index = 0; index < phaserParameters.size(); ++index)
-        defaults[index] = phaserParameters[index].defaultValue;
-    setParameterValues(std::span<const double>(defaults.data(), phaserParameters.size()), ~0U);
+    setCatalogDefaults(*this, phaserParameters);
     reset();
 }
 
 void PhaserProcessor::setParameterValues(const std::span<const double> values,
                                          const std::uint32_t immediateMask) noexcept {
     if (values.size() < phaserParameters.size()) return;
-    const auto apply = [&](ParameterSmoother& smoother, const std::size_t index) {
-        if (isImmediate(immediateMask, index))
-            smoother.snapTo(values[index]);
-        else
-            smoother.setTarget(values[index]);
-    };
-    apply(rateHz, kRateHz);
-    apply(centerHz, kCenterHz);
-    apply(depth, kDepth);
-    apply(feedback, kFeedback);
-    apply(stereoPhaseDegrees, kStereoPhaseDegrees);
-    apply(mix, kMix);
+    applyParameter(rateHz, values, kRateHz, immediateMask);
+    applyParameter(centerHz, values, kCenterHz, immediateMask);
+    applyParameter(depth, values, kDepth, immediateMask);
+    applyParameter(feedback, values, kFeedback, immediateMask);
+    applyParameter(stereoPhaseDegrees, values, kStereoPhaseDegrees, immediateMask);
+    applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
     stageTarget = stageCount(values[kStages]);
     syncTarget = values[kSync] >= 0.5;
-    divisionTarget = noteDivisionIndex(values[kNoteDivision]);
+    divisionTarget = choiceIndex(phaserParameters[kNoteDivision], values[kNoteDivision]);
 }
 
 void PhaserProcessor::beginSegment(const EffectTransport& transport, const int samples) noexcept {
@@ -112,8 +88,8 @@ void PhaserProcessor::beginSegment(const EffectTransport& transport, const int s
     sweepAmount.moveTo(kSweepOctaves * depth.value() * 0.01, samples);
     feedbackAmount.moveTo(feedback.value() * 0.01, samples);
     mixAmount.moveTo(mix.value() * 0.01, samples);
-    lfo.setTargets(syncTarget, noteDivisionBeats(divisionTarget), rateHz.value(),
-                   stereoPhaseDegrees.value());
+    lfo.setTargets(syncTarget, choiceValue(phaserParameters[kNoteDivision], divisionTarget),
+                   rateHz.value(), stereoPhaseDegrees.value());
     lfo.advanceControlGrid(transport);
     if (!lfoInitialized) {
         lfoInitialized = true;
@@ -144,13 +120,6 @@ void PhaserProcessor::process(const InternalEffectBlock& block) noexcept {
     while (offset < block.numSamples) {
         const auto segment = std::min(block.numSamples - offset, kControlGridSamples - phase);
         if (phase == 0) beginSegment(block.transport, kControlGridSamples);
-        const auto* const inputLeftSource = block.inputChannelCount > 0 ? block.input[0] : nullptr;
-        const auto* const inputRightSource =
-            block.inputChannelCount > 1 ? block.input[1] : inputLeftSource;
-        const auto* const dryLeftSource =
-            block.inputChannelCount > 0 ? block.delayedDry[0] : nullptr;
-        const auto* const dryRightSource =
-            block.inputChannelCount > 1 ? block.delayedDry[1] : dryLeftSource;
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
             const auto stageAmount = stageFade.advance(1);
@@ -159,15 +128,10 @@ void PhaserProcessor::process(const InternalEffectBlock& block) noexcept {
             const auto logCenterHz = logCenter.next();
             const auto sweep = sweepAmount.next();
             const auto trim = output.next();
-            const auto dryLeft =
-                dryLeftSource != nullptr ? static_cast<double>(dryLeftSource[index]) : 0.0;
-            const auto dryRight =
-                dryRightSource != nullptr ? static_cast<double>(dryRightSource[index]) : 0.0;
-            const auto inputLeft =
-                inputLeftSource != nullptr ? static_cast<double>(inputLeftSource[index]) : 0.0;
-            const auto inputRight =
-                inputRightSource != nullptr ? static_cast<double>(inputRightSource[index]) : 0.0;
-            const std::array<double, 2> input{inputLeft, inputRight};
+            const auto dryLeft = block.drySample(0, index);
+            const auto dryRight = block.drySample(1, index);
+            const std::array<double, 2> input{block.inputSample(0, index),
+                                              block.inputSample(1, index)};
             auto tapped = std::array<double, 2>{};
             for (auto channel = 0; channel < 2; ++channel) {
                 const auto sweepValue = lfo.value(channel);

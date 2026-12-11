@@ -74,6 +74,8 @@ InternalEffectRuntime::InternalEffectRuntime(const NativeEffectSpec& device,
         delayedDry.clear();
     }
     wetBuffer.setSize(2, maximumBlockSize, false, true, false);
+    silentInput.setSize(2, maximumBlockSize, false, true, false);
+    silentInput.clear();
     wet.prepare(sampleRate);
     wet.snapTo(device.bypassed ? 0.0 : 1.0);
     wetMix.snapTo(wet.value());
@@ -279,6 +281,7 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
     const juce::ScopedNoDenormals noDenormals;
     const auto channelCount = std::min(2, outputChannelCount);
     auto* const* const wetChannels = wetBuffer.getArrayOfWritePointers();
+    const auto* const* const silentChannels = silentInput.getArrayOfReadPointers();
     const auto* const* const delayedChannels =
         latency > 0 ? delayedDry.getArrayOfReadPointers() : inputChannels;
     const auto dryChannelCount = latency > 0 ? 2 : inputChannelCount;
@@ -308,20 +311,23 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
             segmentOutput[channel] = channel < renderedChannels && rendered[channel] != nullptr
                                          ? rendered[channel] + offset
                                          : nullptr;
-            if (inputChannelCount > 0) {
-                const auto* const source = inputChannels[std::min(channel, inputChannelCount - 1)];
-                if (source != nullptr) segmentInput[channel] = source + offset;
+            const auto* const source = inputChannelCount > 0
+                                           ? inputChannels[std::min(channel, inputChannelCount - 1)]
+                                           : nullptr;
+            segmentInput[channel] =
+                source != nullptr ? source + offset : silentChannels[channel] + offset;
+            const auto* const drySource =
+                dryChannelCount > 0 ? delayedChannels[std::min(channel, dryChannelCount - 1)]
+                                    : nullptr;
+            segmentDry[channel] =
+                drySource != nullptr ? drySource + offset : silentChannels[channel] + offset;
+            if (auxChannelCount > 0) {
+                const auto* const auxSource = auxChannels[std::min(channel, auxChannelCount - 1)];
+                segmentAux[channel] =
+                    auxSource != nullptr ? auxSource + offset : silentChannels[channel] + offset;
             }
-            if (dryChannelCount > 0 &&
-                delayedChannels[std::min(channel, dryChannelCount - 1)] != nullptr)
-                segmentDry[channel] =
-                    delayedChannels[std::min(channel, dryChannelCount - 1)] + offset;
-            if (auxChannelCount > 0 &&
-                auxChannels[std::min(channel, auxChannelCount - 1)] != nullptr)
-                segmentAux[channel] = auxChannels[std::min(channel, auxChannelCount - 1)] + offset;
         }
         const effects::InternalEffectBlock block{segmentInput.data(),
-                                                 inputChannelCount > 0 ? 2 : 0,
                                                  segmentDry.data(),
                                                  segmentAux.data(),
                                                  auxChannelCount,

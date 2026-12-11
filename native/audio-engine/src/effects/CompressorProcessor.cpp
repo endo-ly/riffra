@@ -1,7 +1,6 @@
 #include "CompressorProcessor.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace riffra::effects {
@@ -54,31 +53,21 @@ void CompressorProcessor::prepare(const double value, const int) {
     output.prepare(sampleRate);
     rmsDetector.prepare(sampleRate);
     sidechainFilter.prepare();
-    std::array<double, kMaximumInternalParameters> defaults{};
-    for (std::size_t index = 0; index < compressorCleanParameters.size(); ++index)
-        defaults[index] = compressorCleanParameters[index].defaultValue;
-    setParameterValues(std::span<const double>(defaults.data(), compressorCleanParameters.size()),
-                       ~0U);
+    setCatalogDefaults(*this, compressorCleanParameters);
     reset();
 }
 
 void CompressorProcessor::setParameterValues(std::span<const double> values,
                                              const std::uint32_t immediateMask) noexcept {
     if (values.size() < compressorCleanParameters.size()) return;
-    const auto apply = [&](ParameterSmoother& smoother, const std::size_t index) {
-        if (isImmediate(immediateMask, index))
-            smoother.snapTo(values[index]);
-        else
-            smoother.setTarget(values[index]);
-    };
-    apply(thresholdDb, kThresholdDb);
-    apply(ratio, kRatio);
-    apply(attackMs, kAttackMs);
-    apply(releaseMs, kReleaseMs);
-    apply(kneeDb, kKneeDb);
-    apply(sidechainHz, kSidechainHz);
-    apply(makeupDb, kMakeupDb);
-    apply(mix, kMix);
+    applyParameter(thresholdDb, values, kThresholdDb, immediateMask);
+    applyParameter(ratio, values, kRatio, immediateMask);
+    applyParameter(attackMs, values, kAttackMs, immediateMask);
+    applyParameter(releaseMs, values, kReleaseMs, immediateMask);
+    applyParameter(kneeDb, values, kKneeDb, immediateMask);
+    applyParameter(sidechainHz, values, kSidechainHz, immediateMask);
+    applyParameter(makeupDb, values, kMakeupDb, immediateMask);
+    applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
     rmsDetector.setGoal(values[kDetector] >= 0.5 ? 1.0 : 0.0);
 }
@@ -121,9 +110,10 @@ void CompressorProcessor::process(const InternalEffectBlock& block) noexcept {
     if (block.numSamples <= 0 || block.output == nullptr) return;
     const auto channelCount = std::min(2, block.outputChannelCount);
     if (channelCount <= 0) return;
-    const auto detectorChannels =
-        block.sidechainChannelCount > 0 ? block.sidechainChannelCount : block.inputChannelCount;
-    const auto* const* detector = block.sidechainChannelCount > 0 ? block.sidechain : block.input;
+    const auto detectorChannels = block.sidechainChannelCount > 0 ? block.sidechainChannelCount : 2;
+    const auto* const* const detector =
+        block.sidechainChannelCount > 0 ? block.sidechain : block.input;
+    const auto detectorRightChannel = std::min(1, detectorChannels - 1);
     auto offset = 0;
     auto phase = block.controlPhase;
     while (offset < block.numSamples) {
@@ -132,16 +122,8 @@ void CompressorProcessor::process(const InternalEffectBlock& block) noexcept {
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
             sidechainFilter.advance();
-            auto detectorLeft = 0.0;
-            auto detectorRight = 0.0;
-            if (detectorChannels > 0) {
-                detectorLeft =
-                    static_cast<double>(detector[0] != nullptr ? detector[0][index] : 0.0f);
-                detectorRight =
-                    static_cast<double>(detector[std::min(1, detectorChannels - 1)] != nullptr
-                                            ? detector[std::min(1, detectorChannels - 1)][index]
-                                            : 0.0f);
-            }
+            auto detectorLeft = static_cast<double>(detector[0][index]);
+            auto detectorRight = static_cast<double>(detector[detectorRightChannel][index]);
             detectorLeft = sidechainFilter.process(detectorLeft, 0);
             detectorRight = sidechainFilter.process(detectorRight, 1);
             const auto peak = std::max(std::abs(detectorLeft), std::abs(detectorRight));
@@ -162,11 +144,7 @@ void CompressorProcessor::process(const InternalEffectBlock& block) noexcept {
             for (auto channel = 0; channel < channelCount; ++channel) {
                 auto* const destination = block.output[channel];
                 if (destination == nullptr) continue;
-                const auto* const source =
-                    block.inputChannelCount > 0
-                        ? block.input[std::min(channel, block.inputChannelCount - 1)]
-                        : nullptr;
-                const auto value = source != nullptr ? static_cast<double>(source[index]) : 0.0;
+                const auto value = block.inputSample(channel, index);
                 destination[index] = static_cast<float>(value * gain);
             }
         }

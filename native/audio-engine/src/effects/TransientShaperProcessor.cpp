@@ -102,7 +102,6 @@ void TransientShaperProcessor::prepare(const double value, const int) {
     attackSpeed.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
     sustainRelease.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
     mix.prepare(sampleRate, ParameterSmoother::Domain::linear);
-    mixAmount.snapTo(1.0);
     output.prepare(sampleRate);
     attackFast.prepare(sampleRate, kAttackFastSeconds, kAttackReleaseSeconds);
     attackReference.prepare(sampleRate,
@@ -111,28 +110,18 @@ void TransientShaperProcessor::prepare(const double value, const int) {
     sustainSlow.prepare(sampleRate, kSustainAttackSeconds,
                         transientShaperParameters[kSustainReleaseMs].defaultValue * 0.001);
     sustainFast.prepare(sampleRate, kSustainAttackSeconds, kSustainFastReleaseSeconds);
-    std::array<double, kMaximumInternalParameters> defaults{};
-    for (std::size_t index = 0; index < transientShaperParameters.size(); ++index)
-        defaults[index] = transientShaperParameters[index].defaultValue;
-    setParameterValues(std::span<const double>(defaults.data(), transientShaperParameters.size()),
-                       ~0U);
+    setCatalogDefaults(*this, transientShaperParameters);
     reset();
 }
 
 void TransientShaperProcessor::setParameterValues(const std::span<const double> values,
                                                   const std::uint32_t immediateMask) noexcept {
     if (values.size() < transientShaperParameters.size()) return;
-    const auto apply = [&](ParameterSmoother& smoother, const std::size_t index) {
-        if (isImmediate(immediateMask, index))
-            smoother.snapTo(values[index]);
-        else
-            smoother.setTarget(values[index]);
-    };
-    apply(attack, kAttack);
-    apply(sustain, kSustain);
-    apply(attackSpeed, kAttackSpeedMs);
-    apply(sustainRelease, kSustainReleaseMs);
-    apply(mix, kMix);
+    applyParameter(attack, values, kAttack, immediateMask);
+    applyParameter(sustain, values, kSustain, immediateMask);
+    applyParameter(attackSpeed, values, kAttackSpeedMs, immediateMask);
+    applyParameter(sustainRelease, values, kSustainReleaseMs, immediateMask);
+    applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
 }
 
@@ -148,7 +137,7 @@ void TransientShaperProcessor::beginSegment(const int samples) noexcept {
     sustainRelease.advance(samples);
     mix.advance(samples);
     updateEnvelopeTimes();
-    mixAmount.moveTo(std::clamp(mix.value() * 0.01, 0.0, 1.0), samples);
+    mixAmount.moveTo(mix.value() * 0.01, samples);
     output.beginSegment(samples);
 }
 
@@ -201,19 +190,9 @@ void TransientShaperProcessor::process(const InternalEffectBlock& block) noexcep
         if (phase == 0) beginSegment(kControlGridSamples);
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
-            auto source = std::array<double, 2>{};
-            auto dry = std::array<double, 2>{};
-            for (auto channel = 0; channel < 2; ++channel) {
-                if (block.inputChannelCount > 0) {
-                    const auto* const input =
-                        block.input[std::min(channel, block.inputChannelCount - 1)];
-                    if (input != nullptr) source[channel] = input[index];
-                }
-                if (block.delayedDry != nullptr) {
-                    const auto* const delayed = block.delayedDry[channel];
-                    if (delayed != nullptr) dry[channel] = delayed[index];
-                }
-            }
+            const std::array<double, 2> source{block.inputSample(0, index),
+                                               block.inputSample(1, index)};
+            const std::array<double, 2> dry{block.drySample(0, index), block.drySample(1, index)};
             followDetector(hold.process(std::max(std::abs(source[0]), std::abs(source[1]))));
             const auto gain = decibelsToGain(gainDb);
             const auto wet = mixAmount.next();
@@ -238,7 +217,7 @@ void TransientShaperProcessor::advanceSilence(const int numSamples) noexcept {
     sustainRelease.advance(numSamples);
     mix.advance(numSamples);
     updateEnvelopeTimes();
-    mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
+    mixAmount.snapTo(mix.value() * 0.01);
     output.advanceSilence(numSamples);
     const auto replay = std::min(numSamples, hold.windowSamples());
     for (auto index = 0; index < replay; ++index) followDetector(hold.process(0.0));
@@ -280,7 +259,7 @@ void TransientShaperProcessor::reset() noexcept {
     sustainRelease.snapToTarget();
     mix.snapToTarget();
     updateEnvelopeTimes();
-    mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
+    mixAmount.snapTo(mix.value() * 0.01);
     output.snapToTarget();
     hold.reset();
     attackFast.reset();

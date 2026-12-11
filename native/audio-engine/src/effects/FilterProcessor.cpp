@@ -75,18 +75,16 @@ void FilterProcessor::prepare(const double value, const int maximumBlockSize) {
     for (auto& stage : stages) stage.prepare();
     oversampling = std::make_unique<Oversampling>(blockSize);
     latency = static_cast<int>(std::lround(oversampling->stage.getLatencyInSamples()));
-    std::array<double, kMaximumInternalParameters> defaults{};
-    for (std::size_t index = 0; index < filterParameters.size(); ++index)
-        defaults[index] = filterParameters[index].defaultValue;
-    setParameterValues(std::span<const double>(defaults.data(), filterParameters.size()), ~0U);
+    setCatalogDefaults(*this, filterParameters);
     reset();
 }
 
 void FilterProcessor::setParameterValues(const std::span<const double> values,
                                          const std::uint32_t immediateMask) noexcept {
     if (values.size() < filterParameters.size()) return;
-    const auto nextType = std::clamp(static_cast<int>(std::lround(values[kFilterType])), 0, 2);
-    const auto nextSlope = values[kSlope] >= 0.5 ? 1 : 0;
+    const auto nextType =
+        static_cast<int>(choiceIndex(filterParameters[kFilterType], values[kFilterType]));
+    const auto nextSlope = static_cast<int>(choiceIndex(filterParameters[kSlope], values[kSlope]));
     if (nextType != filterType || nextSlope != slopeIndex) {
         fromCoefficients = activeCoefficients;
         filterType = nextType;
@@ -95,16 +93,10 @@ void FilterProcessor::setParameterValues(const std::span<const double> values,
         shapeBlend.setGoal(1.0);
         shapeChanging = true;
     }
-    const auto apply = [&](ParameterSmoother& smoother, const std::size_t index) {
-        if (isImmediate(immediateMask, index))
-            smoother.snapTo(values[index]);
-        else
-            smoother.setTarget(values[index]);
-    };
-    apply(cutoff, kCutoffHz);
-    apply(resonance, kResonance);
-    apply(driveDb, kDriveDb);
-    apply(mix, kMix);
+    applyParameter(cutoff, values, kCutoffHz, immediateMask);
+    applyParameter(resonance, values, kResonance, immediateMask);
+    applyParameter(driveDb, values, kDriveDb, immediateMask);
+    applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
 }
 
@@ -158,16 +150,9 @@ void FilterProcessor::process(const InternalEffectBlock& block) noexcept {
         if (phase == 0) beginSegment(kControlGridSamples);
         for (auto channel = 0; channel < 2; ++channel) {
             auto& buffer = inputBuffer[static_cast<std::size_t>(channel)];
-            const auto* const source =
-                block.inputChannelCount > 0
-                    ? block.input[std::min(channel, block.inputChannelCount - 1)]
-                    : nullptr;
-            if (source != nullptr) {
-                for (auto sample = 0; sample < segment; ++sample)
-                    buffer[sample] = source[offset + sample];
-            } else {
-                std::fill_n(buffer.begin(), segment, 0.0);
-            }
+            for (auto sample = 0; sample < segment; ++sample)
+                buffer[static_cast<std::size_t>(sample)] =
+                    block.inputSample(channel, offset + sample);
         }
         const double* inputs[2]{inputBuffer[0].data(), inputBuffer[1].data()};
         auto upsampled = oversampling->stage.processSamplesUp(
@@ -202,10 +187,7 @@ void FilterProcessor::process(const InternalEffectBlock& block) noexcept {
             for (auto channel = 0; channel < channelCount; ++channel) {
                 auto* const destination = block.output[channel];
                 if (destination == nullptr) continue;
-                const auto* const delayed =
-                    block.delayedDry != nullptr ? block.delayedDry[channel] : nullptr;
-                const auto dry =
-                    delayed != nullptr ? static_cast<double>(delayed[offset + sample]) : 0.0;
+                const auto dry = block.drySample(channel, offset + sample);
                 const auto wet = outputBuffer[static_cast<std::size_t>(channel)]
                                              [static_cast<std::size_t>(sample)];
                 destination[offset + sample] =

@@ -1,7 +1,6 @@
 #include "UtilityProcessor.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace riffra::effects {
@@ -29,25 +28,16 @@ void UtilityProcessor::prepare(const double value, const int) {
     invertRight.prepare(sampleRate);
     sideFirst.prepare();
     sideSecond.prepare();
-    std::array<double, kMaximumInternalParameters> defaults{};
-    for (std::size_t index = 0; index < utilityParameters.size(); ++index)
-        defaults[index] = utilityParameters[index].defaultValue;
-    setParameterValues(std::span<const double>(defaults.data(), utilityParameters.size()), ~0U);
+    setCatalogDefaults(*this, utilityParameters);
     reset();
 }
 
 void UtilityProcessor::setParameterValues(std::span<const double> values,
                                           const std::uint32_t immediateMask) noexcept {
     if (values.size() < utilityParameters.size()) return;
-    const auto apply = [&](ParameterSmoother& smoother, const std::size_t index) {
-        if (isImmediate(immediateMask, index))
-            smoother.snapTo(values[index]);
-        else
-            smoother.setTarget(values[index]);
-    };
-    apply(inputDb, kInputDb);
-    apply(width, kWidth);
-    apply(monoBelowHz, kMonoBelowHz);
+    applyParameter(inputDb, values, kInputDb, immediateMask);
+    applyParameter(width, values, kWidth, immediateMask);
+    applyParameter(monoBelowHz, values, kMonoBelowHz, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
     monoBass.setGoal(values[kMonoBassEnabled] >= 0.5 ? 1.0 : 0.0);
     invertLeft.setGoal(values[kInvertLeft] >= 0.5 ? 1.0 : 0.0);
@@ -79,8 +69,6 @@ void UtilityProcessor::process(const InternalEffectBlock& block) noexcept {
     while (offset < block.numSamples) {
         const auto segment = std::min(block.numSamples - offset, kControlGridSamples - phase);
         if (phase == 0) beginSegment(kControlGridSamples);
-        const auto* const leftSource = block.inputChannelCount > 0 ? block.input[0] : nullptr;
-        const auto* const rightSource = block.inputChannelCount > 1 ? block.input[1] : leftSource;
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
             sideFirst.advance();
@@ -91,10 +79,8 @@ void UtilityProcessor::process(const InternalEffectBlock& block) noexcept {
             const auto leftPolarity_ = leftPolarity.next();
             const auto rightPolarity_ = rightPolarity.next();
             const auto trimGain = output.next();
-            auto left = (leftSource != nullptr ? static_cast<double>(leftSource[index]) : 0.0) *
-                        trim * leftPolarity_;
-            auto right = (rightSource != nullptr ? static_cast<double>(rightSource[index]) : 0.0) *
-                         trim * rightPolarity_;
+            auto left = block.inputSample(0, index) * trim * leftPolarity_;
+            auto right = block.inputSample(1, index) * trim * rightPolarity_;
             const auto mid = 0.5 * (left + right);
             const auto side = 0.5 * (left - right);
             auto filtered = sideSecond.process(sideFirst.process(side, 0), 0);

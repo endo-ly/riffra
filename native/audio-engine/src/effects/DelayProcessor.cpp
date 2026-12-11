@@ -1,7 +1,6 @@
 #include "DelayProcessor.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 
@@ -46,19 +45,6 @@ constexpr double kTapFrameOffset = 1.0;
     return samples - kTapFrameOffset;
 }
 
-/// Beats of one note division label.
-[[nodiscard]] double noteDivisionBeats(const std::size_t index) noexcept {
-    const auto values = delayParameters[kNoteDivision].choiceValues;
-    return values[std::min(index, values.size() - 1)];
-}
-
-/// Label index of one projection value of the note division.
-[[nodiscard]] std::size_t noteDivisionIndex(const double value) noexcept {
-    const auto choices = delayParameters[kNoteDivision].choiceCount;
-    return static_cast<std::size_t>(
-        std::clamp<long>(std::lround(value), 0, static_cast<long>(choices) - 1));
-}
-
 }  // namespace
 
 void DelayProcessor::prepare(const double value, const int) {
@@ -79,29 +65,20 @@ void DelayProcessor::prepare(const double value, const int) {
     lowPass.prepare();
     duckingEnvelope.prepare(sampleRate, kDuckingAttackSeconds, kDuckingReleaseSeconds);
     line.prepare(static_cast<int>(std::ceil(kMaximumDelaySeconds * sampleRate)));
-    std::array<double, kMaximumInternalParameters> defaults{};
-    for (std::size_t index = 0; index < delayParameters.size(); ++index)
-        defaults[index] = delayParameters[index].defaultValue;
-    setParameterValues(std::span<const double>(defaults.data(), delayParameters.size()), ~0U);
+    setCatalogDefaults(*this, delayParameters);
     reset();
 }
 
 void DelayProcessor::setParameterValues(const std::span<const double> values,
                                         const std::uint32_t immediateMask) noexcept {
     if (values.size() < delayParameters.size()) return;
-    const auto apply = [&](ParameterSmoother& smoother, const std::size_t index) {
-        if (isImmediate(immediateMask, index))
-            smoother.snapTo(values[index]);
-        else
-            smoother.setTarget(values[index]);
-    };
-    apply(timeMs, kTimeMs);
-    apply(stereoOffsetMs, kStereoOffsetMs);
-    apply(feedback, kFeedback);
-    apply(highPassHz, kHighPassHz);
-    apply(lowPassHz, kLowPassHz);
-    apply(ducking, kDucking);
-    apply(mix, kMix);
+    applyParameter(timeMs, values, kTimeMs, immediateMask);
+    applyParameter(stereoOffsetMs, values, kStereoOffsetMs, immediateMask);
+    applyParameter(feedback, values, kFeedback, immediateMask);
+    applyParameter(highPassHz, values, kHighPassHz, immediateMask);
+    applyParameter(lowPassHz, values, kLowPassHz, immediateMask);
+    applyParameter(ducking, values, kDucking, immediateMask);
+    applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
     const auto routingGoal = values[kRouting] >= 0.5 ? 1.0 : 0.0;
     if (isImmediate(immediateMask, kRouting))
@@ -109,7 +86,7 @@ void DelayProcessor::setParameterValues(const std::span<const double> values,
     else
         routing.setGoal(routingGoal);
     syncTarget = values[kSync] >= 0.5;
-    divisionTarget = noteDivisionIndex(values[kNoteDivision]);
+    divisionTarget = choiceIndex(delayParameters[kNoteDivision], values[kNoteDivision]);
 }
 
 void DelayProcessor::beginSegment(const EffectTransport& transport, const int samples) noexcept {
@@ -139,8 +116,9 @@ void DelayProcessor::beginSegment(const EffectTransport& transport, const int sa
     lowPass.moveTo(makeLowPass(lowPassHz.value(), sampleRate, kButterworthQ), samples);
 
     const auto bpm = std::max(transport.bpm, 1.0);
-    const auto noteSeconds = std::clamp(noteDivisionBeats(division) * 60.0 / bpm,
-                                        kMinimumDelaySeconds, kMaximumDelaySeconds);
+    const auto noteSeconds =
+        std::clamp(choiceValue(delayParameters[kNoteDivision], division) * 60.0 / bpm,
+                   kMinimumDelaySeconds, kMaximumDelaySeconds);
     if (!tapInitialized || switched)
         syncedSeconds.snapTo(noteSeconds);
     else {
@@ -195,18 +173,12 @@ void DelayProcessor::process(const InternalEffectBlock& block) noexcept {
     while (offset < block.numSamples) {
         const auto segment = std::min(block.numSamples - offset, kControlGridSamples - phase);
         if (phase == 0) beginSegment(block.transport, kControlGridSamples);
-        const auto* const leftInput = block.inputChannelCount > 0 ? block.input[0] : nullptr;
-        const auto* const rightInput = block.inputChannelCount > 1 ? block.input[1] : leftInput;
-        const auto* const leftDry = block.inputChannelCount > 0 ? block.delayedDry[0] : nullptr;
-        const auto* const rightDry = block.inputChannelCount > 1 ? block.delayedDry[1] : leftDry;
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
-            const auto inputLeft =
-                leftInput != nullptr ? static_cast<double>(leftInput[index]) : 0.0;
-            const auto inputRight =
-                rightInput != nullptr ? static_cast<double>(rightInput[index]) : 0.0;
-            const auto dryLeft = leftDry != nullptr ? static_cast<double>(leftDry[index]) : 0.0;
-            const auto dryRight = rightDry != nullptr ? static_cast<double>(rightDry[index]) : 0.0;
+            const auto inputLeft = block.inputSample(0, index);
+            const auto inputRight = block.inputSample(1, index);
+            const auto dryLeft = block.drySample(0, index);
+            const auto dryRight = block.drySample(1, index);
 
             const auto amount = tapFade.advance(1);
             auto tapLeft = static_cast<double>(line.read(0, tapDistance(tapRamp[0].next())));

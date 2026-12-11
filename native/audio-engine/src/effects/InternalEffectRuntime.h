@@ -105,6 +105,8 @@ private:
     double sampleRate = 48000.0;
     int latency = 0;
     juce::AudioBuffer<float> wetBuffer;
+    /// Silent channel pair that stands in for a source the block does not have.
+    juce::AudioBuffer<float> silentInput;
     juce::AudioBuffer<float> dryDelayRing;
     juce::AudioBuffer<float> delayedDry;
     int dryWriteIndex = 0;
