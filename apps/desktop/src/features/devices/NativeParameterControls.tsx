@@ -60,11 +60,14 @@ function displayReadout(parameter: DeviceParameterInfo): string {
   return parameter.displayValue;
 }
 
+/** Units the Host writes against the number instead of after a space. */
+const ATTACHED_UNITS = new Set(['%', ':1', '°']);
+
 /** Physical value of an in-progress drag; the unit comes from the catalog. */
 function draftReadout(value: number, label: string): string {
   const number = formatPhysical(value);
   if (!label) return number;
-  return label === '%' || label === ':1' ? `${number}${label}` : `${number} ${label}`;
+  return ATTACHED_UNITS.has(label) ? `${number}${label}` : `${number} ${label}`;
 }
 
 /**
