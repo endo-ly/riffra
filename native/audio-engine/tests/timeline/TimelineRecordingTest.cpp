@@ -67,6 +67,47 @@ TEST(TimelineEngineTest, UsesTempoAndMeterAtTheRecordingPositionForCountIn) {
     EXPECT_EQ(captureSamples, 256);
 }
 
+TEST(TimelineEngineTest, KeepsTheCountInClickIdenticalAcrossBlockSplits) {
+    // Arrange: one count-in beat at 120 BPM 4/4 is 24,000 samples.
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    auto snapshot = makeAudioTrackSnapshot(1, false, true);
+    snapshot.graph.metronomeEnabled = true;
+    constexpr int kBlockSamples = 512;
+    constexpr int kBlockCount = 8;
+    constexpr int kTotalSamples = kBlockSamples * kBlockCount;
+    TimelineEngine wholeBlock;
+    TimelineEngine splitBlocks;
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(wholeBlock, snapshot, formats, 48'000.0, kTotalSamples, error))
+        << error;
+    ASSERT_TRUE(loadTestSnapshot(splitBlocks, snapshot, formats, 48'000.0, kBlockSamples, error))
+        << error;
+    ASSERT_EQ(wholeBlock.startRecording(1, error), RealtimeRequest::accepted);
+    ASSERT_EQ(splitBlocks.startRecording(1, error), RealtimeRequest::accepted);
+
+    // Act: render the same count-in span as one block and as eight.
+    std::vector<float> wholeOutput(kTotalSamples);
+    int captureOffset = 0;
+    int captureSamples = 0;
+    TimelineEngineTestPeer::recordingWindow(wholeBlock, kTotalSamples, captureOffset,
+                                            captureSamples);
+    const std::array<float*, 1> wholeChannels{wholeOutput.data()};
+    wholeBlock.mixMetronome(wholeChannels.data(), 1, kTotalSamples);
+    std::vector<float> splitOutput(kTotalSamples);
+    for (int start = 0; start < kTotalSamples; start += kBlockSamples) {
+        TimelineEngineTestPeer::recordingWindow(splitBlocks, kBlockSamples, captureOffset,
+                                                captureSamples);
+        const std::array<float*, 1> splitChannels{splitOutput.data() + start};
+        splitBlocks.mixMetronome(splitChannels.data(), 1, kBlockSamples);
+    }
+
+    // Assert: a click crossing a block boundary keeps the same samples.
+    EXPECT_GT(*std::max_element(splitOutput.begin(), splitOutput.end()), 0.1f);
+    for (std::size_t index = 0; index < splitOutput.size(); ++index)
+        EXPECT_FLOAT_EQ(splitOutput[index], wholeOutput[index]) << "sample " << index;
+}
+
 TEST(TimelineEngineTest, PunchCaptureMatchesItsTimelineRange) {
     // Arrange
     juce::AudioFormatManager formats;
