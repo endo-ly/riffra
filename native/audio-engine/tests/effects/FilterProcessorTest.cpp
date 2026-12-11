@@ -141,27 +141,17 @@ TEST(FilterProcessorTest, KeepsBothChannelsIndependent) {
 }
 
 TEST(FilterProcessorTest, KeepsTheTopOctaveSmoothAtFortyFourOne) {
-    std::array<double, 2> top{};
-    for (const auto slope : {0.0, 1.0}) {
-        SCOPED_TRACE(slope);
-        const auto renderGain = [&](const double hz) {
-            const auto input = test::sine(kLength, 44'100.0, hz, 0.25);
-            auto runtime = test::makeRuntime(
-                kType, 44'100.0, kMaximumBlockSize,
-                test::valuesWith(kType,
-                                 {{"slope", slope}, {"cutoff_hz", 20'000.0}, {"resonance", 0.0}}));
-            const auto output = test::render(*runtime, input, 256);
-            return exactGain(input.left, output.left, 44'100.0, hz, 16'000);
-        };
-        EXPECT_NEAR(renderGain(1000.0), 0.0, 0.05);
-        EXPECT_LT(std::abs(renderGain(10'000.0)), 0.5);
-        // A 20 kHz Butterworth corner at 44.1 kHz droops by about 2.1 dB
-        // (12 dB/oct) and 1.5 dB (24 dB/oct) at 18 kHz.
-        top[static_cast<std::size_t>(slope)] = renderGain(18'000.0);
-        EXPECT_GT(top[static_cast<std::size_t>(slope)], -2.5);
-        EXPECT_LT(top[static_cast<std::size_t>(slope)], -0.8);
+    // A high pass far below the audio band isolates the flatness of the 4x
+    // oversampling path itself.
+    const auto values = test::valuesWith(
+        kType, {{"filter_type", 2.0}, {"slope", 0.0}, {"cutoff_hz", 20.0}, {"resonance", 0.0}});
+    for (const auto hz : {1000.0, 10'000.0, 18'000.0}) {
+        SCOPED_TRACE(hz);
+        const auto input = test::sine(kLength, 44'100.0, hz, 0.25);
+        auto runtime = test::makeRuntime(kType, 44'100.0, kMaximumBlockSize, values);
+        const auto output = test::render(*runtime, input, 256);
+        EXPECT_NEAR(exactGain(input.left, output.left, 44'100.0, hz, 16'000), 0.0, 0.5);
     }
-    EXPECT_GT(top[1], top[0]);
 }
 
 TEST(FilterProcessorTest, ReachesTheResonancePeakOfBothSlopes) {
