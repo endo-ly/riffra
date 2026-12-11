@@ -1365,6 +1365,53 @@ mod tests {
     }
 
     #[test]
+    fn effect_add_forwards_native_effects_with_their_catalog_labels() {
+        // Arrange
+        let tools = build_tools().unwrap();
+        let tool = tools
+            .iter()
+            .find(|tool| tool.tool.name == "effect")
+            .unwrap();
+        let action = tool.definition.action("add").unwrap();
+        let validator = tool.action_validator(action.action).unwrap();
+        let input = json!({
+            "action": "add",
+            "params": {
+                "owner": {"kind": "track", "id": "track:1"},
+                "native": {
+                    "effectType": {"kind": "delay"},
+                    "params": {"routing": "ping_pong", "noteDivision": "1/8d"}
+                }
+            }
+        });
+        let unknown_kind = json!({
+            "action": "add",
+            "params": {"owner": {"kind": "master"}, "native": {"effectType": {"kind": "reverb"}}}
+        });
+
+        // Act
+        let decoded = client::decode_client_command(action.command, input["params"].clone());
+
+        // Assert
+        assert!(
+            validator.is_valid(&input),
+            "{:?}",
+            validator.iter_errors(&input).collect::<Vec<_>>()
+        );
+        assert!(!validator.is_valid(&unknown_kind));
+        let decoded = serde_json::to_value(decoded.unwrap()).unwrap();
+        assert_eq!(decoded["command"], "effect.add");
+        assert_eq!(
+            decoded["params"]["native"]["effectType"],
+            json!({"kind": "delay"})
+        );
+        assert_eq!(
+            decoded["params"]["native"]["params"],
+            json!({"routing": "ping_pong", "noteDivision": "1/8d"})
+        );
+    }
+
+    #[test]
     fn json_valued_params_publish_a_field_file_alternative() {
         // Arrange
         let tools = build_tools().unwrap();
