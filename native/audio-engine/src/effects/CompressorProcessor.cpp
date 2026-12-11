@@ -110,10 +110,8 @@ void CompressorProcessor::process(const InternalEffectBlock& block) noexcept {
     if (block.numSamples <= 0 || block.output == nullptr) return;
     const auto channelCount = std::min(2, block.outputChannelCount);
     if (channelCount <= 0) return;
-    const auto detectorChannels = block.sidechainChannelCount > 0 ? block.sidechainChannelCount : 2;
     const auto* const* const detector =
         block.sidechainChannelCount > 0 ? block.sidechain : block.input;
-    const auto detectorRightChannel = std::min(1, detectorChannels - 1);
     auto offset = 0;
     auto phase = block.controlPhase;
     while (offset < block.numSamples) {
@@ -123,7 +121,7 @@ void CompressorProcessor::process(const InternalEffectBlock& block) noexcept {
             const auto index = offset + sample;
             sidechainFilter.advance();
             auto detectorLeft = static_cast<double>(detector[0][index]);
-            auto detectorRight = static_cast<double>(detector[detectorRightChannel][index]);
+            auto detectorRight = static_cast<double>(detector[1][index]);
             detectorLeft = sidechainFilter.process(detectorLeft, 0);
             detectorRight = sidechainFilter.process(detectorRight, 1);
             const auto peak = std::max(std::abs(detectorLeft), std::abs(detectorRight));
