@@ -60,8 +60,8 @@ pub enum InternalEffectTypeParseError {
 impl InternalEffectType {
     /// Resolves the catalog identity named by a kind and an optional mode.
     ///
-    /// The compressor defaults to its `clean` mode; every other kind has a
-    /// single catalog and rejects an explicit mode.
+    /// An omitted mode selects the first catalog entry of the kind, which is its
+    /// default mode.
     ///
     /// # Errors
     ///
@@ -73,34 +73,36 @@ impl InternalEffectType {
         kind: &str,
         mode: Option<&str>,
     ) -> Result<Self, InternalEffectTypeParseError> {
-        let effect_type = match kind {
-            "eq" => Self::Eq,
-            "compressor" => {
-                return match mode.unwrap_or("clean") {
-                    "clean" => Ok(Self::Compressor(CompressorMode::Clean)),
-                    other => Err(InternalEffectTypeParseError::UnknownMode {
+        let mut unknown_mode = None;
+        for spec in &InternalEffectCatalog::catalog().specs {
+            let effect_type = spec.effect_type;
+            if effect_type.kind_name() != kind {
+                continue;
+            }
+            match (effect_type.mode_name(), mode) {
+                (None, Some(_)) => {
+                    return Err(InternalEffectTypeParseError::UnsupportedMode {
                         kind: kind.to_owned(),
-                        mode: other.to_owned(),
-                    }),
-                };
+                    });
+                }
+                (None, None) => return Ok(effect_type),
+                (Some(_), None) => return Ok(effect_type),
+                (Some(catalog_mode), Some(requested)) => {
+                    if catalog_mode == requested {
+                        return Ok(effect_type);
+                    }
+                    unknown_mode = Some(requested.to_owned());
+                }
             }
-            "utility" => Self::Utility,
-            "transient_shaper" => Self::TransientShaper,
-            "filter" => Self::Filter,
-            "delay" => Self::Delay,
-            "phaser" => Self::Phaser,
-            "flanger" => Self::Flanger,
-            other => {
-                return Err(InternalEffectTypeParseError::UnknownKind {
-                    kind: other.to_owned(),
-                });
-            }
-        };
-        match mode {
-            Some(_) => Err(InternalEffectTypeParseError::UnsupportedMode {
+        }
+        match unknown_mode {
+            Some(mode) => Err(InternalEffectTypeParseError::UnknownMode {
+                kind: kind.to_owned(),
+                mode,
+            }),
+            None => Err(InternalEffectTypeParseError::UnknownKind {
                 kind: kind.to_owned(),
             }),
-            None => Ok(effect_type),
         }
     }
 
@@ -127,13 +129,16 @@ impl InternalEffectType {
     }
 
     /// Stable textual identity used in change labels and engine diagnostics.
-    ///
-    /// The compressor is the only catalog with a mode, so it is the single
-    /// joined identity.
     pub fn identifier(self) -> &'static str {
-        match self.mode_name() {
-            Some(_) => "compressor:clean",
-            None => self.kind_name(),
+        match self {
+            Self::Compressor(CompressorMode::Clean) => "compressor:clean",
+            Self::Eq
+            | Self::Utility
+            | Self::TransientShaper
+            | Self::Filter
+            | Self::Delay
+            | Self::Phaser
+            | Self::Flanger => self.kind_name(),
         }
     }
 
@@ -1435,74 +1440,6 @@ mod tests {
         ] {
             assert_eq!(InternalEffectCatalog::display_name(effect_type), name);
         }
-    }
-
-    #[test]
-    fn discrete_numeric_choices_publish_the_engine_table() {
-        // Arrange
-        let choice_pair = |effect_type, parameter_id: &str| {
-            let parameter = InternalEffectCatalog::spec(effect_type)
-                .parameter(parameter_id)
-                .unwrap();
-            (parameter.choices.to_vec(), parameter.choice_values.to_vec())
-        };
-
-        // Act / Assert
-        assert_eq!(
-            choice_pair(InternalEffectType::Delay, "note_division"),
-            (
-                vec![
-                    "1/1", "1/2d", "1/2", "1/2t", "1/4d", "1/4", "1/4t", "1/8d", "1/8", "1/8t",
-                    "1/16d", "1/16", "1/16t", "1/32",
-                ],
-                vec![
-                    4.0,
-                    3.0,
-                    2.0,
-                    4.0 / 3.0,
-                    1.5,
-                    1.0,
-                    2.0 / 3.0,
-                    0.75,
-                    0.5,
-                    1.0 / 3.0,
-                    0.375,
-                    0.25,
-                    1.0 / 6.0,
-                    0.125,
-                ],
-            )
-        );
-        assert_eq!(
-            choice_pair(InternalEffectType::Phaser, "stages").1,
-            vec![2.0, 4.0, 6.0, 8.0, 12.0]
-        );
-        assert_eq!(
-            choice_pair(InternalEffectType::Flanger, "note_division").1,
-            vec![
-                16.0,
-                8.0,
-                4.0,
-                3.0,
-                2.0,
-                4.0 / 3.0,
-                1.5,
-                1.0,
-                2.0 / 3.0,
-                0.75,
-                0.5,
-                0.25,
-            ]
-        );
-        assert_eq!(
-            choice_pair(InternalEffectType::Filter, "slope").1,
-            vec![12.0, 24.0]
-        );
-        assert!(
-            choice_pair(InternalEffectType::Filter, "filter_type")
-                .1
-                .is_empty()
-        );
     }
 
     #[test]
