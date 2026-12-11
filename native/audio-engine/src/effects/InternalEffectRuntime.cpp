@@ -142,6 +142,38 @@ std::optional<PluginParameterAutomation> InternalEffectRuntime::bindAutomation(
     return PluginParameterAutomation{this, resolved, staticValue, nullptr, std::move(lane)};
 }
 
+bool InternalEffectRuntime::setAutomationPreview(const juce::String& parameterId,
+                                                 const std::uint64_t previewToken,
+                                                 const std::optional<float> value,
+                                                 juce::String& error) {
+    const auto& parameters = specification->parameters;
+    std::size_t resolved = parameters.size();
+    for (std::size_t index = 0; index < parameters.size(); ++index) {
+        if (!matchesId(parameters[index].id, parameterId)) continue;
+        resolved = index;
+        break;
+    }
+    if (resolved == parameters.size()) {
+        error = "automation parameter ID is not present: " + parameterId;
+        return false;
+    }
+    if (!parameters[resolved].automatable) {
+        error = "automation parameter is not automatable: " + parameterId;
+        return false;
+    }
+    auto& preview = automationPreview[resolved];
+    if (value.has_value()) {
+        if (!std::isfinite(*value) || *value < 0.0f || *value > 1.0f) {
+            error = "automation preview value must be between 0 and 1";
+            return false;
+        }
+        preview.set(previewToken, *value);
+    } else {
+        preview.clear(previewToken);
+    }
+    return true;
+}
+
 void InternalEffectRuntime::setBypassed(const bool bypassed) noexcept {
     bypassedTarget.store(bypassed, std::memory_order_release);
 }
@@ -169,11 +201,12 @@ void InternalEffectRuntime::applyControlGrid(std::span<PluginParameterAutomation
             if (index >= parameterCount) continue;
             const auto position = timelineSample - binding.inputLatency;
             auto cursor = binding.lane.cursorAt(position);
+            const auto preview = automationPreview[index].current();
             const auto normalized =
-                cursor.valueAt(position, static_cast<float>(binding.staticValue));
+                preview.value_or(cursor.valueAt(position, static_cast<float>(binding.staticValue)));
             targets[index] =
                 effects::denormalizeParameter(specification->parameters[index], normalized);
-            if (!binding.lane.stepped()) immediateMask |= 1U << index;
+            if (!preview.has_value() && !binding.lane.stepped()) immediateMask |= 1U << index;
             written = true;
         }
     }

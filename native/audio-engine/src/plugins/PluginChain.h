@@ -63,6 +63,9 @@ struct PluginChainReuse final {
     const PluginChain* previous = nullptr;
     /// Whether a plugin's persisted state must also match to adopt its instance.
     bool matchPersistedState = true;
+    /// Whether adopted native effects receive their new projection immediately
+    /// during `load` (false when a staged snapshot defers projection until commit).
+    bool applyPendingProjection = true;
 };
 
 /// Ordered execution of one effect chain mixing VST3 plugins and native effects.

@@ -139,6 +139,22 @@ inline const juce::String& effectDeviceId(const EffectDeviceSpec& device) {
     return std::visit([](const auto& effect) -> const juce::String& { return effect.id; }, device);
 }
 
+/// Diagnostic path recorded in LoadProgress and crash breadcrumbs: the plugin
+/// path for a VST3 device, or `internal:<kind>` for a native effect.
+inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
+    if (const auto* plugin = std::get_if<Vst3EffectSpec>(&device)) return plugin->path;
+    const auto& native = std::get<NativeEffectSpec>(device);
+    switch (native.effectType.kind) {
+        case InternalEffectKindSpec::eq:
+            return "internal:eq";
+        case InternalEffectKindSpec::compressor:
+            return "internal:compressor:clean";
+        case InternalEffectKindSpec::utility:
+            return "internal:utility";
+    }
+    return "internal:unknown";
+}
+
 /// Whether two effect projections carry the same devices in the same order.
 /// The persisted state is not part of a device's topology; a native effect's
 /// topology is its catalog identity, so a mode change replaces that device.
@@ -159,6 +175,20 @@ inline bool sameEffectTopology(const std::vector<EffectDeviceSpec>& left,
         const auto* otherNative = std::get_if<NativeEffectSpec>(&other);
         if (native == nullptr || otherNative == nullptr) return false;
         if (!(native->effectType == otherNative->effectType)) return false;
+    }
+    return true;
+}
+
+/// Whether an existing prepared effect chain can adopt `right` without
+/// reloading any device: topology matches and every VST3 device keeps its
+/// persisted state (native parameter and bypass edits apply lock-free).
+inline bool canAdoptEffectChain(const std::vector<EffectDeviceSpec>& left,
+                                const std::vector<EffectDeviceSpec>& right) noexcept {
+    if (!sameEffectTopology(left, right)) return false;
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        const auto* vst3 = std::get_if<Vst3EffectSpec>(&left[index]);
+        if (vst3 == nullptr) continue;
+        if (!(vst3->state == std::get<Vst3EffectSpec>(right[index]).state)) return false;
     }
     return true;
 }

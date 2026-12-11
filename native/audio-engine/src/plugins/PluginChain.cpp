@@ -205,7 +205,8 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
             const auto* native = std::get_if<NativeEffectSpec>(&value);
             std::shared_ptr<InternalEffectRuntime> runtime =
                 adoptableInternalEffect(reuse, *native);
-            if (runtime == nullptr) {
+            const auto adopted = runtime != nullptr;
+            if (!adopted) {
                 juce::String detail;
                 runtime = InternalEffectRuntime::create(*native, sampleRate, blockSize, detail);
                 if (runtime == nullptr) {
@@ -213,8 +214,9 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
                     discardCandidate();
                     return false;
                 }
+            } else if (reuse.applyPendingProjection) {
+                runtime->applyProjection(*native);
             }
-            runtime->applyProjection(*native);
             device.effect = std::move(runtime);
             device.sidechain = device.effect->sidechainCapability();
         }
@@ -223,10 +225,7 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
             configuredTargets.push_back(id);
         }
         candidate.push_back(std::move(device));
-        if (observer) {
-            const auto* plugin = std::get_if<Vst3EffectSpec>(&value);
-            observer(id, plugin != nullptr ? plugin->path : juce::String{}, LoadPhase::deviceReady);
-        }
+        if (observer) observer(id, effectDeviceDiagnosticPath(value), LoadPhase::deviceReady);
     }
     if (isCancelled()) {
         error = kLoadCancelledMessage;

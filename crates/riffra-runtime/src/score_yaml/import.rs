@@ -350,20 +350,8 @@ fn previous_effect_plugin<'a>(
 ) -> Option<&'a Vst3Plugin> {
     session
         .arrangement
-        .tracks
-        .iter()
-        .flat_map(|track| &track.effects)
-        .chain(
-            session
-                .arrangement
-                .mixer
-                .buses
-                .iter()
-                .flat_map(|bus| &bus.effects),
-        )
-        .chain(&session.arrangement.mixer.master_effects)
-        .find(|effect| effect.id == device_id)
-        .and_then(|effect| effect.as_vst3())
+        .effect_device(device_id)
+        .and_then(EffectDevice::as_vst3)
 }
 
 fn parameter_value_json(value: &score::production::ParameterValue) -> Value {
@@ -494,6 +482,17 @@ fn native_automation(
             }
             _ => match &point.value {
                 score::production::ParameterValue::Number(number) => {
+                    if !number.is_finite()
+                        || !(parameter.minimum..=parameter.maximum).contains(number)
+                    {
+                        return Err(fail(
+                            point_path,
+                            format!(
+                                "native effect parameter '{parameter_id}' requires a number in {}..={}",
+                                parameter.minimum, parameter.maximum
+                            ),
+                        ));
+                    }
                     InternalParamValue::Number(*number)
                 }
                 _ => {

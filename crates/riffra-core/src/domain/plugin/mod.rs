@@ -246,11 +246,12 @@ pub(crate) fn apply_effect_state(
     bypassed: bool,
 ) -> Result<(), String> {
     let device = find_effect_mut(effects, device_id)?;
-    device.set_bypassed(bypassed);
     let plugin = device
         .as_vst3_mut()
         .ok_or("native effects do not expose VST3 plugin state")?;
-    apply_plugin_state(plugin, parameter_values, state_data)
+    apply_plugin_state(plugin, parameter_values, state_data)?;
+    device.set_bypassed(bypassed);
+    Ok(())
 }
 
 /// Returns one effect of a channel chain.

@@ -43,6 +43,10 @@ public:
     [[nodiscard]] std::optional<PluginParameterAutomation> bindAutomation(
         const juce::String& parameterId, AutomationRuntime lane, bool stepped,
         AutomationBindingFailure& failure, juce::String& error);
+    /// Applies or clears a transient normalized automation preview value.
+    [[nodiscard]] bool setAutomationPreview(const juce::String& parameterId,
+                                            std::uint64_t previewToken, std::optional<float> value,
+                                            juce::String& error);
     /// Whether a lane wrote this effect during the last processed block.
     [[nodiscard]] bool automationActive() const noexcept {
         return driven.load(std::memory_order_acquire);
@@ -89,6 +93,7 @@ private:
     std::unique_ptr<effects::InternalEffectProcessor> processor;
     juce::AudioBuffer<float> wetBuffer;
     std::array<std::atomic<double>, effects::kMaximumInternalParameters> projections{};
+    std::array<AutomationPreviewValue, effects::kMaximumInternalParameters> automationPreview{};
     std::size_t parameterCount = 0;
     std::atomic<bool> bypassedTarget{false};
     effects::Crossfade wet;

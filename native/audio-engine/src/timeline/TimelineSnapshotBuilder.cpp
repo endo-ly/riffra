@@ -774,10 +774,10 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                 existing->runtime->preparedBlockSize != track.runtime->preparedBlockSize)
                 continue;
             previousEffectChains[index] = existing->runtime->effectChainHandle();
-            if (sameEffectTopology(existing->effects, track.effects) &&
+            if (canAdoptEffectChain(existing->effects, track.effects) &&
                 existing->runtime->effects().usesSameSidechainTargets(graph.mixer.sidechainSends)) {
-                track.reuseEffects = existing->effects == track.effects;
-                if (track.reuseEffects) track.runtime->shareEffectsWith(*existing->runtime);
+                track.reuseEffects = true;
+                track.runtime->shareEffectsWith(*existing->runtime);
             }
             if (!track.instrument.has_value() ||
                 !sameInstrumentTopology(existing->instrument, track.instrument) ||
@@ -852,15 +852,12 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
             !track.runtime->effects().load(
                 track.effects, graph.mixer.sidechainSends, outputSampleRate, maximumBlockSize,
                 processingMode, error, track.id + "/track-effect", deviceObserver(track.id),
-                pluginSteps, cancellation, {previousEffectChains[index].get(), true}))
+                pluginSteps, cancellation, {previousEffectChains[index].get(), true, false}))
             return false;
-        if (track.reuseEffects && !track.runtime->effects().adopt(track.effects)) {
-            error = track.id + ": committed effect chain does not match its projection.";
-            return false;
-        }
         if (track.reuseEffects)
             for (const auto& spec : track.effects)
-                report(track.id, effectDeviceId(spec), {}, LoadPhase::deviceReady);
+                report(track.id, effectDeviceId(spec), effectDeviceDiagnosticPath(spec),
+                       LoadPhase::deviceReady);
         if (reuseInstrument[index]) {
             report(track.id, track.instrumentDeviceId, {}, LoadPhase::deviceReady);
         } else {
@@ -1142,7 +1139,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
                 !existing->effects->usesSameSidechainTargets(graph.mixer.sidechainSends))
                 return;
             previousChain = existing->effects;
-            if (existing->effectSpecs == spec.effects) {
+            if (canAdoptEffectChain(existing->effectSpecs, spec.effects)) {
                 bus->effects = existing->effects;
                 reused = true;
             }
@@ -1150,15 +1147,12 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         if (!reused &&
             !bus->effects->load(spec.effects, graph.mixer.sidechainSends, sampleRate, blockSize,
                                 mode, error, spec.id + "/bus-effect", deviceObserver(spec.id),
-                                pluginSteps, cancellation, {previousChain.get(), true}))
+                                pluginSteps, cancellation, {previousChain.get(), true, false}))
             return false;
         if (reused) {
-            if (!bus->effects->adopt(spec.effects)) {
-                error = spec.id + ": committed effect chain does not match its projection.";
-                return false;
-            }
             for (const auto& device : spec.effects)
-                report(spec.id, effectDeviceId(device), {}, LoadPhase::deviceReady);
+                report(spec.id, effectDeviceId(device), effectDeviceDiagnosticPath(device),
+                       LoadPhase::deviceReady);
         }
         bus->prepareIdleSuspension(mode == PluginProcessingMode::realtime, sampleRate);
         prepared.summary.pluginCount += static_cast<std::uint64_t>(bus->effects->size());
@@ -1175,7 +1169,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
             !previous->mixer.masterEffects->usesSameSidechainTargets(graph.mixer.sidechainSends))
             return;
         previousMasterChain = previous->mixer.masterEffects;
-        if (previous->mixer.masterEffectSpecs == mixer.masterEffectSpecs) {
+        if (canAdoptEffectChain(previous->mixer.masterEffectSpecs, mixer.masterEffectSpecs)) {
             mixer.masterEffects = previous->mixer.masterEffects;
             masterReused = true;
         }
@@ -1183,15 +1177,12 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
     if (!masterReused && !mixer.masterEffects->load(
                              mixer.masterEffectSpecs, graph.mixer.sidechainSends, sampleRate,
                              blockSize, mode, error, "master-effect", deviceObserver("master"),
-                             pluginSteps, cancellation, {previousMasterChain.get(), true}))
+                             pluginSteps, cancellation, {previousMasterChain.get(), true, false}))
         return false;
     if (masterReused) {
-        if (!mixer.masterEffects->adopt(mixer.masterEffectSpecs)) {
-            error = "master: committed effect chain does not match its projection.";
-            return false;
-        }
         for (const auto& device : mixer.masterEffectSpecs)
-            report("master", effectDeviceId(device), {}, LoadPhase::deviceReady);
+            report("master", effectDeviceId(device), effectDeviceDiagnosticPath(device),
+                   LoadPhase::deviceReady);
     }
     mixer.masterIdleSuspension.prepare(mode == PluginProcessingMode::realtime, sampleRate,
                                        mixer.masterEffects->tailSamples());
