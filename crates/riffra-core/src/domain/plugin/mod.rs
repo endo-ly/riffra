@@ -8,7 +8,8 @@ mod internal;
 
 pub use internal::{
     CompressorMode, InternalEffect, InternalEffectCatalog, InternalEffectSpec, InternalEffectType,
-    InternalParamValue, InternalParameterSpec, ParameterCurve, ParameterUnit,
+    InternalEffectTypeParseError, InternalParamValue, InternalParameterSpec, ParameterCurve,
+    ParameterUnit,
 };
 
 use serde::{Deserialize, Serialize};

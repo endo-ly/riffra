@@ -45,37 +45,6 @@ fn finite_f64(value: &str) -> Result<f64, String> {
     Ok(parsed)
 }
 
-fn parse_native_effect_type(
-    kind: &str,
-    mode: Option<&str>,
-) -> Result<riffra_core::InternalEffectType, RequestError> {
-    match kind {
-        "eq" | "utility" => {
-            if mode.is_some() {
-                return Err(RequestError::Usage(format!(
-                    "native effect '{kind}' does not accept --native-mode"
-                )));
-            }
-            Ok(if kind == "eq" {
-                riffra_core::InternalEffectType::Eq
-            } else {
-                riffra_core::InternalEffectType::Utility
-            })
-        }
-        "compressor" => match mode.unwrap_or("clean") {
-            "clean" => Ok(riffra_core::InternalEffectType::Compressor(
-                riffra_core::CompressorMode::Clean,
-            )),
-            other => Err(RequestError::Usage(format!(
-                "unknown compressor mode '{other}'"
-            ))),
-        },
-        other => Err(RequestError::Usage(format!(
-            "unknown native effect type '{other}' (expected eq, compressor, or utility)"
-        ))),
-    }
-}
-
 #[derive(Debug, Parser)]
 #[command(
     name = "riffra",
@@ -4131,10 +4100,11 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                     .as_deref()
                     .map(|kind| {
                         Ok::<_, RequestError>(NativeEffectAddSpec {
-                            effect_type: parse_native_effect_type(
+                            effect_type: riffra_core::InternalEffectType::from_kind_and_mode(
                                 kind,
                                 args.native_mode.as_deref(),
-                            )?,
+                            )
+                            .map_err(|error| RequestError::Usage(error.to_string()))?,
                             name: args.native_name,
                             params: None,
                         })
@@ -4163,7 +4133,13 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                     let effect_type = args
                         .native_type
                         .as_deref()
-                        .map(|kind| parse_native_effect_type(kind, args.native_mode.as_deref()))
+                        .map(|kind| {
+                            riffra_core::InternalEffectType::from_kind_and_mode(
+                                kind,
+                                args.native_mode.as_deref(),
+                            )
+                            .map_err(|error| RequestError::Usage(error.to_string()))
+                        })
                         .transpose()?;
                     let params: std::collections::BTreeMap<
                         String,

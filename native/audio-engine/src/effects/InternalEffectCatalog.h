@@ -13,7 +13,16 @@ namespace riffra::effects {
 // clang-format off
 
 /// Family of one internal effect.
-enum class InternalEffectKind { eq, compressor, utility };
+enum class InternalEffectKind {
+    eq,
+    compressor,
+    utility,
+    transient_shaper,
+    filter,
+    delay,
+    phaser,
+    flanger,
+};
 
 /// Detection and gain law of the compressor.
 enum class CompressorMode { clean };
@@ -27,7 +36,7 @@ struct InternalEffectType final {
 };
 
 /// Physical unit of one parameter.
-enum class ParameterUnit { hz, db, ms, percent, ratio, q, discrete, boolean };
+enum class ParameterUnit { hz, db, ms, percent, ratio, q, discrete, boolean, degrees };
 
 /// Mapping between a physical value and the 0..=1 automation value.
 enum class ParameterCurve { linear, log2, discrete };
@@ -35,7 +44,8 @@ enum class ParameterCurve { linear, log2, discrete };
 /// Contract of one catalog parameter. `defaultValue` is the execution projection
 /// value: physical for numbers, 0 or 1 for booleans, and the label index for
 /// discrete parameters. Labels are the display contract of riffra-core and are
-/// not carried into the engine.
+/// not carried into the engine. `choiceValues` is the physical value of every
+/// label in the same order, empty when the labels carry no numeric meaning.
 struct InternalParameterSpec final {
     std::string_view id;
     std::string_view name;
@@ -45,68 +55,146 @@ struct InternalParameterSpec final {
     double defaultValue = 0.0;
     ParameterCurve curve = ParameterCurve::linear;
     std::size_t choiceCount = 0;
+    std::span<const double> choiceValues{};
     bool automatable = false;
 };
 
+/// EQ HPF Slope in label order.
+inline constexpr std::array<double, 2> eqHpfSlopeChoiceValues {{12.0, 24.0}};
+/// EQ LPF Slope in label order.
+inline constexpr std::array<double, 2> eqLpfSlopeChoiceValues {{12.0, 24.0}};
 /// EQ parameters in projection index order.
 inline constexpr std::array<InternalParameterSpec, 32> eqParameters {{
-    {"hpf_enabled", "HPF Enabled", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, false},
-    {"hpf_hz", "HPF Frequency", ParameterUnit::hz, 20.0, 1000.0, 80.0, ParameterCurve::log2, 0, true},
-    {"hpf_slope", "HPF Slope", ParameterUnit::discrete, 0.0, 1.0, 1.0, ParameterCurve::discrete, 2, false},
-    {"lpf_enabled", "LPF Enabled", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, false},
-    {"lpf_hz", "LPF Frequency", ParameterUnit::hz, 1000.0, 20000.0, 18000.0, ParameterCurve::log2, 0, true},
-    {"lpf_slope", "LPF Slope", ParameterUnit::discrete, 0.0, 1.0, 1.0, ParameterCurve::discrete, 2, false},
-    {"band1_enabled", "Band 1 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, true},
-    {"band1_type", "Band 1 Type", ParameterUnit::discrete, 0.0, 2.0, 1.0, ParameterCurve::discrete, 3, false},
-    {"band1_hz", "Band 1 Frequency", ParameterUnit::hz, 20.0, 20000.0, 100.0, ParameterCurve::log2, 0, true},
-    {"band1_gain_db", "Band 1 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
-    {"band1_q", "Band 1 Q", ParameterUnit::q, 0.2, 16.0, 0.71, ParameterCurve::log2, 0, true},
-    {"band2_enabled", "Band 2 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, true},
-    {"band2_type", "Band 2 Type", ParameterUnit::discrete, 0.0, 2.0, 0.0, ParameterCurve::discrete, 3, false},
-    {"band2_hz", "Band 2 Frequency", ParameterUnit::hz, 20.0, 20000.0, 300.0, ParameterCurve::log2, 0, true},
-    {"band2_gain_db", "Band 2 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
-    {"band2_q", "Band 2 Q", ParameterUnit::q, 0.2, 16.0, 1.0, ParameterCurve::log2, 0, true},
-    {"band3_enabled", "Band 3 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, true},
-    {"band3_type", "Band 3 Type", ParameterUnit::discrete, 0.0, 2.0, 0.0, ParameterCurve::discrete, 3, false},
-    {"band3_hz", "Band 3 Frequency", ParameterUnit::hz, 20.0, 20000.0, 1000.0, ParameterCurve::log2, 0, true},
-    {"band3_gain_db", "Band 3 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
-    {"band3_q", "Band 3 Q", ParameterUnit::q, 0.2, 16.0, 1.0, ParameterCurve::log2, 0, true},
-    {"band4_enabled", "Band 4 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, true},
-    {"band4_type", "Band 4 Type", ParameterUnit::discrete, 0.0, 2.0, 0.0, ParameterCurve::discrete, 3, false},
-    {"band4_hz", "Band 4 Frequency", ParameterUnit::hz, 20.0, 20000.0, 3500.0, ParameterCurve::log2, 0, true},
-    {"band4_gain_db", "Band 4 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
-    {"band4_q", "Band 4 Q", ParameterUnit::q, 0.2, 16.0, 1.0, ParameterCurve::log2, 0, true},
-    {"band5_enabled", "Band 5 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, true},
-    {"band5_type", "Band 5 Type", ParameterUnit::discrete, 0.0, 2.0, 2.0, ParameterCurve::discrete, 3, false},
-    {"band5_hz", "Band 5 Frequency", ParameterUnit::hz, 20.0, 20000.0, 10000.0, ParameterCurve::log2, 0, true},
-    {"band5_gain_db", "Band 5 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
-    {"band5_q", "Band 5 Q", ParameterUnit::q, 0.2, 16.0, 0.71, ParameterCurve::log2, 0, true},
-    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
+    {"hpf_enabled", "HPF Enabled", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, false},
+    {"hpf_hz", "HPF Frequency", ParameterUnit::hz, 20.0, 1000.0, 80.0, ParameterCurve::log2, 0, {}, true},
+    {"hpf_slope", "HPF Slope", ParameterUnit::discrete, 0.0, 1.0, 1.0, ParameterCurve::discrete, 2, eqHpfSlopeChoiceValues, false},
+    {"lpf_enabled", "LPF Enabled", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, false},
+    {"lpf_hz", "LPF Frequency", ParameterUnit::hz, 1000.0, 20000.0, 18000.0, ParameterCurve::log2, 0, {}, true},
+    {"lpf_slope", "LPF Slope", ParameterUnit::discrete, 0.0, 1.0, 1.0, ParameterCurve::discrete, 2, eqLpfSlopeChoiceValues, false},
+    {"band1_enabled", "Band 1 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, {}, true},
+    {"band1_type", "Band 1 Type", ParameterUnit::discrete, 0.0, 2.0, 1.0, ParameterCurve::discrete, 3, {}, false},
+    {"band1_hz", "Band 1 Frequency", ParameterUnit::hz, 20.0, 20000.0, 100.0, ParameterCurve::log2, 0, {}, true},
+    {"band1_gain_db", "Band 1 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"band1_q", "Band 1 Q", ParameterUnit::q, 0.2, 16.0, 0.71, ParameterCurve::log2, 0, {}, true},
+    {"band2_enabled", "Band 2 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, {}, true},
+    {"band2_type", "Band 2 Type", ParameterUnit::discrete, 0.0, 2.0, 0.0, ParameterCurve::discrete, 3, {}, false},
+    {"band2_hz", "Band 2 Frequency", ParameterUnit::hz, 20.0, 20000.0, 300.0, ParameterCurve::log2, 0, {}, true},
+    {"band2_gain_db", "Band 2 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"band2_q", "Band 2 Q", ParameterUnit::q, 0.2, 16.0, 1.0, ParameterCurve::log2, 0, {}, true},
+    {"band3_enabled", "Band 3 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, {}, true},
+    {"band3_type", "Band 3 Type", ParameterUnit::discrete, 0.0, 2.0, 0.0, ParameterCurve::discrete, 3, {}, false},
+    {"band3_hz", "Band 3 Frequency", ParameterUnit::hz, 20.0, 20000.0, 1000.0, ParameterCurve::log2, 0, {}, true},
+    {"band3_gain_db", "Band 3 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"band3_q", "Band 3 Q", ParameterUnit::q, 0.2, 16.0, 1.0, ParameterCurve::log2, 0, {}, true},
+    {"band4_enabled", "Band 4 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, {}, true},
+    {"band4_type", "Band 4 Type", ParameterUnit::discrete, 0.0, 2.0, 0.0, ParameterCurve::discrete, 3, {}, false},
+    {"band4_hz", "Band 4 Frequency", ParameterUnit::hz, 20.0, 20000.0, 3500.0, ParameterCurve::log2, 0, {}, true},
+    {"band4_gain_db", "Band 4 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"band4_q", "Band 4 Q", ParameterUnit::q, 0.2, 16.0, 1.0, ParameterCurve::log2, 0, {}, true},
+    {"band5_enabled", "Band 5 Enabled", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, {}, true},
+    {"band5_type", "Band 5 Type", ParameterUnit::discrete, 0.0, 2.0, 2.0, ParameterCurve::discrete, 3, {}, false},
+    {"band5_hz", "Band 5 Frequency", ParameterUnit::hz, 20.0, 20000.0, 10000.0, ParameterCurve::log2, 0, {}, true},
+    {"band5_gain_db", "Band 5 Gain", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"band5_q", "Band 5 Q", ParameterUnit::q, 0.2, 16.0, 0.71, ParameterCurve::log2, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
 /// Compressor parameters in projection index order.
 inline constexpr std::array<InternalParameterSpec, 10> compressorCleanParameters {{
-    {"detector", "Detector", ParameterUnit::discrete, 0.0, 1.0, 0.0, ParameterCurve::discrete, 2, false},
-    {"threshold_db", "Threshold", ParameterUnit::db, -60.0, 0.0, -18.0, ParameterCurve::linear, 0, true},
-    {"ratio", "Ratio", ParameterUnit::ratio, 1.0, 20.0, 2.0, ParameterCurve::log2, 0, true},
-    {"attack_ms", "Attack", ParameterUnit::ms, 0.1, 200.0, 10.0, ParameterCurve::log2, 0, true},
-    {"release_ms", "Release", ParameterUnit::ms, 5.0, 2000.0, 100.0, ParameterCurve::log2, 0, true},
-    {"knee_db", "Knee", ParameterUnit::db, 0.0, 24.0, 6.0, ParameterCurve::linear, 0, true},
-    {"sc_hpf_hz", "Sidechain HPF", ParameterUnit::hz, 20.0, 500.0, 20.0, ParameterCurve::log2, 0, true},
-    {"makeup_db", "Makeup", ParameterUnit::db, -12.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
-    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, true},
-    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
+    {"detector", "Detector", ParameterUnit::discrete, 0.0, 1.0, 0.0, ParameterCurve::discrete, 2, {}, false},
+    {"threshold_db", "Threshold", ParameterUnit::db, -60.0, 0.0, -18.0, ParameterCurve::linear, 0, {}, true},
+    {"ratio", "Ratio", ParameterUnit::ratio, 1.0, 20.0, 2.0, ParameterCurve::log2, 0, {}, true},
+    {"attack_ms", "Attack", ParameterUnit::ms, 0.1, 200.0, 10.0, ParameterCurve::log2, 0, {}, true},
+    {"release_ms", "Release", ParameterUnit::ms, 5.0, 2000.0, 100.0, ParameterCurve::log2, 0, {}, true},
+    {"knee_db", "Knee", ParameterUnit::db, 0.0, 24.0, 6.0, ParameterCurve::linear, 0, {}, true},
+    {"sc_hpf_hz", "Sidechain HPF", ParameterUnit::hz, 20.0, 500.0, 20.0, ParameterCurve::log2, 0, {}, true},
+    {"makeup_db", "Makeup", ParameterUnit::db, -12.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
 /// Utility parameters in projection index order.
 inline constexpr std::array<InternalParameterSpec, 7> utilityParameters {{
-    {"input_db", "Input", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
-    {"width", "Width", ParameterUnit::percent, 0.0, 200.0, 100.0, ParameterCurve::linear, 0, true},
-    {"mono_bass_enabled", "Mono Bass", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, false},
-    {"mono_below_hz", "Mono Below", ParameterUnit::hz, 20.0, 500.0, 120.0, ParameterCurve::log2, 0, true},
-    {"invert_left", "Invert Left", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, false},
-    {"invert_right", "Invert Right", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, false},
-    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, true},
+    {"input_db", "Input", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"width", "Width", ParameterUnit::percent, 0.0, 200.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"mono_bass_enabled", "Mono Bass", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, false},
+    {"mono_below_hz", "Mono Below", ParameterUnit::hz, 20.0, 500.0, 120.0, ParameterCurve::log2, 0, {}, true},
+    {"invert_left", "Invert Left", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, false},
+    {"invert_right", "Invert Right", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, false},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Transient Shaper parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 6> transientShaperParameters {{
+    {"attack", "Attack", ParameterUnit::percent, -100.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"sustain", "Sustain", ParameterUnit::percent, -100.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"attack_speed_ms", "Attack Speed", ParameterUnit::ms, 5.0, 50.0, 15.0, ParameterCurve::log2, 0, {}, true},
+    {"sustain_release_ms", "Sustain Release", ParameterUnit::ms, 80.0, 1000.0, 350.0, ParameterCurve::log2, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Filter Slope in label order.
+inline constexpr std::array<double, 2> filterSlopeChoiceValues {{12.0, 24.0}};
+/// Filter parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 7> filterParameters {{
+    {"filter_type", "Type", ParameterUnit::discrete, 0.0, 2.0, 0.0, ParameterCurve::discrete, 3, {}, false},
+    {"slope", "Slope", ParameterUnit::discrete, 0.0, 1.0, 1.0, ParameterCurve::discrete, 2, filterSlopeChoiceValues, false},
+    {"cutoff_hz", "Cutoff", ParameterUnit::hz, 20.0, 20000.0, 1000.0, ParameterCurve::log2, 0, {}, true},
+    {"resonance", "Resonance", ParameterUnit::percent, 0.0, 100.0, 15.0, ParameterCurve::linear, 0, {}, true},
+    {"drive_db", "Drive", ParameterUnit::db, 0.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Delay Note Division in label order.
+inline constexpr std::array<double, 14> delayNoteDivisionChoiceValues {{4.0, 3.0, 2.0, 1.3333333333333333, 1.5, 1.0, 0.6666666666666666, 0.75, 0.5, 0.3333333333333333, 0.375, 0.25, 0.16666666666666666, 0.125}};
+/// Delay parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 11> delayParameters {{
+    {"routing", "Routing", ParameterUnit::discrete, 0.0, 1.0, 0.0, ParameterCurve::discrete, 2, {}, false},
+    {"sync", "Sync", ParameterUnit::boolean, 0.0, 1.0, 1.0, ParameterCurve::discrete, 0, {}, false},
+    {"note_division", "Note Division", ParameterUnit::discrete, 0.0, 13.0, 8.0, ParameterCurve::discrete, 14, delayNoteDivisionChoiceValues, false},
+    {"time_ms", "Time", ParameterUnit::ms, 1.0, 2000.0, 250.0, ParameterCurve::log2, 0, {}, true},
+    {"stereo_offset_ms", "Stereo Offset", ParameterUnit::ms, -50.0, 50.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"feedback", "Feedback", ParameterUnit::percent, 0.0, 95.0, 35.0, ParameterCurve::linear, 0, {}, true},
+    {"hp_hz", "Loop HPF", ParameterUnit::hz, 20.0, 2000.0, 120.0, ParameterCurve::log2, 0, {}, true},
+    {"lp_hz", "Loop LPF", ParameterUnit::hz, 500.0, 20000.0, 6000.0, ParameterCurve::log2, 0, {}, true},
+    {"ducking", "Ducking", ParameterUnit::percent, 0.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 30.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Phaser Stages in label order.
+inline constexpr std::array<double, 5> phaserStagesChoiceValues {{2.0, 4.0, 6.0, 8.0, 12.0}};
+/// Phaser Note Division in label order.
+inline constexpr std::array<double, 12> phaserNoteDivisionChoiceValues {{16.0, 8.0, 4.0, 3.0, 2.0, 1.3333333333333333, 1.5, 1.0, 0.6666666666666666, 0.75, 0.5, 0.25}};
+/// Phaser parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 10> phaserParameters {{
+    {"stages", "Stages", ParameterUnit::discrete, 0.0, 4.0, 2.0, ParameterCurve::discrete, 5, phaserStagesChoiceValues, false},
+    {"sync", "Sync", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, false},
+    {"rate_hz", "Rate", ParameterUnit::hz, 0.05, 10.0, 0.4, ParameterCurve::log2, 0, {}, true},
+    {"note_division", "Note Division", ParameterUnit::discrete, 0.0, 11.0, 2.0, ParameterCurve::discrete, 12, phaserNoteDivisionChoiceValues, false},
+    {"depth", "Depth", ParameterUnit::percent, 0.0, 100.0, 65.0, ParameterCurve::linear, 0, {}, true},
+    {"center_hz", "Center", ParameterUnit::hz, 100.0, 6000.0, 800.0, ParameterCurve::log2, 0, {}, true},
+    {"feedback", "Feedback", ParameterUnit::percent, -90.0, 90.0, 35.0, ParameterCurve::linear, 0, {}, true},
+    {"stereo_phase_deg", "Stereo Phase", ParameterUnit::degrees, 0.0, 180.0, 90.0, ParameterCurve::linear, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Flanger Note Division in label order.
+inline constexpr std::array<double, 12> flangerNoteDivisionChoiceValues {{16.0, 8.0, 4.0, 3.0, 2.0, 1.3333333333333333, 1.5, 1.0, 0.6666666666666666, 0.75, 0.5, 0.25}};
+/// Flanger parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 9> flangerParameters {{
+    {"sync", "Sync", ParameterUnit::boolean, 0.0, 1.0, 0.0, ParameterCurve::discrete, 0, {}, false},
+    {"rate_hz", "Rate", ParameterUnit::hz, 0.05, 10.0, 0.3, ParameterCurve::log2, 0, {}, true},
+    {"note_division", "Note Division", ParameterUnit::discrete, 0.0, 11.0, 1.0, ParameterCurve::discrete, 12, flangerNoteDivisionChoiceValues, false},
+    {"delay_ms", "Delay", ParameterUnit::ms, 0.3, 15.0, 2.5, ParameterCurve::log2, 0, {}, true},
+    {"depth", "Depth", ParameterUnit::percent, 0.0, 100.0, 60.0, ParameterCurve::linear, 0, {}, true},
+    {"feedback", "Feedback", ParameterUnit::percent, -90.0, 90.0, 40.0, ParameterCurve::linear, 0, {}, true},
+    {"stereo_phase_deg", "Stereo Phase", ParameterUnit::degrees, 0.0, 180.0, 90.0, ParameterCurve::linear, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
 /// One internal effect with its parameter table in projection index order.
@@ -117,10 +205,15 @@ struct InternalEffectSpec final {
     std::span<const InternalParameterSpec> parameters;
 };
 
-inline constexpr std::array<InternalEffectSpec, 3> internalEffectCatalog{{
+inline constexpr std::array<InternalEffectSpec, 8> internalEffectCatalog{{
     {{InternalEffectKind::eq, CompressorMode::clean}, "EQ", false, eqParameters},
     {{InternalEffectKind::compressor, CompressorMode::clean}, "Compressor", true, compressorCleanParameters},
     {{InternalEffectKind::utility, CompressorMode::clean}, "Utility", false, utilityParameters},
+    {{InternalEffectKind::transient_shaper, CompressorMode::clean}, "Transient Shaper", false, transientShaperParameters},
+    {{InternalEffectKind::filter, CompressorMode::clean}, "Filter", false, filterParameters},
+    {{InternalEffectKind::delay, CompressorMode::clean}, "Delay", false, delayParameters},
+    {{InternalEffectKind::phaser, CompressorMode::clean}, "Phaser", false, phaserParameters},
+    {{InternalEffectKind::flanger, CompressorMode::clean}, "Flanger", false, flangerParameters},
 }};
 
 /// Returns the catalog entry of one effect identity, or `nullptr` when the

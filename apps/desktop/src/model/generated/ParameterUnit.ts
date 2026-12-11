@@ -3,4 +3,4 @@
 /**
  * Physical unit of one catalog parameter.
  */
-export type ParameterUnit = "hz" | "db" | "ms" | "percent" | "ratio" | "q" | "discrete" | "bool";
+export type ParameterUnit = "hz" | "db" | "ms" | "percent" | "ratio" | "q" | "discrete" | "bool" | "degrees";

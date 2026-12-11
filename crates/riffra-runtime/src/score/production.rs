@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use riffra_core::{
-    CompressorMode, InternalEffect, InternalEffectCatalog, InternalEffectType, InternalParamValue,
-    KeySwitchMode, ParameterUnit,
+    InternalEffect, InternalEffectCatalog, InternalEffectType, InternalEffectTypeParseError,
+    InternalParamValue, KeySwitchMode, ParameterUnit,
 };
 use serde_json::{Map, Value};
 
@@ -289,11 +289,16 @@ pub(super) fn parse_effects(value: &Value, path: &str) -> Result<Vec<EffectSpec>
 /// Parses one native effect declaration against its catalog entry.
 fn parse_native(value: &Value, path: &str) -> Result<NativeSpec> {
     fields(value, &["type", "mode", "params"], path)?;
-    let effect_type = native_effect_type(
-        super::text_field(value, "type", path)?,
-        optional_string(value, "mode", path)?.as_deref(),
-        path,
-    )?;
+    let kind = super::text_field(value, "type", path)?;
+    let mode = optional_string(value, "mode", path)?;
+    let effect_type =
+        InternalEffectType::from_kind_and_mode(kind, mode.as_deref()).map_err(|error| {
+            let field = match error {
+                InternalEffectTypeParseError::UnknownKind { .. } => "type",
+                _ => "mode",
+            };
+            Error::new(format!("{path}.{field}"), error.to_string())
+        })?;
     let spec = InternalEffectCatalog::spec(effect_type);
     let mut params = BTreeMap::new();
     if let Some(values) = value.get("params") {
@@ -361,38 +366,6 @@ fn parse_native(value: &Value, path: &str) -> Result<NativeSpec> {
     })
 }
 
-/// Resolves the catalog identity a Score names. A mode is required only by the
-/// effects whose parameter set differs between modes.
-fn native_effect_type(kind: &str, mode: Option<&str>, path: &str) -> Result<InternalEffectType> {
-    let mode_path = format!("{path}.mode");
-    match kind {
-        "eq" | "utility" => {
-            if mode.is_some() {
-                return Err(Error::new(
-                    mode_path,
-                    format!("native effect '{kind}' has no modes"),
-                ));
-            }
-            Ok(if kind == "eq" {
-                InternalEffectType::Eq
-            } else {
-                InternalEffectType::Utility
-            })
-        }
-        "compressor" => match mode.unwrap_or("clean") {
-            "clean" => Ok(InternalEffectType::Compressor(CompressorMode::Clean)),
-            other => Err(Error::new(
-                mode_path,
-                format!("unknown compressor mode '{other}'"),
-            )),
-        },
-        other => Err(Error::new(
-            format!("{path}.type"),
-            format!("unknown native effect type '{other}'"),
-        )),
-    }
-}
-
 /// Formats a YAML number as the label a discrete parameter registers, so that
 /// `hpf_slope: 24` names the `"24"` choice instead of an index.
 pub(crate) fn discrete_label(number: f64) -> String {
@@ -420,19 +393,9 @@ pub(crate) fn native_spec_json(
 ) -> Value {
     let catalog = InternalEffectCatalog::spec(effect_type);
     let mut declaration = Map::new();
-    declaration.insert(
-        "type".into(),
-        Value::String(
-            match effect_type {
-                InternalEffectType::Eq => "eq",
-                InternalEffectType::Compressor(CompressorMode::Clean) => "compressor",
-                InternalEffectType::Utility => "utility",
-            }
-            .into(),
-        ),
-    );
-    if matches!(effect_type, InternalEffectType::Compressor(_)) {
-        declaration.insert("mode".into(), Value::String("clean".into()));
+    declaration.insert("type".into(), Value::String(effect_type.kind_name().into()));
+    if let Some(mode) = effect_type.mode_name() {
+        declaration.insert("mode".into(), Value::String(mode.into()));
     }
     let params = params
         .iter()
@@ -698,6 +661,7 @@ fn parse_velocity(value: &Value, path: &str) -> Result<Vec<(u8, u8)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use riffra_core::CompressorMode;
     use serde_json::json;
 
     #[test]

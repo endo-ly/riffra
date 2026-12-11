@@ -8,4 +8,4 @@ import type { CompressorMode } from "./CompressorMode";
  * so changing it replaces the runtime processor and resets the parameters to
  * the defaults of the new catalog.
  */
-export type InternalEffectType = { "kind": "eq" } | { "kind": "compressor", "mode": CompressorMode } | { "kind": "utility" };
+export type InternalEffectType = { "kind": "eq" } | { "kind": "compressor", "mode": CompressorMode } | { "kind": "utility" } | { "kind": "transient_shaper" } | { "kind": "filter" } | { "kind": "delay" } | { "kind": "phaser" } | { "kind": "flanger" };

@@ -46,6 +46,16 @@ function nativeEffectName(effectType: InternalEffectType): string {
       return 'Compressor';
     case 'utility':
       return 'Utility';
+    case 'transient_shaper':
+      return 'Transient Shaper';
+    case 'filter':
+      return 'Filter';
+    case 'delay':
+      return 'Delay';
+    case 'phaser':
+      return 'Phaser';
+    case 'flanger':
+      return 'Flanger';
   }
 }
 
