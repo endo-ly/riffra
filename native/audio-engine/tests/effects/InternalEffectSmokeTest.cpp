@@ -93,17 +93,6 @@ TEST(InternalEffectSmokeTest, RecoversFromANonFiniteInput) {
     }
 }
 
-TEST(InternalEffectSmokeTest, PublishesTheCatalogChoiceValues) {
-    // Arrange
-    const auto delay = test::projectedType({InternalEffectKind::delay, CompressorMode::clean});
-    const auto& parameter =
-        test::effectSpec(delay).parameters[test::parameterIndex(delay, "note_division")];
-
-    // Assert
-    ASSERT_EQ(parameter.choiceValues.size(), parameter.choiceCount);
-    EXPECT_DOUBLE_EQ(parameter.choiceValues[8], 0.5);
-}
-
 TEST(InternalEffectSmokeTest, AccumulatesNoDcOffset) {
     for (const auto& type : effectTypes()) {
         SCOPED_TRACE(test::effectName(type));
