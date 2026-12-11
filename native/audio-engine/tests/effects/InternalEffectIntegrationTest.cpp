@@ -128,14 +128,11 @@ TEST(InternalEffectIntegrationTest, KeepsTheOutputIndependentOfTheBlockSize) {
     formats.registerBasicFormats();
     const auto clip = directory.get().getChildFile("source.wav");
     ASSERT_TRUE(writeSineWave(clip, kSampleRate, 12'000, 1000.0, 0.5));
-    // Start the clip after the 5 ms realtime transport fade-in (400 samples at 120 BPM / 960 PPQ)
-    // so realtime TimelineEngine and OfflineRenderer receive the exact same clip transient.
-    auto snapshot = clipSnapshot(clip);
-    snapshot.graph.tracks.front().audioClips.front().startTick = 16;
+    const auto snapshot = clipSnapshot(clip);
 
     // Act: the same range plays in blocks of every supported size, then fixed.
     const auto render = [&](const std::vector<int>& blocks) {
-        TimelineEngine engine;
+        TimelineEngine engine(/*offline=*/true);
         juce::String error;
         EXPECT_TRUE(
             loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
@@ -171,10 +168,7 @@ TEST(InternalEffectIntegrationTest, RendersTheSameOfflineOutputAtAnyBlockSize) {
     formats.registerBasicFormats();
     const auto clip = directory.get().getChildFile("source.wav");
     ASSERT_TRUE(writeSineWave(clip, kSampleRate, 12'000, 1000.0, 0.5));
-    // Start the clip after the 5 ms realtime transport fade-in (400 samples at 120 BPM / 960 PPQ)
-    // so realtime TimelineEngine and OfflineRenderer receive the exact same clip transient.
-    auto snapshot = clipSnapshot(clip);
-    snapshot.graph.tracks.front().audioClips.front().startTick = 16;
+    const auto snapshot = clipSnapshot(clip);
     const auto render = [&](const int blockSize, const juce::String& name) {
         OfflineRenderer::Result result;
         juce::String error;
@@ -188,12 +182,12 @@ TEST(InternalEffectIntegrationTest, RendersTheSameOfflineOutputAtAnyBlockSize) {
     // Act
     const auto fine = render(64, "fine");
     const auto coarse = render(512, "coarse");
-    TimelineEngine engine;
+    TimelineEngine engine(/*offline=*/true);
     juce::String error;
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
         << error;
     ASSERT_TRUE(engine.play());
-    constexpr int kCompareFrames = 4096;
+    constexpr int kCompareFrames = 8192;
     const std::array<int, 4> liveBlocks{64, 128, 256, 512};
     std::vector<float> liveLeft(kCompareFrames, 0.0f);
     std::vector<float> liveRight(kCompareFrames, 0.0f);
@@ -241,7 +235,7 @@ TEST(InternalEffectIntegrationTest, AppliesMidGesturePreviewToTheCommittedGraph)
     auto snapshot = clipSnapshot(clip);
     snapshot.graph.tracks.front().effects = {
         nativeEffect("fx:trim", utilityType(), effects::test::defaultValues(utilityType()))};
-    TimelineEngine engine;
+    TimelineEngine engine(/*offline=*/true);
     juce::String error;
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
         << error;
@@ -301,7 +295,7 @@ TEST(InternalEffectIntegrationTest, DrivesNativeParametersFromAutomationAtAnyBlo
          {{0, 0.5}, {96, 0.0}}}};
 
     const auto mixWithBlocks = [&](const std::vector<int>& blocks) {
-        TimelineEngine engine;
+        TimelineEngine engine(/*offline=*/true);
         juce::String error;
         EXPECT_TRUE(
             loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
