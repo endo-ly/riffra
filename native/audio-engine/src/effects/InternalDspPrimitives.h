@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <utility>
+#include <vector>
 
 namespace riffra::effects {
 
@@ -38,6 +40,19 @@ inline constexpr double kButterworthQ = 0.70710678118654752;
 inline constexpr double kButterworthFirstQ = 0.54119610;
 inline constexpr double kButterworthSecondQ = 1.30656296;
 
+/// Integrator gain at the highest frequency a prewarped stage accepts.
+inline constexpr double kMaximumSvfGain = 31.820515953773853;
+
+/// Magnitude above which a frame keeps a fractional delay line alive.
+inline constexpr float kDelaySignalFloor = 1.0e-6f;
+
+/// Frequency of the DC blocker that guards a feedback loop.
+inline constexpr double kDcBlockerHz = 10.0;
+
+/// Largest phase distance from the transport that a synced oscillator keeps
+/// without flagging a discontinuity, in cycles.
+inline constexpr double kLfoDiscontinuityCycles = 0.01;
+
 /// Whether a parameter index should snap immediately on the current control grid.
 [[nodiscard]] inline bool isImmediate(const std::uint32_t mask, const std::size_t index) noexcept {
     return index < 32 && ((mask >> index) & 1U) != 0;
@@ -66,9 +81,10 @@ class ParameterSmoother final {
 public:
     enum class Domain { linear, logarithmic };
 
-    void prepare(const double sampleRate, const Domain smoothingDomain) noexcept {
+    void prepare(const double sampleRate, const Domain smoothingDomain,
+                 const double smoothingSeconds = kParameterSmoothingSeconds) noexcept {
         domain = smoothingDomain;
-        exponent = -1.0 / (kParameterSmoothingSeconds * std::max(1.0, sampleRate));
+        exponent = -1.0 / (std::max(smoothingSeconds, 1.0e-6) * std::max(1.0, sampleRate));
     }
 
     void snapTo(const double physical) noexcept { current = target = toDomain(physical); }
@@ -78,8 +94,6 @@ public:
     void setTarget(const double physical) noexcept { target = toDomain(physical); }
 
     [[nodiscard]] double value() const noexcept { return fromDomain(current); }
-
-    [[nodiscard]] double targetValue() const noexcept { return fromDomain(target); }
 
     void advance(const int samples) noexcept {
         if (samples <= 0) return;
@@ -110,8 +124,9 @@ private:
 /// a settled crossfade never colours the signal.
 class Crossfade final {
 public:
-    void prepare(const double sampleRate) noexcept {
-        step = 1.0 / std::max(1.0, kCrossfadeSeconds * sampleRate);
+    void prepare(const double sampleRate,
+                 const double crossfadeSeconds = kCrossfadeSeconds) noexcept {
+        step = 1.0 / std::max(1.0, crossfadeSeconds * sampleRate);
     }
 
     void snapTo(const double progress) noexcept { current = goal = std::clamp(progress, 0.0, 1.0); }
@@ -119,8 +134,6 @@ public:
     void snapToGoal() noexcept { current = goal; }
 
     void setGoal(const double progress) noexcept { goal = std::clamp(progress, 0.0, 1.0); }
-
-    [[nodiscard]] double goalValue() const noexcept { return goal; }
 
     /// Progress at the current position, after advancing by `samples`.
     double advance(const int samples) noexcept {
@@ -198,10 +211,27 @@ struct SvfTuning final {
     double k = 0.0;
 };
 
+/// Prewarped integrator gain of one frequency, clamped below Nyquist.
+[[nodiscard]] inline double svfGain(const double hz, const double sampleRate) noexcept {
+    const auto frequency = std::min(hz, sampleRate * 0.48);
+    return std::tan(std::numbers::pi * frequency / sampleRate);
+}
+
 [[nodiscard]] inline SvfTuning tuneSvf(const double hz, const double sampleRate,
                                        const double q) noexcept {
-    const auto frequency = std::min(hz, sampleRate * 0.48);
-    return {std::tan(std::numbers::pi * frequency / sampleRate), 1.0 / std::max(q, 1.0e-3)};
+    return {svfGain(hz, sampleRate), 1.0 / std::max(q, 1.0e-3)};
+}
+
+/// Rounds a sample toward `ceiling` through a C1-continuous knee.
+///
+/// Magnitudes up to half of `ceiling` pass unchanged; larger ones approach the
+/// ceiling asymptotically, so a feedback loop can never exceed it.
+[[nodiscard]] inline double softLimit(const double value, const double ceiling) noexcept {
+    if (!(ceiling > 0.0)) return 0.0;
+    const auto knee = 0.5 * ceiling;
+    const auto magnitude = std::abs(value);
+    if (magnitude <= knee) return value;
+    return std::copysign(knee + knee * std::tanh((magnitude - knee) / knee), value);
 }
 
 [[nodiscard]] inline SvfCoefficients makeSvfCoefficients(const SvfTuning tuning,
@@ -212,30 +242,42 @@ struct SvfTuning final {
 }
 
 /// Coefficients of a bell peak of `gainDb` at `hz` with quality `q`.
+///
+/// The resonance gain is scaled by the amplitude so that a boost and a cut of
+/// the same size are exact inverses of each other.
 [[nodiscard]] inline SvfCoefficients makeBell(const double hz, const double sampleRate,
                                               const double q, const double gainDb) noexcept {
-    const auto tuning = tuneSvf(hz, sampleRate, q);
     const auto amplitude = decibelsToGain(gainDb * 0.5);
-    return makeSvfCoefficients(tuning, {1.0, tuning.k * (amplitude * amplitude - 1.0), 0.0});
+    const auto k = 1.0 / (std::max(q, 1.0e-3) * amplitude);
+    return makeSvfCoefficients({svfGain(hz, sampleRate), k},
+                               {1.0, k * (amplitude * amplitude - 1.0), 0.0});
 }
 
 /// Coefficients of a low shelf of `gainDb` at `hz` with quality `q`.
 [[nodiscard]] inline SvfCoefficients makeLowShelf(const double hz, const double sampleRate,
                                                   const double q, const double gainDb) noexcept {
-    const auto tuning = tuneSvf(hz, sampleRate, q);
     const auto amplitude = decibelsToGain(gainDb * 0.5);
-    return makeSvfCoefficients(tuning,
-                               {1.0, tuning.k * (amplitude - 1.0), amplitude * amplitude - 1.0});
+    const auto k = 1.0 / std::max(q, 1.0e-3);
+    const auto g = std::min(svfGain(hz, sampleRate) / std::sqrt(amplitude), kMaximumSvfGain);
+    return makeSvfCoefficients({g, k}, {1.0, k * (amplitude - 1.0), amplitude * amplitude - 1.0});
 }
 
 /// Coefficients of a high shelf of `gainDb` at `hz` with quality `q`.
 [[nodiscard]] inline SvfCoefficients makeHighShelf(const double hz, const double sampleRate,
                                                    const double q, const double gainDb) noexcept {
-    const auto tuning = tuneSvf(hz, sampleRate, q);
     const auto amplitude = decibelsToGain(gainDb * 0.5);
-    return makeSvfCoefficients(tuning,
-                               {amplitude * amplitude, tuning.k * (1.0 - amplitude) * amplitude,
-                                1.0 - amplitude * amplitude});
+    const auto k = 1.0 / std::max(q, 1.0e-3);
+    const auto g = std::min(svfGain(hz, sampleRate) * std::sqrt(amplitude), kMaximumSvfGain);
+    return makeSvfCoefficients({g, k}, {amplitude * amplitude, k * (1.0 - amplitude) * amplitude,
+                                        1.0 - amplitude * amplitude});
+}
+
+/// Coefficients of a band pass of `hz` with quality `q`, normalized to 0 dB at
+/// the centre frequency.
+[[nodiscard]] inline SvfCoefficients makeBandPass(const double hz, const double sampleRate,
+                                                  const double q) noexcept {
+    const auto tuning = tuneSvf(hz, sampleRate, q);
+    return makeSvfCoefficients(tuning, {0.0, tuning.k, 0.0});
 }
 
 /// Coefficients of a second-order high pass at `hz` with quality `q`.
@@ -356,5 +398,363 @@ private:
     SvfCoefficients step;
     int remaining = 0;
 };
+
+/// Smoothed output trim every native effect applies after its dry/wet blend.
+class OutputTrim final {
+public:
+    void prepare(const double sampleRate) noexcept {
+        decibels.prepare(sampleRate, ParameterSmoother::Domain::linear);
+        gain.snapTo(decibelsToGain(decibels.value()));
+    }
+
+    /// Sets the trim target; an immediate request snaps every stage at once.
+    void setTarget(const double trimDb, const bool immediate) noexcept {
+        if (immediate) {
+            decibels.snapTo(trimDb);
+            gain.snapTo(decibelsToGain(trimDb));
+            return;
+        }
+        decibels.setTarget(trimDb);
+    }
+
+    /// Advances the smoother over one control segment and starts the gain ramp.
+    void beginSegment(const int samples) noexcept {
+        decibels.advance(samples);
+        gain.moveTo(decibelsToGain(decibels.value()), samples);
+    }
+
+    /// Advances the analysed trim over `samples` of unprocessed input.
+    void advanceSilence(const int samples) noexcept {
+        decibels.advance(samples);
+        gain.snapTo(decibelsToGain(decibels.value()));
+    }
+
+    /// Snaps every stage to the current target, as `reset` requires.
+    void snapToTarget() noexcept {
+        decibels.snapToTarget();
+        gain.snapTo(decibelsToGain(decibels.value()));
+    }
+
+    [[nodiscard]] double next() noexcept { return gain.next(); }
+
+private:
+    ParameterSmoother decibels;
+    SegmentRamp gain;
+};
+
+/// Ring of recent frames with fractional readout.
+///
+/// Storage is 32-bit float so a four second line stays small, while the cubic
+/// Hermite interpolation runs in double precision. The reachable delay starts
+/// two frames behind the write cursor, the first position whose interpolation
+/// window is entirely written.
+class FractionalDelayLine final {
+public:
+    /// Allocates `maximumDelaySamples` reachable frames for both channels.
+    void prepare(int maximumDelaySamples);
+
+    /// Zeroes the history and the pending-activity record.
+    void clear() noexcept;
+
+    /// Appends one frame and advances the write cursor.
+    void write(float left, float right) noexcept;
+
+    /// Reads one channel `delaySamples` frames before the most recent frame.
+    /// The delay is clamped into the reachable range.
+    [[nodiscard]] float read(int channel, double delaySamples) const noexcept;
+
+    /// Whether a frame above `kDelaySignalFloor` is still stored in the line, so
+    /// reading it can still produce signal.
+    [[nodiscard]] bool hasPendingActivity() const noexcept;
+
+private:
+    [[nodiscard]] float sampleAt(int channel, std::int64_t distance) const noexcept;
+
+    std::array<std::vector<float>, 2> frames;
+    std::array<std::int64_t, 2> lastLoudFrame{-1, -1};
+    std::size_t length = 0;
+    std::size_t writeIndex = 0;
+    std::int64_t written = 0;
+    int maximumDelay = 0;
+};
+
+/// Peak envelope follower with independent attack and release time constants.
+///
+/// Each time constant is the 63.2% reach time of a step, so a detector window in
+/// milliseconds maps directly onto it.
+class OnePoleEnvelope final {
+public:
+    void prepare(const double sampleRate, const double attackSeconds,
+                 const double releaseSeconds) noexcept {
+        rate = std::max(1.0, sampleRate);
+        setTimeConstants(attackSeconds, releaseSeconds);
+    }
+
+    void setTimeConstants(const double attackSeconds, const double releaseSeconds) noexcept {
+        attackCoefficient = coefficientFor(attackSeconds);
+        releaseExponent = -1.0 / (std::max(releaseSeconds, 1.0e-6) * rate);
+        releaseCoefficient = std::exp(releaseExponent);
+    }
+
+    void reset() noexcept { level = 0.0; }
+
+    /// Follows the rectified input, attacking on a rise and releasing on a fall.
+    [[nodiscard]] double process(const double input) noexcept {
+        const auto target = std::abs(input);
+        const auto coefficient = target > level ? attackCoefficient : releaseCoefficient;
+        level = flushDenormal(target + (level - target) * coefficient);
+        return level;
+    }
+
+    [[nodiscard]] double value() const noexcept { return level; }
+
+    /// Decays the level analytically over `samples` of silence.
+    void advanceSilence(const int samples) noexcept {
+        if (samples <= 0) return;
+        level = flushDenormal(level * std::exp(releaseExponent * static_cast<double>(samples)));
+    }
+
+private:
+    [[nodiscard]] double coefficientFor(const double seconds) const noexcept {
+        return std::exp(-1.0 / (std::max(seconds, 1.0e-6) * rate));
+    }
+
+    double rate = 48000.0;
+    double attackCoefficient = 0.0;
+    double releaseCoefficient = 0.0;
+    double releaseExponent = 0.0;
+    double level = 0.0;
+};
+
+/// Coefficient of a first-order all pass at `hz`.
+[[nodiscard]] inline double onePoleAllpassCoefficient(const double hz,
+                                                      const double sampleRate) noexcept {
+    const auto tangent = std::tan(std::numbers::pi * std::min(hz, sampleRate * 0.45) / sampleRate);
+    return (tangent - 1.0) / (tangent + 1.0);
+}
+
+/// First-order all pass with instance state.
+class OnePoleAllpass final {
+public:
+    void reset() noexcept { previousInput = previousOutput = 0.0; }
+
+    void setCoefficient(const double value) noexcept { coefficient = value; }
+
+    [[nodiscard]] double process(const double input) noexcept {
+        const auto output = coefficient * input + previousInput - coefficient * previousOutput;
+        previousInput = input;
+        previousOutput = flushDenormal(output);
+        return previousOutput;
+    }
+
+private:
+    double coefficient = 0.0;
+    double previousInput = 0.0;
+    double previousOutput = 0.0;
+};
+
+/// First-order high pass that removes the DC a feedback loop would accumulate.
+class DcBlocker final {
+public:
+    void prepare(const double sampleRate) noexcept {
+        pole = std::exp(-2.0 * std::numbers::pi * kDcBlockerHz / std::max(1.0, sampleRate));
+    }
+
+    void reset() noexcept { previousInput = previousOutput = 0.0; }
+
+    [[nodiscard]] double process(const double input) noexcept {
+        const auto output = input - previousInput + pole * previousOutput;
+        previousInput = input;
+        previousOutput = flushDenormal(output);
+        return previousOutput;
+    }
+
+private:
+    double pole = 0.0;
+    double previousInput = 0.0;
+    double previousOutput = 0.0;
+};
+
+/// Fractional part of a value, always in `0..=1`.
+[[nodiscard]] inline double cycleFraction(const double value) noexcept {
+    return value - std::floor(value);
+}
+
+/// Low-frequency oscillator whose phase follows the transport.
+///
+/// A synced oscillator counts its cycle in beats, an asynchronous one in hertz.
+/// The phase is aligned at the head of every control grid, so a processor never
+/// depends on the audio block size and an offline render reproduces a live one.
+class TempoSyncedLfo final {
+public:
+    /// Musical position of the control grid the oscillator runs at.
+    struct Transport final {
+        double bpm = 120.0;
+        double ppqPosition = 0.0;
+        std::int64_t samplePosition = 0;
+        bool playing = false;
+        bool hasTransport = false;
+    };
+
+    void prepare(const double rate) noexcept {
+        sampleRate = std::max(1.0, rate);
+        reset();
+    }
+
+    void reset() noexcept {
+        phase = 0.0;
+        increment = 0.0;
+        expectedSample = 0;
+        tracking = false;
+        snapWithoutCrossfade = false;
+        discontinuity = false;
+    }
+
+    /// Sets the cycle length: `cycleBeats` beats when synced and `rateHz`
+    /// otherwise, plus the phase offset of the right channel in degrees.
+    void setTargets(const bool synced, const double cycleBeats, const double rateHz,
+                    const double stereoPhaseDegrees) noexcept {
+        sync = synced;
+        beats = std::max(cycleBeats, 1.0e-6);
+        hertz = std::max(rateHz, 0.0);
+        stereoPhase = std::clamp(stereoPhaseDegrees, 0.0, 360.0) / 360.0;
+    }
+
+    /// Aligns the phase to the transport at the head of one control grid.
+    void advanceControlGrid(const Transport& transport) noexcept {
+        discontinuity = false;
+        const auto snap = std::exchange(snapWithoutCrossfade, false);
+        const auto playing = transport.hasTransport && transport.playing;
+        if (sync) {
+            increment = transport.bpm / (60.0 * sampleRate * beats);
+            if (playing) {
+                if (transport.samplePosition < 0) {
+                    // The pre-roll before the timeline start holds the first
+                    // sample of the cycle instead of jumping.
+                    phase = 0.0;
+                } else {
+                    const auto target = cycleFraction(transport.ppqPosition / beats);
+                    if (!snap && cycleDistance(phase, target) > kLfoDiscontinuityCycles)
+                        discontinuity = true;
+                    phase = target;
+                }
+            }
+            tracking = false;
+            return;
+        }
+        increment = hertz / sampleRate;
+        if (!playing) {
+            tracking = false;
+            return;
+        }
+        const auto position = std::max<std::int64_t>(0, transport.samplePosition);
+        if (!tracking || transport.samplePosition != expectedSample) {
+            phase = cycleFraction(hertz * static_cast<double>(position) / sampleRate);
+            discontinuity = !snap;
+        }
+        tracking = true;
+        expectedSample = transport.samplePosition;
+    }
+
+    /// Advances one frame.
+    void advanceFrame() noexcept {
+        phase = cycleFraction(phase + increment);
+        if (tracking) ++expectedSample;
+    }
+
+    /// Advances the oscillator over `samples` of unprocessed input.
+    void advanceSilence(const int samples) noexcept {
+        if (samples <= 0) return;
+        phase = cycleFraction(phase + increment * static_cast<double>(samples));
+        if (tracking) expectedSample += samples;
+        snapWithoutCrossfade = true;
+    }
+
+    /// Sine value of one channel at the current phase, in `-1..=1`.
+    [[nodiscard]] double value(const int channel) const noexcept {
+        return std::sin(2.0 * std::numbers::pi *
+                        cycleFraction(phase + (channel == 0 ? 0.0 : stereoPhase)));
+    }
+
+    /// Whether the last control grid snapped the phase onto the transport.
+    [[nodiscard]] bool snapped() const noexcept { return discontinuity; }
+
+private:
+    /// Shortest distance of two phases around the cycle, in `0..=0.5`.
+    [[nodiscard]] static double cycleDistance(const double left, const double right) noexcept {
+        const auto difference = std::abs(cycleFraction(left) - cycleFraction(right));
+        return std::min(difference, 1.0 - difference);
+    }
+
+    double sampleRate = 48000.0;
+    double phase = 0.0;
+    double increment = 0.0;
+    double beats = 1.0;
+    double hertz = 1.0;
+    double stereoPhase = 0.0;
+    std::int64_t expectedSample = 0;
+    bool sync = false;
+    bool tracking = false;
+    bool snapWithoutCrossfade = false;
+    bool discontinuity = false;
+};
+
+inline void FractionalDelayLine::prepare(const int maximumDelaySamples) {
+    maximumDelay = std::max(2, maximumDelaySamples);
+    length = static_cast<std::size_t>(maximumDelay) + 2;
+    for (auto& channel : frames) channel.assign(length, 0.0f);
+    clear();
+}
+
+inline void FractionalDelayLine::clear() noexcept {
+    for (auto& channel : frames) std::fill(channel.begin(), channel.end(), 0.0f);
+    lastLoudFrame = {-1, -1};
+    written = 0;
+    writeIndex = 0;
+}
+
+inline void FractionalDelayLine::write(const float left, const float right) noexcept {
+    if (length == 0) return;
+    frames[0][writeIndex] = left;
+    frames[1][writeIndex] = right;
+    if (std::abs(left) > kDelaySignalFloor) lastLoudFrame[0] = written;
+    if (std::abs(right) > kDelaySignalFloor) lastLoudFrame[1] = written;
+    ++written;
+    if (++writeIndex == length) writeIndex = 0;
+}
+
+inline float FractionalDelayLine::sampleAt(const int channel,
+                                           const std::int64_t distance) const noexcept {
+    if (distance < 0 || distance >= written) return 0.0f;
+    const auto newest = static_cast<std::int64_t>(writeIndex == 0 ? length - 1 : writeIndex - 1);
+    const auto index = newest - distance;
+    return frames[channel][static_cast<std::size_t>(
+        index < 0 ? index + static_cast<std::int64_t>(length) : index)];
+}
+
+inline float FractionalDelayLine::read(const int channel,
+                                       const double delaySamples) const noexcept {
+    if (length == 0) return 0.0f;
+    const auto delay = std::clamp(delaySamples, 2.0, static_cast<double>(maximumDelay));
+    const auto whole = static_cast<std::int64_t>(std::floor(delay));
+    const auto offset = 1.0 - (delay - static_cast<double>(whole));
+    // The interpolation window of a position `whole + offset` frames behind the
+    // newest frame covers the four frames stored at `whole + 2` to `whole - 1`.
+    const auto y0 = static_cast<double>(sampleAt(channel, whole + 2));
+    const auto y1 = static_cast<double>(sampleAt(channel, whole + 1));
+    const auto y2 = static_cast<double>(sampleAt(channel, whole));
+    const auto y3 = static_cast<double>(sampleAt(channel, whole - 1));
+    const auto c0 = y1;
+    const auto c1 = 0.5 * (y2 - y0);
+    const auto c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+    const auto c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+    return static_cast<float>(((c3 * offset + c2) * offset + c1) * offset + c0);
+}
+
+inline bool FractionalDelayLine::hasPendingActivity() const noexcept {
+    for (const auto last : lastLoudFrame)
+        if (last >= 0 && written - 1 - last <= maximumDelay) return true;
+    return false;
+}
 
 }  // namespace riffra::effects

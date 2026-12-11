@@ -263,14 +263,8 @@ void EqProcessor::reset() noexcept {
 }
 
 int EqProcessor::tailSamples() const noexcept {
-    if (highPass.enabled.goalValue() != 0.0 || lowPass.enabled.goalValue() != 0.0)
-        return static_cast<int>(std::ceil(0.5 * sampleRate));
-    for (const auto& band : bands) {
-        if (band.enabled.goalValue() == 0.0) continue;
-        if (std::abs(band.gainDb.targetValue()) >= kSilentBandDb)
-            return static_cast<int>(std::ceil(0.5 * sampleRate));
-    }
-    return 0;
+    // A low Q bell keeps ringing long after the smoothers settle.
+    return static_cast<int>(std::ceil(0.5 * sampleRate));
 }
 
 }  // namespace riffra::effects

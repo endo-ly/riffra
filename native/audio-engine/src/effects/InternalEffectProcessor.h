@@ -29,6 +29,9 @@ consteval std::size_t catalogIndex(const std::array<InternalParameterSpec, Size>
 struct InternalEffectBlock final {
     const float* const* input = nullptr;
     int inputChannelCount = 0;
+    /// Input delayed by the latency of this effect, identical to `input` when it
+    /// has none. The dry side of a mix reads from here.
+    const float* const* delayedDry = nullptr;
     /// Auxiliary input carrying the sidechain source; null when unconnected.
     const float* const* sidechain = nullptr;
     int sidechainChannelCount = 0;
@@ -37,6 +40,14 @@ struct InternalEffectBlock final {
     int numSamples = 0;
     /// Offset of the first sample inside the absolute automation control grid.
     int controlPhase = 0;
+    /// Musical position of the first sample of the block on a control-grid head.
+    double bpm = 120.0;
+    double ppqPosition = 0.0;
+    std::int64_t samplePosition = 0;
+    bool transportPlaying = false;
+    /// Whether a transport carried the musical position; false when the effect
+    /// runs without a timeline.
+    bool hasTransport = false;
 };
 
 /// Peak and average gain reduction of one block, in negative dB.
@@ -76,6 +87,10 @@ public:
 
     [[nodiscard]] virtual int latencySamples() const noexcept = 0;
     [[nodiscard]] virtual int tailSamples() const noexcept = 0;
+
+    /// Whether analysed state still produces signal, so a suspended channel
+    /// keeps processing its tail.
+    [[nodiscard]] virtual bool hasPendingActivity() const noexcept { return false; }
 
     /// Gain reduction of the last block, consumed by the meter publication.
     [[nodiscard]] virtual InternalGainReduction consumeGainReduction() noexcept { return {}; }

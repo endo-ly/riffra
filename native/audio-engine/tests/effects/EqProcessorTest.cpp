@@ -29,6 +29,17 @@ std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, doub
     return values;
 }
 
+/// Gain in dB of two EQ settings in series at one frequency.
+double measuredSeriesGain(const std::vector<double>& first, const std::vector<double>& second,
+                          const double hz) {
+    auto firstEffect = test::makeRuntime(eqType(), kSampleRate, kMaximumBlockSize, first);
+    auto secondEffect = test::makeRuntime(eqType(), kSampleRate, kMaximumBlockSize, second);
+    const auto input = test::sine(kLength, kSampleRate, hz, 0.25);
+    const auto intermediate = test::render(*firstEffect, input, 256);
+    const auto output = test::render(*secondEffect, intermediate, 256);
+    return test::steadyGainDecibels(input.left, output.left, kSampleRate, hz, kSteadyBegin);
+}
+
 /// Gain in dB of one EQ setting at one frequency.
 double measuredGain(const std::vector<double>& values, const double hz) {
     auto effect = test::makeRuntime(eqType(), kSampleRate, kMaximumBlockSize, values);
@@ -128,6 +139,34 @@ TEST(EqProcessorTest, CrossfadesADiscreteSwitch) {
     const auto residual =
         test::residualPeakAbove(output.left, kSampleRate, 4000.0, kChangeSample, kLength);
     EXPECT_LT(test::decibels(residual), -40.0);
+}
+
+TEST(EqProcessorTest, CancelsABellBoostWithTheSameCut) {
+    const auto boost = valuesWith({{"band3_gain_db", 9.0}});
+    const auto cut = valuesWith({{"band3_gain_db", -9.0}});
+
+    for (const auto hz : {50.0, 300.0, 1'000.0, 5'000.0, 10'000.0}) {
+        SCOPED_TRACE(hz);
+        EXPECT_NEAR(measuredSeriesGain(boost, cut, hz), 0.0, 1.0e-4);
+    }
+}
+
+TEST(EqProcessorTest, CancelsAShelfBoostWithTheSameCut) {
+    for (const auto band : {"band1", "band5"}) {
+        SCOPED_TRACE(band);
+        const auto gainId = std::string(band) + "_gain_db";
+        const auto boost = valuesWith({{gainId.c_str(), 6.0}});
+        const auto cut = valuesWith({{gainId.c_str(), -6.0}});
+        for (const auto hz : {100.0, 1'000.0, 10'000.0}) {
+            SCOPED_TRACE(hz);
+            EXPECT_NEAR(measuredSeriesGain(boost, cut, hz), 0.0, 1.0e-4);
+        }
+    }
+}
+
+TEST(EqProcessorTest, CrossesAtHalfTheGainOfEachShelf) {
+    EXPECT_NEAR(measuredGain(valuesWith({{"band1_gain_db", 6.0}}), 100.0), 3.0, 0.3);
+    EXPECT_NEAR(measuredGain(valuesWith({{"band5_gain_db", 6.0}}), 10'000.0), 3.0, 0.3);
 }
 
 }  // namespace
