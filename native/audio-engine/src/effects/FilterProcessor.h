@@ -11,6 +11,12 @@
 
 namespace riffra::effects {
 
+/// Response shape the `filter_type` parameter selects, in its label order.
+enum class FilterShape : std::size_t { lowPass = 0, bandPass = 1, highPass = 2 };
+
+/// Slope the `slope` parameter selects, in its label order.
+enum class FilterSlope : std::size_t { twelveDecibels = 0, twentyFourDecibels = 1 };
+
 /// Filter of the native effect catalog.
 ///
 /// The drive stage and the ZDF-SVF stages run inside 4x linear-phase FIR
@@ -36,12 +42,14 @@ private:
 
     void beginSegment(int samples) noexcept;
     void updateCoefficients() noexcept;
-    [[nodiscard]] bool usesSecondStage() const noexcept { return slopeIndex == 1; }
+    [[nodiscard]] bool usesSecondStage() const noexcept {
+        return slope == FilterSlope::twentyFourDecibels;
+    }
 
     double sampleRate = 48000.0;
     int latency = 0;
-    int filterType = 0;
-    int slopeIndex = 1;
+    FilterShape shape = FilterShape::lowPass;
+    FilterSlope slope = FilterSlope::twentyFourDecibels;
     bool shapeChanging = false;
     ParameterSmoother cutoff;
     ParameterSmoother resonance;

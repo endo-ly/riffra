@@ -33,16 +33,11 @@ inline constexpr std::size_t kMix = catalogIndex(filterParameters, "mix");
 inline constexpr std::size_t kOutputDb = catalogIndex(filterParameters, "output_db");
 
 /// Coefficients of one shape at one quality.
-[[nodiscard]] SvfCoefficients makeShape(const int type, const double hz, const double rate,
+[[nodiscard]] SvfCoefficients makeShape(const FilterShape shape, const double hz, const double rate,
                                         const double q) noexcept {
-    switch (type) {
-        case 1:
-            return makeBandPass(hz, rate, q);
-        case 2:
-            return makeHighPass(hz, rate, q);
-        default:
-            return makeLowPass(hz, rate, q);
-    }
+    if (shape == FilterShape::bandPass) return makeBandPass(hz, rate, q);
+    if (shape == FilterShape::highPass) return makeHighPass(hz, rate, q);
+    return makeLowPass(hz, rate, q);
 }
 
 }  // namespace
@@ -82,16 +77,19 @@ void FilterProcessor::prepare(const double value, const int maximumBlockSize) {
 void FilterProcessor::setParameterValues(const std::span<const double> values,
                                          const std::uint32_t immediateMask) noexcept {
     if (values.size() < filterParameters.size()) return;
-    const auto nextType =
-        static_cast<int>(choiceIndex(filterParameters[kFilterType], values[kFilterType]));
-    const auto nextSlope = static_cast<int>(choiceIndex(filterParameters[kSlope], values[kSlope]));
-    if (nextType != filterType || nextSlope != slopeIndex) {
+    const auto nextShape =
+        static_cast<FilterShape>(choiceIndex(filterParameters[kFilterType], values[kFilterType]));
+    const auto nextSlope =
+        static_cast<FilterSlope>(choiceIndex(filterParameters[kSlope], values[kSlope]));
+    if (nextShape != shape || nextSlope != slope) {
+        const auto immediate =
+            isImmediate(immediateMask, kFilterType) || isImmediate(immediateMask, kSlope);
         fromCoefficients = activeCoefficients;
-        filterType = nextType;
-        slopeIndex = nextSlope;
-        shapeBlend.snapTo(0.0);
+        shape = nextShape;
+        slope = nextSlope;
+        shapeChanging = !immediate;
+        shapeBlend.snapTo(immediate ? 1.0 : 0.0);
         shapeBlend.setGoal(1.0);
-        shapeChanging = true;
     }
     applyParameter(cutoff, values, kCutoffHz, immediateMask);
     applyParameter(resonance, values, kResonance, immediateMask);
@@ -101,16 +99,17 @@ void FilterProcessor::setParameterValues(const std::span<const double> values,
 }
 
 void FilterProcessor::updateCoefficients() noexcept {
-    const auto amount = std::clamp(resonance.value() * 0.01, 0.0, 1.0);
+    const auto amount = resonance.value() * 0.01;
     const auto firstQ =
-        slopeIndex == 0 ? kButterworthQ * std::pow(kMaximumTwelveDecibelQ / kButterworthQ, amount)
-                        : kButterworthFirstQ;
+        slope == FilterSlope::twelveDecibels
+            ? kButterworthQ * std::pow(kMaximumTwelveDecibelQ / kButterworthQ, amount)
+            : kButterworthFirstQ;
     const auto rate = static_cast<double>(kOversamplingFactor) * sampleRate;
     const auto hz = cutoff.value();
-    const auto first = makeShape(filterType, hz, rate, firstQ);
+    const auto first = makeShape(shape, hz, rate, firstQ);
     const auto second =
         usesSecondStage()
-            ? makeShape(filterType, hz, rate,
+            ? makeShape(shape, hz, rate,
                         kButterworthSecondQ *
                             std::pow(kMaximumTwentyFourDecibelQ / kButterworthSecondQ, amount))
             : withPassThroughMix(first);
@@ -133,9 +132,9 @@ void FilterProcessor::beginSegment(const int samples) noexcept {
     shapeBlend.advance(samples);
     if (shapeChanging && shapeBlend.value() == 1.0) shapeChanging = false;
     updateCoefficients();
-    driveRamp.moveTo(std::max(0.0, decibelsToGain(driveDb.value()) - 1.0),
+    driveRamp.moveTo(decibelsToGain(driveDb.value()) - 1.0,
                      kOversamplingFactor * kControlGridSamples);
-    mixAmount.moveTo(std::clamp(mix.value() * 0.01, 0.0, 1.0), samples);
+    mixAmount.moveTo(mix.value() * 0.01, samples);
     output.beginSegment(samples);
 }
 
@@ -208,14 +207,14 @@ void FilterProcessor::advanceSilence(const int numSamples) noexcept {
     shapeBlend.advance(numSamples);
     if (shapeChanging && shapeBlend.value() == 1.0) shapeChanging = false;
     output.advanceSilence(numSamples);
-    mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
+    mixAmount.snapTo(mix.value() * 0.01);
     updateCoefficients();
     for (auto& stage : stages) {
         stage.advanceSilence();
         stage.reset();
     }
     oversampling->stage.reset();
-    driveRamp.snapTo(std::max(0.0, decibelsToGain(driveDb.value()) - 1.0));
+    driveRamp.snapTo(decibelsToGain(driveDb.value()) - 1.0);
 }
 
 void FilterProcessor::reset() noexcept {
@@ -228,8 +227,8 @@ void FilterProcessor::reset() noexcept {
     updateCoefficients();
     for (auto& stage : stages) stage.reset();
     oversampling->stage.reset();
-    driveRamp.snapTo(std::max(0.0, decibelsToGain(driveDb.value()) - 1.0));
-    mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
+    driveRamp.snapTo(decibelsToGain(driveDb.value()) - 1.0);
+    mixAmount.snapTo(mix.value() * 0.01);
     output.snapToTarget();
 }
 
