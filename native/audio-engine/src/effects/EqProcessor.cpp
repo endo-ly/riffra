@@ -133,7 +133,7 @@ void EqProcessor::prepare(const double value, const int) {
     highPass.prepare(sampleRate);
     lowPass.prepare(sampleRate);
     for (auto& band : bands) band.prepare(sampleRate);
-    outputDb.prepare(sampleRate, ParameterSmoother::Domain::linear);
+    output.prepare(sampleRate);
     std::array<double, kMaximumInternalParameters> defaults{};
     for (std::size_t index = 0; index < eqParameters.size(); ++index)
         defaults[index] = eqParameters[index].defaultValue;
@@ -152,7 +152,7 @@ void EqProcessor::setParameterValues(std::span<const double> values,
     };
     apply(highPass.hz, kHpfHz);
     apply(lowPass.hz, kLpfHz);
-    apply(outputDb, kOutputDb);
+    output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
     highPass.setTarget(static_cast<int>(std::lround(values[kHpfSlope])),
                        values[kHpfEnabled] >= 0.5);
     lowPass.setTarget(static_cast<int>(std::lround(values[kLpfSlope])), values[kLpfEnabled] >= 0.5);
@@ -170,7 +170,7 @@ void EqProcessor::beginSegment(const int samples) noexcept {
     highPass.advance(samples);
     lowPass.advance(samples);
     for (auto& band : bands) band.advance(samples);
-    outputDb.advance(samples);
+    output.beginSegment(samples);
     for (auto* filter : {&highPass, &lowPass}) {
         const auto to =
             makeEdge(filter->lowPass, filter->slopeIndex, filter->hz.value(), sampleRate);
@@ -198,7 +198,6 @@ void EqProcessor::beginSegment(const int samples) noexcept {
         if (std::abs(gain) < kSilentBandDb) coefficients = withPassThroughMix(coefficients);
         band.stage.moveTo(coefficients, samples);
     }
-    outputGain.moveTo(decibelsToGain(outputDb.value()), samples);
 }
 
 void EqProcessor::process(const InternalEffectBlock& block) noexcept {
@@ -216,10 +215,10 @@ void EqProcessor::process(const InternalEffectBlock& block) noexcept {
             for (auto& band : bands) band.stage.advance();
             lowPass.stages[0].advance();
             lowPass.stages[1].advance();
-            const auto gain = outputGain.next();
+            const auto gain = output.next();
             for (auto channel = 0; channel < channelCount; ++channel) {
-                auto* const output = block.output[channel];
-                if (output == nullptr) continue;
+                auto* const destination = block.output[channel];
+                if (destination == nullptr) continue;
                 const auto* const source =
                     block.inputChannelCount > 0
                         ? block.input[std::min(channel, block.inputChannelCount - 1)]
@@ -230,7 +229,7 @@ void EqProcessor::process(const InternalEffectBlock& block) noexcept {
                 for (auto& band : bands) value = band.stage.process(value, channel);
                 value = lowPass.stages[0].process(value, channel);
                 value = lowPass.stages[1].process(value, channel);
-                output[offset + sample] = static_cast<float>(value * gain);
+                destination[offset + sample] = static_cast<float>(value * gain);
             }
         }
         offset += segment;
@@ -248,14 +247,14 @@ void EqProcessor::advanceSilence(const int numSamples) noexcept {
         band.stage.advanceSilence();
         band.reset();
     }
-    outputGain.snapToTarget();
+    output.settleSegment();
 }
 
 void EqProcessor::reset() noexcept {
     highPass.snapToTargets();
     lowPass.snapToTargets();
     for (auto& band : bands) band.snapToTargets();
-    outputDb.snapToTarget();
+    output.snapToTarget();
     beginSegment(0);
     highPass.reset();
     lowPass.reset();

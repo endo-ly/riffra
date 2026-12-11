@@ -30,18 +30,17 @@ private:
     ParameterSmoother inputDb;
     ParameterSmoother width;
     ParameterSmoother monoBelowHz;
-    ParameterSmoother outputDb;
     Crossfade monoBass;
     Crossfade invertLeft;
     Crossfade invertRight;
     SvfStage sideFirst;
     SvfStage sideSecond;
     SegmentRamp inputGain;
-    SegmentRamp outputGain;
     SegmentRamp widthAmount;
     SegmentRamp monoBlend;
     SegmentRamp leftPolarity;
     SegmentRamp rightPolarity;
+    OutputTrim output;
 };
 
 }  // namespace riffra::effects

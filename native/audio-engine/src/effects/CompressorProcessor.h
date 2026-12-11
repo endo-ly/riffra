@@ -51,13 +51,12 @@ private:
     ParameterSmoother sidechainHz;
     ParameterSmoother makeupDb;
     ParameterSmoother mix;
-    ParameterSmoother outputDb;
     Crossfade rmsDetector;
     SvfStage sidechainFilter;
     double rmsMeanSquare = 0.0;
     SegmentRamp makeupGain;
     SegmentRamp mixAmount;
-    SegmentRamp outputGain;
+    OutputTrim output;
     Curve curve;
     double attackCoefficient = 0.0;
     double releaseCoefficient = 0.0;

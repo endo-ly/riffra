@@ -429,6 +429,10 @@ public:
         gain.snapTo(decibelsToGain(decibels.value()));
     }
 
+    /// Snaps the gain ramp onto the smoother's current value, for a segment
+    /// whose samples were not rendered.
+    void settleSegment() noexcept { gain.snapTo(decibelsToGain(decibels.value())); }
+
     /// Snaps every stage to the current target, as `reset` requires.
     void snapToTarget() noexcept {
         decibels.snapToTarget();

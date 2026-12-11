@@ -73,8 +73,7 @@ private:
     EdgeFilter highPass;
     EdgeFilter lowPass;
     std::array<Band, kBandCount> bands;
-    ParameterSmoother outputDb;
-    SegmentRamp outputGain;
+    OutputTrim output;
 };
 
 }  // namespace riffra::effects

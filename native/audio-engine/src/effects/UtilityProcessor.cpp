@@ -23,7 +23,7 @@ void UtilityProcessor::prepare(const double value, const int) {
     inputDb.prepare(sampleRate, ParameterSmoother::Domain::linear);
     width.prepare(sampleRate, ParameterSmoother::Domain::linear);
     monoBelowHz.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
-    outputDb.prepare(sampleRate, ParameterSmoother::Domain::linear);
+    output.prepare(sampleRate);
     monoBass.prepare(sampleRate);
     invertLeft.prepare(sampleRate);
     invertRight.prepare(sampleRate);
@@ -48,7 +48,7 @@ void UtilityProcessor::setParameterValues(std::span<const double> values,
     apply(inputDb, kInputDb);
     apply(width, kWidth);
     apply(monoBelowHz, kMonoBelowHz);
-    apply(outputDb, kOutputDb);
+    output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
     monoBass.setGoal(values[kMonoBassEnabled] >= 0.5 ? 1.0 : 0.0);
     invertLeft.setGoal(values[kInvertLeft] >= 0.5 ? 1.0 : 0.0);
     invertRight.setGoal(values[kInvertRight] >= 0.5 ? 1.0 : 0.0);
@@ -58,7 +58,7 @@ void UtilityProcessor::beginSegment(const int samples) noexcept {
     inputDb.advance(samples);
     width.advance(samples);
     monoBelowHz.advance(samples);
-    outputDb.advance(samples);
+    output.beginSegment(samples);
     monoBass.advance(samples);
     invertLeft.advance(samples);
     invertRight.advance(samples);
@@ -66,7 +66,6 @@ void UtilityProcessor::beginSegment(const int samples) noexcept {
     sideFirst.moveTo(makeHighPass(cutoff, sampleRate, kButterworthFirstQ), samples);
     sideSecond.moveTo(makeHighPass(cutoff, sampleRate, kButterworthSecondQ), samples);
     inputGain.moveTo(decibelsToGain(inputDb.value()), samples);
-    outputGain.moveTo(decibelsToGain(outputDb.value()), samples);
     widthAmount.moveTo(width.value() * 0.01, samples);
     monoBlend.moveTo(monoBass.value(), samples);
     leftPolarity.moveTo(1.0 - 2.0 * invertLeft.value(), samples);
@@ -91,7 +90,7 @@ void UtilityProcessor::process(const InternalEffectBlock& block) noexcept {
             const auto blend = monoBlend.next();
             const auto leftPolarity_ = leftPolarity.next();
             const auto rightPolarity_ = rightPolarity.next();
-            const auto trimGain = outputGain.next();
+            const auto trimGain = output.next();
             auto left = (leftSource != nullptr ? static_cast<double>(leftSource[index]) : 0.0) *
                         trim * leftPolarity_;
             auto right = (rightSource != nullptr ? static_cast<double>(rightSource[index]) : 0.0) *
@@ -120,7 +119,7 @@ void UtilityProcessor::advanceSilence(const int numSamples) noexcept {
     sideFirst.reset();
     sideSecond.reset();
     inputGain.snapToTarget();
-    outputGain.snapToTarget();
+    output.settleSegment();
     widthAmount.snapToTarget();
     monoBlend.snapToTarget();
     leftPolarity.snapToTarget();
@@ -131,13 +130,12 @@ void UtilityProcessor::reset() noexcept {
     inputDb.snapToTarget();
     width.snapToTarget();
     monoBelowHz.snapToTarget();
-    outputDb.snapToTarget();
+    output.snapToTarget();
     monoBass.snapToGoal();
     invertLeft.snapToGoal();
     invertRight.snapToGoal();
     beginSegment(0);
     inputGain.snapToTarget();
-    outputGain.snapToTarget();
     widthAmount.snapToTarget();
     monoBlend.snapToTarget();
     leftPolarity.snapToTarget();

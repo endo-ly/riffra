@@ -51,7 +51,7 @@ void CompressorProcessor::prepare(const double value, const int) {
     sidechainHz.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
     makeupDb.prepare(sampleRate, ParameterSmoother::Domain::linear);
     mix.prepare(sampleRate, ParameterSmoother::Domain::linear);
-    outputDb.prepare(sampleRate, ParameterSmoother::Domain::linear);
+    output.prepare(sampleRate);
     rmsDetector.prepare(sampleRate);
     sidechainFilter.prepare();
     std::array<double, kMaximumInternalParameters> defaults{};
@@ -79,7 +79,7 @@ void CompressorProcessor::setParameterValues(std::span<const double> values,
     apply(sidechainHz, kSidechainHz);
     apply(makeupDb, kMakeupDb);
     apply(mix, kMix);
-    apply(outputDb, kOutputDb);
+    output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
     rmsDetector.setGoal(values[kDetector] >= 0.5 ? 1.0 : 0.0);
 }
 
@@ -92,7 +92,7 @@ void CompressorProcessor::beginSegment(const int samples) noexcept {
     sidechainHz.advance(samples);
     makeupDb.advance(samples);
     mix.advance(samples);
-    outputDb.advance(samples);
+    output.beginSegment(samples);
     rmsDetector.advance(samples);
     curve.thresholdDb = thresholdDb.value();
     curve.ratio = std::max(ratio.value(), 1.0);
@@ -102,7 +102,6 @@ void CompressorProcessor::beginSegment(const int samples) noexcept {
     sidechainFilter.moveTo(makeHighPass(sidechainHz.value(), sampleRate, kButterworthQ), samples);
     makeupGain.moveTo(decibelsToGain(makeupDb.value()), samples);
     mixAmount.moveTo(std::clamp(mix.value() * 0.01, 0.0, 1.0), samples);
-    outputGain.moveTo(decibelsToGain(outputDb.value()), samples);
 }
 
 double CompressorProcessor::staticGainReduction(const double levelDb,
@@ -158,17 +157,17 @@ void CompressorProcessor::process(const InternalEffectBlock& block) noexcept {
             sumReductionDb += envelopeDb;
             const auto wetGain = decibelsToGain(flushDenormal(envelopeDb)) * makeupGain.next();
             const auto wet = mixAmount.next();
-            const auto outputTrim = outputGain.next();
+            const auto outputTrim = output.next();
             const auto gain = ((1.0 - wet) + wet * wetGain) * outputTrim;
             for (auto channel = 0; channel < channelCount; ++channel) {
-                auto* const output = block.output[channel];
-                if (output == nullptr) continue;
+                auto* const destination = block.output[channel];
+                if (destination == nullptr) continue;
                 const auto* const source =
                     block.inputChannelCount > 0
                         ? block.input[std::min(channel, block.inputChannelCount - 1)]
                         : nullptr;
                 const auto value = source != nullptr ? static_cast<double>(source[index]) : 0.0;
-                output[index] = static_cast<float>(value * gain);
+                destination[index] = static_cast<float>(value * gain);
             }
         }
         measuredSamples += segment;
@@ -191,7 +190,7 @@ void CompressorProcessor::advanceSilence(const int numSamples) noexcept {
     decayDetector(numSamples);
     makeupGain.snapToTarget();
     mixAmount.snapToTarget();
-    outputGain.snapToTarget();
+    output.settleSegment();
     sidechainFilter.advanceSilence();
     sidechainFilter.reset();
 }
@@ -205,12 +204,11 @@ void CompressorProcessor::reset() noexcept {
     sidechainHz.snapToTarget();
     makeupDb.snapToTarget();
     mix.snapToTarget();
-    outputDb.snapToTarget();
+    output.snapToTarget();
     rmsDetector.snapToGoal();
     beginSegment(0);
     makeupGain.snapToTarget();
     mixAmount.snapToTarget();
-    outputGain.snapToTarget();
     sidechainFilter.reset();
     sidechainFilter.snapTo(makeHighPass(sidechainHz.value(), sampleRate, kButterworthQ));
     rmsMeanSquare = 0.0;
