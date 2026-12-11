@@ -69,7 +69,7 @@ export function AutomationLaneEditor(props: Props) {
   const parameterKey = JSON.stringify(
     available.map((device) =>
       device.source.type === 'vst3'
-        ? [device.id, device.source.path, device.source.parameterValues]
+        ? [device.id, device.source.path, device.source.parameterValues, device.source.stateData]
         : [device.id, device.source.effectType, device.source.params],
     ),
   );

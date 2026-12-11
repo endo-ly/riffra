@@ -28,9 +28,6 @@ public:
     [[nodiscard]] int tailSamples() const noexcept override;
 
 private:
-    /// Discrete shapes a band can take; the order is the catalog choice order.
-    enum class BandShape { bell, lowShelf, highShelf };
-
     /// One switchable Butterworth high or low pass built from two stages.
     struct EdgeFilter final {
         void prepare(double sampleRate) noexcept;

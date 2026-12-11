@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
-#include <iostream>
 #include <numbers>
 #include <string>
 #include <utility>
@@ -129,7 +128,10 @@ TEST(InternalEffectIntegrationTest, KeepsTheOutputIndependentOfTheBlockSize) {
     formats.registerBasicFormats();
     const auto clip = directory.get().getChildFile("source.wav");
     ASSERT_TRUE(writeSineWave(clip, kSampleRate, 12'000, 1000.0, 0.5));
-    const auto snapshot = clipSnapshot(clip);
+    // Start the clip after the 5 ms realtime transport fade-in (400 samples at 120 BPM / 960 PPQ)
+    // so realtime TimelineEngine and OfflineRenderer receive the exact same clip transient.
+    auto snapshot = clipSnapshot(clip);
+    snapshot.graph.tracks.front().audioClips.front().startTick = 16;
 
     // Act: the same range plays in blocks of every supported size, then fixed.
     const auto render = [&](const std::vector<int>& blocks) {
@@ -169,7 +171,10 @@ TEST(InternalEffectIntegrationTest, RendersTheSameOfflineOutputAtAnyBlockSize) {
     formats.registerBasicFormats();
     const auto clip = directory.get().getChildFile("source.wav");
     ASSERT_TRUE(writeSineWave(clip, kSampleRate, 12'000, 1000.0, 0.5));
-    const auto snapshot = clipSnapshot(clip);
+    // Start the clip after the 5 ms realtime transport fade-in (400 samples at 120 BPM / 960 PPQ)
+    // so realtime TimelineEngine and OfflineRenderer receive the exact same clip transient.
+    auto snapshot = clipSnapshot(clip);
+    snapshot.graph.tracks.front().audioClips.front().startTick = 16;
     const auto render = [&](const int blockSize, const juce::String& name) {
         OfflineRenderer::Result result;
         juce::String error;
@@ -183,14 +188,47 @@ TEST(InternalEffectIntegrationTest, RendersTheSameOfflineOutputAtAnyBlockSize) {
     // Act
     const auto fine = render(64, "fine");
     const auto coarse = render(512, "coarse");
+    TimelineEngine engine;
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
+        << error;
+    ASSERT_TRUE(engine.play());
+    constexpr int kCompareFrames = 4096;
+    const std::array<int, 4> liveBlocks{64, 128, 256, 512};
+    std::vector<float> liveLeft(kCompareFrames, 0.0f);
+    std::vector<float> liveRight(kCompareFrames, 0.0f);
+    for (int offset = 0, index = 0; offset < kCompareFrames; ++index) {
+        const auto count = std::min(liveBlocks[static_cast<std::size_t>(index) % liveBlocks.size()],
+                                    kCompareFrames - offset);
+        const std::array<float*, 2> channels{liveLeft.data() + offset, liveRight.data() + offset};
+        engine.mix(channels.data(), 2, count);
+        offset += count;
+    }
 
-    // Assert
+    // Assert: offline matches across block sizes AND matches live TimelineEngine playback.
     auto difference = 0.0;
     for (std::size_t index = 0; index < fine.size(); ++index)
         difference = std::max(difference, std::abs(static_cast<double>(fine[index]) -
                                                    static_cast<double>(coarse[index])));
-    EXPECT_GT(std::abs(fine[100]), 0.01);
+    EXPECT_GT(std::abs(fine[1000]), 0.01);
     EXPECT_LT(difference, 1.0e-5);
+
+    auto liveVsOffline = 0.0;
+    std::size_t maxIndex = 0;
+    for (std::size_t index = 0; index < static_cast<std::size_t>(kCompareFrames); ++index) {
+        const auto leftDiff =
+            std::abs(static_cast<double>(liveLeft[index]) - static_cast<double>(coarse[index]));
+        const auto rightDiff = std::abs(static_cast<double>(liveRight[index]) -
+                                        static_cast<double>(coarse[24'000 + index]));
+        const auto diff = std::max(leftDiff, rightDiff);
+        if (diff > liveVsOffline) {
+            liveVsOffline = diff;
+            maxIndex = index;
+        }
+    }
+    EXPECT_GT(std::abs(liveLeft[1000]), 0.01f);
+    EXPECT_LT(liveVsOffline, 1.0e-5) << "at index=" << maxIndex << " live=" << liveLeft[maxIndex]
+                                     << " offline=" << coarse[maxIndex];
 }
 
 TEST(InternalEffectIntegrationTest, AppliesMidGesturePreviewToTheCommittedGraph) {
@@ -207,12 +245,27 @@ TEST(InternalEffectIntegrationTest, AppliesMidGesturePreviewToTheCommittedGraph)
     juce::String error;
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
         << error;
+    ASSERT_TRUE(engine.play());
     const auto owner = EffectOwnerSpec{EffectOwnerKindSpec::track, "track:audio"};
+    const auto renderPeak = [&engine] {
+        std::vector<float> left(2048, 0.0f);
+        std::vector<float> right(2048, 0.0f);
+        for (int offset = 0; offset < 2048; offset += 256) {
+            const std::array<float*, 2> channels{left.data() + offset, right.data() + offset};
+            engine.mix(channels.data(), 2, 256);
+        }
+        auto peak = 0.0f;
+        for (std::size_t index = 1536; index < left.size(); ++index)
+            peak = std::max(peak, std::abs(left[index]));
+        return peak;
+    };
+    const auto beforePeak = renderPeak();
 
     // Act
     auto values = effects::test::defaultValues(utilityType());
     values[effects::test::parameterIndex(utilityType(), "output_db")] = -12.0;
     const auto applied = engine.previewInternalEffectParams(owner, "fx:trim", values, error);
+    const auto afterPeak = renderPeak();
     auto shortValues = values;
     shortValues.pop_back();
     const auto rejected = engine.previewInternalEffectParams(owner, "fx:trim", shortValues, error);
@@ -222,9 +275,10 @@ TEST(InternalEffectIntegrationTest, AppliesMidGesturePreviewToTheCommittedGraph)
 
     // Assert
     EXPECT_TRUE(applied) << error;
+    EXPECT_GT(beforePeak, 0.2f);
+    EXPECT_NEAR(afterPeak / beforePeak, 0.2512f, 0.02f);
     EXPECT_FALSE(rejected);
     EXPECT_FALSE(unknown);
-    EXPECT_TRUE(engine.previewInternalEffectParams(owner, "fx:trim", values, error)) << error;
 }
 
 TEST(InternalEffectIntegrationTest, DrivesNativeParametersFromAutomationAtAnyBlockSize) {

@@ -213,7 +213,7 @@ void EqProcessor::process(const InternalEffectBlock& block) noexcept {
     auto phase = block.controlPhase;
     while (offset < block.numSamples) {
         const auto segment = std::min(block.numSamples - offset, kControlGridSamples - phase);
-        beginSegment(segment);
+        if (phase == 0) beginSegment(kControlGridSamples);
         for (auto sample = 0; sample < segment; ++sample) {
             highPass.stages[0].advance();
             highPass.stages[1].advance();
@@ -244,9 +244,14 @@ void EqProcessor::process(const InternalEffectBlock& block) noexcept {
 
 void EqProcessor::advanceSilence(const int numSamples) noexcept {
     beginSegment(numSamples);
-    for (auto* filter : {&highPass, &lowPass})
+    for (auto* filter : {&highPass, &lowPass}) {
         for (auto& stage : filter->stages) stage.advanceSilence();
-    for (auto& band : bands) band.stage.advanceSilence();
+        filter->reset();
+    }
+    for (auto& band : bands) {
+        band.stage.advanceSilence();
+        band.reset();
+    }
     outputGain.snapToTarget();
 }
 

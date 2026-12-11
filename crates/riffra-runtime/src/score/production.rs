@@ -331,7 +331,19 @@ fn parse_native(value: &Value, path: &str) -> Result<NativeSpec> {
                     }
                     InternalParamValue::Choice(label)
                 }
-                _ => InternalParamValue::Number(number(value, &param_path)?),
+                _ => {
+                    let value = number(value, &param_path)?;
+                    if value < parameter.minimum || value > parameter.maximum {
+                        return Err(Error::new(
+                            param_path,
+                            format!(
+                                "value {value} is outside {}..={}",
+                                parameter.minimum, parameter.maximum
+                            ),
+                        ));
+                    }
+                    InternalParamValue::Number(value)
+                }
             };
             params.insert(id.clone(), parsed);
         }
@@ -869,7 +881,7 @@ mod tests {
             ),
             (
                 json!({"type":"eq", "params":{"output_db":30}}),
-                "effects[0].native.params",
+                "effects[0].native.params.output_db",
             ),
             (
                 json!({"type":"utility", "params":{"width":true}}),

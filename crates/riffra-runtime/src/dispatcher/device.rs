@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 /// Resolves the native effect a device identifies from canonical state alone.
 ///
 /// Returns `None` for a VST3 effect or a built-in instrument so that callers
-/// fall back to the native runtime.
+/// fall back to the audio runtime.
 ///
 /// # Errors
 ///
@@ -122,10 +122,35 @@ fn internal_parameter_info(
     parameter: &InternalParameterSpec,
     value: &InternalParamValue,
 ) -> DeviceParameterInfo {
-    let normalized = parameter.to_normalized(value).unwrap_or_default();
+    let normalized = parameter
+        .to_normalized(value)
+        .expect("canonical parameter value was validated against the catalog");
     let default = parameter
         .to_normalized(&parameter.default)
-        .unwrap_or_default();
+        .expect("catalog default parameter value is valid");
+    let discrete = parameter.unit.is_discrete();
+    let choices = match parameter.unit {
+        ParameterUnit::Discrete => parameter
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(choice, label)| DeviceParameterChoice {
+                value: choice as f32 / (parameter.choices.len().saturating_sub(1)) as f32,
+                display_value: (*label).to_owned(),
+            })
+            .collect(),
+        ParameterUnit::Bool => vec![
+            DeviceParameterChoice {
+                value: 0.0,
+                display_value: "Off".to_owned(),
+            },
+            DeviceParameterChoice {
+                value: 1.0,
+                display_value: "On".to_owned(),
+            },
+        ],
+        _ => Vec::new(),
+    };
     DeviceParameterInfo {
         parameter_id: Some(parameter.id.clone()),
         index: index as u32,
@@ -135,25 +160,17 @@ fn internal_parameter_info(
         automatable: parameter.automatable,
         display_value: display_value(parameter, value),
         label: unit_label(parameter.unit).to_owned(),
-        discrete: parameter.unit.is_discrete(),
+        discrete,
         step_count: match parameter.unit {
             ParameterUnit::Discrete => parameter.choices.len() as u32,
             ParameterUnit::Bool => 2,
             _ => 0,
         },
-        choices: parameter
-            .choices
-            .iter()
-            .enumerate()
-            .map(|(choice, label)| DeviceParameterChoice {
-                value: choice as f32 / (parameter.choices.len().saturating_sub(1)) as f32,
-                display_value: (*label).to_owned(),
-            })
-            .collect(),
+        choices,
         native_value: Some(value.clone()),
         unit: Some(parameter.unit),
-        min: Some(parameter.minimum),
-        max: Some(parameter.maximum),
+        min: (!discrete).then_some(parameter.minimum),
+        max: (!discrete).then_some(parameter.maximum),
     }
 }
 
@@ -338,23 +355,9 @@ impl HostDispatcher<'_> {
         owner: &riffra_core::EffectOwner,
         spec: NativeEffectAddSpec,
     ) -> Result<ControlOutput, DispatchError> {
-        let NativeEffectAddSpec {
-            effect_type,
-            name,
-            params,
-        } = spec;
-        let name = name.unwrap_or_else(|| {
-            riffra_core::InternalEffectCatalog::display_name(effect_type).into()
-        });
+        let (name, effect) = spec.into_effect();
         self.created(
-            application.add_internal_effect_with_created_ids(
-                owner,
-                name,
-                riffra_core::InternalEffect {
-                    effect_type,
-                    params: params.unwrap_or_default(),
-                },
-            )?,
+            application.add_internal_effect_with_created_ids(owner, name, effect)?,
             application,
         )
     }

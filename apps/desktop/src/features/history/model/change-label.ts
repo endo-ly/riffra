@@ -232,7 +232,6 @@ function formatFieldChange(field: FieldChange): string {
     );
   }
   if (field.field === 'points') return 'Automation edited';
-  if (field.field === 'parameters') return 'Parameters changed';
   if (field.field === 'muted') return field.after === true ? 'Muted' : 'Unmuted';
   if (field.field === 'loopEnabled') return field.after === true ? 'Loop enabled' : 'Loop disabled';
   if (field.field === 'enabled') return field.after === true ? 'Enabled' : 'Disabled';

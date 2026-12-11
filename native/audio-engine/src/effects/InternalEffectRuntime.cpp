@@ -64,7 +64,10 @@ InternalEffectRuntime::InternalEffectRuntime(const NativeEffectSpec& device,
     wet.prepare(sampleRate);
     wet.snapTo(device.bypassed ? 0.0 : 1.0);
     wetMix.snapTo(wet.value());
+    segmentWetStart = wet.value();
+    segmentWetEnd = wet.value();
     applyProjection(device);
+    processor->setParameterValues(device.parameterValues, ~0U);
     processor->reset();
 }
 
@@ -106,27 +109,25 @@ void InternalEffectRuntime::applyPreviewValues(std::span<const double> values) n
         projections[index].store(values[index], std::memory_order_relaxed);
 }
 
+std::optional<std::size_t> InternalEffectRuntime::findCatalogParameter(
+    const juce::String& parameterId) const noexcept {
+    const auto& parameters = specification->parameters;
+    for (std::size_t index = 0; index < parameters.size(); ++index)
+        if (matchesId(parameters[index].id, parameterId)) return index;
+    return std::nullopt;
+}
+
 std::optional<PluginParameterAutomation> InternalEffectRuntime::bindAutomation(
     const juce::String& parameterId, AutomationRuntime lane, const bool stepped,
     AutomationBindingFailure& failure, juce::String& error) {
     failure = AutomationBindingFailure::invalidParameter;
-    const auto& parameters = specification->parameters;
-    std::size_t resolved = parameters.size();
-    for (std::size_t index = 0; index < parameters.size(); ++index) {
-        if (!matchesId(parameters[index].id, parameterId)) continue;
-        if (resolved != parameters.size()) {
-            failure = AutomationBindingFailure::laneUnavailable;
-            error = "automation parameter ID is ambiguous: " + parameterId;
-            return std::nullopt;
-        }
-        resolved = index;
-    }
-    if (resolved == parameters.size()) {
+    const auto resolved = findCatalogParameter(parameterId);
+    if (!resolved.has_value()) {
         failure = AutomationBindingFailure::laneUnavailable;
         error = "automation parameter ID is not present: " + parameterId;
         return std::nullopt;
     }
-    const auto& parameter = parameters[resolved];
+    const auto& parameter = specification->parameters[*resolved];
     if (!parameter.automatable) {
         failure = AutomationBindingFailure::laneUnavailable;
         error = "automation parameter is not automatable: " + parameterId;
@@ -138,30 +139,24 @@ std::optional<PluginParameterAutomation> InternalEffectRuntime::bindAutomation(
         return std::nullopt;
     }
     const auto staticValue = effects::normalizeParameter(
-        parameter, projections[resolved].load(std::memory_order_relaxed));
-    return PluginParameterAutomation{this, resolved, staticValue, nullptr, std::move(lane)};
+        parameter, projections[*resolved].load(std::memory_order_relaxed));
+    return PluginParameterAutomation{this, *resolved, staticValue, nullptr, std::move(lane)};
 }
 
 bool InternalEffectRuntime::setAutomationPreview(const juce::String& parameterId,
                                                  const std::uint64_t previewToken,
                                                  const std::optional<float> value,
                                                  juce::String& error) {
-    const auto& parameters = specification->parameters;
-    std::size_t resolved = parameters.size();
-    for (std::size_t index = 0; index < parameters.size(); ++index) {
-        if (!matchesId(parameters[index].id, parameterId)) continue;
-        resolved = index;
-        break;
-    }
-    if (resolved == parameters.size()) {
+    const auto resolved = findCatalogParameter(parameterId);
+    if (!resolved.has_value()) {
         error = "automation parameter ID is not present: " + parameterId;
         return false;
     }
-    if (!parameters[resolved].automatable) {
+    if (!specification->parameters[*resolved].automatable) {
         error = "automation parameter is not automatable: " + parameterId;
         return false;
     }
-    auto& preview = automationPreview[resolved];
+    auto& preview = automationPreview[*resolved];
     if (value.has_value()) {
         if (!std::isfinite(*value) || *value < 0.0f || *value > 1.0f) {
             error = "automation preview value must be between 0 and 1";
@@ -231,14 +226,16 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
     auto phase = gridPhase(timelineSample);
     while (offset < numSamples) {
         const auto segment = std::min(numSamples - offset, effects::kControlGridSamples - phase);
-        wet.setGoal(bypassedTarget.load(std::memory_order_acquire) ? 0.0 : 1.0);
-        const auto before = wet.value();
-        wet.advance(segment);
-        const auto after = wet.value();
-        wetMix.moveTo(after, segment);
-        applyControlGrid(automation, timelineSample + offset, playing);
-        const auto fullyWet = before == 1.0 && after == 1.0;
-        const auto fullyDry = before == 0.0 && after == 0.0;
+        if (phase == 0) {
+            wet.setGoal(bypassedTarget.load(std::memory_order_acquire) ? 0.0 : 1.0);
+            segmentWetStart = wet.value();
+            wet.advance(effects::kControlGridSamples);
+            segmentWetEnd = wet.value();
+            wetMix.moveTo(segmentWetEnd, effects::kControlGridSamples);
+            applyControlGrid(automation, timelineSample + offset, playing);
+        }
+        const auto fullyWet = segmentWetStart == 1.0 && segmentWetEnd == 1.0;
+        const auto fullyDry = segmentWetStart == 0.0 && segmentWetEnd == 0.0;
         float* const* const rendered = fullyWet ? outputChannels : wetChannels;
         const auto renderedChannels = fullyWet ? channelCount : 2;
         auto segmentInput = std::array<const float*, 2>{};
@@ -271,6 +268,10 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
             processor->reset();
             wet.snapToGoal();
             wetMix.snapTo(wet.value());
+            segmentWetStart = wet.value();
+            segmentWetEnd = wet.value();
+            peakReductionDb.store(0.0f, std::memory_order_release);
+            averageReductionDb.store(0.0f, std::memory_order_release);
             return;
         }
         if (fullyDry) {
@@ -305,6 +306,8 @@ void InternalEffectRuntime::advanceSilence(const int numSamples) noexcept {
     wet.setGoal(bypassedTarget.load(std::memory_order_acquire) ? 0.0 : 1.0);
     wet.advance(numSamples);
     wetMix.snapTo(wet.value());
+    segmentWetStart = wet.value();
+    segmentWetEnd = wet.value();
     processor->advanceSilence(numSamples);
 }
 
@@ -314,13 +317,15 @@ void InternalEffectRuntime::reset() noexcept {
     wet.setGoal(bypassedTarget.load(std::memory_order_acquire) ? 0.0 : 1.0);
     wet.snapToGoal();
     wetMix.snapTo(wet.value());
+    segmentWetStart = wet.value();
+    segmentWetEnd = wet.value();
     peakReductionDb.store(0.0f, std::memory_order_release);
     averageReductionDb.store(0.0f, std::memory_order_release);
 }
 
 effects::InternalGainReduction InternalEffectRuntime::consumeGainReduction() noexcept {
-    return {peakReductionDb.exchange(0.0f, std::memory_order_acq_rel),
-            averageReductionDb.exchange(0.0f, std::memory_order_acq_rel)};
+    return {peakReductionDb.load(std::memory_order_acquire),
+            averageReductionDb.load(std::memory_order_acquire)};
 }
 
 }  // namespace riffra

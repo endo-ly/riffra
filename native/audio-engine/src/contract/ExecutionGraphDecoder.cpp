@@ -242,16 +242,12 @@ bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
     ContractReader tagReader(value, path, {"kind"}, error);
     if (!tagReader.string("kind", kind)) return false;
     if (kind == "eq") {
-        ContractReader reader(value, path, {"kind"}, error);
-        juce::String ignoredKind;
-        if (!reader.string("kind", ignoredKind) || !reader.finish()) return false;
+        if (!tagReader.finish()) return false;
         output.kind = InternalEffectKindSpec::eq;
         return true;
     }
     if (kind == "utility") {
-        ContractReader reader(value, path, {"kind"}, error);
-        juce::String ignoredKind;
-        if (!reader.string("kind", ignoredKind) || !reader.finish()) return false;
+        if (!tagReader.finish()) return false;
         output.kind = InternalEffectKindSpec::utility;
         return true;
     }
@@ -1087,6 +1083,10 @@ bool decodeRigProjection(const juce::var& value, RigProjectionSpec& output, juce
         if (!decodeEffectDevice(effects.getReference(index), path, device, error)) return false;
         const auto& id = effectDeviceId(device);
         if (id.isEmpty()) return fail(error, path, "requires a non-empty id");
+        if (const auto* plugin = std::get_if<Vst3EffectSpec>(&device)) {
+            if (plugin->path.isEmpty())
+                return fail(error, child(path, "path"), "must not be empty");
+        }
         if (!deviceIds.insert(id).second)
             return fail(error, child(path, "id"), "must be unique inside the rig");
         output.effects.push_back(std::move(device));

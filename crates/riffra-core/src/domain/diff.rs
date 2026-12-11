@@ -2004,6 +2004,28 @@ mod tests {
                 after: None,
             }]
         );
+
+        let utility = |gain_db: f64| {
+            let mut effect = EffectDevice::internal(
+                "device:util".into(),
+                "Utility".into(),
+                crate::InternalEffect::new(crate::InternalEffectType::Utility),
+            )
+            .unwrap();
+            effect
+                .as_internal_mut()
+                .unwrap()
+                .params
+                .insert("gain_db".into(), crate::InternalParamValue::Number(gain_db));
+            effect
+        };
+        let mut native_from = session();
+        native_from.arrangement.tracks[0].effects = vec![utility(0.0)];
+        let mut native_to = session();
+        native_to.arrangement.tracks[0].effects = vec![utility(-3.0)];
+        let native_diff = diff_songs(&native_from, &native_to);
+        assert_eq!(native_diff.changes.len(), 1);
+        assert_eq!(field_names(&native_diff.changes[0]), ["parameters"]);
     }
 
     #[test]

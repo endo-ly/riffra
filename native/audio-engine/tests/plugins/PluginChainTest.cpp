@@ -21,7 +21,7 @@ public:
         chain.prepareBuffers(blockSize);
         PluginChain::Device device;
         device.spec = Vst3EffectSpec{id, {}, {}};
-        device.effect = std::make_shared<Vst3EffectRuntime>(std::move(rack), id, juce::String{});
+        device.effect = std::make_shared<Vst3EffectRuntime>(std::move(rack), id);
         device.sidechain = device.effect->sidechainCapability();
         chain.devices.push_back(std::move(device));
         if (sidechain) chain.prepareSidechainInput(chain.devices.back(), blockSize);

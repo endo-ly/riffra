@@ -24,16 +24,6 @@ const std::vector<double> kSampleRates{44'100.0, 48'000.0, 88'200.0, 96'000.0, 1
 
 std::vector<InternalEffectTypeSpec> effectTypes() { return test::registeredEffectTypes(); }
 
-/// First automatable continuous parameter of one catalog identity.
-std::size_t continuousParameter(const InternalEffectTypeSpec& type) {
-    const auto& catalog = test::effectSpec(type);
-    for (std::size_t index = 0; index < catalog.parameters.size(); ++index) {
-        const auto& parameter = catalog.parameters[index];
-        if (parameter.automatable && parameter.curve != ParameterCurve::discrete) return index;
-    }
-    return catalog.parameters.size();
-}
-
 /// Parameter whose change is audible on its own, and the value it jumps to.
 struct AudibleChange final {
     std::string id;
@@ -137,24 +127,23 @@ TEST(InternalEffectSmokeTest, DoesNotDependOnTheBlockSizeDuringAutomation) {
     constexpr std::int64_t kAutomationEnd = 4096;
     for (const auto& type : effectTypes()) {
         SCOPED_TRACE(test::effectName(type));
-        const auto parameter = continuousParameter(type);
-        ASSERT_LT(parameter, test::effectSpec(type).parameters.size());
+        const auto parameterId = audibleChange(type).id;
         const auto points = std::vector<AutomationRuntime::Point>{
             {0, 0.2f}, {kAutomationEnd, 0.9f}, {2 * kAutomationEnd, 0.35f}};
-        const auto input = test::sine(8192, kSampleRate, 1000.0, 0.5);
-        const auto automationFor = [&](InternalEffectRuntime& effect) {
-            AutomationRuntime lane;
-            lane.setPoints(points);
-            return std::vector<PluginParameterAutomation>{
-                {&effect, parameter, 0.2, nullptr, std::move(lane), 0}};
+        const auto input = type.kind == InternalEffectKindSpec::utility
+                               ? test::antiPhaseSine(8192, kSampleRate, 1000.0, 0.5)
+                               : test::sine(8192, kSampleRate, 1000.0, 0.5);
+        const auto renderBlocks = [&](const int blockSize) {
+            auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+            auto automation = std::vector<PluginParameterAutomation>{
+                test::internalAutomation(*effect, type, parameterId, points)};
+            return test::render(*effect, input, blockSize, automation);
         };
-        auto small = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
-        auto large = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
-        auto smallAutomation = automationFor(*small);
-        auto largeAutomation = automationFor(*large);
-        const auto fine = test::render(*small, input, 64, smallAutomation);
-        const auto coarse = test::render(*large, input, 512, largeAutomation);
+        const auto fine = renderBlocks(64);
+        const auto unaligned = renderBlocks(441);
+        const auto coarse = renderBlocks(512);
         EXPECT_LT(test::maximumDifference(fine, coarse), 1.0e-5);
+        EXPECT_LT(test::maximumDifference(unaligned, coarse), 1.0e-5);
     }
 }
 
@@ -233,6 +222,12 @@ TEST(InternalEffectSmokeTest, CrossfadesBypassTogglesToDryAndBack) {
             EXPECT_EQ(output.left[index], input.left[index]);
             EXPECT_EQ(output.right[index], input.right[index]);
         }
+        // After unbypassing settles, the wet processing returns.
+        auto wetDifference = 0.0f;
+        for (std::size_t index = kUnbypassSample + 1024; index < kLength; ++index)
+            wetDifference =
+                std::max(wetDifference, std::abs(output.left[index] - input.left[index]));
+        EXPECT_GT(wetDifference, 0.05f);
         const auto residual =
             test::residualPeakAbove(output.left, kSampleRate, 4000.0, kBypassSample, kLength);
         EXPECT_LT(test::decibels(residual), -40.0);

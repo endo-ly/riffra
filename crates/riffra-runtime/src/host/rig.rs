@@ -343,18 +343,10 @@ impl HostState {
                     "select exactly one of native, pluginPath, or pluginId",
                 ));
             }
-            let name = native.name.unwrap_or_else(|| {
-                riffra_core::InternalEffectCatalog::display_name(native.effect_type).into()
-            });
+            let (name, effect) = native.into_effect();
             return self.edit_rig(&rig_id, |rig| {
-                rig.add_internal_effect(
-                    name,
-                    riffra_core::InternalEffect {
-                        effect_type: native.effect_type,
-                        params: native.params.unwrap_or_default(),
-                    },
-                )
-                .map_err(invalid_rig_request)?;
+                rig.add_internal_effect(name, effect)
+                    .map_err(invalid_rig_request)?;
                 Ok(())
             });
         }

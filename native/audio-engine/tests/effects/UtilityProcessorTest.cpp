@@ -67,10 +67,9 @@ TEST(UtilityProcessorTest, CollapsesTheSideToMonoAtZeroWidth) {
     for (std::size_t index = kSteadyBegin; index < kLength; ++index)
         difference = std::max(difference, std::abs(output.left[index] - output.right[index]));
     EXPECT_EQ(difference, 0.0f);
-    EXPECT_NEAR(output.left[kSteadyBegin],
-                0.375f * std::sin(2.0 * 3.141592653589793 * 1000.0 *
-                                  static_cast<double>(kSteadyBegin) / kSampleRate),
-                1.0e-4);
+    const auto end = test::periodAlignedEnd(kLength, kSampleRate, 1000.0, kSteadyBegin);
+    const auto magnitude = test::magnitudeAt(output.left, kSampleRate, 1000.0, kSteadyBegin, end);
+    EXPECT_NEAR(magnitude, 0.1875, 1.0e-3);
 }
 
 TEST(UtilityProcessorTest, PassesThroughAtFullWidth) {

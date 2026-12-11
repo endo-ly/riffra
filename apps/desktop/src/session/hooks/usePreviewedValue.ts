@@ -60,18 +60,17 @@ export function usePreviewedValue(options: PreviewedValueOptions): PreviewedValu
     }
   }, []);
 
-  const queuePreview = useCallback((value: number) => {
+  const queuePreview = useCallback((value: number, restoring = false) => {
     const request = ++previewVersion.current;
     previewChain.current = previewChain.current
       .catch(() => undefined)
       .then(async () => {
         const current = latest.current;
         if (
-          disposed.current ||
+          (!restoring && (disposed.current || current.disabled)) ||
           previewVersion.current !== request ||
           current.sessionId !== identity.current.sessionId ||
           current.target !== identity.current.target ||
-          current.disabled ||
           !Number.isFinite(value) ||
           !current.preview
         )
@@ -86,10 +85,10 @@ export function usePreviewedValue(options: PreviewedValueOptions): PreviewedValu
   const restoreRuntime = useCallback(
     (value: number) => {
       clearTimer();
-      setDraft(value);
-      if (previewDirty.current && latest.current.preview && !latest.current.disabled) {
+      if (!disposed.current) setDraft(value);
+      if (previewDirty.current && latest.current.preview) {
         const restoreVersion = previewVersion.current + 1;
-        void queuePreview(value).then(() => {
+        void queuePreview(value, true).then(() => {
           if (previewVersion.current === restoreVersion) previewDirty.current = false;
         });
       }
@@ -126,13 +125,21 @@ export function usePreviewedValue(options: PreviewedValueOptions): PreviewedValu
   }, [clearTimer, options.sessionId, options.target, options.value, restoreRuntime]);
 
   useEffect(() => {
+    if (options.disabled && previewDirty.current) {
+      editing.current = false;
+      restoreRuntime(canonical.current);
+    }
+  }, [options.disabled, restoreRuntime]);
+
+  useEffect(() => {
     disposed.current = false;
     return () => {
       disposed.current = true;
       clearTimer();
-      previewVersion.current += 1;
+      if (previewDirty.current) restoreRuntime(canonical.current);
+      else previewVersion.current += 1;
     };
-  }, [clearTimer]);
+  }, [clearTimer, restoreRuntime]);
 
   const begin = useCallback(() => {
     interaction.current += 1;

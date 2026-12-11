@@ -157,7 +157,8 @@ void RigEngine::mix(const float* const* inputChannels, const int inputChannelCou
     auto& render = current->renderBuffer;
     const float* chainInput[1] = {source};
     current->chain->process(chainInput, source != nullptr ? 1 : 0, render.getArrayOfWritePointers(),
-                            2, numSamples);
+                            2, numSamples, nullptr, {}, current->sampleCounter);
+    current->sampleCounter += numSamples;
 
     const auto gain =
         juce::Decibels::decibelsToGain(static_cast<float>(current->projection.gainDb), -100.0f);

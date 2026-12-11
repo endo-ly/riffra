@@ -156,7 +156,8 @@ impl Rig {
     ///
     /// # Errors
     ///
-    /// Returns a description for a non-finite parameter or unknown device.
+    /// Returns a description for a non-finite parameter, a native effect, or an
+    /// unknown device.
     pub fn apply_plugin_state(
         &mut self,
         device_id: &str,

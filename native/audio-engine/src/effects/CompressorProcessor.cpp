@@ -129,7 +129,7 @@ void CompressorProcessor::process(const InternalEffectBlock& block) noexcept {
     auto phase = block.controlPhase;
     while (offset < block.numSamples) {
         const auto segment = std::min(block.numSamples - offset, kControlGridSamples - phase);
-        beginSegment(segment);
+        if (phase == 0) beginSegment(kControlGridSamples);
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
             sidechainFilter.advance();

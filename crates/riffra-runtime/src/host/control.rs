@@ -642,21 +642,41 @@ impl HostState {
                         "effect.native.preview targets a native effect; VST3 effects preview through device.parameter.set",
                     ));
                 };
-                let expected = riffra_core::InternalEffectCatalog::spec(effect.effect_type)
-                    .parameters
-                    .len();
-                if params.parameter_values.len() != expected
-                    || params
-                        .parameter_values
-                        .iter()
-                        .any(|value| !value.is_finite())
-                {
+                let spec = riffra_core::InternalEffectCatalog::spec(effect.effect_type);
+                let expected = spec.parameters.len();
+                if params.parameter_values.len() != expected {
                     return Err(ProtocolError::new(
                         ErrorCode::InvalidRequest,
                         format!(
                             "effect.native.preview requires {expected} finite parameter values in catalog order"
                         ),
                     ));
+                }
+                for (parameter, &value) in spec.parameters.iter().zip(&params.parameter_values) {
+                    if !value.is_finite() {
+                        return Err(ProtocolError::new(
+                            ErrorCode::InvalidRequest,
+                            format!("preview value for '{}' must be finite", parameter.id),
+                        ));
+                    }
+                    let valid = match parameter.unit {
+                        riffra_core::ParameterUnit::Bool => value == 0.0 || value == 1.0,
+                        riffra_core::ParameterUnit::Discrete => {
+                            value.fract() == 0.0
+                                && value >= 0.0
+                                && (value as usize) < parameter.choices.len()
+                        }
+                        _ => value >= parameter.minimum && value <= parameter.maximum,
+                    };
+                    if !valid {
+                        return Err(ProtocolError::new(
+                            ErrorCode::InvalidRequest,
+                            format!(
+                                "preview value {value} for '{}' is outside its catalog range",
+                                parameter.id
+                            ),
+                        ));
+                    }
                 }
                 // Safe Mode keeps the audio engine offline; the preview is
                 // transient and leaves no canonical state behind.
@@ -3268,6 +3288,24 @@ mod tests {
             "effect.native.preview",
             serde_json::json!({"owner":owner, "deviceId":"device:comp", "parameterValues":[-30.0]}),
         ));
+        let out_of_range = state.dispatch_request(native_request(
+            &state,
+            "effect.native.preview",
+            serde_json::json!({
+                "owner":owner,
+                "deviceId":"device:comp",
+                "parameterValues":[0.0, 100.0, 4.0, 10.0, 100.0, 6.0, 20.0, 0.0, 100.0, 0.0],
+            }),
+        ));
+        let bad_discrete = state.dispatch_request(native_request(
+            &state,
+            "effect.native.preview",
+            serde_json::json!({
+                "owner":owner,
+                "deviceId":"device:comp",
+                "parameterValues":[9.0, -30.0, 4.0, 10.0, 100.0, 6.0, 20.0, 0.0, 100.0, 0.0],
+            }),
+        ));
 
         // Assert
         assert!(accepted.ok, "{:?}", accepted.error);
@@ -3278,6 +3316,22 @@ mod tests {
                 .unwrap()
                 .message
                 .contains("10 finite parameter values")
+        );
+        assert!(!out_of_range.ok);
+        assert!(
+            out_of_range
+                .error
+                .unwrap()
+                .message
+                .contains("outside its catalog range")
+        );
+        assert!(!bad_discrete.ok);
+        assert!(
+            bad_discrete
+                .error
+                .unwrap()
+                .message
+                .contains("outside its catalog range")
         );
         drop(state);
         let _ = std::fs::remove_dir_all(data_root);

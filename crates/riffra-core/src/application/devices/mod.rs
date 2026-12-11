@@ -588,7 +588,7 @@ where
                     changed
                 }
                 DeviceMut::Effect(current) => {
-                    let changed = current.as_vst3().is_some_and(|plugin| plugin.path != path);
+                    let changed = current.as_vst3().is_none_or(|plugin| plugin.path != path);
                     *current = EffectDevice::new(device_id.to_owned(), name, path)
                         .map_err(ApplicationError::InvalidCommand)?;
                     changed

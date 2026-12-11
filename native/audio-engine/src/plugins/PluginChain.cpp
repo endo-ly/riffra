@@ -197,7 +197,7 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
                     discardCandidate();
                     return false;
                 }
-                runtime = std::make_shared<Vst3EffectRuntime>(std::move(rack), id, path);
+                runtime = std::make_shared<Vst3EffectRuntime>(std::move(rack), id);
             }
             device.effect = std::move(runtime);
             device.sidechain = device.effect->sidechainCapability();
@@ -242,8 +242,10 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
     return true;
 }
 
-bool PluginChain::adopt(const std::vector<EffectDeviceSpec>& values) noexcept {
+bool PluginChain::adopt(const std::vector<EffectDeviceSpec>& values) {
     if (values.size() != prepared.size()) return false;
+    std::vector<Device*> targets;
+    targets.reserve(values.size());
     for (std::size_t index = 0; index < prepared.size(); ++index) {
         const auto& current = prepared[index];
         const auto& next = values[index];
@@ -256,16 +258,24 @@ bool PluginChain::adopt(const std::vector<EffectDeviceSpec>& values) noexcept {
         if (const auto* plugin = std::get_if<Vst3EffectSpec>(&next)) {
             const auto* hosted = std::get_if<Vst3EffectSpec>(&current);
             if (hosted == nullptr || hosted->path != plugin->path) return false;
-            found->effect->setBypassed(plugin->state.bypassed);
         } else {
             const auto* native = std::get_if<NativeEffectSpec>(&next);
             const auto* hosted = std::get_if<NativeEffectSpec>(&current);
             if (hosted == nullptr || !(hosted->effectType == native->effectType)) return false;
-            auto* runtime = dynamic_cast<InternalEffectRuntime*>(found->effect.get());
-            if (runtime == nullptr) return false;
-            runtime->applyProjection(*native);
+            if (dynamic_cast<InternalEffectRuntime*>(found->effect.get()) == nullptr) return false;
         }
-        found->spec = next;
+        targets.push_back(&(*found));
+    }
+    for (std::size_t index = 0; index < values.size(); ++index) {
+        const auto& next = values[index];
+        auto* target = targets[index];
+        if (const auto* plugin = std::get_if<Vst3EffectSpec>(&next)) {
+            target->effect->setBypassed(plugin->state.bypassed);
+        } else {
+            const auto* native = std::get_if<NativeEffectSpec>(&next);
+            static_cast<InternalEffectRuntime*>(target->effect.get())->applyProjection(*native);
+        }
+        target->spec = next;
     }
     prepared = values;
     return true;
@@ -500,7 +510,7 @@ std::vector<InternalEffectMeter> PluginChain::consumeInternalEffectMeters() {
     std::vector<InternalEffectMeter> meters;
     meters.reserve(devices.size());
     for (auto& device : devices) {
-        if (!device.effect->isInternal()) continue;
+        if (!device.effect->reportsGainReduction()) continue;
         const auto reduction = device.effect->consumeGainReduction();
         meters.push_back({effectDeviceId(device.spec), reduction.peakDb, reduction.averageDb});
     }

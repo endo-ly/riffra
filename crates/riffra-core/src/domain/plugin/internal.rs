@@ -155,8 +155,8 @@ impl InternalParameterSpec {
 
     /// Converts a physical value to the `0.0..=1.0` automation value.
     ///
-    /// Returns `None` when the value does not belong to this parameter. Values
-    /// outside the declared range are clamped.
+    /// Returns `None` when the value does not belong to this parameter or falls
+    /// outside its declared range.
     pub fn to_normalized(&self, value: &InternalParamValue) -> Option<f64> {
         match (self.unit, value) {
             (ParameterUnit::Bool, InternalParamValue::Bool(value)) => {
@@ -167,8 +167,10 @@ impl InternalParameterSpec {
                 Some(index as f64 / self.last_choice_index() as f64)
             }
             (ParameterUnit::Bool | ParameterUnit::Discrete, _) => None,
-            (_, InternalParamValue::Number(number)) if number.is_finite() => {
-                Some(self.normalized_number(number.clamp(self.minimum, self.maximum)))
+            (_, InternalParamValue::Number(number))
+                if number.is_finite() && (self.minimum..=self.maximum).contains(number) =>
+            {
+                Some(self.normalized_number(*number))
             }
             _ => None,
         }
@@ -246,15 +248,15 @@ impl InternalParameterSpec {
 
     /// Numeric value carried by the execution projection: numbers keep their
     /// physical value, booleans become `0` or `1`, and labels become their
-    /// index. Canonical state is validated, so an unregistered label projects
-    /// as index `0`.
+    /// catalog index.
     fn projection_value(&self, value: &InternalParamValue) -> f64 {
         match value {
             InternalParamValue::Number(number) => *number,
             InternalParamValue::Bool(value) => f64::from(u8::from(*value)),
-            InternalParamValue::Choice(label) => {
-                self.choice_index(label).unwrap_or_default() as f64
-            }
+            InternalParamValue::Choice(label) => self
+                .choice_index(label)
+                .expect("canonical discrete label was validated against the catalog")
+                as f64,
         }
     }
 }
@@ -289,7 +291,8 @@ impl InternalEffect {
         Ok(())
     }
 
-    /// Returns the physical parameter values in catalog index order.
+    /// Returns the execution projection values in catalog index order: physical
+    /// numbers, `0.0`/`1.0` for booleans, and label indices for discrete choices.
     pub fn projection_values(&self) -> Vec<f64> {
         InternalEffectCatalog::spec(self.effect_type)
             .parameters
@@ -908,13 +911,17 @@ mod tests {
     }
 
     #[test]
-    fn effects_share_a_kind_only_between_modes() {
-        assert!(
-            InternalEffectType::Compressor(CompressorMode::Clean)
-                .same_kind(InternalEffectType::Compressor(CompressorMode::Clean))
-        );
-        assert!(InternalEffectType::Eq.same_kind(InternalEffectType::Eq));
-        assert!(!InternalEffectType::Eq.same_kind(InternalEffectType::Utility));
+    fn effects_share_a_kind_only_within_their_catalog_family() {
+        let eq = InternalEffectType::Eq;
+        let comp = InternalEffectType::Compressor(CompressorMode::Clean);
+        let util = InternalEffectType::Utility;
+
+        assert!(eq.same_kind(eq));
+        assert!(comp.same_kind(comp));
+        assert!(util.same_kind(util));
+        assert!(!eq.same_kind(util));
+        assert!(!eq.same_kind(comp));
+        assert!(!util.same_kind(comp));
     }
 }
 

@@ -60,6 +60,7 @@ private:
         juce::AudioBuffer<float> renderBuffer;
         double sampleRate = 0.0;
         int blockSize = 0;
+        std::int64_t sampleCounter = 0;
         std::atomic<bool> stopping{false};
         std::atomic<bool> faded{false};
     };

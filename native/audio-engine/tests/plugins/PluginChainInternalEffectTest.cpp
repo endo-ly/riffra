@@ -75,6 +75,19 @@ TEST(PluginChainInternalEffectTest, KeepsAdjacentPluginsLoadedWhenANativeParamet
     EXPECT_EQ(rack->status().loadCount, loads);
     EXPECT_EQ(next.findInternalEffect("fx:native"), nativeRuntime);
     EXPECT_NEAR(renderedPeak(next, 0.25f), before * 0.2512f, before * 0.02f);
+
+    // Act / Assert: toggling native bypass also keeps the adjacent plugin loaded.
+    auto bypassed = effects::test::defaultValues(eqType());
+    bypassed[effects::test::parameterIndex(eqType(), "output_db")] = -12.0;
+    PluginChain bypassedChain;
+    ASSERT_TRUE(bypassedChain.load(
+        {pluginDevice("fx:plugin"), nativeEffect("fx:native", eqType(), std::move(bypassed), true)},
+        {}, kSampleRate, kBlockSize, PluginProcessingMode::realtime, error, "test", {}, {}, nullptr,
+        {&next, true}))
+        << error;
+    EXPECT_EQ(bypassedChain.findDevice("fx:plugin"), rack);
+    EXPECT_EQ(rack->status().loadCount, loads);
+    EXPECT_EQ(bypassedChain.findInternalEffect("fx:native"), nativeRuntime);
 }
 
 TEST(PluginChainInternalEffectTest, ReplacesOnlyTheNativeDeviceWhenItsTypeChanges) {

@@ -166,7 +166,7 @@ TEST(AudioCommandDispatcherTest, BypassingARigEffectKeepsTheInstanceAndItsEditor
             AudioCommandDispatcherTestPeer::rigEditor(dispatcher) != nullptr &&
             pipeline.rig().findRack("effect:1") == prepared &&
             pipeline.rig().findRack("effect:1")->status().bypassed;
-        // A new chain replaces the instances, so the editor is closed.
+        // An added device replaces the instances, so the editor is closed.
         auto reordered = rigEffects(false);
         reordered.push_back(
             Vst3EffectSpec{"effect:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH, PluginStateSpec{}});

@@ -78,6 +78,9 @@ public:
     [[nodiscard]] int tailSamples() const noexcept override { return processor->tailSamples(); }
     [[nodiscard]] bool hasPendingActivity() const noexcept override { return false; }
     [[nodiscard]] PluginSidechainCapability sidechainCapability() const noexcept override;
+    [[nodiscard]] bool reportsGainReduction() const noexcept override {
+        return specification->type.kind == effects::InternalEffectKind::compressor;
+    }
     [[nodiscard]] effects::InternalGainReduction consumeGainReduction() noexcept override;
 
 private:
@@ -85,6 +88,8 @@ private:
                           const effects::InternalEffectSpec& catalogSpec, double sampleRate,
                           int maximumBlockSize);
 
+    [[nodiscard]] std::optional<std::size_t> findCatalogParameter(
+        const juce::String& parameterId) const noexcept;
     void applyControlGrid(std::span<PluginParameterAutomation> automation,
                           std::int64_t timelineSample, bool playing) noexcept;
 
@@ -98,6 +103,8 @@ private:
     std::atomic<bool> bypassedTarget{false};
     effects::Crossfade wet;
     effects::SegmentRamp wetMix;
+    double segmentWetStart = 1.0;
+    double segmentWetEnd = 1.0;
     std::atomic<float> peakReductionDb{0.0f};
     std::atomic<float> averageReductionDb{0.0f};
     std::atomic<bool> driven{false};

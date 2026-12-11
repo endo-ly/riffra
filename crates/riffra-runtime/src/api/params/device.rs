@@ -40,6 +40,20 @@ pub struct NativeEffectAddSpec {
     pub params: Option<BTreeMap<String, riffra_core::InternalParamValue>>,
 }
 
+impl NativeEffectAddSpec {
+    /// Resolves the display name and constructs the canonical effect payload.
+    pub(crate) fn into_effect(self) -> (String, riffra_core::InternalEffect) {
+        let name = self.name.unwrap_or_else(|| {
+            riffra_core::InternalEffectCatalog::display_name(self.effect_type).into()
+        });
+        let effect = riffra_core::InternalEffect {
+            effect_type: self.effect_type,
+            params: self.params.unwrap_or_default(),
+        };
+        (name, effect)
+    }
+}
+
 /// Applies several parameters of one native effect as a single edit.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

@@ -62,7 +62,9 @@ function displayReadout(parameter: DeviceParameterInfo): string {
 
 /** Physical value of an in-progress drag; the unit comes from the catalog. */
 function draftReadout(value: number, label: string): string {
-  return label ? `${formatPhysical(value)} ${label}` : formatPhysical(value);
+  const number = formatPhysical(value);
+  if (!label) return number;
+  return label === '%' || label === ':1' ? `${number}${label}` : `${number} ${label}`;
 }
 
 /**
@@ -331,7 +333,9 @@ function ContinuousParameter(props: ParameterControlProps) {
           if (ADJUSTMENT_KEYS.has(event.key))
             void control.commit(roundPhysical(Number(event.currentTarget.value)));
         }}
-        onBlur={(event) => void control.commit(roundPhysical(Number(event.currentTarget.value)))}
+        onBlur={(event) => {
+          if (dirty) void control.commit(roundPhysical(Number(event.currentTarget.value)));
+        }}
       />
     </ParameterRow>
   );

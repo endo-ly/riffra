@@ -86,7 +86,7 @@ public:
               const CancellationToken* cancellation = nullptr, const Reuse& reuse = {});
     /// Publishes new parameter values and bypass of a projection this chain
     /// already runs. Returns false when the projection needs new instances.
-    [[nodiscard]] bool adopt(const std::vector<EffectDeviceSpec>& devices) noexcept;
+    [[nodiscard]] bool adopt(const std::vector<EffectDeviceSpec>& devices);
     void reset() noexcept;
     void release() noexcept;
     void clear() noexcept;

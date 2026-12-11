@@ -76,7 +76,7 @@ namespace riffra::effects::test {
     for (std::size_t index = 0; index < catalog.parameters.size(); ++index)
         if (catalog.parameters[index].id == id) return index;
     jassert(false);
-    return 0;
+    return catalog.parameters.size();
 }
 
 [[nodiscard]] inline NativeEffectSpec nativeEffect(const juce::String& id,

@@ -1764,10 +1764,8 @@ pub(crate) fn inspect(
                         .as_vst3()
                         .and_then(|plugin| plugins_by_path.get(&plugin.path))
                         .and_then(|entry| entry.identifier.clone()),
-                    plugin_path: effect
-                        .as_vst3()
-                        .map(|plugin| plugin.path.clone())
-                        .unwrap_or_default(),
+                    plugin_path: effect.as_vst3().map(|plugin| plugin.path.clone()),
+                    native_effect_type: effect.as_internal().map(|native| native.effect_type),
                     bypassed: effect.bypassed,
                 });
             }
@@ -5212,6 +5210,78 @@ mod tests {
                     .message
                     .contains("does not accept a sidechain input"),
                 "{:?}",
+                validation.diagnostics
+            );
+        }
+
+        // Act / Assert: native automation rejects non-automatable, non-step discrete,
+        // and out-of-range physical values.
+        let invalid_automation_cases = [
+            (
+                "non_automatable",
+                "eq",
+                "hpf_enabled",
+                "step",
+                "true",
+                "not automatable",
+            ),
+            (
+                "discrete_linear",
+                "eq",
+                "band1_enabled",
+                "linear",
+                "true",
+                "step",
+            ),
+            (
+                "out_of_range",
+                "compressor",
+                "threshold_db",
+                "linear",
+                "12.0",
+                "-60..=0",
+            ),
+        ];
+        for (label, effect_type, parameter, interpolation, value, expected) in
+            invalid_automation_cases
+        {
+            let yaml = format!(
+                r#"{{
+                "meta":{{"title":"Auto","bpm":120,"meter":"4/4","tuning":"12edo"}},
+                "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
+                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
+                "melodies":{{"theme":["1:16"]}},
+                "instruments":{{
+                    "bass":{{
+                        "source":{{"vst3":{{"plugin":"Bass"}}}},
+                        "effects":[{{"id":"fx","native":{{"type":"{effect_type}"}}}}]
+                    }}
+                }},
+                "mix":{{"automation":[{{
+                    "target":{{"effect":{{"instrument":"bass","id":"fx"}},"parameter":"{parameter}"}},
+                    "section":"verse",
+                    "interpolation":"{interpolation}",
+                    "points":[{{"at":{{"bar":1,"step":1}},"value":{value}}}]
+                }}]}}
+            }}"#
+            );
+            let path = root.join(format!("auto-{label}.yaml"));
+            std::fs::write(&path, yaml).unwrap();
+            let validation = validate(
+                &path,
+                &BTreeMap::new(),
+                &root,
+                catalog,
+                Path::new("unused-scanner"),
+                Path::new("unavailable-sonalloy"),
+            );
+            assert!(!validation.valid, "{label} should fail validation");
+            assert!(
+                validation
+                    .diagnostics
+                    .iter()
+                    .any(|diag| diag.message.to_lowercase().contains(expected)),
+                "{label}: {:?}",
                 validation.diagnostics
             );
         }

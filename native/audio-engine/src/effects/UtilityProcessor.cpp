@@ -79,7 +79,7 @@ void UtilityProcessor::process(const InternalEffectBlock& block) noexcept {
     auto phase = block.controlPhase;
     while (offset < block.numSamples) {
         const auto segment = std::min(block.numSamples - offset, kControlGridSamples - phase);
-        beginSegment(segment);
+        if (phase == 0) beginSegment(kControlGridSamples);
         const auto* const leftSource = block.inputChannelCount > 0 ? block.input[0] : nullptr;
         const auto* const rightSource = block.inputChannelCount > 1 ? block.input[1] : leftSource;
         for (auto sample = 0; sample < segment; ++sample) {

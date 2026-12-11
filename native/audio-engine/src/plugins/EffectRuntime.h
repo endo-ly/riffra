@@ -49,6 +49,8 @@ public:
     [[nodiscard]] virtual PluginSidechainCapability sidechainCapability() const noexcept {
         return {};
     }
+    /// Whether this runtime publishes gain reduction meters.
+    [[nodiscard]] virtual bool reportsGainReduction() const noexcept { return false; }
     /// Gain reduction of the last processed block of a native compressor.
     [[nodiscard]] virtual effects::InternalGainReduction consumeGainReduction() noexcept {
         return {};
@@ -62,9 +64,8 @@ public:
 class Vst3EffectRuntime final : public EffectRuntime {
 public:
     /// Takes ownership of one prepared rack shared with the chain that prepared it.
-    Vst3EffectRuntime(std::shared_ptr<PluginRack> hostedRack, juce::String device,
-                      juce::String pluginPath)
-        : rack(std::move(hostedRack)), id(std::move(device)), path(std::move(pluginPath)) {}
+    Vst3EffectRuntime(std::shared_ptr<PluginRack> hostedRack, juce::String device)
+        : rack(std::move(hostedRack)), id(std::move(device)) {}
 
     [[nodiscard]] const juce::String& deviceId() const noexcept override { return id; }
     [[nodiscard]] bool isInternal() const noexcept override { return false; }
@@ -97,12 +98,10 @@ public:
     }
     [[nodiscard]] PluginRack* vst3() noexcept override { return rack.get(); }
     [[nodiscard]] const PluginRack* vst3() const noexcept override { return rack.get(); }
-    [[nodiscard]] const juce::String& pluginPath() const noexcept { return path; }
 
 private:
     std::shared_ptr<PluginRack> rack;
     juce::String id;
-    juce::String path;
 };
 
 /// Whether a projected effect is bypassed.

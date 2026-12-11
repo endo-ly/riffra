@@ -112,6 +112,34 @@ TEST(CompressorProcessorTest, LinksBothChannels) {
     EXPECT_NEAR(left, right, 0.1);
 }
 
+TEST(CompressorProcessorTest, AttacksWithTheRequestedTimeConstant) {
+    constexpr double kAttackMs = 40.0;
+    const auto values = valuesWith({{"detector", 0.0},
+                                    {"threshold_db", -40.0},
+                                    {"ratio", 8.0},
+                                    {"knee_db", 0.0},
+                                    {"attack_ms", kAttackMs},
+                                    {"release_ms", 200.0}});
+    auto steady = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    test::render(*steady, test::sine(kLength, kSampleRate, 1000.0, 0.5), 256);
+    const auto settled = static_cast<double>(steady->consumeGainReduction().peakDb);
+    ASSERT_LT(settled, -15.0);
+
+    auto effect = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    const auto block = test::sine(64, kSampleRate, 1000.0, 0.5);
+    const auto target = settled * 0.632;
+    auto elapsed = 0.0;
+    auto current = 0.0;
+    while (elapsed < 4.0 * kAttackMs) {
+        test::render(*effect, block, 64);
+        current = static_cast<double>(effect->consumeGainReduction().peakDb);
+        elapsed += 1000.0 * static_cast<double>(block.size()) / kSampleRate;
+        if (current <= target) break;
+    }
+
+    EXPECT_NEAR(elapsed, kAttackMs, 0.25 * kAttackMs) << "reached " << current << " dB";
+}
+
 TEST(CompressorProcessorTest, ReleasesWithTheRequestedTimeConstant) {
     constexpr double kReleaseMs = 100.0;
     const auto values = valuesWith({{"threshold_db", -40.0},
@@ -126,19 +154,18 @@ TEST(CompressorProcessorTest, ReleasesWithTheRequestedTimeConstant) {
     ASSERT_LT(settled, -5.0);
 
     // A silent input drives the envelope back to unity, one release constant at a time.
-    const auto block = test::silence(480);
+    const auto block = test::silence(64);
     auto elapsed = 0.0;
-    auto averaged = 0.0;
+    auto current = 0.0;
     const auto target = settled * (1.0 - 0.632);
     while (elapsed < 4.0 * kReleaseMs) {
-        test::render(*effect, block, 480);
-        const auto reduction = effect->consumeGainReduction().averageDb;
+        test::render(*effect, block, 64);
+        current = static_cast<double>(effect->consumeGainReduction().peakDb);
         elapsed += 1000.0 * static_cast<double>(block.size()) / kSampleRate;
-        averaged = reduction;
-        if (reduction >= target) break;
+        if (current >= target) break;
     }
 
-    EXPECT_NEAR(elapsed, kReleaseMs, 0.25 * kReleaseMs) << "reached " << averaged << " dB";
+    EXPECT_NEAR(elapsed, kReleaseMs, 0.20 * kReleaseMs) << "reached " << current << " dB";
 }
 
 TEST(CompressorProcessorTest, IgnoresTheFundamentalThroughItsSidechainFilter) {
@@ -162,18 +189,27 @@ TEST(CompressorProcessorTest, ReducesFromTheExternalSidechain) {
                                     {"knee_db", 0.0},
                                     {"attack_ms", 0.1},
                                     {"release_ms", 5.0}});
-    auto effect = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
-    const auto key = test::sine(4096, kSampleRate, 1000.0, 0.5);
-    const std::array<const float*, 2> input{key.left.data(), key.right.data()};
-    const std::array<const float*, 2> sidechain{key.left.data(), key.right.data()};
+    const auto quietMain = test::sine(4096, kSampleRate, 1000.0, 0.001);
+    const auto loudKey = test::sine(4096, kSampleRate, 1000.0, 0.5);
+    const auto silentKey = test::silence(4096);
+
+    auto keyed = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    const std::array<const float*, 2> quietInputs{quietMain.left.data(), quietMain.right.data()};
+    const std::array<const float*, 2> loudSidechain{loudKey.left.data(), loudKey.right.data()};
     std::array<float, 4096> left{};
     std::array<float, 4096> right{};
     const std::array<float*, 2> output{left.data(), right.data()};
+    keyed->process(quietInputs.data(), 2, loudSidechain.data(), 2, output.data(), 2,
+                   static_cast<int>(loudKey.size()), nullptr, {}, 0, true, nullptr);
+    EXPECT_NEAR(static_cast<double>(keyed->consumeGainReduction().peakDb), -10.48, 0.4);
 
-    effect->process(input.data(), 2, sidechain.data(), 2, output.data(), 2,
-                    static_cast<int>(key.size()), nullptr, {}, 0, true, nullptr);
-
-    EXPECT_NEAR(static_cast<double>(effect->consumeGainReduction().peakDb), -10.48, 0.4);
+    auto unkeyed = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    const std::array<const float*, 2> loudInputs{loudKey.left.data(), loudKey.right.data()};
+    const std::array<const float*, 2> silentSidechain{silentKey.left.data(),
+                                                      silentKey.right.data()};
+    unkeyed->process(loudInputs.data(), 2, silentSidechain.data(), 2, output.data(), 2,
+                     static_cast<int>(loudKey.size()), nullptr, {}, 0, true, nullptr);
+    EXPECT_NEAR(static_cast<double>(unkeyed->consumeGainReduction().peakDb), 0.0, 1.0e-3);
 }
 
 TEST(CompressorProcessorTest, PassesThroughAtZeroMix) {

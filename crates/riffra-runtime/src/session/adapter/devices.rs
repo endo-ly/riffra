@@ -221,13 +221,7 @@ pub(crate) fn add_internal_effect(
     owner: &riffra_core::EffectOwner,
     spec: crate::api::params::NativeEffectAddSpec,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
-    let name = spec.name.unwrap_or_else(|| {
-        riffra_core::InternalEffectCatalog::display_name(spec.effect_type).into()
-    });
-    let effect = riffra_core::InternalEffect {
-        effect_type: spec.effect_type,
-        params: spec.params.unwrap_or_default(),
-    };
+    let (name, effect) = spec.into_effect();
     let (prepared, device_id) = context
         .prepare_core()
         .application(&context.storage, context.source.clone())
@@ -240,7 +234,7 @@ pub(crate) fn add_internal_effect(
     )
 }
 
-pub fn set_internal_effect(
+pub(crate) fn set_internal_effect(
     context: &mut SessionContext<'_>,
     params: crate::api::params::InternalEffectSetParams,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
@@ -295,7 +289,7 @@ pub fn set_device_bypassed(
     // instance. Turning bypass off wakes the device through the projection
     // alone, because a bypassed device holds no instance to unmute. A native
     // effect stays in the graph while bypassed and crossfades inside the
-    // native chain from the projection, so it needs no live command.
+    // sidecar chain from the projection, so it needs no live command.
     let native_applied = !internal && bypassed && !previous;
     if native_applied {
         context

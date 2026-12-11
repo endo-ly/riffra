@@ -266,8 +266,8 @@ pub enum SessionCommand {
     /// transport.loop.set, record.punch.set; automation.set, automation.clear; instrument.apply,
     /// instrument.midi.set, instrument.vst3.set, plugin.state.import,
     /// instrument.clear; mixer.bus.add, mixer.bus.update, mixer.bus.remove, mixer.output.set, mixer.send.add, mixer.send.update, mixer.send.remove,
-    /// mixer.sidechain.add, mixer.sidechain.update, mixer.sidechain.remove; effect.add, effect.remove, effect.reorder; device.bypass,
-    /// device.parameter.set. instrument.apply accepts `builtin:` and `user:` instruments;
+    /// mixer.sidechain.add, mixer.sidechain.update, mixer.sidechain.remove; effect.add, effect.native.set,
+    /// effect.remove, effect.reorder; device.bypass, device.parameter.set. instrument.apply accepts `builtin:` and `user:` instruments;
     /// User Instrument assignments create Project-owned package snapshots atomically with the batch.
     ///
     /// plugin.state.import requires exactly one of inline state or stateFile (read by the CLI).
@@ -2206,17 +2206,30 @@ pub struct EffectAddArgs {
     /// VST3 effect binary or bundle path.
     #[arg(
         long,
-        conflicts_with = "plugin_id",
-        required_unless_present = "plugin_id"
+        conflicts_with_all = ["plugin_id", "native_type"],
+        required_unless_present_any = ["plugin_id", "native_type"]
     )]
     pub plugin_path: Option<String>,
     /// Validated plugin ID from the current DataRoot catalog.
     #[arg(
         long,
-        conflicts_with = "plugin_path",
-        required_unless_present = "plugin_path"
+        conflicts_with_all = ["plugin_path", "native_type"],
+        required_unless_present_any = ["plugin_path", "native_type"]
     )]
     pub plugin_id: Option<String>,
+    /// Native effect kind (`eq`, `compressor`, or `utility`).
+    #[arg(
+        long,
+        conflicts_with_all = ["plugin_path", "plugin_id"],
+        required_unless_present_any = ["plugin_path", "plugin_id"]
+    )]
+    pub native_type: Option<String>,
+    /// Mode of a native effect that supports modes (e.g. `clean` for `compressor`).
+    #[arg(long, requires = "native_type")]
+    pub native_mode: Option<String>,
+    /// Optional display name for a native effect.
+    #[arg(long, requires = "native_type")]
+    pub native_name: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -4052,13 +4065,62 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
             InstrumentCommand::Clear(args) => Canonical::InstrumentClear(track_id(args)).into(),
         },
         CliCommand::Effect { command } => match command {
-            EffectCommand::Add(args) => Canonical::EffectAdd(EffectAddParams {
-                owner: args.owner.into_owner()?,
-                plugin_path: args.plugin_path,
-                plugin_id: args.plugin_id,
-                native: None,
-            })
-            .into(),
+            EffectCommand::Add(args) => {
+                let native = match args.native_type.as_deref() {
+                    Some("eq") => {
+                        if args.native_mode.is_some() {
+                            return Err(RequestError::Usage(
+                                "native effect 'eq' does not accept --native-mode".into(),
+                            ));
+                        }
+                        Some(NativeEffectAddSpec {
+                            effect_type: riffra_core::InternalEffectType::Eq,
+                            name: args.native_name,
+                            params: None,
+                        })
+                    }
+                    Some("utility") => {
+                        if args.native_mode.is_some() {
+                            return Err(RequestError::Usage(
+                                "native effect 'utility' does not accept --native-mode".into(),
+                            ));
+                        }
+                        Some(NativeEffectAddSpec {
+                            effect_type: riffra_core::InternalEffectType::Utility,
+                            name: args.native_name,
+                            params: None,
+                        })
+                    }
+                    Some("compressor") => {
+                        let mode = match args.native_mode.as_deref().unwrap_or("clean") {
+                            "clean" => riffra_core::CompressorMode::Clean,
+                            other => {
+                                return Err(RequestError::Usage(format!(
+                                    "unknown compressor mode '{other}'"
+                                )));
+                            }
+                        };
+                        Some(NativeEffectAddSpec {
+                            effect_type: riffra_core::InternalEffectType::Compressor(mode),
+                            name: args.native_name,
+                            params: None,
+                        })
+                    }
+                    Some(other) => {
+                        return Err(RequestError::Usage(format!(
+                            "unknown native effect type '{other}' (expected eq, compressor, or utility)"
+                        )));
+                    }
+                    None => None,
+                };
+                Canonical::EffectAdd(EffectAddParams {
+                    owner: args.owner.into_owner()?,
+                    plugin_path: args.plugin_path,
+                    plugin_id: args.plugin_id,
+                    native,
+                })
+                .into()
+            }
             EffectCommand::Remove(args) => Canonical::EffectRemove(DeviceParams {
                 owner: args.owner.into_owner()?,
                 device_id: args.device_id,
