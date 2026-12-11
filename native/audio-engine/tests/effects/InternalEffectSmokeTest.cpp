@@ -39,11 +39,15 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
         case InternalEffectKindSpec::utility:
             return {"width", 0.0};
         case InternalEffectKindSpec::transient_shaper:
-        case InternalEffectKindSpec::filter:
-        case InternalEffectKindSpec::delay:
-        case InternalEffectKindSpec::phaser:
-        case InternalEffectKindSpec::flanger:
             return {"output_db", 12.0};
+        case InternalEffectKindSpec::filter:
+            return {"cutoff_hz", 300.0};
+        case InternalEffectKindSpec::delay:
+            return {"ducking", 100.0};
+        case InternalEffectKindSpec::phaser:
+            return {"rate_hz", 5.0};
+        case InternalEffectKindSpec::flanger:
+            return {"depth", 100.0};
     }
     return {};
 }
