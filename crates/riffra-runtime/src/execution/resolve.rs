@@ -30,8 +30,11 @@ pub(crate) struct ResolvedResources {
 /// Resolves the plugin paths referenced by one effect chain.
 pub(super) fn resolve_effects(effects: &[riffra_core::EffectDevice]) -> ResolvedResources {
     let mut existing_plugin_paths = HashSet::new();
-    for device in effects {
-        record_existing_plugin(&mut existing_plugin_paths, &device.plugin);
+    for plugin in effects
+        .iter()
+        .filter_map(riffra_core::EffectDevice::as_vst3)
+    {
+        record_existing_plugin(&mut existing_plugin_paths, plugin);
     }
     ResolvedResources {
         audio_paths: HashMap::new(),
@@ -95,7 +98,7 @@ pub(crate) fn resolve(
         let plugins = track
             .effects
             .iter()
-            .map(|device| &device.plugin)
+            .filter_map(riffra_core::EffectDevice::as_vst3)
             .chain(track.instrument.as_ref().and_then(TrackInstrument::as_vst3));
         for plugin in plugins {
             record_existing_plugin(&mut existing_plugin_paths, plugin);
@@ -118,7 +121,9 @@ pub(crate) fn resolve(
         .flat_map(|bus| &bus.effects)
         .chain(&session.arrangement.mixer.master_effects)
     {
-        record_existing_plugin(&mut existing_plugin_paths, &effect.plugin);
+        if let Some(plugin) = effect.as_vst3() {
+            record_existing_plugin(&mut existing_plugin_paths, plugin);
+        }
     }
 
     Ok(ResolvedResources {

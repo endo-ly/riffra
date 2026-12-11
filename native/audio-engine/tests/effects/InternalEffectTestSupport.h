@@ -1,0 +1,294 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <numbers>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "effects/InternalEffectRuntime.h"
+
+namespace riffra::effects::test {
+
+/// Catalog identity of one catalog entry, in projection form.
+[[nodiscard]] inline InternalEffectTypeSpec projectedType(const InternalEffectType& type) noexcept {
+    InternalEffectTypeSpec projected;
+    switch (type.kind) {
+        case InternalEffectKind::eq:
+            projected.kind = InternalEffectKindSpec::eq;
+            break;
+        case InternalEffectKind::compressor:
+            projected.kind = InternalEffectKindSpec::compressor;
+            break;
+        case InternalEffectKind::utility:
+            projected.kind = InternalEffectKindSpec::utility;
+            break;
+    }
+    projected.mode = CompressorModeSpec::clean;
+    return projected;
+}
+
+/// Every catalog identity the engine registers.
+[[nodiscard]] inline std::vector<InternalEffectTypeSpec> registeredEffectTypes() {
+    std::vector<InternalEffectTypeSpec> types;
+    types.reserve(internalEffectCatalog.size());
+    for (const auto& spec : internalEffectCatalog) types.push_back(projectedType(spec.type));
+    return types;
+}
+
+[[nodiscard]] inline std::string effectName(const InternalEffectTypeSpec& type) {
+    switch (type.kind) {
+        case InternalEffectKindSpec::eq:
+            return "eq";
+        case InternalEffectKindSpec::compressor:
+            return "compressor";
+        case InternalEffectKindSpec::utility:
+            return "utility";
+    }
+    return {};
+}
+
+[[nodiscard]] inline const InternalEffectSpec& effectSpec(const InternalEffectTypeSpec& type) {
+    const auto* spec = findProjectedEffectSpec(type);
+    jassert(spec != nullptr);
+    return *spec;
+}
+
+/// Physical default values of one catalog identity, in projection index order.
+[[nodiscard]] inline std::vector<double> defaultValues(const InternalEffectTypeSpec& type) {
+    const auto& catalog = effectSpec(type);
+    std::vector<double> values(catalog.parameters.size(), 0.0);
+    for (std::size_t index = 0; index < values.size(); ++index)
+        values[index] = catalog.parameters[index].defaultValue;
+    return values;
+}
+
+[[nodiscard]] inline std::size_t parameterIndex(const InternalEffectTypeSpec& type,
+                                                const std::string& id) {
+    const auto& catalog = effectSpec(type);
+    for (std::size_t index = 0; index < catalog.parameters.size(); ++index)
+        if (catalog.parameters[index].id == id) return index;
+    jassert(false);
+    return catalog.parameters.size();
+}
+
+[[nodiscard]] inline NativeEffectSpec nativeEffect(const juce::String& id,
+                                                   const InternalEffectTypeSpec& type,
+                                                   std::vector<double> values,
+                                                   const bool bypassed = false) {
+    return NativeEffectSpec{id, type, bypassed, std::move(values)};
+}
+
+[[nodiscard]] inline std::unique_ptr<InternalEffectRuntime> makeRuntime(
+    const InternalEffectTypeSpec& type, const double sampleRate, const int maximumBlockSize,
+    std::vector<double> values = {}) {
+    if (values.empty()) values = defaultValues(type);
+    juce::String error;
+    auto runtime = InternalEffectRuntime::create(
+        nativeEffect("effect:test", type, std::move(values)), sampleRate, maximumBlockSize, error);
+    jassert(runtime != nullptr && error.isEmpty());
+    return runtime;
+}
+
+/// Stereo buffer pair handed to a native effect.
+struct StereoBuffer final {
+    explicit StereoBuffer(const std::size_t size) : left(size, 0.0f), right(size, 0.0f) {}
+
+    [[nodiscard]] std::size_t size() const noexcept { return left.size(); }
+    [[nodiscard]] const float* leftChannel() const noexcept { return left.data(); }
+    [[nodiscard]] float peak() const noexcept {
+        auto result = 0.0f;
+        for (const auto* channel : {&left, &right})
+            for (const auto value : *channel) result = std::max(result, std::abs(value));
+        return result;
+    }
+    [[nodiscard]] bool isFinite() const noexcept {
+        for (const auto* channel : {&left, &right})
+            for (const auto value : *channel)
+                if (!std::isfinite(value)) return false;
+        return true;
+    }
+
+    std::vector<float> left;
+    std::vector<float> right;
+};
+
+[[nodiscard]] inline StereoBuffer silence(const std::size_t size) { return StereoBuffer(size); }
+
+/// Identical sine on both channels.
+[[nodiscard]] inline StereoBuffer sine(const std::size_t size, const double sampleRate,
+                                       const double hz, const double amplitude) {
+    StereoBuffer buffer(size);
+    const auto omega = 2.0 * std::numbers::pi * hz / sampleRate;
+    for (std::size_t index = 0; index < size; ++index) {
+        const auto value =
+            static_cast<float>(amplitude * std::sin(omega * static_cast<double>(index)));
+        buffer.left[index] = value;
+        buffer.right[index] = value;
+    }
+    return buffer;
+}
+
+/// Identical sine on both channels with the right channel inverted.
+[[nodiscard]] inline StereoBuffer antiPhaseSine(const std::size_t size, const double sampleRate,
+                                                const double hz, const double amplitude) {
+    auto buffer = sine(size, sampleRate, hz, amplitude);
+    for (auto& value : buffer.right) value = -value;
+    return buffer;
+}
+
+[[nodiscard]] inline StereoBuffer unitImpulse(const std::size_t size) {
+    StereoBuffer buffer(size);
+    buffer.left[0] = 1.0f;
+    buffer.right[0] = 1.0f;
+    return buffer;
+}
+
+/// Deterministic uniform noise at the requested peak amplitude.
+[[nodiscard]] inline StereoBuffer whiteNoise(const std::size_t size, const double amplitude,
+                                             std::uint32_t seed) {
+    StereoBuffer buffer(size);
+    const auto next = [&seed]() {
+        seed = seed * 1664525U + 1013904223U;
+        return static_cast<double>((seed >> 8) & 0xFFFFU) / 32767.5 - 1.0;
+    };
+    for (std::size_t index = 0; index < size; ++index) {
+        buffer.left[index] = static_cast<float>(amplitude * next());
+        buffer.right[index] = static_cast<float>(amplitude * next());
+    }
+    return buffer;
+}
+
+/// Renders `input` through one effect in blocks of `blockSize`.
+[[nodiscard]] inline StereoBuffer render(InternalEffectRuntime& effect, const StereoBuffer& input,
+                                         const int blockSize,
+                                         const std::span<PluginParameterAutomation> automation = {},
+                                         const std::int64_t startSample = 0) {
+    StereoBuffer output(input.size());
+    const auto renderRange = [&](const std::size_t from, const std::size_t to) {
+        for (auto offset = from; offset < to;) {
+            const auto count = static_cast<int>(std::min<std::size_t>(blockSize, to - offset));
+            const std::array<const float*, 2> inputs{input.left.data() + offset,
+                                                     input.right.data() + offset};
+            const std::array<float*, 2> outputs{output.left.data() + offset,
+                                                output.right.data() + offset};
+            effect.process(inputs.data(), 2, nullptr, 0, outputs.data(), 2, count, nullptr,
+                           automation, startSample + static_cast<std::int64_t>(offset), true,
+                           nullptr);
+            offset += static_cast<std::size_t>(count);
+        }
+    };
+    renderRange(0, input.size());
+    return output;
+}
+
+/// Largest absolute sample difference of two buffers.
+[[nodiscard]] inline double maximumDifference(const StereoBuffer& left, const StereoBuffer& right) {
+    auto difference = 0.0;
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        difference = std::max(difference, std::abs(static_cast<double>(left.left[index]) -
+                                                   static_cast<double>(right.left[index])));
+        difference = std::max(difference, std::abs(static_cast<double>(left.right[index]) -
+                                                   static_cast<double>(right.right[index])));
+    }
+    return difference;
+}
+
+/// Mean of one channel.
+[[nodiscard]] inline double meanValue(const std::vector<float>& samples) {
+    auto total = 0.0;
+    for (const auto value : samples) total += static_cast<double>(value);
+    return samples.empty() ? 0.0 : total / static_cast<double>(samples.size());
+}
+
+/// Sine magnitude at `hz` over `[begin, end)`.
+[[nodiscard]] inline double magnitudeAt(const std::vector<float>& samples, const double sampleRate,
+                                        const double hz, const std::size_t begin,
+                                        const std::size_t end) {
+    double real = 0.0;
+    double imaginary = 0.0;
+    const auto omega = 2.0 * std::numbers::pi * hz / sampleRate;
+    const auto last = std::min(end, samples.size());
+    for (auto index = begin; index < last; ++index) {
+        real += static_cast<double>(samples[index]) * std::cos(omega * static_cast<double>(index));
+        imaginary +=
+            static_cast<double>(samples[index]) * std::sin(omega * static_cast<double>(index));
+    }
+    const auto count = last - begin;
+    if (count == 0) return 0.0;
+    return 2.0 * std::sqrt(real * real + imaginary * imaginary) / static_cast<double>(count);
+}
+
+/// End of the whole-period window that starts at `begin`.
+[[nodiscard]] inline std::size_t periodAlignedEnd(const std::size_t size, const double sampleRate,
+                                                  const double hz, const std::size_t begin) {
+    const auto period = sampleRate / hz;
+    const auto count = static_cast<double>(size > begin ? size - begin : 0);
+    return begin + static_cast<std::size_t>(std::llround(std::floor(count / period) * period));
+}
+
+/// Gain of one channel in dB over the whole periods following `begin`.
+[[nodiscard]] inline double steadyGainDecibels(const std::vector<float>& input,
+                                               const std::vector<float>& output,
+                                               const double sampleRate, const double hz,
+                                               const std::size_t begin) {
+    const auto end = periodAlignedEnd(input.size(), sampleRate, hz, begin);
+    const auto source = magnitudeAt(input, sampleRate, hz, begin, end);
+    const auto rendered = magnitudeAt(output, sampleRate, hz, begin, end);
+    jassert(source > 0.0);
+    return 20.0 * std::log10(std::max(rendered, 1.0e-12) / std::max(source, 1.0e-12));
+}
+
+/// Applies a 24 dB/oct Butterworth high pass to one channel in place.
+inline void applyHighPass(std::vector<float>& samples, const double sampleRate, const double hz) {
+    std::array<SvfStage, 2> stages;
+    for (auto& stage : stages) stage.prepare();
+    stages[0].snapTo(makeHighPass(hz, sampleRate, 0.54119610));
+    stages[1].snapTo(makeHighPass(hz, sampleRate, 1.30656296));
+    for (auto& value : samples) {
+        auto sample = static_cast<double>(value);
+        for (auto& stage : stages) {
+            stage.advance();
+            sample = stage.process(sample, 0);
+        }
+        value = static_cast<float>(sample);
+    }
+}
+
+/// Peak of the residual above `hz` inside `[begin, end)`.
+[[nodiscard]] inline double residualPeakAbove(const std::vector<float>& samples,
+                                              const double sampleRate, const double hz,
+                                              const std::size_t begin, const std::size_t end) {
+    auto filtered = samples;
+    applyHighPass(filtered, sampleRate, hz);
+    auto peak = 0.0;
+    for (auto index = begin; index < std::min(end, filtered.size()); ++index)
+        peak = std::max(peak, std::abs(static_cast<double>(filtered[index])));
+    return peak;
+}
+
+[[nodiscard]] inline double decibels(const double amplitude) noexcept {
+    return 20.0 * std::log10(std::max(amplitude, 1.0e-12));
+}
+
+/// One automation lane over a native effect parameter.
+[[nodiscard]] inline PluginParameterAutomation internalAutomation(
+    InternalEffectRuntime& effect, const InternalEffectTypeSpec& type, const std::string& id,
+    std::vector<AutomationRuntime::Point> points, const bool stepped = false) {
+    const auto index = parameterIndex(type, id);
+    const auto& parameter = effect.catalog().parameters[index];
+    AutomationRuntime lane;
+    lane.setPoints(std::move(points), stepped);
+    return PluginParameterAutomation{
+        &effect, index,           normalizeParameter(parameter, parameter.defaultValue),
+        nullptr, std::move(lane), 0};
+}
+
+}  // namespace riffra::effects::test

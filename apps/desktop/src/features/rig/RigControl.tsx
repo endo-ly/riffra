@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { NATIVE_EFFECTS } from '@/model/native-effects';
 import { useSession } from '@/session/session-context';
 import { PluginPicker } from '@/features/devices/PluginPicker';
 import type { Rig } from '@/model/generated';
@@ -68,8 +69,13 @@ export function RigControl() {
           plugins={plugins}
           role="effect"
           title="Add Rig Effect"
+          nativeEffects={NATIVE_EFFECTS}
+          onSelectNativeEffect={(effectType) => {
+            void rig.addEffect(pickerRigId, { native: { effectType } });
+            setPickerRigId(null);
+          }}
           onSelectPlugin={(plugin) => {
-            void rig.addEffect(pickerRigId, plugin.path);
+            void rig.addEffect(pickerRigId, { pluginPath: plugin.path });
             setPickerRigId(null);
           }}
           onClose={() => setPickerRigId(null)}

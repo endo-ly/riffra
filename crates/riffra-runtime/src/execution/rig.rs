@@ -1,6 +1,6 @@
 //! Execution projection of one rig outside the Project.
 
-use super::contract::{GraphPluginDevice, RigProjection};
+use super::contract::{GraphEffectDevice, RigProjection};
 use super::project::project_effects;
 use super::resolve::resolve_effects;
 use crate::api::output::ProjectionDiagnostics;
@@ -14,7 +14,7 @@ use riffra_core::Rig;
 pub(crate) fn project_rig(rig: &Rig, revision: u64) -> RigProjection {
     let resources = resolve_effects(&rig.effects);
     let mut diagnostics = ProjectionDiagnostics::default();
-    let effects: Vec<GraphPluginDevice> =
+    let effects: Vec<GraphEffectDevice> =
         project_effects(&rig.effects, &resources, &mut diagnostics, true);
     if !diagnostics.missing_device_ids.is_empty() {
         tracing::warn!(
@@ -77,7 +77,10 @@ mod tests {
             projection
                 .effects
                 .iter()
-                .map(|device| (device.id.as_str(), device.state.bypassed))
+                .map(|device| match device {
+                    GraphEffectDevice::Vst3 { id, state, .. } => (id.as_str(), state.bypassed),
+                    GraphEffectDevice::Internal { id, bypassed, .. } => (id.as_str(), *bypassed),
+                })
                 .collect::<Vec<_>>(),
             [("device:kept", false), ("device:bypassed", true)]
         );

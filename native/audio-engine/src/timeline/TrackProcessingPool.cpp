@@ -361,10 +361,14 @@ void processTrackStage(Track& track, const TrackStageJob& job) noexcept {
             }
             if (job.allowIdleSuspend)
                 runtime.observeProcessedPlayback(job.sampleCount, inputActive);
-        } else if (!runtime.hasPostEffectClips) {
-            skipMixOutput = true;
         } else {
-            runtime.processedBuffer.clear(0, job.sampleCount);
+            // A suspended Track still advances its native effects so playback
+            // resumes exactly where an offline render would be.
+            runtime.effects().advanceSilence(job.sampleCount);
+            if (!runtime.hasPostEffectClips)
+                skipMixOutput = true;
+            else
+                runtime.processedBuffer.clear(0, job.sampleCount);
         }
     } else if (runtime.instrumentTrack) {
         TimelineEngine::processLiveInstrumentTrack(*job.graph, track, job.sampleCount,

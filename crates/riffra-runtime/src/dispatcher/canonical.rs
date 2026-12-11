@@ -251,7 +251,10 @@ impl HostDispatcher<'_> {
         else {
             return Ok(());
         };
-        if effect.plugin.disabled_placeholder {
+        let Some(plugin) = effect.as_vst3() else {
+            return Ok(());
+        };
+        if plugin.disabled_placeholder {
             return Err(DispatchError::invalid_request(format!(
                 "sidechain target '{target_device_id}' is not an available effect"
             )));
@@ -259,11 +262,10 @@ impl HostDispatcher<'_> {
         #[cfg(test)]
         let capability = match self.test_sidechain_capability.clone() {
             Some(capability) => capability,
-            None => self.sidechain_capability(&owner, &target_device_id, &effect.plugin.path)?,
+            None => self.sidechain_capability(&owner, &target_device_id, &plugin.path)?,
         };
         #[cfg(not(test))]
-        let capability =
-            self.sidechain_capability(&owner, &target_device_id, &effect.plugin.path)?;
+        let capability = self.sidechain_capability(&owner, &target_device_id, &plugin.path)?;
         if capability.mono || capability.stereo {
             return Ok(());
         }
@@ -931,6 +933,9 @@ impl HostDispatcher<'_> {
                 application,
             ),
             CanonicalCommand::EffectAdd(params) => self.add_effect(application, params),
+            CanonicalCommand::InternalEffectSet(params) => {
+                self.set_internal_effect(application, params)
+            }
             CanonicalCommand::PluginStateImport(params) => {
                 self.import_plugin_state(application, params)
             }

@@ -45,6 +45,37 @@ fn finite_f64(value: &str) -> Result<f64, String> {
     Ok(parsed)
 }
 
+fn parse_native_effect_type(
+    kind: &str,
+    mode: Option<&str>,
+) -> Result<riffra_core::InternalEffectType, RequestError> {
+    match kind {
+        "eq" | "utility" => {
+            if mode.is_some() {
+                return Err(RequestError::Usage(format!(
+                    "native effect '{kind}' does not accept --native-mode"
+                )));
+            }
+            Ok(if kind == "eq" {
+                riffra_core::InternalEffectType::Eq
+            } else {
+                riffra_core::InternalEffectType::Utility
+            })
+        }
+        "compressor" => match mode.unwrap_or("clean") {
+            "clean" => Ok(riffra_core::InternalEffectType::Compressor(
+                riffra_core::CompressorMode::Clean,
+            )),
+            other => Err(RequestError::Usage(format!(
+                "unknown compressor mode '{other}'"
+            ))),
+        },
+        other => Err(RequestError::Usage(format!(
+            "unknown native effect type '{other}' (expected eq, compressor, or utility)"
+        ))),
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "riffra",
@@ -266,8 +297,8 @@ pub enum SessionCommand {
     /// transport.loop.set, record.punch.set; automation.set, automation.clear; instrument.apply,
     /// instrument.midi.set, instrument.vst3.set, plugin.state.import,
     /// instrument.clear; mixer.bus.add, mixer.bus.update, mixer.bus.remove, mixer.output.set, mixer.send.add, mixer.send.update, mixer.send.remove,
-    /// mixer.sidechain.add, mixer.sidechain.update, mixer.sidechain.remove; effect.add, effect.remove, effect.reorder; device.bypass,
-    /// device.parameter.set. instrument.apply accepts `builtin:` and `user:` instruments;
+    /// mixer.sidechain.add, mixer.sidechain.update, mixer.sidechain.remove; effect.add, effect.native.set,
+    /// effect.remove, effect.reorder; device.bypass, device.parameter.set. instrument.apply accepts `builtin:` and `user:` instruments;
     /// User Instrument assignments create Project-owned package snapshots atomically with the batch.
     ///
     /// plugin.state.import requires exactly one of inline state or stateFile (read by the CLI).
@@ -2206,27 +2237,69 @@ pub struct EffectAddArgs {
     /// VST3 effect binary or bundle path.
     #[arg(
         long,
-        conflicts_with = "plugin_id",
-        required_unless_present = "plugin_id"
+        conflicts_with_all = ["plugin_id", "native_type"],
+        required_unless_present_any = ["plugin_id", "native_type"]
     )]
     pub plugin_path: Option<String>,
     /// Validated plugin ID from the current DataRoot catalog.
     #[arg(
         long,
-        conflicts_with = "plugin_path",
-        required_unless_present = "plugin_path"
+        conflicts_with_all = ["plugin_path", "native_type"],
+        required_unless_present_any = ["plugin_path", "native_type"]
     )]
     pub plugin_id: Option<String>,
+    /// Native effect kind (`eq`, `compressor`, or `utility`).
+    #[arg(
+        long,
+        conflicts_with_all = ["plugin_path", "plugin_id"],
+        required_unless_present_any = ["plugin_path", "plugin_id"]
+    )]
+    pub native_type: Option<String>,
+    /// Mode of a native effect that supports modes (e.g. `clean` for `compressor`).
+    #[arg(long, requires = "native_type")]
+    pub native_mode: Option<String>,
+    /// Optional display name for a native effect.
+    #[arg(long, requires = "native_type")]
+    pub native_name: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum EffectCommand {
-    /// Insert a VST3 effect into a Track, Bus, or Master chain.
+    /// Insert a VST3 or native effect into a Track, Bus, or Master chain.
     Add(EffectAddArgs),
     /// Remove one effect device from a Track, Bus, or Master chain.
     Remove(EffectRemoveArgs),
     /// Reorder the effect devices on a Track, Bus, or Master chain to the supplied id order.
     Reorder(EffectReorderArgs),
+    /// Edit a native effect's mode or physical parameters.
+    Native {
+        #[command(subcommand)]
+        command: NativeEffectCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum NativeEffectCommand {
+    /// Apply one or more physical parameter values (or a same-family mode switch) in a single edit.
+    Set(NativeEffectSetArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct NativeEffectSetArgs {
+    #[command(flatten)]
+    pub owner: DeviceOwnerArgs,
+    /// Id of the native effect device to update.
+    #[arg(long)]
+    pub device_id: String,
+    /// JSON object mapping catalog parameter IDs to physical values (number, bool, or discrete label).
+    #[arg(long)]
+    pub params_json: String,
+    /// Optional native effect kind (`eq`, `compressor`, or `utility`) when switching modes.
+    #[arg(long)]
+    pub native_type: Option<String>,
+    /// Mode of a native effect that supports modes (e.g. `clean` for `compressor`).
+    #[arg(long, requires = "native_type")]
+    pub native_mode: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -4052,12 +4125,29 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
             InstrumentCommand::Clear(args) => Canonical::InstrumentClear(track_id(args)).into(),
         },
         CliCommand::Effect { command } => match command {
-            EffectCommand::Add(args) => Canonical::EffectAdd(EffectAddParams {
-                owner: args.owner.into_owner()?,
-                plugin_path: args.plugin_path,
-                plugin_id: args.plugin_id,
-            })
-            .into(),
+            EffectCommand::Add(args) => {
+                let native = args
+                    .native_type
+                    .as_deref()
+                    .map(|kind| {
+                        Ok::<_, RequestError>(NativeEffectAddSpec {
+                            effect_type: parse_native_effect_type(
+                                kind,
+                                args.native_mode.as_deref(),
+                            )?,
+                            name: args.native_name,
+                            params: None,
+                        })
+                    })
+                    .transpose()?;
+                Canonical::EffectAdd(EffectAddParams {
+                    owner: args.owner.into_owner()?,
+                    plugin_path: args.plugin_path,
+                    plugin_id: args.plugin_id,
+                    native,
+                })
+                .into()
+            }
             EffectCommand::Remove(args) => Canonical::EffectRemove(DeviceParams {
                 owner: args.owner.into_owner()?,
                 device_id: args.device_id,
@@ -4068,6 +4158,28 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 device_ids: id_list(args.device_ids, args.device_ids_json, "device-ids")?,
             })
             .into(),
+            EffectCommand::Native { command } => match command {
+                NativeEffectCommand::Set(args) => {
+                    let effect_type = args
+                        .native_type
+                        .as_deref()
+                        .map(|kind| parse_native_effect_type(kind, args.native_mode.as_deref()))
+                        .transpose()?;
+                    let params: std::collections::BTreeMap<
+                        String,
+                        riffra_core::InternalParamValue,
+                    > = serde_json::from_str(&args.params_json).map_err(|error| {
+                        RequestError::Usage(format!("invalid --params-json: {error}"))
+                    })?;
+                    Canonical::InternalEffectSet(InternalEffectSetParams {
+                        owner: args.owner.into_owner()?,
+                        device_id: args.device_id,
+                        effect_type,
+                        params,
+                    })
+                    .into()
+                }
+            },
         },
         CliCommand::Device { command } => match command {
             DeviceCommand::Bypass(args) => Canonical::DeviceBypass(DeviceBypassParams {

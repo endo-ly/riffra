@@ -399,6 +399,26 @@ bool decodeCommand(const juce::var& value, SidecarCommandSpec& output, juce::Str
         output = command;
         return true;
     }
+    if (type == "setInternalEffectPreviewParams") {
+        auto fields = reader({"type", "owner", "deviceId", "parameterValues"});
+        SetInternalEffectPreviewParamsCommand command;
+        juce::Array<juce::var> values;
+        if (!fields.string("type", ignoredType) ||
+            !decodeDevice(fields, command.owner, command.deviceId, error) ||
+            !fields.array("parameterValues", values) || !fields.finish())
+            return false;
+        command.parameterValues.reserve(static_cast<std::size_t>(values.size()));
+        for (int index = 0; index < values.size(); ++index) {
+            const auto item = values.getReference(index);
+            if ((!item.isDouble() && !item.isInt() && !item.isInt64()) ||
+                !std::isfinite(static_cast<double>(item)))
+                return fail(error, field("parameterValues") + "[" + juce::String(index) + "]",
+                            "expected finite number");
+            command.parameterValues.push_back(static_cast<double>(item));
+        }
+        output = std::move(command);
+        return true;
+    }
     if (type == "setDeviceParameter") {
         auto fields =
             reader({"type", "owner", "deviceId", "parameterIndex", "value", "display", "nearest"});

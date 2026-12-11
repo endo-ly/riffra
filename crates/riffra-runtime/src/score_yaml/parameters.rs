@@ -74,7 +74,7 @@ pub(super) fn display_requests(
 ) -> Result<Vec<DisplayRequest>, String> {
     let mut displays = Vec::new();
     for (name, value) in params {
-        if let ParameterValue::Display(display) = value {
+        if let ParameterValue::Text(display) = value {
             let (name, index) = selector(name)?;
             displays.push(DisplayRequest {
                 name: name.into(),
@@ -143,7 +143,7 @@ fn assign_present<'a>(
     for (name, requested) in params {
         let parameter = lookup(parameters, name)?;
         let request_index = display_index;
-        if matches!(requested, ParameterValue::Display(_)) {
+        if matches!(requested, ParameterValue::Text(_)) {
             display_index += 1;
         }
         let Some(parameter) = parameter else {
@@ -154,9 +154,12 @@ fn assign_present<'a>(
             return Err(format!("parameter {name:?} is specified more than once"));
         }
         values[parameter.index as usize] = match requested {
-            ParameterValue::Normalized(value) => *value as f32,
-            ParameterValue::Display(display) => {
+            ParameterValue::Number(value) => *value as f32,
+            ParameterValue::Text(display) => {
                 display_conversion(parameter, conversions, request_index, display)?
+            }
+            ParameterValue::Bool(_) => {
+                return Err(format!("plugin parameter {name:?} cannot take a boolean"));
             }
         };
     }
@@ -275,8 +278,8 @@ mod tests {
         ];
         let base = [0.25, 0.5, 0.75];
         let mut params = BTreeMap::new();
-        params.insert("Gain".into(), ParameterValue::Normalized(0.9));
-        params.insert("Mode#2".into(), ParameterValue::Display("Warm".into()));
+        params.insert("Gain".into(), ParameterValue::Number(0.9));
+        params.insert("Mode#2".into(), ParameterValue::Text("Warm".into()));
         let conversions = [vec![conversion(2, Some(0.5), None)]];
 
         // Act
@@ -287,8 +290,8 @@ mod tests {
         assert!(missing.is_empty());
 
         let mut duplicate = BTreeMap::new();
-        duplicate.insert("Mode".into(), ParameterValue::Normalized(0.1));
-        duplicate.insert("Mode#2".into(), ParameterValue::Display("Warm".into()));
+        duplicate.insert("Mode".into(), ParameterValue::Number(0.1));
+        duplicate.insert("Mode#2".into(), ParameterValue::Text("Warm".into()));
         assert!(
             assign_present(&parameters, &base, &conversions, &duplicate)
                 .unwrap_err()
@@ -296,7 +299,7 @@ mod tests {
         );
 
         let mut unresolvable = BTreeMap::new();
-        unresolvable.insert("Mode".into(), ParameterValue::Display("Hot".into()));
+        unresolvable.insert("Mode".into(), ParameterValue::Text("Hot".into()));
         let failed = [vec![conversion(
             2,
             None,
@@ -334,9 +337,9 @@ mod tests {
             "delay",
         );
         let mut params = BTreeMap::new();
-        params.insert("FX Type".into(), ParameterValue::Normalized(0.5));
-        params.insert("Output Mix".into(), ParameterValue::Normalized(0.7));
-        params.insert("Pre-Delay".into(), ParameterValue::Normalized(0.25));
+        params.insert("FX Type".into(), ParameterValue::Number(0.5));
+        params.insert("Output Mix".into(), ParameterValue::Number(0.7));
+        params.insert("Pre-Delay".into(), ParameterValue::Number(0.25));
         let mut applied = Vec::new();
 
         // Act
@@ -357,7 +360,7 @@ mod tests {
             settled.reconfigured.unwrap().state_data.as_deref(),
             Some("reverb")
         );
-        params.insert("Shimmer".into(), ParameterValue::Normalized(0.1));
+        params.insert("Shimmer".into(), ParameterValue::Number(0.1));
         let error = settle(&delay, &[], &params, |_| {
             Ok(description(
                 ["Pre-Delay", "Output Mix", "FX Type"],
@@ -368,7 +371,7 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(error, "plugin parameter \"Shimmer\" was not found");
-        let unknown = BTreeMap::from([("Shimmer".to_owned(), ParameterValue::Normalized(0.1))]);
+        let unknown = BTreeMap::from([("Shimmer".to_owned(), ParameterValue::Number(0.1))]);
         let error = settle(&delay, &[], &unknown, |_| unreachable!())
             .err()
             .unwrap();

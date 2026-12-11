@@ -3,16 +3,20 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
+#include "EffectRuntime.h"
 #include "PluginRack.h"
 #include "PluginThreadDispatch.h"
 #include "concurrency/CancellationToken.h"
 #include "contract/ExecutionGraph.h"
+#include "effects/InternalEffectProcessor.h"
 
 namespace riffra {
 
+class InternalEffectRuntime;
 class PluginChainTestPeer;
 class TimelineEngineTestPeer;
 
@@ -45,17 +49,44 @@ private:
     int totalDelaySamples = 0;
 };
 
+/// Gain reduction of one native compressor of a prepared chain.
+struct InternalEffectMeter final {
+    juce::String deviceId;
+    float peakDb = 0.0f;
+    float averageDb = 0.0f;
+};
+
+class PluginChain;
+
+/// Prepared instances a chain may adopt instead of loading them again.
+struct PluginChainReuse final {
+    const PluginChain* previous = nullptr;
+    /// Whether a plugin's persisted state must also match to adopt its instance.
+    bool matchPersistedState = true;
+    /// Whether adopted native effects receive their new projection immediately
+    /// during `load` (false when a staged snapshot defers projection until commit).
+    bool applyPendingProjection = true;
+};
+
+/// Ordered execution of one effect chain mixing VST3 plugins and native effects.
 class PluginChain final {
 public:
-    /// Loads one rack per device. Every device load and state restore runs as
-    /// its own `pluginSteps` step; the chain is published only after all
-    /// devices succeed, so a cancelled or failed load leaves no partial chain.
-    bool load(const std::vector<PluginDeviceSpec>& devices,
+    using Reuse = PluginChainReuse;
+
+    /// Prepares one runtime per projected device. Every plugin load and state
+    /// restore runs as its own `pluginSteps` step; the chain is published only
+    /// after all devices succeed, so a cancelled or failed load leaves no partial
+    /// chain. Instances `reuse` still describes exactly are adopted instead of
+    /// loaded, so editing one native effect never reloads adjacent plugins.
+    bool load(const std::vector<EffectDeviceSpec>& devices,
               const std::vector<SidechainSendSpec>& sidechainSends, double sampleRate,
               int blockSize, PluginProcessingMode mode, juce::String& error,
               const juce::String& runtimeRole, const DeviceLoadObserver& observer = {},
               const PluginStepDispatch& pluginSteps = {},
-              const CancellationToken* cancellation = nullptr);
+              const CancellationToken* cancellation = nullptr, const Reuse& reuse = {});
+    /// Publishes new parameter values and bypass of a projection this chain
+    /// already runs. Returns false when the projection needs new instances.
+    [[nodiscard]] bool adopt(const std::vector<EffectDeviceSpec>& devices);
     void reset() noexcept;
     void release() noexcept;
     void clear() noexcept;
@@ -88,28 +119,46 @@ public:
         const juce::String& deviceId) const noexcept;
     void clearSidechainBuffers() noexcept;
     void resetSidechainState() noexcept;
+    [[nodiscard]] EffectRuntime* findRuntime(const juce::String& deviceId) noexcept;
+    [[nodiscard]] const EffectRuntime* findRuntime(const juce::String& deviceId) const noexcept;
+    /// The prepared plugin of one VST3 device; null for a native effect.
     [[nodiscard]] PluginRack* findDevice(const juce::String& deviceId) noexcept;
     [[nodiscard]] const PluginRack* findDevice(const juce::String& deviceId) const noexcept;
+    /// The prepared native effect of one device; null for a plugin.
+    [[nodiscard]] InternalEffectRuntime* findInternalEffect(const juce::String& deviceId) noexcept;
+    /// Moves the analysis state of every native effect forward by `numSamples`
+    /// of input silence, so an idle-suspended graph matches an offline render.
+    void advanceSilence(int numSamples) noexcept;
+    /// Consumes the gain reduction meters of every native effect.
+    [[nodiscard]] std::vector<InternalEffectMeter> consumeInternalEffectMeters();
 
 private:
     friend class PluginChainTestPeer;
     friend class TimelineEngineTestPeer;
 
     struct Device final {
-        juce::String id;
-        std::unique_ptr<PluginRack> rack;
+        EffectDeviceSpec spec;
+        std::shared_ptr<EffectRuntime> effect;
         juce::AudioBuffer<float> sidechainBuffer;
-        bool sidechainCapable = false;
+        PluginSidechainCapability sidechain;
     };
 
     void prepareBuffers(int blockSize) noexcept;
-    /// Sizes the device auxiliary input buffer; the rack folds it to its enabled layout.
+    /// Sizes the device auxiliary input buffer; the runtime folds it to its enabled layout.
     void prepareSidechainInput(Device& device, int blockSize) noexcept;
     /// Enabled sidechain targets belonging to the supplied device chain.
     [[nodiscard]] static std::vector<juce::String> enabledSidechainTargets(
         const std::vector<juce::String>& deviceIds,
         const std::vector<SidechainSendSpec>& sidechainSends);
+    /// The prepared plugin of a previous chain that `spec` still describes exactly.
+    [[nodiscard]] static std::shared_ptr<Vst3EffectRuntime> adoptablePlugin(
+        const Reuse& reuse, const Vst3EffectSpec& spec);
+    /// The prepared native effect of a previous chain that `spec` still describes exactly.
+    [[nodiscard]] static std::shared_ptr<InternalEffectRuntime> adoptableInternalEffect(
+        const Reuse& reuse, const NativeEffectSpec& spec);
+
     std::vector<Device> devices;
+    std::vector<EffectDeviceSpec> prepared;
     std::vector<juce::String> sidechainTargets;
     juce::AudioBuffer<float> scratchBuffer;
 };

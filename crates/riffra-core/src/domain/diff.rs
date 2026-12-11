@@ -13,7 +13,7 @@ use crate::domain::instrument::{
     InternalInstrumentResource, TrackInstrument, TrackInstrumentSource,
 };
 use crate::domain::music::{HarmonyEvent, MusicalFraction, MusicalPosition};
-use crate::domain::plugin::{EffectDevice, Vst3Plugin};
+use crate::domain::plugin::{EffectDevice, EffectDeviceSource, InternalParamValue, Vst3Plugin};
 use crate::domain::session::CreativeSession;
 use crate::domain::timeline::{ProjectTimebase, TimelineTick};
 use serde::{Deserialize, Serialize};
@@ -466,6 +466,7 @@ struct DeviceView<'a> {
     kind: &'static str,
     identifier: &'a str,
     plugin: Option<&'a Vst3Plugin>,
+    parameters: Option<&'a BTreeMap<String, InternalParamValue>>,
 }
 
 fn instrument_view(instrument: &TrackInstrument) -> DeviceView<'_> {
@@ -486,17 +487,28 @@ fn instrument_view(instrument: &TrackInstrument) -> DeviceView<'_> {
         kind,
         identifier,
         plugin,
+        parameters: None,
     }
 }
 
 fn effect_view(effect: &EffectDevice) -> DeviceView<'_> {
+    let (kind, identifier, plugin, parameters) = match &effect.source {
+        EffectDeviceSource::Vst3(plugin) => ("vst3", plugin.path.as_str(), Some(plugin), None),
+        EffectDeviceSource::Internal(internal) => (
+            "internal",
+            internal.effect_type.identifier(),
+            None,
+            Some(&internal.params),
+        ),
+    };
     DeviceView {
         id: &effect.id,
         name: &effect.name,
         bypassed: effect.bypassed,
-        kind: "vst3",
-        identifier: &effect.plugin.path,
-        plugin: Some(&effect.plugin),
+        kind,
+        identifier,
+        plugin,
+        parameters,
     }
 }
 
@@ -521,6 +533,9 @@ fn device_fields(before: &DeviceView, after: &DeviceView) -> Vec<FieldChange> {
         &after.identifier,
     );
     push_field(&mut fields, "bypassed", &before.bypassed, &after.bypassed);
+    if let (Some(before), Some(after)) = (before.parameters, after.parameters) {
+        push_field(&mut fields, "parameters", before, after);
+    }
     if let (Some(before), Some(after)) = (before.plugin, after.plugin) {
         push_field(
             &mut fields,
@@ -1957,7 +1972,7 @@ mod tests {
         let effect = |id: &str, state: Option<&str>| {
             let mut effect =
                 EffectDevice::new(id.into(), "Delay".into(), "C:/Delay.vst3".into()).unwrap();
-            effect.plugin.state_data = state.map(Into::into);
+            effect.as_vst3_mut().unwrap().state_data = state.map(Into::into);
             effect
         };
         let mut from = session();
@@ -1989,6 +2004,28 @@ mod tests {
                 after: None,
             }]
         );
+
+        let utility = |gain_db: f64| {
+            let mut effect = EffectDevice::internal(
+                "device:util".into(),
+                "Utility".into(),
+                crate::InternalEffect::new(crate::InternalEffectType::Utility),
+            )
+            .unwrap();
+            effect
+                .as_internal_mut()
+                .unwrap()
+                .params
+                .insert("gain_db".into(), crate::InternalParamValue::Number(gain_db));
+            effect
+        };
+        let mut native_from = session();
+        native_from.arrangement.tracks[0].effects = vec![utility(0.0)];
+        let mut native_to = session();
+        native_to.arrangement.tracks[0].effects = vec![utility(-3.0)];
+        let native_diff = diff_songs(&native_from, &native_to);
+        assert_eq!(native_diff.changes.len(), 1);
+        assert_eq!(field_names(&native_diff.changes[0]), ["parameters"]);
     }
 
     #[test]

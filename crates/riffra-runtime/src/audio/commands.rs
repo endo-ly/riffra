@@ -425,6 +425,10 @@ impl AudioSupervisor {
                             display_value: choice.display_value,
                         })
                         .collect(),
+                    native_value: None,
+                    unit: None,
+                    min: None,
+                    max: None,
                 })
                 .collect()),
             response => Err(unexpected(&response)),
@@ -550,6 +554,33 @@ impl AudioSupervisor {
             },
             COMMAND_ACK_TIMEOUT,
         )
+    }
+
+    /// Applies transient native effect parameters to the running instance.
+    ///
+    /// Canonical state is changed only by `effect.native.set`.
+    pub fn preview_internal_effect_params(
+        &self,
+        owner: &riffra_core::EffectOwner,
+        device_id: &str,
+        parameter_values: Vec<f64>,
+    ) -> NativeAudioResult<()> {
+        if parameter_values.iter().any(|value| !value.is_finite()) {
+            return Err(NativeAudioError::native_rejected(
+                "Native effect parameters must be finite.",
+            ));
+        }
+        match self.request(
+            SidecarCommand::SetInternalEffectPreviewParams {
+                owner: owner.clone(),
+                device_id: device_id.into(),
+                parameter_values,
+            },
+            TRACK_DEVICE_COMMAND_TIMEOUT,
+        )? {
+            SidecarResponse::DeviceAck {} => Ok(()),
+            response => Err(unexpected(&response)),
+        }
     }
 
     /// Applies a transient Track mix change to the active Native graph.

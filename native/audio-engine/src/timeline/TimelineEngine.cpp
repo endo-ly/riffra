@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "TimelineSnapshotBuilder.h"
+#include "effects/InternalEffectRuntime.h"
 
 namespace riffra {
 
@@ -222,6 +223,12 @@ RealtimeRequest TimelineEngine::commitPreparedSnapshot(juce::String& error) {
             error = "The realtime command queue is full.";
             return RealtimeRequest::queueFull;
         }
+        // Apply deferred native parameter and bypass projections only once the
+        // candidate graph is committed, so a discarded prepare never mutates
+        // live instances.
+        for (const auto& track : candidate.tracks) track->runtime->effects().adopt(track->effects);
+        for (const auto& bus : candidate.mixer.buses) bus->effects->adopt(bus->effectSpecs);
+        candidate.mixer.masterEffects->adopt(candidate.mixer.masterEffectSpecs);
         ++graphs.nextSerial;
         if (crossesProjectBoundary) graphs.projectMeterEpoch = candidate.meterEpoch;
         graphs.devicesNeedReprepare = false;
@@ -647,6 +654,22 @@ std::vector<BusMeterSpec> TimelineEngine::busMeterSnapshot() {
         });
 }
 
+std::vector<InternalEffectMeterSpec> TimelineEngine::internalEffectMeters() {
+    return visitActiveGraph(
+        std::vector<InternalEffectMeterSpec>{},
+        [](const PreparedTimeline& graph, const RealtimeFrame&) {
+            std::vector<InternalEffectMeterSpec> meters;
+            const auto append = [&meters](PluginChain& chain) {
+                for (auto& meter : chain.consumeInternalEffectMeters())
+                    meters.push_back({meter.deviceId, meter.peakDb, meter.averageDb});
+            };
+            for (const auto& track : graph.tracks) append(track->runtime->effects());
+            for (const auto& bus : graph.mixer.buses) append(*bus->effects);
+            append(*graph.mixer.masterEffects);
+            return meters;
+        });
+}
+
 TimelineEngine::ActiveProjectMeterIdentity TimelineEngine::activeProjectMeterIdentity() const {
     return visitActiveGraph(
         ActiveProjectMeterIdentity{}, [](const PreparedTimeline& graph, const RealtimeFrame&) {
@@ -793,19 +816,32 @@ bool TimelineEngine::previewAutomationValue(const AutomationTargetKind kind, con
                 break;
             case AutomationTargetKind::deviceParameter: {
                 PluginRack* rack = nullptr;
+                InternalEffectRuntime* internal = nullptr;
                 for (auto& track : graph->tracks) {
                     auto& runtime = *track->runtime;
                     if (runtime.instrument() != nullptr && track->instrumentDeviceId == id)
                         rack = runtime.instrument()->vst3Rack();
                     if (rack == nullptr) rack = runtime.effects().findDevice(id);
-                    if (rack != nullptr) break;
+                    if (rack == nullptr && internal == nullptr)
+                        internal = runtime.effects().findInternalEffect(id);
+                    if (rack != nullptr || internal != nullptr) break;
                 }
-                if (rack == nullptr)
-                    for (auto& bus : graph->mixer.buses)
+                if (rack == nullptr && internal == nullptr) {
+                    for (auto& bus : graph->mixer.buses) {
                         if ((rack = bus->effects->findDevice(id)) != nullptr) break;
-                if (rack == nullptr) rack = graph->mixer.masterEffects->findDevice(id);
-                if (rack == nullptr) break;
-                return rack->setAutomationPreview(parameterId, previewToken, value, error);
+                        if ((internal = bus->effects->findInternalEffect(id)) != nullptr) break;
+                    }
+                }
+                if (rack == nullptr && internal == nullptr) {
+                    rack = graph->mixer.masterEffects->findDevice(id);
+                    if (rack == nullptr)
+                        internal = graph->mixer.masterEffects->findInternalEffect(id);
+                }
+                if (rack != nullptr)
+                    return rack->setAutomationPreview(parameterId, previewToken, value, error);
+                if (internal != nullptr)
+                    return internal->setAutomationPreview(parameterId, previewToken, value, error);
+                break;
             }
         }
         error = "automation preview target is unavailable";

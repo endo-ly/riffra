@@ -17,6 +17,7 @@ function audioStatus(overrides: Partial<AudioStatus> = {}): AudioStatus {
     bufferSize: 480,
     roundTripMs: 20,
     timelineTick: null,
+    internalEffectMeters: [],
     recording: {
       active: false,
       processing: false,

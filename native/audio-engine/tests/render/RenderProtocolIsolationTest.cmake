@@ -48,6 +48,7 @@ set(request_template [=[
           "midiInput": {"deviceId": null, "channel": null},
           "effects": [
             {
+              "type": "vst3",
               "id": "effect-isolation",
               "path": "__BUNDLE__",
               "state": {"stateData": null, "parameterValues": [], "bypassed": false}

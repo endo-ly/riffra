@@ -303,12 +303,32 @@ pub struct InstrumentMidiInspection {
 pub struct TrackEffectSummary {
     pub id: String,
     pub name: String,
-    pub path: String,
     pub bypassed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub state_data: Option<String>,
-    pub disabled_placeholder: bool,
+    pub source: TrackEffectSummarySource,
+}
+
+/// Effect implementation metadata included in a Track summary.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(rename_all_fields = "camelCase")]
+pub enum TrackEffectSummarySource {
+    /// A native effect and the physical values it overrides.
+    Internal {
+        effect_type: riffra_core::InternalEffectType,
+        params: BTreeMap<String, riffra_core::InternalParamValue>,
+    },
+    /// An external VST3 effect and its persisted plugin state.
+    Vst3 {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        state_data: Option<String>,
+        disabled_placeholder: bool,
+    },
 }
 
 /// Instrument metadata included in a lightweight Track projection.
@@ -368,10 +388,20 @@ impl TrackEffectSummary {
         Self {
             id: device.id.clone(),
             name: device.name.clone(),
-            path: device.plugin.path.clone(),
             bypassed: device.bypassed,
-            state_data: device.plugin.state_data.as_deref().map(str::to_owned),
-            disabled_placeholder: device.plugin.disabled_placeholder,
+            source: match &device.source {
+                riffra_core::EffectDeviceSource::Internal(effect) => {
+                    TrackEffectSummarySource::Internal {
+                        effect_type: effect.effect_type,
+                        params: effect.params.clone(),
+                    }
+                }
+                riffra_core::EffectDeviceSource::Vst3(plugin) => TrackEffectSummarySource::Vst3 {
+                    path: plugin.path.clone(),
+                    state_data: plugin.state_data.as_deref().map(str::to_owned),
+                    disabled_placeholder: plugin.disabled_placeholder,
+                },
+            },
         }
     }
 }

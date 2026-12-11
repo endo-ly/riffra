@@ -104,35 +104,48 @@ struct Source {
     built_in: Option<BuiltIn>,
 }
 
-/// A production source or effect resolved from the plugin catalog.
+/// The resolved catalog identity and physical parameters of one native effect.
+struct NativeEffectResolution {
+    effect_type: riffra_core::InternalEffectType,
+    params: BTreeMap<String, riffra_core::InternalParamValue>,
+}
+
+/// A production source or effect resolved from the plugin catalog or the
+/// native effect catalog.
 enum ResolvedProduction {
     Source {
         plugin: plugin_source::ResolvedPlugin,
         velocity: Option<Vec<(u8, u8)>>,
     },
-    Effect {
+    Vst3Effect {
         plugin: plugin_source::ResolvedPlugin,
         bypassed: bool,
+    },
+    NativeEffect {
+        effect_type: riffra_core::InternalEffectType,
+        params: BTreeMap<String, riffra_core::InternalParamValue>,
     },
 }
 
 impl ResolvedProduction {
-    fn plugin(&self) -> &plugin_source::ResolvedPlugin {
+    fn plugin(&self) -> Option<&plugin_source::ResolvedPlugin> {
         match self {
-            Self::Source { plugin, .. } | Self::Effect { plugin, .. } => plugin,
+            Self::Source { plugin, .. } | Self::Vst3Effect { plugin, .. } => Some(plugin),
+            Self::NativeEffect { .. } => None,
         }
     }
 
     fn velocity(&self) -> Option<&[(u8, u8)]> {
         match self {
             Self::Source { velocity, .. } => velocity.as_deref(),
-            Self::Effect { .. } => None,
+            Self::Vst3Effect { .. } | Self::NativeEffect { .. } => None,
         }
     }
 
-    fn plugin_mut(&mut self) -> &mut plugin_source::ResolvedPlugin {
+    fn plugin_mut(&mut self) -> Option<&mut plugin_source::ResolvedPlugin> {
         match self {
-            Self::Source { plugin, .. } | Self::Effect { plugin, .. } => plugin,
+            Self::Source { plugin, .. } | Self::Vst3Effect { plugin, .. } => Some(plugin),
+            Self::NativeEffect { .. } => None,
         }
     }
 }
@@ -143,11 +156,6 @@ type SourceResolution = (
     plugin_source::ResolvedPlugin,
     score::production::Vst3Spec,
     Option<Vec<(u8, u8)>>,
-);
-type EffectResolution = (
-    plugin_source::ResolvedPlugin,
-    score::production::Vst3Spec,
-    bool,
 );
 
 /// One validated Score file with every instrument source resolved.
@@ -250,7 +258,11 @@ struct PendingUse {
 
 impl PendingUse {
     fn base_plugin(&self) -> &Vst3Plugin {
-        &self.production.plugin().plugin
+        &self
+            .production
+            .plugin()
+            .expect("pending uses resolve a VST3 plugin")
+            .plugin
     }
 
     fn base_key(&self) -> Result<String, String> {
@@ -338,26 +350,15 @@ fn previous_effect_plugin<'a>(
 ) -> Option<&'a Vst3Plugin> {
     session
         .arrangement
-        .tracks
-        .iter()
-        .flat_map(|track| &track.effects)
-        .chain(
-            session
-                .arrangement
-                .mixer
-                .buses
-                .iter()
-                .flat_map(|bus| &bus.effects),
-        )
-        .chain(&session.arrangement.mixer.master_effects)
-        .find(|effect| effect.id == device_id)
-        .map(|effect| &effect.plugin)
+        .effect_device(device_id)
+        .and_then(EffectDevice::as_vst3)
 }
 
 fn parameter_value_json(value: &score::production::ParameterValue) -> Value {
     match value {
-        score::production::ParameterValue::Normalized(value) => json!({"normalized": value}),
-        score::production::ParameterValue::Display(value) => json!({"display": value}),
+        score::production::ParameterValue::Number(value) => json!({"normalized": value}),
+        score::production::ParameterValue::Text(value) => json!({"display": value}),
+        score::production::ParameterValue::Bool(value) => json!({"boolean": value}),
     }
 }
 
@@ -400,6 +401,133 @@ fn production_input_fingerprint(
         "automation": automations,
     });
     let digest = Sha256::digest(serde_json::to_vec(&payload).expect("fingerprint serializes"));
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Resolves the points of one automation lane that targets a native effect.
+///
+/// A native effect has no plugin to probe: its parameter contract is the
+/// catalog, and the Score's physical values are normalized here.
+fn native_automation(
+    plan: &ScorePlan,
+    lane: &score::production::mix::Automation,
+    index: usize,
+    effect_type: InternalEffectType,
+) -> Result<ScoreAutomationResolution, ImportError> {
+    let path = format!("mix.automation[{index}]");
+    let fail = |path: String, message: String| ImportError {
+        details: plan.source_detail(&path, &message),
+        message,
+    };
+    let parameter_id = automation_parameter(lane, index, plan)?;
+    let spec = InternalEffectCatalog::spec(effect_type);
+    let parameter = spec.parameter(&parameter_id).ok_or_else(|| {
+        fail(
+            format!("{path}.target.parameter"),
+            format!(
+                "native effect '{}' has no parameter '{parameter_id}'",
+                spec.display_name
+            ),
+        )
+    })?;
+    if !parameter.automatable {
+        return Err(fail(
+            format!("{path}.target.parameter"),
+            format!("native effect parameter '{parameter_id}' is not automatable"),
+        ));
+    }
+    if parameter.unit.is_discrete()
+        && lane.interpolation != score::production::mix::Interpolation::Step
+    {
+        return Err(fail(
+            format!("{path}.interpolation"),
+            format!("native effect parameter '{parameter_id}' requires step interpolation"),
+        ));
+    }
+    let mut values = Vec::with_capacity(lane.points.len());
+    for (point_index, point) in lane.points.iter().enumerate() {
+        let point_path = format!("{path}.points[{point_index}].value");
+        let value = match parameter.unit {
+            ParameterUnit::Bool => match &point.value {
+                score::production::ParameterValue::Bool(flag) => InternalParamValue::Bool(*flag),
+                _ => {
+                    return Err(fail(
+                        point_path,
+                        format!("native effect parameter '{parameter_id}' requires a boolean"),
+                    ));
+                }
+            },
+            ParameterUnit::Discrete => {
+                let label = match &point.value {
+                    score::production::ParameterValue::Text(label) => label.clone(),
+                    score::production::ParameterValue::Number(number) if number.fract() == 0.0 => {
+                        score::production::discrete_label(*number)
+                    }
+                    _ => {
+                        return Err(fail(
+                            point_path,
+                            format!(
+                                "native effect parameter '{parameter_id}' requires one of the registered labels"
+                            ),
+                        ));
+                    }
+                };
+                if parameter.choice_index(&label).is_none() {
+                    return Err(fail(
+                        point_path,
+                        format!("native effect parameter '{parameter_id}' has no choice '{label}'"),
+                    ));
+                }
+                InternalParamValue::Choice(label)
+            }
+            _ => match &point.value {
+                score::production::ParameterValue::Number(number) => {
+                    if !number.is_finite()
+                        || !(parameter.minimum..=parameter.maximum).contains(number)
+                    {
+                        return Err(fail(
+                            point_path,
+                            format!(
+                                "native effect parameter '{parameter_id}' requires a number in {}..={}",
+                                parameter.minimum, parameter.maximum
+                            ),
+                        ));
+                    }
+                    InternalParamValue::Number(*number)
+                }
+                _ => {
+                    return Err(fail(
+                        point_path,
+                        format!("native effect parameter '{parameter_id}' requires a number"),
+                    ));
+                }
+            },
+        };
+        values.push(parameter.to_normalized(&value).ok_or_else(|| {
+            fail(
+                point_path,
+                format!("native effect parameter '{parameter_id}' has an unsupported value"),
+            )
+        })?);
+    }
+    Ok(ScoreAutomationResolution {
+        parameter_id,
+        values,
+    })
+}
+
+/// Fingerprints the resolved inputs of one native effect for change detection.
+fn native_effect_fingerprint(
+    effect_type: InternalEffectType,
+    params: &BTreeMap<String, InternalParamValue>,
+    automation: &[ScoreAutomationResolution],
+) -> String {
+    let payload = json!({
+        "type": effect_type,
+        "params": params,
+        "automation": automation,
+    });
+    let digest = Sha256::digest(serde_json::to_vec(&payload).expect("native effect serializes"));
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -486,24 +614,38 @@ fn resolve_production(
             format!("kit:{id}"),
         )?;
     }
+    let mut native_effects = BTreeMap::<String, NativeEffectResolution>::new();
     let mut insert_effects = |field: String,
                               owner: &str,
                               effects: &[score::production::EffectSpec]|
      -> Result<(), ImportError> {
         for (index, effect) in effects.iter().enumerate() {
             let path = format!("{field}[{index}]");
-            let mut resolve = || -> Result<EffectResolution, plugin_source::ResolveError> {
-                let vst3 = effect.vst3.clone();
-                let plugin = plugin_source::resolve_plugin(
-                    data_root,
-                    base,
-                    &vst3,
-                    crate::api::output::PluginRole::Effect,
-                    dependencies,
-                )?;
-                Ok((plugin, vst3, effect.bypassed.unwrap_or(false)))
+            let bypassed = effect.bypassed.unwrap_or(false);
+            let vst3 = match &effect.source {
+                score::production::EffectSource::Vst3(vst3) => vst3,
+                score::production::EffectSource::Native(native) => {
+                    native_effects.insert(
+                        path,
+                        NativeEffectResolution {
+                            effect_type: native.effect_type,
+                            params: native.params.clone(),
+                        },
+                    );
+                    continue;
+                }
             };
-            let (plugin, spec, bypassed) = resolve().map_err(|error| ImportError {
+            let mut resolve =
+                || -> Result<plugin_source::ResolvedPlugin, plugin_source::ResolveError> {
+                    plugin_source::resolve_plugin(
+                        data_root,
+                        base,
+                        vst3,
+                        crate::api::output::PluginRole::Effect,
+                        dependencies,
+                    )
+                };
+            let plugin = resolve().map_err(|error| ImportError {
                 details: plan
                     .source_detail(&format!("{path}.vst3.{}", error.field), &error.message),
                 message: error.message,
@@ -511,21 +653,21 @@ fn resolve_production(
             uses.insert(
                 path.clone(),
                 PendingUse {
-                    production: ResolvedProduction::Effect { plugin, bypassed },
-                    displays: parameters::display_requests(&spec.params).map_err(|message| {
+                    production: ResolvedProduction::Vst3Effect { plugin, bypassed },
+                    displays: parameters::display_requests(&vst3.params).map_err(|message| {
                         ImportError {
                             details: plan.source_detail(&path, &message),
                             message,
                         }
                     })?,
-                    needs_probe: !spec.params.is_empty(),
+                    needs_probe: !vst3.params.is_empty(),
                     has_automation: false,
                     previous_plugin: previous
                         .and_then(|session| {
                             previous_effect_plugin(session, &effect_device_id(owner, &effect.id))
                         })
                         .cloned(),
-                    spec,
+                    spec: vst3.clone(),
                 },
             );
         }
@@ -556,6 +698,7 @@ fn resolve_production(
         )?;
     }
     let mut automations = BTreeMap::<usize, PendingAutomation>::new();
+    let mut native_automations = BTreeMap::<usize, (String, ScoreAutomationResolution)>::new();
     if let Some(mix) = &plan.mix {
         for (index, lane) in mix.automation.iter().enumerate() {
             if !matches!(
@@ -572,6 +715,11 @@ fn resolve_production(
                     message,
                 });
             };
+            if let Some(native) = native_effects.get(&use_key) {
+                let resolution = native_automation(plan, lane, index, native.effect_type)?;
+                native_automations.insert(index, (use_key, resolution));
+                continue;
+            }
             let parameter = automation_parameter(lane, index, plan)?;
             let Some(pending) = uses.get_mut(&use_key) else {
                 let message = format!("automation target {use_key} was not resolved");
@@ -585,8 +733,8 @@ fn resolve_production(
             let mut requests = Vec::with_capacity(lane.points.len());
             for point in &lane.points {
                 requests.push(match &point.value {
-                    score::production::ParameterValue::Normalized(_) => None,
-                    score::production::ParameterValue::Display(display) => {
+                    score::production::ParameterValue::Number(_) => None,
+                    score::production::ParameterValue::Text(display) => {
                         let (name, index) =
                             parameters::selector(&parameter).map_err(|message| ImportError {
                                 details: plan.source_detail("mix.automation", &message),
@@ -598,6 +746,14 @@ fn resolve_production(
                             display: display.clone(),
                         });
                         Some(pending.displays.len() - 1)
+                    }
+                    score::production::ParameterValue::Bool(_) => {
+                        let message = "VST3 parameters cannot take boolean values".to_owned();
+                        return Err(ImportError {
+                            details: plan
+                                .source_detail(&format!("mix.automation[{index}]"), &message),
+                            message,
+                        });
                     }
                 });
             }
@@ -626,13 +782,24 @@ fn resolve_production(
                 details: plan.source_detail(&path, "sidechain target was not resolved"),
                 message: "sidechain target was not resolved".to_owned(),
             })?;
+            if let Some(native) = native_effects.get(&field) {
+                if !riffra_core::InternalEffectCatalog::supports_sidechain(native.effect_type) {
+                    let message = "native effect does not accept a sidechain input".to_owned();
+                    return Err(ImportError {
+                        details: plan.source_detail(&path, &message),
+                        message,
+                    });
+                }
+                // A native effect declares its own sidechain capability.
+                continue;
+            }
             let Some(pending) = uses.get(&field) else {
                 return Err(ImportError {
                     details: plan.source_detail(&path, "sidechain target was not resolved"),
                     message: "sidechain target was not resolved".to_owned(),
                 });
             };
-            let ResolvedProduction::Effect { plugin, .. } = &pending.production else {
+            let ResolvedProduction::Vst3Effect { plugin, .. } = &pending.production else {
                 return Err(ImportError {
                     details: plan.source_detail(&path, "sidechain target is not an effect"),
                     message: "sidechain target is not an effect".to_owned(),
@@ -682,7 +849,7 @@ fn resolve_production(
             }
         }
     }
-    let production_inputs = uses
+    let vst3_fingerprints = uses
         .iter()
         .map(|(key, pending)| {
             let automations = automations
@@ -694,7 +861,11 @@ fn resolve_production(
                 production_input_fingerprint(
                     &pending.spec,
                     pending.base_plugin(),
-                    &pending.production.plugin().entry,
+                    &pending
+                        .production
+                        .plugin()
+                        .expect("pending uses resolve a VST3 plugin")
+                        .entry,
                     &automations,
                 ),
             )
@@ -708,7 +879,7 @@ fn resolve_production(
             let Some(saved) = source.production_inputs.get(key) else {
                 continue;
             };
-            if !pending.needs_probe || Some(&saved.fingerprint) != production_inputs.get(key) {
+            if !pending.needs_probe || Some(&saved.fingerprint) != vst3_fingerprints.get(key) {
                 continue;
             }
             let Some(plugin) = &pending.previous_plugin else {
@@ -774,7 +945,12 @@ fn resolve_production(
         for key in &keys {
             let pending = &uses[key];
             let (start, len) = ranges[key];
-            let mut plugin = pending.production.plugin().plugin.clone();
+            let mut plugin = pending
+                .production
+                .plugin()
+                .expect("pending uses resolve a VST3 plugin")
+                .plugin
+                .clone();
             let mut reconfigured = None;
             if !pending.spec.params.is_empty() {
                 let mut probe = plugin.clone();
@@ -852,8 +1028,20 @@ fn resolve_production(
                 let mut points = Vec::with_capacity(automation.points.len());
                 for (point_index, point) in automation.points.iter().enumerate() {
                     points.push(match point {
-                        score::production::ParameterValue::Normalized(value) => *value,
-                        score::production::ParameterValue::Display(display) => {
+                        score::production::ParameterValue::Number(value) => {
+                            if !(0.0..=1.0).contains(value) {
+                                let message = "expected normalized value 0..1".to_owned();
+                                return Err(ImportError {
+                                    details: plan.source_detail(
+                                        &format!("mix.automation[{index}].points[{point_index}]"),
+                                        &message,
+                                    ),
+                                    message,
+                                });
+                            }
+                            *value
+                        }
+                        score::production::ParameterValue::Text(display) => {
                             let request = automation.requests[point_index]
                                 .expect("display values have a request");
                             f64::from(
@@ -876,6 +1064,16 @@ fn resolve_production(
                                 })?,
                             )
                         }
+                        score::production::ParameterValue::Bool(_) => {
+                            let message = "VST3 parameters cannot take boolean values".to_owned();
+                            return Err(ImportError {
+                                details: plan.source_detail(
+                                    &format!("mix.automation[{index}].points[{point_index}]"),
+                                    &message,
+                                ),
+                                message,
+                            });
+                        }
                     });
                 }
                 resolved_automation.insert(
@@ -889,11 +1087,20 @@ fn resolve_production(
         }
     }
     for (key, mut previous) in reused {
-        previous.plugin.path = uses[&key].production.plugin().plugin.path.clone();
+        previous.plugin.path = uses[&key]
+            .production
+            .plugin()
+            .expect("pending uses resolve a VST3 plugin")
+            .plugin
+            .path
+            .clone();
         values.insert(key, previous.plugin);
         resolved_automation.extend(previous.automation);
     }
-    let production_inputs = production_inputs
+    for (index, (_, resolution)) in native_automations.iter() {
+        resolved_automation.insert(*index, resolution.clone());
+    }
+    let mut production_inputs = vst3_fingerprints
         .into_iter()
         .map(|(key, fingerprint)| {
             let automation = automations
@@ -910,12 +1117,43 @@ fn resolve_production(
             };
             (key, saved)
         })
-        .collect();
-    let mut production = BTreeMap::new();
+        .collect::<BTreeMap<_, _>>();
+    for (key, native) in &native_effects {
+        let automation = native_automations
+            .values()
+            .filter(|(lane_key, _)| lane_key == key)
+            .map(|(_, resolution)| resolution.clone())
+            .collect::<Vec<_>>();
+        let fingerprint =
+            native_effect_fingerprint(native.effect_type, &native.params, &automation);
+        production_inputs.insert(
+            key.clone(),
+            ScoreProductionInput {
+                fingerprint: fingerprint.clone(),
+                state_fingerprint: fingerprint,
+                automation,
+            },
+        );
+    }
+    let mut production = native_effects
+        .into_iter()
+        .map(|(key, native)| {
+            (
+                key,
+                ResolvedProduction::NativeEffect {
+                    effect_type: native.effect_type,
+                    params: native.params,
+                },
+            )
+        })
+        .collect::<ResolvedProductionMap>();
     for (key, pending) in uses {
         let mut production_value = pending.production;
         if let Some(plugin) = values.remove(&key) {
-            production_value.plugin_mut().plugin = plugin;
+            production_value
+                .plugin_mut()
+                .expect("pending uses resolve a VST3 plugin")
+                .plugin = plugin;
         }
         production.insert(key, production_value);
     }
@@ -1418,7 +1656,9 @@ pub(crate) fn inspect(
         .collect();
     let mut plugins_by_path = BTreeMap::new();
     for resolved in document.production.values() {
-        let plugin = resolved.plugin();
+        let Some(plugin) = resolved.plugin() else {
+            continue;
+        };
         plugins_by_path
             .entry(plugin.plugin.path.clone())
             .or_insert(&plugin.entry);
@@ -1520,10 +1760,12 @@ pub(crate) fn inspect(
                         .cloned()
                         .unwrap_or_else(|| effect.id.clone()),
                     plugin_name: effect.name.clone(),
-                    plugin_identifier: plugins_by_path
-                        .get(&effect.plugin.path)
+                    plugin_identifier: effect
+                        .as_vst3()
+                        .and_then(|plugin| plugins_by_path.get(&plugin.path))
                         .and_then(|entry| entry.identifier.clone()),
-                    plugin_path: effect.plugin.path.clone(),
+                    plugin_path: effect.as_vst3().map(|plugin| plugin.path.clone()),
+                    native_effect_type: effect.as_internal().map(|native| native.effect_type),
                     bypassed: effect.bypassed,
                 });
             }
@@ -1610,7 +1852,7 @@ pub(crate) fn inspect(
                     let plugin = document
                         .production
                         .get(&path)
-                        .map(ResolvedProduction::plugin);
+                        .and_then(ResolvedProduction::plugin);
                     ScoreInstrumentInspection {
                         id: id.clone(),
                         name: plugin.map_or_else(|| id.clone(), |plugin| plugin.entry.name.clone()),
@@ -3233,10 +3475,11 @@ fn build_automation(
                             message: "automation value was not resolved".to_owned(),
                         })?,
                         None => match &point.value {
-                            score::production::ParameterValue::Normalized(value) => *value,
-                            score::production::ParameterValue::Display(_) => {
+                            score::production::ParameterValue::Number(value) => *value,
+                            score::production::ParameterValue::Text(_)
+                            | score::production::ParameterValue::Bool(_) => {
                                 let message =
-                                    "display values require a plugin parameter target".to_owned();
+                                    "the parameter value requires a resolved target".to_owned();
                                 return Err(ImportError {
                                     details: plan.source_detail(
                                         &format!("mix.automation[{index}].points[{point_index}]"),
@@ -3737,19 +3980,43 @@ fn effect_chain(
     let mut chain = Vec::with_capacity(effects.len());
     for (index, effect) in effects.iter().enumerate() {
         let key = format!("{field}[{index}]");
-        let Some(ResolvedProduction::Effect { plugin, bypassed }) = production.get(&key) else {
-            let message = format!("effect {key} was not resolved");
-            return Err(ImportError {
-                details: plan.source_detail(&key, &message),
-                message,
-            });
+        let bypassed = effect.bypassed.unwrap_or(false);
+        let device = match production.get(&key) {
+            Some(ResolvedProduction::Vst3Effect { plugin, bypassed }) => EffectDevice {
+                id: effect_device_id(owner, &effect.id),
+                name: plugin.entry.name.clone(),
+                bypassed: *bypassed,
+                source: riffra_core::EffectDeviceSource::Vst3(plugin.plugin.clone()),
+            },
+            Some(ResolvedProduction::NativeEffect {
+                effect_type,
+                params,
+                ..
+            }) => {
+                let mut device = EffectDevice::internal(
+                    effect_device_id(owner, &effect.id),
+                    InternalEffectCatalog::display_name(*effect_type).into(),
+                    InternalEffect {
+                        effect_type: *effect_type,
+                        params: params.clone(),
+                    },
+                )
+                .map_err(|message| ImportError {
+                    details: plan.source_detail(&key, &message),
+                    message,
+                })?;
+                device.bypassed = bypassed;
+                device
+            }
+            _ => {
+                let message = format!("effect {key} was not resolved");
+                return Err(ImportError {
+                    details: plan.source_detail(&key, &message),
+                    message,
+                });
+            }
         };
-        chain.push(EffectDevice {
-            id: effect_device_id(owner, &effect.id),
-            name: plugin.entry.name.clone(),
-            bypassed: *bypassed,
-            plugin: plugin.plugin.clone(),
-        });
+        chain.push(device);
     }
     Ok(chain)
 }
@@ -4611,23 +4878,34 @@ mod tests {
         }
     }
 
-    fn effect_name(effect: &score::production::EffectSpec) -> String {
-        effect.vst3.plugin.clone()
-    }
-
     fn insert_effects(
         production: &mut BTreeMap<String, ResolvedProduction>,
         field: &str,
         effects: &[score::production::EffectSpec],
     ) {
         for (index, effect) in effects.iter().enumerate() {
-            production.insert(
-                format!("{field}[{index}]"),
-                ResolvedProduction::Effect {
-                    plugin: resolved_plugin(&effect_name(effect)),
-                    bypassed: effect.bypassed.unwrap_or(false),
-                },
-            );
+            let key = format!("{field}[{index}]");
+            let bypassed = effect.bypassed.unwrap_or(false);
+            match &effect.source {
+                score::production::EffectSource::Vst3(vst3) => {
+                    production.insert(
+                        key,
+                        ResolvedProduction::Vst3Effect {
+                            plugin: resolved_plugin(&vst3.plugin),
+                            bypassed,
+                        },
+                    );
+                }
+                score::production::EffectSource::Native(native) => {
+                    production.insert(
+                        key,
+                        ResolvedProduction::NativeEffect {
+                            effect_type: native.effect_type,
+                            params: native.params.clone(),
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -4825,6 +5103,249 @@ mod tests {
         assert!(!inspection.automation.is_empty());
         assert!(!root.join("assets").exists());
         assert!(!root.join("instruments").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn native_sidechain_targets_accept_only_the_compressor() {
+        // Arrange
+        use crate::api::output::{
+            PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
+        };
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-sidechain-{}",
+            riffra_control::new_instance_id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let plugins = ["Synth", "Bass"]
+            .into_iter()
+            .map(|name| {
+                let path = root.join(format!("{name}.vst3"));
+                std::fs::create_dir_all(&path).unwrap();
+                PluginEntry {
+                    id: name.into(),
+                    name: name.into(),
+                    vendor: None,
+                    version: None,
+                    identifier: Some(format!("{name}-class")),
+                    format: PluginFormat::Vst3,
+                    role: Some(PluginRole::Instrument),
+                    path: path.to_string_lossy().into_owned(),
+                    bundle: true,
+                    modified_at_ms: None,
+                    scan_state: PluginScanState::Validated,
+                    realtime_warm_up_seconds: None,
+                    plays_own_score: false,
+                }
+            })
+            .collect();
+        crate::plugins::catalog::save(
+            &root,
+            &ScanReport {
+                root: root.to_string_lossy().into_owned(),
+                started_at_ms: 0,
+                finished_at_ms: 0,
+                plugins,
+                issues: Vec::new(),
+            },
+        )
+        .unwrap();
+        let score = |effect: &str| {
+            format!(
+                r#"{{
+                "meta":{{"title":"Sidechain","bpm":120,"meter":"4/4","tuning":"12edo"}},
+                "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
+                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
+                "melodies":{{"theme":["1:16"]}},
+                "instruments":{{
+                    "drums":{{"source":{{"vst3":{{"plugin":"Synth"}}}}}},
+                    "bass":{{
+                        "source":{{"vst3":{{"plugin":"Bass"}}}},
+                        "effects":[{{"id":"comp","native":{{"type":"{effect}"}}}}]
+                    }}
+                }},
+                "mix":{{"sidechain":[{{"from":"drums","to":{{"instrument":"bass","effect":"comp"}}}}]}}
+            }}"#
+            )
+        };
+        let catalog = crate::test_support::empty_built_in_catalog();
+
+        // Act
+        let session =
+            session_from_score(&score("compressor"), &root.join("source"), &root, catalog);
+
+        // Assert: the compressor declares the sidechain input itself
+        let effect = &session
+            .arrangement
+            .tracks
+            .iter()
+            .find(|track| track.score_instrument.as_deref() == Some("bass"))
+            .expect("the bass track is built")
+            .effects[0];
+        assert!(effect.as_internal().is_some());
+        assert!(
+            session
+                .arrangement
+                .mixer
+                .sidechain_sends
+                .iter()
+                .any(|send| send.target_device_id == effect.id)
+        );
+
+        // Act / Assert: the other native effects reject the route during resolution
+        for effect_type in ["eq", "utility"] {
+            let path = root.join(format!("{effect_type}.yaml"));
+            std::fs::write(&path, score(effect_type)).unwrap();
+            let validation = validate(
+                &path,
+                &BTreeMap::new(),
+                &root,
+                catalog,
+                Path::new("unused-scanner"),
+                Path::new("unavailable-sonalloy"),
+            );
+            assert!(!validation.valid, "{effect_type} accepted a sidechain");
+            assert!(
+                validation.diagnostics[0]
+                    .message
+                    .contains("does not accept a sidechain input"),
+                "{:?}",
+                validation.diagnostics
+            );
+        }
+
+        // Act / Assert: native automation rejects non-automatable, non-step discrete,
+        // and out-of-range physical values.
+        let invalid_automation_cases = [
+            (
+                "non_automatable",
+                "eq",
+                "hpf_enabled",
+                "step",
+                "true",
+                "not automatable",
+            ),
+            (
+                "discrete_linear",
+                "eq",
+                "band1_enabled",
+                "linear",
+                "true",
+                "step",
+            ),
+            (
+                "out_of_range",
+                "compressor",
+                "threshold_db",
+                "linear",
+                "12.0",
+                "-60..=0",
+            ),
+        ];
+        for (label, effect_type, parameter, interpolation, value, expected) in
+            invalid_automation_cases
+        {
+            let yaml = format!(
+                r#"{{
+                "meta":{{"title":"Auto","bpm":120,"meter":"4/4","tuning":"12edo"}},
+                "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
+                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
+                "melodies":{{"theme":["1:16"]}},
+                "instruments":{{
+                    "bass":{{
+                        "source":{{"vst3":{{"plugin":"Bass"}}}},
+                        "effects":[{{"id":"fx","native":{{"type":"{effect_type}"}}}}]
+                    }}
+                }},
+                "mix":{{"automation":[{{
+                    "target":{{"effect":{{"instrument":"bass","id":"fx"}},"parameter":"{parameter}"}},
+                    "section":"verse",
+                    "interpolation":"{interpolation}",
+                    "points":[{{"at":{{"bar":1,"step":1}},"value":{value}}}]
+                }}]}}
+            }}"#
+            );
+            let path = root.join(format!("auto-{label}.yaml"));
+            std::fs::write(&path, yaml).unwrap();
+            let validation = validate(
+                &path,
+                &BTreeMap::new(),
+                &root,
+                catalog,
+                Path::new("unused-scanner"),
+                Path::new("unavailable-sonalloy"),
+            );
+            assert!(!validation.valid, "{label} should fail validation");
+            assert!(
+                validation
+                    .diagnostics
+                    .iter()
+                    .any(|diag| diag.message.to_lowercase().contains(expected)),
+                "{label}: {:?}",
+                validation.diagnostics
+            );
+        }
+
+        // Act / Assert: VST3 device parameter automation still rejects values above 1.0 at resolution.
+        let vst3_out_of_range = r#"{
+            "meta":{"title":"Vst3Auto","bpm":120,"meter":"4/4","tuning":"12edo"},
+            "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
+            "sections":{"verse":{"lines":{"main":{"instrument":"bass","melody":"theme"}}}},
+            "melodies":{"theme":["1:16"]},
+            "instruments":{"bass":{"source":{"vst3":{"plugin":"Bass"}}}},
+            "mix":{"automation":[{
+                "target":{"source":"bass","parameter":"Cutoff"},
+                "section":"verse",
+                "interpolation":"linear",
+                "points":[{"at":{"bar":1,"step":1},"value":1.5}]
+            }]}
+        }"#;
+        let vst3_path = root.join("auto-vst3-range.yaml");
+        std::fs::write(&vst3_path, vst3_out_of_range).unwrap();
+        let Err(vst3_err) = read_with_probe(
+            ReadInput {
+                path: &vst3_path,
+                bindings: &BTreeMap::new(),
+                explicit: &std::collections::BTreeSet::new(),
+                data_root: &root,
+                catalog,
+                scanner: Path::new("unused-scanner"),
+                sonalloy: Path::new("unavailable-sonalloy"),
+                previous: None,
+            },
+            Some(vst3_out_of_range),
+            &|_, _, _| {
+                Ok(serde_json::from_value(json!({
+                    "type": "parameters",
+                    "path": "",
+                    "parameters": [{
+                        "parameterId": "cutoff",
+                        "index": 0,
+                        "name": "Cutoff",
+                        "defaultValue": 0.5,
+                        "automatable": true,
+                        "discrete": false,
+                        "choices": []
+                    }],
+                    "parameterValues": [0.5],
+                    "stateData": null,
+                    "conversions": []
+                }))
+                .unwrap())
+            },
+            &|_| Ok(json!({})),
+        ) else {
+            panic!("VST3 value > 1.0 must fail validation");
+        };
+        assert!(
+            vst3_err.message.contains("expected normalized value 0..1"),
+            "{:?}",
+            vst3_err
+        );
+        assert_eq!(
+            vst3_err.details.get("path").and_then(Value::as_str),
+            Some("mix.automation[0].points[0]")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -6018,7 +6539,10 @@ mod tests {
             .as_vst3_mut()
             .unwrap()
             .parameter_values[0] = 0.9;
-        edited.arrangement.tracks[0].effects[0].plugin.state_data = Some("bWFudWFs".into());
+        edited.arrangement.tracks[0].effects[0]
+            .as_vst3_mut()
+            .unwrap()
+            .state_data = Some("bWFudWFs".into());
 
         let outcome = rebuild_with_probe(
             RebuildInput {
@@ -6052,9 +6576,9 @@ mod tests {
                 .parameter_values,
             [0.5]
         );
-        assert_eq!(track.effects[0].plugin.parameter_values, [0.5]);
+        assert_eq!(track.effects[0].as_vst3().unwrap().parameter_values, [0.5]);
         assert_eq!(
-            track.effects[0].plugin.state_data.as_deref(),
+            track.effects[0].as_vst3().unwrap().state_data.as_deref(),
             Some("c2NvcmU=")
         );
         let unchanged = rebuild(
@@ -6221,6 +6745,7 @@ mod tests {
         assert_eq!(
             document.production["instruments.bass.source"]
                 .plugin()
+                .expect("the source is a VST3 plugin")
                 .plugin
                 .path,
             plugin_path.to_string_lossy()

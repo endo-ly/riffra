@@ -1,7 +1,7 @@
 //! The persisted documents of a Project: revisions, the work state, the
 //! history index, and the session of a `.riffra` package.
 //!
-//! Every document is `{"schemaVersion": 4, ...}`. The version is read before
+//! Every document is `{"schemaVersion": 5, ...}`. The version is read before
 //! the body, so a document written in another format is reported as such
 //! instead of as a corrupt one.
 
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 /// The document schema written and read by this build.
-pub const DOCUMENT_SCHEMA_VERSION: u32 = 4;
+pub const DOCUMENT_SCHEMA_VERSION: u32 = 5;
 
 /// What one revision refers to outside its own document, recorded when the
 /// revision is written so that collection never reads revisions again.

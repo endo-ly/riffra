@@ -185,6 +185,14 @@ juce::var encodeDiagnostics(const AudioDiagnosticsSpec& diagnostics) {
         .build();
 }
 
+juce::var encodeInternalEffectMeter(const InternalEffectMeterSpec& meter) {
+    ObjectBuilder builder;
+    builder.set("deviceId", meter.deviceId)
+        .set("grDbPeak", meter.grDbPeak)
+        .set("grDbAvg", meter.grDbAvg);
+    return builder.build();
+}
+
 ObjectBuilder audioStatusFields(const AudioStatusSpec& status) {
     ObjectBuilder builder;
     builder.set("state", name(status.state))
@@ -219,6 +227,7 @@ ObjectBuilder audioStatusFields(const AudioStatusSpec& status) {
         .set("previewing", status.previewing)
         .set("instrumentPreviewing", status.instrumentPreviewing)
         .set("muteReasons", integer(status.muteReasons))
+        .set("internalEffectMeters", array(status.internalEffectMeters, encodeInternalEffectMeter))
         .set("diagnostics", encodeDiagnostics(status.diagnostics));
     return builder;
 }

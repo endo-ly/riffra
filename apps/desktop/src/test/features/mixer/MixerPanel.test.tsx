@@ -39,7 +39,12 @@ it('edits Group and Send routes, commits their controls, and opens Bus and Maste
         id: 'fx:1',
         name: 'Pro-Q 3',
         bypassed: false,
-        plugin: { path: 'pro-q.vst3', parameterValues: [], disabledPlaceholder: false },
+        source: {
+          type: 'vst3',
+          path: 'pro-q.vst3',
+          parameterValues: [],
+          disabledPlaceholder: false,
+        },
       },
     ],
   });

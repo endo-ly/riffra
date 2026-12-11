@@ -162,6 +162,8 @@ pub struct AudioStatus {
     /// Bitmask owned by the Native safety callback. Each bit identifies the
     /// owner that currently keeps the output muted.
     pub mute_reasons: u32,
+    /// Gain reduction reported by the native compressors of the active graph.
+    pub internal_effect_meters: Vec<AudioInternalEffectMeter>,
     pub diagnostics: AudioDiagnostics,
     pub message: String,
 }
@@ -189,6 +191,17 @@ pub struct AudioDiagnostics {
     pub protocol_errors: u64,
     #[serde(default)]
     pub instrument_faults: Vec<AudioInstrumentFault>,
+}
+
+/// Gain reduction of one native compressor in the active graph.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioInternalEffectMeter {
+    pub device_id: String,
+    /// Peak gain reduction of the last block, in dB.
+    pub gr_db_peak: f64,
+    /// Average gain reduction of the last block, in dB.
+    pub gr_db_avg: f64,
 }
 
 /// Fault counters for one instrument runtime in the active graph.

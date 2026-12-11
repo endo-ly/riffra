@@ -1327,6 +1327,181 @@ mod tests {
         assert_eq!(first.files, second.files, "bundled files are deterministic");
     }
 
+    const NATIVE_EFFECT_SCORE: &str = r#"{
+        "meta":{"title":"Native","bpm":120,"meter":"4/4","tuning":"12edo"},
+        "form":[{"section":"verse","bars":2,"tonic":"C","scale":"ionian"}],
+        "sections":{"verse":{"lines":{"main":{"instrument":"lead","melody":"line"}}}},
+        "melodies":{"line":["1:16","1:16"]},
+        "instruments":{
+            "lead":{
+                "source":{"vst3":{"plugin":"Synth"}},
+                "effects":[
+                    {"id":"vocal-eq","native":{"type":"eq","params":{
+                        "hpf_enabled":true,"hpf_slope":12,"band2_gain_db":-2.5,
+                        "band5_type":"high_shelf"}}},
+                    {"id":"vocal-comp","native":{"type":"compressor","mode":"clean","params":{
+                        "detector":"rms","threshold_db":-18,"ratio":3.5,"mix":85}}},
+                    {"id":"bass-util","native":{"type":"utility","params":{
+                        "width":120,"mono_bass_enabled":true}},"bypassed":true}
+                ]
+            }
+        },
+        "mix":{"automation":[
+            {"target":{"effect":{"instrument":"lead","id":"vocal-comp"},
+             "parameter":"threshold_db"},
+             "section":"verse",
+             "points":[{"at":{"bar":1,"step":1},"value":-18},
+                       {"at":{"bar":2,"step":9},"value":-8}]}
+        ]}
+    }"#;
+
+    #[test]
+    fn native_effects_and_their_automation_round_trip_in_physical_values() {
+        // Arrange
+        let root = root("native-effects");
+        catalog(&root);
+        let catalog = crate::test_support::empty_built_in_catalog();
+        let session = crate::score_yaml::import::session_from_score(
+            NATIVE_EFFECT_SCORE,
+            &root.join("source"),
+            &root,
+            catalog,
+        );
+        let imported_effects = &session.arrangement.tracks[0].effects;
+        assert_eq!(imported_effects.len(), 3);
+        let eq = imported_effects[0].as_internal().unwrap();
+        assert_eq!(
+            eq.params["hpf_slope"],
+            riffra_core::InternalParamValue::Choice("12".into())
+        );
+        assert_eq!(
+            eq.params["band2_gain_db"],
+            riffra_core::InternalParamValue::Number(-2.5)
+        );
+        assert_eq!(
+            imported_effects[1].as_internal().unwrap().params["detector"],
+            riffra_core::InternalParamValue::Choice("rms".into())
+        );
+        assert!(imported_effects[2].bypassed);
+
+        // Act
+        let first = exported(&session, &root, catalog);
+        let text = std::fs::read_to_string(first.path.join("score.yaml")).unwrap();
+        let document = crate::score::parse_document(&text).expect("the document parses");
+        let declarations = document["instruments"]["lead"]["effects"]
+            .as_array()
+            .expect("the chain is exported");
+
+        // Assert: a discrete numeric value stays a label and defaults are omitted
+        let eq = &declarations[0]["native"];
+        assert_eq!(eq["type"], "eq");
+        assert!(eq.get("mode").is_none());
+        assert_eq!(eq["params"]["hpf_slope"], "12");
+        assert_eq!(eq["params"]["hpf_enabled"], true);
+        assert_eq!(eq["params"]["band2_gain_db"], -2.5);
+        assert!(
+            eq["params"].get("output_db").is_none(),
+            "defaults are omitted: {eq}"
+        );
+        let compressor = &declarations[1]["native"];
+        assert_eq!(compressor["type"], "compressor");
+        assert_eq!(compressor["mode"], "clean");
+        assert_eq!(compressor["params"]["detector"], "rms");
+        assert_eq!(compressor["params"]["mix"], 85.0);
+        assert_eq!(declarations[2]["bypassed"], true);
+        assert_eq!(declarations[2]["native"]["type"], "utility");
+        assert_eq!(declarations[2]["native"]["params"]["width"], 120.0);
+
+        // Assert: automation returns to the parameter's physical unit
+        let lanes = document["mix"]["automation"]
+            .as_array()
+            .expect("the lane is exported");
+        let lane = lanes
+            .iter()
+            .find(|lane| lane["target"].get("effect").is_some())
+            .expect("the native effect lane is exported");
+        assert_eq!(lane["target"]["parameter"], "threshold_db");
+        assert_eq!(lane["target"]["effect"]["id"], declarations[1]["id"]);
+        let values = lane["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|point| point["value"].as_f64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(values, [-18.0, -8.0]);
+
+        // Assert: importing the exported Score restores the same targets and
+        // normalized automation values
+        let imported = crate::score_yaml::import::session_from_score(
+            &text,
+            &root.join("song"),
+            &root,
+            catalog,
+        );
+        let states = |session: &CreativeSession| {
+            session.arrangement.tracks[0]
+                .effects
+                .iter()
+                .map(|effect| {
+                    let internal = effect.as_internal().expect("native effect");
+                    (
+                        effect.bypassed,
+                        internal.effect_type,
+                        internal.projection_values(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(states(&imported), states(&session));
+        let lane = session
+            .arrangement
+            .automation_lanes
+            .iter()
+            .find(|lane| {
+                matches!(
+                    lane.target,
+                    riffra_core::AutomationTarget::DeviceParameter { .. }
+                )
+            })
+            .expect("the native effect lane is imported");
+        let reimported = imported
+            .arrangement
+            .automation_lanes
+            .iter()
+            .find(|candidate| {
+                matches!(
+                    &candidate.target,
+                    riffra_core::AutomationTarget::DeviceParameter {
+                        parameter_id,
+                        ..
+                    } if parameter_id == "threshold_db"
+                )
+            })
+            .expect("the native effect lane round trips");
+        assert_eq!(lane.points.len(), reimported.points.len());
+        for (point, reimported) in lane.points.iter().zip(&reimported.points) {
+            assert!(
+                (point.value - reimported.value).abs() < 1e-9,
+                "{} became {}",
+                point.value,
+                reimported.value
+            );
+        }
+        let second = plan(
+            &imported,
+            &root.join("second"),
+            &root,
+            catalog,
+            Path::new("unused"),
+        )
+        .expect("second export");
+        second.write().expect("write");
+        assert_eq!(
+            std::fs::read_to_string(root.join("second/score.yaml")).unwrap(),
+            text
+        );
+    }
+
     /// The musical content the round trip must preserve.
     #[derive(Debug, PartialEq)]
     struct PerformanceView {

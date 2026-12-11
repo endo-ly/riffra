@@ -213,9 +213,11 @@ fn resolve_device_bindings(
         Ok(())
     }
     match command {
-        "effect.remove" | "device.bypass" | "device.parameter.set" | "plugin.state.import" => {
-            resolve(params.get_mut("deviceId"), bindings)?
-        }
+        "effect.remove"
+        | "effect.native.set"
+        | "device.bypass"
+        | "device.parameter.set"
+        | "plugin.state.import" => resolve(params.get_mut("deviceId"), bindings)?,
         "effect.reorder" => {
             if let Some(Value::Array(ids)) = params.get_mut("deviceIds") {
                 for id in ids {
@@ -1133,11 +1135,11 @@ mod tests {
         );
         assert_eq!(arrangement["mixer"]["sends"][0]["position"], "postFader");
         assert_eq!(
-            arrangement["mixer"]["buses"][0]["effects"][0]["plugin"]["path"],
+            arrangement["mixer"]["buses"][0]["effects"][0]["source"]["path"],
             "Group.vst3"
         );
         assert_eq!(
-            arrangement["mixer"]["masterEffects"][0]["plugin"]["path"],
+            arrangement["mixer"]["masterEffects"][0]["source"]["path"],
             "Master.vst3"
         );
         assert_eq!(output_value(&result)["createdEntityCounts"]["tracks"], 1);
@@ -1613,7 +1615,7 @@ mod tests {
         assert_eq!(drums_plugin["parameterValues"], json!([0.25, 0.75]));
         assert_eq!(drums_plugin["stateData"], "a2l0");
         assert_eq!(
-            final_arrangement["tracks"][1]["effects"][0]["plugin"]["path"],
+            final_arrangement["tracks"][1]["effects"][0]["source"]["path"],
             "C:\\Plugins\\NewCompressor.vst3"
         );
         assert_eq!(final_arrangement["midiClips"].as_array().unwrap().len(), 1);
@@ -2031,7 +2033,7 @@ mod tests {
         assert_eq!(buses[0]["effects"][0]["id"], ids[2]);
         assert_eq!(buses[0]["effects"][1]["id"], ids[1]);
         assert!(
-            (buses[0]["effects"][1]["plugin"]["parameterValues"][0]
+            (buses[0]["effects"][1]["source"]["parameterValues"][0]
                 .as_f64()
                 .unwrap()
                 - 0.45)

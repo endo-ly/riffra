@@ -796,7 +796,7 @@ mod tests {
             "effect.vst3".into(),
         )
         .unwrap();
-        effect.plugin.parameter_values = vec![0.0];
+        effect.as_vst3_mut().unwrap().parameter_values = vec![0.0];
         track.effects.push(effect);
         session.arrangement.tracks.push(track);
         let host = HostState::for_test(
@@ -852,7 +852,8 @@ mod tests {
         assert_eq!(canonical.sequence, 0);
         assert_eq!(
             canonical.session.arrangement.tracks[0].effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .state_data,
             None
         );
@@ -883,7 +884,8 @@ mod tests {
         let saved = storage.load().unwrap();
         assert_eq!(
             saved.head.arrangement.tracks[0].effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .state_data
                 .as_deref(),
             Some("cHJlc2V0LXN0YXRl")
@@ -979,7 +981,8 @@ mod tests {
         assert_eq!(saved.sequence, 1);
         assert_eq!(
             saved.session.arrangement.tracks[0].effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .state_data
                 .as_deref(),
             Some("cHJlc2V0LXN0YXRl")
@@ -1033,14 +1036,16 @@ mod tests {
         assert_eq!(result.canonical.sequence, 1);
         assert_eq!(
             result.canonical.session.arrangement.tracks[0].effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .parameter_values,
             [0.0]
         );
         assert_eq!(state.project.read().canonical.sequence, 2);
         assert_eq!(
             state.project.read().canonical.session.arrangement.tracks[0].effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .parameter_values,
             [0.75]
         );
@@ -1081,7 +1086,7 @@ mod tests {
         let canonical = state.project.read().canonical.clone();
         let device = &canonical.session.arrangement.tracks[0].effects[0];
         assert!(device.bypassed);
-        assert_eq!(device.plugin.parameter_values, [0.0]);
+        assert_eq!(device.as_vst3().unwrap().parameter_values, [0.0]);
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1134,7 +1139,8 @@ mod tests {
         assert_eq!(state.project.read().canonical.project_id, next.project_id);
         assert_eq!(
             storage.load().unwrap().head.arrangement.tracks[0].effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .parameter_values,
             [0.5]
         );
@@ -1192,7 +1198,8 @@ mod tests {
         // the lock.
         assert!(
             store.load(&rig.id).unwrap().effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .parameter_values
                 .is_empty()
         );
@@ -1203,9 +1210,9 @@ mod tests {
 
         // Assert
         let stored = store.load(&rig.id).unwrap();
-        assert_eq!(stored.effects[0].plugin.parameter_values, [0.5]);
+        assert_eq!(stored.effects[0].as_vst3().unwrap().parameter_values, [0.5]);
         assert_eq!(
-            stored.effects[0].plugin.state_data.as_deref(),
+            stored.effects[0].as_vst3().unwrap().state_data.as_deref(),
             Some("preset")
         );
         worker.shutdown();
@@ -1285,7 +1292,8 @@ mod tests {
         // Final flush still applies the healthy change after retaining the failure.
         assert_eq!(
             state.project.read().canonical.session.arrangement.tracks[0].effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .parameter_values,
             [0.75]
         );

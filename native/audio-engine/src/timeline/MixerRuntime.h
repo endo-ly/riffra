@@ -20,7 +20,7 @@ namespace riffra {
 /// Prepared effect processing and mix controls shared by Groups and Returns.
 struct MixerChannel final {
     juce::String id;
-    std::vector<PluginDeviceSpec> effectSpecs;
+    std::vector<EffectDeviceSpec> effectSpecs;
     std::vector<PluginParameterAutomation> deviceAutomation;
     std::shared_ptr<PluginChain> effects = std::make_shared<PluginChain>();
     PluginChainAlignment effectAlignment;
@@ -66,6 +66,9 @@ struct MixerChannel final {
                  const PluginTransportPosition* transport = nullptr) noexcept {
         const auto pending = hasPendingActivity();
         if (!idleSuspension.requiresProcessing(pending, input, sampleCount)) {
+            // A suspended graph still advances the native effects it owns, so
+            // resuming it matches an offline render of the same audio.
+            effects->advanceSilence(sampleCount);
             output.clear(0, sampleCount);
             return;
         }
@@ -142,7 +145,7 @@ struct MixerRuntime final {
     std::vector<std::unique_ptr<MixerRoute>> sidechainRoutes;
     /// Sidechain routes grouped by the stage whose output they carry.
     std::vector<std::vector<MixerRoute*>> sidechainRoutesByStage;
-    std::vector<PluginDeviceSpec> masterEffectSpecs;
+    std::vector<EffectDeviceSpec> masterEffectSpecs;
     std::vector<PluginParameterAutomation> masterDeviceAutomation;
     std::shared_ptr<PluginChain> masterEffects = std::make_shared<PluginChain>();
     PluginChainAlignment masterEffectAlignment;

@@ -1,6 +1,7 @@
 import type {
   ArrangementMutationResult,
   CreativeSession,
+  EffectDevice,
   AudioMeterFrame,
   AudioStatus,
   AuditionStartParams,
@@ -17,7 +18,9 @@ import type {
   PluginEntry,
   HostConnectionState,
   HostTarget,
+  InternalEffectType,
   LocalHostInfo,
+  NativeEffectAddSpec,
   ProjectActivationResult,
   RecordingFinalized,
   RigState,
@@ -33,6 +36,18 @@ import type { HostConnectionBootstrap } from '@/native/api/host-connection';
 import type { HostConnectionChangedEvent } from '@/native/api/host-connection';
 
 type ResponseValue = unknown | ((...arguments_: unknown[]) => unknown);
+
+/** Catalog display name of one native effect, as the Host reports it. */
+function nativeEffectName(effectType: InternalEffectType): string {
+  switch (effectType.kind) {
+    case 'eq':
+      return 'EQ';
+    case 'compressor':
+      return 'Compressor';
+    case 'utility':
+      return 'Utility';
+  }
+}
 
 export interface FakeNativeApiOptions {
   bootstrapState?: Partial<BootstrapState>;
@@ -89,6 +104,7 @@ export function fakeAudioStatus(overrides: Partial<AudioStatus> = {}): AudioStat
     bufferSize: 480,
     roundTripMs: 8,
     timelineTick: null,
+    internalEffectMeters: [],
     recording,
     midiInputs: [],
     midiOutputs: [],
@@ -737,29 +753,37 @@ class FakeNativeControls {
         return Promise.resolve(this.rigState);
       }
       case 'addRigEffect': {
-        const [rigId, pluginPath] = arguments_ as [string, string];
+        const [rigId, source] = arguments_ as [
+          string,
+          { pluginPath: string } | { native: NativeEffectAddSpec },
+        ];
+        const added: EffectDevice =
+          'pluginPath' in source
+            ? {
+                id: `effect:test-${++this.rigSequence}`,
+                name: source.pluginPath.replace(/^.*[\\/]/, '').replace(/\.vst3$/i, ''),
+                bypassed: false,
+                source: {
+                  type: 'vst3',
+                  path: source.pluginPath,
+                  parameterValues: [],
+                  disabledPlaceholder: false,
+                },
+              }
+            : {
+                id: `effect:test-${++this.rigSequence}`,
+                name: source.native.name ?? nativeEffectName(source.native.effectType),
+                bypassed: false,
+                source: {
+                  type: 'internal',
+                  effectType: source.native.effectType,
+                  params: source.native.params ?? {},
+                },
+              };
         this.rigState = {
           ...this.rigState,
-          rigs: this.rigState.rigs.map((rig) =>
-            rig.id !== rigId
-              ? rig
-              : {
-                  ...rig,
-                  effects: [
-                    ...rig.effects,
-                    {
-                      id: `effect:test-${++this.rigSequence}`,
-                      name: pluginPath.replace(/^.*[\\/]/, '').replace(/\.vst3$/i, ''),
-                      bypassed: false,
-                      plugin: {
-                        path: pluginPath,
-                        parameterValues: [],
-                        stateData: undefined,
-                        disabledPlaceholder: false,
-                      },
-                    },
-                  ],
-                },
+          rigs: this.rigState.rigs.map((item) =>
+            item.id !== rigId ? item : { ...item, effects: [...item.effects, added] },
           ),
         };
         this.emitRigState();
@@ -807,6 +831,63 @@ class FakeNativeControls {
                   ...rig,
                   effects: rig.effects.map((effect) =>
                     effect.id === deviceId ? { ...effect, bypassed } : effect,
+                  ),
+                },
+          ),
+        };
+        this.emitRigState();
+        return Promise.resolve(this.rigState);
+      }
+      case 'listRigEffectParameters': {
+        const [rigId, deviceId] = arguments_ as [string, string];
+        const rig = this.rigState.rigs.find((item) => item.id === rigId);
+        const effect = rig?.effects.find((item) => item.id === deviceId);
+        if (!effect || effect.source.type !== 'internal') return Promise.resolve([]);
+        return Promise.resolve(
+          Object.entries(effect.source.params).map(([id, value], index) => ({
+            parameterId: id,
+            index,
+            name: id,
+            value: typeof value === 'number' ? 0.5 : value === true ? 1 : 0,
+            defaultValue: 0.5,
+            automatable: true,
+            displayValue: String(value),
+            label: '',
+            discrete: typeof value !== 'number',
+            stepCount: typeof value === 'boolean' ? 2 : 0,
+            choices: [],
+            nativeValue: value,
+            unit: typeof value === 'boolean' ? 'bool' : 'db',
+            min: typeof value === 'number' ? -24 : null,
+            max: typeof value === 'number' ? 24 : null,
+          })),
+        );
+      }
+      case 'setRigNativeEffectParams': {
+        const [rigId, deviceId, params, effectType] = arguments_ as [
+          string,
+          string,
+          Record<string, number | boolean | string>,
+          EffectDevice['source'] extends { type: 'internal'; effectType: infer T } ? T : never,
+        ];
+        this.rigState = {
+          ...this.rigState,
+          rigs: this.rigState.rigs.map((rig) =>
+            rig.id !== rigId
+              ? rig
+              : {
+                  ...rig,
+                  effects: rig.effects.map((effect) =>
+                    effect.id === deviceId && effect.source.type === 'internal'
+                      ? {
+                          ...effect,
+                          source: {
+                            ...effect.source,
+                            ...(effectType ? { effectType } : {}),
+                            params: { ...effect.source.params, ...params },
+                          },
+                        }
+                      : effect,
                   ),
                 },
           ),
@@ -995,6 +1076,7 @@ const arrangementMutationMethodNames = new Set<keyof NativeApi>([
   'updateSidechainSend',
   'removeSidechainSend',
   'addEffect',
+  'setNativeEffectParams',
   'removeEffect',
   'reorderEffects',
   'setDeviceBypassed',
@@ -1045,6 +1127,7 @@ const voidMethodNames = new Set<keyof NativeApi>([
   'previewSendLevel',
   'previewSidechainSendLevel',
   'previewChannelMix',
+  'previewNativeEffectParams',
   'openPluginEditor',
   'playTimeline',
   'pauseTimeline',

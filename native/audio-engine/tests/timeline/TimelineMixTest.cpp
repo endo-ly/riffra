@@ -71,10 +71,10 @@ TEST(TimelineEngineTest, CapturesAlignedPostFaderStemsAcrossSplitBlocks) {
     second.id = "second";
     second.gainDb = 0.0;
     second.audioClips[0].id = "clip:second";
-    second.effects = {{"fx:one", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}},
-                      {"fx:two", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+    second.effects = {vst3Effect("fx:one", RIFFRA_TEST_EFFECT_BUNDLE_PATH),
+                      vst3Effect("fx:two", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
     snapshot.graph.tracks = {first, second};
-    snapshot.graph.mixer.masterEffects = {{"fx:master", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}}};
+    snapshot.graph.mixer.masterEffects = {vst3Effect("fx:master", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
     TimelineEngine engine(true);
     juce::String error;
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 64, error)) << error;
@@ -530,7 +530,7 @@ TEST(TimelineEngineTest, WritesOnlyTheTrackOutputsThatRoutesRead) {
         auto snapshot = makeAudioTrackSnapshot(1, true, false);
         const auto trackId = snapshot.graph.tracks.front().id;
         auto target = makeAudioTrack("track:target");
-        target.effects.push_back({"fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH, {}});
+        target.effects.push_back(vst3Effect("fx:target", RIFFRA_TEST_SIDECHAIN_BUNDLE_PATH));
         snapshot.graph.tracks.push_back(std::move(target));
         snapshot.graph.mixer.sidechainSends = {
             {"send:sidechain", trackId, "fx:target", 0.0, SendPositionSpec::preFader, true}};

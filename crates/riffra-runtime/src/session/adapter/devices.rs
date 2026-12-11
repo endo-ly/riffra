@@ -59,22 +59,29 @@ fn repair_previous_arrangement<D: RuntimeDriver>(
 /// Validates a plugin-bearing candidate against the real Arrangement Runtime
 /// before persisting it. A failed candidate never becomes part of the
 /// canonical Session, and a persistence failure repairs the previous graph.
+///
+/// Safe Mode runs no Arrangement Runtime, so its candidates commit directly:
+/// the edit cannot disturb a graph that does not exist.
 pub(super) fn commit_device_arrangement_with_created_ids<D: RuntimeDriver>(
     context: &mut SessionContext<'_, D>,
     prepared: riffra_core::PreparedSession,
     created_entity_ids: std::collections::BTreeMap<String, Vec<String>>,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
-    if let Err(error) = prepare_arrangement_candidate(
-        context,
-        prepared.session(),
-        prepared.work(),
-        prepared.sequence(),
-    ) {
+    if !context.safe_mode
+        && let Err(error) = prepare_arrangement_candidate(
+            context,
+            prepared.session(),
+            prepared.work(),
+            prepared.sequence(),
+        )
+    {
         return Err(repair_candidate_error(context, error, false));
     }
     let committed = match context.commit(|mut app| app.commit_prepared(prepared)) {
         Ok(committed) => committed,
-        Err(error) => return Err(repair_candidate_error(context, error, true)),
+        Err(error) => {
+            return Err(repair_candidate_error(context, error, !context.safe_mode));
+        }
     };
     let mut mutation = committed.0;
     mutation.created_entity_ids = created_entity_ids;
@@ -209,6 +216,39 @@ pub(crate) fn add_effect(
     )
 }
 
+pub(crate) fn add_internal_effect(
+    context: &mut SessionContext<'_>,
+    owner: &riffra_core::EffectOwner,
+    spec: crate::api::params::NativeEffectAddSpec,
+) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+    let (name, effect) = spec.into_effect();
+    let (prepared, device_id) = context
+        .prepare_core()
+        .application(&context.storage, context.source.clone())
+        .prepare_internal_effect_with_created_id(owner, name, effect)
+        .map_err(AdapterError::from)?;
+    commit_device_arrangement_with_created_ids(
+        context,
+        prepared,
+        std::collections::BTreeMap::from([(String::from("devices"), vec![device_id])]),
+    )
+}
+
+pub(crate) fn set_internal_effect(
+    context: &mut SessionContext<'_>,
+    params: crate::api::params::InternalEffectSetParams,
+) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+    let committed = context.commit(|mut app| {
+        app.set_internal_effect(
+            &params.owner,
+            &params.device_id,
+            params.effect_type,
+            params.params,
+        )
+    })?;
+    Ok(committed.0)
+}
+
 pub fn remove_effect(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
@@ -240,11 +280,17 @@ pub fn set_device_bypassed(
         .device(owner, device_id)
         .map_err(|error| AdapterError::command(error.to_string()))?
         .bypassed();
+    let internal =
+        crate::dispatcher::internal_effect_device(&session.arrangement, owner, device_id)
+            .map_err(AdapterError::command)?
+            .is_some();
     // Turning bypass on silences the resident instance immediately through
     // the live command; the projection then drops the device and releases its
     // instance. Turning bypass off wakes the device through the projection
-    // alone, because a bypassed device holds no instance to unmute.
-    let native_applied = bypassed && !previous;
+    // alone, because a bypassed device holds no instance to unmute. A native
+    // effect stays in the graph while bypassed and crossfades inside the
+    // sidecar chain from the projection, so it needs no live command.
+    let native_applied = !internal && bypassed && !previous;
     if native_applied {
         context
             .audio
@@ -301,12 +347,35 @@ pub fn set_device_parameter(
         return Err("select exactly one finite value or display text".into());
     }
     let value = value.map(|value| value.clamp(0.0, 1.0));
+    let internal = crate::dispatcher::internal_effect_device(
+        &context.snapshot.session.arrangement,
+        owner,
+        device_id,
+    )
+    .map_err(AdapterError::command)?
+    .map(|(_, effect)| effect.clone());
+    if let Some(effect) = internal {
+        return set_internal_device_parameter(
+            context,
+            owner,
+            device_id,
+            &effect,
+            parameter_index,
+            value,
+            display,
+        );
+    }
     {
         let session = current_session(context)?;
         let device = session
             .arrangement
             .device(owner, device_id)
             .map_err(|error| AdapterError::command(error.to_string()))?;
+        if device.internal_effect().is_some() {
+            return Err(AdapterError::command(
+                "native effects are not addressed by VST3 parameter index",
+            ));
+        }
         if device.plugin().is_none() {
             return Err(AdapterError::command(
                 "built-in instruments do not expose parameters",
@@ -360,7 +429,7 @@ pub fn set_device_parameter(
                 parameter_changes(&before, after, parameter_index)?;
             Ok(crate::api::output::DeviceParameterMutationResult {
                 mutation,
-                parameter,
+                parameter: Box::new(parameter),
                 changed_parameters,
             })
         }
@@ -374,6 +443,49 @@ pub fn set_device_parameter(
             Err(error)
         }
     }
+}
+
+fn set_internal_device_parameter(
+    context: &mut SessionContext<'_>,
+    owner: &riffra_core::EffectOwner,
+    device_id: &str,
+    effect: &riffra_core::InternalEffect,
+    parameter_index: u32,
+    value: Option<f32>,
+    display: Option<String>,
+) -> Result<crate::api::output::DeviceParameterMutationResult, AdapterError> {
+    let value = match (value, display) {
+        (Some(value), None) => value,
+        _ => {
+            return Err(AdapterError::command(
+                "native effect parameters are set by normalized value or effect.native.set",
+            ));
+        }
+    };
+    let parameter = crate::dispatcher::internal_parameter_at(effect, parameter_index)
+        .map_err(AdapterError::command)?;
+    let physical = parameter.from_normalized(f64::from(value));
+    let (mutation, session) = context.commit(|mut app| {
+        app.set_internal_effect(
+            owner,
+            device_id,
+            None,
+            std::collections::BTreeMap::from([(parameter.id.clone(), physical)]),
+        )
+    })?;
+    let updated = crate::dispatcher::internal_effect_device(&session.arrangement, owner, device_id)
+        .map_err(AdapterError::command)?
+        .ok_or_else(|| AdapterError::command("the native effect disappeared from the chain"))?
+        .1;
+    let parameter = crate::dispatcher::internal_effect_parameters(updated)
+        .into_iter()
+        .find(|parameter| parameter.index == parameter_index)
+        .ok_or_else(|| AdapterError::command("device parameter missing after setting"))?;
+    Ok(crate::api::output::DeviceParameterMutationResult {
+        mutation,
+        parameter: Box::new(parameter),
+        changed_parameters: Vec::new(),
+    })
 }
 
 fn parameter_changes(
@@ -417,6 +529,9 @@ pub fn open_plugin_editor(
         .arrangement
         .device(owner, device_id)
         .map_err(|error| AdapterError::command(error.to_string()))?;
+    if device.internal_effect().is_some() {
+        return Err("native effects do not provide a plugin editor".into());
+    }
     if device.plugin().is_none() {
         return Err("built-in instruments do not provide a plugin editor".into());
     }
@@ -493,6 +608,15 @@ pub(crate) fn replace_missing_track_plugin(
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let path = Path::new(new_path.trim());
     let session = current_session(context).map_err(AdapterError::command)?;
+    if session
+        .arrangement
+        .effect_device(device_id)
+        .is_some_and(|effect| effect.as_internal().is_some())
+    {
+        return Err(AdapterError::command(
+            "native effects do not reference a VST3 plugin",
+        ));
+    }
     let role = plugin_device_role(&session, device_id).ok_or_else(|| {
         AdapterError::command(format!(
             "Track plugin device is not registered: {device_id}"
@@ -894,7 +1018,8 @@ mod tests {
             .value;
         assert_eq!(
             saved.arrangement.tracks[0].effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .parameter_values,
             [0.25, 0.75]
         );
@@ -932,8 +1057,9 @@ mod tests {
             &restored.arrangement.mixer.buses[0].effects[0],
             &restored.arrangement.mixer.master_effects[0],
         ] {
-            assert_eq!(device.plugin.parameter_values, [0.25, 0.75]);
-            assert_eq!(device.plugin.state_data.as_deref(), Some("opaque-state"));
+            let plugin = device.as_vst3().unwrap();
+            assert_eq!(plugin.parameter_values, [0.25, 0.75]);
+            assert_eq!(plugin.state_data.as_deref(), Some("opaque-state"));
             assert!(device.bypassed);
         }
         let _ = std::fs::remove_dir_all(root);

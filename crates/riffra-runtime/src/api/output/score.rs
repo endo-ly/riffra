@@ -251,7 +251,12 @@ pub struct ScoreEffectInspection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plugin_identifier: Option<String>,
-    pub plugin_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plugin_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub native_effect_type: Option<riffra_core::InternalEffectType>,
     pub bypassed: bool,
 }
 

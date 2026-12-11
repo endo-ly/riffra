@@ -520,17 +520,23 @@ fn vst3_devices(session: &CreativeSession) -> BTreeMap<(EffectOwner, String), &V
             devices.insert((owner.clone(), instrument.id.clone()), plugin);
         }
         for effect in &track.effects {
-            devices.insert((owner.clone(), effect.id.clone()), &effect.plugin);
+            if let Some(plugin) = effect.as_vst3() {
+                devices.insert((owner.clone(), effect.id.clone()), plugin);
+            }
         }
     }
     for bus in &arrangement.mixer.buses {
         let owner = EffectOwner::Bus { id: bus.id.clone() };
         for effect in &bus.effects {
-            devices.insert((owner.clone(), effect.id.clone()), &effect.plugin);
+            if let Some(plugin) = effect.as_vst3() {
+                devices.insert((owner.clone(), effect.id.clone()), plugin);
+            }
         }
     }
     for effect in &arrangement.mixer.master_effects {
-        devices.insert((EffectOwner::Master, effect.id.clone()), &effect.plugin);
+        if let Some(plugin) = effect.as_vst3() {
+            devices.insert((EffectOwner::Master, effect.id.clone()), plugin);
+        }
     }
     devices
 }
@@ -603,24 +609,63 @@ mod tests {
         let mut track = Track::audio("track:1".into(), "Audio".into());
         let mut effect =
             EffectDevice::new("device:1".into(), "Effect".into(), "effect.vst3".into()).unwrap();
-        effect.plugin.parameter_values = vec![parameter];
+        effect.as_vst3_mut().unwrap().parameter_values = vec![parameter];
+        track.effects.push(effect);
+        session.arrangement.tracks.push(track);
+        session
+    }
+
+    fn session_with_internal_effect(threshold_db: f64, bypassed: bool) -> CreativeSession {
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::audio("track:1".into(), "Audio".into());
+        let mut effect = EffectDevice::internal(
+            "device:1".into(),
+            "Compressor".into(),
+            riffra_core::InternalEffect {
+                effect_type: riffra_core::InternalEffectType::Compressor(
+                    riffra_core::CompressorMode::Clean,
+                ),
+                params: BTreeMap::from([(
+                    "threshold_db".to_owned(),
+                    riffra_core::InternalParamValue::Number(threshold_db),
+                )]),
+            },
+        )
+        .unwrap();
+        effect.bypassed = bypassed;
         track.effects.push(effect);
         session.arrangement.tracks.push(track);
         session
     }
 
     #[test]
-    fn the_mode_follows_the_vst3_devices_of_both_revisions() {
+    fn the_mode_follows_only_the_vst3_devices_of_both_revisions() {
         // Arrange
         let built_in = (
             session_with_built_in("preset-a"),
             session_with_built_in("preset-b"),
         );
         let vst3 = (session_with_effect(0.25), session_with_effect(0.75));
+        let internal = (
+            session_with_internal_effect(-18.0, false),
+            session_with_internal_effect(-6.0, true),
+        );
+        let added = (
+            CreativeSession::new(1),
+            session_with_internal_effect(-18.0, false),
+        );
 
         // Act / Assert
         assert!(plays_live(&built_in.0, &built_in.1));
         assert!(!plays_live(&vst3.0, &vst3.1));
+        assert!(
+            plays_live(&internal.0, &internal.1),
+            "native parameters and bypass keep the running graph"
+        );
+        assert!(
+            plays_live(&added.0, &added.1),
+            "adding a native effect loads no VST3 device"
+        );
     }
 
     #[test]

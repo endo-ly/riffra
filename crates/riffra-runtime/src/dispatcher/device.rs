@@ -2,14 +2,216 @@
 
 use super::{DispatchError, HostDispatcher, parse_asset_id};
 use crate::api::ControlOutput;
-use crate::api::output::PluginRole;
+use crate::api::output::{
+    DeviceCapabilities, DeviceInspection, DeviceParameterChoice, DeviceParameterInfo,
+    DeviceSidechainCapability, PluginRole,
+};
 use crate::api::params::{
-    EffectAddParams, MissingPluginReplaceParams, MissingRelinkParams, PluginPathParams,
-    PluginStateImportParams,
+    EffectAddParams, InternalEffectSetParams, MissingPluginReplaceParams, MissingRelinkParams,
+    NativeEffectAddSpec, PluginPathParams, PluginStateImportParams,
 };
 use crate::plugins;
-use riffra_core::AssetKind;
+use riffra_core::{
+    Arrangement, AssetKind, DeviceRef, EffectDevice, EffectOwner, InternalEffect,
+    InternalEffectCatalog, InternalParamValue, InternalParameterSpec, ParameterUnit,
+};
 use std::path::{Path, PathBuf};
+
+/// Resolves the native effect a device identifies from canonical state alone.
+///
+/// Returns `None` for a VST3 effect or a built-in instrument so that callers
+/// fall back to the audio runtime.
+///
+/// # Errors
+///
+/// Returns a description when the owner or device is not registered.
+pub(crate) fn internal_effect_device<'a>(
+    arrangement: &'a Arrangement,
+    owner: &EffectOwner,
+    device_id: &str,
+) -> Result<Option<(&'a EffectDevice, &'a InternalEffect)>, String> {
+    match arrangement
+        .device(owner, device_id)
+        .map_err(|error| error.to_string())?
+    {
+        DeviceRef::Effect(device) => Ok(device.as_internal().map(|effect| (device, effect))),
+        DeviceRef::Instrument(_) => Ok(None),
+    }
+}
+
+/// Builds the parameter list of one native effect from the catalog.
+pub(crate) fn internal_effect_parameters(effect: &InternalEffect) -> Vec<DeviceParameterInfo> {
+    InternalEffectCatalog::spec(effect.effect_type)
+        .parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| {
+            let value = effect
+                .params
+                .get(&parameter.id)
+                .unwrap_or(&parameter.default);
+            internal_parameter_info(index, parameter, value)
+        })
+        .collect()
+}
+
+/// Returns the catalog parameter at one normalized parameter index.
+///
+/// # Errors
+///
+/// Returns a description when the index is outside the effect catalog.
+pub(crate) fn internal_parameter_at(
+    effect: &InternalEffect,
+    index: u32,
+) -> Result<&'static InternalParameterSpec, String> {
+    InternalEffectCatalog::spec(effect.effect_type)
+        .parameters
+        .get(index as usize)
+        .ok_or_else(|| format!("native effect parameter is not registered: {index}"))
+}
+
+/// Formats one normalized native parameter value as its display text.
+///
+/// # Errors
+///
+/// Returns a description when the index is outside the effect catalog.
+pub(crate) fn internal_parameter_display(
+    effect: &InternalEffect,
+    index: u32,
+    value: f32,
+) -> Result<String, String> {
+    let parameter = internal_parameter_at(effect, index)?;
+    Ok(display_value(
+        parameter,
+        &parameter.from_normalized(f64::from(value)),
+    ))
+}
+
+/// Builds the inspection of one native effect from canonical state.
+pub(crate) fn internal_effect_inspection(
+    device: &EffectDevice,
+    effect: &InternalEffect,
+) -> DeviceInspection {
+    let spec = InternalEffectCatalog::spec(effect.effect_type);
+    DeviceInspection {
+        id: device.id.clone(),
+        name: device.name.clone(),
+        source: "native".into(),
+        bypassed: device.bypassed,
+        capabilities: DeviceCapabilities {
+            parameters: true,
+            state: false,
+            presets: false,
+            editor: false,
+            sidechain: DeviceSidechainCapability {
+                available: spec.supports_sidechain,
+                mono: spec.supports_sidechain,
+                stereo: spec.supports_sidechain,
+                channels: if spec.supports_sidechain { 2 } else { 0 },
+                reason: (!spec.supports_sidechain)
+                    .then(|| "the native effect has no auxiliary input".into()),
+            },
+        },
+        parameter_count: spec.parameters.len(),
+        state_persisted: false,
+    }
+}
+
+fn internal_parameter_info(
+    index: usize,
+    parameter: &InternalParameterSpec,
+    value: &InternalParamValue,
+) -> DeviceParameterInfo {
+    let normalized = parameter
+        .to_normalized(value)
+        .expect("canonical parameter value was validated against the catalog");
+    let default = parameter
+        .to_normalized(&parameter.default)
+        .expect("catalog default parameter value is valid");
+    let discrete = parameter.unit.is_discrete();
+    let choices = match parameter.unit {
+        ParameterUnit::Discrete => parameter
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(choice, label)| DeviceParameterChoice {
+                value: choice as f32 / (parameter.choices.len().saturating_sub(1)) as f32,
+                display_value: (*label).to_owned(),
+            })
+            .collect(),
+        ParameterUnit::Bool => vec![
+            DeviceParameterChoice {
+                value: 0.0,
+                display_value: "Off".to_owned(),
+            },
+            DeviceParameterChoice {
+                value: 1.0,
+                display_value: "On".to_owned(),
+            },
+        ],
+        _ => Vec::new(),
+    };
+    DeviceParameterInfo {
+        parameter_id: Some(parameter.id.clone()),
+        index: index as u32,
+        name: Some(parameter.name.clone()),
+        value: normalized as f32,
+        default_value: default as f32,
+        automatable: parameter.automatable,
+        display_value: display_value(parameter, value),
+        label: unit_label(parameter.unit).to_owned(),
+        discrete,
+        step_count: match parameter.unit {
+            ParameterUnit::Discrete => parameter.choices.len() as u32,
+            ParameterUnit::Bool => 2,
+            _ => 0,
+        },
+        choices,
+        native_value: Some(value.clone()),
+        unit: Some(parameter.unit),
+        min: (!discrete).then_some(parameter.minimum),
+        max: (!discrete).then_some(parameter.maximum),
+    }
+}
+
+fn unit_label(unit: ParameterUnit) -> &'static str {
+    match unit {
+        ParameterUnit::Hz => "Hz",
+        ParameterUnit::Db => "dB",
+        ParameterUnit::Ms => "ms",
+        ParameterUnit::Percent => "%",
+        ParameterUnit::Ratio => ":1",
+        ParameterUnit::Q | ParameterUnit::Discrete | ParameterUnit::Bool => "",
+    }
+}
+
+fn display_value(parameter: &InternalParameterSpec, value: &InternalParamValue) -> String {
+    match value {
+        InternalParamValue::Bool(true) => "On".into(),
+        InternalParamValue::Bool(false) => "Off".into(),
+        InternalParamValue::Choice(label) => label.clone(),
+        InternalParamValue::Number(number) => {
+            let label = unit_label(parameter.unit);
+            let number = format_number(*number);
+            match label {
+                "" => number,
+                "%" | ":1" => format!("{number}{label}"),
+                label => format!("{number} {label}"),
+            }
+        }
+    }
+}
+
+/// Formats a physical value with at most two decimals and no trailing zeros.
+fn format_number(value: f64) -> String {
+    let text = format!("{value:.2}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".into()
+    } else {
+        text.to_owned()
+    }
+}
 
 impl HostDispatcher<'_> {
     pub(super) fn import_plugin_state<S: riffra_core::ProjectStorage + ?Sized>(
@@ -39,9 +241,15 @@ impl HostDispatcher<'_> {
         let device = arrangement
             .device(&params.owner, device_id)
             .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
-        let plugin = device
-            .plugin()
-            .ok_or("built-in instruments do not expose VST3 plugin state")?;
+        let plugin = device.plugin().ok_or_else(|| {
+            if device.internal_effect().is_some() {
+                DispatchError::invalid_request("native effects do not expose VST3 plugin state")
+            } else {
+                DispatchError::invalid_request(
+                    "built-in instruments do not expose VST3 plugin state",
+                )
+            }
+        })?;
         let catalog_plugin = plugins::validated_entry_at_path(&self.data_root, &plugin.path)
             .map_err(DispatchError::CommandFailed)?;
         plugins::validate_plugin_state(&params.state, &catalog_plugin).map_err(
@@ -114,6 +322,14 @@ impl HostDispatcher<'_> {
         application: &mut riffra_core::application::Application<'_, S>,
         params: EffectAddParams,
     ) -> Result<ControlOutput, DispatchError> {
+        if let Some(native) = params.native {
+            if params.plugin_path.is_some() || params.plugin_id.is_some() {
+                return Err(DispatchError::invalid_request(
+                    "select exactly one of native, pluginPath, or pluginId",
+                ));
+            }
+            return self.add_internal_effect(application, &params.owner, native);
+        }
         let (name, plugin_path) = self.plugin_for_slot(
             &plugins::selected_plugin_path(
                 &self.data_root,
@@ -128,6 +344,35 @@ impl HostDispatcher<'_> {
                 &params.owner,
                 name,
                 plugin_path.to_string_lossy().into_owned(),
+            )?,
+            application,
+        )
+    }
+
+    fn add_internal_effect<S: riffra_core::ProjectStorage + ?Sized>(
+        &self,
+        application: &mut riffra_core::application::Application<'_, S>,
+        owner: &riffra_core::EffectOwner,
+        spec: NativeEffectAddSpec,
+    ) -> Result<ControlOutput, DispatchError> {
+        let (name, effect) = spec.into_effect();
+        self.created(
+            application.add_internal_effect_with_created_ids(owner, name, effect)?,
+            application,
+        )
+    }
+
+    pub(super) fn set_internal_effect<S: riffra_core::ProjectStorage + ?Sized>(
+        &self,
+        application: &mut riffra_core::application::Application<'_, S>,
+        params: InternalEffectSetParams,
+    ) -> Result<ControlOutput, DispatchError> {
+        self.edited(
+            application.set_internal_effect(
+                &params.owner,
+                &params.device_id,
+                params.effect_type,
+                params.params,
             )?,
             application,
         )
@@ -199,15 +444,20 @@ impl HostDispatcher<'_> {
         let mut replacement = snapshot
             .session
             .arrangement
-            .tracks
-            .iter()
-            .flat_map(|track| track.effects.iter())
-            .find(|device| device.id == params.device_id)
+            .effect_device(&params.device_id)
             .cloned()
             .ok_or_else(|| format!("track device is not registered: {}", params.device_id))?;
+        if replacement.as_internal().is_some() {
+            return Err(DispatchError::invalid_request(
+                "native effects do not reference a VST3 plugin",
+            ));
+        }
         replacement.name = name;
-        replacement.plugin.path = path.to_string_lossy().into_owned();
-        replacement.plugin.disabled_placeholder = false;
+        let plugin = replacement
+            .as_vst3_mut()
+            .expect("a VST3 replacement was checked above");
+        plugin.path = path.to_string_lossy().into_owned();
+        plugin.disabled_placeholder = false;
         self.edited(
             application.replace_track_plugin(&params.device_id, replacement)?,
             application,
@@ -273,6 +523,71 @@ mod tests {
     }
 
     #[test]
+    fn native_effect_parameters_are_applied_as_one_revision() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!("riffra-dispatcher-native-{}", now_ms()));
+        let dispatcher = Dispatcher::open(
+            root.clone(),
+            crate::test_support::prepare_built_in_resource_root(&root),
+            root.clone(),
+        )
+        .unwrap();
+        let track = dispatcher
+            .dispatch(request("track.add", json!({"name":"Vocal","kind":"audio"})))
+            .unwrap();
+        let track_id = mutated_session(&track).arrangement.tracks[0].id.clone();
+        let owner = json!({"kind":"track","id":track_id});
+        let added = dispatcher
+            .dispatch(request(
+                "effect.add",
+                json!({
+                    "owner": owner,
+                    "native": {"effectType": {"kind": "compressor", "mode": "clean"}},
+                }),
+            ))
+            .unwrap();
+        let added_session = mutated_session(&added);
+        let device_id = added_session.arrangement.tracks[0].effects[0].id.clone();
+        let revision = added_session.arrangement.revision;
+
+        // Act
+        let result = dispatcher.dispatch(request(
+            "effect.native.set",
+            json!({
+                "owner": owner,
+                "deviceId": device_id,
+                "params": {"threshold_db": -24.0, "ratio": 4.0},
+            }),
+        ));
+        let family_change = dispatcher.dispatch(request(
+            "effect.native.set",
+            json!({
+                "owner": owner,
+                "deviceId": device_id,
+                "effectType": {"kind": "utility"},
+                "params": {},
+            }),
+        ));
+
+        // Assert
+        let session = mutated_session(&result.unwrap());
+        let effect = session.arrangement.tracks[0].effects[0]
+            .as_internal()
+            .unwrap();
+        assert_eq!(
+            effect.params["threshold_db"],
+            riffra_core::InternalParamValue::Number(-24.0)
+        );
+        assert_eq!(
+            effect.params["ratio"],
+            riffra_core::InternalParamValue::Number(4.0)
+        );
+        assert_eq!(session.arrangement.revision, revision + 1);
+        assert!(family_change.is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn standalone_dispatcher_stores_plugin_paths_and_imports_state_by_identity() {
         let root = std::env::temp_dir().join(format!("riffra-dispatcher-plugins-{}", now_ms()));
         let dispatcher = Dispatcher::open(
@@ -312,7 +627,7 @@ mod tests {
             &instrument.source,
             riffra_core::TrackInstrumentSource::Vst3(plugin) if plugin.path == instrument_path
         ));
-        assert_eq!(track.effects[0].plugin.path, effect_path);
+        assert_eq!(track.effects[0].as_vst3().unwrap().path, effect_path);
 
         let effect_id = track.effects[0].id.clone();
         let owner = json!({"kind":"track","id":track_id});
@@ -329,8 +644,9 @@ mod tests {
         let imported = dispatcher.core.cell().read().canonical.clone().session;
         let effect = &imported.arrangement.tracks[0].effects[0];
         assert!(effect.bypassed);
-        assert_eq!(effect.plugin.parameter_values, [0.75]);
-        assert_eq!(effect.plugin.state_data.as_deref(), Some("c3RhdGU="));
+        let plugin = effect.as_vst3().unwrap();
+        assert_eq!(plugin.parameter_values, [0.75]);
+        assert_eq!(plugin.state_data.as_deref(), Some("c3RhdGU="));
 
         let _ = fs::remove_dir_all(root);
     }

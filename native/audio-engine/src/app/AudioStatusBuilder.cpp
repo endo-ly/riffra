@@ -114,13 +114,19 @@ AudioStatusSpec AudioStatusBuilder::currentStatus(juce::AudioDeviceManager& mana
         diagnostics.instrumentFaults = graph->instrumentFaults;
         diagnostics.trackLoads = graph->trackLoads;
     }
+    status.internalEffectMeters = timeline.internalEffectMeters();
     const auto projectIdentityAfter = timeline.activeProjectMeterIdentity();
     if (projectIdentity.meterEpoch != projectIdentityAfter.meterEpoch ||
         projectIdentity.projectId != projectIdentityAfter.projectId) {
         status.inputPeak = 0.0;
         status.outputPeak = 0.0;
+        status.internalEffectMeters.clear();
         diagnostics.preLimiterPeak = 0.0;
         diagnostics.limiterGainReductionDb = 0.0;
+    }
+    for (const auto& meter : pipeline.rig().consumeInternalEffectMeters()) {
+        status.internalEffectMeters.push_back({meter.deviceId, static_cast<double>(meter.peakDb),
+                                               static_cast<double>(meter.averageDb)});
     }
 
     status.midiInputs = midiDevices(juce::MidiInput::getAvailableDevices());

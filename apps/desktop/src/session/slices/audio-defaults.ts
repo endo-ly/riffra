@@ -43,6 +43,7 @@ function offlineAudioStatus(message = 'Native audio sidecar is not connected.'):
       processedDropoutEndSample: null,
       recoveryStatus: 'clean',
     },
+    internalEffectMeters: [],
     midiInputs: [],
     midiOutputs: [],
     midiInputActive: false,

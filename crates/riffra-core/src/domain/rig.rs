@@ -100,7 +100,27 @@ impl Rig {
     /// Returns a description when the plugin descriptor or chain is invalid.
     pub fn add_effect(&mut self, name: String, path: String) -> Result<String, String> {
         let device_id = format!("device:effect:{}", Uuid::now_v7());
-        let device = EffectDevice::new(device_id.clone(), name, path)?;
+        let device = EffectDevice::new(device_id, name, path)?;
+        self.insert_effect(device)
+    }
+
+    /// Inserts one native effect with a newly allocated identity and returns it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the effect or chain is invalid.
+    pub fn add_internal_effect(
+        &mut self,
+        name: String,
+        effect: crate::InternalEffect,
+    ) -> Result<String, String> {
+        let device_id = format!("device:effect:{}", Uuid::now_v7());
+        let device = EffectDevice::internal(device_id, name, effect)?;
+        self.insert_effect(device)
+    }
+
+    fn insert_effect(&mut self, device: EffectDevice) -> Result<String, String> {
+        let device_id = device.id.clone();
         plugin::push_effect(&mut self.effects, device)?;
         Ok(device_id)
     }
@@ -132,11 +152,27 @@ impl Rig {
         plugin::set_effect_bypassed(&mut self.effects, device_id, bypassed)
     }
 
+    /// Updates one native effect's mode or physical parameters.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the device is not registered, is a VST3
+    /// plugin, switches catalog families, or carries invalid parameters.
+    pub fn set_internal_effect(
+        &mut self,
+        device_id: &str,
+        effect_type: Option<crate::InternalEffectType>,
+        params: std::collections::BTreeMap<String, crate::InternalParamValue>,
+    ) -> Result<(), String> {
+        plugin::update_internal_effect(&mut self.effects, device_id, effect_type, params)
+    }
+
     /// Stores a plugin state captured from a native editor.
     ///
     /// # Errors
     ///
-    /// Returns a description for a non-finite parameter or unknown device.
+    /// Returns a description for a non-finite parameter, a native effect, or an
+    /// unknown device.
     pub fn apply_plugin_state(
         &mut self,
         device_id: &str,
@@ -251,7 +287,7 @@ mod tests {
         // Assert
         assert_ne!(duplicate.id, original.id);
         assert_ne!(duplicate.effects[0].id, original.effects[0].id);
-        assert_eq!(duplicate.effects[0].plugin, original.effects[0].plugin);
+        assert_eq!(duplicate.effects[0].source, original.effects[0].source);
         assert_eq!(duplicate.name, "Live copy");
     }
 }

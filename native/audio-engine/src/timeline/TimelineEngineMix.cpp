@@ -677,11 +677,12 @@ void TimelineEngine::mixProductionOutput(PreparedTimeline& prepared, float* cons
                 track->runtime->audioInputChannel < 0)
                 continue;
             for (const auto& effect : track->effects) {
-                const auto* auxiliary = track->runtime->effects().sidechainBuffer(effect.id);
+                const auto& deviceId = effectDeviceId(effect);
+                const auto* auxiliary = track->runtime->effects().sidechainBuffer(deviceId);
                 if (auxiliary == nullptr) continue;
                 const std::array<const float*, 2> channels{auxiliary->getReadPointer(0) + offset,
                                                            auxiliary->getReadPointer(1) + offset};
-                recordingCapture->writeSidechain(track->id, effect.id, channels.data(),
+                recordingCapture->writeSidechain(track->id, deviceId, channels.data(),
                                                  captureEnd - captureStart);
             }
         }
@@ -713,6 +714,7 @@ void TimelineEngine::mixProductionOutput(PreparedTimeline& prepared, float* cons
                                      &mixer.masterEffectAlignment, &position);
         mixer.masterIdleSuspension.observe(sampleCount, masterPending, mixer.masterOutput);
     } else {
+        mixer.masterEffects->advanceSilence(sampleCount);
         mixer.masterOutput.clear(0, sampleCount);
     }
     for (int channel = 0; channel < std::min(2, channelCount); ++channel) {

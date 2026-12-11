@@ -59,7 +59,12 @@ const effect = {
   id: 'effect:1',
   name: 'Test Effect',
   bypassed: false,
-  plugin: { path: 'test.vst3', parameterValues: [0.5, 0], disabledPlaceholder: false },
+  source: {
+    type: 'vst3' as const,
+    path: 'test.vst3',
+    parameterValues: [0.5, 0],
+    disabledPlaceholder: false,
+  },
 };
 const track: Track = {
   externalAudioSourceTrackIds: [],
@@ -177,7 +182,7 @@ describe('DevicesPanel', () => {
           useDeviceDetails(
             { kind: 'track', id: track.id },
             deviceId,
-            effect.plugin.path,
+            effect.source.path,
             values,
             undefined,
           ),
@@ -378,13 +383,15 @@ describe('DevicesPanel', () => {
         return structuredClone(currentParameters);
       });
       api.listDeviceParameters = parameterReads;
+      if (currentEffect.source.type !== 'vst3') throw new Error('expected a VST3 effect');
+      const currentSource = currentEffect.source;
       api.setDeviceParameter = vi.fn(async (_trackId, _deviceId, index, value) => {
         currentParameters[index] = {
           ...currentParameters[index],
           value,
           displayValue: String(value),
         };
-        currentEffect.plugin.parameterValues[index] = value;
+        currentSource.parameterValues[index] = value;
         if (index === 1) refreshingMode = true;
         return api.mutationResult(structuredClone(currentSession));
       });
@@ -392,9 +399,7 @@ describe('DevicesPanel', () => {
         currentParameters.forEach((parameter) => {
           parameter.value = parameter.defaultValue;
         });
-        currentEffect.plugin.parameterValues = currentParameters.map(
-          (parameter) => parameter.value,
-        );
+        currentSource.parameterValues = currentParameters.map((parameter) => parameter.value);
         api.getPluginPreset = vi.fn().mockResolvedValue({ index: 1, name: 'Soft' });
         return api.mutationResult(structuredClone(currentSession));
       });
@@ -468,6 +473,158 @@ describe('DevicesPanel', () => {
       expect(screen.getByLabelText('Level · AUTO')).toHaveValue('0.25');
     },
   );
+
+  it('edits native effect parameters with one preview and one commit per drag', async () => {
+    // Arrange
+    const nativeEffect = {
+      id: 'effect:eq',
+      name: 'EQ',
+      bypassed: false,
+      source: {
+        type: 'internal' as const,
+        effectType: { kind: 'eq' as const },
+        params: {},
+      },
+    };
+    const nativeParameters: DeviceParameterInfo[] = [
+      {
+        index: 0,
+        parameterId: 'hpf_enabled',
+        name: 'HPF Enabled',
+        value: 0,
+        defaultValue: 0,
+        displayValue: 'Off',
+        label: '',
+        automatable: false,
+        discrete: true,
+        stepCount: 1,
+        choices: [],
+        nativeValue: false,
+        unit: 'bool',
+      },
+      {
+        index: 1,
+        parameterId: 'hpf_hz',
+        name: 'HPF Frequency',
+        value: 0.07,
+        defaultValue: 0.07,
+        displayValue: '80.0 Hz',
+        label: 'Hz',
+        automatable: true,
+        discrete: false,
+        stepCount: 0,
+        choices: [],
+        nativeValue: 80,
+        unit: 'hz',
+        min: 20,
+        max: 1000,
+      },
+      {
+        index: 2,
+        parameterId: 'hpf_slope',
+        name: 'HPF Slope',
+        value: 1,
+        defaultValue: 1,
+        displayValue: '24',
+        label: '',
+        automatable: false,
+        discrete: true,
+        stepCount: 2,
+        choices: [
+          { value: 0, displayValue: '12' },
+          { value: 1, displayValue: '24' },
+        ],
+        nativeValue: '24',
+        unit: 'discrete',
+      },
+      {
+        index: 3,
+        parameterId: 'output_db',
+        name: 'Output',
+        value: 0.5,
+        defaultValue: 0.5,
+        displayValue: '0.0 dB',
+        label: 'dB',
+        automatable: true,
+        discrete: false,
+        stepCount: 0,
+        choices: [],
+        nativeValue: 0,
+        unit: 'db',
+        min: -24,
+        max: 24,
+      },
+    ];
+    const session = defaultSession();
+    session.arrangement.tracks = [{ ...structuredClone(track), effects: [nativeEffect] }];
+    const owner: EffectOwner = { kind: 'track', id: track.id };
+    const api = runtimeApi();
+    api.inspectDevice = vi.fn(async () => ({
+      id: nativeEffect.id,
+      name: nativeEffect.name,
+      source: 'native',
+      bypassed: false,
+      capabilities: {
+        parameters: true,
+        state: false,
+        presets: false,
+        editor: false,
+        sidechain: { available: false, mono: false, stereo: false, channels: 0 },
+      },
+      parameterCount: nativeParameters.length,
+      statePersisted: false,
+    }));
+    api.listDeviceParameters = vi.fn(async () => structuredClone(nativeParameters));
+    api.previewNativeEffectParams = vi.fn().mockResolvedValue(undefined);
+    api.setNativeEffectParams = vi.fn(async () => api.mutationResult(structuredClone(session)));
+    api.setDeviceParameter = vi.fn(async () => api.mutationResult(structuredClone(session)));
+    const { store } = renderDevices({ api, initialSession: structuredClone(session) });
+    store.getState().workspace.setSelection(ownerSelection(owner));
+    fireEvent.click(screen.getByRole('button', { name: 'EQ' }));
+
+    // Assert: VST3-only controls are absent
+    expect(await screen.findByRole('group', { name: 'Parameters' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open EQ editor' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Preset')).not.toBeInTheDocument();
+    expect(api.listDeviceParameters).toHaveBeenCalledWith(owner, nativeEffect.id);
+    expect(api.inspectDevice).toHaveBeenCalledWith(owner, nativeEffect.id);
+    expect(screen.getByText('NATIVE EFFECT')).toBeInTheDocument();
+    expect(screen.getByText('80.0 Hz')).toBeInTheDocument();
+    expect(screen.queryByText(/Sidechain input/)).not.toBeInTheDocument();
+
+    // Act: drag the HPF frequency
+    const slider = screen.getByLabelText('HPF Frequency');
+    fireEvent.pointerDown(slider);
+    fireEvent.change(slider, { target: { value: '120' } });
+    await waitFor(() => expect(api.previewNativeEffectParams).toHaveBeenCalled());
+
+    // Assert: preview carries every parameter in catalog index order and nothing committed yet
+    expect(api.previewNativeEffectParams).toHaveBeenLastCalledWith(
+      owner,
+      nativeEffect.id,
+      [0, 120, 1, 0],
+    );
+    expect(api.setNativeEffectParams).not.toHaveBeenCalled();
+
+    // Act: release the pointer
+    fireEvent.pointerUp(slider);
+
+    // Assert: exactly one commit carrying the physical value
+    await waitFor(() => expect(api.setNativeEffectParams).toHaveBeenCalledTimes(1));
+    expect(api.setNativeEffectParams).toHaveBeenCalledWith(owner, nativeEffect.id, {
+      hpf_hz: 120,
+    });
+
+    // Act & Assert: discrete and boolean changes commit once through the indexed command
+    fireEvent.click(screen.getByRole('switch', { name: 'HPF Enabled' }));
+    await waitFor(() =>
+      expect(api.setDeviceParameter).toHaveBeenCalledWith(owner, nativeEffect.id, 0, 1),
+    );
+    fireEvent.change(screen.getByLabelText('HPF Slope'), { target: { value: '0' } });
+    await waitFor(() =>
+      expect(api.setDeviceParameter).toHaveBeenLastCalledWith(owner, nativeEffect.id, 2, 0),
+    );
+  });
 
   it('ignores a parameter response after the device is deleted and keeps errors on the selected owner', async () => {
     // Arrange: a device whose parameter read stays pending.
@@ -558,7 +715,7 @@ describe('DevicesPanel', () => {
           resource: { type: 'builtInPreset', presetId: 'keys' },
         },
       },
-      effects: [{ ...effect, plugin: { ...effect.plugin, disabledPlaceholder: true } }],
+      effects: [{ ...effect, source: { ...effect.source, disabledPlaceholder: true } }],
     };
     renderDevices({ api, initialTrack: builtin });
     expect(await screen.findByText(/Library recommendation:/)).toBeInTheDocument();

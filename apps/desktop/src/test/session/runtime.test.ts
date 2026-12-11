@@ -4,8 +4,10 @@ import type {
   AudioClip,
   AudioStatus,
   CreativeSession,
+  EffectDevice,
   RuntimeProjectionStatus,
   Track,
+  Vst3Plugin,
 } from '@/model/generated';
 import { toAssetId } from '@/model/asset-id';
 import { bindSessionRuntime } from '@/session/runtime';
@@ -24,6 +26,11 @@ function setup() {
   const api = createFakeNativeApi({ bootstrapState: { nativeAvailable: false } });
   const store = createTestSessionStore(api);
   return { api, store };
+}
+
+function vst3Source(effect: EffectDevice): Vst3Plugin {
+  if (effect.source.type !== 'vst3') throw new Error('expected a VST3 effect');
+  return effect.source;
 }
 
 it('reloads missing dependencies for reference changes and explicit refreshes, without reacting to ordinary edits', async () => {
@@ -92,18 +99,23 @@ it('reloads missing dependencies for reference changes and explicit refreshes, w
     id: 'effect:1',
     name: 'Effect',
     bypassed: false,
-    plugin: { path: 'effect.vst3', parameterValues: [0.5], disabledPlaceholder: false },
+    source: {
+      type: 'vst3' as const,
+      path: 'effect.vst3',
+      parameterValues: [0.5],
+      disabledPlaceholder: false,
+    },
   };
   update((next) => {
     next.arrangement.tracks[0].effects = [effect];
   });
   expect(requests()).toBe(initial + 3);
   update((next) => {
-    next.arrangement.tracks[0].effects[0].plugin.parameterValues[0] = 0.75;
+    vst3Source(next.arrangement.tracks[0].effects[0]).parameterValues[0] = 0.75;
   });
   expect(requests()).toBe(initial + 3);
   update((next) => {
-    next.arrangement.tracks[0].effects[0].plugin.disabledPlaceholder = true;
+    vst3Source(next.arrangement.tracks[0].effects[0]).disabledPlaceholder = true;
   });
   expect(requests()).toBe(initial + 4);
   update((next) => {
@@ -125,7 +137,16 @@ it('reloads missing dependencies for reference changes and explicit refreshes, w
   });
   expect(requests()).toBe(initial + 6);
   update((next) => {
-    next.arrangement.mixer.buses[0].effects[0].plugin.path = 'replaced.vst3';
+    vst3Source(next.arrangement.mixer.buses[0].effects[0]).path = 'replaced.vst3';
+  });
+  expect(requests()).toBe(initial + 7);
+  update((next) => {
+    next.arrangement.tracks[0].effects.push({
+      id: 'effect:native',
+      name: 'EQ',
+      bypassed: false,
+      source: { type: 'internal', effectType: { kind: 'eq' }, params: {} },
+    });
   });
   expect(requests()).toBe(initial + 7);
   update((next) => {
@@ -138,7 +159,7 @@ it('reloads missing dependencies for reference changes and explicit refreshes, w
         name: 'Synth',
         bypassed: false,
         midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
-        source: { type: 'vst3', ...effect.plugin },
+        source: effect.source,
       },
     });
   });

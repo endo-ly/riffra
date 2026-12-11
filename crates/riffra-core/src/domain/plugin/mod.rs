@@ -1,8 +1,15 @@
-//! Canonical VST3 plugin state and the channel effect chain.
+//! Canonical effect chains and the devices they hold.
 //!
 //! A channel processes its signal through an ordered list of [`EffectDevice`]s.
-//! Each effect, like a VST3 instrument, persists its plugin as a
-//! [`Vst3Plugin`].
+//! Each effect is either a native effect defined by [`InternalEffectCatalog`]
+//! or an external VST3 plugin that persists its own state.
+
+mod internal;
+
+pub use internal::{
+    CompressorMode, InternalEffect, InternalEffectCatalog, InternalEffectSpec, InternalEffectType,
+    InternalParamValue, InternalParameterSpec, ParameterCurve, ParameterUnit,
+};
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -34,7 +41,18 @@ pub struct EffectDevice {
     pub id: String,
     pub name: String,
     pub bypassed: bool,
-    pub plugin: Vst3Plugin,
+    pub source: EffectDeviceSource,
+}
+
+/// The implementation source of a channel effect.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", deny_unknown_fields, rename_all = "camelCase")]
+#[ts(rename_all_fields = "camelCase")]
+pub enum EffectDeviceSource {
+    /// A native effect executed by Riffra's built-in DSP.
+    Internal(InternalEffect),
+    /// An external VST3 effect and its persisted plugin state.
+    Vst3(Vst3Plugin),
 }
 
 /// A canonical instrument or effect borrowed from its owning channel.
@@ -44,12 +62,28 @@ pub enum DeviceRef<'a> {
 }
 
 impl DeviceRef<'_> {
-    /// Returns persisted VST3 state, if the device hosts a VST3.
+    /// Returns the persisted VST3 state of a VST3 instrument or effect.
+    ///
+    /// Devices that Riffra executes itself have no VST3 state, so callers that
+    /// must tell them apart use [`Self::effect`].
     pub fn plugin(&self) -> Option<&Vst3Plugin> {
         match self {
             Self::Instrument(instrument) => instrument.as_vst3(),
-            Self::Effect(effect) => Some(&effect.plugin),
+            Self::Effect(effect) => effect.as_vst3(),
         }
+    }
+
+    /// Returns the borrowed channel effect when this device is one.
+    pub fn effect(&self) -> Option<&EffectDevice> {
+        match self {
+            Self::Effect(effect) => Some(effect),
+            Self::Instrument(_) => None,
+        }
+    }
+
+    /// Returns the native effect when this device is a native effect.
+    pub fn internal_effect(&self) -> Option<&InternalEffect> {
+        self.effect().and_then(EffectDevice::as_internal)
     }
 
     /// Whether the owning channel bypasses this device.
@@ -94,7 +128,7 @@ impl Vst3Plugin {
 }
 
 impl EffectDevice {
-    /// Creates an enabled effect for a plugin path.
+    /// Creates an enabled effect for a VST3 plugin path.
     ///
     /// # Errors
     ///
@@ -104,10 +138,59 @@ impl EffectDevice {
             id,
             name,
             bypassed: false,
-            plugin: Vst3Plugin::new(path),
+            source: EffectDeviceSource::Vst3(Vst3Plugin::new(path)),
         };
         device.validate_and_normalize()?;
         Ok(device)
+    }
+
+    /// Creates an enabled native effect.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the id or name is empty, or when a parameter
+    /// does not belong to the effect catalog.
+    pub fn internal(id: String, name: String, effect: InternalEffect) -> Result<Self, String> {
+        let mut device = Self {
+            id,
+            name,
+            bypassed: false,
+            source: EffectDeviceSource::Internal(effect),
+        };
+        device.validate_and_normalize()?;
+        Ok(device)
+    }
+
+    /// Returns the VST3 plugin state when this is an external effect.
+    pub fn as_vst3(&self) -> Option<&Vst3Plugin> {
+        match &self.source {
+            EffectDeviceSource::Vst3(plugin) => Some(plugin),
+            EffectDeviceSource::Internal(_) => None,
+        }
+    }
+
+    /// Returns the mutable VST3 plugin state when this is an external effect.
+    pub fn as_vst3_mut(&mut self) -> Option<&mut Vst3Plugin> {
+        match &mut self.source {
+            EffectDeviceSource::Vst3(plugin) => Some(plugin),
+            EffectDeviceSource::Internal(_) => None,
+        }
+    }
+
+    /// Returns the native effect when this is an internal effect.
+    pub fn as_internal(&self) -> Option<&InternalEffect> {
+        match &self.source {
+            EffectDeviceSource::Internal(effect) => Some(effect),
+            EffectDeviceSource::Vst3(_) => None,
+        }
+    }
+
+    /// Returns the mutable native effect when this is an internal effect.
+    pub fn as_internal_mut(&mut self) -> Option<&mut InternalEffect> {
+        match &mut self.source {
+            EffectDeviceSource::Internal(effect) => Some(effect),
+            EffectDeviceSource::Vst3(_) => None,
+        }
     }
 
     fn validate_and_normalize(&mut self) -> Result<(), String> {
@@ -115,7 +198,10 @@ impl EffectDevice {
             return Err("Effect devices require non-empty ids and names.".into());
         }
         self.name = self.name.trim().to_owned();
-        self.plugin.validate_and_normalize()
+        match &mut self.source {
+            EffectDeviceSource::Vst3(plugin) => plugin.validate_and_normalize(),
+            EffectDeviceSource::Internal(effect) => effect.validate_and_normalize(),
+        }
     }
 
     /// Sets whether this effect plays.
@@ -150,7 +236,8 @@ pub(crate) fn apply_plugin_state(
 ///
 /// # Errors
 ///
-/// Returns a description for an unknown device or a non-finite parameter.
+/// Returns a description for an unknown device, a native effect, or a
+/// non-finite parameter.
 pub(crate) fn apply_effect_state(
     effects: &mut [EffectDevice],
     device_id: &str,
@@ -159,8 +246,35 @@ pub(crate) fn apply_effect_state(
     bypassed: bool,
 ) -> Result<(), String> {
     let device = find_effect_mut(effects, device_id)?;
+    let plugin = device
+        .as_vst3_mut()
+        .ok_or("native effects do not expose VST3 plugin state")?;
+    apply_plugin_state(plugin, parameter_values, state_data)?;
     device.set_bypassed(bypassed);
-    apply_plugin_state(&mut device.plugin, parameter_values, state_data)
+    Ok(())
+}
+
+/// Applies parameter and mode updates to one native effect in a channel chain.
+pub(crate) fn update_internal_effect(
+    effects: &mut [EffectDevice],
+    device_id: &str,
+    effect_type: Option<InternalEffectType>,
+    params: std::collections::BTreeMap<String, InternalParamValue>,
+) -> Result<(), String> {
+    let internal = find_effect_mut(effects, device_id)?
+        .as_internal_mut()
+        .ok_or("VST3 effects keep their parameters in the plugin")?;
+    if let Some(effect_type) = effect_type
+        && effect_type != internal.effect_type
+    {
+        if !internal.effect_type.same_kind(effect_type) {
+            return Err("native effect type cannot change its catalog family".into());
+        }
+        internal.params.clear();
+        internal.effect_type = effect_type;
+    }
+    internal.params.extend(params);
+    internal.validate_and_normalize()
 }
 
 /// Returns one effect of a channel chain.
@@ -290,7 +404,7 @@ mod tests {
                 ..effect("device:1")
             }],
             vec![EffectDevice {
-                plugin: Vst3Plugin::new(" ".into()),
+                source: EffectDeviceSource::Vst3(Vst3Plugin::new(" ".into())),
                 ..effect("device:1")
             }],
             vec![effect("device:1"), effect("device:1")],
@@ -303,5 +417,76 @@ mod tests {
             // Assert
             assert!(result.is_err());
         }
+    }
+
+    #[test]
+    fn effect_sources_round_trip_with_their_tag() {
+        // Arrange
+        let vst3 = effect("device:vst3");
+        let mut native = EffectDevice::internal(
+            "device:eq".into(),
+            "EQ".into(),
+            InternalEffect::new(InternalEffectType::Eq),
+        )
+        .unwrap();
+        native
+            .as_internal_mut()
+            .unwrap()
+            .params
+            .insert("output_db".into(), InternalParamValue::Number(-3.0));
+
+        // Act
+        let encoded = serde_json::to_value(&native).unwrap();
+        let decoded = serde_json::from_value::<EffectDevice>(encoded.clone()).unwrap();
+
+        // Assert
+        assert_eq!(
+            encoded,
+            serde_json::json!({
+                "id": "device:eq",
+                "name": "EQ",
+                "bypassed": false,
+                "source": {
+                    "type": "internal",
+                    "effectType": {"kind": "eq"},
+                    "params": {"output_db": -3.0},
+                },
+            })
+        );
+        assert_eq!(decoded, native);
+        assert_eq!(
+            serde_json::to_value(&vst3).unwrap()["source"]["type"],
+            "vst3"
+        );
+        assert!(vst3.as_internal().is_none());
+        assert!(native.as_vst3().is_none());
+    }
+
+    #[test]
+    fn native_effects_are_validated_against_their_catalog() {
+        // Arrange
+        let params = [("ratio".to_owned(), InternalParamValue::Number(4.0))].into();
+
+        // Act
+        let accepted = EffectDevice::internal(
+            "device:comp".into(),
+            "Compressor".into(),
+            InternalEffect {
+                effect_type: InternalEffectType::Compressor(CompressorMode::Clean),
+                params,
+            },
+        );
+        let rejected = EffectDevice::internal(
+            "device:util".into(),
+            "Utility".into(),
+            InternalEffect {
+                effect_type: InternalEffectType::Utility,
+                params: [("ratio".to_owned(), InternalParamValue::Number(4.0))].into(),
+            },
+        );
+
+        // Assert
+        assert!(accepted.is_ok());
+        assert!(rejected.unwrap_err().contains("has no parameter 'ratio'"));
     }
 }

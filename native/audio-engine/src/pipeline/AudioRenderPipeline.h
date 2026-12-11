@@ -91,6 +91,7 @@ public:
     [[nodiscard]] PreviewEngine& preview() noexcept { return previewEngine; }
     [[nodiscard]] PluginAudition& audition() noexcept { return pluginAudition; }
     [[nodiscard]] RigEngine& rig() noexcept { return rigEngine; }
+    [[nodiscard]] const RigEngine& rig() const noexcept { return rigEngine; }
     [[nodiscard]] RecordingController& recording() noexcept { return recordingController; }
 
     bool startInstrumentPreview(const juce::String& definitionJson,

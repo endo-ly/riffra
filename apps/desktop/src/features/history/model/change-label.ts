@@ -277,7 +277,7 @@ function formatDeviceChange(change: LocatedChange, session: CreativeSession): st
   if (fields.length === 1 && fields[0].field === 'bypassed') {
     return fields[0].after === true ? `${deviceLabel} bypassed` : `${deviceLabel} enabled`;
   }
-  if (fields.length === 1 && fields[0].field === 'parameterValues') {
+  if (fields.length === 1 && ['parameterValues', 'parameters'].includes(fields[0].field)) {
     return `${deviceLabel} parameters changed`;
   }
   if (fields.length === 1 && fields[0].field === 'state') {

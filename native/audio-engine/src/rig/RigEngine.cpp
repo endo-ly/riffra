@@ -8,7 +8,7 @@
 
 namespace riffra {
 
-RigEngine::Use::Use(RigEngine& owner) noexcept : engine(owner) {
+RigEngine::Use::Use(const RigEngine& owner) noexcept : engine(owner) {
     engine.users.fetch_add(1, std::memory_order_seq_cst);
     current = engine.active.load(std::memory_order_seq_cst);
 }
@@ -39,28 +39,40 @@ bool RigEngine::install(const RigProjectionSpec& projection, const double sample
     std::vector<juce::String> deviceIds;
     deviceIds.reserve(projection.effects.size());
     for (const auto& effect : projection.effects) {
-        if (effect.id.isEmpty() || effect.path.isEmpty()) {
+        const auto& deviceId = effectDeviceId(effect);
+        const auto* plugin = std::get_if<Vst3EffectSpec>(&effect);
+        if (deviceId.isEmpty() || (plugin != nullptr && plugin->path.isEmpty())) {
             error = "A rig effect requires an id and path.";
             return false;
         }
-        if (std::find(deviceIds.begin(), deviceIds.end(), effect.id) != deviceIds.end()) {
+        if (std::find(deviceIds.begin(), deviceIds.end(), deviceId) != deviceIds.end()) {
             error = "Rig effect ids must be unique.";
             return false;
         }
-        deviceIds.push_back(effect.id);
+        deviceIds.push_back(deviceId);
     }
 
+    // A projection of another rig owns its own device state, so only a
+    // projection of the rig that plays may keep its prepared instances.
+    const auto ownsSameRig = owned != nullptr && owned->projection.rigId == projection.rigId;
     const auto reuse = keepsPreparedChain(projection, sampleRate, blockSize);
     auto chain = reuse ? owned->chain : std::make_shared<PluginChain>();
-    if (!reuse && !chain->load(projection.effects, {}, sampleRate, blockSize,
-                               PluginProcessingMode::realtime, error, "rig"))
+    if (reuse) {
+        if (!chain->adopt(projection.effects)) {
+            error = "The playing rig does not carry this effect chain.";
+            return false;
+        }
+    } else if (!chain->load(projection.effects, {}, sampleRate, blockSize,
+                            PluginProcessingMode::realtime, error, "rig", {}, {}, nullptr,
+                            {ownsSameRig ? owned->chain.get() : nullptr, false})) {
         return false;
+    }
     // Every projection is authoritative for the bypass of the devices it carries.
     // Plugin state is not applied to a reused chain: it only changes through the
     // device's editor, which edits the prepared instance directly, and a stored
     // snapshot can be older than the state the instance already holds.
     for (const auto& effect : projection.effects)
-        chain->setBypassed(effect.id, effect.state.bypassed);
+        chain->setBypassed(effectDeviceId(effect), effectDeviceBypassed(effect));
 
     auto next = std::make_unique<Installed>();
     next->projection = projection;
@@ -117,6 +129,13 @@ std::uint64_t RigEngine::revision() {
     return current != nullptr ? current->projection.revision : 0;
 }
 
+std::vector<InternalEffectMeter> RigEngine::consumeInternalEffectMeters() const {
+    const Use use(*this);
+    const auto* current = use.get();
+    if (current == nullptr || current->chain == nullptr) return {};
+    return current->chain->consumeInternalEffectMeters();
+}
+
 bool RigEngine::monitorsInput() noexcept {
     const Use use(*this);
     const auto* current = use.get();
@@ -145,7 +164,8 @@ void RigEngine::mix(const float* const* inputChannels, const int inputChannelCou
     auto& render = current->renderBuffer;
     const float* chainInput[1] = {source};
     current->chain->process(chainInput, source != nullptr ? 1 : 0, render.getArrayOfWritePointers(),
-                            2, numSamples);
+                            2, numSamples, nullptr, {}, current->sampleCounter);
+    current->sampleCounter += numSamples;
 
     const auto gain =
         juce::Decibels::decibelsToGain(static_cast<float>(current->projection.gainDb), -100.0f);

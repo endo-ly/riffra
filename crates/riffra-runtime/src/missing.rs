@@ -72,10 +72,13 @@ pub fn collect_missing(
             );
         }
         for device in &track.effects {
+            let Some(plugin) = device.as_vst3() else {
+                continue;
+            };
             collect_missing_plugin(
                 &mut missing,
                 (&device.id, &device.name),
-                &device.plugin,
+                plugin,
                 format!("track:{}:effect:{}", track.id, device.id),
             );
         }
@@ -93,10 +96,13 @@ pub fn collect_missing(
         )))
     {
         for device in effects {
+            let Some(plugin) = device.as_vst3() else {
+                continue;
+            };
             collect_missing_plugin(
                 &mut missing,
                 (&device.id, &device.name),
-                &device.plugin,
+                plugin,
                 format!("{owner}:effect:{}", device.id),
             );
         }
@@ -176,7 +182,8 @@ mod tests {
             .iter_mut()
             .find(|device| device.id == "plugin:gone")
             .unwrap()
-            .plugin
+            .as_vst3_mut()
+            .unwrap()
             .path = bundle.to_string_lossy().into_owned();
         let missing = collect_missing(&data_root, &session).unwrap();
         assert!(missing.iter().all(|item| item.kind != "plugin"));

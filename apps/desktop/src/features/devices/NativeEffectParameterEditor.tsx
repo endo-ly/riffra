@@ -1,0 +1,99 @@
+import { useMemo } from 'react';
+import type {
+  Arrangement,
+  ArrangementMutationResult,
+  AutomationLane,
+  DeviceParameterInfo,
+  EffectOwner,
+  InternalParamValue,
+} from '@/model/generated';
+import { useSession, useSessionContext } from '@/session/session-context';
+import { InlineMessage } from '@/shared/ui/message/InlineMessage';
+import { DeviceSidechainEditor } from './DeviceSidechainEditor';
+import { NativeParameterList } from './NativeParameterControls';
+import { useNativeEffectDetails } from './hooks/useNativeEffectDetails';
+import styles from './Devices.module.css';
+
+interface NativeEffectParameterEditorProps {
+  owner: EffectOwner;
+  deviceId: string;
+  name: string;
+  /** Committed parameter map; the catalog list is re-read when it changes. */
+  sourceParams: Readonly<Record<string, InternalParamValue>>;
+  automationLanes: AutomationLane[];
+  arrangement: Arrangement;
+  commit: (operation: Promise<ArrangementMutationResult>) => void;
+  onError: (message: string) => void;
+  onOpenAutomation: (parameter: DeviceParameterInfo) => void;
+  onOpenSidechainAutomation: (sidechainSendId: string) => void;
+}
+
+/** Parameters of one native effect: catalog rows, live preview, one commit per edit. */
+export function NativeEffectParameterEditor(props: NativeEffectParameterEditorProps) {
+  const { api } = useSessionContext();
+  const playing = useSession((state) => state.transport.status?.state === 'playing');
+  const automated = useMemo(
+    () =>
+      props.automationLanes.some(
+        (lane) => lane.target.kind === 'deviceParameter' && lane.target.deviceId === props.deviceId,
+      ),
+    [props.automationLanes, props.deviceId],
+  );
+  const automationReadActive = playing && automated;
+  const { details, loading, error, saving, mutate } = useNativeEffectDetails(
+    props.owner,
+    props.deviceId,
+    JSON.stringify(props.sourceParams),
+  );
+  const disabled = loading || saving || automationReadActive;
+  const commitParameter = (parameter: DeviceParameterInfo, normalizedValue: number) => {
+    void mutate(() =>
+      api.setDeviceParameter(props.owner, props.deviceId, parameter.index, normalizedValue),
+    );
+  };
+  return (
+    <section
+      className={styles.details}
+      aria-label="Native effect parameters"
+      aria-busy={loading || saving}
+    >
+      <header className={styles.detailsHeader}>
+        <strong>{props.name}</strong>
+        <span className={styles.notice}>Native effect</span>
+      </header>
+      {loading && (
+        <p className={styles.notice} role="status">
+          Loading parameters…
+        </p>
+      )}
+      {automationReadActive && (
+        <InlineMessage tone="info">
+          Automation Read is active. Stop playback to edit device state.
+        </InlineMessage>
+      )}
+      {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+      {details && (
+        <DeviceSidechainEditor
+          arrangement={props.arrangement}
+          owner={props.owner}
+          deviceId={props.deviceId}
+          capabilities={details.inspection.capabilities.sidechain}
+          isInstrument={false}
+          commit={props.commit}
+          onOpenAutomation={props.onOpenSidechainAutomation}
+        />
+      )}
+      <NativeParameterList
+        parameters={details?.parameters ?? []}
+        owner={props.owner}
+        deviceId={props.deviceId}
+        automationLanes={props.automationLanes}
+        timebase={props.arrangement.timebase}
+        disabled={disabled}
+        onError={props.onError}
+        onOpenAutomation={props.onOpenAutomation}
+        onCommit={commitParameter}
+      />
+    </section>
+  );
+}

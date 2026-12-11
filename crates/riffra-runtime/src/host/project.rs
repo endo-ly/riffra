@@ -816,15 +816,10 @@ mod tests {
         ));
 
         super::activate_project(&state, &mut writer, &project_id).unwrap();
-        let plugin = &writer
-            .project()
-            .core
-            .canonical_state()
-            .session
-            .arrangement
-            .tracks[0]
-            .effects[0]
-            .plugin;
+        let canonical = writer.project().core.canonical_state();
+        let plugin = canonical.session.arrangement.tracks[0].effects[0]
+            .as_vst3()
+            .unwrap();
         assert_eq!(plugin.state_data.as_deref(), Some("c3RhdGU="));
         assert_eq!(plugin.parameter_values, [0.5]);
         drop(writer);

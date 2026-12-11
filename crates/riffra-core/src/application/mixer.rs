@@ -456,13 +456,15 @@ mod tests {
         assert_eq!(restored, snapshot.session);
         assert_eq!(
             restored.arrangement.mixer.master_effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .parameter_values,
             vec![0.25]
         );
         assert_eq!(
             restored.arrangement.mixer.master_effects[0]
-                .plugin
+                .as_vst3()
+                .unwrap()
                 .state_data
                 .as_deref(),
             Some("bWFzdGVy")

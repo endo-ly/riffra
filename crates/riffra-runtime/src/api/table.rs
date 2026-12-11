@@ -418,6 +418,7 @@ control_commands! {
         PluginStateImport = "plugin.state.import" (PluginStateImportParams) -> ArrangementMutation, mutation(batch), project;
         InstrumentClear = "instrument.clear" (TrackIdParams) -> ArrangementMutation, mutation(batch), project;
         EffectAdd = "effect.add" (EffectAddParams) -> ArrangementMutation, mutation(batch), project(long);
+        InternalEffectSet = "effect.native.set" (InternalEffectSetParams) -> ArrangementMutation, mutation(batch), project;
         EffectRemove = "effect.remove" (DeviceParams) -> ArrangementMutation, mutation(batch), project;
         EffectReorder = "effect.reorder" (EffectReorderParams) -> ArrangementMutation, mutation(batch), project;
         DeviceBypass = "device.bypass" (DeviceBypassParams) -> ArrangementMutation, mutation(batch), project;
@@ -465,6 +466,7 @@ control_commands! {
         SidechainSendLevelPreview = "mixer.sidechain.preview" (SidechainSendLevelPreviewParams) -> Ok, project;
         ChannelMixPreview = "mixer.channel.preview" (ChannelMixParams) -> Ok, project;
         AutomationPreview = "automation.preview" (AutomationPreviewParams) -> Ok, project;
+        InternalEffectPreview = "effect.native.preview" (InternalEffectPreviewParams) -> Ok, project;
 
         AudioStatus = "audio.status" (EmptyParams) -> AudioStatus, host;
         AudioDiagnostics = "audio.diagnostics" (AudioDiagnosticsParams) -> AudioDiagnostics, host;
@@ -504,6 +506,8 @@ control_commands! {
         RigEffectRemove = "rig.effect.remove" (RigDeviceParams) -> RigState, host;
         RigEffectMove = "rig.effect.move" (RigEffectReorderParams) -> RigState, host;
         RigEffectUpdate = "rig.effect.update" (RigDeviceBypassParams) -> RigState, host;
+        RigEffectNativeSet = "rig.effect.native.set" (RigEffectNativeSetParams) -> RigState, host;
+        RigEffectParameterList = "rig.effect.parameter.list" (RigDeviceParams) -> DeviceParameters, host;
         RigStart = "rig.start" (RigIdParams) -> RigState, host;
         RigStop = "rig.stop" (EmptyParams) -> RigState, host;
         RigEditorOpen = "rig.editor.open" (RigEditorOpenParams) -> Ok, host;

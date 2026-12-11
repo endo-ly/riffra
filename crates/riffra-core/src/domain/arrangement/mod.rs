@@ -1828,12 +1828,7 @@ impl Arrangement {
                     lane.id
                 ));
             }
-            if !arrangement.has_automation_target(&lane.target) {
-                return Err(format!(
-                    "automation lane '{}' references an unknown target",
-                    lane.id
-                ));
-            }
+            arrangement.validate_automation_lane_target(lane)?;
             if !lane_keys.insert(&lane.target) {
                 return Err(format!("automation lane '{}' duplicates a target", lane.id));
             }

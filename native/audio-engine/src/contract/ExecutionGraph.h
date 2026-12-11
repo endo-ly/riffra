@@ -102,21 +102,93 @@ struct PluginStateSpec final {
     bool operator==(const PluginStateSpec&) const = default;
 };
 
-struct PluginDeviceSpec final {
+struct Vst3EffectSpec final {
     juce::String id;
     juce::String path;
     PluginStateSpec state;
-    bool operator==(const PluginDeviceSpec&) const = default;
+    bool operator==(const Vst3EffectSpec&) const = default;
 };
 
+/// Family of a native effect.
+enum class InternalEffectKindSpec { eq, compressor, utility };
+
+/// Detection and gain law of the native compressor.
+enum class CompressorModeSpec { clean };
+
+/// Catalog identity of one native effect, including the mode that selects its
+/// parameter table.
+struct InternalEffectTypeSpec final {
+    InternalEffectKindSpec kind = InternalEffectKindSpec::eq;
+    CompressorModeSpec mode = CompressorModeSpec::clean;
+    bool operator==(const InternalEffectTypeSpec&) const = default;
+};
+
+struct NativeEffectSpec final {
+    juce::String id;
+    InternalEffectTypeSpec effectType;
+    bool bypassed = false;
+    /// Physical values in catalog index order.
+    std::vector<double> parameterValues;
+    bool operator==(const NativeEffectSpec&) const = default;
+};
+
+/// One effect of a channel chain: an external VST3 or a native effect.
+using EffectDeviceSpec = std::variant<Vst3EffectSpec, NativeEffectSpec>;
+
+inline const juce::String& effectDeviceId(const EffectDeviceSpec& device) {
+    return std::visit([](const auto& effect) -> const juce::String& { return effect.id; }, device);
+}
+
+/// Diagnostic path recorded in LoadProgress and crash breadcrumbs: the plugin
+/// path for a VST3 device, or `internal:<kind>` for a native effect.
+inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
+    if (const auto* plugin = std::get_if<Vst3EffectSpec>(&device)) return plugin->path;
+    const auto& native = std::get<NativeEffectSpec>(device);
+    switch (native.effectType.kind) {
+        case InternalEffectKindSpec::eq:
+            return "internal:eq";
+        case InternalEffectKindSpec::compressor:
+            return "internal:compressor:clean";
+        case InternalEffectKindSpec::utility:
+            return "internal:utility";
+    }
+    return "internal:unknown";
+}
+
 /// Whether two effect projections carry the same devices in the same order.
-/// The persisted state is not part of a device's topology.
-inline bool sameEffectTopology(const std::vector<PluginDeviceSpec>& left,
-                               const std::vector<PluginDeviceSpec>& right) noexcept {
+/// The persisted state is not part of a device's topology; a native effect's
+/// topology is its catalog identity, so a mode change replaces that device.
+inline bool sameEffectTopology(const std::vector<EffectDeviceSpec>& left,
+                               const std::vector<EffectDeviceSpec>& right) noexcept {
     if (left.size() != right.size()) return false;
     for (std::size_t index = 0; index < left.size(); ++index) {
-        if (left[index].id != right[index].id || left[index].path != right[index].path)
-            return false;
+        const auto& current = left[index];
+        const auto& other = right[index];
+        if (effectDeviceId(current) != effectDeviceId(other)) return false;
+        const auto* vst3 = std::get_if<Vst3EffectSpec>(&current);
+        const auto* otherVst3 = std::get_if<Vst3EffectSpec>(&other);
+        if (vst3 != nullptr && otherVst3 != nullptr) {
+            if (vst3->path != otherVst3->path) return false;
+            continue;
+        }
+        const auto* native = std::get_if<NativeEffectSpec>(&current);
+        const auto* otherNative = std::get_if<NativeEffectSpec>(&other);
+        if (native == nullptr || otherNative == nullptr) return false;
+        if (!(native->effectType == otherNative->effectType)) return false;
+    }
+    return true;
+}
+
+/// Whether an existing prepared effect chain can adopt `right` without
+/// reloading any device: topology matches and every VST3 device keeps its
+/// persisted state (native parameter and bypass edits apply lock-free).
+inline bool canAdoptEffectChain(const std::vector<EffectDeviceSpec>& left,
+                                const std::vector<EffectDeviceSpec>& right) noexcept {
+    if (!sameEffectTopology(left, right)) return false;
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        const auto* vst3 = std::get_if<Vst3EffectSpec>(&left[index]);
+        if (vst3 == nullptr) continue;
+        if (!(vst3->state == std::get<Vst3EffectSpec>(right[index]).state)) return false;
     }
     return true;
 }
@@ -244,7 +316,7 @@ struct TrackSpec final {
     bool monitorInput = false;
     std::optional<AudioInputSpec> audioInput;
     MidiInputSpec midiInput;
-    std::vector<PluginDeviceSpec> effects;
+    std::vector<EffectDeviceSpec> effects;
     std::optional<InstrumentSpec> instrument;
     std::vector<AudioClipSpec> audioClips;
     std::vector<MidiClipSpec> midiClips;
@@ -262,7 +334,7 @@ struct MixBusSpec final {
     juce::String panLaw = "unityCenterStereo";
     bool muted = false;
     bool solo = false;
-    std::vector<PluginDeviceSpec> effects;
+    std::vector<EffectDeviceSpec> effects;
     bool operator==(const MixBusSpec&) const = default;
 };
 
@@ -287,7 +359,7 @@ struct SidechainSendSpec final {
 };
 
 struct MixerSpec final {
-    std::vector<PluginDeviceSpec> masterEffects;
+    std::vector<EffectDeviceSpec> masterEffects;
     std::vector<MixBusSpec> buses;
     std::vector<SendSpec> sends;
     std::vector<SidechainSendSpec> sidechainSends;
@@ -326,7 +398,7 @@ struct RigProjectionSpec final {
     std::uint64_t revision = 0;
     std::uint32_t audioInputChannel = 0;
     double gainDb = 0.0;
-    std::vector<PluginDeviceSpec> effects;
+    std::vector<EffectDeviceSpec> effects;
     bool operator==(const RigProjectionSpec&) const = default;
 };
 

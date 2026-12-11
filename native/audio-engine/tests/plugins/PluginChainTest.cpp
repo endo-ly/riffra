@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 
+#include "plugins/EffectRuntime.h"
 #include "plugins/PluginChain.h"
 #include "support/TestAudioProcessor.h"
 
@@ -18,7 +19,11 @@ public:
                                                 false, sidechain);
         if (rack == nullptr) return false;
         chain.prepareBuffers(blockSize);
-        chain.devices.push_back(PluginChain::Device{id, std::move(rack), {}});
+        PluginChain::Device device;
+        device.spec = Vst3EffectSpec{id, {}, {}};
+        device.effect = std::make_shared<Vst3EffectRuntime>(std::move(rack), id);
+        device.sidechain = device.effect->sidechainCapability();
+        chain.devices.push_back(std::move(device));
         if (sidechain) chain.prepareSidechainInput(chain.devices.back(), blockSize);
         return true;
     }
@@ -28,8 +33,8 @@ public:
                                     const std::vector<juce::String>& deviceIds) {
         for (const auto& id : deviceIds) {
             PluginChain::Device device;
-            device.id = id;
-            device.sidechainCapable = true;
+            device.spec = Vst3EffectSpec{id, {}, {}};
+            device.sidechain = {true, true, true, 2, {}};
             chain.devices.push_back(std::move(device));
         }
         chain.sidechainTargets = PluginChain::enabledSidechainTargets(deviceIds, sidechainSends);
@@ -37,7 +42,7 @@ public:
 
     static juce::AudioBuffer<float>* sidechainBuffer(PluginChain& chain, const juce::String& id) {
         for (auto& device : chain.devices)
-            if (device.id == id) return &device.sidechainBuffer;
+            if (effectDeviceId(device.spec) == id) return &device.sidechainBuffer;
         return nullptr;
     }
 };

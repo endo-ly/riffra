@@ -28,7 +28,7 @@ pub(crate) struct ExecutionGraph {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GraphMixer {
-    pub(crate) master_effects: Vec<GraphPluginDevice>,
+    pub(crate) master_effects: Vec<GraphEffectDevice>,
     pub(crate) buses: Vec<GraphMixBus>,
     pub(crate) sends: Vec<riffra_core::Send>,
     pub(crate) sidechain_sends: Vec<riffra_core::SidechainSend>,
@@ -44,7 +44,7 @@ pub(crate) struct GraphMixBus {
     pub(crate) pan_law: riffra_core::PanLaw,
     pub(crate) muted: bool,
     pub(crate) solo: bool,
-    pub(crate) effects: Vec<GraphPluginDevice>,
+    pub(crate) effects: Vec<GraphEffectDevice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -102,7 +102,7 @@ pub(crate) struct GraphTrack {
     pub(crate) monitor_input: bool,
     pub(crate) audio_input: Option<GraphAudioInput>,
     pub(crate) midi_input: GraphMidiInput,
-    pub(crate) effects: Vec<GraphPluginDevice>,
+    pub(crate) effects: Vec<GraphEffectDevice>,
     pub(crate) instrument: Option<GraphInstrument>,
     pub(crate) audio_clips: Vec<GraphAudioClip>,
     pub(crate) midi_clips: Vec<GraphMidiClip>,
@@ -143,12 +143,49 @@ pub(crate) struct GraphAutomationPoint {
     pub(crate) value: f64,
 }
 
+/// One effect device of a channel chain in execution order.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct GraphPluginDevice {
-    pub(crate) id: String,
-    pub(crate) path: String,
-    pub(crate) state: GraphPluginState,
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum GraphEffectDevice {
+    Vst3 {
+        id: String,
+        path: String,
+        state: GraphPluginState,
+    },
+    /// A native effect. It is projected even while bypassed so that restoring
+    /// it never reloads the VST3 plugins beside it.
+    Internal {
+        id: String,
+        effect_type: riffra_core::InternalEffectType,
+        bypassed: bool,
+        /// Physical values in catalog index order.
+        parameter_values: Vec<f64>,
+    },
+}
+
+impl GraphEffectDevice {
+    /// Returns the canonical identity of this device.
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Vst3 { id, .. } | Self::Internal { id, .. } => id,
+        }
+    }
+
+    /// Returns the identity of the implementation this device runs.
+    ///
+    /// A prepared chain is reusable while every device keeps its implementation
+    /// identity: the plugin path of a VST3 device, or the catalog identity of a
+    /// native effect.
+    pub(crate) fn implementation(&self) -> String {
+        match self {
+            Self::Vst3 { path, .. } => path.clone(),
+            Self::Internal { effect_type, .. } => format!("internal:{}", effect_type.identifier()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -267,7 +304,7 @@ pub(crate) struct RigProjection {
     pub(crate) revision: u64,
     pub(crate) audio_input_channel: u32,
     pub(crate) gain_db: f64,
-    pub(crate) effects: Vec<GraphPluginDevice>,
+    pub(crate) effects: Vec<GraphEffectDevice>,
 }
 
 /// A request sent to the offline `riffra-render` process.
@@ -351,11 +388,23 @@ mod tests {
                     device_id: device_id.map(str::to_owned),
                     channel,
                 },
-                effects: vec![GraphPluginDevice {
-                    id: "fx-1".into(),
-                    path: "plugins/fx.vst3".into(),
-                    state: state(Some("opaque-state"), false),
-                }],
+                effects: vec![
+                    GraphEffectDevice::Vst3 {
+                        id: "fx-1".into(),
+                        path: "plugins/fx.vst3".into(),
+                        state: state(Some("opaque-state"), false),
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-native".into(),
+                        effect_type: riffra_core::InternalEffectType::Compressor(
+                            riffra_core::CompressorMode::Clean,
+                        ),
+                        bypassed: true,
+                        parameter_values: vec![
+                            0.0, -18.0, 2.0, 10.0, 100.0, 6.0, 20.0, 0.0, 100.0, 0.0,
+                        ],
+                    },
+                ],
                 instrument,
                 audio_clips,
                 midi_clips: vec![GraphMidiClip {
@@ -515,7 +564,7 @@ mod tests {
         ];
         audio.output_bus_id = Some("bus:group".into());
         let mixer = GraphMixer {
-            master_effects: vec![GraphPluginDevice {
+            master_effects: vec![GraphEffectDevice::Vst3 {
                 id: "device:master".into(),
                 path: "fx.vst3".into(),
                 state: state(Some("master-state"), false),
@@ -539,7 +588,7 @@ mod tests {
                     pan_law: riffra_core::PanLaw::UnityCenterStereo,
                     muted: false,
                     solo: false,
-                    effects: vec![GraphPluginDevice {
+                    effects: vec![GraphEffectDevice::Vst3 {
                         id: "device:return".into(),
                         path: "fx.vst3".into(),
                         state: state(None, true),

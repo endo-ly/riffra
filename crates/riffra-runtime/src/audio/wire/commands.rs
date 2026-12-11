@@ -73,6 +73,11 @@ pub(crate) enum SidecarCommand {
         device_id: String,
         bypassed: bool,
     },
+    SetInternalEffectPreviewParams {
+        owner: riffra_core::EffectOwner,
+        device_id: String,
+        parameter_values: Vec<f64>,
+    },
     SetDeviceParameter {
         owner: riffra_core::EffectOwner,
         device_id: String,
@@ -250,6 +255,7 @@ impl SidecarCommand {
             | Self::SetSendLevel { .. }
             | Self::PreviewAutomationValue { .. } => ExpectedResponse::MixAck,
             Self::SetDeviceBypassed { .. }
+            | Self::SetInternalEffectPreviewParams { .. }
             | Self::SetDeviceParameter { .. }
             | Self::SetPluginState { .. }
             | Self::OpenPluginEditor { .. }

@@ -12,17 +12,17 @@ flowchart LR
     RUST -->|"投影プロトコル<br/>契約フィクスチャで固定"| CPP["C++(実行に必要な部分)<br/>native/audio-engine"]
 ```
 
-| エンティティ群                                  | 正準定義(Rust)                                                                  | TypeScript                              | C++                                                                             |
-| ----------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------- |
-| セッション / アレンジ / クリップ / 録音レコード | `crates/riffra-core/src/domain/`                                                | `apps/desktop/src/model/generated/*.ts` | 実行に必要な部分のみ                                                            |
-| ミキサー(Mixer / MixBus / Send / SidechainSend) | `crates/riffra-core/src/domain/arrangement/mixer.rs`                            | 同上                                    | `MixerSpec` / `MixBusSpec` / `SendSpec` / `SidechainSendSpec`(ExecutionGraph.h) |
-| 素材(Asset / Provenance)                        | `crates/riffra-core/src/domain/asset/`                                          | 同上                                    | 対象外                                                                          |
-| エフェクト / VST3(EffectDevice / Vst3Plugin)    | `crates/riffra-core/src/domain/plugin/`                                         | 同上                                    | グラフ構築に使用                                                                |
-| 録音キャプチャ / ドロップアウト                 | `crates/riffra-runtime/src/recording/model.rs`                                  | 同上                                    | 録音制御に使用                                                                  |
-| 録音の read model                               | `crates/riffra-runtime/src/recording/repository.rs`(`RecordingAsset`)           | 同上                                    | 対象外                                                                          |
-| バックグラウンドジョブ                          | `crates/riffra-runtime/src/jobs.rs`                                             | 同上                                    | 対象外                                                                          |
-| オーディオ / デバイス状態                       | `crates/riffra-runtime/src/api/output/audio.rs` ほか                            | 同上                                    | 対応する状態を保持                                                              |
-| Project container / 選択状態                    | `crates/riffra-host/src/project_store.rs`、`crates/riffra-runtime/src/model.rs` | 同上                                    | 対象外                                                                          |
+| エンティティ群                                         | 正準定義(Rust)                                                                  | TypeScript                              | C++                                                                             |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------- |
+| セッション / アレンジ / クリップ / 録音レコード        | `crates/riffra-core/src/domain/`                                                | `apps/desktop/src/model/generated/*.ts` | 実行に必要な部分のみ                                                            |
+| ミキサー(Mixer / MixBus / Send / SidechainSend)        | `crates/riffra-core/src/domain/arrangement/mixer.rs`                            | 同上                                    | `MixerSpec` / `MixBusSpec` / `SendSpec` / `SidechainSendSpec`(ExecutionGraph.h) |
+| 素材(Asset / Provenance)                               | `crates/riffra-core/src/domain/asset/`                                          | 同上                                    | 対象外                                                                          |
+| エフェクト(EffectDevice / Vst3Plugin / InternalEffect) | `crates/riffra-core/src/domain/plugin/`                                         | 同上                                    | グラフ構築に使用                                                                |
+| 録音キャプチャ / ドロップアウト                        | `crates/riffra-runtime/src/recording/model.rs`                                  | 同上                                    | 録音制御に使用                                                                  |
+| 録音の read model                                      | `crates/riffra-runtime/src/recording/repository.rs`(`RecordingAsset`)           | 同上                                    | 対象外                                                                          |
+| バックグラウンドジョブ                                 | `crates/riffra-runtime/src/jobs.rs`                                             | 同上                                    | 対象外                                                                          |
+| オーディオ / デバイス状態                              | `crates/riffra-runtime/src/api/output/audio.rs` ほか                            | 同上                                    | 対応する状態を保持                                                              |
+| Project container / 選択状態                           | `crates/riffra-host/src/project_store.rs`、`crates/riffra-runtime/src/model.rs` | 同上                                    | 対象外                                                                          |
 
 言語間の対応は次の規則に従う。
 
@@ -131,9 +131,9 @@ Mixdown設定は楽曲終端Tick、フェードアウト、任意のLoudness Mas
 | `masterGain`         | Master                                 | dB                        |
 | `sendLevel`          | Send ID                                | dB                        |
 | `sidechainSendLevel` | SidechainSend ID                       | dB                        |
-| `deviceParameter`    | VST3 Device IDとStable Parameter ID    | 正規化値0..1              |
+| `deviceParameter`    | Device IDとStable Parameter ID         | 正規化値0..1              |
 
-- Pointは独立したID、楽曲全体の絶対Tick、値を保持する。入力は絶対Tickまたは小節位置のいずれかであり、小節位置はその時点のテンポ・拍子でTickへ変換して保存する。Device対象の値は正規化数値またはPluginの表示文字列であり、表示文字列は実行時に数値へ解決して保存する
+- Pointは独立したID、楽曲全体の絶対Tick、値を保持する。入力は絶対Tickまたは小節位置のいずれかであり、小節位置はその時点のテンポ・拍子でTickへ変換して保存する。Device対象の値は正規化数値またはPluginの表示文字列であり、表示文字列は実行時に数値へ解決して保存する。内蔵エフェクトの値は物理値（数値・真偽値・離散ラベル）を入力でき、カタログのカーブで正規化した値を保存する
 - Laneの更新はIDを維持し、空のPoint列はLaneの削除を表す
 - Score target は `mix.automation` の論理的な対象(use と parameter)を表す。Score 外の Lane は持たない
 - 補間と再生時の適用は [音声エンジンの設計](audio-engine.md) 参照
@@ -193,12 +193,19 @@ Assetの検索では、未登録、登録済みの内容ファイル欠落、保
 | `TrackInstrument`            | Instrument Trackに割り当てる音源。id、name、bypassed、実装source、MIDI移調、演奏可能音域、Keyswitch設定を持つ                            |
 | `TrackInstrumentSource`      | `internal`(同梱definition本文とBuilt-in preset ID)または `vst3`(`Vst3Plugin`)を表す判別付きsource                                        |
 | `InternalInstrumentResource` | 同梱Built-in presetの識別子。definition本文を正準状態に保存し、resourceの絶対pathは保存対象外である                                      |
-| `EffectDevice`               | Track・Bus・Master・リグが所有する順序付きエフェクト列の要素。id、name、bypassed、`Vst3Plugin` を持つ                                    |
+| `EffectDevice`               | Track・Bus・Master・リグが所有する順序付きエフェクト列の要素。id、name、bypassed、実装sourceを持つ                                       |
+| `EffectDeviceSource`         | `internal`(`InternalEffect`)または `vst3`(`Vst3Plugin`)を表す判別付きsource                                                              |
+| `InternalEffect`             | 内蔵エフェクトの正準状態。カタログの種別(`effect_type`)と、安定パラメータID→物理値の対応を持つ                                           |
+| `InternalEffectType`         | 内蔵エフェクトのカタログ識別子。モードを持つエフェクトはモードまで含めて別のカタログになる(`compressor` の `clean` など)                 |
+| `InternalParamValue`         | 物理パラメータ値。数値・真偽値・離散ラベルのいずれか                                                                                     |
+| `InternalEffectCatalog`      | 内蔵エフェクトのパラメータ契約の正本。単位・範囲・既定値・カーブ・離散ラベル・オートメーション可否・補助入力の有無を持つ                 |
 | `Vst3Plugin`                 | VST3プラグインの永続状態。path、パラメータ値、プラグイン状態データ(不透明文字列)、欠落プラグインを無効化した状態(`disabled_placeholder`) |
 
 `TrackInstrument` と `EffectDevice` は別々に管理し、VST3の永続状態はどちらも `Vst3Plugin` で表す。Built-in音源とVST3音源は同じInstrument RuntimeからRealtimeとOffline Renderへ接続され、Built-in音源にはVST3 editorや外部plugin pathは割り当てられない。
 
-エフェクト列の追加・削除・並べ替えは、Track・Bus・Masterとリグが同じドメイン関数を使う。Bypassの変更はどちらも `EffectDevice::set_bypassed`、状態保存はどちらも `domain::plugin::apply_plugin_state` を通す。追加は1チャンネルあたりの上限とデバイスIDの一意性を検査し、並べ替えは現在の全エフェクトを一度ずつ含む順序だけを受け付ける。状態保存は非有限のパラメータ値を拒否し、パラメータ値を0〜1へクランプする。
+内蔵エフェクトは `Vst3Plugin` を持たず、パラメータが正準状態そのものである。パラメータ契約は `InternalEffectCatalog` だけが定義する。`InternalEffect.params` の離散値はインデックスではなくラベル文字列で保存するため、選択肢を追加しても保存済みパラメータの意味は変わらない（オートメーションレーンは正規化値で保存する）。モードを変えるとパラメータ集合が変わるため、新しいモードに存在しないパラメータを指すLaneは検証で拒否する。
+
+エフェクト列の追加・削除・並べ替えは、Track・Bus・Masterとリグが同じドメイン規則を使う。Bypassの変更とVST3の状態保存も共通処理を通す。追加は1チャンネルあたりの上限とデバイスIDの一意性を検査し、並べ替えは現在の全エフェクトを一度ずつ含む順序だけを受け付ける。VST3の状態保存は非有限のパラメータ値を拒否し、パラメータ値を0〜1へクランプする。内蔵エフェクトのパラメータは `InternalEffect` の検証で、カタログに登録されたID・型・範囲・離散ラベルに照合する。
 
 移調と演奏可能音域は演奏時に適用し、既存のMIDI Clipは変更しない。Keyswitch Noteは移調対象外である。
 
@@ -326,32 +333,33 @@ Scoreから作るTrackとDeviceのIDは、Scoreの楽器・キット・エフェ
 
 ### 9.4 経路とデバイス
 
-| 規則                   | 内容                                                                                                                                                                                                                                                                                                                              |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 一意性                 | Track・BusのIDはチャンネル間で一意。Send IDも一意。Device IDはInstrument・Track Effects・Bus Effects・Master Effectsを通じて一意                                                                                                                                                                                                  |
-| 主出力とSend           | Trackの主出力先は既存Group、Sendは既存Trackから既存Returnへの経路に限定され、同じ組のSendは1つだけ許可される                                                                                                                                                                                                                      |
-| エフェクト数           | 1チャンネルあたり最大256件                                                                                                                                                                                                                                                                                                        |
-| 削除の扱い             | Bus削除は主出力先として参照するTrackと宛先として参照するSendの解除が前提で、Bus内のEffectが参照されている場合は参照元IDを示して拒否する。Track削除でそのTrackのSendも削除する。Track・Bus・Send・Deviceの削除はその対象のAutomationLaneも削除し、SidechainSendは送信元Trackまたは送信先Effectの削除時に関連Laneとともに削除される |
-| 複製の扱い             | Track複製は主出力先とSend設定を引き継ぎ、送信元の接続と複製されるEffectへの接続を新しいTrack・Device・Send IDへ付け替え、LaneとPointにも新しいIDを割り当てる。Plugin置換でDeviceのLaneは削除され、同じPluginの再読込では保持される。同一Deviceの並べ替えやBypassでは接続は維持される                                              |
-| オートメーションの対象 | 実在するTrack・Bus・Send・VST3 Deviceを参照し、同じ対象のLaneは1本。Lane IDとLane内のPoint IDは一意かつ非空                                                                                                                                                                                                                       |
-| SidechainSend          | IDは非空でTrack・Bus・Send・SidechainSend間で一意。同一の送信元Trackと送信先Deviceの組は1つ。Instrument Deviceと自己所有のEffectへの接続は拒否され、有効な接続とExternal Audioを合わせた循環も拒否される。LevelはSendと同じ値域・有限値規則を使う。VST3の補助入力能力は実行時に検証する                                           |
-| オートメーションの上限 | Laneは最大16,384本、各Laneは最大16,384点                                                                                                                                                                                                                                                                                          |
+| 規則                   | 内容                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 一意性                 | Track・BusのIDはチャンネル間で一意。Send IDも一意。Device IDはInstrument・Track Effects・Bus Effects・Master Effectsを通じて一意                                                                                                                                                                                                                                                    |
+| 主出力とSend           | Trackの主出力先は既存Group、Sendは既存Trackから既存Returnへの経路に限定され、同じ組のSendは1つだけ許可される                                                                                                                                                                                                                                                                        |
+| エフェクト数           | 1チャンネルあたり最大256件                                                                                                                                                                                                                                                                                                                                                          |
+| 削除の扱い             | Bus削除は主出力先として参照するTrackと宛先として参照するSendの解除が前提で、Bus内のEffectが参照されている場合は参照元IDを示して拒否する。Track削除でそのTrackのSendも削除する。Track・Bus・Send・Deviceの削除はその対象のAutomationLaneも削除し、SidechainSendは送信元Trackまたは送信先Effectの削除時に関連Laneとともに削除される                                                   |
+| 複製の扱い             | Track複製は主出力先とSend設定を引き継ぎ、送信元の接続と複製されるEffectへの接続を新しいTrack・Device・Send IDへ付け替え、LaneとPointにも新しいIDを割り当てる。Plugin置換でDeviceのLaneは削除され、同じPluginの再読込では保持される。同一Deviceの並べ替えやBypassでは接続は維持される                                                                                                |
+| オートメーションの対象 | 実在するTrack・Bus・Send・Deviceを参照し、同じ対象のLaneは1本。内蔵エフェクトはカタログに存在してautomatableなパラメータだけを参照でき、離散値と真偽値はstep補間を要求する。Lane IDとLane内のPoint IDは一意かつ非空                                                                                                                                                                 |
+| SidechainSend          | IDは非空でTrack・Bus・Send・SidechainSend間で一意。同一の送信元Trackと送信先Deviceの組は1つ。Instrument Deviceと自己所有のEffectへの接続は拒否され、有効な接続とExternal Audioを合わせた循環も拒否される。LevelはSendと同じ値域・有限値規則を使う。内蔵エフェクトを宛先にする場合はカタログが補助入力を宣言するもの(`compressor`)だけを許可し、VST3の補助入力能力は実行時に検証する |
+| オートメーションの上限 | Laneは最大16,384本、各Laneは最大16,384点                                                                                                                                                                                                                                                                                                                                            |
 
 ### 9.5 パラメータと録音
 
-| 規則                 | 内容                                                                                                                                        |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| VST3パラメータ       | 値は `0.0..=1.0` にクランプし、非有限値は0.0。pathは空文字を許さない                                                                        |
-| プラグイン状態データ | 4,000,000文字まで                                                                                                                           |
-| カウントイン         | 作業状態のカウントインは `0..=8` 拍                                                                                                         |
-| 録音の遷移           | `RecordingCapture` は定義済み遷移行列のみ許可し、終端状態からは戻らない                                                                     |
-| 更新時刻             | `updated_at_ms` は内容が変わる確定で単調増加し、版とProject一覧の更新時刻として使う。曲の中身が変わらない確定は、更新時刻と履歴を動かさない |
+| 規則                       | 内容                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| VST3パラメータ             | 値は `0.0..=1.0` にクランプし、非有限値は0.0。pathは空文字を許さない                                                                        |
+| 内蔵エフェクトのパラメータ | カタログのID・型・範囲・離散ラベルに一致する値だけを保存し、未定義のID・型不一致・非有限値・範囲外・未登録の離散ラベルは拒否する            |
+| プラグイン状態データ       | 4,000,000文字まで                                                                                                                           |
+| カウントイン               | 作業状態のカウントインは `0..=8` 拍                                                                                                         |
+| 録音の遷移                 | `RecordingCapture` は定義済み遷移行列のみ許可し、終端状態からは戻らない                                                                     |
+| 更新時刻                   | `updated_at_ms` は内容が変わる確定で単調増加し、版とProject一覧の更新時刻として使う。曲の中身が変わらない確定は、更新時刻と履歴を動かさない |
 
 ---
 
 ## 10. 文書の版
 
-Project の文書は `{"schemaVersion": 4, ...}` の形をとる。版の文書（`revisions/`）、作業状態（`work.json`）、履歴の索引（`history.json`）、`.riffra` パッケージのセッション文書がある。読み込みでは版を先に確認し、現行の版のみを正準状態として検証する。版が欠落している文書や未対応の版は拒否し、保存時は常に現行の版を書く。
+Project の文書は `{"schemaVersion": 5, ...}` の形をとる。版の文書（`revisions/`）、作業状態（`work.json`）、履歴の索引（`history.json`）、`.riffra` パッケージのセッション文書がある。読み込みでは版を先に確認し、現行の版のみを正準状態として検証する。版が欠落している文書や未対応の版は拒否し、保存時は常に現行の版を書く。
 
 | 方針         | 内容                                                                                                                                                                                                               |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

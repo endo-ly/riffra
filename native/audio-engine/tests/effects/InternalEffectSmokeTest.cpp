@@ -1,0 +1,253 @@
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include "effects/InternalEffectTestSupport.h"
+
+namespace riffra::effects {
+namespace {
+
+using test::StereoBuffer;
+
+constexpr double kSampleRate = 48'000.0;
+constexpr int kMaximumBlockSize = 512;
+// A native effect must never diverge; +60 dBFS leaves ample room above unity.
+constexpr double kDivergenceCeiling = 1000.0;
+
+const std::vector<double> kSampleRates{44'100.0, 48'000.0, 88'200.0, 96'000.0, 192'000.0};
+
+std::vector<InternalEffectTypeSpec> effectTypes() { return test::registeredEffectTypes(); }
+
+/// Parameter whose change is audible on its own, and the value it jumps to.
+struct AudibleChange final {
+    std::string id;
+    double value = 0.0;
+};
+
+AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
+    switch (type.kind) {
+        case InternalEffectKindSpec::eq:
+            return {"band3_gain_db", 12.0};
+        case InternalEffectKindSpec::compressor:
+            return {"threshold_db", -36.0};
+        case InternalEffectKindSpec::utility:
+            return {"width", 0.0};
+    }
+    return {};
+}
+
+TEST(InternalEffectSmokeTest, StaysFiniteAndBoundedOnEverySignal) {
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+        const auto render = [&](const StereoBuffer& input) {
+            auto output = test::render(*effect, input, 256);
+            EXPECT_TRUE(output.isFinite());
+            EXPECT_LT(output.peak(), kDivergenceCeiling);
+            return output;
+        };
+        render(test::silence(4096));
+        render(test::unitImpulse(4096));
+        for (const auto hz : {100.0, 1000.0, 10'000.0})
+            render(test::sine(4096, kSampleRate, hz, 0.999));
+        render(test::whiteNoise(4096, 1.0, 12345U));
+    }
+}
+
+TEST(InternalEffectSmokeTest, RecoversFromANonFiniteInput) {
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+        auto poisoned = test::sine(512, kSampleRate, 1000.0, 0.5);
+        poisoned.left[10] = std::numeric_limits<float>::quiet_NaN();
+        poisoned.right[10] = std::numeric_limits<float>::infinity();
+
+        const auto broken = test::render(*effect, poisoned, 256);
+        const auto recovered =
+            test::render(*effect, test::sine(4096, kSampleRate, 1000.0, 0.5), 256);
+
+        EXPECT_TRUE(recovered.isFinite());
+        // The block that carried the poisoned sample is silenced entirely.
+        for (std::size_t index = 0; index < 256; ++index) {
+            EXPECT_EQ(broken.left[index], 0.0f);
+            EXPECT_EQ(broken.right[index], 0.0f);
+        }
+        for (std::size_t index = 256; index < broken.size(); ++index)
+            EXPECT_TRUE(std::isfinite(broken.left[index]));
+        EXPECT_GT(recovered.peak(), 0.0f);
+    }
+}
+
+TEST(InternalEffectSmokeTest, AccumulatesNoDcOffset) {
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+        const auto quiet = test::render(*effect, test::silence(4800), 256);
+        EXPECT_EQ(test::meanValue(quiet.left), 0.0);
+
+        effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+        const auto symmetric =
+            test::render(*effect, test::sine(4800, kSampleRate, 1000.0, 0.5), 256);
+        // The residual is the 2f ripple of the gain envelope, far below -60 dBFS.
+        EXPECT_LT(std::abs(test::meanValue(symmetric.left)), 1.0e-3);
+    }
+}
+
+TEST(InternalEffectSmokeTest, IsDeterministicAfterReset) {
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+        const auto input = test::sine(4096, kSampleRate, 1000.0, 0.5);
+        const auto first = test::render(*effect, input, 256);
+        effect->reset();
+        const auto second = test::render(*effect, input, 256);
+        EXPECT_EQ(test::maximumDifference(first, second), 0.0);
+    }
+}
+
+TEST(InternalEffectSmokeTest, DoesNotDependOnTheBlockSize) {
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        const auto input = test::sine(8192, kSampleRate, 1000.0, 0.5);
+        auto small = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+        auto large = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+        const auto fine = test::render(*small, input, 64);
+        const auto coarse = test::render(*large, input, 512);
+        EXPECT_LT(test::maximumDifference(fine, coarse), 1.0e-5);
+    }
+}
+
+TEST(InternalEffectSmokeTest, DoesNotDependOnTheBlockSizeDuringAutomation) {
+    constexpr std::int64_t kAutomationEnd = 4096;
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        const auto parameterId = audibleChange(type).id;
+        const auto points = std::vector<AutomationRuntime::Point>{
+            {0, 0.2f}, {kAutomationEnd, 0.9f}, {2 * kAutomationEnd, 0.35f}};
+        const auto input = type.kind == InternalEffectKindSpec::utility
+                               ? test::antiPhaseSine(8192, kSampleRate, 1000.0, 0.5)
+                               : test::sine(8192, kSampleRate, 1000.0, 0.5);
+        const auto renderBlocks = [&](const int blockSize) {
+            auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+            auto automation = std::vector<PluginParameterAutomation>{
+                test::internalAutomation(*effect, type, parameterId, points)};
+            return test::render(*effect, input, blockSize, automation);
+        };
+        const auto fine = renderBlocks(64);
+        const auto unaligned = renderBlocks(441);
+        const auto coarse = renderBlocks(512);
+        EXPECT_LT(test::maximumDifference(fine, coarse), 1.0e-5);
+        EXPECT_LT(test::maximumDifference(unaligned, coarse), 1.0e-5);
+    }
+}
+
+TEST(InternalEffectSmokeTest, SmoothsAnAudibleParameterChange) {
+    constexpr std::size_t kChangeSample = 4864;
+    constexpr std::size_t kLength = 14'400;
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        const auto change = audibleChange(type);
+        auto values = test::defaultValues(type);
+        values[test::parameterIndex(type, change.id)] = change.value;
+        const auto input = type.kind == InternalEffectKindSpec::utility
+                               ? test::antiPhaseSine(kLength, kSampleRate, 1000.0, 0.5)
+                               : test::sine(kLength, kSampleRate, 1000.0, 0.5);
+        auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
+        StereoBuffer output(kLength);
+        constexpr std::size_t kChunk = 256;
+        for (std::size_t offset = 0; offset < kLength; offset += kChunk) {
+            if (offset == kChangeSample) effect->applyPreviewValues(values);
+            const auto count = std::min(kChunk, kLength - offset);
+            StereoBuffer slice(count);
+            std::copy(input.left.begin() + static_cast<std::ptrdiff_t>(offset),
+                      input.left.begin() + static_cast<std::ptrdiff_t>(offset + count),
+                      slice.left.begin());
+            std::copy(input.right.begin() + static_cast<std::ptrdiff_t>(offset),
+                      input.right.begin() + static_cast<std::ptrdiff_t>(offset + count),
+                      slice.right.begin());
+            const auto rendered = test::render(*effect, slice, static_cast<int>(count), {},
+                                               static_cast<std::int64_t>(offset));
+            std::copy(rendered.left.begin(), rendered.left.end(),
+                      output.left.begin() + static_cast<std::ptrdiff_t>(offset));
+            std::copy(rendered.right.begin(), rendered.right.end(),
+                      output.right.begin() + static_cast<std::ptrdiff_t>(offset));
+        }
+
+        const auto residual =
+            test::residualPeakAbove(output.left, kSampleRate, 4000.0, kChangeSample, kLength);
+        EXPECT_LT(test::decibels(residual), -40.0);
+    }
+}
+
+TEST(InternalEffectSmokeTest, CrossfadesBypassTogglesToDryAndBack) {
+    constexpr std::size_t kBypassSample = 2560;
+    constexpr std::size_t kUnbypassSample = 6400;
+    constexpr std::size_t kLength = 10'240;
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        const auto change = audibleChange(type);
+        auto values = test::defaultValues(type);
+        values[test::parameterIndex(type, change.id)] = change.value;
+        const auto input = type.kind == InternalEffectKindSpec::utility
+                               ? test::antiPhaseSine(kLength, kSampleRate, 1000.0, 0.5)
+                               : test::sine(kLength, kSampleRate, 1000.0, 0.5);
+        auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize, values);
+        StereoBuffer output(kLength);
+        constexpr std::size_t kChunk = 256;
+        for (std::size_t offset = 0; offset < kLength; offset += kChunk) {
+            if (offset == kBypassSample) effect->setBypassed(true);
+            if (offset == kUnbypassSample) effect->setBypassed(false);
+            const auto count = std::min(kChunk, kLength - offset);
+            StereoBuffer slice(count);
+            std::copy_n(input.left.begin() + static_cast<std::ptrdiff_t>(offset), count,
+                        slice.left.begin());
+            std::copy_n(input.right.begin() + static_cast<std::ptrdiff_t>(offset), count,
+                        slice.right.begin());
+            const auto rendered = test::render(*effect, slice, static_cast<int>(count), {},
+                                               static_cast<std::int64_t>(offset));
+            std::copy(rendered.left.begin(), rendered.left.end(),
+                      output.left.begin() + static_cast<std::ptrdiff_t>(offset));
+            std::copy(rendered.right.begin(), rendered.right.end(),
+                      output.right.begin() + static_cast<std::ptrdiff_t>(offset));
+        }
+
+        // After the 15 ms bypass crossfade settles, the output matches dry input bit-for-bit.
+        for (std::size_t index = kBypassSample + 1024; index < kUnbypassSample; ++index) {
+            EXPECT_EQ(output.left[index], input.left[index]);
+            EXPECT_EQ(output.right[index], input.right[index]);
+        }
+        // After unbypassing settles, the wet processing returns.
+        auto wetDifference = 0.0f;
+        for (std::size_t index = kUnbypassSample + 1024; index < kLength; ++index)
+            wetDifference =
+                std::max(wetDifference, std::abs(output.left[index] - input.left[index]));
+        EXPECT_GT(wetDifference, 0.05f);
+        const auto residual =
+            test::residualPeakAbove(output.left, kSampleRate, 4000.0, kBypassSample, kLength);
+        EXPECT_LT(test::decibels(residual), -40.0);
+    }
+}
+
+TEST(InternalEffectSmokeTest, RunsAtEverySupportedSampleRate) {
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        for (const auto sampleRate : kSampleRates) {
+            SCOPED_TRACE(sampleRate);
+            auto effect = test::makeRuntime(type, sampleRate, kMaximumBlockSize);
+            const auto output =
+                test::render(*effect, test::sine(4096, sampleRate, 1000.0, 0.5), 256);
+            EXPECT_TRUE(output.isFinite());
+            EXPECT_LT(output.peak(), kDivergenceCeiling);
+            EXPECT_GT(output.peak(), 0.0f);
+        }
+    }
+}
+
+}  // namespace
+}  // namespace riffra::effects

@@ -55,7 +55,8 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     ASSERT_EQ(full.graph.automation.size(), 3u);
     EXPECT_EQ(full.graph.automation[2].kind, AutomationTargetKind::sidechainSendLevel);
     EXPECT_EQ(full.graph.automation[2].id, "sidechain:return");
-    EXPECT_EQ(full.graph.mixer.masterEffects[0].state.stateData, "master-state");
+    EXPECT_EQ(std::get<Vst3EffectSpec>(full.graph.mixer.masterEffects[0]).state.stateData,
+              "master-state");
     EXPECT_EQ(full.graph.tracks[1].instrument->index(), 1u);
     EXPECT_EQ(full.graph.tracks[0].kind, TrackKindSpec::audio);
     EXPECT_EQ(full.graph.tracks[1].kind, TrackKindSpec::instrument);

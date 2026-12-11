@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "TimelineEngine.h"
+#include "effects/InternalEffectRuntime.h"
 
 namespace riffra {
 
@@ -29,6 +30,30 @@ PluginRack* findRack(Track& track, const juce::String& deviceId) noexcept {
     if (runtime.instrumentTrack && track.instrumentDeviceId == deviceId)
         return runtime.instrument() != nullptr ? runtime.instrument()->vst3Rack() : nullptr;
     return runtime.effects().findDevice(deviceId);
+}
+
+/// Finds the prepared native effect of a device; `nullptr` for plugins and
+/// unknown devices.
+InternalEffectRuntime* findInternalRuntime(Track& track, const juce::String& deviceId) noexcept {
+    return track.runtime->effects().findInternalEffect(deviceId);
+}
+
+InternalEffectRuntime* findInternalRuntime(PreparedTimeline& graph, const EffectOwnerSpec& owner,
+                                           const juce::String& deviceId) noexcept {
+    if (owner.kind == EffectOwnerKindSpec::master)
+        return graph.mixer.masterEffects->findInternalEffect(deviceId);
+    if (owner.kind == EffectOwnerKindSpec::bus) {
+        auto* bus = graph.mixer.findBus(owner.id);
+        return bus != nullptr ? bus->effects->findInternalEffect(deviceId) : nullptr;
+    }
+    auto* track = graph.findTrack(owner.id);
+    return track != nullptr ? findInternalRuntime(*track, deviceId) : nullptr;
+}
+
+/// Whether the committed graph carries `deviceId` as a native effect.
+bool isInternalEffectDevice(PreparedTimeline& graph, const EffectOwnerSpec& owner,
+                            const juce::String& deviceId) noexcept {
+    return findInternalRuntime(graph, owner, deviceId) != nullptr;
 }
 
 bool isInstrumentDevice(const Track& track, const juce::String& deviceId) noexcept {
@@ -182,6 +207,8 @@ PluginRack* TimelineEngine::findCommittedRack(const ControlGraphRegistry::State&
     if (rack == nullptr)
         error = isInstrumentDevice(*graphs.latestCommitted, deviceOwner, deviceId)
                     ? juce::String("Built-in instruments do not expose plugin ") + noun + "."
+                : isInternalEffectDevice(*graphs.latestCommitted, deviceOwner, deviceId)
+                    ? juce::String("Native effects do not expose plugin ") + noun + "."
                     : juce::String("Channel Device was not found.");
     return rack;
 }
@@ -354,6 +381,33 @@ bool TimelineEngine::setDeviceBypassed(const EffectOwnerSpec& deviceOwner,
         auto* effect = findCommittedRack(graphs, deviceOwner, deviceId, "bypass", error);
         if (effect == nullptr) return false;
         effect->setBypassed(bypassed);
+        return true;
+    });
+}
+
+bool TimelineEngine::previewInternalEffectParams(const EffectOwnerSpec& deviceOwner,
+                                                 const juce::String& deviceId,
+                                                 std::span<const double> parameterValues,
+                                                 juce::String& error) noexcept {
+    return graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
+        if (graphs.latestCommitted == nullptr) {
+            error = "Arrangement Graph is not loaded.";
+            return false;
+        }
+        auto* runtime = findInternalRuntime(*graphs.latestCommitted, deviceOwner, deviceId);
+        if (runtime == nullptr) {
+            error = "Channel Device is not a native effect.";
+            return false;
+        }
+        if (runtime->automationActive()) {
+            error = "device state editing is unavailable during automation read";
+            return false;
+        }
+        if (parameterValues.size() != runtime->catalog().parameters.size()) {
+            error = "Native effect parameter count does not match its catalog.";
+            return false;
+        }
+        runtime->applyPreviewValues(parameterValues);
         return true;
     });
 }

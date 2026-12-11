@@ -172,7 +172,17 @@ pub(crate) struct WireAudioStatus {
     pub(crate) previewing: bool,
     pub(crate) instrument_previewing: bool,
     pub(crate) mute_reasons: u32,
+    pub(crate) internal_effect_meters: Vec<WireInternalEffectMeter>,
     pub(crate) diagnostics: WireAudioDiagnostics,
+}
+
+/// Gain reduction of one native compressor in the active graph.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WireInternalEffectMeter {
+    pub(crate) device_id: String,
+    pub(crate) gr_db_peak: f64,
+    pub(crate) gr_db_avg: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]

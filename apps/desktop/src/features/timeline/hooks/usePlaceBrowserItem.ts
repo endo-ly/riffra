@@ -73,7 +73,12 @@ function loadOnTrack(
     case 'instrumentPlugin':
       return api.setTrackVst3Instrument(requireTrack(trackId), placement.pluginPath);
     case 'effectPlugin':
-      return api.addEffect({ kind: 'track', id: requireTrack(trackId) }, placement.pluginPath);
+      return api.addEffect(
+        { kind: 'track', id: requireTrack(trackId) },
+        {
+          pluginPath: placement.pluginPath,
+        },
+      );
     case 'audioAsset':
       return api.addAudioClipToArrangement(placement.assetId, placement.name, startTick, trackId);
     case 'midiAsset':

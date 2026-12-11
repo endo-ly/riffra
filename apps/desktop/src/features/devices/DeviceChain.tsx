@@ -4,6 +4,7 @@ import type {
   InstrumentLibraryItem,
   PluginEntry,
 } from '@/model/generated';
+import { NATIVE_EFFECTS } from '@/model/native-effects';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
 import { useSessionContext } from '@/session/session-context';
@@ -44,15 +45,7 @@ export function DeviceChain(props: DeviceChainProps) {
     role: 'instrument' | 'effect';
   } | null>(null);
   const devices = [
-    ...(track?.instrument
-      ? [
-          {
-            ...track?.instrument,
-            role: 'instrument' as const,
-            plugin: track?.instrument.source.type === 'vst3' ? track?.instrument.source : null,
-          },
-        ]
-      : []),
+    ...(track?.instrument ? [{ ...track.instrument, role: 'instrument' as const }] : []),
     ...effects.map((device) => ({ ...device, role: 'effect' as const })),
   ];
   const reorder = (id: string, direction: number) => {
@@ -76,12 +69,17 @@ export function DeviceChain(props: DeviceChainProps) {
                 }
               : undefined
           }
+          nativeEffects={picker === 'effect' && !replaceTarget ? NATIVE_EFFECTS : undefined}
+          onSelectNativeEffect={(effectType) => {
+            props.commit(api.addEffect(owner, { native: { effectType } }));
+            setPicker(null);
+          }}
           onSelectPlugin={(plugin) => {
             if (replaceTarget)
               props.runOperation(props.onReplaceMissingPlugin(replaceTarget.id, plugin.path));
             else if (picker === 'instrument' && track)
               props.commit(api.setTrackVst3Instrument(track.id, plugin.path));
-            else props.commit(api.addEffect(owner, plugin.path));
+            else props.commit(api.addEffect(owner, { pluginPath: plugin.path }));
             setReplaceTarget(null);
             setPicker(null);
           }}
@@ -114,9 +112,9 @@ export function DeviceChain(props: DeviceChainProps) {
           </>
         )}
         {devices.map((device, index) => {
+          const plugin = device.source.type === 'vst3' ? device.source : null;
           const unavailable = Boolean(
-            device.plugin &&
-            (device.plugin.disabledPlaceholder || props.missingDeviceIds.includes(device.id)),
+            plugin && (plugin.disabledPlaceholder || props.missingDeviceIds.includes(device.id)),
           );
           const effectIndex = effects.findIndex((effect) => effect.id === device.id);
           const selected = props.selectedDeviceId === device.id;
@@ -143,16 +141,18 @@ export function DeviceChain(props: DeviceChainProps) {
                     {device.name}
                   </button>
                   <small>
-                    {device.role === 'instrument' ? 'INSTRUMENT' : 'EFFECT'}
+                    {device.role === 'instrument'
+                      ? 'INSTRUMENT'
+                      : device.source.type === 'internal'
+                        ? 'NATIVE EFFECT'
+                        : 'EFFECT'}
                     {device.bypassed && ' · BYPASSED'}
                   </small>
                 </span>
                 {unavailable ? (
                   <div className={styles.recovery}>
                     <strong>
-                      {device.plugin?.disabledPlaceholder
-                        ? 'DISABLED PLACEHOLDER'
-                        : 'MISSING PLUGIN'}
+                      {plugin?.disabledPlaceholder ? 'DISABLED PLACEHOLDER' : 'MISSING PLUGIN'}
                     </strong>
                     <button
                       type="button"
@@ -168,7 +168,7 @@ export function DeviceChain(props: DeviceChainProps) {
                     >
                       Replace
                     </button>
-                    {!device.plugin?.disabledPlaceholder && (
+                    {!plugin?.disabledPlaceholder && (
                       <button
                         type="button"
                         className={controls.smallButton}
@@ -182,7 +182,7 @@ export function DeviceChain(props: DeviceChainProps) {
                 <div className={styles.cardActions}>
                   {!unavailable && (
                     <>
-                      {device.plugin && (
+                      {plugin && (
                         <button
                           type="button"
                           className={`${controls.smallButton} ${controls.accent}`}

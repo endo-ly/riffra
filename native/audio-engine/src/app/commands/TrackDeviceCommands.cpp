@@ -52,6 +52,30 @@ void AudioCommandDispatcher::handle(const SetDeviceBypassedCommand& command,
     }
 }
 
+void AudioCommandDispatcher::handle(const SetInternalEffectPreviewParamsCommand& command,
+                                    CommandResponder responder) {
+    if (rejectDeviceCommandWhileTimelineBusy(responder)) return;
+    const auto pending = std::make_shared<CommandResponder>(std::move(responder));
+
+    const auto submitted = context.runtimeLifecycle.submitControl(
+        [this, command, pending] {
+            juce::String deviceError;
+            const auto changed = context.timelineEngine.previewInternalEffectParams(
+                command.owner, command.deviceId, command.parameterValues, deviceError);
+
+            if (changed)
+                pending->respond(DeviceAckSpec{});
+            else
+                pending->fail("trackDevice", deviceError, "track.device.nativePreview");
+        },
+        kTrackDeviceWatchdogTimeout, kDeviceBypassQueueTimeout,
+        [pending] { failExpiredTrackDeviceCommand(pending, "track.device.nativePreview"); });
+    if (!submitted) {
+        pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
+                      "track.device.nativePreview");
+    }
+}
+
 void AudioCommandDispatcher::handle(const SetDeviceParameterCommand& command,
                                     CommandResponder responder) {
     if (rejectDeviceCommandWhileTimelineBusy(responder)) return;

@@ -107,14 +107,20 @@ struct PluginParameterReadback final {
 };
 
 class PluginRack;
+class EffectRuntime;
 
-/// Graph-owned binding; plugin identity and parameter references are resolved before publication.
+/// Graph-owned binding of one automation lane; the device and parameter
+/// references are resolved before publication.
 struct PluginParameterAutomation final {
-    PluginRack* rack = nullptr;
+    EffectRuntime* effect = nullptr;
+    /// Catalog index of a native effect, VST3 parameter index of a plugin.
+    std::size_t parameterIndex = 0;
+    /// Value applied when no lane is written: physical for a native effect,
+    /// normalized for a plugin.
+    double staticValue = 0.0;
+    /// Plugin parameter bound to the lane; null for a native effect.
     juce::AudioProcessorParameter* parameter = nullptr;
     AutomationRuntime lane;
-    float staticValue = 0.0f;
-    std::size_t parameterIndex = 0;
     std::int64_t inputLatency = 0;
 };
 

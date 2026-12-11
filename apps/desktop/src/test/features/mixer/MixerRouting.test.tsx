@@ -23,7 +23,12 @@ const track: Track = {
       id: 'effect:1',
       name: 'Compressor',
       bypassed: false,
-      plugin: { path: 'comp.vst3', parameterValues: [], disabledPlaceholder: false },
+      source: {
+        type: 'vst3',
+        path: 'comp.vst3',
+        parameterValues: [],
+        disabledPlaceholder: false,
+      },
     },
   ],
 };

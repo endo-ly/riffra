@@ -6,6 +6,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PluginPicker } from '@/features/devices/PluginPicker';
+import { NATIVE_EFFECTS } from '@/model/native-effects';
 
 afterEach(cleanup);
 
@@ -58,6 +59,38 @@ const plugins = [
 ];
 
 describe('PluginPicker', () => {
+  it('lists native effects ahead of the VST3 effects they are added beside', () => {
+    const onSelectNativeEffect = vi.fn();
+    const onSelectPlugin = vi.fn();
+    render(
+      <TestSessionProvider api={createFakeNativeApi()}>
+        <PluginPicker
+          title="Add Effect"
+          role="effect"
+          plugins={plugins}
+          nativeEffects={NATIVE_EFFECTS}
+          onSelectNativeEffect={onSelectNativeEffect}
+          onSelectPlugin={onSelectPlugin}
+          onClose={vi.fn()}
+        />
+      </TestSessionProvider>,
+    );
+
+    const nativeHeading = screen.getByText('Native Effects');
+    const vst3Heading = screen.getByText('VST3 Effects');
+    expect(nativeHeading).toBeInTheDocument();
+    expect(vst3Heading).toBeInTheDocument();
+    expect(
+      nativeHeading.compareDocumentPosition(vst3Heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByText('Instruments')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Compressor — Native effect' }));
+    expect(onSelectNativeEffect).toHaveBeenCalledWith({ kind: 'compressor', mode: 'clean' });
+    fireEvent.click(screen.getByRole('button', { name: 'External Reverb — Example Vendor' }));
+    expect(onSelectPlugin).toHaveBeenCalledWith(plugins[1]);
+    expect(onSelectNativeEffect).toHaveBeenCalledTimes(1);
+  });
+
   it('routes library and external instrument selections to their distinct callbacks', () => {
     const onSelectInstrument = vi.fn();
     const onSelectPlugin = vi.fn();

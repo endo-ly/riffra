@@ -560,6 +560,7 @@ mod tests {
                 previewing: false,
                 instrument_previewing: false,
                 mute_reasons: 0,
+                internal_effect_meters: Vec::new(),
                 diagnostics: Default::default(),
                 message: "fake".into(),
             }

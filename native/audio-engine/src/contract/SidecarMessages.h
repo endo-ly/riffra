@@ -153,6 +153,13 @@ struct AudioDiagnosticsSpec final {
     std::vector<InstrumentFaultSpec> instrumentFaults;
 };
 
+/// Gain reduction of one native compressor in the active graph.
+struct InternalEffectMeterSpec final {
+    juce::String deviceId;
+    double grDbPeak = 0.0;
+    double grDbAvg = 0.0;
+};
+
 struct AudioStatusSpec final {
     AudioStateSpec state = AudioStateSpec::ready;
     juce::String message;
@@ -181,6 +188,7 @@ struct AudioStatusSpec final {
     bool previewing = false;
     bool instrumentPreviewing = false;
     std::uint32_t muteReasons = 0;
+    std::vector<InternalEffectMeterSpec> internalEffectMeters;
     AudioDiagnosticsSpec diagnostics;
 };
 

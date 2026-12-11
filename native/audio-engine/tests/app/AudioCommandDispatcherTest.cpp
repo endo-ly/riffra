@@ -51,13 +51,13 @@ public:
 
 namespace {
 
-std::vector<PluginDeviceSpec> rigEffects(const bool bypassed) {
+std::vector<EffectDeviceSpec> rigEffects(const bool bypassed) {
     PluginStateSpec state;
     state.bypassed = bypassed;
-    return {PluginDeviceSpec{"effect:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, std::move(state)}};
+    return {vst3Effect("effect:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, std::move(state))};
 }
 
-RigProjectionSpec rigProjection(std::vector<PluginDeviceSpec> effects,
+RigProjectionSpec rigProjection(std::vector<EffectDeviceSpec> effects,
                                 const std::uint64_t revision) {
     return RigProjectionSpec{"rig-1", revision, 0, 0.0, std::move(effects)};
 }
@@ -166,10 +166,10 @@ TEST(AudioCommandDispatcherTest, BypassingARigEffectKeepsTheInstanceAndItsEditor
             AudioCommandDispatcherTestPeer::rigEditor(dispatcher) != nullptr &&
             pipeline.rig().findRack("effect:1") == prepared &&
             pipeline.rig().findRack("effect:1")->status().bypassed;
-        // A new chain replaces the instances, so the editor is closed.
+        // An added device replaces the instances, so the editor is closed.
         auto reordered = rigEffects(false);
         reordered.push_back(
-            PluginDeviceSpec{"effect:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH, PluginStateSpec{}});
+            Vst3EffectSpec{"effect:2", RIFFRA_TEST_EFFECT_BUNDLE_PATH, PluginStateSpec{}});
         if (!send(OpenRigCommand{rigProjection(std::move(reordered), 3)})) return;
         rebuildReleasedEditor = AudioCommandDispatcherTestPeer::rigEditor(dispatcher) == nullptr;
         juce::MessageManager::callAsync(

@@ -42,6 +42,8 @@ public:
     [[nodiscard]] std::shared_ptr<PluginRack> findRack(const juce::String& deviceId);
     [[nodiscard]] juce::String rigId();
     [[nodiscard]] std::uint64_t revision();
+    /// Returns the gain reduction meters of any native compressor in the active rig.
+    [[nodiscard]] std::vector<InternalEffectMeter> consumeInternalEffectMeters() const;
 
     // Audio thread only.
     /// Whether the rig is monitoring its input.
@@ -60,6 +62,7 @@ private:
         juce::AudioBuffer<float> renderBuffer;
         double sampleRate = 0.0;
         int blockSize = 0;
+        std::int64_t sampleCounter = 0;
         std::atomic<bool> stopping{false};
         std::atomic<bool> faded{false};
     };
@@ -68,18 +71,18 @@ private:
     /// teardown can wait until none of them still reads it.
     class Use final {
     public:
-        explicit Use(RigEngine& owner) noexcept;
+        explicit Use(const RigEngine& owner) noexcept;
         ~Use();
         [[nodiscard]] Installed* get() const noexcept { return current; }
 
     private:
-        RigEngine& engine;
+        const RigEngine& engine;
         Installed* current;
     };
 
     std::unique_ptr<Installed> owned;
     std::atomic<Installed*> active{nullptr};
-    std::atomic<int> users{0};
+    mutable std::atomic<int> users{0};
 };
 
 }  // namespace riffra

@@ -6,9 +6,14 @@ import type {
   InstrumentMidiInspection,
   InstrumentTrackSource,
   InstrumentMidiSettings,
+  InternalParamValue,
+  NativeEffectAddSpec,
   PluginPresetInfo,
 } from '@/model/generated';
 import { dispatchControl } from '@/native/invoke';
+
+/** What to insert when a Track, Bus, Master, or Rig gains an effect. */
+export type EffectAddSource = { pluginPath: string } | { native: NativeEffectAddSpec };
 
 export interface DeviceApi {
   createInstrumentTrack(
@@ -23,7 +28,7 @@ export interface DeviceApi {
   ): Promise<ArrangementMutationResult>;
   setTrackVst3Instrument(trackId: string, pluginPath: string): Promise<ArrangementMutationResult>;
   clearTrackInstrument(trackId: string): Promise<ArrangementMutationResult>;
-  addEffect(owner: EffectOwner, pluginPath: string): Promise<ArrangementMutationResult>;
+  addEffect(owner: EffectOwner, source: EffectAddSource): Promise<ArrangementMutationResult>;
   removeEffect(owner: EffectOwner, deviceId: string): Promise<ArrangementMutationResult>;
   reorderEffects(
     owner: EffectOwner,
@@ -40,6 +45,18 @@ export interface DeviceApi {
     parameterIndex: number,
     value: number,
   ): Promise<ArrangementMutationResult>;
+  /** Applies native effect parameters as one canonical commit. */
+  setNativeEffectParams(
+    owner: EffectOwner,
+    deviceId: string,
+    params: Record<string, InternalParamValue>,
+  ): Promise<ArrangementMutationResult>;
+  /** Auditions native effect parameters without changing canonical state. */
+  previewNativeEffectParams(
+    owner: EffectOwner,
+    deviceId: string,
+    parameterValues: number[],
+  ): Promise<void>;
   openPluginEditor(owner: EffectOwner, deviceId: string): Promise<void>;
   inspectDevice(owner: EffectOwner, deviceId: string): Promise<DeviceInspection>;
   listDeviceParameters(owner: EffectOwner, deviceId: string): Promise<DeviceParameterInfo[]>;
@@ -101,9 +118,9 @@ async function clearTrackInstrument(trackId: string): Promise<ArrangementMutatio
 
 async function addEffect(
   owner: EffectOwner,
-  pluginPath: string,
+  source: EffectAddSource,
 ): Promise<ArrangementMutationResult> {
-  return dispatchControl({ command: 'effect.add', params: { owner, pluginPath } });
+  return dispatchControl({ command: 'effect.add', params: { owner, ...source } });
 }
 
 async function removeEffect(
@@ -142,6 +159,28 @@ async function setDeviceParameter(
     params: { owner, deviceId, parameterIndex, value },
   });
   return result.mutation;
+}
+
+async function setNativeEffectParams(
+  owner: EffectOwner,
+  deviceId: string,
+  params: Record<string, InternalParamValue>,
+): Promise<ArrangementMutationResult> {
+  return dispatchControl({
+    command: 'effect.native.set',
+    params: { owner, deviceId, params },
+  });
+}
+
+async function previewNativeEffectParams(
+  owner: EffectOwner,
+  deviceId: string,
+  parameterValues: number[],
+): Promise<void> {
+  await dispatchControl({
+    command: 'effect.native.preview',
+    params: { owner, deviceId, parameterValues },
+  });
 }
 
 async function openPluginEditor(owner: EffectOwner, deviceId: string): Promise<void> {
@@ -202,6 +241,8 @@ export const deviceApi: DeviceApi = {
   reorderEffects,
   setDeviceBypassed,
   setDeviceParameter,
+  setNativeEffectParams,
+  previewNativeEffectParams,
   openPluginEditor,
   inspectDevice,
   listDeviceParameters,

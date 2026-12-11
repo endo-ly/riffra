@@ -137,4 +137,73 @@ describe('usePreviewedValue', () => {
     expect(previewMasterGainDb).toHaveBeenLastCalledWith(-6);
     expect(result.current.value).toBe(-6);
   });
+
+  it('restores the canonical runtime preview when disabled mid-drag or unmounted', async () => {
+    vi.useFakeTimers();
+    try {
+      const session = defaultSession();
+      session.settings.masterDb = -2;
+      const api = createFakeNativeApi({
+        responses: {
+          previewMasterGainDb: () => undefined,
+          setMasterGainDb: () => api.mutationResult(session),
+        },
+      });
+      const preview = vi.spyOn(api, 'previewMasterGainDb');
+      const store = createTestSessionStore(api, { session });
+      const { result, rerender, unmount } = renderHook(
+        ({ disabled }: { disabled: boolean }) =>
+          usePreviewedValue({
+            value: session.settings.masterDb,
+            sessionId: session.sessionId,
+            target: 'master:gainDb',
+            submit: (value) => api.setMasterGainDb(value),
+            preview: (value) => api.previewMasterGainDb(value),
+            disabled,
+          }),
+        {
+          initialProps: { disabled: false },
+          wrapper: ({ children }: { children: ReactNode }) =>
+            createElement(TestSessionProvider, { api, store, children }),
+        },
+      );
+
+      act(() => {
+        result.current.begin();
+        result.current.change(-12);
+        vi.advanceTimersByTime(50);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(preview).toHaveBeenLastCalledWith(-12);
+
+      // Becoming disabled mid-drag restores the canonical value to the runtime.
+      rerender({ disabled: true });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(preview).toHaveBeenLastCalledWith(-2);
+
+      // Re-enabling, previewing, and unmounting also restores the canonical value.
+      rerender({ disabled: false });
+      act(() => {
+        result.current.begin();
+        result.current.change(-9);
+        vi.advanceTimersByTime(50);
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(preview).toHaveBeenLastCalledWith(-9);
+
+      unmount();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(preview).toHaveBeenLastCalledWith(-2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
