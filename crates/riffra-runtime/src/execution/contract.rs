@@ -404,6 +404,40 @@ mod tests {
                             0.0, -18.0, 2.0, 10.0, 100.0, 6.0, 20.0, 0.0, 100.0, 0.0,
                         ],
                     },
+                    GraphEffectDevice::Internal {
+                        id: "fx-transient".into(),
+                        effect_type: riffra_core::InternalEffectType::TransientShaper,
+                        bypassed: false,
+                        parameter_values: vec![0.0, 0.0, 15.0, 350.0, 100.0, 0.0],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-filter".into(),
+                        effect_type: riffra_core::InternalEffectType::Filter,
+                        bypassed: false,
+                        parameter_values: vec![0.0, 1.0, 1000.0, 15.0, 0.0, 100.0, 0.0],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-delay".into(),
+                        effect_type: riffra_core::InternalEffectType::Delay,
+                        bypassed: true,
+                        parameter_values: vec![
+                            0.0, 1.0, 8.0, 250.0, 0.0, 35.0, 120.0, 6000.0, 0.0, 30.0, 0.0,
+                        ],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-phaser".into(),
+                        effect_type: riffra_core::InternalEffectType::Phaser,
+                        bypassed: false,
+                        parameter_values: vec![
+                            2.0, 0.0, 0.4, 2.0, 65.0, 800.0, 35.0, 90.0, 50.0, 0.0,
+                        ],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-flanger".into(),
+                        effect_type: riffra_core::InternalEffectType::Flanger,
+                        bypassed: false,
+                        parameter_values: vec![0.0, 0.3, 1.0, 2.5, 60.0, 40.0, 90.0, 50.0, 0.0],
+                    },
                 ],
                 instrument,
                 audio_clips,
