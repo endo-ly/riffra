@@ -84,7 +84,7 @@ public:
     void prepare(const double sampleRate, const Domain smoothingDomain,
                  const double smoothingSeconds = kParameterSmoothingSeconds) noexcept {
         domain = smoothingDomain;
-        exponent = -1.0 / (std::max(smoothingSeconds, 1.0e-6) * std::max(1.0, sampleRate));
+        exponent = -1.0 / (smoothingSeconds * std::max(1.0, sampleRate));
     }
 
     void snapTo(const double physical) noexcept { current = target = toDomain(physical); }
@@ -225,9 +225,9 @@ struct SvfTuning final {
 /// Rounds a sample toward `ceiling` through a C1-continuous knee.
 ///
 /// Magnitudes up to half of `ceiling` pass unchanged; larger ones approach the
-/// ceiling asymptotically, so a feedback loop can never exceed it.
+/// ceiling asymptotically, so a feedback loop can never exceed it. `ceiling`
+/// must be positive.
 [[nodiscard]] inline double softLimit(const double value, const double ceiling) noexcept {
-    if (!(ceiling > 0.0)) return 0.0;
     const auto knee = 0.5 * ceiling;
     const auto magnitude = std::abs(value);
     if (magnitude <= knee) return value;
