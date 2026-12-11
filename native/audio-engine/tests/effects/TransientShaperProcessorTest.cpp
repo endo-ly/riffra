@@ -20,16 +20,7 @@ constexpr std::size_t kLength = 48'000;
 constexpr std::size_t kBurstSamples = 1920;
 constexpr std::size_t kAttackWindow = 480;
 
-InternalEffectTypeSpec shaperType() {
-    return test::projectedType({InternalEffectKind::transient_shaper, CompressorMode::clean});
-}
-
-std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, double>> overrides) {
-    auto values = test::defaultValues(shaperType());
-    for (const auto& [id, value] : overrides)
-        values[test::parameterIndex(shaperType(), id)] = value;
-    return values;
-}
+const auto kType = test::effectType(InternalEffectKind::transient_shaper);
 
 /// Tone burst that starts after 50 ms and lasts 40 ms.
 StereoBuffer burst(const std::size_t size) {
@@ -77,15 +68,15 @@ double rmsBetween(const std::vector<float>& samples, const std::size_t begin,
 
 double attackGain(const StereoBuffer& input) {
     const auto start = static_cast<std::size_t>(0.05 * kSampleRate);
-    auto effect = test::makeRuntime(shaperType(), kSampleRate, kMaximumBlockSize,
-                                    valuesWith({{"attack", 100.0}}));
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"attack", 100.0}}));
     const auto output = test::render(*effect, input, 256);
     return 20.0 * std::log10(peakBetween(output.left, start, start + kAttackWindow) /
                              peakBetween(input.left, start, start + kAttackWindow));
 }
 
 TEST(TransientShaperProcessorTest, PassesTheDefaultSettingUnchanged) {
-    auto effect = test::makeRuntime(shaperType(), kSampleRate, kMaximumBlockSize);
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize);
     const auto input = test::whiteNoise(4096, 0.5, 7U);
 
     const auto output = test::render(*effect, input, 256);
@@ -100,8 +91,8 @@ TEST(TransientShaperProcessorTest, ShapesTheAttackOfABurst) {
     for (const auto [attack, above] :
          std::vector<std::pair<double, bool>>{{100.0, true}, {-100.0, false}}) {
         SCOPED_TRACE(attack);
-        auto effect = test::makeRuntime(shaperType(), kSampleRate, kMaximumBlockSize,
-                                        valuesWith({{"attack", attack}}));
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                        test::valuesWith(kType, {{"attack", attack}}));
         const auto output = test::render(*effect, input, 256);
         const auto gain =
             20.0 * std::log10(peakBetween(output.left, start, start + kAttackWindow) / source);
@@ -120,8 +111,8 @@ TEST(TransientShaperProcessorTest, ShapesTheDecayOfASound) {
     for (const auto [sustain, above] :
          std::vector<std::pair<double, bool>>{{100.0, true}, {-100.0, false}}) {
         SCOPED_TRACE(sustain);
-        auto effect = test::makeRuntime(shaperType(), kSampleRate, kMaximumBlockSize,
-                                        valuesWith({{"sustain", sustain}}));
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                        test::valuesWith(kType, {{"sustain", sustain}}));
         const auto output = test::render(*effect, input, 256);
         const auto gain = 20.0 * std::log10(rmsBetween(output.left, begin, end) / source);
         if (above)
@@ -132,8 +123,8 @@ TEST(TransientShaperProcessorTest, ShapesTheDecayOfASound) {
 }
 
 TEST(TransientShaperProcessorTest, IgnoresTheNoiseFloor) {
-    auto effect = test::makeRuntime(shaperType(), kSampleRate, kMaximumBlockSize,
-                                    valuesWith({{"sustain", 100.0}}));
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"sustain", 100.0}}));
     const auto input = test::whiteNoise(kLength, 0.0001, 5U);
 
     const auto output = test::render(*effect, input, 256);
@@ -149,8 +140,8 @@ TEST(TransientShaperProcessorTest, KeepsLowNotesFreeOfEnvelopeDistortion) {
     constexpr std::size_t kEnd = 48'000;
     for (const auto attack : {-100.0, 100.0}) {
         SCOPED_TRACE(attack);
-        auto effect = test::makeRuntime(shaperType(), kSampleRate, kMaximumBlockSize,
-                                        valuesWith({{"attack", attack}}));
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                        test::valuesWith(kType, {{"attack", attack}}));
         const auto output = test::render(*effect, input, 256);
         const auto fundamental = test::magnitudeAt(output.left, kSampleRate, 60.0, kBegin, kEnd);
         auto harmonics = 0.0;
@@ -166,8 +157,8 @@ TEST(TransientShaperProcessorTest, KeepsLowNotesFreeOfEnvelopeDistortion) {
 TEST(TransientShaperProcessorTest, LinksBothChannels) {
     auto input = burst(19'200);
     for (auto& value : input.right) value *= 0.25f;
-    auto effect = test::makeRuntime(shaperType(), kSampleRate, kMaximumBlockSize,
-                                    valuesWith({{"attack", 100.0}}));
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"attack", 100.0}}));
 
     const auto output = test::render(*effect, input, 256);
 
@@ -196,10 +187,10 @@ TEST(TransientShaperProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {
     const auto input = decay(9600);
     for (const auto sustain : {0.0, 100.0}) {
         SCOPED_TRACE(sustain);
-        auto skipped = test::makeRuntime(shaperType(), kSampleRate, kMaximumBlockSize,
-                                         valuesWith({{"sustain", sustain}}));
-        auto rendered = test::makeRuntime(shaperType(), kSampleRate, kMaximumBlockSize,
-                                          valuesWith({{"sustain", sustain}}));
+        auto skipped = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                         test::valuesWith(kType, {{"sustain", sustain}}));
+        auto rendered = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                          test::valuesWith(kType, {{"sustain", sustain}}));
 
         static_cast<void>(test::render(*skipped, input, 256));
         skipped->advanceSilence(8192);

@@ -19,21 +19,13 @@ constexpr std::size_t kLength = 24'000;
 // Measurement starts well after the 5 ms parameter smoothing settled.
 constexpr std::size_t kSteadyBegin = 12'000;
 
-InternalEffectTypeSpec eqType() {
-    return test::projectedType({InternalEffectKind::eq, CompressorMode::clean});
-}
-
-std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, double>> overrides) {
-    auto values = test::defaultValues(eqType());
-    for (const auto& [id, value] : overrides) values[test::parameterIndex(eqType(), id)] = value;
-    return values;
-}
+const auto kType = test::effectType(InternalEffectKind::eq);
 
 /// Gain in dB of two EQ settings in series at one frequency.
 double measuredSeriesGain(const std::vector<double>& first, const std::vector<double>& second,
                           const double hz) {
-    auto firstEffect = test::makeRuntime(eqType(), kSampleRate, kMaximumBlockSize, first);
-    auto secondEffect = test::makeRuntime(eqType(), kSampleRate, kMaximumBlockSize, second);
+    auto firstEffect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, first);
+    auto secondEffect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, second);
     const auto input = test::sine(kLength, kSampleRate, hz, 0.25);
     const auto intermediate = test::render(*firstEffect, input, 256);
     const auto output = test::render(*secondEffect, intermediate, 256);
@@ -42,14 +34,14 @@ double measuredSeriesGain(const std::vector<double>& first, const std::vector<do
 
 /// Gain in dB of one EQ setting at one frequency.
 double measuredGain(const std::vector<double>& values, const double hz) {
-    auto effect = test::makeRuntime(eqType(), kSampleRate, kMaximumBlockSize, values);
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     const auto input = test::sine(kLength, kSampleRate, hz, 0.25);
     const auto output = test::render(*effect, input, 256);
     return test::steadyGainDecibels(input.left, output.left, kSampleRate, hz, kSteadyBegin);
 }
 
 TEST(EqProcessorTest, PassesAFullyFlatSetting) {
-    auto effect = test::makeRuntime(eqType(), kSampleRate, kMaximumBlockSize);
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize);
     const auto input = test::whiteNoise(4096, 0.5, 7U);
 
     const auto output = test::render(*effect, input, 256);
@@ -62,26 +54,27 @@ TEST(EqProcessorTest, BoostsEveryBellAtItsCentre) {
              {"band2", 300.0}, {"band3", 1000.0}, {"band4", 3500.0}}) {
         SCOPED_TRACE(band);
         const auto gainId = band + "_gain_db";
-        const auto values = valuesWith({{gainId.c_str(), 9.0}});
+        const auto values = test::valuesWith(kType, {{gainId.c_str(), 9.0}});
         EXPECT_NEAR(measuredGain(values, hz), 9.0, 0.2);
     }
 }
 
 TEST(EqProcessorTest, BoostsEveryShelfAcrossItsRange) {
-    EXPECT_NEAR(measuredGain(valuesWith({{"band1_gain_db", 9.0}}), 30.0), 9.0, 0.5);
-    EXPECT_NEAR(measuredGain(valuesWith({{"band5_gain_db", 9.0}}), 20'000.0), 9.0, 0.5);
+    EXPECT_NEAR(measuredGain(test::valuesWith(kType, {{"band1_gain_db", 9.0}}), 30.0), 9.0, 0.5);
+    EXPECT_NEAR(measuredGain(test::valuesWith(kType, {{"band5_gain_db", 9.0}}), 20'000.0), 9.0,
+                0.5);
 }
 
 TEST(EqProcessorTest, AttenuatesAtTheButterworthSlope) {
     // One octave well inside the stopband reveals the asymptotic slope.
     const auto hpfSlopeGain = [](const double slope) {
-        const auto values =
-            valuesWith({{"hpf_enabled", 1.0}, {"hpf_hz", 400.0}, {"hpf_slope", slope}});
+        const auto values = test::valuesWith(
+            kType, {{"hpf_enabled", 1.0}, {"hpf_hz", 400.0}, {"hpf_slope", slope}});
         return measuredGain(values, 50.0) - measuredGain(values, 100.0);
     };
     const auto lpfSlopeGain = [](const double slope) {
-        const auto values =
-            valuesWith({{"lpf_enabled", 1.0}, {"lpf_hz", 1000.0}, {"lpf_slope", slope}});
+        const auto values = test::valuesWith(
+            kType, {{"lpf_enabled", 1.0}, {"lpf_hz", 1000.0}, {"lpf_slope", slope}});
         return measuredGain(values, 4000.0) - measuredGain(values, 2000.0);
     };
 
@@ -94,11 +87,11 @@ TEST(EqProcessorTest, AttenuatesAtTheButterworthSlope) {
 TEST(EqProcessorTest, ClampsTheQualityOfAShelf) {
     // A bell quality far above the shelf range must behave like the clamp value.
     auto clamped = test::makeRuntime(
-        eqType(), kSampleRate, kMaximumBlockSize,
-        valuesWith({{"band3_gain_db", 12.0}, {"band3_q", 16.0}, {"band3_type", 2.0}}));
+        kType, kSampleRate, kMaximumBlockSize,
+        test::valuesWith(kType, {{"band3_gain_db", 12.0}, {"band3_q", 16.0}, {"band3_type", 2.0}}));
     auto explicitClamp = test::makeRuntime(
-        eqType(), kSampleRate, kMaximumBlockSize,
-        valuesWith({{"band3_gain_db", 12.0}, {"band3_q", 2.0}, {"band3_type", 2.0}}));
+        kType, kSampleRate, kMaximumBlockSize,
+        test::valuesWith(kType, {{"band3_gain_db", 12.0}, {"band3_q", 2.0}, {"band3_type", 2.0}}));
     const auto input = test::sine(kLength, kSampleRate, 1000.0, 0.25);
 
     const auto first = test::render(*clamped, input, 256);
@@ -112,10 +105,10 @@ TEST(EqProcessorTest, ClampsTheQualityOfAShelf) {
 
 TEST(EqProcessorTest, CrossfadesADiscreteSwitch) {
     constexpr std::size_t kChangeSample = 1280;
-    const auto values = valuesWith({{"hpf_hz", 1000.0}, {"hpf_enabled", 1.0}});
-    auto initial = test::defaultValues(eqType());
-    initial[test::parameterIndex(eqType(), "hpf_hz")] = 1000.0;
-    auto effect = test::makeRuntime(eqType(), kSampleRate, kMaximumBlockSize, initial);
+    const auto values = test::valuesWith(kType, {{"hpf_hz", 1000.0}, {"hpf_enabled", 1.0}});
+    auto initial = test::defaultValues(kType);
+    initial[test::parameterIndex(kType, "hpf_hz")] = 1000.0;
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, initial);
     const auto input = test::sine(kLength, kSampleRate, 1000.0, 0.5);
 
     auto output = StereoBuffer(kLength);
@@ -142,8 +135,8 @@ TEST(EqProcessorTest, CrossfadesADiscreteSwitch) {
 }
 
 TEST(EqProcessorTest, CancelsABellBoostWithTheSameCut) {
-    const auto boost = valuesWith({{"band3_gain_db", 9.0}});
-    const auto cut = valuesWith({{"band3_gain_db", -9.0}});
+    const auto boost = test::valuesWith(kType, {{"band3_gain_db", 9.0}});
+    const auto cut = test::valuesWith(kType, {{"band3_gain_db", -9.0}});
 
     for (const auto hz : {50.0, 300.0, 1'000.0, 5'000.0, 10'000.0}) {
         SCOPED_TRACE(hz);
@@ -155,8 +148,8 @@ TEST(EqProcessorTest, CancelsAShelfBoostWithTheSameCut) {
     for (const auto band : {"band1", "band5"}) {
         SCOPED_TRACE(band);
         const auto gainId = std::string(band) + "_gain_db";
-        const auto boost = valuesWith({{gainId.c_str(), 6.0}});
-        const auto cut = valuesWith({{gainId.c_str(), -6.0}});
+        const auto boost = test::valuesWith(kType, {{gainId.c_str(), 6.0}});
+        const auto cut = test::valuesWith(kType, {{gainId.c_str(), -6.0}});
         for (const auto hz : {100.0, 1'000.0, 10'000.0}) {
             SCOPED_TRACE(hz);
             EXPECT_NEAR(measuredSeriesGain(boost, cut, hz), 0.0, 1.0e-4);
@@ -165,8 +158,9 @@ TEST(EqProcessorTest, CancelsAShelfBoostWithTheSameCut) {
 }
 
 TEST(EqProcessorTest, CrossesAtHalfTheGainOfEachShelf) {
-    EXPECT_NEAR(measuredGain(valuesWith({{"band1_gain_db", 6.0}}), 100.0), 3.0, 0.3);
-    EXPECT_NEAR(measuredGain(valuesWith({{"band5_gain_db", 6.0}}), 10'000.0), 3.0, 0.3);
+    EXPECT_NEAR(measuredGain(test::valuesWith(kType, {{"band1_gain_db", 6.0}}), 100.0), 3.0, 0.3);
+    EXPECT_NEAR(measuredGain(test::valuesWith(kType, {{"band5_gain_db", 6.0}}), 10'000.0), 3.0,
+                0.3);
 }
 
 }  // namespace

@@ -21,27 +21,18 @@ constexpr std::size_t kSteadyBegin = 12'000;
 /// Position a render starts at when it has to reopen in the middle of a cycle.
 constexpr std::int64_t kSeekSample = 3'000;
 
-InternalEffectTypeSpec flangerType() {
-    return test::projectedType({InternalEffectKind::flanger, CompressorMode::clean});
-}
-
-std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, double>> overrides) {
-    auto values = test::defaultValues(flangerType());
-    for (const auto& [id, value] : overrides)
-        values[test::parameterIndex(flangerType(), id)] = value;
-    return values;
-}
+const auto kType = test::effectType(InternalEffectKind::flanger);
 
 /// Gain of one flanger setting at one frequency, with the modulation held still.
 double measuredGain(const std::vector<double>& values, const double hz) {
-    auto effect = test::makeRuntime(flangerType(), kSampleRate, kMaximumBlockSize, values);
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     const auto input = test::sine(kLength, kSampleRate, hz, 0.25);
     const auto output = test::render(*effect, input, 256);
     return test::steadyGainDecibels(input.left, output.left, kSampleRate, hz, kSteadyBegin);
 }
 
 TEST(FlangerProcessorTest, NullsTheCombAtTheDelayPeriod) {
-    const auto still = valuesWith({{"depth", 0.0}, {"feedback", 0.0}, {"mix", 50.0}});
+    const auto still = test::valuesWith(kType, {{"depth", 0.0}, {"feedback", 0.0}, {"mix", 50.0}});
 
     // A 2.5 ms delay cancels at 1 kHz, sums in phase at 1.2 kHz, and sits
     // between the two a quarter cycle further on.
@@ -53,11 +44,11 @@ TEST(FlangerProcessorTest, NullsTheCombAtTheDelayPeriod) {
 TEST(FlangerProcessorTest, FollowsTheTransportAcrossBlockSizes) {
     const TimelineTimebase timebase;
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
-    const auto values =
-        valuesWith({{"sync", 1.0}, {"note_division", 4.0}, {"depth", 100.0}, {"mix", 50.0}});
+    const auto values = test::valuesWith(
+        kType, {{"sync", 1.0}, {"note_division", 4.0}, {"depth", 100.0}, {"mix", 50.0}});
     const auto input = test::sine(kLength, kSampleRate, 1'000.0, 0.5);
     const auto render = [&](const int blockSize, const std::int64_t start) {
-        auto effect = test::makeRuntime(flangerType(), kSampleRate, kMaximumBlockSize, values);
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
         return test::render(*effect, input, blockSize, {}, start, &transport);
     };
 
@@ -75,8 +66,9 @@ TEST(FlangerProcessorTest, CrossfadesTheTapAfterASeek) {
     const TimelineTimebase timebase;
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
     auto effect = test::makeRuntime(
-        flangerType(), kSampleRate, kMaximumBlockSize,
-        valuesWith({{"sync", 1.0}, {"note_division", 4.0}, {"depth", 100.0}, {"mix", 50.0}}));
+        kType, kSampleRate, kMaximumBlockSize,
+        test::valuesWith(kType,
+                         {{"sync", 1.0}, {"note_division", 4.0}, {"depth", 100.0}, {"mix", 50.0}}));
     const auto input = test::sine(kLength, kSampleRate, 1'000.0, 0.5);
 
     const auto primed = test::render(*effect, input, 256, {}, 0, &transport);
@@ -94,8 +86,9 @@ TEST(FlangerProcessorTest, CrossfadesTheTapAfterASeek) {
 TEST(FlangerProcessorTest, GeneratesTheStereoPhaseOffset) {
     const auto render = [](const double stereoPhase) {
         auto effect = test::makeRuntime(
-            flangerType(), kSampleRate, kMaximumBlockSize,
-            valuesWith({{"depth", 100.0}, {"mix", 50.0}, {"stereo_phase_deg", stereoPhase}}));
+            kType, kSampleRate, kMaximumBlockSize,
+            test::valuesWith(kType,
+                             {{"depth", 100.0}, {"mix", 50.0}, {"stereo_phase_deg", stereoPhase}}));
         return test::render(*effect, test::sine(kLength, kSampleRate, 1'000.0, 0.5), 256);
     };
 
@@ -114,8 +107,9 @@ TEST(FlangerProcessorTest, GeneratesTheStereoPhaseOffset) {
 TEST(FlangerProcessorTest, StaysBoundedAndCentredWithBipolarFeedback) {
     for (const auto feedback : {-90.0, 90.0}) {
         SCOPED_TRACE(feedback);
-        auto effect = test::makeRuntime(flangerType(), kSampleRate, kMaximumBlockSize,
-                                        valuesWith({{"feedback", feedback}, {"mix", 100.0}}));
+        auto effect =
+            test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                              test::valuesWith(kType, {{"feedback", feedback}, {"mix", 100.0}}));
         const auto output =
             test::render(*effect, test::sine(2 * kLength, kSampleRate, 1'000.0, 1.0), 256);
 
@@ -125,8 +119,8 @@ TEST(FlangerProcessorTest, StaysBoundedAndCentredWithBipolarFeedback) {
 
     // A constant input charges the loop through the feedback path unless the DC
     // blocker removes its direct current first.
-    auto effect = test::makeRuntime(flangerType(), kSampleRate, kMaximumBlockSize,
-                                    valuesWith({{"feedback", 90.0}, {"mix", 100.0}}));
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"feedback", 90.0}, {"mix", 100.0}}));
     auto constant = test::silence(kLength);
     std::fill(constant.left.begin(), constant.left.end(), 0.5f);
     std::fill(constant.right.begin(), constant.right.end(), 0.5f);

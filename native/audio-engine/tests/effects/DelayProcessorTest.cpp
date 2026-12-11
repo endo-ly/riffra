@@ -19,22 +19,14 @@ constexpr std::size_t kLength = 48'000;
 /// Half width of the window one echo is measured in, in samples.
 constexpr std::size_t kEchoWindow = 240;
 
-InternalEffectTypeSpec delayType() {
-    return test::projectedType({InternalEffectKind::delay, CompressorMode::clean});
-}
-
-std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, double>> overrides) {
-    auto values = test::defaultValues(delayType());
-    for (const auto& [id, value] : overrides) values[test::parameterIndex(delayType(), id)] = value;
-    return values;
-}
+const auto kType = test::effectType(InternalEffectKind::delay);
 
 /// Values of a delay whose loop is wide open, so a measurement shows the tap
 /// position rather than the loop band.
 std::vector<double> transparentLoop(
     std::initializer_list<std::pair<const char*, double>> overrides) {
-    auto values = valuesWith({{"hp_hz", 20.0}, {"lp_hz", 20'000.0}});
-    for (const auto& [id, value] : overrides) values[test::parameterIndex(delayType(), id)] = value;
+    auto values = test::valuesWith(kType, {{"hp_hz", 20.0}, {"lp_hz", 20'000.0}});
+    for (const auto& [id, value] : overrides) values[test::parameterIndex(kType, id)] = value;
     return values;
 }
 
@@ -62,24 +54,6 @@ double echoPeak(const std::vector<float>& samples, const double seconds) {
     return loudest(samples, centre - kEchoWindow, centre + kEchoWindow).second;
 }
 
-/// One range of a buffer, copied out.
-StereoBuffer take(const StereoBuffer& source, const std::size_t offset, const std::size_t count) {
-    StereoBuffer result(count);
-    std::copy_n(source.left.begin() + static_cast<std::ptrdiff_t>(offset), count,
-                result.left.begin());
-    std::copy_n(source.right.begin() + static_cast<std::ptrdiff_t>(offset), count,
-                result.right.begin());
-    return result;
-}
-
-/// Writes a whole buffer into a range of a larger one.
-void place(const StereoBuffer& source, StereoBuffer& destination, const std::size_t offset) {
-    std::copy(source.left.begin(), source.left.end(),
-              destination.left.begin() + static_cast<std::ptrdiff_t>(offset));
-    std::copy(source.right.begin(), source.right.end(),
-              destination.right.begin() + static_cast<std::ptrdiff_t>(offset));
-}
-
 TEST(DelayProcessorTest, PlacesTheEchoAtTheMusicalTime) {
     struct Case final {
         double bpm = 120.0;
@@ -97,7 +71,7 @@ TEST(DelayProcessorTest, PlacesTheEchoAtTheMusicalTime) {
         SCOPED_TRACE(testCase.expectedMs);
         const auto timebase = tempoMap(testCase.bpm);
         const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
-        auto effect = test::makeRuntime(delayType(), kSampleRate, kMaximumBlockSize,
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
                                         transparentLoop({{"mix", 100.0},
                                                          {"feedback", 0.0},
                                                          {"sync", testCase.sync},
@@ -117,7 +91,7 @@ TEST(DelayProcessorTest, OffsetsTheRightChannel) {
     const auto timebase = tempoMap(120.0);
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
     auto effect = test::makeRuntime(
-        delayType(), kSampleRate, kMaximumBlockSize,
+        kType, kSampleRate, kMaximumBlockSize,
         transparentLoop({{"mix", 100.0}, {"feedback", 0.0}, {"stereo_offset_ms", 10.0}}));
 
     const auto output = test::render(*effect, test::unitImpulse(kLength), 256, {}, 0, &transport);
@@ -133,8 +107,8 @@ TEST(DelayProcessorTest, MovesTheEchoToTheNewDivision) {
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
     const auto initial = transparentLoop({{"mix", 100.0}, {"feedback", 0.0}});
     auto changed = initial;
-    changed[test::parameterIndex(delayType(), "note_division")] = 5.0;
-    auto effect = test::makeRuntime(delayType(), kSampleRate, kMaximumBlockSize, initial);
+    changed[test::parameterIndex(kType, "note_division")] = 5.0;
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, initial);
     auto input = test::silence(kLength);
     input.left[0] = input.right[0] = 1.0f;
 
@@ -144,10 +118,10 @@ TEST(DelayProcessorTest, MovesTheEchoToTheNewDivision) {
     for (std::size_t offset = 0; offset < kLength; offset += kChunk) {
         if (offset == 2'560) effect->applyPreviewValues(changed);
         const auto count = std::min(kChunk, kLength - offset);
-        const auto slice = take(input, offset, count);
+        const auto slice = test::take(input, offset, count);
         const auto rendered = test::render(*effect, slice, static_cast<int>(count), {},
                                            static_cast<std::int64_t>(offset), &transport);
-        place(rendered, output, offset);
+        test::place(rendered, output, offset);
     }
 
     const auto [index, magnitude] = loudest(output.left, 0, kLength);
@@ -162,7 +136,7 @@ TEST(DelayProcessorTest, AlternatesTheEchoesInPingPongRouting) {
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
     const auto renderRouting = [&](const double routing) {
         auto effect = test::makeRuntime(
-            delayType(), kSampleRate, kMaximumBlockSize,
+            kType, kSampleRate, kMaximumBlockSize,
             transparentLoop({{"mix", 100.0}, {"feedback", 50.0}, {"routing", routing}}));
         return test::render(*effect, test::unitImpulse(kLength), 256, {}, 0, &transport);
     };
@@ -185,8 +159,9 @@ TEST(DelayProcessorTest, FiltersTheEchoWithTheLoopBand) {
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
     const auto level = [&](const double hz, const double highPass, const double lowPass) {
         auto effect = test::makeRuntime(
-            delayType(), kSampleRate, kMaximumBlockSize,
-            valuesWith(
+            kType, kSampleRate, kMaximumBlockSize,
+            test::valuesWith(
+                kType,
                 {{"mix", 100.0}, {"feedback", 0.0}, {"hp_hz", highPass}, {"lp_hz", lowPass}}));
         const auto input = test::sine(kLength, kSampleRate, hz, 0.5);
         const auto output = test::render(*effect, input, 256, {}, 0, &transport);
@@ -210,9 +185,9 @@ TEST(DelayProcessorTest, DucksTheEchoWhileTheInputPlays) {
     const auto timebase = tempoMap(120.0);
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
     const auto renderDucking = [&](const double ducking) {
-        auto effect =
-            test::makeRuntime(delayType(), kSampleRate, kMaximumBlockSize,
-                              valuesWith({{"mix", 50.0}, {"feedback", 0.0}, {"ducking", ducking}}));
+        auto effect = test::makeRuntime(
+            kType, kSampleRate, kMaximumBlockSize,
+            test::valuesWith(kType, {{"mix", 50.0}, {"feedback", 0.0}, {"ducking", ducking}}));
         return test::render(*effect, input, 256, {}, 0, &transport);
     };
 
@@ -232,7 +207,7 @@ TEST(DelayProcessorTest, DucksTheEchoWhileTheInputPlays) {
 TEST(DelayProcessorTest, DoesNotDivergeWithFullFeedback) {
     const auto timebase = tempoMap(120.0);
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
-    auto effect = test::makeRuntime(delayType(), kSampleRate, kMaximumBlockSize,
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
                                     transparentLoop({{"mix", 100.0}, {"feedback", 95.0}}));
 
     const auto output = test::render(*effect, test::sine(4 * kLength, kSampleRate, 200.0, 1.0), 256,
@@ -248,20 +223,20 @@ TEST(DelayProcessorTest, CrossfadesADiscreteSwitch) {
     const auto timebase = tempoMap(120.0);
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
     const auto residual = [&](const char* id, const double value) {
-        const auto initial = valuesWith({{"mix", 100.0}, {"feedback", 0.0}});
+        const auto initial = test::valuesWith(kType, {{"mix", 100.0}, {"feedback", 0.0}});
         auto changed = initial;
-        changed[test::parameterIndex(delayType(), id)] = value;
-        auto effect = test::makeRuntime(delayType(), kSampleRate, kMaximumBlockSize, initial);
+        changed[test::parameterIndex(kType, id)] = value;
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, initial);
         const auto input = test::sine(kLength, kSampleRate, 1'000.0, 0.5);
         auto output = StereoBuffer(kLength);
         constexpr std::size_t kChunk = 256;
         for (std::size_t offset = 0; offset < kLength; offset += kChunk) {
             if (offset == kChangeSample) effect->applyPreviewValues(changed);
             const auto count = std::min(kChunk, kLength - offset);
-            const auto slice = take(input, offset, count);
+            const auto slice = test::take(input, offset, count);
             const auto rendered = test::render(*effect, slice, static_cast<int>(count), {},
                                                static_cast<std::int64_t>(offset), &transport);
-            place(rendered, output, offset);
+            test::place(rendered, output, offset);
         }
         // Only the switch window is measured: the incoming tap of a longer
         // division starts from the beginning of the buffer, and that onset is
@@ -277,7 +252,7 @@ TEST(DelayProcessorTest, CrossfadesADiscreteSwitch) {
 TEST(DelayProcessorTest, KeepsTheEchoAliveUntilItDecaysOut) {
     const auto timebase = tempoMap(120.0);
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
-    auto effect = test::makeRuntime(delayType(), kSampleRate, kMaximumBlockSize,
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
                                     transparentLoop({{"mix", 100.0}, {"feedback", 0.0}}));
 
     // The tap reaches four seconds back, so the impulse is still on its way when

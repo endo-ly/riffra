@@ -19,23 +19,14 @@ namespace {
 
 using effects::test::effectSpec;
 using effects::test::nativeEffect;
-using effects::test::projectedType;
 
 constexpr std::uint32_t kSampleRate = 48'000;
 constexpr int kMaximumBlockSize = 512;
 constexpr std::uint64_t kEndTick = 960;
 
-InternalEffectTypeSpec eqType() {
-    return projectedType({effects::InternalEffectKind::eq, effects::CompressorMode::clean});
-}
-
-InternalEffectTypeSpec compressorType() {
-    return projectedType({effects::InternalEffectKind::compressor, effects::CompressorMode::clean});
-}
-
-InternalEffectTypeSpec utilityType() {
-    return projectedType({effects::InternalEffectKind::utility, effects::CompressorMode::clean});
-}
+const auto kEqType = effects::test::effectType(effects::InternalEffectKind::eq);
+const auto kCompressorType = effects::test::effectType(effects::InternalEffectKind::compressor);
+const auto kUtilityType = effects::test::effectType(effects::InternalEffectKind::utility);
 
 /// Writes a stereo sine wave into `file`.
 bool writeSineWave(const juce::File& file, const double sampleRate, const int frames,
@@ -75,18 +66,18 @@ bool writeSineWave(const juce::File& file, const double sampleRate, const int fr
 
 /// The three foundation effects in one chain, each with a non-default setting.
 std::vector<EffectDeviceSpec> foundationChain() {
-    auto eq = effects::test::defaultValues(eqType());
-    eq[effects::test::parameterIndex(eqType(), "band3_gain_db")] = 6.0;
-    eq[effects::test::parameterIndex(eqType(), "hpf_enabled")] = 1.0;
-    eq[effects::test::parameterIndex(eqType(), "hpf_hz")] = 90.0;
-    auto compressor = effects::test::defaultValues(compressorType());
-    compressor[effects::test::parameterIndex(compressorType(), "threshold_db")] = -30.0;
-    compressor[effects::test::parameterIndex(compressorType(), "ratio")] = 4.0;
-    auto utility = effects::test::defaultValues(utilityType());
-    utility[effects::test::parameterIndex(utilityType(), "width")] = 140.0;
-    return {nativeEffect("fx:eq", eqType(), std::move(eq)),
-            nativeEffect("fx:compressor", compressorType(), std::move(compressor)),
-            nativeEffect("fx:utility", utilityType(), std::move(utility))};
+    auto eq = effects::test::defaultValues(kEqType);
+    eq[effects::test::parameterIndex(kEqType, "band3_gain_db")] = 6.0;
+    eq[effects::test::parameterIndex(kEqType, "hpf_enabled")] = 1.0;
+    eq[effects::test::parameterIndex(kEqType, "hpf_hz")] = 90.0;
+    auto compressor = effects::test::defaultValues(kCompressorType);
+    compressor[effects::test::parameterIndex(kCompressorType, "threshold_db")] = -30.0;
+    compressor[effects::test::parameterIndex(kCompressorType, "ratio")] = 4.0;
+    auto utility = effects::test::defaultValues(kUtilityType);
+    utility[effects::test::parameterIndex(kUtilityType, "width")] = 140.0;
+    return {nativeEffect("fx:eq", kEqType, std::move(eq)),
+            nativeEffect("fx:compressor", kCompressorType, std::move(compressor)),
+            nativeEffect("fx:utility", kUtilityType, std::move(utility))};
 }
 
 TimelineSnapshotSpec clipSnapshot(const juce::File& clip) {
@@ -234,7 +225,7 @@ TEST(InternalEffectIntegrationTest, AppliesMidGesturePreviewToTheCommittedGraph)
     ASSERT_TRUE(writeSineWave(clip, kSampleRate, 12'000, 1000.0, 0.5));
     auto snapshot = clipSnapshot(clip);
     snapshot.graph.tracks.front().effects = {
-        nativeEffect("fx:trim", utilityType(), effects::test::defaultValues(utilityType()))};
+        nativeEffect("fx:trim", kUtilityType, effects::test::defaultValues(kUtilityType))};
     TimelineEngine engine(/*offline=*/true);
     juce::String error;
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
@@ -256,8 +247,8 @@ TEST(InternalEffectIntegrationTest, AppliesMidGesturePreviewToTheCommittedGraph)
     const auto beforePeak = renderPeak();
 
     // Act
-    auto values = effects::test::defaultValues(utilityType());
-    values[effects::test::parameterIndex(utilityType(), "output_db")] = -12.0;
+    auto values = effects::test::defaultValues(kUtilityType);
+    values[effects::test::parameterIndex(kUtilityType, "output_db")] = -12.0;
     const auto applied = engine.previewInternalEffectParams(owner, "fx:trim", values, error);
     const auto afterPeak = renderPeak();
     auto shortValues = values;
@@ -284,9 +275,9 @@ TEST(InternalEffectIntegrationTest, DrivesNativeParametersFromAutomationAtAnyBlo
     ASSERT_TRUE(writeSineWave(clip, kSampleRate, 12'000, 1000.0, 0.5));
     auto snapshot = clipSnapshot(clip);
     snapshot.graph.tracks.front().effects = {
-        nativeEffect("fx:trim", utilityType(), effects::test::defaultValues(utilityType()))};
-    const auto trimIndex = effects::test::parameterIndex(utilityType(), "output_db");
-    const auto& trimSpec = effectSpec(utilityType()).parameters[trimIndex];
+        nativeEffect("fx:trim", kUtilityType, effects::test::defaultValues(kUtilityType))};
+    const auto trimIndex = effects::test::parameterIndex(kUtilityType, "output_db");
+    const auto& trimSpec = effectSpec(kUtilityType).parameters[trimIndex];
     snapshot.graph.automation = {
         {AutomationTargetKind::deviceParameter,
          "fx:trim",
@@ -340,10 +331,10 @@ TEST(InternalEffectIntegrationTest, PlaysANativeEffectThroughTheRig) {
     // Arrange
     RigEngine engine;
     juce::String error;
-    auto values = effects::test::defaultValues(eqType());
-    values[effects::test::parameterIndex(eqType(), "band3_gain_db")] = 6.0;
+    auto values = effects::test::defaultValues(kEqType);
+    values[effects::test::parameterIndex(kEqType, "band3_gain_db")] = 6.0;
     const RigProjectionSpec projection{
-        "rig-1", 1, 0, 0.0, {nativeEffect("fx:eq", eqType(), std::move(values))}};
+        "rig-1", 1, 0, 0.0, {nativeEffect("fx:eq", kEqType, std::move(values))}};
     ASSERT_TRUE(engine.install(projection, kSampleRate, kMaximumBlockSize, error)) << error;
     ASSERT_TRUE(engine.monitorsInput());
 

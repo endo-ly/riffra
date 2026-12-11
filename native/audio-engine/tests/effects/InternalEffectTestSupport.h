@@ -7,10 +7,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <numbers>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "effects/InternalEffectRuntime.h"
@@ -60,6 +62,11 @@ namespace riffra::effects::test {
     return types;
 }
 
+/// Catalog identity of one catalog kind, in projection form.
+[[nodiscard]] inline InternalEffectTypeSpec effectType(const InternalEffectKind kind) {
+    return projectedType({kind, CompressorMode::clean});
+}
+
 [[nodiscard]] inline std::string effectName(const InternalEffectTypeSpec& type) {
     switch (type.kind) {
         case InternalEffectKindSpec::eq:
@@ -106,6 +113,15 @@ namespace riffra::effects::test {
     return catalog.parameters.size();
 }
 
+/// Projection values of one catalog identity with parameter overrides applied.
+[[nodiscard]] inline std::vector<double> valuesWith(
+    const InternalEffectTypeSpec& type,
+    const std::initializer_list<std::pair<const char*, double>> overrides) {
+    auto values = defaultValues(type);
+    for (const auto& [id, value] : overrides) values[parameterIndex(type, id)] = value;
+    return values;
+}
+
 [[nodiscard]] inline NativeEffectSpec nativeEffect(const juce::String& id,
                                                    const InternalEffectTypeSpec& type,
                                                    std::vector<double> values,
@@ -149,6 +165,25 @@ struct StereoBuffer final {
 };
 
 [[nodiscard]] inline StereoBuffer silence(const std::size_t size) { return StereoBuffer(size); }
+
+/// One range of a buffer, copied out.
+[[nodiscard]] inline StereoBuffer take(const StereoBuffer& source, const std::size_t offset,
+                                       const std::size_t count) {
+    StereoBuffer result(count);
+    std::copy_n(source.left.begin() + static_cast<std::ptrdiff_t>(offset), count,
+                result.left.begin());
+    std::copy_n(source.right.begin() + static_cast<std::ptrdiff_t>(offset), count,
+                result.right.begin());
+    return result;
+}
+
+/// Writes a whole buffer into a range of a larger one.
+inline void place(const StereoBuffer& source, StereoBuffer& destination, const std::size_t offset) {
+    std::copy(source.left.begin(), source.left.end(),
+              destination.left.begin() + static_cast<std::ptrdiff_t>(offset));
+    std::copy(source.right.begin(), source.right.end(),
+              destination.right.begin() + static_cast<std::ptrdiff_t>(offset));
+}
 
 /// Identical sine on both channels.
 [[nodiscard]] inline StereoBuffer sine(const std::size_t size, const double sampleRate,

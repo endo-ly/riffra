@@ -21,48 +21,22 @@ constexpr std::size_t kSteadyBegin = 12'000;
 /// Position a render starts at when it has to reopen in the middle of a cycle.
 constexpr std::int64_t kSeekSample = 3'000;
 
-InternalEffectTypeSpec phaserType() {
-    return test::projectedType({InternalEffectKind::phaser, CompressorMode::clean});
-}
-
-std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, double>> overrides) {
-    auto values = test::defaultValues(phaserType());
-    for (const auto& [id, value] : overrides)
-        values[test::parameterIndex(phaserType(), id)] = value;
-    return values;
-}
+const auto kType = test::effectType(InternalEffectKind::phaser);
 
 /// Gain of one static phaser setting at one frequency.
 double measuredGain(const std::vector<double>& values, const double hz) {
-    auto effect = test::makeRuntime(phaserType(), kSampleRate, kMaximumBlockSize, values);
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     const auto input = test::sine(kLength, kSampleRate, hz, 0.25);
     const auto output = test::render(*effect, input, 256);
     return test::steadyGainDecibels(input.left, output.left, kSampleRate, hz, kSteadyBegin);
 }
 
-/// One range of a buffer, copied out.
-StereoBuffer take(const StereoBuffer& source, const std::size_t offset, const std::size_t count) {
-    StereoBuffer result(count);
-    std::copy_n(source.left.begin() + static_cast<std::ptrdiff_t>(offset), count,
-                result.left.begin());
-    std::copy_n(source.right.begin() + static_cast<std::ptrdiff_t>(offset), count,
-                result.right.begin());
-    return result;
-}
-
-/// Writes a whole buffer into a range of a larger one.
-void place(const StereoBuffer& source, StereoBuffer& destination, const std::size_t offset) {
-    std::copy(source.left.begin(), source.left.end(),
-              destination.left.begin() + static_cast<std::ptrdiff_t>(offset));
-    std::copy(source.right.begin(), source.right.end(),
-              destination.right.begin() + static_cast<std::ptrdiff_t>(offset));
-}
-
 TEST(PhaserProcessorTest, MeasuresTheNotchOfEachStageCount) {
-    const auto staticSweep = valuesWith({{"depth", 0.0}, {"feedback", 0.0}, {"mix", 50.0}});
+    const auto staticSweep =
+        test::valuesWith(kType, {{"depth", 0.0}, {"feedback", 0.0}, {"mix", 50.0}});
     const auto withStages = [&](const double stages) {
         auto values = staticSweep;
-        values[test::parameterIndex(phaserType(), "stages")] = stages;
+        values[test::parameterIndex(kType, "stages")] = stages;
         return values;
     };
 
@@ -82,11 +56,11 @@ TEST(PhaserProcessorTest, MeasuresTheNotchOfEachStageCount) {
 TEST(PhaserProcessorTest, FollowsTheTransportAcrossBlockSizes) {
     const TimelineTimebase timebase;
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
-    const auto values =
-        valuesWith({{"sync", 1.0}, {"note_division", 4.0}, {"depth", 100.0}, {"mix", 50.0}});
+    const auto values = test::valuesWith(
+        kType, {{"sync", 1.0}, {"note_division", 4.0}, {"depth", 100.0}, {"mix", 50.0}});
     const auto input = test::sine(kLength, kSampleRate, 1'000.0, 0.5);
     const auto render = [&](const int blockSize, const std::int64_t start) {
-        auto effect = test::makeRuntime(phaserType(), kSampleRate, kMaximumBlockSize, values);
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
         return test::render(*effect, input, blockSize, {}, start, &transport);
     };
 
@@ -104,19 +78,20 @@ TEST(PhaserProcessorTest, RampsTheSweepAfterASeek) {
     const TimelineTimebase timebase;
     const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
     auto effect = test::makeRuntime(
-        phaserType(), kSampleRate, kMaximumBlockSize,
-        valuesWith({{"sync", 1.0}, {"note_division", 4.0}, {"depth", 100.0}, {"mix", 50.0}}));
+        kType, kSampleRate, kMaximumBlockSize,
+        test::valuesWith(kType,
+                         {{"sync", 1.0}, {"note_division", 4.0}, {"depth", 100.0}, {"mix", 50.0}}));
     const auto input = test::sine(2 * kLength, kSampleRate, 1'000.0, 0.5);
-    const auto before = take(input, 0, kLength);
-    const auto after = take(input, kLength, kLength);
+    const auto before = test::take(input, 0, kLength);
+    const auto after = test::take(input, kLength, kLength);
 
     // The transport jumps ten seconds ahead halfway through the render.
     const auto first = test::render(*effect, before, 256, {}, 0, &transport);
     const auto second = test::render(*effect, after, 256, {},
                                      10 * static_cast<std::int64_t>(kSampleRate), &transport);
     auto output = StereoBuffer(input.size());
-    place(first, output, 0);
-    place(second, output, kLength);
+    test::place(first, output, 0);
+    test::place(second, output, kLength);
 
     const auto residual = test::decibels(
         test::residualPeakAbove(output.left, kSampleRate, 4'000.0, kLength, input.size()));
@@ -126,8 +101,9 @@ TEST(PhaserProcessorTest, RampsTheSweepAfterASeek) {
 TEST(PhaserProcessorTest, GeneratesTheStereoPhaseOffset) {
     const auto render = [](const double stereoPhase) {
         auto effect = test::makeRuntime(
-            phaserType(), kSampleRate, kMaximumBlockSize,
-            valuesWith({{"depth", 100.0}, {"mix", 50.0}, {"stereo_phase_deg", stereoPhase}}));
+            kType, kSampleRate, kMaximumBlockSize,
+            test::valuesWith(kType,
+                             {{"depth", 100.0}, {"mix", 50.0}, {"stereo_phase_deg", stereoPhase}}));
         return test::render(*effect, test::sine(kLength, kSampleRate, 1'000.0, 0.5), 256);
     };
 
@@ -147,8 +123,8 @@ TEST(PhaserProcessorTest, StaysStableWithBipolarFeedback) {
     for (const auto feedback : {-90.0, 90.0}) {
         SCOPED_TRACE(feedback);
         auto effect = test::makeRuntime(
-            phaserType(), kSampleRate, kMaximumBlockSize,
-            valuesWith({{"feedback", feedback}, {"depth", 100.0}, {"mix", 100.0}}));
+            kType, kSampleRate, kMaximumBlockSize,
+            test::valuesWith(kType, {{"feedback", feedback}, {"depth", 100.0}, {"mix", 100.0}}));
 
         const auto output =
             test::render(*effect, test::sine(2 * kLength, kSampleRate, 1'000.0, 1.0), 256);
@@ -160,21 +136,21 @@ TEST(PhaserProcessorTest, StaysStableWithBipolarFeedback) {
 
 TEST(PhaserProcessorTest, CrossfadesTheStageCount) {
     constexpr std::size_t kChangeSample = 5'120;
-    const auto initial =
-        valuesWith({{"stages", 2.0}, {"depth", 0.0}, {"feedback", 0.0}, {"mix", 50.0}});
+    const auto initial = test::valuesWith(
+        kType, {{"stages", 2.0}, {"depth", 0.0}, {"feedback", 0.0}, {"mix", 50.0}});
     auto changed = initial;
-    changed[test::parameterIndex(phaserType(), "stages")] = 4.0;
-    auto effect = test::makeRuntime(phaserType(), kSampleRate, kMaximumBlockSize, initial);
+    changed[test::parameterIndex(kType, "stages")] = 4.0;
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, initial);
     const auto input = test::sine(kLength, kSampleRate, 1'000.0, 0.5);
     auto output = StereoBuffer(kLength);
     constexpr std::size_t kChunk = 256;
     for (std::size_t offset = 0; offset < kLength; offset += kChunk) {
         if (offset == kChangeSample) effect->applyPreviewValues(changed);
         const auto count = std::min(kChunk, kLength - offset);
-        const auto slice = take(input, offset, count);
+        const auto slice = test::take(input, offset, count);
         const auto rendered = test::render(*effect, slice, static_cast<int>(count), {},
                                            static_cast<std::int64_t>(offset));
-        place(rendered, output, offset);
+        test::place(rendered, output, offset);
     }
 
     const auto residual = test::decibels(
