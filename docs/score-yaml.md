@@ -607,7 +607,7 @@ BusとMasterでは `mix.buses.<id>.effects` と `mix.master.effects` に同じ�
 - `vst3` と `native` の同時指定・両方省略はエラー。
 - `native` は `type`、任意の `mode`、任意の `params` を持つ。`type` は `eq`・`compressor`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`。モードを持つのは `compressor` だけで、`mode` は `clean`（省略時 `clean`）を受理し、モードを持たないエフェクトへの `mode` 指定はエラー。
 - `params` は安定パラメータ ID から物理値への対応。省略したパラメータはカタログの既定値になる（`eq` の既定値は完全なフラット）。未定義の ID、型不一致、非有限値、範囲外の数値、未登録の離散ラベルはエラー。
-- 内蔵エフェクトの値は物理単位（Hz・dB・ms・%・比率・Q・度）で書く。離散パラメータはラベル文字列で書き（`filter_type: low_pass`、`note_division: 1/8d`）、YAML 数値を書いた場合（`hpf_slope: 24`、`stages: 6`）は配列インデックスではなく `"24"` のラベルとして照合する。
+- 内蔵エフェクトの値は物理単位（Hz・dB・ms・%・比率・Q・度）で書く。離散パラメータはラベル文字列で書き（`filter_type: low_pass`、`note_division: 1/8d`）、YAML 数値を書いた場合（`hpf_slope: 24`、`stages: 6`）は配列インデックスではなく、同じ表記のラベル（`"24"`、`"6"`）として照合する。
 - `delay` のルーティングは `mode` と区別するため `routing`（`stereo` / `ping_pong`）で指定する。
 - `vst3` は対象プラグインと状態を指定する（7.3 の `source.vst3` と同じ項目）。
 
