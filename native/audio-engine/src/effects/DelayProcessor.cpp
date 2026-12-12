@@ -80,11 +80,7 @@ void DelayProcessor::setParameterValues(const std::span<const double> values,
     applyParameter(ducking, values, kDucking, immediateMask);
     applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
-    const auto routingGoal = values[kRouting] >= 0.5 ? 1.0 : 0.0;
-    if (isImmediate(immediateMask, kRouting))
-        routing.snapTo(routingGoal);
-    else
-        routing.setGoal(routingGoal);
+    routing.setGoal(values[kRouting] >= 0.5 ? 1.0 : 0.0);
     syncTarget = values[kSync] >= 0.5;
     divisionTarget = choiceIndex(delayParameters[kNoteDivision], values[kNoteDivision]);
 }

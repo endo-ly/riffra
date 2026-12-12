@@ -82,13 +82,11 @@ void FilterProcessor::setParameterValues(const std::span<const double> values,
     const auto nextSlope =
         static_cast<FilterSlope>(choiceIndex(filterParameters[kSlope], values[kSlope]));
     if (nextShape != shape || nextSlope != slope) {
-        const auto immediate =
-            isImmediate(immediateMask, kFilterType) || isImmediate(immediateMask, kSlope);
         fromCoefficients = activeCoefficients;
         shape = nextShape;
         slope = nextSlope;
-        shapeChanging = !immediate;
-        shapeBlend.snapTo(immediate ? 1.0 : 0.0);
+        shapeChanging = true;
+        shapeBlend.snapTo(0.0);
         shapeBlend.setGoal(1.0);
     }
     applyParameter(cutoff, values, kCutoffHz, immediateMask);
