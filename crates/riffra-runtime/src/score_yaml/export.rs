@@ -2620,7 +2620,11 @@ mix:
         std::fs::create_dir_all(package.join("samples")).unwrap();
         std::fs::write(package.join("samples/raw.bin"), b"sample payload").unwrap();
         std::fs::create_dir_all(package.join(".score-resources")).unwrap();
-        std::fs::write(package.join(".score-resources/hash-hit.wav"), b"hit payload").unwrap();
+        std::fs::write(
+            package.join(".score-resources/hash-hit.wav"),
+            b"hit payload",
+        )
+        .unwrap();
         let mut session = crate::score_yaml::import::session_from_score(
             CC_SCORE,
             &root.join("source"),
@@ -2661,7 +2665,12 @@ mix:
             b"sample payload"
         );
         assert_eq!(
-            std::fs::read(exported.path.join("sounds/user/.score-resources/hash-hit.wav")).unwrap(),
+            std::fs::read(
+                exported
+                    .path
+                    .join("sounds/user/.score-resources/hash-hit.wav")
+            )
+            .unwrap(),
             b"hit payload"
         );
     }
