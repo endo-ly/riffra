@@ -18,20 +18,11 @@ constexpr int kMaximumBlockSize = 512;
 constexpr std::size_t kLength = 48'000;
 constexpr std::size_t kSteadyBegin = 24'000;
 
-InternalEffectTypeSpec compressorType() {
-    return test::projectedType({InternalEffectKind::compressor, CompressorMode::clean});
-}
-
-std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, double>> overrides) {
-    auto values = test::defaultValues(compressorType());
-    for (const auto& [id, value] : overrides)
-        values[test::parameterIndex(compressorType(), id)] = value;
-    return values;
-}
+const auto kType = test::effectType(InternalEffectKind::compressor);
 
 /// Gain reduction one setting reports for one steady input.
 double reportedReduction(const std::vector<double>& values, const test::StereoBuffer& input) {
-    auto effect = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     test::render(*effect, input, 256);
     return static_cast<double>(effect->consumeGainReduction().peakDb);
 }
@@ -42,12 +33,12 @@ double amplitudeForRmsLevel(const double levelDb) {
 }
 
 TEST(CompressorProcessorTest, ReportsTheHardKneeLaw) {
-    const auto values = valuesWith({{"detector", 1.0},
-                                    {"threshold_db", -20.0},
-                                    {"ratio", 4.0},
-                                    {"knee_db", 0.0},
-                                    {"attack_ms", 20.0},
-                                    {"release_ms", 200.0}});
+    const auto values = test::valuesWith(kType, {{"detector", 1.0},
+                                                 {"threshold_db", -20.0},
+                                                 {"ratio", 4.0},
+                                                 {"knee_db", 0.0},
+                                                 {"attack_ms", 20.0},
+                                                 {"release_ms", 200.0}});
 
     // A 5 ms RMS detector reports the steady level, so the law is exact.
     // 0.5 RMS is -6.02 dBFS, so the static reduction is -0.75 * 13.98 dB.
@@ -59,12 +50,12 @@ TEST(CompressorProcessorTest, ReportsTheHardKneeLaw) {
 }
 
 TEST(CompressorProcessorTest, ReportsTheSoftKneeLaw) {
-    const auto values = valuesWith({{"detector", 1.0},
-                                    {"threshold_db", -20.0},
-                                    {"ratio", 4.0},
-                                    {"knee_db", 12.0},
-                                    {"attack_ms", 20.0},
-                                    {"release_ms", 200.0}});
+    const auto values = test::valuesWith(kType, {{"detector", 1.0},
+                                                 {"threshold_db", -20.0},
+                                                 {"ratio", 4.0},
+                                                 {"knee_db", 12.0},
+                                                 {"attack_ms", 20.0},
+                                                 {"release_ms", 200.0}});
 
     // Exactly at the threshold a 12 dB knee reduces by slope * knee / 8.
     EXPECT_NEAR(reportedReduction(
@@ -85,9 +76,9 @@ TEST(CompressorProcessorTest, DetectsTheLevelWithEitherDetector) {
                                                               {"release_ms", 5.0}};
     const auto input = test::sine(kLength, kSampleRate, 1000.0, 0.5);
 
-    const auto peak = reportedReduction(valuesWith(shared), input);
-    auto rmsValues = valuesWith(shared);
-    rmsValues[test::parameterIndex(compressorType(), "detector")] = 1.0;
+    const auto peak = reportedReduction(test::valuesWith(kType, shared), input);
+    auto rmsValues = test::valuesWith(kType, shared);
+    rmsValues[test::parameterIndex(kType, "detector")] = 1.0;
     const auto rms = reportedReduction(rmsValues, input);
 
     // The RMS of a sine sits 3.01 dB below its peak, so it reduces 0.75 * 3.01 dB less;
@@ -96,9 +87,9 @@ TEST(CompressorProcessorTest, DetectsTheLevelWithEitherDetector) {
 }
 
 TEST(CompressorProcessorTest, LinksBothChannels) {
-    const auto values = valuesWith(
-        {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"release_ms", 100.0}});
-    auto effect = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    const auto values = test::valuesWith(
+        kType, {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"release_ms", 100.0}});
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     auto input = test::sine(kLength, kSampleRate, 1000.0, 0.5);
     for (std::size_t index = 0; index < input.right.size(); ++index) input.right[index] *= 0.25f;
 
@@ -114,18 +105,18 @@ TEST(CompressorProcessorTest, LinksBothChannels) {
 
 TEST(CompressorProcessorTest, AttacksWithTheRequestedTimeConstant) {
     constexpr double kAttackMs = 40.0;
-    const auto values = valuesWith({{"detector", 0.0},
-                                    {"threshold_db", -40.0},
-                                    {"ratio", 8.0},
-                                    {"knee_db", 0.0},
-                                    {"attack_ms", kAttackMs},
-                                    {"release_ms", 200.0}});
-    auto steady = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    const auto values = test::valuesWith(kType, {{"detector", 0.0},
+                                                 {"threshold_db", -40.0},
+                                                 {"ratio", 8.0},
+                                                 {"knee_db", 0.0},
+                                                 {"attack_ms", kAttackMs},
+                                                 {"release_ms", 200.0}});
+    auto steady = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     test::render(*steady, test::sine(kLength, kSampleRate, 1000.0, 0.5), 256);
     const auto settled = static_cast<double>(steady->consumeGainReduction().peakDb);
     ASSERT_LT(settled, -15.0);
 
-    auto effect = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     const auto block = test::sine(64, kSampleRate, 1000.0, 0.5);
     const auto target = settled * 0.632;
     auto elapsed = 0.0;
@@ -142,12 +133,12 @@ TEST(CompressorProcessorTest, AttacksWithTheRequestedTimeConstant) {
 
 TEST(CompressorProcessorTest, ReleasesWithTheRequestedTimeConstant) {
     constexpr double kReleaseMs = 100.0;
-    const auto values = valuesWith({{"threshold_db", -40.0},
-                                    {"ratio", 8.0},
-                                    {"knee_db", 0.0},
-                                    {"attack_ms", 0.1},
-                                    {"release_ms", kReleaseMs}});
-    auto effect = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    const auto values = test::valuesWith(kType, {{"threshold_db", -40.0},
+                                                 {"ratio", 8.0},
+                                                 {"knee_db", 0.0},
+                                                 {"attack_ms", 0.1},
+                                                 {"release_ms", kReleaseMs}});
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
 
     test::render(*effect, test::sine(kLength, kSampleRate, 1000.0, 0.5), 256);
     const auto settled = static_cast<double>(effect->consumeGainReduction().peakDb);
@@ -171,11 +162,13 @@ TEST(CompressorProcessorTest, ReleasesWithTheRequestedTimeConstant) {
 TEST(CompressorProcessorTest, IgnoresTheFundamentalThroughItsSidechainFilter) {
     const auto input = test::sine(kLength, kSampleRate, 50.0, 0.5);
     const auto withoutFilter = reportedReduction(
-        valuesWith(
+        test::valuesWith(
+            kType,
             {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"sc_hpf_hz", 20.0}}),
         input);
     const auto withFilter = reportedReduction(
-        valuesWith(
+        test::valuesWith(
+            kType,
             {{"threshold_db", -40.0}, {"ratio", 8.0}, {"knee_db", 0.0}, {"sc_hpf_hz", 300.0}}),
         input);
 
@@ -184,16 +177,16 @@ TEST(CompressorProcessorTest, IgnoresTheFundamentalThroughItsSidechainFilter) {
 }
 
 TEST(CompressorProcessorTest, ReducesFromTheExternalSidechain) {
-    const auto values = valuesWith({{"threshold_db", -20.0},
-                                    {"ratio", 4.0},
-                                    {"knee_db", 0.0},
-                                    {"attack_ms", 0.1},
-                                    {"release_ms", 5.0}});
+    const auto values = test::valuesWith(kType, {{"threshold_db", -20.0},
+                                                 {"ratio", 4.0},
+                                                 {"knee_db", 0.0},
+                                                 {"attack_ms", 0.1},
+                                                 {"release_ms", 5.0}});
     const auto quietMain = test::sine(4096, kSampleRate, 1000.0, 0.001);
     const auto loudKey = test::sine(4096, kSampleRate, 1000.0, 0.5);
     const auto silentKey = test::silence(4096);
 
-    auto keyed = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    auto keyed = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     const std::array<const float*, 2> quietInputs{quietMain.left.data(), quietMain.right.data()};
     const std::array<const float*, 2> loudSidechain{loudKey.left.data(), loudKey.right.data()};
     std::array<float, 4096> left{};
@@ -203,7 +196,7 @@ TEST(CompressorProcessorTest, ReducesFromTheExternalSidechain) {
                    static_cast<int>(loudKey.size()), nullptr, {}, 0, true, nullptr);
     EXPECT_NEAR(static_cast<double>(keyed->consumeGainReduction().peakDb), -10.48, 0.4);
 
-    auto unkeyed = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    auto unkeyed = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     const std::array<const float*, 2> loudInputs{loudKey.left.data(), loudKey.right.data()};
     const std::array<const float*, 2> silentSidechain{silentKey.left.data(),
                                                       silentKey.right.data()};
@@ -213,8 +206,8 @@ TEST(CompressorProcessorTest, ReducesFromTheExternalSidechain) {
 }
 
 TEST(CompressorProcessorTest, PassesThroughAtZeroMix) {
-    auto effect = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize,
-                                    valuesWith({{"mix", 0.0}}));
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"mix", 0.0}}));
     // The dry/wet smoother has to settle before the effect is a pure pass-through.
     test::render(*effect, test::silence(8192), 256);
     const auto input = test::whiteNoise(4096, 0.5, 11U);
@@ -225,13 +218,13 @@ TEST(CompressorProcessorTest, PassesThroughAtZeroMix) {
 }
 
 TEST(CompressorProcessorTest, ReportsTheReductionItApplies) {
-    const auto values = valuesWith({{"detector", 1.0},
-                                    {"threshold_db", -30.0},
-                                    {"ratio", 4.0},
-                                    {"knee_db", 0.0},
-                                    {"attack_ms", 20.0},
-                                    {"release_ms", 200.0}});
-    auto effect = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    const auto values = test::valuesWith(kType, {{"detector", 1.0},
+                                                 {"threshold_db", -30.0},
+                                                 {"ratio", 4.0},
+                                                 {"knee_db", 0.0},
+                                                 {"attack_ms", 20.0},
+                                                 {"release_ms", 200.0}});
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     const auto input = test::sine(kLength, kSampleRate, 1000.0, 0.5);
 
     const auto output = test::render(*effect, input, 256);
@@ -244,10 +237,10 @@ TEST(CompressorProcessorTest, ReportsTheReductionItApplies) {
 
 TEST(CompressorProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {
     const auto values =
-        valuesWith({{"threshold_db", -30.0}, {"ratio", 6.0}, {"release_ms", 120.0}});
+        test::valuesWith(kType, {{"threshold_db", -30.0}, {"ratio", 6.0}, {"release_ms", 120.0}});
     const auto input = test::sine(4096, kSampleRate, 1000.0, 0.5);
-    auto skipped = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
-    auto rendered = test::makeRuntime(compressorType(), kSampleRate, kMaximumBlockSize, values);
+    auto skipped = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
+    auto rendered = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
 
     test::render(*skipped, input, 256);
     skipped->advanceSilence(8192);

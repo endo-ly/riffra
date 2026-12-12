@@ -24,6 +24,11 @@ pub enum InternalEffectType {
     Eq,
     Compressor(CompressorMode),
     Utility,
+    TransientShaper,
+    Filter,
+    Delay,
+    Phaser,
+    Flanger,
 }
 
 /// Detection and gain law of the native compressor.
@@ -35,24 +40,111 @@ pub enum CompressorMode {
     Clean,
 }
 
+/// Failure of a textual native effect identity.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum InternalEffectTypeParseError {
+    /// The kind is not registered in the catalog.
+    #[error(
+        "unknown native effect type '{kind}' (expected one of {})",
+        InternalEffectCatalog::kind_names()
+    )]
+    UnknownKind { kind: String },
+    /// A mode was named for a kind whose catalog has no modes.
+    #[error("native effect '{kind}' has no modes")]
+    UnsupportedMode { kind: String },
+    /// The mode is not registered for its kind.
+    #[error("unknown {kind} mode '{mode}'")]
+    UnknownMode { kind: String, mode: String },
+}
+
 impl InternalEffectType {
+    /// Resolves the catalog identity named by a kind and an optional mode.
+    ///
+    /// An omitted mode selects the first catalog entry of the kind, which is its
+    /// default mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InternalEffectTypeParseError::UnknownKind`] for a kind that is
+    /// not in the catalog, [`InternalEffectTypeParseError::UnsupportedMode`] for
+    /// a mode given to a kind without modes, and
+    /// [`InternalEffectTypeParseError::UnknownMode`] for an unregistered mode.
+    pub fn from_kind_and_mode(
+        kind: &str,
+        mode: Option<&str>,
+    ) -> Result<Self, InternalEffectTypeParseError> {
+        let mut unknown_mode = None;
+        for spec in &InternalEffectCatalog::catalog().specs {
+            let effect_type = spec.effect_type;
+            if effect_type.kind_name() != kind {
+                continue;
+            }
+            match (effect_type.mode_name(), mode) {
+                (None, Some(_)) => {
+                    return Err(InternalEffectTypeParseError::UnsupportedMode {
+                        kind: kind.to_owned(),
+                    });
+                }
+                (None, None) => return Ok(effect_type),
+                (Some(_), None) => return Ok(effect_type),
+                (Some(catalog_mode), Some(requested)) => {
+                    if catalog_mode == requested {
+                        return Ok(effect_type);
+                    }
+                    unknown_mode = Some(requested.to_owned());
+                }
+            }
+        }
+        match unknown_mode {
+            Some(mode) => Err(InternalEffectTypeParseError::UnknownMode {
+                kind: kind.to_owned(),
+                mode,
+            }),
+            None => Err(InternalEffectTypeParseError::UnknownKind {
+                kind: kind.to_owned(),
+            }),
+        }
+    }
+
+    /// Stable `snake_case` name of the catalog family.
+    pub fn kind_name(self) -> &'static str {
+        match self {
+            Self::Eq => "eq",
+            Self::Compressor(_) => "compressor",
+            Self::Utility => "utility",
+            Self::TransientShaper => "transient_shaper",
+            Self::Filter => "filter",
+            Self::Delay => "delay",
+            Self::Phaser => "phaser",
+            Self::Flanger => "flanger",
+        }
+    }
+
+    /// Stable `snake_case` name of the mode, or `None` for a kind without modes.
+    pub fn mode_name(self) -> Option<&'static str> {
+        match self {
+            Self::Compressor(CompressorMode::Clean) => Some("clean"),
+            _ => None,
+        }
+    }
+
     /// Stable textual identity used in change labels and engine diagnostics.
     pub fn identifier(self) -> &'static str {
         match self {
-            Self::Eq => "eq",
             Self::Compressor(CompressorMode::Clean) => "compressor:clean",
-            Self::Utility => "utility",
+            Self::Eq
+            | Self::Utility
+            | Self::TransientShaper
+            | Self::Filter
+            | Self::Delay
+            | Self::Phaser
+            | Self::Flanger => self.kind_name(),
         }
     }
 
     /// Whether two effect types share one parameter family.
     pub fn same_kind(self, other: Self) -> bool {
-        matches!(
-            (self, other),
-            (Self::Eq, Self::Eq)
-                | (Self::Compressor(_), Self::Compressor(_))
-                | (Self::Utility, Self::Utility)
-        )
+        self.kind_name() == other.kind_name()
     }
 }
 
@@ -90,6 +182,7 @@ pub enum ParameterUnit {
     Q,
     Discrete,
     Bool,
+    Degrees,
 }
 
 impl ParameterUnit {
@@ -143,6 +236,10 @@ pub struct InternalParameterSpec {
     pub curve: ParameterCurve,
     /// Registered labels of a discrete parameter; empty for other units.
     pub choices: &'static [&'static str],
+    /// Physical value of every label, in label order. Empty when the choices
+    /// carry no numeric meaning, so the engine never hand-codes a table that
+    /// the catalog already owns.
+    pub choice_values: &'static [f64],
     /// Whether the parameter can carry an automation lane.
     pub automatable: bool,
 }
@@ -307,9 +404,7 @@ impl InternalEffect {
 
 /// The parameter tables of every native effect.
 pub struct InternalEffectCatalog {
-    eq: InternalEffectSpec,
-    compressor_clean: InternalEffectSpec,
-    utility: InternalEffectSpec,
+    specs: [InternalEffectSpec; 8],
 }
 
 static CATALOG: LazyLock<InternalEffectCatalog> = LazyLock::new(InternalEffectCatalog::build);
@@ -317,19 +412,11 @@ static CATALOG: LazyLock<InternalEffectCatalog> = LazyLock::new(InternalEffectCa
 impl InternalEffectCatalog {
     /// Returns the parameter contract of one native effect.
     pub fn spec(effect_type: InternalEffectType) -> &'static InternalEffectSpec {
-        let catalog = Self::catalog();
-        match effect_type {
-            InternalEffectType::Eq => &catalog.eq,
-            InternalEffectType::Compressor(CompressorMode::Clean) => &catalog.compressor_clean,
-            InternalEffectType::Utility => &catalog.utility,
-        }
-    }
-
-    /// Returns every registered effect type with its parameter contract.
-    #[cfg(test)]
-    pub(crate) fn specs() -> [&'static InternalEffectSpec; 3] {
-        let catalog = Self::catalog();
-        [&catalog.eq, &catalog.compressor_clean, &catalog.utility]
+        Self::catalog()
+            .specs
+            .iter()
+            .find(|spec| spec.effect_type == effect_type)
+            .expect("every catalog identity is registered")
     }
 
     /// Whether one effect type accepts an auxiliary sidechain input.
@@ -342,30 +429,81 @@ impl InternalEffectCatalog {
         Self::spec(effect_type).display_name
     }
 
+    /// Returns every registered effect type with its parameter contract.
+    #[cfg(test)]
+    pub(crate) fn specs() -> &'static [InternalEffectSpec] {
+        &Self::catalog().specs
+    }
+
+    /// Comma separated list of the registered family names, for parse
+    /// diagnostics.
+    fn kind_names() -> String {
+        let mut names = Vec::new();
+        for spec in &Self::catalog().specs {
+            let name = spec.effect_type.kind_name();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names.join(", ")
+    }
+
     fn catalog() -> &'static Self {
         &CATALOG
     }
 
     fn build() -> Self {
         Self {
-            eq: InternalEffectSpec {
-                effect_type: InternalEffectType::Eq,
-                display_name: "EQ",
-                supports_sidechain: false,
-                parameters: eq_parameters(),
-            },
-            compressor_clean: InternalEffectSpec {
-                effect_type: InternalEffectType::Compressor(CompressorMode::Clean),
-                display_name: "Compressor",
-                supports_sidechain: true,
-                parameters: compressor_clean_parameters(),
-            },
-            utility: InternalEffectSpec {
-                effect_type: InternalEffectType::Utility,
-                display_name: "Utility",
-                supports_sidechain: false,
-                parameters: utility_parameters(),
-            },
+            specs: [
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Eq,
+                    display_name: "EQ",
+                    supports_sidechain: false,
+                    parameters: eq_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Compressor(CompressorMode::Clean),
+                    display_name: "Compressor",
+                    supports_sidechain: true,
+                    parameters: compressor_clean_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Utility,
+                    display_name: "Utility",
+                    supports_sidechain: false,
+                    parameters: utility_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::TransientShaper,
+                    display_name: "Transient Shaper",
+                    supports_sidechain: false,
+                    parameters: transient_shaper_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Filter,
+                    display_name: "Filter",
+                    supports_sidechain: false,
+                    parameters: filter_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Delay,
+                    display_name: "Delay",
+                    supports_sidechain: false,
+                    parameters: delay_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Phaser,
+                    display_name: "Phaser",
+                    supports_sidechain: false,
+                    parameters: phaser_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Flanger,
+                    display_name: "Flanger",
+                    supports_sidechain: false,
+                    parameters: flanger_parameters(),
+                },
+            ],
         }
     }
 }
@@ -387,6 +525,7 @@ fn number(
         default: InternalParamValue::Number(default),
         curve,
         choices: &[],
+        choice_values: &[],
         automatable: true,
     }
 }
@@ -401,6 +540,7 @@ fn boolean(id: &str, name: &str, default: bool, automatable: bool) -> InternalPa
         default: InternalParamValue::Bool(default),
         curve: ParameterCurve::Discrete,
         choices: &[],
+        choice_values: &[],
         automatable,
     }
 }
@@ -409,6 +549,17 @@ fn choice(
     id: &str,
     name: &str,
     choices: &'static [&'static str],
+    default: &str,
+    automatable: bool,
+) -> InternalParameterSpec {
+    choice_with_values(id, name, choices, &[], default, automatable)
+}
+
+fn choice_with_values(
+    id: &str,
+    name: &str,
+    choices: &'static [&'static str],
+    choice_values: &'static [f64],
     default: &str,
     automatable: bool,
 ) -> InternalParameterSpec {
@@ -421,12 +572,14 @@ fn choice(
         default: InternalParamValue::Choice(default.to_owned()),
         curve: ParameterCurve::Discrete,
         choices,
+        choice_values,
         automatable,
     }
 }
 
 const BAND_TYPES: &[&str] = &["bell", "low_shelf", "high_shelf"];
 const SLOPES: &[&str] = &["12", "24"];
+const SLOPE_VALUES: &[f64] = &[12.0, 24.0];
 
 fn eq_parameters() -> Vec<InternalParameterSpec> {
     let mut parameters = vec![
@@ -439,7 +592,7 @@ fn eq_parameters() -> Vec<InternalParameterSpec> {
             80.0,
             ParameterCurve::Log2,
         ),
-        choice("hpf_slope", "HPF Slope", SLOPES, "24", false),
+        choice_with_values("hpf_slope", "HPF Slope", SLOPES, SLOPE_VALUES, "24", false),
         boolean("lpf_enabled", "LPF Enabled", false, false),
         number(
             "lpf_hz",
@@ -449,7 +602,7 @@ fn eq_parameters() -> Vec<InternalParameterSpec> {
             18_000.0,
             ParameterCurve::Log2,
         ),
-        choice("lpf_slope", "LPF Slope", SLOPES, "24", false),
+        choice_with_values("lpf_slope", "LPF Slope", SLOPES, SLOPE_VALUES, "24", false),
     ];
     let bands = [
         ("low_shelf", 100.0, 0.71),
@@ -630,6 +783,387 @@ fn utility_parameters() -> Vec<InternalParameterSpec> {
     ]
 }
 
+fn transient_shaper_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "attack",
+            "Attack",
+            ParameterUnit::Percent,
+            (-100.0, 100.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "sustain",
+            "Sustain",
+            ParameterUnit::Percent,
+            (-100.0, 100.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "attack_speed_ms",
+            "Attack Speed",
+            ParameterUnit::Ms,
+            (5.0, 50.0),
+            15.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "sustain_release_ms",
+            "Sustain Release",
+            ParameterUnit::Ms,
+            (80.0, 1_000.0),
+            350.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+fn filter_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        choice(
+            "filter_type",
+            "Type",
+            &["low_pass", "band_pass", "high_pass"],
+            "low_pass",
+            false,
+        ),
+        choice_with_values("slope", "Slope", SLOPES, SLOPE_VALUES, "24", false),
+        number(
+            "cutoff_hz",
+            "Cutoff",
+            ParameterUnit::Hz,
+            (20.0, 20_000.0),
+            1_000.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "resonance",
+            "Resonance",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            15.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "drive_db",
+            "Drive",
+            ParameterUnit::Db,
+            (0.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+const DELAY_NOTE_DIVISIONS: &[&str] = &[
+    "1/1", "1/2d", "1/2", "1/2t", "1/4d", "1/4", "1/4t", "1/8d", "1/8", "1/8t", "1/16d", "1/16",
+    "1/16t", "1/32",
+];
+const DELAY_NOTE_DIVISION_BEATS: &[f64] = &[
+    4.0,
+    3.0,
+    2.0,
+    4.0 / 3.0,
+    1.5,
+    1.0,
+    2.0 / 3.0,
+    0.75,
+    0.5,
+    1.0 / 3.0,
+    0.375,
+    0.25,
+    1.0 / 6.0,
+    0.125,
+];
+
+fn delay_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        choice(
+            "routing",
+            "Routing",
+            &["stereo", "ping_pong"],
+            "stereo",
+            false,
+        ),
+        boolean("sync", "Sync", true, false),
+        choice_with_values(
+            "note_division",
+            "Note Division",
+            DELAY_NOTE_DIVISIONS,
+            DELAY_NOTE_DIVISION_BEATS,
+            "1/8",
+            false,
+        ),
+        number(
+            "time_ms",
+            "Time",
+            ParameterUnit::Ms,
+            (1.0, 2_000.0),
+            250.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "stereo_offset_ms",
+            "Stereo Offset",
+            ParameterUnit::Ms,
+            (-50.0, 50.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "feedback",
+            "Feedback",
+            ParameterUnit::Percent,
+            (0.0, 95.0),
+            35.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "hp_hz",
+            "Loop HPF",
+            ParameterUnit::Hz,
+            (20.0, 2_000.0),
+            120.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "lp_hz",
+            "Loop LPF",
+            ParameterUnit::Hz,
+            (500.0, 20_000.0),
+            6_000.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "ducking",
+            "Ducking",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            30.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+const LFO_NOTE_DIVISIONS: &[&str] = &[
+    "4/1", "2/1", "1/1", "1/2d", "1/2", "1/2t", "1/4d", "1/4", "1/4t", "1/8d", "1/8", "1/16",
+];
+const LFO_NOTE_DIVISION_BEATS: &[f64] = &[
+    16.0,
+    8.0,
+    4.0,
+    3.0,
+    2.0,
+    4.0 / 3.0,
+    1.5,
+    1.0,
+    2.0 / 3.0,
+    0.75,
+    0.5,
+    0.25,
+];
+
+const PHASER_STAGES: &[&str] = &["2", "4", "6", "8", "12"];
+const PHASER_STAGE_COUNTS: &[f64] = &[2.0, 4.0, 6.0, 8.0, 12.0];
+
+fn phaser_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        choice_with_values(
+            "stages",
+            "Stages",
+            PHASER_STAGES,
+            PHASER_STAGE_COUNTS,
+            "6",
+            false,
+        ),
+        boolean("sync", "Sync", false, false),
+        number(
+            "rate_hz",
+            "Rate",
+            ParameterUnit::Hz,
+            (0.05, 10.0),
+            0.4,
+            ParameterCurve::Log2,
+        ),
+        choice_with_values(
+            "note_division",
+            "Note Division",
+            LFO_NOTE_DIVISIONS,
+            LFO_NOTE_DIVISION_BEATS,
+            "1/1",
+            false,
+        ),
+        number(
+            "depth",
+            "Depth",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            65.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "center_hz",
+            "Center",
+            ParameterUnit::Hz,
+            (100.0, 6_000.0),
+            800.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "feedback",
+            "Feedback",
+            ParameterUnit::Percent,
+            (-90.0, 90.0),
+            35.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "stereo_phase_deg",
+            "Stereo Phase",
+            ParameterUnit::Degrees,
+            (0.0, 180.0),
+            90.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+fn flanger_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        boolean("sync", "Sync", false, false),
+        number(
+            "rate_hz",
+            "Rate",
+            ParameterUnit::Hz,
+            (0.05, 10.0),
+            0.3,
+            ParameterCurve::Log2,
+        ),
+        choice_with_values(
+            "note_division",
+            "Note Division",
+            LFO_NOTE_DIVISIONS,
+            LFO_NOTE_DIVISION_BEATS,
+            "2/1",
+            false,
+        ),
+        number(
+            "delay_ms",
+            "Delay",
+            ParameterUnit::Ms,
+            (0.3, 15.0),
+            2.5,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "depth",
+            "Depth",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            60.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "feedback",
+            "Feedback",
+            ParameterUnit::Percent,
+            (-90.0, 90.0),
+            40.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "stereo_phase_deg",
+            "Stereo Phase",
+            ParameterUnit::Degrees,
+            (0.0, 180.0),
+            90.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -705,6 +1239,74 @@ mod tests {
                 "output_db",
             ]
         );
+        assert_eq!(
+            ids(InternalEffectType::TransientShaper),
+            [
+                "attack",
+                "sustain",
+                "attack_speed_ms",
+                "sustain_release_ms",
+                "mix",
+                "output_db",
+            ]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Filter),
+            [
+                "filter_type",
+                "slope",
+                "cutoff_hz",
+                "resonance",
+                "drive_db",
+                "mix",
+                "output_db",
+            ]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Delay),
+            [
+                "routing",
+                "sync",
+                "note_division",
+                "time_ms",
+                "stereo_offset_ms",
+                "feedback",
+                "hp_hz",
+                "lp_hz",
+                "ducking",
+                "mix",
+                "output_db",
+            ]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Phaser),
+            [
+                "stages",
+                "sync",
+                "rate_hz",
+                "note_division",
+                "depth",
+                "center_hz",
+                "feedback",
+                "stereo_phase_deg",
+                "mix",
+                "output_db",
+            ]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Flanger),
+            [
+                "sync",
+                "rate_hz",
+                "note_division",
+                "delay_ms",
+                "depth",
+                "feedback",
+                "stereo_phase_deg",
+                "mix",
+                "output_db",
+            ]
+        );
     }
 
     #[test]
@@ -753,7 +1355,30 @@ mod tests {
                         spec.display_name,
                         parameter.id
                     );
+                    assert!(
+                        parameter.choice_values.is_empty()
+                            || parameter.choice_values.len() == parameter.choices.len(),
+                        "{}: '{}' declares a value for only some labels",
+                        spec.display_name,
+                        parameter.id
+                    );
+                } else {
+                    assert!(
+                        parameter.choice_values.is_empty(),
+                        "{}: '{}' is not discrete",
+                        spec.display_name,
+                        parameter.id
+                    );
                 }
+                assert!(
+                    parameter
+                        .choice_values
+                        .iter()
+                        .all(|value| value.is_finite()),
+                    "{}: '{}' has a non-finite choice value",
+                    spec.display_name,
+                    parameter.id
+                );
                 assert!(
                     parameter.validate_value(&parameter.default).is_ok(),
                     "{}: '{}' has an invalid default",
@@ -770,6 +1395,11 @@ mod tests {
                 InternalEffectType::Eq,
                 InternalEffectType::Compressor(CompressorMode::Clean),
                 InternalEffectType::Utility,
+                InternalEffectType::TransientShaper,
+                InternalEffectType::Filter,
+                InternalEffectType::Delay,
+                InternalEffectType::Phaser,
+                InternalEffectType::Flanger,
             ]
         );
         assert_eq!(parameter_ids(InternalEffectType::Eq).len(), 32);
@@ -778,19 +1408,93 @@ mod tests {
             10
         );
         assert_eq!(parameter_ids(InternalEffectType::Utility).len(), 7);
+        assert_eq!(parameter_ids(InternalEffectType::TransientShaper).len(), 6);
+        assert_eq!(parameter_ids(InternalEffectType::Filter).len(), 7);
+        assert_eq!(parameter_ids(InternalEffectType::Delay).len(), 11);
+        assert_eq!(parameter_ids(InternalEffectType::Phaser).len(), 10);
+        assert_eq!(parameter_ids(InternalEffectType::Flanger).len(), 9);
         assert!(InternalEffectCatalog::supports_sidechain(
             InternalEffectType::Compressor(CompressorMode::Clean)
         ));
-        assert!(!InternalEffectCatalog::supports_sidechain(
-            InternalEffectType::Eq
-        ));
-        assert!(!InternalEffectCatalog::supports_sidechain(
-            InternalEffectType::Utility
-        ));
+        for effect_type in [
+            InternalEffectType::Eq,
+            InternalEffectType::Utility,
+            InternalEffectType::TransientShaper,
+            InternalEffectType::Filter,
+            InternalEffectType::Delay,
+            InternalEffectType::Phaser,
+            InternalEffectType::Flanger,
+        ] {
+            assert!(!InternalEffectCatalog::supports_sidechain(effect_type));
+        }
         assert_eq!(
             InternalEffectCatalog::display_name(InternalEffectType::Eq),
             "EQ"
         );
+        for (effect_type, name) in [
+            (InternalEffectType::TransientShaper, "Transient Shaper"),
+            (InternalEffectType::Filter, "Filter"),
+            (InternalEffectType::Delay, "Delay"),
+            (InternalEffectType::Phaser, "Phaser"),
+            (InternalEffectType::Flanger, "Flanger"),
+        ] {
+            assert_eq!(InternalEffectCatalog::display_name(effect_type), name);
+        }
+    }
+
+    #[test]
+    fn effect_types_resolve_from_their_kind_and_mode_names() {
+        // Arrange / Act / Assert
+        for spec in InternalEffectCatalog::specs() {
+            let effect_type = spec.effect_type;
+            assert_eq!(
+                InternalEffectType::from_kind_and_mode(
+                    effect_type.kind_name(),
+                    effect_type.mode_name()
+                ),
+                Ok(effect_type)
+            );
+            let kind = effect_type.kind_name();
+            let expected = match effect_type.mode_name() {
+                Some(mode) => format!("{kind}:{mode}"),
+                None => kind.to_owned(),
+            };
+            assert_eq!(effect_type.identifier(), expected);
+        }
+        assert_eq!(
+            InternalEffectType::from_kind_and_mode("compressor", None),
+            Ok(InternalEffectType::Compressor(CompressorMode::Clean))
+        );
+    }
+
+    #[test]
+    fn effect_type_parsing_reports_which_part_is_unregistered() {
+        // Act
+        let unknown_kind = InternalEffectType::from_kind_and_mode("reverb", None).unwrap_err();
+        let unsupported_mode =
+            InternalEffectType::from_kind_and_mode("delay", Some("clean")).unwrap_err();
+        let unknown_mode =
+            InternalEffectType::from_kind_and_mode("compressor", Some("glue")).unwrap_err();
+
+        // Assert
+        let message = unknown_kind.to_string();
+        for kind in [
+            "eq",
+            "compressor",
+            "utility",
+            "transient_shaper",
+            "filter",
+            "delay",
+            "phaser",
+            "flanger",
+        ] {
+            assert!(message.contains(kind), "{message}");
+        }
+        assert_eq!(
+            unsupported_mode.to_string(),
+            "native effect 'delay' has no modes"
+        );
+        assert_eq!(unknown_mode.to_string(), "unknown compressor mode 'glue'");
     }
 
     #[test]
@@ -915,13 +1619,17 @@ mod tests {
         let eq = InternalEffectType::Eq;
         let comp = InternalEffectType::Compressor(CompressorMode::Clean);
         let util = InternalEffectType::Utility;
+        let delay = InternalEffectType::Delay;
+        let phaser = InternalEffectType::Phaser;
 
         assert!(eq.same_kind(eq));
         assert!(comp.same_kind(comp));
         assert!(util.same_kind(util));
+        assert!(delay.same_kind(delay));
         assert!(!eq.same_kind(util));
         assert!(!eq.same_kind(comp));
         assert!(!util.same_kind(comp));
+        assert!(!delay.same_kind(phaser));
     }
 }
 
@@ -945,7 +1653,16 @@ namespace riffra::effects {
 // clang-format off
 
 /// Family of one internal effect.
-enum class InternalEffectKind { eq, compressor, utility };
+enum class InternalEffectKind {
+    eq,
+    compressor,
+    utility,
+    transient_shaper,
+    filter,
+    delay,
+    phaser,
+    flanger,
+};
 
 /// Detection and gain law of the compressor.
 enum class CompressorMode { clean };
@@ -959,7 +1676,7 @@ struct InternalEffectType final {
 };
 
 /// Physical unit of one parameter.
-enum class ParameterUnit { hz, db, ms, percent, ratio, q, discrete, boolean };
+enum class ParameterUnit { hz, db, ms, percent, ratio, q, discrete, boolean, degrees };
 
 /// Mapping between a physical value and the 0..=1 automation value.
 enum class ParameterCurve { linear, log2, discrete };
@@ -967,7 +1684,8 @@ enum class ParameterCurve { linear, log2, discrete };
 /// Contract of one catalog parameter. `defaultValue` is the execution projection
 /// value: physical for numbers, 0 or 1 for booleans, and the label index for
 /// discrete parameters. Labels are the display contract of riffra-core and are
-/// not carried into the engine.
+/// not carried into the engine. `choiceValues` is the physical value of every
+/// label in the same order, empty when the labels carry no numeric meaning.
 struct InternalParameterSpec final {
     std::string_view id;
     std::string_view name;
@@ -977,6 +1695,7 @@ struct InternalParameterSpec final {
     double defaultValue = 0.0;
     ParameterCurve curve = ParameterCurve::linear;
     std::size_t choiceCount = 0;
+    std::span<const double> choiceValues{};
     bool automatable = false;
 };
 
@@ -1018,6 +1737,11 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
                 "InternalEffectKind::compressor"
             }
             InternalEffectType::Utility => "InternalEffectKind::utility",
+            InternalEffectType::TransientShaper => "InternalEffectKind::transient_shaper",
+            InternalEffectType::Filter => "InternalEffectKind::filter",
+            InternalEffectType::Delay => "InternalEffectKind::delay",
+            InternalEffectType::Phaser => "InternalEffectKind::phaser",
+            InternalEffectType::Flanger => "InternalEffectKind::flanger",
         }
     }
 
@@ -1031,6 +1755,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             ParameterUnit::Q => "ParameterUnit::q",
             ParameterUnit::Discrete => "ParameterUnit::discrete",
             ParameterUnit::Bool => "ParameterUnit::boolean",
+            ParameterUnit::Degrees => "ParameterUnit::degrees",
         }
     }
 
@@ -1050,12 +1775,46 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
         }
     }
 
-    fn array_name(effect_type: InternalEffectType) -> &'static str {
+    fn array_name(effect_type: InternalEffectType) -> String {
+        format!("{}Parameters", array_prefix(effect_type))
+    }
+
+    /// Prefix of the parameter and choice-value tables of one effect, in lower
+    /// camel case.
+    fn array_prefix(effect_type: InternalEffectType) -> &'static str {
         match effect_type {
-            InternalEffectType::Eq => "eqParameters",
-            InternalEffectType::Compressor(_) => "compressorCleanParameters",
-            InternalEffectType::Utility => "utilityParameters",
+            InternalEffectType::Eq => "eq",
+            InternalEffectType::Compressor(_) => "compressorClean",
+            InternalEffectType::Utility => "utility",
+            InternalEffectType::TransientShaper => "transientShaper",
+            InternalEffectType::Filter => "filter",
+            InternalEffectType::Delay => "delay",
+            InternalEffectType::Phaser => "phaser",
+            InternalEffectType::Flanger => "flanger",
         }
+    }
+
+    fn choice_values_name(effect_type: InternalEffectType, parameter_id: &str) -> String {
+        let mut name = String::from(array_prefix(effect_type));
+        for part in parameter_id.split('_') {
+            let mut characters = part.chars();
+            if let Some(first) = characters.next() {
+                name.extend(first.to_uppercase());
+                name.push_str(characters.as_str());
+            }
+        }
+        name.push_str("ChoiceValues");
+        name
+    }
+
+    fn choice_values_reference(
+        effect_type: InternalEffectType,
+        parameter: &InternalParameterSpec,
+    ) -> String {
+        if parameter.choice_values.is_empty() {
+            return "{}".to_owned();
+        }
+        choice_values_name(effect_type, &parameter.id)
     }
 
     /// Renders the native catalog header from the Rust catalog.
@@ -1063,6 +1822,24 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
         let specs = InternalEffectCatalog::specs();
         let mut header = String::from(PREAMBLE);
         for spec in specs {
+            for parameter in &spec.parameters {
+                if parameter.choice_values.is_empty() {
+                    continue;
+                }
+                header.push_str(&format!(
+                    "/// {} {} in label order.\ninline constexpr std::array<double, {}> {} {{{{{}}}}};\n",
+                    spec.display_name,
+                    parameter.name,
+                    parameter.choice_values.len(),
+                    choice_values_name(spec.effect_type, &parameter.id),
+                    parameter
+                        .choice_values
+                        .iter()
+                        .map(|value| format!("{value:?}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
             header.push_str(&format!(
                 "/// {} parameters in projection index order.\ninline constexpr std::array<InternalParameterSpec, {}> {} {{{{\n",
                 spec.display_name,
@@ -1071,7 +1848,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             ));
             for parameter in &spec.parameters {
                 header.push_str(&format!(
-                    "    {{\"{}\", \"{}\", {}, {:?}, {:?}, {:?}, {}, {}, {}}},\n",
+                    "    {{\"{}\", \"{}\", {}, {:?}, {:?}, {:?}, {}, {}, {}, {}}},\n",
                     parameter.id,
                     parameter.name,
                     unit(parameter.unit),
@@ -1080,6 +1857,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
                     default_value(parameter),
                     curve(parameter.curve),
                     parameter.choices.len(),
+                    choice_values_reference(spec.effect_type, parameter),
                     parameter.automatable
                 ));
             }

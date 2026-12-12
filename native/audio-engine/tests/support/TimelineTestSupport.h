@@ -119,6 +119,7 @@ public:
         ++beginCount;
         currentRawSamples = 0;
         segmentStartSample = rawBuffer.size();
+        segmentTimelineStart = static_cast<std::int64_t>(timelineStartSample);
         return true;
     }
     void writeAudioTrack(const juce::String& trackId, const float* raw,
@@ -148,7 +149,7 @@ public:
             endTimelineSamples[static_cast<std::size_t>(endCount)] = timelineEndSample;
             segmentRawSamples[static_cast<std::size_t>(endCount)] = currentRawSamples;
         }
-        segmentRanges.emplace_back(segmentStartSample, rawBuffer.size());
+        segmentRanges.push_back({segmentStartSample, rawBuffer.size(), segmentTimelineStart});
         ++endCount;
         return true;
     }
@@ -198,8 +199,7 @@ public:
         return file;
     }
 
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> getRawSegmentRanges(
-        const juce::String&) noexcept override {
+    std::vector<CapturedSegment> getRawSegments(const juce::String&) noexcept override {
         return segmentRanges;
     }
 
@@ -228,8 +228,9 @@ public:
 private:
     juce::File testDirectory;
     std::vector<float> rawBuffer;
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> segmentRanges;
+    std::vector<CapturedSegment> segmentRanges;
     std::uint64_t segmentStartSample = 0;
+    std::int64_t segmentTimelineStart = 0;
 };
 
 class LoopDataCaptureSink final : public ArrangementCaptureSink {
@@ -238,9 +239,10 @@ public:
         : testDirectory(std::move(dir)), fileName(std::move(name)) {}
 
     bool beginAudioTrackCapture(const juce::String&, std::uint64_t,
-                                std::uint64_t) noexcept override {
+                                const std::uint64_t timelineStartSample) noexcept override {
         ++segmentCount;
         segmentStartSample = rawBuffer.size();
+        segmentTimelineStart = static_cast<std::int64_t>(timelineStartSample);
         return true;
     }
     void writeAudioTrack(const juce::String&, const float* raw,
@@ -262,7 +264,7 @@ public:
         return true;
     }
     bool endAudioTrackCapture(const juce::String&, std::uint64_t, std::uint64_t) noexcept override {
-        segmentRanges.emplace_back(segmentStartSample, rawBuffer.size());
+        segmentRanges.push_back({segmentStartSample, rawBuffer.size(), segmentTimelineStart});
         return true;
     }
     void markLoopBoundary(std::uint64_t) noexcept override { ++boundaryCount; }
@@ -297,8 +299,7 @@ public:
         return file;
     }
 
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> getRawSegmentRanges(
-        const juce::String&) noexcept override {
+    std::vector<CapturedSegment> getRawSegments(const juce::String&) noexcept override {
         return segmentRanges;
     }
 
@@ -315,8 +316,9 @@ public:
 private:
     juce::File testDirectory;
     juce::String fileName;
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> segmentRanges;
+    std::vector<CapturedSegment> segmentRanges;
     std::uint64_t segmentStartSample = 0;
+    std::int64_t segmentTimelineStart = 0;
 };
 
 }  // namespace

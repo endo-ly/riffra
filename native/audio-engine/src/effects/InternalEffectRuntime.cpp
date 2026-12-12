@@ -4,6 +4,8 @@
 #include <cmath>
 #include <string_view>
 
+#include "timeline/TimelineTimebase.h"
+
 namespace riffra {
 namespace {
 
@@ -35,15 +37,22 @@ void clearRange(float* const* channels, const int channelCount, const int offset
     return std::string_view(value.toRawUTF8(), static_cast<std::size_t>(value.length())) == id;
 }
 
-void copyInput(const float* const* inputChannels, const int inputChannelCount,
-               float* const* outputChannels, const int channelCount, const int offset,
-               const int count) noexcept {
+/// Channel of a source that serves output `channel`: a mono source feeds both
+/// channels, and an absent source yields null.
+[[nodiscard]] const float* sourceChannel(const float* const* channels, const int channelCount,
+                                         const int channel) noexcept {
+    return channelCount > 0 ? channels[std::min(channel, channelCount - 1)] : nullptr;
+}
+
+/// Copies `count` samples of `sourceChannels` into the output, filling a missing
+/// source with silence.
+void copySource(const float* const* sourceChannels, const int sourceChannelCount,
+                float* const* outputChannels, const int channelCount, const int offset,
+                const int count) noexcept {
     for (auto channel = 0; channel < channelCount; ++channel) {
         auto* const destination = outputChannels[channel];
         if (destination == nullptr) continue;
-        const auto* const source = inputChannelCount > 0
-                                       ? inputChannels[std::min(channel, inputChannelCount - 1)]
-                                       : nullptr;
+        const auto* const source = sourceChannel(sourceChannels, sourceChannelCount, channel);
         if (source != nullptr)
             juce::FloatVectorOperations::copy(destination + offset, source + offset, count);
         else
@@ -55,12 +64,23 @@ void copyInput(const float* const* inputChannels, const int inputChannelCount,
 
 InternalEffectRuntime::InternalEffectRuntime(const NativeEffectSpec& device,
                                              const effects::InternalEffectSpec& catalogSpec,
-                                             const double sampleRate, const int maximumBlockSize)
-    : id(device.id), specification(&catalogSpec) {
+                                             const double sampleRateValue,
+                                             const int maximumBlockSize)
+    : id(device.id), specification(&catalogSpec), sampleRate(std::max(1.0, sampleRateValue)) {
     processor = effects::createProcessor(catalogSpec);
     parameterCount = catalogSpec.parameters.size();
     processor->prepare(sampleRate, maximumBlockSize);
+    latency = std::max(0, processor->latencySamples());
+    if (latency > 0) {
+        // One guard frame keeps the read slot distinct from the slot just written.
+        dryDelayRing.setSize(2, latency + 1, false, true, false);
+        dryDelayRing.clear();
+        delayedDry.setSize(2, maximumBlockSize, false, true, false);
+        delayedDry.clear();
+    }
     wetBuffer.setSize(2, maximumBlockSize, false, true, false);
+    silentInput.setSize(2, maximumBlockSize, false, true, false);
+    silentInput.clear();
     wet.prepare(sampleRate);
     wet.snapTo(device.bypassed ? 0.0 : 1.0);
     wetMix.snapTo(wet.value());
@@ -210,6 +230,48 @@ void InternalEffectRuntime::applyControlGrid(std::span<PluginParameterAutomation
                                   immediateMask);
 }
 
+effects::EffectTransport InternalEffectRuntime::gridPositionAt(
+    const std::int64_t sample, const bool playing,
+    const PluginTransportPosition* transport) const noexcept {
+    effects::EffectTransport position;
+    position.samplePosition = sample;
+    position.playing = playing;
+    if (transport == nullptr) return position;
+    jassert(transport->timebase != nullptr);
+    position.hasTransport = true;
+    const auto& timebase = *transport->timebase;
+    if (sample < 0) {
+        position.bpm = timebase.tempoAt(0);
+        return position;
+    }
+    const auto tick = timebase.sampleToExactTick(sample, sampleRate);
+    position.bpm = timebase.tempoAt(static_cast<std::uint64_t>(tick));
+    position.ppqPosition = tick / static_cast<double>(timebase.ppq);
+    return position;
+}
+
+void InternalEffectRuntime::delayDry(const float* const* inputChannels, const int inputChannelCount,
+                                     const int offset, const int count) noexcept {
+    auto* const* const ring = dryDelayRing.getArrayOfWritePointers();
+    auto* const* const delayed = delayedDry.getArrayOfWritePointers();
+    const auto ringSize = dryDelayRing.getNumSamples();
+    for (auto index = 0; index < count; ++index) {
+        const auto read = dryWriteIndex + 1 == ringSize ? 0 : dryWriteIndex + 1;
+        for (auto channel = 0; channel < 2; ++channel) {
+            const auto* const source = sourceChannel(inputChannels, inputChannelCount, channel);
+            ring[channel][dryWriteIndex] = source != nullptr ? source[offset + index] : 0.0f;
+            delayed[channel][offset + index] = ring[channel][read];
+        }
+        dryWriteIndex = read;
+    }
+}
+
+void InternalEffectRuntime::clearDryDelay() noexcept {
+    dryDelayRing.clear();
+    delayedDry.clear();
+    dryWriteIndex = 0;
+}
+
 void InternalEffectRuntime::process(const float* const* inputChannels, const int inputChannelCount,
                                     const float* const* auxChannels, const int auxChannelCount,
                                     float* const* outputChannels, const int outputChannelCount,
@@ -217,11 +279,15 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
                                     std::span<PluginParameterAutomation> automation,
                                     const std::int64_t timelineSample, const bool playing,
                                     const PluginTransportPosition* transport) noexcept {
-    juce::ignoreUnused(midi, transport);
+    juce::ignoreUnused(midi);
     if (numSamples <= 0 || outputChannels == nullptr || outputChannelCount <= 0) return;
     const juce::ScopedNoDenormals noDenormals;
     const auto channelCount = std::min(2, outputChannelCount);
-    auto* const wetChannels = wetBuffer.getArrayOfWritePointers();
+    auto* const* const wetChannels = wetBuffer.getArrayOfWritePointers();
+    const auto* const* const silentChannels = silentInput.getArrayOfReadPointers();
+    const auto* const* const delayedChannels =
+        latency > 0 ? delayedDry.getArrayOfReadPointers() : inputChannels;
+    const auto dryChannelCount = latency > 0 ? 2 : inputChannelCount;
     auto offset = 0;
     auto phase = gridPhase(timelineSample);
     while (offset < numSamples) {
@@ -234,38 +300,48 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
             wetMix.moveTo(segmentWetEnd, effects::kControlGridSamples);
             applyControlGrid(automation, timelineSample + offset, playing);
         }
+        const auto grid = gridPositionAt(timelineSample + offset, playing, transport);
+        if (latency > 0) delayDry(inputChannels, inputChannelCount, offset, segment);
         const auto fullyWet = segmentWetStart == 1.0 && segmentWetEnd == 1.0;
         const auto fullyDry = segmentWetStart == 0.0 && segmentWetEnd == 0.0;
         float* const* const rendered = fullyWet ? outputChannels : wetChannels;
         const auto renderedChannels = fullyWet ? channelCount : 2;
         auto segmentInput = std::array<const float*, 2>{};
+        auto segmentDry = std::array<const float*, 2>{};
         auto segmentAux = std::array<const float*, 2>{};
         auto segmentOutput = std::array<float*, 2>{};
         for (auto channel = 0; channel < 2; ++channel) {
             segmentOutput[channel] = channel < renderedChannels && rendered[channel] != nullptr
                                          ? rendered[channel] + offset
                                          : nullptr;
-            if (inputChannelCount > 0)
-                segmentInput[channel] =
-                    inputChannels[std::min(channel, inputChannelCount - 1)] + offset;
-            if (auxChannelCount > 0 &&
-                auxChannels[std::min(channel, auxChannelCount - 1)] != nullptr)
-                segmentAux[channel] = auxChannels[std::min(channel, auxChannelCount - 1)] + offset;
+            // A source the block does not have reads as silence.
+            const auto segmentOf = [&](const float* const* channels, const int count) {
+                const auto* const source = sourceChannel(channels, count, channel);
+                return (source != nullptr ? source : silentChannels[channel]) + offset;
+            };
+            segmentInput[channel] = segmentOf(inputChannels, inputChannelCount);
+            segmentDry[channel] = segmentOf(delayedChannels, dryChannelCount);
+            if (auxChannelCount > 0) segmentAux[channel] = segmentOf(auxChannels, auxChannelCount);
         }
         const effects::InternalEffectBlock block{segmentInput.data(),
-                                                 inputChannelCount > 0 ? 2 : 0,
+                                                 segmentDry.data(),
                                                  segmentAux.data(),
                                                  auxChannelCount,
                                                  segmentOutput.data(),
                                                  renderedChannels,
                                                  segment,
-                                                 phase};
+                                                 phase,
+                                                 grid};
         processor->process(block);
-        if (!isFinite(rendered, renderedChannels, offset, segment)) {
+        const auto wetValid = isFinite(rendered, renderedChannels, offset, segment);
+        const auto dryValid =
+            fullyWet || isFinite(delayedChannels, dryChannelCount, offset, segment);
+        if (!wetValid || !dryValid) {
             // A non-finite sample invalidates the processor state, so the whole
             // block is silenced and the processor restarts from rest.
             clearRange(outputChannels, channelCount, 0, numSamples);
             processor->reset();
+            clearDryDelay();
             wet.snapToGoal();
             wetMix.snapTo(wet.value());
             segmentWetStart = wet.value();
@@ -275,19 +351,17 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
             return;
         }
         if (fullyDry) {
-            copyInput(inputChannels, inputChannelCount, outputChannels, channelCount, offset,
-                      segment);
+            copySource(delayedChannels, dryChannelCount, outputChannels, channelCount, offset,
+                       segment);
         } else if (!fullyWet) {
             for (auto index = 0; index < segment; ++index) {
                 const auto mix = static_cast<float>(wetMix.next());
                 for (auto channel = 0; channel < channelCount; ++channel) {
                     auto* const destination = outputChannels[channel];
                     if (destination == nullptr) continue;
-                    const auto* const source =
-                        inputChannelCount > 0
-                            ? inputChannels[std::min(channel, inputChannelCount - 1)]
-                            : nullptr;
-                    const auto dry = source != nullptr ? source[offset + index] : 0.0f;
+                    const auto* const drySource =
+                        sourceChannel(delayedChannels, dryChannelCount, channel);
+                    const auto dry = drySource != nullptr ? drySource[offset + index] : 0.0f;
                     const auto wetSample = wetChannels[std::min(channel, 1)][offset + index];
                     destination[offset + index] = dry + (wetSample - dry) * mix;
                 }
@@ -308,11 +382,25 @@ void InternalEffectRuntime::advanceSilence(const int numSamples) noexcept {
     wetMix.snapTo(wet.value());
     segmentWetStart = wet.value();
     segmentWetEnd = wet.value();
+    if (latency > 0) {
+        if (numSamples >= latency) {
+            dryDelayRing.clear();
+            dryWriteIndex = 0;
+        } else {
+            auto* const* const ring = dryDelayRing.getArrayOfWritePointers();
+            const auto ringSize = dryDelayRing.getNumSamples();
+            for (auto index = 0; index < numSamples; ++index) {
+                for (auto channel = 0; channel < 2; ++channel) ring[channel][dryWriteIndex] = 0.0f;
+                dryWriteIndex = dryWriteIndex + 1 == ringSize ? 0 : dryWriteIndex + 1;
+            }
+        }
+    }
     processor->advanceSilence(numSamples);
 }
 
 void InternalEffectRuntime::reset() noexcept {
     processor->reset();
+    clearDryDelay();
     driven.store(false, std::memory_order_release);
     wet.setGoal(bypassedTarget.load(std::memory_order_acquire) ? 0.0 : 1.0);
     wet.snapToGoal();

@@ -19,21 +19,12 @@ constexpr int kMaximumBlockSize = 512;
 constexpr std::size_t kLength = 24'000;
 constexpr std::size_t kSteadyBegin = 12'000;
 
-InternalEffectTypeSpec utilityType() {
-    return test::projectedType({InternalEffectKind::utility, CompressorMode::clean});
-}
-
-std::vector<double> valuesWith(std::initializer_list<std::pair<const char*, double>> overrides) {
-    auto values = test::defaultValues(utilityType());
-    for (const auto& [id, value] : overrides)
-        values[test::parameterIndex(utilityType(), id)] = value;
-    return values;
-}
+const auto kType = test::effectType(InternalEffectKind::utility);
 
 TEST(UtilityProcessorTest, KeepsAMonoInputBitExactUnderMonoBass) {
-    auto effect =
-        test::makeRuntime(utilityType(), kSampleRate, kMaximumBlockSize,
-                          valuesWith({{"mono_bass_enabled", 1.0}, {"mono_below_hz", 150.0}}));
+    auto effect = test::makeRuntime(
+        kType, kSampleRate, kMaximumBlockSize,
+        test::valuesWith(kType, {{"mono_bass_enabled", 1.0}, {"mono_below_hz", 150.0}}));
     auto input = test::whiteNoise(4096, 0.5, 3U);
     input.right = input.left;
 
@@ -43,9 +34,9 @@ TEST(UtilityProcessorTest, KeepsAMonoInputBitExactUnderMonoBass) {
 }
 
 TEST(UtilityProcessorTest, AttenuatesLowSideContent) {
-    auto effect =
-        test::makeRuntime(utilityType(), kSampleRate, kMaximumBlockSize,
-                          valuesWith({{"mono_bass_enabled", 1.0}, {"mono_below_hz", 150.0}}));
+    auto effect = test::makeRuntime(
+        kType, kSampleRate, kMaximumBlockSize,
+        test::valuesWith(kType, {{"mono_bass_enabled", 1.0}, {"mono_below_hz", 150.0}}));
     const auto input = test::antiPhaseSine(kLength, kSampleRate, 60.0, 0.25);
 
     const auto output = test::render(*effect, input, 256);
@@ -56,8 +47,8 @@ TEST(UtilityProcessorTest, AttenuatesLowSideContent) {
 }
 
 TEST(UtilityProcessorTest, CollapsesTheSideToMonoAtZeroWidth) {
-    auto effect = test::makeRuntime(utilityType(), kSampleRate, kMaximumBlockSize,
-                                    valuesWith({{"width", 0.0}}));
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                    test::valuesWith(kType, {{"width", 0.0}}));
     auto input = test::sine(kLength, kSampleRate, 1000.0, 0.25);
     for (std::size_t index = 0; index < input.right.size(); ++index) input.right[index] *= 0.5f;
 
@@ -73,7 +64,7 @@ TEST(UtilityProcessorTest, CollapsesTheSideToMonoAtZeroWidth) {
 }
 
 TEST(UtilityProcessorTest, PassesThroughAtFullWidth) {
-    auto effect = test::makeRuntime(utilityType(), kSampleRate, kMaximumBlockSize);
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize);
     const auto input = test::whiteNoise(4096, 0.5, 5U);
 
     const auto output = test::render(*effect, input, 256);
@@ -83,8 +74,8 @@ TEST(UtilityProcessorTest, PassesThroughAtFullWidth) {
 
 TEST(UtilityProcessorTest, CrossfadesAPolaritySwitch) {
     constexpr std::size_t kChangeSample = 1280;
-    auto effect = test::makeRuntime(utilityType(), kSampleRate, kMaximumBlockSize);
-    const auto changed = valuesWith({{"invert_left", 1.0}});
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize);
+    const auto changed = test::valuesWith(kType, {{"invert_left", 1.0}});
     const auto input = test::sine(kLength, kSampleRate, 1000.0, 0.5);
 
     auto output = StereoBuffer(kLength);

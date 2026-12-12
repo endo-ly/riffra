@@ -554,6 +554,23 @@ describe('DevicesPanel', () => {
         min: -24,
         max: 24,
       },
+      {
+        index: 4,
+        parameterId: 'stereo_phase_deg',
+        name: 'Stereo Phase',
+        value: 0.5,
+        defaultValue: 0.5,
+        displayValue: '90°',
+        label: '°',
+        automatable: true,
+        discrete: false,
+        stepCount: 0,
+        choices: [],
+        nativeValue: 90,
+        unit: 'degrees',
+        min: 0,
+        max: 180,
+      },
     ];
     const session = defaultSession();
     session.arrangement.tracks = [{ ...structuredClone(track), effects: [nativeEffect] }];
@@ -602,7 +619,7 @@ describe('DevicesPanel', () => {
     expect(api.previewNativeEffectParams).toHaveBeenLastCalledWith(
       owner,
       nativeEffect.id,
-      [0, 120, 1, 0],
+      [0, 120, 1, 0, 90],
     );
     expect(api.setNativeEffectParams).not.toHaveBeenCalled();
 
@@ -614,6 +631,21 @@ describe('DevicesPanel', () => {
     expect(api.setNativeEffectParams).toHaveBeenCalledWith(owner, nativeEffect.id, {
       hpf_hz: 120,
     });
+
+    // Act: drag the degree-valued stereo phase
+    const phase = screen.getByLabelText('Stereo Phase');
+    fireEvent.pointerDown(phase);
+    fireEvent.change(phase, { target: { value: '120' } });
+
+    // Assert: the draft readout attaches the degree sign to the number
+    expect(screen.getByText('120°')).toBeInTheDocument();
+
+    fireEvent.pointerUp(phase);
+    await waitFor(() =>
+      expect(api.setNativeEffectParams).toHaveBeenLastCalledWith(owner, nativeEffect.id, {
+        stereo_phase_deg: 120,
+      }),
+    );
 
     // Act & Assert: discrete and boolean changes commit once through the indexed command
     fireEvent.click(screen.getByRole('switch', { name: 'HPF Enabled' }));

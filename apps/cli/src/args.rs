@@ -45,37 +45,6 @@ fn finite_f64(value: &str) -> Result<f64, String> {
     Ok(parsed)
 }
 
-fn parse_native_effect_type(
-    kind: &str,
-    mode: Option<&str>,
-) -> Result<riffra_core::InternalEffectType, RequestError> {
-    match kind {
-        "eq" | "utility" => {
-            if mode.is_some() {
-                return Err(RequestError::Usage(format!(
-                    "native effect '{kind}' does not accept --native-mode"
-                )));
-            }
-            Ok(if kind == "eq" {
-                riffra_core::InternalEffectType::Eq
-            } else {
-                riffra_core::InternalEffectType::Utility
-            })
-        }
-        "compressor" => match mode.unwrap_or("clean") {
-            "clean" => Ok(riffra_core::InternalEffectType::Compressor(
-                riffra_core::CompressorMode::Clean,
-            )),
-            other => Err(RequestError::Usage(format!(
-                "unknown compressor mode '{other}'"
-            ))),
-        },
-        other => Err(RequestError::Usage(format!(
-            "unknown native effect type '{other}' (expected eq, compressor, or utility)"
-        ))),
-    }
-}
-
 #[derive(Debug, Parser)]
 #[command(
     name = "riffra",
@@ -2248,7 +2217,7 @@ pub struct EffectAddArgs {
         required_unless_present_any = ["plugin_path", "native_type"]
     )]
     pub plugin_id: Option<String>,
-    /// Native effect kind (`eq`, `compressor`, or `utility`).
+    /// Native effect kind from the built-in catalog (e.g. `eq`, `compressor`, or `delay`).
     #[arg(
         long,
         conflicts_with_all = ["plugin_path", "plugin_id"],
@@ -2294,7 +2263,7 @@ pub struct NativeEffectSetArgs {
     /// JSON object mapping catalog parameter IDs to physical values (number, bool, or discrete label).
     #[arg(long)]
     pub params_json: String,
-    /// Optional native effect kind (`eq`, `compressor`, or `utility`) when switching modes.
+    /// Optional native effect kind from the built-in catalog (e.g. `eq`, `compressor`, or `delay`) when switching modes.
     #[arg(long)]
     pub native_type: Option<String>,
     /// Mode of a native effect that supports modes (e.g. `clean` for `compressor`).
@@ -4131,10 +4100,11 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                     .as_deref()
                     .map(|kind| {
                         Ok::<_, RequestError>(NativeEffectAddSpec {
-                            effect_type: parse_native_effect_type(
+                            effect_type: riffra_core::InternalEffectType::from_kind_and_mode(
                                 kind,
                                 args.native_mode.as_deref(),
-                            )?,
+                            )
+                            .map_err(|error| RequestError::Usage(error.to_string()))?,
                             name: args.native_name,
                             params: None,
                         })
@@ -4163,7 +4133,13 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                     let effect_type = args
                         .native_type
                         .as_deref()
-                        .map(|kind| parse_native_effect_type(kind, args.native_mode.as_deref()))
+                        .map(|kind| {
+                            riffra_core::InternalEffectType::from_kind_and_mode(
+                                kind,
+                                args.native_mode.as_deref(),
+                            )
+                            .map_err(|error| RequestError::Usage(error.to_string()))
+                        })
                         .transpose()?;
                     let params: std::collections::BTreeMap<
                         String,
@@ -5313,6 +5289,61 @@ mod tests {
             json!({ "sidechainSendId": "sidechain-send:1" })
         );
         assert_eq!(sidechain_list.name, "mixer.sidechain.list");
+    }
+
+    #[test]
+    fn effect_commands_resolve_native_effect_kinds_from_the_catalog() {
+        // Act
+        let add = wire(
+            Cli::try_parse_from([
+                "riffra",
+                "effect",
+                "add",
+                "--track-id",
+                "track:1",
+                "--native-type",
+                "delay",
+            ])
+            .unwrap(),
+        );
+        let set = wire(
+            Cli::try_parse_from([
+                "riffra",
+                "effect",
+                "native",
+                "set",
+                "--master",
+                "--device-id",
+                "device:1",
+                "--native-type",
+                "delay",
+                "--params-json",
+                r#"{"mix":50}"#,
+            ])
+            .unwrap(),
+        );
+        let unsupported_mode = Cli::try_parse_from([
+            "riffra",
+            "effect",
+            "add",
+            "--track-id",
+            "track:1",
+            "--native-type",
+            "delay",
+            "--native-mode",
+            "clean",
+        ])
+        .unwrap()
+        .request();
+
+        // Assert
+        assert_eq!(
+            add.params["native"],
+            json!({"effectType": {"kind": "delay"}, "name": null, "params": null})
+        );
+        assert_eq!(set.params["effectType"], json!({"kind": "delay"}));
+        assert_eq!(set.params["params"], json!({"mix": 50.0}));
+        assert!(matches!(unsupported_mode, Err(RequestError::Usage(_))));
     }
 
     #[test]

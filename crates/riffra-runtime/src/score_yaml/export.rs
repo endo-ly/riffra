@@ -1327,33 +1327,63 @@ mod tests {
         assert_eq!(first.files, second.files, "bundled files are deterministic");
     }
 
-    const NATIVE_EFFECT_SCORE: &str = r#"{
-        "meta":{"title":"Native","bpm":120,"meter":"4/4","tuning":"12edo"},
-        "form":[{"section":"verse","bars":2,"tonic":"C","scale":"ionian"}],
-        "sections":{"verse":{"lines":{"main":{"instrument":"lead","melody":"line"}}}},
-        "melodies":{"line":["1:16","1:16"]},
-        "instruments":{
-            "lead":{
-                "source":{"vst3":{"plugin":"Synth"}},
-                "effects":[
-                    {"id":"vocal-eq","native":{"type":"eq","params":{
-                        "hpf_enabled":true,"hpf_slope":12,"band2_gain_db":-2.5,
-                        "band5_type":"high_shelf"}}},
-                    {"id":"vocal-comp","native":{"type":"compressor","mode":"clean","params":{
-                        "detector":"rms","threshold_db":-18,"ratio":3.5,"mix":85}}},
-                    {"id":"bass-util","native":{"type":"utility","params":{
-                        "width":120,"mono_bass_enabled":true}},"bypassed":true}
-                ]
-            }
-        },
-        "mix":{"automation":[
-            {"target":{"effect":{"instrument":"lead","id":"vocal-comp"},
-             "parameter":"threshold_db"},
-             "section":"verse",
-             "points":[{"at":{"bar":1,"step":1},"value":-18},
-                       {"at":{"bar":2,"step":9},"value":-8}]}
-        ]}
-    }"#;
+    const NATIVE_EFFECT_SCORE: &str = r#"meta: {title: Native, bpm: 120, meter: 4/4, tuning: 12edo}
+form:
+  - {section: verse, bars: 2, tonic: C, scale: ionian}
+sections:
+  verse:
+    lines: {main: {instrument: lead, melody: line}}
+melodies:
+  line: ["1:16", "1:16"]
+instruments:
+  lead:
+    source: {vst3: {plugin: Synth}}
+    effects:
+      - id: vocal-eq
+        native:
+          type: eq
+          params: {hpf_enabled: true, hpf_slope: 12, band2_gain_db: -2.5, band5_type: high_shelf}
+      - id: vocal-comp
+        native:
+          type: compressor
+          mode: clean
+          params: {detector: rms, threshold_db: -18, ratio: 3.5, mix: 85}
+      - id: bass-util
+        native: {type: utility, params: {width: 120, mono_bass_enabled: true}}
+        bypassed: true
+      - id: snare-punch
+        native:
+          type: transient_shaper
+          params: {attack: 35, sustain: -20}
+      - id: pad-sweep
+        native:
+          type: filter
+          params: {filter_type: low_pass, slope: 24, cutoff_hz: 1200, resonance: 35, drive_db: 6}
+      - id: vocal-delay
+        native:
+          type: delay
+          params: {routing: ping_pong, sync: true, note_division: 1/8d, feedback: 40, hp_hz: 250, lp_hz: 4500, ducking: 55, mix: 25}
+      - id: ep-phaser
+        native:
+          type: phaser
+          params: {stages: 6, sync: true, note_division: 2/1, depth: 65, stereo_phase_deg: 90, feedback: 35, mix: 50}
+      - id: synth-flanger
+        native:
+          type: flanger
+          params: {delay_ms: 2.5, rate_hz: 0.25, depth: 60, feedback: 45, stereo_phase_deg: 90, mix: 45}
+mix:
+  automation:
+    - target: {effect: {instrument: lead, id: vocal-comp}, parameter: threshold_db}
+      section: verse
+      points:
+        - {at: {bar: 1, step: 1}, value: -18}
+        - {at: {bar: 2, step: 9}, value: -8}
+    - target: {effect: {instrument: lead, id: ep-phaser}, parameter: stereo_phase_deg}
+      section: verse
+      points:
+        - {at: {bar: 1, step: 1}, value: 0}
+        - {at: {bar: 2, step: 9}, value: 180}
+"#;
 
     #[test]
     fn native_effects_and_their_automation_round_trip_in_physical_values() {
@@ -1368,7 +1398,7 @@ mod tests {
             catalog,
         );
         let imported_effects = &session.arrangement.tracks[0].effects;
-        assert_eq!(imported_effects.len(), 3);
+        assert_eq!(imported_effects.len(), 8);
         let eq = imported_effects[0].as_internal().unwrap();
         assert_eq!(
             eq.params["hpf_slope"],
@@ -1383,6 +1413,30 @@ mod tests {
             riffra_core::InternalParamValue::Choice("rms".into())
         );
         assert!(imported_effects[2].bypassed);
+        assert_eq!(
+            imported_effects[4].as_internal().unwrap().params["slope"],
+            riffra_core::InternalParamValue::Choice("24".into()),
+            "a numeric slope names its label"
+        );
+        let delay = imported_effects[5].as_internal().unwrap();
+        assert_eq!(
+            delay.params["note_division"],
+            riffra_core::InternalParamValue::Choice("1/8d".into())
+        );
+        assert_eq!(
+            delay.params["routing"],
+            riffra_core::InternalParamValue::Choice("ping_pong".into())
+        );
+        let phaser = imported_effects[6].as_internal().unwrap();
+        assert_eq!(
+            phaser.params["stages"],
+            riffra_core::InternalParamValue::Choice("6".into()),
+            "a numeric stage count names its label"
+        );
+        assert_eq!(
+            phaser.params["stereo_phase_deg"],
+            riffra_core::InternalParamValue::Number(90.0)
+        );
 
         // Act
         let first = exported(&session, &root, catalog);
@@ -1411,24 +1465,56 @@ mod tests {
         assert_eq!(declarations[2]["bypassed"], true);
         assert_eq!(declarations[2]["native"]["type"], "utility");
         assert_eq!(declarations[2]["native"]["params"]["width"], 120.0);
+        for (index, kind) in [
+            (3, "transient_shaper"),
+            (4, "filter"),
+            (5, "delay"),
+            (6, "phaser"),
+            (7, "flanger"),
+        ] {
+            assert_eq!(declarations[index]["native"]["type"], kind);
+        }
+        assert_eq!(declarations[3]["native"]["params"]["attack"], 35.0);
+        assert_eq!(declarations[4]["native"]["params"]["cutoff_hz"], 1200.0);
+        assert!(
+            declarations[4]["native"]["params"].get("slope").is_none(),
+            "a declared default is omitted: {}",
+            declarations[4]
+        );
+        assert_eq!(declarations[5]["native"]["params"]["note_division"], "1/8d");
+        assert_eq!(declarations[5]["native"]["params"]["routing"], "ping_pong");
+        assert_eq!(declarations[6]["native"]["params"]["note_division"], "2/1");
+        assert_eq!(declarations[6]["native"]["params"]["sync"], true);
+        assert_eq!(declarations[7]["native"]["params"]["rate_hz"], 0.25);
 
         // Assert: automation returns to the parameter's physical unit
         let lanes = document["mix"]["automation"]
             .as_array()
-            .expect("the lane is exported");
-        let lane = lanes
-            .iter()
-            .find(|lane| lane["target"].get("effect").is_some())
-            .expect("the native effect lane is exported");
-        assert_eq!(lane["target"]["parameter"], "threshold_db");
-        assert_eq!(lane["target"]["effect"]["id"], declarations[1]["id"]);
-        let values = lane["points"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|point| point["value"].as_f64().unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(values, [-18.0, -8.0]);
+            .expect("the lanes are exported");
+        let lane = |parameter: &str| {
+            lanes
+                .iter()
+                .find(|lane| lane["target"]["parameter"] == parameter)
+                .unwrap_or_else(|| panic!("the {parameter} lane is exported"))
+        };
+        let physical = |lane: &Value| {
+            lane["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|point| point["value"].as_f64().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            lane("threshold_db")["target"]["effect"]["id"],
+            declarations[1]["id"]
+        );
+        assert_eq!(physical(lane("threshold_db")), [-18.0, -8.0]);
+        assert_eq!(
+            lane("stereo_phase_deg")["target"]["effect"]["id"],
+            declarations[6]["id"]
+        );
+        assert_eq!(physical(lane("stereo_phase_deg")), [0.0, 180.0]);
 
         // Assert: importing the exported Score restores the same targets and
         // normalized automation values
@@ -1453,39 +1539,36 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(states(&imported), states(&session));
-        let lane = session
-            .arrangement
-            .automation_lanes
-            .iter()
-            .find(|lane| {
-                matches!(
-                    lane.target,
-                    riffra_core::AutomationTarget::DeviceParameter { .. }
-                )
-            })
-            .expect("the native effect lane is imported");
-        let reimported = imported
-            .arrangement
-            .automation_lanes
-            .iter()
-            .find(|candidate| {
-                matches!(
-                    &candidate.target,
-                    riffra_core::AutomationTarget::DeviceParameter {
-                        parameter_id,
-                        ..
-                    } if parameter_id == "threshold_db"
-                )
-            })
-            .expect("the native effect lane round trips");
-        assert_eq!(lane.points.len(), reimported.points.len());
-        for (point, reimported) in lane.points.iter().zip(&reimported.points) {
-            assert!(
-                (point.value - reimported.value).abs() < 1e-9,
-                "{} became {}",
-                point.value,
-                reimported.value
-            );
+        let normalized = |session: &CreativeSession, parameter: &str| {
+            session
+                .arrangement
+                .automation_lanes
+                .iter()
+                .find_map(|lane| match &lane.target {
+                    riffra_core::AutomationTarget::DeviceParameter { parameter_id, .. }
+                        if parameter_id == parameter =>
+                    {
+                        Some(
+                            lane.points
+                                .iter()
+                                .map(|point| point.value)
+                                .collect::<Vec<_>>(),
+                        )
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("the {parameter} lane is imported"))
+        };
+        for parameter in ["threshold_db", "stereo_phase_deg"] {
+            let original = normalized(&session, parameter);
+            let restored = normalized(&imported, parameter);
+            assert_eq!(original.len(), restored.len());
+            for (original, restored) in original.iter().zip(&restored) {
+                assert!(
+                    (original - restored).abs() < 1e-9,
+                    "{parameter}: {original} became {restored}"
+                );
+            }
         }
         let second = plan(
             &imported,

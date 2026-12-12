@@ -38,6 +38,16 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
             return {"threshold_db", -36.0};
         case InternalEffectKindSpec::utility:
             return {"width", 0.0};
+        case InternalEffectKindSpec::transient_shaper:
+            return {"output_db", 12.0};
+        case InternalEffectKindSpec::filter:
+            return {"cutoff_hz", 300.0};
+        case InternalEffectKindSpec::delay:
+            return {"ducking", 100.0};
+        case InternalEffectKindSpec::phaser:
+            return {"rate_hz", 5.0};
+        case InternalEffectKindSpec::flanger:
+            return {"depth", 100.0};
     }
     return {};
 }
@@ -62,25 +72,28 @@ TEST(InternalEffectSmokeTest, StaysFiniteAndBoundedOnEverySignal) {
 
 TEST(InternalEffectSmokeTest, RecoversFromANonFiniteInput) {
     for (const auto& type : effectTypes()) {
-        SCOPED_TRACE(test::effectName(type));
-        auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
-        auto poisoned = test::sine(512, kSampleRate, 1000.0, 0.5);
-        poisoned.left[10] = std::numeric_limits<float>::quiet_NaN();
-        poisoned.right[10] = std::numeric_limits<float>::infinity();
+        for (const auto bypassed : {false, true}) {
+            SCOPED_TRACE(test::effectName(type));
+            SCOPED_TRACE(bypassed);
+            auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize, {}, bypassed);
+            auto poisoned = test::sine(512, kSampleRate, 1000.0, 0.5);
+            poisoned.left[10] = std::numeric_limits<float>::quiet_NaN();
+            poisoned.right[10] = std::numeric_limits<float>::infinity();
 
-        const auto broken = test::render(*effect, poisoned, 256);
-        const auto recovered =
-            test::render(*effect, test::sine(4096, kSampleRate, 1000.0, 0.5), 256);
+            const auto broken = test::render(*effect, poisoned, 256);
+            const auto recovered =
+                test::render(*effect, test::sine(4096, kSampleRate, 1000.0, 0.5), 256);
 
-        EXPECT_TRUE(recovered.isFinite());
-        // The block that carried the poisoned sample is silenced entirely.
-        for (std::size_t index = 0; index < 256; ++index) {
-            EXPECT_EQ(broken.left[index], 0.0f);
-            EXPECT_EQ(broken.right[index], 0.0f);
+            EXPECT_TRUE(recovered.isFinite());
+            // The block that carried the poisoned sample is silenced entirely.
+            for (std::size_t index = 0; index < 256; ++index) {
+                EXPECT_EQ(broken.left[index], 0.0f);
+                EXPECT_EQ(broken.right[index], 0.0f);
+            }
+            for (std::size_t index = 256; index < broken.size(); ++index)
+                EXPECT_TRUE(std::isfinite(broken.left[index]));
+            EXPECT_GT(recovered.peak(), 0.0f);
         }
-        for (std::size_t index = 256; index < broken.size(); ++index)
-            EXPECT_TRUE(std::isfinite(broken.left[index]));
-        EXPECT_GT(recovered.peak(), 0.0f);
     }
 }
 
@@ -112,13 +125,15 @@ TEST(InternalEffectSmokeTest, IsDeterministicAfterReset) {
 }
 
 TEST(InternalEffectSmokeTest, DoesNotDependOnTheBlockSize) {
+    const TimelineTimebase timebase;
     for (const auto& type : effectTypes()) {
         SCOPED_TRACE(test::effectName(type));
         const auto input = test::sine(8192, kSampleRate, 1000.0, 0.5);
+        const auto transport = test::timelineTransport(timebase, kSampleRate, 0, true);
         auto small = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
         auto large = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
-        const auto fine = test::render(*small, input, 64);
-        const auto coarse = test::render(*large, input, 512);
+        const auto fine = test::render(*small, input, 64, {}, 0, &transport);
+        const auto coarse = test::render(*large, input, 512, {}, 0, &transport);
         EXPECT_LT(test::maximumDifference(fine, coarse), 1.0e-5);
     }
 }
@@ -217,16 +232,18 @@ TEST(InternalEffectSmokeTest, CrossfadesBypassTogglesToDryAndBack) {
                       output.right.begin() + static_cast<std::ptrdiff_t>(offset));
         }
 
-        // After the 15 ms bypass crossfade settles, the output matches dry input bit-for-bit.
+        // After the 15 ms bypass crossfade settles, the output matches the dry
+        // input bit-for-bit, delayed by the latency the effect reports.
+        const auto latency = static_cast<std::size_t>(std::max(0, effect->latencySamples()));
         for (std::size_t index = kBypassSample + 1024; index < kUnbypassSample; ++index) {
-            EXPECT_EQ(output.left[index], input.left[index]);
-            EXPECT_EQ(output.right[index], input.right[index]);
+            EXPECT_EQ(output.left[index], input.left[index - latency]);
+            EXPECT_EQ(output.right[index], input.right[index - latency]);
         }
         // After unbypassing settles, the wet processing returns.
         auto wetDifference = 0.0f;
-        for (std::size_t index = kUnbypassSample + 1024; index < kLength; ++index)
+        for (std::size_t index = kUnbypassSample + 1024 + latency; index < kLength; ++index)
             wetDifference =
-                std::max(wetDifference, std::abs(output.left[index] - input.left[index]));
+                std::max(wetDifference, std::abs(output.left[index] - input.left[index - latency]));
         EXPECT_GT(wetDifference, 0.05f);
         const auto residual =
             test::residualPeakAbove(output.left, kSampleRate, 4000.0, kBypassSample, kLength);

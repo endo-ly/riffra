@@ -58,6 +58,22 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     EXPECT_EQ(std::get<Vst3EffectSpec>(full.graph.mixer.masterEffects[0]).state.stateData,
               "master-state");
     EXPECT_EQ(full.graph.tracks[1].instrument->index(), 1u);
+    const auto& internalEffects = full.graph.tracks[2].effects;
+    ASSERT_EQ(internalEffects.size(), 7u);
+    const auto internalKind = [&internalEffects](const std::size_t index) {
+        return std::get<NativeEffectSpec>(internalEffects[index]).effectType.kind;
+    };
+    EXPECT_EQ(internalKind(1), InternalEffectKindSpec::compressor);
+    EXPECT_TRUE(std::get<NativeEffectSpec>(internalEffects[1]).bypassed);
+    EXPECT_EQ(std::get<NativeEffectSpec>(internalEffects[1]).parameterValues.size(), 10u);
+    EXPECT_EQ(internalKind(2), InternalEffectKindSpec::transient_shaper);
+    EXPECT_EQ(internalKind(3), InternalEffectKindSpec::filter);
+    EXPECT_EQ(internalKind(4), InternalEffectKindSpec::delay);
+    EXPECT_TRUE(std::get<NativeEffectSpec>(internalEffects[4]).bypassed);
+    EXPECT_EQ(internalKind(5), InternalEffectKindSpec::phaser);
+    EXPECT_EQ(internalKind(6), InternalEffectKindSpec::flanger);
+    EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[4]), "internal:delay");
+    EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[1]), "internal:compressor:clean");
     EXPECT_EQ(full.graph.tracks[0].kind, TrackKindSpec::audio);
     EXPECT_EQ(full.graph.tracks[1].kind, TrackKindSpec::instrument);
     EXPECT_TRUE(full.graph.tracks[0].monitorInput);

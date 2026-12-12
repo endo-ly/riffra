@@ -89,8 +89,7 @@ public:
                          std::uint64_t startTimelineSample,
                          std::uint64_t endTimelineSample) noexcept override;
     juce::File prepareRawForReading(const juce::String& trackId) noexcept override;
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> getRawSegmentRanges(
-        const juce::String& trackId) noexcept override;
+    std::vector<CapturedSegment> getRawSegments(const juce::String& trackId) noexcept override;
     bool writeProcessedAudioTrackOffline(const juce::String& trackId, const float* const* processed,
                                          int sampleCount, int timeoutMs) noexcept override;
     void writeSidechain(const juce::String& trackId, const juce::String& deviceId,

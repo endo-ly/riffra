@@ -72,11 +72,11 @@ public:
                  std::span<PluginParameterAutomation> automation, std::int64_t timelineSample,
                  bool playing, const PluginTransportPosition* transport) noexcept override;
 
-    [[nodiscard]] int latencySamples() const noexcept override {
-        return processor->latencySamples();
-    }
+    [[nodiscard]] int latencySamples() const noexcept override { return latency; }
     [[nodiscard]] int tailSamples() const noexcept override { return processor->tailSamples(); }
-    [[nodiscard]] bool hasPendingActivity() const noexcept override { return false; }
+    [[nodiscard]] bool hasPendingActivity() const noexcept override {
+        return processor->hasPendingActivity();
+    }
     [[nodiscard]] PluginSidechainCapability sidechainCapability() const noexcept override;
     [[nodiscard]] bool reportsGainReduction() const noexcept override {
         return specification->type.kind == effects::InternalEffectKind::compressor;
@@ -92,11 +92,24 @@ private:
         const juce::String& parameterId) const noexcept;
     void applyControlGrid(std::span<PluginParameterAutomation> automation,
                           std::int64_t timelineSample, bool playing) noexcept;
+    [[nodiscard]] effects::EffectTransport gridPositionAt(
+        std::int64_t sample, bool playing, const PluginTransportPosition* transport) const noexcept;
+    /// Fills the delayed dry signal of `count` samples and advances the dry ring.
+    void delayDry(const float* const* inputChannels, int inputChannelCount, int offset,
+                  int count) noexcept;
+    void clearDryDelay() noexcept;
 
     juce::String id;
     const effects::InternalEffectSpec* specification = nullptr;
     std::unique_ptr<effects::InternalEffectProcessor> processor;
+    double sampleRate = 48000.0;
+    int latency = 0;
     juce::AudioBuffer<float> wetBuffer;
+    /// Silent channel pair that stands in for a source the block does not have.
+    juce::AudioBuffer<float> silentInput;
+    juce::AudioBuffer<float> dryDelayRing;
+    juce::AudioBuffer<float> delayedDry;
+    int dryWriteIndex = 0;
     std::array<std::atomic<double>, effects::kMaximumInternalParameters> projections{};
     std::array<AutomationPreviewValue, effects::kMaximumInternalParameters> automationPreview{};
     std::size_t parameterCount = 0;

@@ -7,13 +7,17 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <numbers>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "effects/InternalEffectRuntime.h"
+#include "plugins/PluginTransportPosition.h"
+#include "timeline/TimelineTimebase.h"
 
 namespace riffra::effects::test {
 
@@ -30,6 +34,21 @@ namespace riffra::effects::test {
         case InternalEffectKind::utility:
             projected.kind = InternalEffectKindSpec::utility;
             break;
+        case InternalEffectKind::transient_shaper:
+            projected.kind = InternalEffectKindSpec::transient_shaper;
+            break;
+        case InternalEffectKind::filter:
+            projected.kind = InternalEffectKindSpec::filter;
+            break;
+        case InternalEffectKind::delay:
+            projected.kind = InternalEffectKindSpec::delay;
+            break;
+        case InternalEffectKind::phaser:
+            projected.kind = InternalEffectKindSpec::phaser;
+            break;
+        case InternalEffectKind::flanger:
+            projected.kind = InternalEffectKindSpec::flanger;
+            break;
     }
     projected.mode = CompressorModeSpec::clean;
     return projected;
@@ -43,6 +62,11 @@ namespace riffra::effects::test {
     return types;
 }
 
+/// Catalog identity of one catalog kind, in projection form.
+[[nodiscard]] inline InternalEffectTypeSpec effectType(const InternalEffectKind kind) {
+    return projectedType({kind, CompressorMode::clean});
+}
+
 [[nodiscard]] inline std::string effectName(const InternalEffectTypeSpec& type) {
     switch (type.kind) {
         case InternalEffectKindSpec::eq:
@@ -51,6 +75,16 @@ namespace riffra::effects::test {
             return "compressor";
         case InternalEffectKindSpec::utility:
             return "utility";
+        case InternalEffectKindSpec::transient_shaper:
+            return "transient_shaper";
+        case InternalEffectKindSpec::filter:
+            return "filter";
+        case InternalEffectKindSpec::delay:
+            return "delay";
+        case InternalEffectKindSpec::phaser:
+            return "phaser";
+        case InternalEffectKindSpec::flanger:
+            return "flanger";
     }
     return {};
 }
@@ -79,6 +113,25 @@ namespace riffra::effects::test {
     return catalog.parameters.size();
 }
 
+/// Projection value that selects the choice carrying `value`.
+[[nodiscard]] inline double choiceForValue(const InternalEffectTypeSpec& type,
+                                           const std::string& id, const double value) {
+    const auto& parameter = effectSpec(type).parameters[parameterIndex(type, id)];
+    for (std::size_t index = 0; index < parameter.choiceCount; ++index)
+        if (parameter.choiceValues[index] == value) return static_cast<double>(index);
+    jassert(false);
+    return 0.0;
+}
+
+/// Projection values of one catalog identity with parameter overrides applied.
+[[nodiscard]] inline std::vector<double> valuesWith(
+    const InternalEffectTypeSpec& type,
+    const std::initializer_list<std::pair<const char*, double>> overrides) {
+    auto values = defaultValues(type);
+    for (const auto& [id, value] : overrides) values[parameterIndex(type, id)] = value;
+    return values;
+}
+
 [[nodiscard]] inline NativeEffectSpec nativeEffect(const juce::String& id,
                                                    const InternalEffectTypeSpec& type,
                                                    std::vector<double> values,
@@ -88,11 +141,12 @@ namespace riffra::effects::test {
 
 [[nodiscard]] inline std::unique_ptr<InternalEffectRuntime> makeRuntime(
     const InternalEffectTypeSpec& type, const double sampleRate, const int maximumBlockSize,
-    std::vector<double> values = {}) {
+    std::vector<double> values = {}, const bool bypassed = false) {
     if (values.empty()) values = defaultValues(type);
     juce::String error;
     auto runtime = InternalEffectRuntime::create(
-        nativeEffect("effect:test", type, std::move(values)), sampleRate, maximumBlockSize, error);
+        nativeEffect("effect:test", type, std::move(values), bypassed), sampleRate,
+        maximumBlockSize, error);
     jassert(runtime != nullptr && error.isEmpty());
     return runtime;
 }
@@ -121,6 +175,25 @@ struct StereoBuffer final {
 };
 
 [[nodiscard]] inline StereoBuffer silence(const std::size_t size) { return StereoBuffer(size); }
+
+/// One range of a buffer, copied out.
+[[nodiscard]] inline StereoBuffer take(const StereoBuffer& source, const std::size_t offset,
+                                       const std::size_t count) {
+    StereoBuffer result(count);
+    std::copy_n(source.left.begin() + static_cast<std::ptrdiff_t>(offset), count,
+                result.left.begin());
+    std::copy_n(source.right.begin() + static_cast<std::ptrdiff_t>(offset), count,
+                result.right.begin());
+    return result;
+}
+
+/// Writes a whole buffer into a range of a larger one.
+inline void place(const StereoBuffer& source, StereoBuffer& destination, const std::size_t offset) {
+    std::copy(source.left.begin(), source.left.end(),
+              destination.left.begin() + static_cast<std::ptrdiff_t>(offset));
+    std::copy(source.right.begin(), source.right.end(),
+              destination.right.begin() + static_cast<std::ptrdiff_t>(offset));
+}
 
 /// Identical sine on both channels.
 [[nodiscard]] inline StereoBuffer sine(const std::size_t size, const double sampleRate,
@@ -166,11 +239,20 @@ struct StereoBuffer final {
     return buffer;
 }
 
+/// Transport of one sample on a prepared timeline.
+[[nodiscard]] inline PluginTransportPosition timelineTransport(const TimelineTimebase& timebase,
+                                                               const double sampleRate,
+                                                               const std::int64_t sample,
+                                                               const bool playing) {
+    return timebase.transportAt(sample, sampleRate, playing, false, false, 0.0, 0.0);
+}
+
 /// Renders `input` through one effect in blocks of `blockSize`.
 [[nodiscard]] inline StereoBuffer render(InternalEffectRuntime& effect, const StereoBuffer& input,
                                          const int blockSize,
                                          const std::span<PluginParameterAutomation> automation = {},
-                                         const std::int64_t startSample = 0) {
+                                         const std::int64_t startSample = 0,
+                                         const PluginTransportPosition* transport = nullptr) {
     StereoBuffer output(input.size());
     const auto renderRange = [&](const std::size_t from, const std::size_t to) {
         for (auto offset = from; offset < to;) {
@@ -181,7 +263,7 @@ struct StereoBuffer final {
                                                 output.right.data() + offset};
             effect.process(inputs.data(), 2, nullptr, 0, outputs.data(), 2, count, nullptr,
                            automation, startSample + static_cast<std::int64_t>(offset), true,
-                           nullptr);
+                           transport);
             offset += static_cast<std::size_t>(count);
         }
     };

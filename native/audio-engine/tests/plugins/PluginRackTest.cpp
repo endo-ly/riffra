@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "support/TestAudioProcessor.h"
+#include "timeline/TimelineTimebase.h"
 
 namespace riffra {
 namespace {
@@ -64,8 +65,9 @@ TEST(PluginRackTest, SendsTransportAndStoppedBlockToProcessor) {
     ASSERT_NE(rack, nullptr) << error;
     std::array<float, kBlockSize> left{}, right{};
     const std::array<float*, 2> outputs{left.data(), right.data()};
-    PluginTransportPosition position{48'000, 48'000.0, 2.0,   90.0, 0.0, 3,
-                                     4,      true,     false, true, 0.0, 6.0};
+    const TimelineTimebase timebase;
+    PluginTransportPosition position{48'000, 48'000.0, 2.0,  90.0, 0.0, 3,        4,
+                                     true,   false,    true, 0.0,  6.0, &timebase};
     rack->process(nullptr, 0, nullptr, 0, outputs.data(), 2, kBlockSize, nullptr, {},
                   position.samplePosition, true, &position);
     ASSERT_TRUE(trace.position.hasValue());

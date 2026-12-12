@@ -109,8 +109,14 @@ target_sources(riffra-engine-core PRIVATE
   src/automation/MixAutomation.h
   src/effects/CompressorProcessor.cpp
   src/effects/CompressorProcessor.h
+  src/effects/DelayProcessor.cpp
+  src/effects/DelayProcessor.h
   src/effects/EqProcessor.cpp
   src/effects/EqProcessor.h
+  src/effects/FilterProcessor.cpp
+  src/effects/FilterProcessor.h
+  src/effects/FlangerProcessor.cpp
+  src/effects/FlangerProcessor.h
   src/effects/InternalDspPrimitives.h
   src/effects/InternalEffectCatalog.h
   src/effects/InternalEffectProcessor.h
@@ -118,6 +124,10 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/InternalEffectRegistry.h
   src/effects/InternalEffectRuntime.cpp
   src/effects/InternalEffectRuntime.h
+  src/effects/PhaserProcessor.cpp
+  src/effects/PhaserProcessor.h
+  src/effects/TransientShaperProcessor.cpp
+  src/effects/TransientShaperProcessor.h
   src/effects/UtilityProcessor.cpp
   src/effects/UtilityProcessor.h
   src/plugins/FaultInjection.cpp
@@ -549,9 +559,15 @@ if(BUILD_TESTING)
     tests/contract/SidecarMessageFixtureTest.cpp
     tests/device/AudioDeviceControllerTest.cpp
     tests/effects/CompressorProcessorTest.cpp
+    tests/effects/DelayProcessorTest.cpp
     tests/effects/EqProcessorTest.cpp
+    tests/effects/FilterProcessorTest.cpp
+    tests/effects/FlangerProcessorTest.cpp
+    tests/effects/InternalDspPrimitivesTest.cpp
     tests/effects/InternalEffectIntegrationTest.cpp
     tests/effects/InternalEffectSmokeTest.cpp
+    tests/effects/PhaserProcessorTest.cpp
+    tests/effects/TransientShaperProcessorTest.cpp
     tests/effects/UtilityProcessorTest.cpp
     tests/device/AudioDeviceServiceTest.cpp
     tests/device/MidiInputServiceTest.cpp

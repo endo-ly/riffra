@@ -287,7 +287,7 @@ riffra --data-root ./riffra-data music harmony realize --clip-id midi-clip:01j..
 
 EffectとDeviceのOwnerは `--track-id`、`--bus-id`、`--master` のいずれか1つで指定する。Master・BusにはEffectsだけを追加できる。
 
-VST3 Effectの候補は `plugin catalog list` で確認し、`effect add` でEffect Chainの末尾へ追加する。内蔵エフェクトは `effect add --native-type <eq|compressor|utility>`（任意で `--native-mode`・`--native-name`）で追加し、物理単位での一括編集は `effect native set --device-id <d> --params-json '{...}'`（または `session apply` の `effect.native.set`）で行う。新しいDevice IDは応答の `createdEntityIds.devices` に入る。Chain内の順序・Bypass・公開Presetは `effect reorder`、`device bypass`、`plugin preset` で扱う。
+VST3 Effectの候補は `plugin catalog list` で確認し、`effect add` でEffect Chainの末尾へ追加する。内蔵エフェクトは `effect add --native-type <kind>`（任意で `--native-mode`・`--native-name`）で追加し、`kind` は `eq`・`compressor`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`。物理単位での一括編集は `effect native set --device-id <d> --params-json '{...}'`（または `session apply` の `effect.native.set`）で行う。新しいDevice IDは応答の `createdEntityIds.devices` に入る。Chain内の順序・Bypass・公開Presetは `effect reorder`、`device bypass`、`plugin preset` で扱う。
 
 `--plugin-id` は現在のDataRootのCatalogにあるValidated・Role一致のPluginへ解決され、解決後のパスがProjectへ保存される。IDはインストールパスに依存するため、別PCへ持ち運べる識別子ではない。Standaloneではパスだけを登録し、実体のロードはRuntimeが行う。
 

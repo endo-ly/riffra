@@ -110,7 +110,16 @@ struct Vst3EffectSpec final {
 };
 
 /// Family of a native effect.
-enum class InternalEffectKindSpec { eq, compressor, utility };
+enum class InternalEffectKindSpec {
+    eq,
+    compressor,
+    utility,
+    transient_shaper,
+    filter,
+    delay,
+    phaser,
+    flanger,
+};
 
 /// Detection and gain law of the native compressor.
 enum class CompressorModeSpec { clean };
@@ -140,7 +149,8 @@ inline const juce::String& effectDeviceId(const EffectDeviceSpec& device) {
 }
 
 /// Diagnostic path recorded in LoadProgress and crash breadcrumbs: the plugin
-/// path for a VST3 device, or `internal:<kind>` for a native effect.
+/// path for a VST3 device, or `internal:<identity>` for a native effect, where
+/// the identity is the Rust catalog identifier (`compressor:clean`, `delay`).
 inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
     if (const auto* plugin = std::get_if<Vst3EffectSpec>(&device)) return plugin->path;
     const auto& native = std::get<NativeEffectSpec>(device);
@@ -151,6 +161,16 @@ inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
             return "internal:compressor:clean";
         case InternalEffectKindSpec::utility:
             return "internal:utility";
+        case InternalEffectKindSpec::transient_shaper:
+            return "internal:transient_shaper";
+        case InternalEffectKindSpec::filter:
+            return "internal:filter";
+        case InternalEffectKindSpec::delay:
+            return "internal:delay";
+        case InternalEffectKindSpec::phaser:
+            return "internal:phaser";
+        case InternalEffectKindSpec::flanger:
+            return "internal:flanger";
     }
     return "internal:unknown";
 }

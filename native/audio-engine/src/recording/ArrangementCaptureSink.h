@@ -7,6 +7,14 @@
 
 namespace riffra {
 
+/// One recorded raw segment: its file frame range and the timeline sample of
+/// its first frame.
+struct CapturedSegment final {
+    std::uint64_t rawStartSample = 0;
+    std::uint64_t rawEndSample = 0;
+    std::int64_t timelineStartSample = 0;
+};
+
 class ArrangementCaptureSink {
 public:
     virtual ~ArrangementCaptureSink() = default;
@@ -37,9 +45,8 @@ public:
         return {};
     }
 
-    /// Returns the raw file segment boundaries [start, end) for a track.
-    virtual std::vector<std::pair<std::uint64_t, std::uint64_t>> getRawSegmentRanges(
-        const juce::String& trackId) noexcept {
+    /// Returns the raw file segment boundaries for a track.
+    virtual std::vector<CapturedSegment> getRawSegments(const juce::String& trackId) noexcept {
         juce::ignoreUnused(trackId);
         return {};
     }

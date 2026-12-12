@@ -181,6 +181,7 @@ fn unit_label(unit: ParameterUnit) -> &'static str {
         ParameterUnit::Ms => "ms",
         ParameterUnit::Percent => "%",
         ParameterUnit::Ratio => ":1",
+        ParameterUnit::Degrees => "°",
         ParameterUnit::Q | ParameterUnit::Discrete | ParameterUnit::Bool => "",
     }
 }
@@ -195,7 +196,7 @@ fn display_value(parameter: &InternalParameterSpec, value: &InternalParamValue) 
             let number = format_number(*number);
             match label {
                 "" => number,
-                "%" | ":1" => format!("{number}{label}"),
+                "%" | ":1" | "°" => format!("{number}{label}"),
                 label => format!("{number} {label}"),
             }
         }
@@ -480,6 +481,7 @@ impl HostDispatcher<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::internal_parameter_info;
     use crate::api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command as request, mutated_session};
@@ -520,6 +522,22 @@ mod tests {
             .collect(),
         };
         crate::plugins::catalog::save(root, &report).unwrap();
+    }
+
+    #[test]
+    fn degree_parameters_format_without_a_gap() {
+        // Arrange
+        let spec =
+            riffra_core::InternalEffectCatalog::spec(riffra_core::InternalEffectType::Phaser);
+        let parameter = spec.parameter("stereo_phase_deg").unwrap();
+
+        // Act
+        let info = internal_parameter_info(0, parameter, &parameter.default);
+
+        // Assert
+        assert_eq!(info.label, "°");
+        assert_eq!(info.display_value, "90°");
+        assert_eq!(info.unit, Some(riffra_core::ParameterUnit::Degrees));
     }
 
     #[test]

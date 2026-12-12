@@ -1,11 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
 
+#include "InternalDspPrimitives.h"
 #include "InternalEffectCatalog.h"
 
 namespace riffra::effects {
@@ -25,10 +28,38 @@ consteval std::size_t catalogIndex(const std::array<InternalParameterSpec, Size>
     throw "internal effect catalog parameter is missing";
 }
 
+/// Label index that one projection value of a discrete parameter selects.
+///
+/// The parameter must declare its choices; the projection value is rounded and
+/// clamped into them.
+[[nodiscard]] inline std::size_t choiceIndex(const InternalParameterSpec& parameter,
+                                             const double value) noexcept {
+    const auto last = static_cast<long>(parameter.choiceCount) - 1;
+    return static_cast<std::size_t>(std::clamp<long>(std::lround(value), 0, last));
+}
+
+/// Physical value of one choice of a discrete parameter.
+[[nodiscard]] inline double choiceValue(const InternalParameterSpec& parameter,
+                                        const std::size_t index) noexcept {
+    return parameter.choiceValues[index];
+}
+
+/// Physical value of the choice that one projection value selects.
+[[nodiscard]] inline double selectedChoiceValue(const InternalParameterSpec& parameter,
+                                                const double value) noexcept {
+    return choiceValue(parameter, choiceIndex(parameter, value));
+}
+
 /// One audio block handed to a native effect.
+///
+/// The runtime hands over `input`, `delayedDry`, and a connected `sidechain` as
+/// two channels and fills a source it does not have with silence, so a
+/// processor reads them without a channel count or a channel pointer test.
 struct InternalEffectBlock final {
     const float* const* input = nullptr;
-    int inputChannelCount = 0;
+    /// Input delayed by the latency of this effect, identical to `input` when it
+    /// has none. The dry side of a mix reads from here.
+    const float* const* delayedDry = nullptr;
     /// Auxiliary input carrying the sidechain source; null when unconnected.
     const float* const* sidechain = nullptr;
     int sidechainChannelCount = 0;
@@ -37,6 +68,18 @@ struct InternalEffectBlock final {
     int numSamples = 0;
     /// Offset of the first sample inside the absolute automation control grid.
     int controlPhase = 0;
+    /// Musical position of the first sample of the block on a control-grid head.
+    EffectTransport transport;
+
+    /// Sample of one input channel.
+    [[nodiscard]] double inputSample(const int channel, const int index) const noexcept {
+        return input[channel][index];
+    }
+
+    /// Sample of one channel of the latency-compensated dry signal.
+    [[nodiscard]] double drySample(const int channel, const int index) const noexcept {
+        return delayedDry[channel][index];
+    }
 };
 
 /// Peak and average gain reduction of one block, in negative dB.
@@ -77,8 +120,34 @@ public:
     [[nodiscard]] virtual int latencySamples() const noexcept = 0;
     [[nodiscard]] virtual int tailSamples() const noexcept = 0;
 
+    /// Whether analysed state still produces signal, so a suspended channel
+    /// keeps processing its tail.
+    [[nodiscard]] virtual bool hasPendingActivity() const noexcept { return false; }
+
     /// Gain reduction of the last block, consumed by the meter publication.
     [[nodiscard]] virtual InternalGainReduction consumeGainReduction() noexcept { return {}; }
 };
+
+/// Applies one projected value to a parameter smoother.
+///
+/// A parameter the mask marks immediate snaps onto its value, so the control
+/// grid that carries it never smooths the change.
+inline void applyParameter(ParameterSmoother& smoother, const std::span<const double> values,
+                           const std::size_t index, const std::uint32_t immediateMask) noexcept {
+    if (isImmediate(immediateMask, index))
+        smoother.snapTo(values[index]);
+    else
+        smoother.setTarget(values[index]);
+}
+
+/// Applies the catalog defaults of one effect as an immediate projection.
+template <std::size_t Size>
+void setCatalogDefaults(InternalEffectProcessor& processor,
+                        const std::array<InternalParameterSpec, Size>& parameters) {
+    auto defaults = std::array<double, kMaximumInternalParameters>{};
+    for (std::size_t index = 0; index < Size; ++index)
+        defaults[index] = parameters[index].defaultValue;
+    processor.setParameterValues(std::span<const double>(defaults.data(), Size), ~0U);
+}
 
 }  // namespace riffra::effects
