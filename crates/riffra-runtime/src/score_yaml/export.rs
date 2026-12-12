@@ -908,7 +908,7 @@ fn copy_tree(directory: &Path, destination: &str, export: &mut Export) -> Result
     entries.sort_by_key(std::fs::DirEntry::file_name);
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if name.starts_with('.') && name != ".score-resources" {
             continue;
         }
         let path = entry.path();
@@ -2619,6 +2619,8 @@ mix:
         std::fs::write(package.join("definition.json"), definition).unwrap();
         std::fs::create_dir_all(package.join("samples")).unwrap();
         std::fs::write(package.join("samples/raw.bin"), b"sample payload").unwrap();
+        std::fs::create_dir_all(package.join(".score-resources")).unwrap();
+        std::fs::write(package.join(".score-resources/hash-hit.wav"), b"hit payload").unwrap();
         let mut session = crate::score_yaml::import::session_from_score(
             CC_SCORE,
             &root.join("source"),
@@ -2657,6 +2659,10 @@ mix:
         assert_eq!(
             std::fs::read(exported.path.join("sounds/user/samples/raw.bin")).unwrap(),
             b"sample payload"
+        );
+        assert_eq!(
+            std::fs::read(exported.path.join("sounds/user/.score-resources/hash-hit.wav")).unwrap(),
+            b"hit payload"
         );
     }
 
