@@ -73,7 +73,7 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     EXPECT_EQ(internalKind(5), InternalEffectKindSpec::phaser);
     EXPECT_EQ(internalKind(6), InternalEffectKindSpec::flanger);
     EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[4]), "internal:delay");
-    EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[1]), "internal:compressor");
+    EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[1]), "internal:compressor:clean");
     EXPECT_EQ(full.graph.tracks[0].kind, TrackKindSpec::audio);
     EXPECT_EQ(full.graph.tracks[1].kind, TrackKindSpec::instrument);
     EXPECT_TRUE(full.graph.tracks[0].monitorInput);

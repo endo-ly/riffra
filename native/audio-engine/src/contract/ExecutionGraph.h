@@ -149,7 +149,8 @@ inline const juce::String& effectDeviceId(const EffectDeviceSpec& device) {
 }
 
 /// Diagnostic path recorded in LoadProgress and crash breadcrumbs: the plugin
-/// path for a VST3 device, or `internal:<kind>` for a native effect.
+/// path for a VST3 device, or `internal:<identity>` for a native effect, where
+/// the identity is the Rust catalog identifier (`compressor:clean`, `delay`).
 inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
     if (const auto* plugin = std::get_if<Vst3EffectSpec>(&device)) return plugin->path;
     const auto& native = std::get<NativeEffectSpec>(device);
@@ -157,7 +158,7 @@ inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
         case InternalEffectKindSpec::eq:
             return "internal:eq";
         case InternalEffectKindSpec::compressor:
-            return "internal:compressor";
+            return "internal:compressor:clean";
         case InternalEffectKindSpec::utility:
             return "internal:utility";
         case InternalEffectKindSpec::transient_shaper:

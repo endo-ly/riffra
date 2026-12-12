@@ -471,7 +471,7 @@ mod tests {
         // A crash breadcrumb names a native effect by its catalog identity; the
         // device still belongs to the graph.
         let mut resources = resources();
-        resources.quarantined_plugin_paths = vec!["internal:compressor".into()];
+        resources.quarantined_plugin_paths = vec!["internal:compressor:clean".into()];
 
         // Act
         let projected = project_effects(&effects, &resources, &mut diagnostics, false);
