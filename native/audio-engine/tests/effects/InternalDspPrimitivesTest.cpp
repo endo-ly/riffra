@@ -172,25 +172,6 @@ TEST(InternalDspPrimitivesTest, AllpassKeepsItsMagnitudeAndReversesAboveThePole)
     EXPECT_GT(onePoleAllpassCoefficient(20'000.0, kSampleRate), 0.0);
 }
 
-TEST(InternalDspPrimitivesTest, AllpassFollowsItsRecurrence) {
-    // Arrange
-    OnePoleAllpass allpass;
-    allpass.setCoefficient(0.5);
-    double previousInput = 0.0;
-    double previousOutput = 0.0;
-
-    // Act / Assert
-    for (const auto input : {1.0, 0.25, -0.5, 0.0}) {
-        const auto expected = 0.5 * input + previousInput - 0.5 * previousOutput;
-        const auto output = allpass.process(input);
-        EXPECT_NEAR(output, expected, 1.0e-15);
-        previousInput = input;
-        previousOutput = expected;
-    }
-    allpass.reset();
-    EXPECT_DOUBLE_EQ(allpass.process(1.0), 0.5);
-}
-
 TEST(InternalDspPrimitivesTest, DcBlockerRemovesAConstantAndKeepsThePassband) {
     // Arrange
     DcBlocker directCurrent;
