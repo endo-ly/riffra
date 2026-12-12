@@ -11,7 +11,7 @@ use ts_rs::TS;
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScoreLocation {
-    /// Score field path, such as `melodies.theme`.
+    /// Score field path, such as `phrases.theme`.
     pub path: String,
     pub line: usize,
     pub column: usize,
@@ -185,9 +185,24 @@ form:
   - {section: verse, bars: 1, tonic: C, scale: ionian}
   - {section: verse, bars: 1, tonic: C, scale: ionian}
 sections:
-  verse: {lines: {main: {instrument: lead, melody: theme}}}
-melodies:
+  verse: {parts: {main: {instrument: lead, phrase: theme}}}
+phrases:
   theme: [\"1 - - - - - - - 3 - - - - - - -\"]
+instruments:
+  lead: {external: true}
+";
+
+    /// An inline part phrase holding one chord token.
+    const INLINE_CHORD: &str = "\
+meta: {title: Inline, bpm: 120, meter: 4/4, gate: 1}
+form:
+  - {section: verse, bars: 1, tonic: C}
+sections:
+  verse:
+    parts:
+      main:
+        instrument: lead
+        phrase: [\"(1 3 5):16\"]
 instruments:
   lead: {external: true}
 ";
@@ -279,7 +294,7 @@ instruments:
                     step: "1".into(),
                 }),
                 Some(ScoreLocation {
-                    path: "melodies.theme[0]".into(),
+                    path: "phrases.theme[0]".into(),
                     line: 8,
                     column: 28,
                     spelling: Some("3".into()),
@@ -325,6 +340,31 @@ instruments:
     }
 
     #[test]
+    fn a_note_of_an_inline_chord_is_located_in_the_part_phrase() {
+        score::compile(INLINE_CHORD).expect("score compiles");
+        let from = session(
+            INLINE_CHORD,
+            "lead",
+            vec![note(60, 0), note(64, 0), note(67, 0)],
+        );
+        let mut to = from.clone();
+        to.arrangement.midi_clips[0].notes[2].velocity = 90;
+
+        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+
+        assert_eq!(
+            located[0].1,
+            Some(ScoreLocation {
+                path: "sections.verse.parts.main.phrase[0]".into(),
+                line: 9,
+                column: 19,
+                spelling: Some("(1 3 5)".into()),
+                uses: 3,
+            })
+        );
+    }
+
+    #[test]
     fn a_note_of_a_track_paired_by_name_is_located_on_the_from_track() {
         let plan = score::compile(SHARED).expect("score compiles");
         let from = session(SHARED, "lead", shared_notes(plan.ticks_per_beat));
@@ -338,7 +378,7 @@ instruments:
         assert_eq!(
             located[0].1,
             Some(ScoreLocation {
-                path: "melodies.theme[0]".into(),
+                path: "phrases.theme[0]".into(),
                 line: 8,
                 column: 28,
                 spelling: Some("3".into()),

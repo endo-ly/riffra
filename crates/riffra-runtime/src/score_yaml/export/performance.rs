@@ -7,7 +7,6 @@ use super::{
 use crate::api::output::ScoreExportOmission;
 use crate::instrument::BuiltInInstrumentCatalog;
 use crate::score::{scale, syntax};
-use crate::score_yaml::linked::LinkedScore;
 use num_rational::BigRational;
 use riffra_core::{
     AudioClip, FadeShape, HarmonyEvent, InstrumentControlEventKind, InternalInstrumentResource,
@@ -47,9 +46,9 @@ const QUALITIES: &[(&str, &[i32])] = &[
     ("13", &[0, 2, 4, 5, 7, 9, 10]),
 ];
 
-/// One melodic line in a section.
+/// One performance part in a section.
 #[derive(PartialEq)]
-struct Line {
+struct Part {
     instrument: String,
     part: String,
     material: Vec<String>,
@@ -59,13 +58,17 @@ struct Line {
 #[derive(Default, PartialEq)]
 struct Content {
     velocity: Option<u8>,
-    lines: Vec<Line>,
-    placements: Vec<Value>,
+    parts: Vec<Part>,
+    /// Pedal bar patterns by part name.
+    pedals: Vec<(String, Vec<String>)>,
+    /// Phrases for notes crossing the section end: name, then bar items.
+    crossings: Vec<(String, Vec<String>)>,
     events: Vec<Value>,
     chords: Option<Vec<String>>,
-    chord_changes: Vec<Value>,
     /// Kit ID, then member ID, then one bar pattern per entry.
     drums: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// Base velocity of the drum grids, when it differs from the default.
+    drum_velocity: Option<u8>,
     /// Kit hits when a section cannot use drum grids.
     hits: Vec<Value>,
     /// Audio clips in canonical order, without their Score IDs.
@@ -82,6 +85,14 @@ struct Note {
     end: u64,
     midi: u8,
     velocity: u8,
+}
+
+/// Simultaneous notes of one onset and duration: one phrase token.
+#[derive(Clone, Debug)]
+struct ChordEvent {
+    start: u64,
+    end: u64,
+    notes: Vec<Note>,
 }
 
 /// One drum hit on the absolute timeline.
@@ -149,23 +160,70 @@ pub(super) fn apply(
             }
         });
     }
-    let mut melodies = Map::new();
+    // A phrase material used in more than one place is hoisted to the
+    // top-level `phrases` dictionary; single-use material stays inline in
+    // its part. Crossing phrases are always top-level because `phrase`
+    // events reference them by name.
+    let mut uses = BTreeMap::<Vec<String>, usize>::new();
+    for content in &contents {
+        for part in &content.parts {
+            *uses.entry(part.material.clone()).or_default() += 1;
+        }
+    }
+    let mut phrases = Map::new();
+    let mut used_phrase_names = BTreeSet::new();
+    for content in &contents {
+        for (name, material) in &content.crossings {
+            used_phrase_names.insert(name.clone());
+            phrases.insert(
+                name.clone(),
+                Value::Array(
+                    material
+                        .iter()
+                        .map(|bar| Value::String(bar.clone()))
+                        .collect(),
+                ),
+            );
+        }
+    }
+    let mut hoisted = BTreeMap::<Vec<String>, String>::new();
+    for (body, content) in contents.iter().enumerate() {
+        for part in &content.parts {
+            if uses[&part.material] > 1 && !hoisted.contains_key(&part.material) {
+                let name = super::unique_id(
+                    &format!("{}_{}", names[body], part.part),
+                    "phrase",
+                    &mut used_phrase_names,
+                );
+                phrases.insert(
+                    name.clone(),
+                    Value::Array(
+                        part.material
+                            .iter()
+                            .map(|bar| Value::String(bar.clone()))
+                            .collect(),
+                    ),
+                );
+                hoisted.insert(part.material.clone(), name);
+            }
+        }
+    }
     let mut drums = Map::new();
     let mut sections = Map::new();
-    let mut materials = BTreeMap::<Vec<String>, String>::new();
     let mut clip_ids = BTreeSet::new();
     for (body, content) in contents.into_iter().enumerate() {
         let name = &names[body];
         let mut section = Map::new();
-        if let Some(lines) = lines(&content, name, &mut melodies, &mut materials) {
-            section.insert("lines".into(), lines);
+        if let Some(parts) = parts(&content, &hoisted) {
+            section.insert("parts".into(), parts);
         }
         if !content.drums.is_empty() {
-            drums.insert(format!("{name}_drums"), drum_phrase(&content));
+            let mut definition = drum_phrase(&content);
+            if let Some(velocity) = content.drum_velocity {
+                definition.insert("velocity".into(), json!(velocity));
+            }
+            drums.insert(format!("{name}_drums"), Value::Object(definition));
             section.insert("drums".into(), Value::String(format!("{name}_drums")));
-        }
-        if !content.placements.is_empty() {
-            section.insert("placements".into(), Value::Array(content.placements));
         }
         if !content.events.is_empty() {
             section.insert("events".into(), Value::Array(content.events));
@@ -175,9 +233,6 @@ pub(super) fn apply(
                 "chords".into(),
                 Value::Array(chords.into_iter().map(Value::String).collect()),
             );
-        }
-        if !content.chord_changes.is_empty() {
-            section.insert("chord_changes".into(), Value::Array(content.chord_changes));
         }
         if !content.audio.is_empty() {
             section.insert(
@@ -209,16 +264,11 @@ pub(super) fn apply(
     for (index, section) in export.sections.iter_mut().enumerate() {
         section.name.clone_from(&names[bodies[index]]);
     }
-    document.insert("melodies".into(), Value::Object(melodies));
+    if !phrases.is_empty() {
+        document.insert("phrases".into(), Value::Object(phrases));
+    }
     if !drums.is_empty() {
         document.insert("drums".into(), Value::Object(drums));
-    }
-    if let Some(transitions) = export
-        .original
-        .as_deref()
-        .and_then(LinkedScore::transitions)
-    {
-        document.insert("transitions".into(), transitions.clone());
     }
     document.insert("sections".into(), Value::Object(sections));
     Ok(())
@@ -272,51 +322,52 @@ fn report_clips(export: &mut Export<'_>) {
     }
 }
 
-fn lines(
-    content: &Content,
-    section: &str,
-    melodies: &mut Map<String, Value>,
-    materials: &mut BTreeMap<Vec<String>, String>,
-) -> Option<Value> {
+fn parts(content: &Content, hoisted: &BTreeMap<Vec<String>, String>) -> Option<Value> {
     let mut result = Map::new();
-    for line in &content.lines {
-        let name = materials.entry(line.material.clone()).or_insert_with(|| {
-            let name = format!("{section}_{}", line.part);
-            melodies.insert(
-                name.clone(),
-                Value::Array(
-                    line.material
-                        .iter()
-                        .map(|bar| Value::String(bar.clone()))
-                        .collect(),
-                ),
-            );
-            name
-        });
-        result.insert(
-            line.part.clone(),
-            json!({"instrument": line.instrument, "melody": name}),
-        );
+    for part in &content.parts {
+        let mut declaration = json!({"instrument": part.instrument});
+        declaration["phrase"] = match hoisted.get(&part.material) {
+            Some(name) => Value::String(name.clone()),
+            None => Value::Array(
+                part.material
+                    .iter()
+                    .map(|bar| Value::String(bar.clone()))
+                    .collect(),
+            ),
+        };
+        if let Some((_, bars)) = content.pedals.iter().find(|(name, _)| name == &part.part) {
+            declaration["pedal"] = if bars.len() == 1 {
+                Value::String(bars[0].clone())
+            } else {
+                Value::Array(bars.iter().map(|bar| Value::String(bar.clone())).collect())
+            };
+        }
+        result.insert(part.part.clone(), declaration);
     }
     (!result.is_empty()).then_some(Value::Object(result))
 }
 
-fn drum_phrase(content: &Content) -> Value {
-    let mut parts = Map::new();
+/// The flat drum definition of one section: member ID to bar pattern.
+fn drum_phrase(content: &Content) -> Map<String, Value> {
+    let mut definition = Map::new();
     for members in content.drums.values() {
         for (member, bars) in members {
-            parts.insert(
+            definition.insert(
                 member.clone(),
-                Value::Array(bars.iter().map(|bar| Value::String(bar.clone())).collect()),
+                if bars.len() == 1 {
+                    Value::String(bars[0].clone())
+                } else {
+                    Value::Array(bars.iter().map(|bar| Value::String(bar.clone())).collect())
+                },
             );
         }
     }
-    json!({"parts": parts})
+    definition
 }
 
 /// The material every section of the song is rendered from.
 struct Performance {
-    voices: BTreeMap<String, Vec<Vec<Note>>>,
+    voices: BTreeMap<String, Vec<Vec<ChordEvent>>>,
     hits: BTreeMap<String, Vec<Hit>>,
     /// Parsed instrument definitions by Score track ID.
     definitions: BTreeMap<String, Value>,
@@ -483,17 +534,36 @@ fn playable(
     true
 }
 
-/// Splits notes into voices, using the lowest free voice for each onset.
-fn assign_voices(mut notes: Vec<Note>) -> Vec<Vec<Note>> {
+/// Groups simultaneous same-duration notes into chord events, then splits
+/// the events into voices, using the lowest free voice for each onset.
+fn assign_voices(mut notes: Vec<Note>) -> Vec<Vec<ChordEvent>> {
     notes.sort_by_key(|note| (note.start, note.end, note.midi, note.velocity));
-    let mut lanes: Vec<Vec<Note>> = Vec::new();
-    for note in notes {
+    let events: Vec<ChordEvent> = notes
+        .into_iter()
+        .fold(Vec::new(), |mut events: Vec<ChordEvent>, note| {
+            match events
+                .last_mut()
+                .filter(|event| event.start == note.start && event.end == note.end)
+            {
+                Some(event) => event.notes.push(note),
+                None => events.push(ChordEvent {
+                    start: note.start,
+                    end: note.end,
+                    notes: vec![note],
+                }),
+            }
+            events
+        })
+        .into_iter()
+        .collect();
+    let mut lanes: Vec<Vec<ChordEvent>> = Vec::new();
+    for event in events {
         let lane = lanes
             .iter()
-            .position(|lane| lane.last().is_none_or(|last| last.end <= note.start));
+            .position(|lane| lane.last().is_none_or(|last| last.end <= event.start));
         match lane {
-            Some(index) => lanes[index].push(note),
-            None => lanes.push(vec![note]),
+            Some(index) => lanes[index].push(event),
+            None => lanes.push(vec![event]),
         }
     }
     lanes
@@ -514,8 +584,32 @@ fn build(
     };
     let tracks = &export.tracks;
     let session = export.session;
-    let omissions = &mut export.omissions;
     let velocity = section_velocity(tracks, section, &performance.voices);
+    let mut pedaled = BTreeSet::new();
+    // Kit hits are collected first so one drum-grid velocity serves every kit
+    // merged into the section's single drum definition.
+    let mut kit_hits: BTreeMap<String, Vec<Hit>> = BTreeMap::new();
+    for track in tracks {
+        if let TrackRole::Kit(kit) = &track.role {
+            let hits = performance
+                .hits
+                .get(&track.track.id)
+                .map(|hits| {
+                    hits.iter()
+                        .filter(|hit| {
+                            hit.start >= section.start_tick && hit.start < section.end_tick
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if !hits.is_empty() {
+                kit_hits.insert(kit.clone(), hits);
+            }
+        }
+    }
+    let all_hits: Vec<&Hit> = kit_hits.values().flatten().collect();
+    let drum_base = drum_base_velocity(&all_hits);
     for track in tracks {
         match &track.role {
             TrackRole::Instrument => {
@@ -524,14 +618,10 @@ fn build(
                     .get(&track.track.id)
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                let notes = lanes
-                    .iter()
-                    .flatten()
-                    .filter(|note| {
-                        note.start >= section.start_tick && note.start < section.end_tick
-                    })
-                    .collect::<Vec<_>>();
-                if notes.is_empty() {
+                let has_notes = lanes.iter().flatten().any(|event| {
+                    event.start >= section.start_tick && event.start < section.end_tick
+                });
+                if !has_notes {
                     continue;
                 }
                 let velocity = velocity.unwrap_or(100);
@@ -543,9 +633,8 @@ fn build(
                     };
                     let local = lane
                         .iter()
-                        .copied()
-                        .filter(|note| {
-                            note.start >= section.start_tick && note.start < section.end_tick
+                        .filter(|event| {
+                            event.start >= section.start_tick && event.start < section.end_tick
                         })
                         .collect::<Vec<_>>();
                     if local.is_empty() {
@@ -553,45 +642,62 @@ fn build(
                     }
                     let continuous = local
                         .iter()
-                        .filter(|note| note.end <= section.end_tick)
+                        .filter(|event| event.end <= section.end_tick)
                         .copied()
                         .collect::<Vec<_>>();
                     if !continuous.is_empty() {
-                        content.lines.push(Line {
+                        content.parts.push(Part {
                             instrument: track.id.clone(),
                             part,
                             material: melody(section, export.ppq, &continuous, velocity),
                         });
                     }
-                    for note in local.iter().filter(|note| note.end > section.end_tick) {
-                        content
-                            .placements
-                            .push(placement(section, export.ppq, &track.id, note, velocity));
+                    for event in local.iter().filter(|event| event.end > section.end_tick) {
+                        let name = crossing_name(&track.id, section, event);
+                        let token = chord_token(
+                            section,
+                            &event.notes,
+                            velocity,
+                            steps(event.end - event.start, export.ppq),
+                        );
+                        if !content
+                            .crossings
+                            .iter()
+                            .any(|(existing, _)| existing == &name)
+                        {
+                            content.crossings.push((name.clone(), vec![token]));
+                        }
+                        content.hits.push(json!({
+                            "kind": "phrase",
+                            "instrument": track.id,
+                            "phrase": name,
+                            "at": section.position(event.start, export.ppq),
+                        }));
                     }
+                }
+                // A grid-aligned pedal belongs to the track's first part.
+                if content.parts.iter().any(|part| part.part == track.id)
+                    && let Some(bars) = pedal_bars(session, export.ppq, section, track)
+                {
+                    pedaled.insert(track.id.clone());
+                    content.pedals.push((track.id.clone(), bars));
                 }
             }
             TrackRole::Kit(kit) => {
-                let hits = performance
-                    .hits
-                    .get(&track.track.id)
-                    .map(|hits| {
-                        hits.iter()
-                            .filter(|hit| {
-                                hit.start >= section.start_tick && hit.start < section.end_tick
-                            })
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                if hits.is_empty() {
+                let Some(hits) = kit_hits.get(kit) else {
                     continue;
-                }
-                match drum_grid(section, export.ppq, &hits) {
-                    Some(drums) => {
+                };
+                match drum_base.and_then(|base| {
+                    drum_grid(section, export.ppq, hits, base).map(|grid| (grid, base))
+                }) {
+                    Some((drums, base)) => {
                         content.drums.insert(kit.clone(), drums);
+                        if base != velocity.unwrap_or(100) {
+                            content.drum_velocity = Some(base);
+                        }
                     }
                     None => {
-                        for hit in &hits {
+                        for hit in hits {
                             content
                                 .hits
                                 .push(hit_event(section, export.ppq, &hit.part, hit));
@@ -603,21 +709,11 @@ fn build(
         }
     }
     content.velocity = velocity;
-    content.events = events(
-        session,
-        tracks,
-        export.ppq,
-        omissions,
-        section,
-        &performance.definitions,
-        articulations,
-    );
+    content.events = events(export, section, performance, articulations, &pedaled);
     content.events.append(&mut content.hits);
-    let (chords, chord_changes, omitted) =
-        harmony(&session.arrangement.harmony_events, section, export.ppq);
+    let (chords, omitted) = harmony(&session.arrangement.harmony_events, section, export.ppq);
     content.chords = chords;
-    content.chord_changes = chord_changes;
-    omissions.extend(omitted);
+    export.omissions.extend(omitted);
     if let Some(original) = export.original.as_ref() {
         content.notes = original
             .section_notes(&section.base)
@@ -627,24 +723,44 @@ fn build(
     Ok(content)
 }
 
+/// Names the top-level phrase written for one section-crossing chord event.
+fn crossing_name(instrument: &str, section: &SongSection, event: &ChordEvent) -> String {
+    let midis = event
+        .notes
+        .iter()
+        .map(|note| note.midi.to_string())
+        .collect::<Vec<_>>()
+        .join("-");
+    format!(
+        "{instrument}_x{}-{}_s{}",
+        event.end - section.start_tick,
+        midis,
+        event.start - section.start_tick
+    )
+}
+
 /// Returns the most common velocity of the section, preferring the lower one.
 fn section_velocity(
     tracks: &[ExportTrack<'_>],
     section: &SongSection,
-    voices: &BTreeMap<String, Vec<Vec<Note>>>,
+    voices: &BTreeMap<String, Vec<Vec<ChordEvent>>>,
 ) -> Option<u8> {
-    let notes = tracks.iter().filter_map(|track| {
-        let TrackRole::Instrument = track.role else {
-            return None;
-        };
-        Some(voices.get(&track.track.id)?.iter().flatten())
-    });
     let mut counts = BTreeMap::new();
-    for note in notes
-        .flatten()
-        .filter(|note| note.start >= section.start_tick && note.start < section.end_tick)
-    {
-        *counts.entry(note.velocity).or_insert(0usize) += 1;
+    for track in tracks {
+        let TrackRole::Instrument = track.role else {
+            continue;
+        };
+        let Some(lanes) = voices.get(&track.track.id) else {
+            continue;
+        };
+        for event in lanes.iter().flatten() {
+            if event.start < section.start_tick || event.start >= section.end_tick {
+                continue;
+            }
+            for note in &event.notes {
+                *counts.entry(note.velocity).or_insert(0usize) += 1;
+            }
+        }
     }
     counts
         .into_iter()
@@ -652,32 +768,37 @@ fn section_velocity(
         .map(|(value, _)| value)
 }
 
-/// Builds one bar list of melody tokens for a voice.
-fn melody(section: &SongSection, ppq: u32, notes: &[Note], velocity: u8) -> Vec<String> {
+/// Builds one bar list of phrase tokens for a voice.
+fn melody(section: &SongSection, ppq: u32, events: &[&ChordEvent], velocity: u8) -> Vec<String> {
     let mut bars = Vec::new();
     for (index, start) in section.bar_starts.iter().enumerate() {
         let length = section.bar_lengths[index];
         let end = start + length;
         let mut segments = Vec::new();
-        for note in notes {
-            if note.start >= end || note.end <= *start {
+        for event in events {
+            if event.start >= end || event.end <= *start {
                 continue;
             }
-            let from = note.start.max(*start);
-            let to = note.end.min(end);
-            segments.push((from - start, to - from, note, note.start < *start));
+            let from = event.start.max(*start);
+            let to = event.end.min(end);
+            segments.push((from - start, to - from, *event, event.start < *start));
         }
-        segments.sort_by_key(|(at, _, note, tie)| (*at, *tie, note.midi));
+        segments.sort_by_key(|(at, _, _, tie)| (*at, *tie));
         let mut tokens = Vec::new();
         let mut cursor = 0;
-        for (at, length, note, tie) in segments {
+        for (at, length, event, tie) in segments {
             if at > cursor {
                 tokens.push(format!(".:{}", steps(at - cursor, ppq)));
             }
             if tie {
                 tokens.push(format!("-:{}", steps(length, ppq)));
             } else {
-                tokens.push(note_token(section, note, velocity, steps(length, ppq)));
+                tokens.push(chord_token(
+                    section,
+                    &event.notes,
+                    velocity,
+                    steps(length, ppq),
+                ));
             }
             cursor = at + length;
         }
@@ -690,37 +811,26 @@ fn melody(section: &SongSection, ppq: u32, notes: &[Note], velocity: u8) -> Vec<
 }
 
 /// Renders one pitched token, naming the velocity when it differs.
-fn note_token(section: &SongSection, note: &Note, velocity: u8, length: String) -> String {
-    let degree = degree(section, note.midi);
-    if note.velocity == velocity {
-        format!("{degree}:{length}")
+/// Simultaneous notes share one inline chord token `(t1 t2 ...)`.
+fn chord_token(section: &SongSection, notes: &[Note], velocity: u8, length: String) -> String {
+    let tone = |note: &Note| {
+        let degree = degree(section, note.midi);
+        if note.velocity == velocity {
+            degree
+        } else {
+            format!("{degree}@{}", note.velocity)
+        }
+    };
+    if notes.len() == 1 {
+        format!("{}:{length}", tone(&notes[0]))
     } else {
-        format!("{degree}@{}:{length}", note.velocity)
+        let tones = notes.iter().map(tone).collect::<Vec<_>>().join(" ");
+        format!("({tones}):{length}")
     }
 }
 
 fn steps(ticks: u64, ppq: u32) -> String {
     fraction(&(to_quarters(ticks, ppq) * BigRational::from_integer(4.into())))
-}
-
-/// Renders a note crossing the section end as an exact placement.
-fn placement(
-    section: &SongSection,
-    ppq: u32,
-    instrument: &str,
-    note: &Note,
-    velocity: u8,
-) -> Value {
-    let mut value = json!({
-        "instrument": instrument,
-        "degree": degree(section, note.midi),
-        "at": section.position(note.start, ppq),
-        "duration_quarters": rational(note.end - note.start, ppq),
-    });
-    if note.velocity != velocity {
-        value["velocity"] = json!(note.velocity);
-    }
-    value
 }
 
 /// Maps a MIDI note to a degree token for its section.
@@ -746,19 +856,46 @@ fn degree(section: &SongSection, midi: u8) -> String {
     }
 }
 
+/// The base velocity `V` whose drum letters (`g`/`o`/`x`/`X` at
+/// `V-55`/`V-30`/`V`/`V+20`) reproduce every hit velocity, if one exists.
+fn drum_base_velocity(hits: &[&Hit]) -> Option<u8> {
+    let first = hits.first()?;
+    let velocity = i32::from(first.velocity);
+    for base in [velocity, velocity - 20, velocity + 30, velocity + 55] {
+        if !(1..=127).contains(&base) {
+            continue;
+        }
+        if hits.iter().all(|hit| {
+            let value = i32::from(hit.velocity);
+            value == base - 55 || value == base - 30 || value == base || value == base + 20
+        }) {
+            return u8::try_from(base).ok();
+        }
+    }
+    None
+}
+
 fn drum_grid(
     section: &SongSection,
     ppq: u32,
     hits: &[Hit],
+    base_velocity: u8,
 ) -> Option<BTreeMap<String, Vec<String>>> {
     let cell = u64::from(section_cell(ppq)?);
+    let base = i32::from(base_velocity);
     let mut grid: BTreeMap<String, Vec<Vec<char>>> = BTreeMap::new();
     for hit in hits {
-        let token = match hit.velocity {
-            64 => 'o',
-            96 => 'x',
-            120 => 'X',
-            _ => return None,
+        let value = i32::from(hit.velocity);
+        let token = if value == base - 55 {
+            'g'
+        } else if value == base - 30 {
+            'o'
+        } else if value == base {
+            'x'
+        } else if value == base + 20 {
+            'X'
+        } else {
+            return None;
         };
         let index = section
             .bar_starts
@@ -818,6 +955,126 @@ fn compress(bars: Vec<Vec<char>>) -> Vec<String> {
         }
     }
     rendered
+}
+
+/// Renders one track's sustain events of a section as pedal bar patterns
+/// when they sit on the sixteenth grid and the Score pedal semantics
+/// (re-pedal release, automatic release at the part end) regenerate them
+/// exactly.
+fn pedal_bars(
+    session: &riffra_core::CreativeSession,
+    ppq: u32,
+    section: &SongSection,
+    track: &ExportTrack<'_>,
+) -> Option<Vec<String>> {
+    let cell = u64::from(section_cell(ppq)?);
+    if section
+        .bar_lengths
+        .iter()
+        .any(|length| !length.is_multiple_of(cell))
+    {
+        return None;
+    }
+    let mut events: Vec<(u64, u32, bool)> = Vec::new();
+    for clip in clips_for(session, &track.track.id) {
+        if clip.muted {
+            continue;
+        }
+        for event in &clip.instrument_control_events {
+            if let riffra_core::InstrumentControlEventKind::SustainPedal { down } = event.kind {
+                let tick = clip.start_tick.0 + event.tick.0;
+                if tick >= section.start_tick && tick < section.end_tick {
+                    events.push((tick, event.source_order, down));
+                }
+            }
+        }
+    }
+    if events.is_empty() {
+        return None;
+    }
+    events.sort();
+    // Cell placements: 'p' presses and '.' releases on the grid. Off-grid
+    // releases are left to the re-pedal/automatic-release rules and are
+    // verified by the simulation below.
+    let mut placed: BTreeMap<u64, char> = BTreeMap::new();
+    let mut down = false;
+    for (tick, _, is_down) in &events {
+        let aligned = section
+            .bar_starts
+            .iter()
+            .any(|start| tick >= start && (tick - start).is_multiple_of(cell));
+        if *is_down {
+            if !aligned {
+                return None;
+            }
+            placed.insert(*tick, 'p');
+            down = true;
+        } else if down && !aligned {
+            continue;
+        } else if aligned {
+            placed.insert(*tick, '.');
+            down = false;
+        } else {
+            return None;
+        }
+    }
+    let mut bars: Vec<Vec<char>> = Vec::new();
+    let mut held = false;
+    for (index, start) in section.bar_starts.iter().enumerate() {
+        let cells = usize::try_from(section.bar_lengths[index] / cell).ok()?;
+        let mut row = Vec::with_capacity(cells);
+        for column in 0..cells {
+            let tick = start + column as u64 * cell;
+            match placed.get(&tick) {
+                Some('p') => {
+                    row.push('p');
+                    held = true;
+                }
+                Some(_) => {
+                    row.push('.');
+                    held = false;
+                }
+                None => row.push(if held { '-' } else { '.' }),
+            }
+        }
+        bars.push(row);
+    }
+    // Simulate the Score pedal rules and compare with the original events.
+    let lead = u64::from(ppq) / 32;
+    let mut simulated: Vec<(u64, bool)> = Vec::new();
+    let mut held = false;
+    let mut last_press = 0;
+    for (index, start) in section.bar_starts.iter().enumerate() {
+        for (column, mark) in bars[index].iter().enumerate() {
+            let tick = start + column as u64 * cell;
+            match mark {
+                'p' => {
+                    if held {
+                        simulated.push((last_press.max(tick.saturating_sub(lead)), false));
+                    }
+                    simulated.push((tick, true));
+                    held = true;
+                    last_press = tick;
+                }
+                '.' if held => {
+                    simulated.push((tick, false));
+                    held = false;
+                }
+                _ => {}
+            }
+        }
+    }
+    if held {
+        simulated.push((last_press.max(section.end_tick.saturating_sub(lead)), false));
+    }
+    let original: Vec<(u64, bool)> = events
+        .iter()
+        .map(|(tick, _, down)| (*tick, *down))
+        .collect();
+    (simulated == original).then(|| {
+        let bars: Vec<Vec<char>> = bars;
+        compress(bars)
+    })
 }
 
 fn hit_event(section: &SongSection, ppq: u32, part: &str, hit: &Hit) -> Value {
@@ -993,27 +1250,25 @@ fn audio_file(export: &mut Export<'_>, clip: &AudioClip) -> Result<String, Expor
 
 /// Renders every performance control of one section.
 fn events(
-    session: &riffra_core::CreativeSession,
-    tracks: &[ExportTrack<'_>],
-    ppq: u32,
-    omissions: &mut Vec<ScoreExportOmission>,
+    export: &mut Export<'_>,
     section: &SongSection,
-    definitions: &BTreeMap<String, Value>,
+    performance: &Performance,
     articulations: &[Articulation],
+    pedaled: &BTreeSet<String>,
 ) -> Vec<Value> {
+    let session = export.session;
+    let tracks = &export.tracks;
+    let ppq = export.ppq;
+    let omissions = &mut export.omissions;
     let mut events: Vec<(u64, u32, Value)> = Vec::new();
     for track in tracks {
-        match track.role {
-            TrackRole::Kit(_) => {
-                report_kit_controls(session, omissions, section, track);
-                continue;
-            }
-            TrackRole::Audio => continue,
-            TrackRole::Instrument => {}
+        let kit = matches!(track.role, TrackRole::Kit(_));
+        if matches!(track.role, TrackRole::Audio) {
+            continue;
         }
         let vst3 =
             instrument_of(track.track).is_some_and(|instrument| instrument.as_vst3().is_some());
-        let definition = definitions.get(&track.id);
+        let definition = performance.definitions.get(&track.id);
         let mut controls: Vec<(u64, u32, InstrumentControlEventKind)> = Vec::new();
         for clip in clips_for(session, &track.track.id) {
             if clip.muted {
@@ -1076,31 +1331,31 @@ fn events(
         let mut points: Vec<(u64, u32, Point)> = Vec::new();
         for (tick, order, control) in controls {
             let at = section.position(tick, ppq);
-            if vst3
-                && !matches!(
-                    control,
-                    InstrumentControlEventKind::ControlChange { .. }
-                        | InstrumentControlEventKind::KeySwitch { .. }
-                )
-            {
-                omit(
-                    omissions,
-                    format!("track \"{}\" / control", track.track.name),
-                    "Score sends only note, articulation, and cc events to VST3 tracks",
-                );
-                continue;
-            }
             let event = match control {
-                InstrumentControlEventKind::KeySwitch { .. } => continue,
+                InstrumentControlEventKind::KeySwitch { .. } => {
+                    if kit {
+                        omit(
+                            omissions,
+                            format!("track \"{}\" / control", track.track.name),
+                            "the Score cannot send articulation key switches to a kit track",
+                        );
+                    }
+                    continue;
+                }
                 InstrumentControlEventKind::ControlChange { number, value } => {
                     Control::Point(Point::cc(number, value))
                 }
-                InstrumentControlEventKind::SustainPedal { down } => Control::Event(json!({
-                    "kind": "sustain_pedal",
-                    "instrument": track.id,
-                    "at": at,
-                    "down": down,
-                })),
+                InstrumentControlEventKind::SustainPedal { down } => {
+                    if pedaled.contains(&track.id) {
+                        continue;
+                    }
+                    Control::Event(json!({
+                        "kind": "sustain",
+                        "instrument": track.id,
+                        "at": at,
+                        "down": down,
+                    }))
+                }
                 InstrumentControlEventKind::PitchBend { value } => {
                     Control::Point(Point::value(PointKind::PitchBend, value))
                 }
@@ -1199,40 +1454,6 @@ fn events(
     }
     events.sort_by_key(|(tick, order, _)| (*tick, *order));
     events.into_iter().map(|(_, _, event)| event).collect()
-}
-
-/// Reports the kit controls the Score cannot address per drum part.
-fn report_kit_controls(
-    session: &riffra_core::CreativeSession,
-    omissions: &mut Vec<ScoreExportOmission>,
-    section: &SongSection,
-    track: &ExportTrack<'_>,
-) {
-    for clip in clips_for(session, &track.track.id) {
-        if clip.muted {
-            continue;
-        }
-        for event in &clip.instrument_control_events {
-            let tick = clip.start_tick.0 + event.tick.0;
-            if tick >= section.start_tick && tick < section.end_tick {
-                omit(
-                    omissions,
-                    format!("track \"{}\" / control", track.track.name),
-                    "the Score cannot send control events to a kit track",
-                );
-            }
-        }
-        for event in &clip.events {
-            let tick = clip.start_tick.0 + event.tick.0;
-            if tick >= section.start_tick && tick < section.end_tick {
-                omit(
-                    omissions,
-                    format!("track \"{}\" / MIDI event", track.track.name),
-                    "the Score cannot express this MIDI event",
-                );
-            }
-        }
-    }
 }
 
 /// Validates a built-in instrument parameter event against its definition.
@@ -1745,12 +1966,13 @@ fn interval_start(
     (end > press + 1).then(|| (press + end) / 2)
 }
 
-/// Renders the section harmony as bar chords or explicit changes.
+/// Renders the section harmony as time-grammar `chords` bars. Gaps become
+/// explicit `NC` tokens so every bar is fully partitioned.
 fn harmony(
     harmony_events: &[HarmonyEvent],
     section: &SongSection,
     ppq: u32,
-) -> (Option<Vec<String>>, Vec<Value>, Vec<ScoreExportOmission>) {
+) -> (Option<Vec<String>>, Vec<ScoreExportOmission>) {
     let mut omissions = Vec::new();
     let mut events = harmony_events
         .iter()
@@ -1761,7 +1983,7 @@ fn harmony(
         })
         .collect::<Vec<_>>();
     if events.is_empty() {
-        return (None, Vec::new(), omissions);
+        return (None, omissions);
     }
     events.sort_by_key(|(start, _, _)| *start);
     let mut written = Vec::new();
@@ -1791,53 +2013,39 @@ fn harmony(
         }
     }
     if written.is_empty() {
-        return (None, Vec::new(), omissions);
+        return (None, omissions);
     }
-    let bar_start = |tick: u64| section.bar_starts.iter().position(|start| *start == tick);
-    let boundary = |tick: u64| {
-        if tick == section.end_tick {
-            Some(section.bars())
-        } else {
-            bar_start(tick)
+    // Partition the whole section into chord/`NC` segments.
+    let mut segments: Vec<(u64, u64, String)> = Vec::new();
+    let mut cursor = section.start_tick;
+    for (start, end, chord) in &written {
+        if *start > cursor {
+            segments.push((cursor, *start, "NC".into()));
         }
-    };
-    let per_bar = written[0].0 == section.start_tick
-        && written
-            .last()
-            .is_some_and(|(_, end, _)| *end == section.end_tick)
-        && written.windows(2).all(|pair| pair[0].1 == pair[1].0)
-        && written
-            .iter()
-            .all(|(start, end, _)| boundary(*start).is_some() && boundary(*end).is_some());
-    if per_bar {
-        let mut bars = vec![String::new(); section.bars()];
-        for (start, end, chord) in &written {
-            let from = boundary(*start).expect("bar start");
-            let to = boundary(*end).expect("bar end");
-            bars[from..to].fill(chord.clone());
-        }
-        return (Some(bars), Vec::new(), omissions);
+        segments.push((*start, *end, chord.clone()));
+        cursor = *end;
     }
-    let mut changes: Vec<(u64, String)> = Vec::new();
-    for (index, (start, end, chord)) in written.iter().enumerate() {
-        changes.push((*start, chord.clone()));
-        let next = written
-            .get(index + 1)
-            .map_or(section.end_tick, |(start, _, _)| *start);
-        if *end < next {
-            changes.push((*end, "NC".into()));
-        }
+    if cursor < section.end_tick {
+        segments.push((cursor, section.end_tick, "NC".into()));
     }
-    let changes = changes
-        .into_iter()
-        .map(|(start, chord)| {
-            json!({
-                "at": section.position(start, ppq),
-                "chord": chord,
-            })
+    let bars = section
+        .bar_starts
+        .iter()
+        .enumerate()
+        .map(|(index, bar_start)| {
+            let bar_end = bar_start + section.bar_lengths[index];
+            let tokens = segments
+                .iter()
+                .filter_map(|(start, end, chord)| {
+                    let from = (*start).max(*bar_start);
+                    let to = (*end).min(bar_end);
+                    (to > from).then(|| format!("{chord}:{}", steps(to - from, ppq)))
+                })
+                .collect::<Vec<_>>();
+            tokens.join(" ")
         })
         .collect();
-    (None, changes, omissions)
+    (Some(bars), omissions)
 }
 
 /// Writes one harmony event as a Score chord, preferring its original spelling.
@@ -1919,36 +2127,34 @@ mod tests {
     }
 
     #[test]
-    fn voices_split_chords_and_overlaps_without_reordering_onsets() {
+    fn simultaneous_notes_share_one_chord_event_and_overlaps_split_voices() {
         let voices = assign_voices(vec![
             note(480, 960, 64),
             note(0, 960, 60),
-            note(0, 480, 67),
+            note(0, 960, 65),
             note(480, 1920, 71),
         ]);
+        let midis = |voice: usize| {
+            voices[voice]
+                .iter()
+                .flat_map(|event| event.notes.iter().map(|note| note.midi))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(voices.len(), 3);
-        assert_eq!(
-            voices[0].iter().map(|note| note.midi).collect::<Vec<_>>(),
-            [67, 64]
-        );
-        assert_eq!(
-            voices[1].iter().map(|note| note.midi).collect::<Vec<_>>(),
-            [60]
-        );
-        assert_eq!(
-            voices[2].iter().map(|note| note.midi).collect::<Vec<_>>(),
-            [71]
-        );
+        assert_eq!(midis(0), [60, 65]);
+        assert_eq!(midis(1), [64]);
+        assert_eq!(midis(2), [71]);
     }
 
     #[test]
-    fn melodies_tie_across_bar_lines_and_end_with_exact_rests() {
-        let ticks = melody(
-            &section(),
-            480,
-            &[note(0, 960, 60), note(960, 2880, 64), note(2880, 3840, 67)],
-            100,
-        );
+    fn phrases_tie_across_bar_lines_and_end_with_exact_rests() {
+        let voices = assign_voices(vec![
+            note(0, 960, 60),
+            note(960, 2880, 64),
+            note(2880, 3840, 67),
+        ]);
+        let events = voices[0].iter().collect::<Vec<_>>();
+        let ticks = melody(&section(), 480, &events, 100);
         assert_eq!(ticks, ["1:8 3:8", "-:8 5:8"]);
     }
 
@@ -1982,16 +2188,16 @@ mod tests {
                 part: "snare".into(),
                 start: 960,
                 length: 120,
-                velocity: 120,
+                velocity: 116,
             },
         ];
-        let grid = drum_grid(&section(), 480, &hits).expect("the hits fall on the grid");
+        let grid = drum_grid(&section(), 480, &hits, 96).expect("the hits fall on the grid");
         assert_eq!(grid["kick"], ["x...............", "................"]);
 
         let mut off = hits;
         off[0].start = 60;
         off[0].length = 60;
-        assert!(drum_grid(&section(), 480, &off).is_none());
+        assert!(drum_grid(&section(), 480, &off, 96).is_none());
     }
 
     #[test]
@@ -2018,10 +2224,10 @@ mod tests {
                 part: "snare".into(),
                 start: 720,
                 length: 120,
-                velocity: 120,
+                velocity: 116,
             },
         ];
-        let grid = drum_grid(&waltz, 480, &hits).expect("3/8 has six sixteenth cells");
+        let grid = drum_grid(&waltz, 480, &hits, 96).expect("3/8 has six sixteenth cells");
         assert_eq!(grid["kick"], ["x...x.", "......"]);
         assert_eq!(grid["snare"], ["......", "X....."]);
 
@@ -2033,7 +2239,7 @@ mod tests {
             velocity: 64,
         });
         assert!(
-            drum_grid(&waltz, 480, &repeated).is_none(),
+            drum_grid(&waltz, 480, &repeated, 96).is_none(),
             "two hits in one cell cannot both be written"
         );
 
@@ -2050,15 +2256,16 @@ mod tests {
                 part: "snare".into(),
                 start: 960,
                 length: 120,
-                velocity: 120,
+                velocity: 116,
             },
         ];
-        let grid = drum_grid(&short, 480, &short_hits).expect("a short bar keeps the cell length");
+        let grid =
+            drum_grid(&short, 480, &short_hits, 96).expect("a short bar keeps the cell length");
         assert_eq!(grid["snare"], ["......", "..X"]);
 
         let mut off = hits;
         off[0].velocity = 100;
-        assert!(drum_grid(&waltz, 480, &off).is_none());
+        assert!(drum_grid(&waltz, 480, &off, 96).is_none());
     }
 
     #[test]
@@ -2137,79 +2344,28 @@ mod tests {
     }
 
     #[test]
-    fn harmony_uses_bar_chords_only_for_continuous_bar_aligned_events() {
+    fn harmony_bars_partition_the_section_with_nc_gaps() {
         let section = section();
-        let (chords, changes, omissions) = harmony(
-            &[
-                harmony_event("C", &["C", "E", "G"], "C", "C", 0, 1920),
-                harmony_event("G", &["G", "B", "D"], "G", "G", 1920, 3840),
-            ],
-            &section,
-            960,
-        );
-        assert_eq!(chords.unwrap(), ["1:maj", "5:maj"]);
-        assert!(changes.is_empty());
-        assert!(omissions.is_empty());
-
-        let (chords, changes, omissions) = harmony(
-            &[harmony_event("C", &["C", "E", "G"], "C", "C", 0, 5000)],
-            &section,
-            960,
-        );
-        assert_eq!(chords.unwrap(), ["1:maj", "1:maj"]);
-        assert!(changes.is_empty());
-        assert!(omissions.is_empty());
-    }
-
-    #[test]
-    fn harmony_reports_overlaps_and_keeps_silent_gaps() {
-        let section = section();
-        let (chords, changes, omissions) = harmony(
+        let (chords, omissions) = harmony(
             &[
                 harmony_event("C", &["C", "E", "G"], "C", "C", 0, 960),
                 harmony_event("G", &["G", "B", "D"], "G", "G", 1920, 2880),
             ],
             &section,
-            960,
+            480,
         );
-        assert!(chords.is_none());
+        assert_eq!(chords.unwrap(), ["1:maj:8 NC:8", "5:maj:8 NC:8"]);
         assert!(omissions.is_empty());
-        assert_eq!(
-            changes
-                .iter()
-                .map(|change| change["chord"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["1:maj", "NC", "5:maj", "NC"]
-        );
-        assert_eq!(
-            changes
-                .iter()
-                .map(|change| change["at"].clone())
-                .collect::<Vec<_>>(),
-            [
-                json!({"bar": 1, "step": 1}),
-                json!({"bar": 1, "step": 5}),
-                json!({"bar": 2, "step": 1}),
-                json!({"bar": 2, "step": 5}),
-            ]
-        );
 
-        let (chords, changes, omissions) = harmony(
+        let (chords, omissions) = harmony(
             &[
                 harmony_event("C", &["C", "E", "G"], "C", "C", 0, 1920),
                 harmony_event("G", &["G", "B", "D"], "G", "G", 960, 3840),
             ],
             &section,
-            960,
+            480,
         );
-        assert!(chords.is_none());
-        assert_eq!(
-            changes
-                .iter()
-                .map(|change| change["chord"].as_str().unwrap())
-                .collect::<Vec<_>>(),
-            ["1:maj", "NC"]
-        );
+        assert_eq!(chords.unwrap(), ["1:maj:16", "NC:16"]);
         assert_eq!(omissions.len(), 1);
         assert!(omissions[0].message.contains("overlaps"));
     }

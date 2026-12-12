@@ -15,7 +15,7 @@ const TOPICS: &[TopicMeta] = &[
         topic: ScoreSpecTopic::Structure,
         slug: "structure",
         heading: "## 1. 全体構造と基本設定",
-        summary: "目的と原則、meta（master・fade_out_seconds含む）、form、scale_definitions",
+        summary: "目的と原則、meta（tuning・master・fade_out_seconds含む）、form、組込みスケール",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Pitch,
@@ -27,37 +27,37 @@ const TOPICS: &[TopicMeta] = &[
         topic: ScoreSpecTopic::Pattern,
         slug: "pattern",
         heading: "## 3. 時間とパターン",
-        summary: "共通時間軸、パターン文法（:長さ・連符・|・||）、旋律・ドラム、奏法記号、スウィング、timing_offset_steps",
+        summary: "共通時間軸、パターン文法（:長さ・連符・|・||）、フレーズ（単音・重音）・ドラム・ペダル、奏法記号とvelocity合成、スウィング、timing_offset_steps",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Chords,
         slug: "chords",
-        heading: "## 4. コードと伴奏",
-        summary: "コード記法、修飾子、食い(<)、ボイシング（明示/自動）、comp・arps・counters",
+        heading: "## 4. コード進行",
+        summary: "コード記法、修飾子、chords bars（均等分割・明示長・食い<・|表明）",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Materials,
         slug: "materials",
-        heading: "## 5. 素材の参照・反復・変奏",
-        summary: "melodies（from/replace/use/pickup_steps）、sections.from、drums.overrides",
+        heading: "## 5. フレーズと継承",
+        summary: "phrases（from/replace/use/pickup_steps）、sections.fromのparts/drumsマージ、drums.overrides",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Sections,
         slug: "sections",
         heading: "## 6. セクション構成・時間変更・端数小節",
-        summary: "lines、placements、audio_clips、time_changes、last_bar_quarters、拍子単位",
+        summary: "parts、pedal、drums、audio_clips、time_changes、last_bar_quarters、拍子単位",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Instruments,
         slug: "instruments",
         heading: "## 7. 楽器・音源・キット",
-        summary: "instruments（内蔵・VST3 source・kit・audio・effects）、Lane、kits",
+        summary: "instruments（内蔵・VST3 source・kit・audio・effects）、kits",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Events,
         slug: "events",
-        heading: "## 8. 演奏イベント・マクロ・奏法制御",
-        summary: "events[]全種別、macros、優先順位、内蔵音源vsVST3制御境界、source.articulations・cc",
+        heading: "## 8. 演奏イベントと奏法制御",
+        summary: "events[]全種別（hit/phrase/sustain/pitch_bend/mod_wheel/aftertouch/automation統一）、内蔵音源vsVST3制御境界、source.articulations・cc",
     },
     TopicMeta {
         topic: ScoreSpecTopic::Mix,
@@ -78,18 +78,29 @@ const OVERVIEW_TEMPLATE: &str = r#"# Riffra Score YAML 概要
 最小の Score YAML 雛形:
 
 ```yaml
-meta: { title: Example, bpm: 120, meter: 4/4, tuning: 12edo }
+meta: { title: Example, bpm: 120, meter: 4/4 }
 form:
-  - { section: verse, bars: 1, tonic: C, scale: ionian }
+  - { section: verse, bars: 2, tonic: C, scale: ionian }
 sections:
   verse:
-    lines:
-      main: { instrument: lead, melody: theme }
-melodies:
-  theme: ["1 - - - | 3 - - - | 5 - - - | 1' - - -"]
+    velocity: 100
+    chords: ["1:maj7 4:maj7", "5:7 1:maj7"]
+    parts:
+      lead:
+        instrument: lead
+        phrase: ["(3 5 7)^!@96 . 1' . 3 . 2 . 1 . . . . . . . || 2' - . . 5 - . . 7 - . . 1' - - -"]
+      keys:
+        instrument: piano
+        pedal: ["p--- ---- p--- ----", "p--- ---- ---- ----"]
+        phrase: ["(1 3 5):4 (4 6 1'):4 (3 5 7):8 | (5 7 2'):8~ (4 6 1'):8"]
+    drums:
+      kick: "X... .... | X... ...."
+      hat: "xoxx xoxx | xoxx xoxX"
 instruments:
-  lead:
-    source: { vst3: { plugin: Example Synth } }
+  lead: { preset: LEAD/001-analog-saw-lead }
+  piano: { source: { vst3: { plugin: Example Piano } } }
+  kick: { preset: DRUM/001-hard-punch-kick, trigger_note_midi: 36 }
+  hat: { preset: DRUM/002-closed-hat, trigger_note_midi: 42 }
 ```
 
 詳細仕様は `topic` を指定して取得してください（`structure`, `pitch`, `pattern`, `chords`, `materials`, `sections`, `instruments`, `events`, `mix`, `diagnostics`）。
@@ -153,6 +164,18 @@ mod tests {
         assert_eq!(spec.topic, "overview");
         assert_eq!(spec.available_topics.len(), TOPICS.len());
         assert!(spec.content.contains("meta:"));
+    }
+
+    #[test]
+    fn overview_example_is_a_compilable_score() {
+        let yaml = OVERVIEW_TEMPLATE
+            .split("```yaml\n")
+            .nth(1)
+            .expect("overview contains a yaml example")
+            .split("```")
+            .next()
+            .expect("yaml example is closed");
+        crate::score::compile(yaml).expect("overview example compiles");
     }
 
     #[test]

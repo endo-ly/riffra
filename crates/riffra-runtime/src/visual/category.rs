@@ -131,7 +131,7 @@ mod tests {
         "meta":{"title":"Groove","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
         "form":[{"section":"a","bars":1,"tonic":"C"}],
         "sections":{"a":{"drums":"beat"}},
-        "drums":{"beat":{"parts":{"kick":"x...|....|....|...."}}},
+        "drums":{"beat":{"kick":"x...|....|....|...."}},
         "instruments":{"kick":{"kit":"drums","trigger_note_midi":36}},
         "kits":{"drums":{"source":{"vst3":{"plugin":"Drums"}}}}
     }"#;

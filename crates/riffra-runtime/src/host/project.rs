@@ -864,8 +864,8 @@ mod tests {
             &score,
             "meta: {title: Broken, bpm: 120, meter: 4/4, tuning: 12edo}
 form: [{section: verse, bars: 1, tonic: C}]
-sections: {verse: {lines: {main: {instrument: lead, melody: theme}}}}
-melodies: {theme: [\"1 - - - | 3 - - - | 5 - - - | 1' - - -\"]}
+sections: {verse: {parts: {main: {instrument: lead, phrase: theme}}}}
+phrases: {theme: [\"1 - - - | 3 - - - | 5 - - - | 1' - - -\"]}
 instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 ",
         )
@@ -923,8 +923,8 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
                 "meta":{{"title":"Linked","bpm":120,"meter":"4/4","tuning":"12edo","gate":1}},
                 "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
                 "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass"}}}}}}}},
-                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
-                "melodies":{{"theme":["{first_degree} - - - | 3 - - - | 5 - - - | 1' - - -"]}}
+                "sections":{{"verse":{{"parts":{{"main":{{"instrument":"bass","phrase":"theme"}}}}}}}},
+                "phrases":{{"theme":["{first_degree} - - - | 3 - - - | 5 - - - | 1' - - -"]}}
             }}"#
         )
     }
@@ -1419,8 +1419,8 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
                 "meta":{{"title":"Linked","bpm":120,"meter":"4/4","tuning":"12edo","gate":1}},
                 "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
                 "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass","state":"{state}"}}}}}}}},
-                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
-                "melodies":{{"theme":["{first_degree} - - - | 3 - - - | 5 - - - | 1' - - -"]}}
+                "sections":{{"verse":{{"parts":{{"main":{{"instrument":"bass","phrase":"theme"}}}}}}}},
+                "phrases":{{"theme":["{first_degree} - - - | 3 - - - | 5 - - - | 1' - - -"]}}
             }}"#
         )
     }
@@ -1761,8 +1761,8 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
                     {{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}
                 ],
                 "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass"}}}}}}}},
-                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
-                "melodies":{{"theme":["{first_degree} - - - - - - - 3 - - - - - - -"]}}
+                "sections":{{"verse":{{"parts":{{"main":{{"instrument":"bass","phrase":"theme"}}}}}}}},
+                "phrases":{{"theme":["{first_degree} - - - - - - - 3 - - - - - - -"]}}
             }}"#
         )
     }

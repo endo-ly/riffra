@@ -1,6 +1,7 @@
 #include "MidiScheduler.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -11,6 +12,10 @@ namespace riffra {
 namespace {
 
 int channel(const int value) noexcept { return juce::jlimit(1, 16, value); }
+
+int midiValue(const double normalized, const int maximum) noexcept {
+    return static_cast<int>(std::lround(normalized * maximum));
+}
 
 void appendEvent(CompiledMidiClip& destination, const juce::MidiMessage& message,
                  const std::int64_t offset, const int ordering) {
@@ -322,7 +327,7 @@ bool MidiScheduler::compile(const MidiClipSpec& source, const MidiCompileOptions
         if (!options.directInstrumentEvents) {
             const auto appendControl = [&](const std::int64_t at, const juce::MidiMessage& message,
                                            const int ordering, const MidiControlKind kind,
-                                           const std::uint8_t number, const std::uint8_t value,
+                                           const std::uint8_t number, const std::uint16_t value,
                                            const std::uint64_t originalTick) {
                 if (at < 0 || at > destination.lengthSamples) return;
                 destination.events.push_back({at,
@@ -376,6 +381,31 @@ bool MidiScheduler::compile(const MidiClipSpec& source, const MidiCompileOptions
                                                                  control.controllerValue),
                               1, MidiControlKind::controlChange, control.controllerNumber,
                               control.controllerValue, control.tick);
+                continue;
+            }
+            if (control.type == "sustainPedal") {
+                const auto value = static_cast<std::uint16_t>(control.down ? 127 : 0);
+                appendControl(offset, juce::MidiMessage::controllerEvent(1, 64, value), 1,
+                              MidiControlKind::controlChange, 64, value, control.tick);
+                continue;
+            }
+            if (control.type == "modWheel") {
+                const auto value = static_cast<std::uint16_t>(midiValue(control.value, 127));
+                appendControl(offset, juce::MidiMessage::controllerEvent(1, 1, value), 1,
+                              MidiControlKind::controlChange, 1, value, control.tick);
+                continue;
+            }
+            if (control.type == "pitchBend") {
+                const auto value =
+                    static_cast<std::uint16_t>(midiValue((control.value + 1.0) * 0.5, 16383));
+                appendControl(offset, juce::MidiMessage::pitchWheel(1, value), 1,
+                              MidiControlKind::pitchBend, 0, value, control.tick);
+                continue;
+            }
+            if (control.type == "aftertouch") {
+                const auto value = static_cast<std::uint16_t>(midiValue(control.value, 127));
+                appendControl(offset, juce::MidiMessage::channelPressureChange(1, value), 1,
+                              MidiControlKind::channelPressure, 0, value, control.tick);
                 continue;
             }
             error = "Instrument controls require a Sonalloy instrument.";
@@ -449,6 +479,26 @@ void MidiScheduler::schedule(const std::vector<CompiledMidiClip>& clips,
         std::array<ControlState, 128> holds;
         std::array<ControlState, 128> latches;
         std::array<ControlState, 128> controllers;
+        ControlState pitchBend;
+        ControlState channelPressure;
+        // When any clip on the track uses a performance control, restore its
+        // latest value or the neutral value when none precedes the seek
+        // (including before the clip starts), so stale state cannot survive a rewind.
+        bool usesPitchBend = false;
+        bool usesChannelPressure = false;
+        bool usesModWheel = false;
+        for (const auto& clip : clips) {
+            if (clip.muted || clip.lengthSamples <= 0) continue;
+            for (const auto& event : clip.events) {
+                if (event.controlKind == MidiControlKind::pitchBend)
+                    usesPitchBend = true;
+                else if (event.controlKind == MidiControlKind::channelPressure)
+                    usesChannelPressure = true;
+                else if (event.controlKind == MidiControlKind::controlChange &&
+                         event.controlNumber == 1)
+                    usesModWheel = true;
+            }
+        }
         const auto consider = [&](const MidiEventRef& ref) {
             const auto& event = *ref.event;
             ControlState* state = nullptr;
@@ -463,6 +513,12 @@ void MidiScheduler::schedule(const std::vector<CompiledMidiClip>& clips,
                 down = true;
             } else if (event.controlKind == MidiControlKind::controlChange) {
                 state = &controllers[static_cast<std::size_t>(event.controlNumber)];
+                value = static_cast<int>(event.controlValue);
+            } else if (event.controlKind == MidiControlKind::pitchBend) {
+                state = &pitchBend;
+                value = static_cast<int>(event.controlValue);
+            } else if (event.controlKind == MidiControlKind::channelPressure) {
+                state = &channelPressure;
                 value = static_cast<int>(event.controlValue);
             } else {
                 return;
@@ -525,11 +581,23 @@ void MidiScheduler::schedule(const std::vector<CompiledMidiClip>& clips,
                                  0);
             destination.addEvent(juce::MidiMessage::noteOff(1, latch), sampleCount > 1 ? 1 : 0);
         }
-        for (std::size_t number = 0; number < controllers.size(); ++number)
+        for (std::size_t number = 0; number < controllers.size(); ++number) {
             if (controllers[number].has)
                 destination.addEvent(juce::MidiMessage::controllerEvent(1, static_cast<int>(number),
                                                                         controllers[number].value),
                                      0);
+            else if (number == 1 && usesModWheel)
+                destination.addEvent(juce::MidiMessage::controllerEvent(1, 1, 0), 0);
+        }
+        if (pitchBend.has)
+            destination.addEvent(juce::MidiMessage::pitchWheel(1, pitchBend.value), 0);
+        else if (usesPitchBend)
+            destination.addEvent(juce::MidiMessage::pitchWheel(1, 8192), 0);
+        if (channelPressure.has)
+            destination.addEvent(juce::MidiMessage::channelPressureChange(1, channelPressure.value),
+                                 0);
+        else if (usesChannelPressure)
+            destination.addEvent(juce::MidiMessage::channelPressureChange(1, 0), 0);
     }
     const auto rangeEnd = rangeStart + sampleCount;
     for (std::size_t clipOrder = 0; clipOrder < clips.size(); ++clipOrder) {

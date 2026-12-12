@@ -144,10 +144,7 @@ fn text(value: &Value, key: &str, path: &str) -> Result<String> {
 }
 
 fn gain(value: f64, path: &str) -> Result<f64> {
-    if super::super::gain_linear(value).is_none_or(|gain| gain > f64::from(f32::MAX)) {
-        return Err(Error::new(path, "gain exceeds the audio engine range"));
-    }
-    Ok(value)
+    super::super::validate_gain_db(value, path)
 }
 
 fn pan(value: f64, path: &str) -> Result<f64> {
@@ -658,8 +655,7 @@ fn parse_automation(value: &Value) -> Result<Vec<Automation>> {
 ///
 /// # Errors
 /// Returns an error for undefined tracks or sections, conflicting
-/// declarations, or a target that already has volume automation or
-/// `part_gains`.
+/// declarations, or a target that already has volume automation.
 pub(in crate::score) fn expand_ducking(plan: &mut ScorePlan) -> Result<()> {
     let Some(mix) = &plan.mix else {
         return Ok(());
@@ -723,12 +719,6 @@ fn validate_ducking(plan: &ScorePlan, mix: &Mix, entries: &[(usize, &Ducking)]) 
                 "ducking trigger cannot be an audio instrument",
             ));
         }
-        if plan.lanes.iter().filter(|lane| lane.id == *to).count() > 1 {
-            return Err(Error::new(
-                format!("{path}.to"),
-                "ducking target has multiple gain lanes",
-            ));
-        }
         if item.from == *to || plan.kit_members.get(&item.from) == Some(to) {
             return Err(Error::new(
                 format!("{path}.from"),
@@ -762,16 +752,6 @@ fn validate_ducking(plan: &ScorePlan, mix: &Mix, entries: &[(usize, &Ducking)]) 
         }
         if !scopes.insert((item.section.as_deref(), item.occurrence)) {
             return Err(Error::new(path, "duplicate ducking scope for the track"));
-        }
-        if plan
-            .sections
-            .iter()
-            .any(|occurrence| occurrence.part_gains.contains_key(to))
-        {
-            return Err(Error::new(
-                format!("{path}.to"),
-                "ducking conflicts with part_gains",
-            ));
         }
         if mix.automation.iter().any(|lane| {
             matches!(&lane.target, AutomationTarget::Track {
@@ -960,11 +940,6 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
     };
     let validate_effect = |effect: &EffectRef, path: &str| -> Result<()> {
         validate_owner(&effect.owner, path)?;
-        if let Owner::Instrument(id) = &effect.owner
-            && plan.lanes.iter().filter(|lane| lane.id == *id).count() > 1
-        {
-            return Err(Error::new(path, "effect owner has multiple gain lanes"));
-        }
         let chain = match &effect.owner {
             Owner::Instrument(id) => plan
                 .production_effects
@@ -1041,20 +1016,8 @@ pub(in crate::score) fn validate(plan: &ScorePlan) -> Result<()> {
     for (index, automation) in mix.automation.iter().enumerate() {
         let path = format!("mix.automation[{index}]");
         match &automation.target {
-            AutomationTarget::Track { owner, parameter } => {
+            AutomationTarget::Track { owner, .. } => {
                 validate_owner(owner, &format!("{path}.target"))?;
-                if let Owner::Instrument(id) = owner
-                    && parameter == "volume"
-                    && plan
-                        .sections
-                        .iter()
-                        .any(|section| section.part_gains.contains_key(id))
-                {
-                    return Err(Error::new(
-                        format!("{path}.target"),
-                        "track volume automation conflicts with part_gains",
-                    ));
-                }
             }
             AutomationTarget::Bus { id, .. } => {
                 if !mix.buses.contains_key(id) {

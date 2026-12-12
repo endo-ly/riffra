@@ -460,7 +460,7 @@ fn sections(
         *occurrence += 1;
         let key = linked
             .and_then(|score| score.occurrence(&region.name, region.start_tick.0, timebase.ppq))
-            .map(|occurrence| visual_key(occurrence, linked));
+            .map(visual_key);
         sections.push(VisualSection {
             name: region.name.clone(),
             occurrence: *occurrence,
@@ -475,7 +475,7 @@ fn sections(
 }
 
 /// Resolves one Score occurrence to the key its section is drawn in.
-fn visual_key(occurrence: &crate::score::Occurrence, linked: Option<&LinkedScore>) -> VisualKey {
+fn visual_key(occurrence: &crate::score::Occurrence) -> VisualKey {
     let tonic_pc = MusicalNoteName::new(&occurrence.tonic)
         .ok()
         .map(MusicalNoteName::pitch_class);
@@ -483,7 +483,7 @@ fn visual_key(occurrence: &crate::score::Occurrence, linked: Option<&LinkedScore
         .scale
         .as_deref()
         .zip(tonic_pc)
-        .map(|(scale, tonic_pc)| pitch_classes(tonic_pc, scale_offsets(scale, linked)))
+        .map(|(scale, tonic_pc)| pitch_classes(tonic_pc, scale_offsets(scale)))
         .unwrap_or_default();
     VisualKey {
         tonic: occurrence.tonic.clone(),
@@ -493,18 +493,9 @@ fn visual_key(occurrence: &crate::score::Occurrence, linked: Option<&LinkedScore
     }
 }
 
-/// Returns the semitone offsets of a built-in or a custom Score scale.
-fn scale_offsets(scale: &str, linked: Option<&LinkedScore>) -> Vec<i32> {
-    if let Some(degrees) = scale::degrees(scale) {
-        return scale::offsets(degrees.iter().copied());
-    }
-    let Some(definitions) = linked
-        .and_then(|score| score.field(&["scale_definitions", scale]))
-        .and_then(|definitions| definitions.as_array())
-    else {
-        return Vec::new();
-    };
-    scale::offsets(definitions.iter().filter_map(|degree| degree.as_str()))
+/// Returns the semitone offsets of a built-in Score scale.
+fn scale_offsets(scale: &str) -> Vec<i32> {
+    scale::degrees(scale).map_or_else(Vec::new, |degrees| scale::offsets(degrees.iter().copied()))
 }
 
 /// Places semitone offsets onto the circle of pitch classes.
@@ -940,12 +931,11 @@ mod tests {
     }
 
     #[test]
-    fn custom_scales_resolve_through_their_degree_definitions() {
+    fn builtin_scales_resolve_through_their_degree_definitions() {
         // Arrange
         let custom = r#"{
             "meta":{"title":"Custom","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
-            "scale_definitions":{"hexatonic":["1","2","b3","4","5","b7"]},
-            "form":[{"section":"first","bars":1,"tonic":"D","scale":"hexatonic"}],
+            "form":[{"section":"first","bars":1,"tonic":"D","scale":"aeolian"}],
             "sections":{"first":{}},
             "instruments":{"lead":{"preset":"TEST/001-lead"}}
         }"#;
@@ -967,7 +957,7 @@ mod tests {
                 key.tonic_pc,
                 key.scale_pcs.as_slice()
             )),
-            Some((Some("hexatonic"), Some(2), &[0, 2, 4, 5, 7, 9][..]))
+            Some((Some("aeolian"), Some(2), &[0, 2, 4, 5, 7, 9, 10][..]))
         );
         assert_eq!(
             unspecified[0].key.as_ref().map(|key| (

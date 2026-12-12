@@ -26,6 +26,8 @@ enum class MidiControlKind : std::uint8_t {
     keyswitchHold,
     keyswitchLatch,
     controlChange,
+    pitchBend,
+    channelPressure,
 };
 
 struct CompiledMidiEvent final {
@@ -38,7 +40,8 @@ struct CompiledMidiEvent final {
     juce::String parameter;
     MidiControlKind controlKind = MidiControlKind::none;
     std::uint8_t controlNumber = 0;
-    std::uint8_t controlValue = 0;
+    // 0-127 for controllers and channel pressure; 0-16383 for pitch bend.
+    std::uint16_t controlValue = 0;
 };
 
 struct CompiledMidiClip final {

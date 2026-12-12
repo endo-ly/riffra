@@ -4,8 +4,8 @@ form:
 sections:
   verse:
     notes: The verse builds from the bass.
-    lines:
-      main: { instrument: lead, melody: theme, lyrics: [verse1, verse2] }
+    parts:
+      main: { instrument: lead, phrase: theme, lyrics: [verse1, verse2] }
     chords: ['1:maj']
     events:
       - {
@@ -26,8 +26,8 @@ sections:
         }
       - { kind: voice_style, instrument: lead, at: { bar: 1, step: 13 }, style: falsetto }
     audio_clips:
-      - { instrument: take, file: audio/take.wav, at: { bar: 1, step: 1 } }
-melodies:
+      - { id: take, instrument: take, file: audio/take.wav, at: { bar: 1, step: 1 } }
+phrases:
   theme: ["1 - - - | 3 - - - | 5 - - - | 1' - - -"]
 instruments:
   lead:

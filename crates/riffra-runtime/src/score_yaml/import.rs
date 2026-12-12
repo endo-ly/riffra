@@ -2125,12 +2125,11 @@ fn diagnostic(error: &ImportError) -> ScoreDiagnostic {
 
 fn warnings(plan: &ScorePlan, catalog: &BuiltInInstrumentCatalog) -> Vec<ScoreDiagnostic> {
     let mut diagnostics = plan
-        .production_sources
-        .keys()
-        .filter(|id| plan.lanes.iter().filter(|lane| &lane.id == *id).count() > 1)
-        .map(|id| {
-            let path = format!("instruments.{id}.source");
-            let message = "performance gain lanes require separate VST3 instances".to_owned();
+        .warnings
+        .iter()
+        .map(|warning| {
+            let path = warning.path.clone();
+            let message = warning.message.clone();
             let detail = plan.source_detail(&path, &message);
             ScoreDiagnostic {
                 severity: ScoreDiagnosticSeverity::Warning,
@@ -2556,7 +2555,6 @@ fn build(
             .cmp(&second.id)
             .then(first.gain_db.total_cmp(&second.gain_db))
     });
-    let lane_numbers = numbered_lanes(plan);
     let previous_tracks: Vec<&Track> = previous
         .map(|session| {
             session
@@ -2578,20 +2576,19 @@ fn build(
         plan.lanes.len() + plan.kits.len() + plan.audio_instruments.len() + previous_tracks.len(),
     );
     let mut clips = Vec::with_capacity(plan.lanes.len() + plan.kits.len());
-    let mut volume_tracks = Vec::new();
     let mut instrument_tracks = BTreeMap::<String, Vec<String>>::new();
     let mut kit_tracks = BTreeMap::<String, String>::new();
     for (index, lane) in plan.lanes.iter().enumerate() {
-        if plan.kit_members.contains_key(&lane.id) || plan.audio_instruments.contains(&lane.id) {
+        if plan.kit_members.contains_key(&lane.id)
+            || plan.audio_instruments.contains(&lane.id)
+            || plan.kits.contains_key(&lane.id)
+        {
             continue;
         }
         let spec = &plan.instruments[&lane.id];
         let claimed = claims.get(&index).copied();
-        let lane_number = lane_numbers[index];
         // A new lane reserves both ids first so its track and device share a number.
-        let lane_ids = claimed
-            .is_none()
-            .then(|| score_ids.lane(&lane.id, lane_number));
+        let lane_ids = claimed.is_none().then(|| score_ids.lane(&lane.id));
         let resolved = production.get(&format!("instruments.{}.source", lane.id));
         let velocity = resolved.and_then(ResolvedProduction::velocity);
         let (mut instrument, reused) =
@@ -2617,7 +2614,6 @@ fn build(
                 None => score_ids.replace_source(
                     claimed.and_then(|track| track.instrument.as_ref()),
                     &lane.id,
-                    lane_number,
                 ),
             };
         }
@@ -2645,13 +2641,7 @@ fn build(
                     .find(|clip| clip.track_id == claimed.id)
             })
         });
-        let events = if resolved.is_some() {
-            lane.pattern.events.clone()
-        } else if let Some(source) = sources.get(&lane.id) {
-            reset_events(lane, plan, &source.report)?
-        } else {
-            reset_events(lane, plan, &Value::Null)?
-        };
+        let events = lane.pattern.events.clone();
         let mut clip = midi_clip(
             previous_clip,
             &lane.id,
@@ -2673,10 +2663,8 @@ fn build(
             .entry(lane.id.clone())
             .or_default()
             .push(track.id.clone());
-        let track_id = track.id.clone();
         tracks.push(track);
         clips.push(clip);
-        volume_tracks.push((index, track_id, claimed.map(|track| track.id.clone())));
     }
     for kit_id in plan.kits.keys() {
         let score_key = format!("kit:{kit_id}");
@@ -2717,19 +2705,34 @@ fn build(
         for lane in plan
             .lanes
             .iter()
-            .filter(|lane| plan.kit_members.get(&lane.id) == Some(kit_id))
+            .filter(|lane| plan.kit_members.get(&lane.id) == Some(kit_id) || lane.id == *kit_id)
         {
+            // Kit members contribute only their trigger notes; controls that
+            // target the kit id itself (unified sustain/pitch-bend/mod-wheel/
+            // aftertouch) ride the kit lane and belong on the kit clip.
+            let member_lane = plan.kit_members.get(&lane.id) == Some(kit_id);
             events.extend(
                 lane.pattern
                     .events
                     .iter()
-                    .filter(|event| matches!(event, MusicalEvent::Note { .. }))
+                    .filter(|event| {
+                        if member_lane {
+                            matches!(event, MusicalEvent::Note { .. })
+                        } else {
+                            !matches!(event, MusicalEvent::Note { .. })
+                        }
+                    })
                     .cloned(),
             );
         }
         events.sort_by_key(|event| match event {
-            MusicalEvent::Note { tick, .. } => *tick,
-            _ => 0,
+            MusicalEvent::Note { tick, .. }
+            | MusicalEvent::SustainPedal { tick, .. }
+            | MusicalEvent::PitchBend { tick, .. }
+            | MusicalEvent::ModWheel { tick, .. }
+            | MusicalEvent::Aftertouch { tick, .. }
+            | MusicalEvent::ParameterChange { tick, .. }
+            | MusicalEvent::ParameterRamp { tick, .. } => *tick,
         });
         let previous_clip = claimed.and_then(|claimed| {
             previous.and_then(|session| {
@@ -2833,7 +2836,7 @@ fn build(
         tracks: &tracks,
         mixer: &mixer,
     };
-    let mut automation = build_automation(&structure, previous, &volume_tracks)?;
+    let mut automation = build_automation(&structure, previous)?;
     let base = path.parent().expect("canonical file has a parent");
     let mut audio_clips = build_audio_clips(
         plan,
@@ -3433,11 +3436,10 @@ fn effect_device_id_for(effect: &score::production::mix::EffectRef) -> String {
     }
 }
 
-/// Builds explicit Score automation and the section gain lanes it replaces.
+/// Builds explicit Score automation.
 fn build_automation(
     structure: &AutomationStructure<'_>,
     previous: Option<&CreativeSession>,
-    volume_tracks: &[(usize, String, Option<String>)],
 ) -> Result<Vec<AutomationLane>, ImportError> {
     let plan = structure.plan;
     let resolved = structure.resolved;
@@ -3526,7 +3528,7 @@ fn build_automation(
             }
         }
     }
-    let mut result = Vec::with_capacity(lanes.len() + volume_tracks.len());
+    let mut result = Vec::with_capacity(lanes.len());
     for (key, accumulator) in lanes {
         let previous_lane = previous.and_then(|session| {
             session
@@ -3554,32 +3556,6 @@ fn build_automation(
             interpolation: accumulator.interpolation,
             points,
         });
-    }
-    let explicit_volume = result
-        .iter()
-        .filter_map(|lane| match &lane.target {
-            AutomationTarget::TrackMix {
-                track_id,
-                parameter: TrackMixParameter::Volume,
-            } => Some(track_id.clone()),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
-    for (lane_index, track_id, claimed_id) in volume_tracks {
-        if explicit_volume.contains(track_id.as_str()) {
-            continue;
-        }
-        let lane = &plan.lanes[*lane_index];
-        let claimed = claimed_id.as_deref().and_then(|id| {
-            previous.and_then(|session| {
-                session
-                    .arrangement
-                    .tracks
-                    .iter()
-                    .find(|track| track.id == id)
-            })
-        });
-        result.push(auto_volume_lane(plan, previous, claimed, lane, track_id));
     }
     Ok(result)
 }
@@ -3792,50 +3768,6 @@ fn mapped_velocity(map: Option<&[(u8, u8)]>, velocity: u8) -> u8 {
         .map_or(velocity, |(_, output)| (*output).clamp(1, 127))
 }
 
-/// Builds the volume lane generated from the Score's section gains.
-fn auto_volume_lane(
-    plan: &ScorePlan,
-    previous: Option<&CreativeSession>,
-    claimed: Option<&Track>,
-    lane: &ScoreLane,
-    track_id: &str,
-) -> AutomationLane {
-    let previous_lane = claimed.and_then(|track| {
-        previous.and_then(|session| {
-            session.arrangement.automation_lanes.iter().find(|lane| {
-                lane.target
-                    == AutomationTarget::TrackMix {
-                        track_id: track.id.clone(),
-                        parameter: TrackMixParameter::Volume,
-                    }
-            })
-        })
-    });
-    AutomationLane {
-        id: previous_lane.map_or_else(
-            || format!("score:volume:{}", riffra_control::new_instance_id()),
-            |lane| lane.id.clone(),
-        ),
-        target: AutomationTarget::TrackMix {
-            track_id: track_id.to_owned(),
-            parameter: TrackMixParameter::Volume,
-        },
-        interpolation: AutomationInterpolation::LinearAmplitude {
-            duration_seconds: 0.005,
-        },
-        points: plan
-            .sections
-            .iter()
-            .enumerate()
-            .map(|(section_index, section)| AutomationPoint {
-                id: format!("score:gain:{}:{section_index}", lane.id),
-                tick: TimelineTick(section.start_tick),
-                value: lane.gain_db + section.part_gains.get(&lane.id).copied().unwrap_or(0.0),
-            })
-            .collect(),
-    }
-}
-
 fn score_id_component(value: &str) -> String {
     value.replace('%', "%25").replace(':', "%3A")
 }
@@ -3859,20 +3791,6 @@ fn score_track_id(id: &str, lane: u32) -> String {
 /// Builds the source device id of one Score lane.
 fn score_source_id(id: &str, lane: u32) -> String {
     format!("{}:source", score_lane_id("device", id, lane))
-}
-
-/// Numbers the lanes of every instrument in ascending gain, aligned with
-/// `plan.lanes`.
-fn numbered_lanes(plan: &ScorePlan) -> Vec<u32> {
-    let mut numbers = Vec::with_capacity(plan.lanes.len());
-    let mut instrument: &str = "";
-    let mut number = 0;
-    for lane in &plan.lanes {
-        number = if lane.id == instrument { number + 1 } else { 1 };
-        instrument = &lane.id;
-        numbers.push(number);
-    }
-    numbers
 }
 
 /// The ids reserved for one new Score lane.
@@ -3907,7 +3825,8 @@ impl ScoreIds {
 
     /// Reserves the track and source device ids of one new lane, numbered up
     /// while either id stays in use.
-    fn lane(&mut self, instrument: &str, mut number: u32) -> LaneIds {
+    fn lane(&mut self, instrument: &str) -> LaneIds {
+        let mut number = 1;
         loop {
             let track = score_track_id(instrument, number);
             let source = score_source_id(instrument, number);
@@ -3922,15 +3841,11 @@ impl ScoreIds {
 
     /// Reserves the source device id of one lane that keeps its track but
     /// replaces its device, whose id becomes free again.
-    fn replace_source(
-        &mut self,
-        replaced: Option<&TrackInstrument>,
-        instrument: &str,
-        mut number: u32,
-    ) -> String {
+    fn replace_source(&mut self, replaced: Option<&TrackInstrument>, instrument: &str) -> String {
         if let Some(replaced) = replaced {
             self.devices.remove(&replaced.id);
         }
+        let mut number = 1;
         loop {
             let source = score_source_id(instrument, number);
             if !self.devices.contains(&source) {
@@ -4434,9 +4349,10 @@ fn validate_performance(
     }
     for lane in &plan.lanes {
         if mode == BuildMode::Stage
-            && plan.instruments[&lane.id]
-                .get("trigger_note_midi")
-                .is_none()
+            && plan
+                .instruments
+                .get(&lane.id)
+                .is_some_and(|spec| spec.get("trigger_note_midi").is_none())
             && let Some(origin) = lane.sources.iter().find(|origin| origin.trigger)
         {
             let message = format!(
@@ -4710,101 +4626,6 @@ pub(super) fn validate_parameter(report: &Value, id: &str, values: &[f32]) -> Re
     Ok(())
 }
 
-fn reset_events(
-    lane: &ScoreLane,
-    plan: &ScorePlan,
-    report: &Value,
-) -> Result<Vec<MusicalEvent>, String> {
-    let mut ranges = BTreeMap::<(u64, u64), (u64, u64)>::new();
-    for window in plan
-        .part_windows
-        .iter()
-        .filter(|window| window.instrument == lane.id)
-    {
-        ranges
-            .entry((window.section_start_tick, window.section_end_tick))
-            .and_modify(|(start, end)| {
-                *start = (*start).max(window.start_tick);
-                *end = (*end).min(window.end_tick);
-            })
-            .or_insert((window.start_tick, window.end_tick));
-    }
-    let mut ticks = BTreeSet::new();
-    for ((section_start, section_end), (start, end)) in ranges {
-        ticks.extend(if start >= end {
-            [section_start, section_end]
-        } else {
-            [start, end]
-        });
-    }
-    let mut controls = BTreeMap::<String, MusicalEvent>::new();
-    for event in &lane.pattern.events {
-        let (key, reset) = match event {
-            MusicalEvent::Note { .. } => continue,
-            MusicalEvent::SustainPedal { .. } => (
-                "sustain".into(),
-                MusicalEvent::SustainPedal {
-                    tick: 0,
-                    down: false,
-                },
-            ),
-            MusicalEvent::PitchBend { .. } => (
-                "pitch".into(),
-                MusicalEvent::PitchBend {
-                    tick: 0,
-                    value: 0.0,
-                },
-            ),
-            MusicalEvent::ModWheel { .. } => (
-                "mod".into(),
-                MusicalEvent::ModWheel {
-                    tick: 0,
-                    value: 0.0,
-                },
-            ),
-            MusicalEvent::Aftertouch { .. } => (
-                "aftertouch".into(),
-                MusicalEvent::Aftertouch {
-                    tick: 0,
-                    value: 0.0,
-                },
-            ),
-            MusicalEvent::ParameterChange { parameter: id, .. }
-            | MusicalEvent::ParameterRamp { parameter: id, .. } => {
-                let default = parameter(report, id)?["default"]
-                    .as_f64()
-                    .ok_or("parameter has no default")? as f32;
-                (
-                    format!("parameter:{id}"),
-                    MusicalEvent::ParameterChange {
-                        tick: 0,
-                        parameter: id.clone(),
-                        native_value: default,
-                    },
-                )
-            }
-        };
-        controls.insert(key, reset);
-    }
-    let mut events = Vec::new();
-    for tick in ticks {
-        for reset in controls.values() {
-            let mut reset = reset.clone();
-            match &mut reset {
-                MusicalEvent::SustainPedal { tick: at, .. }
-                | MusicalEvent::PitchBend { tick: at, .. }
-                | MusicalEvent::ModWheel { tick: at, .. }
-                | MusicalEvent::Aftertouch { tick: at, .. }
-                | MusicalEvent::ParameterChange { tick: at, .. } => *at = tick,
-                _ => unreachable!("reset controls contain no notes or ramps"),
-            }
-            events.push(reset);
-        }
-    }
-    events.extend(lane.pattern.events.iter().cloned());
-    Ok(events)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4812,8 +4633,8 @@ mod tests {
     const SCORE: &str = r#"{
         "meta":{"title":"Rebuild","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
         "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
-        "sections":{"verse":{"lines":{"main":{"instrument":"lead","melody":"theme"}}}},
-        "melodies":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]},
+        "sections":{"verse":{"parts":{"main":{"instrument":"lead","phrase":"theme"}}}},
+        "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]},
         "instruments":{"lead":{"preset":"TEST/001-lead"}}
     }"#;
 
@@ -4968,7 +4789,7 @@ mod tests {
     }
 
     #[test]
-    fn audio_inputs_connect_all_source_lanes_independently_of_name_order() {
+    fn audio_input_connects_the_sender_track_independently_of_name_order() {
         let root =
             std::env::temp_dir().join(format!("riffra-score-input-{}", uuid::Uuid::now_v7()));
         let store = store(&root);
@@ -4979,10 +4800,10 @@ mod tests {
                 sender: {"preset": "TEST/001-lead"},
                 receiver: {"preset": "TEST/002-input", "audio_input": sender}
             });
-            score["sections"]["verse"]["lines"] = json!({
-                "first": {"instrument": sender, "melody": "theme"},
-                "second": {"instrument": sender, "melody": "theme", "gain_db": -6},
-                "receiver": {"instrument": receiver, "melody": "theme"}
+            score["sections"]["verse"]["parts"] = json!({
+                "first": {"instrument": sender, "phrase": "theme"},
+                "second": {"instrument": sender, "phrase": "theme"},
+                "receiver": {"instrument": receiver, "phrase": "theme"}
             });
             let mut document = document(&score.to_string());
             document.sources.get_mut(receiver).unwrap().report["external_audio"] =
@@ -4997,7 +4818,8 @@ mod tests {
                 .filter(|track| track.score_instrument.as_deref() == Some(sender))
                 .map(|track| track.id.clone())
                 .collect::<Vec<_>>();
-            assert_eq!(source_ids.len(), 2);
+            // Both sender parts merge into the sender's single lane.
+            assert_eq!(source_ids.len(), 1);
             let receiver_track = tracks
                 .iter()
                 .find(|track| track.score_instrument.as_deref() == Some(receiver))
@@ -5100,7 +4922,6 @@ mod tests {
             inspection.tracks[0].plugin_identifier.as_deref(),
             Some("class-id")
         );
-        assert!(!inspection.automation.is_empty());
         assert!(!root.join("assets").exists());
         assert!(!root.join("instruments").exists());
         std::fs::remove_dir_all(root).unwrap();
@@ -5155,8 +4976,8 @@ mod tests {
                 r#"{{
                 "meta":{{"title":"Sidechain","bpm":120,"meter":"4/4","tuning":"12edo"}},
                 "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
-                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
-                "melodies":{{"theme":["1:16"]}},
+                "sections":{{"verse":{{"parts":{{"main":{{"instrument":"bass","phrase":"theme"}}}}}}}},
+                "phrases":{{"theme":["1:16"]}},
                 "instruments":{{
                     "drums":{{"source":{{"vst3":{{"plugin":"Synth"}}}}}},
                     "bass":{{
@@ -5249,8 +5070,8 @@ mod tests {
                 r#"{{
                 "meta":{{"title":"Auto","bpm":120,"meter":"4/4","tuning":"12edo"}},
                 "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
-                "sections":{{"verse":{{"lines":{{"main":{{"instrument":"bass","melody":"theme"}}}}}}}},
-                "melodies":{{"theme":["1:16"]}},
+                "sections":{{"verse":{{"parts":{{"main":{{"instrument":"bass","phrase":"theme"}}}}}}}},
+                "phrases":{{"theme":["1:16"]}},
                 "instruments":{{
                     "bass":{{
                         "source":{{"vst3":{{"plugin":"Bass"}}}},
@@ -5290,8 +5111,8 @@ mod tests {
         let vst3_out_of_range = r#"{
             "meta":{"title":"Vst3Auto","bpm":120,"meter":"4/4","tuning":"12edo"},
             "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
-            "sections":{"verse":{"lines":{"main":{"instrument":"bass","melody":"theme"}}}},
-            "melodies":{"theme":["1:16"]},
+            "sections":{"verse":{"parts":{"main":{"instrument":"bass","phrase":"theme"}}}},
+            "phrases":{"theme":["1:16"]},
             "instruments":{"bass":{"source":{"vst3":{"plugin":"Bass"}}}},
             "mix":{"automation":[{
                 "target":{"source":"bass","parameter":"Cutoff"},
@@ -5388,11 +5209,10 @@ mod tests {
                 "meta":{"title":"Range","bpm":120,"meter":"4/4","tuning":"12edo","reference_octave":4,"gate":1},
                 "form":[{"section":"phrase","bars":2,"tonic":"C","scale":"ionian"}],
                 "sections":{"phrase":{
-                    "placements":[
-                        {"instrument":"bass","degree":"1,","at":{"bar":1,"step":1},"duration_steps":1},
-                        {"instrument":"bass","degree":"1''","at":{"bar":2,"step":1},"duration_steps":1},
-                        {"instrument":"vst","degree":"1,","at":{"bar":1,"step":9},"duration_steps":1}
-                    ],
+                    "parts":{
+                        "bass":{"instrument":"bass","phrase":["1,:1 .:15","1'':1 .:15"]},
+                        "vst":{"instrument":"vst","phrase":[".:8 1,:1 .:7",".:16"]}
+                    },
                     "events":[{"kind":"hit","instrument":"kick","at":{"bar":1,"step":1}}]
                 }},
                 "instruments":{
@@ -5428,7 +5248,7 @@ mod tests {
             "meta":{"title":"Sketch","bpm":120,"meter":"4/4","tuning":"12edo","reference_octave":4,"gate":1},
             "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
             "sections":{"verse":{"drums":"beat"}},
-            "drums":{"beat":{"parts":{"kick":"x...|....|....|...."}}},
+            "drums":{"beat":{"kick":"x...|....|....|...."}},
             "instruments":{
                 "lead":{"role":"lead","sound":"warm lead"},
                 "kick":{"role":"drums","sound":"tight kick"}
@@ -5497,7 +5317,7 @@ mod tests {
             "meta":{"title":"Sketch","bpm":120,"meter":"4/4","tuning":"12edo","reference_octave":4,"gate":1},
             "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
             "sections":{"verse":{"drums":"beat"}},
-            "drums":{"beat":{"parts":{"kick":"x...|....|....|...."}}},
+            "drums":{"beat":{"kick":"x...|....|....|...."}},
             "instruments":{
                 "lead":{"role":"lead","sound":"warm lead"},
                 "kick":{"role":"drums","sound":"tight kick"}
@@ -5733,9 +5553,9 @@ mod tests {
             "ambience":{"audio":true,"gain_db":-5}
         },
         "kits":{"drums":{"source":{"vst3":{"plugin":"Drums"},"velocity":[[1,40],[127,40]]},"effects":[{"id":"kit-eq","vst3":{"plugin":"EQ"}}]}},
-        "drums":{"beat":{"parts":{"kick":"x...|....|....|....","snare":"....|x...|....|...."}}},
-        "sections":{"verse":{"drums":"beat","lines":{"main":{"instrument":"bass","melody":"theme"}}}},
-        "melodies":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]},
+        "drums":{"beat":{"kick":"x...|....|....|....","snare":"....|x...|....|...."}},
+        "sections":{"verse":{"drums":"beat","parts":{"main":{"instrument":"bass","phrase":"theme"}}}},
+        "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]},
         "mix":{
             "tracks":{
                 "bass":{"output":"rhythm","sends":{"room":-18}},
@@ -5763,7 +5583,7 @@ mod tests {
     }
 
     #[test]
-    fn production_build_attaches_performance_controls_to_every_lane_and_kit() {
+    fn production_build_attaches_performance_controls_to_vst3_and_kit() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-performance-controls-{}",
             riffra_control::new_instance_id()
@@ -5794,9 +5614,13 @@ mod tests {
                 }
             }},
             "sections":{"verse":{
-                "lines":{"main":{"instrument":"bass","melody":"theme"}},
-                "placements":[{"instrument":"bass","degree":"1","at":{"bar":1,"step":1},"duration_steps":1,"gain_db":-3}],
+                "parts":{"main":{"instrument":"bass","phrase":"theme"}},
                 "events":[
+                    {"kind":"sustain","instrument":"bass","down":true,"at":{"bar":1,"step":2}},
+                    {"kind":"pitch_bend","instrument":"bass","value":-0.25,"at":{"bar":1,"step":3}},
+                    {"kind":"mod_wheel","instrument":"bass","value":0.5,"at":{"bar":1,"step":4}},
+                    {"kind":"aftertouch","instrument":"bass","value":0.75,"at":{"bar":1,"step":5}},
+                    {"kind":"mod_wheel","instrument":"drums","value":0.5,"at":{"bar":1,"step":6}},
                     {"kind":"articulation","instrument":"bass","name":"open","at":{"bar":1,"offset_quarters":1},"duration_quarters":1},
                     {"kind":"articulation","instrument":"bass","name":"mute","at":{"bar":1,"step":1},"duration_quarters":"63/64"},
                     {"kind":"articulation","instrument":"bass","name":"expression","at":{"bar":1,"step":9},"duration_quarters":1},
@@ -5807,7 +5631,7 @@ mod tests {
                     {"kind":"hit","instrument":"kick","at":{"bar":1,"step":1}}
                 ]
             }},
-            "melodies":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]}
+            "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]}
         }"#;
         let mut document = production_document(score);
         let mut staged = StagedResources::new(&root);
@@ -5820,7 +5644,7 @@ mod tests {
             .iter()
             .filter(|track| track.score_instrument.as_deref() == Some("bass"))
             .collect::<Vec<_>>();
-        assert_eq!(bass_tracks.len(), 2);
+        assert_eq!(bass_tracks.len(), 1);
         for track in &bass_tracks {
             let clip = session
                 .arrangement
@@ -5857,6 +5681,23 @@ mod tests {
                     number: 1,
                     value: 100
                 }
+            )));
+            // Unified performance controls reach VST3 tracks too.
+            assert!(clip.instrument_control_events.iter().any(|event| matches!(
+                event.kind,
+                InstrumentControlEventKind::SustainPedal { down: true }
+            )));
+            assert!(clip.instrument_control_events.iter().any(|event| matches!(
+                event.kind,
+                InstrumentControlEventKind::PitchBend { value } if (value + 0.25).abs() < 1e-6
+            )));
+            assert!(clip.instrument_control_events.iter().any(|event| matches!(
+                event.kind,
+                InstrumentControlEventKind::ModWheel { value } if (value - 0.5).abs() < 1e-6
+            )));
+            assert!(clip.instrument_control_events.iter().any(|event| matches!(
+                event.kind,
+                InstrumentControlEventKind::Aftertouch { value } if (value - 0.75).abs() < 1e-6
             )));
             let default_index = clip
                 .instrument_control_events
@@ -5929,7 +5770,17 @@ mod tests {
                     }
                 ))
         );
-        assert_eq!(session.arrangement.tracks.len(), 3);
+        // Unified controls targeted at the kit id ride the kit clip.
+        assert!(
+            kit_clip
+                .instrument_control_events
+                .iter()
+                .any(|event| matches!(
+                    event.kind,
+                    InstrumentControlEventKind::ModWheel { value } if (value - 0.5).abs() < 1e-6
+                ))
+        );
+        assert_eq!(session.arrangement.tracks.len(), 2);
 
         let device_ids = session
             .arrangement
@@ -5972,7 +5823,7 @@ mod tests {
         let mut score: Value = serde_json::from_str(SCORE).unwrap();
         score["sections"]["verse"]["events"] = serde_json::json!([
             {"kind":"mod_wheel","instrument":"lead","value":0.5,"at":{"bar":1,"step":1}},
-            {"kind":"sustain_pedal","instrument":"lead","down":true,"at":{"bar":1,"step":2}},
+            {"kind":"sustain","instrument":"lead","down":true,"at":{"bar":1,"step":2}},
             {"kind":"pitch_bend","instrument":"lead","value":-0.25,"at":{"bar":1,"step":3}}
         ]);
         let root = std::env::temp_dir().join(format!(
@@ -6097,9 +5948,9 @@ mod tests {
             "kick":{"kit":"drums","trigger_note_midi":36}
         },
         "kits":{"drums":{"source":{"vst3":{"plugin":"Drums"}}}},
-        "drums":{"beat":{"parts":{"kick":"x...|....|....|...."}}},
-        "sections":{"verse":{"drums":"beat","lines":{"lead":{"instrument":"kit:lead","melody":"theme"}}}},
-        "melodies":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]},
+        "drums":{"beat":{"kick":"x...|....|....|...."}},
+        "sections":{"verse":{"drums":"beat","parts":{"lead":{"instrument":"kit:lead","phrase":"theme"}}}},
+        "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]},
         "mix":{
             "tracks":{
                 "kit:lead":{"output":"rhythm","sends":{"room":-12}},
@@ -6397,8 +6248,8 @@ mod tests {
                 r#""ambience":{"audio":true,"gain_db":-5},"ambience2":{"audio":true,"gain_db":-8}"#,
             )
             .replace(
-                r#""sections":{"verse":{"drums":"beat","lines":{"main":{"instrument":"bass","melody":"theme"}}}}"#,
-                r#""sections":{"verse":{"drums":"beat","lines":{"main":{"instrument":"bass","melody":"theme"}},"audio_clips":[{"id":"rain","instrument":"ambience","file":"audio/rain.wav","at":{"bar":1,"step":1}},{"id":"thunder","instrument":"ambience2","file":"audio/thunder.wav","at":{"bar":1,"step":1}}]}}"#,
+                r#""sections":{"verse":{"drums":"beat","parts":{"main":{"instrument":"bass","phrase":"theme"}}}}"#,
+                r#""sections":{"verse":{"drums":"beat","parts":{"main":{"instrument":"bass","phrase":"theme"}},"audio_clips":[{"id":"rain","instrument":"ambience","file":"audio/rain.wav","at":{"bar":1,"step":1}},{"id":"thunder","instrument":"ambience2","file":"audio/thunder.wav","at":{"bar":1,"step":1}}]}}"#,
             )
     }
 
@@ -6408,8 +6259,8 @@ mod tests {
         "instruments":{
             "bass":{"source":{"vst3":{"plugin":"Bass","params":{"Cutoff":0.5}}}}
         },
-        "sections":{"verse":{"lines":{"main":{"instrument":"bass","melody":"theme"}}},"bridge":{"lines":{"main":{"instrument":"bass","melody":"theme"}}}},
-        "melodies":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]},
+        "sections":{"verse":{"parts":{"main":{"instrument":"bass","phrase":"theme"}}},"bridge":{"parts":{"main":{"instrument":"bass","phrase":"theme"}}}},
+        "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]},
         "mix":{"automation":[{"target":{"source":"bass","parameter":"Cutoff"},"section":"verse","points":[{"at":{"bar":1,"step":9},"value":0.2},{"at":{"bar":1,"step":1},"value":0.8}]},{"target":{"source":"bass","parameter":"Cutoff"},"section":"bridge","points":[{"at":{"bar":1,"step":5},"value":0.4}]}]}
     }"#;
 
@@ -6429,8 +6280,8 @@ mod tests {
             "meta":{"title":"State","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
             "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
             "instruments":{"bass":{"source":{"vst3":{"plugin":"Bass","params":{"Cutoff":0.5}}},"effects":[{"id":"filter","vst3":{"plugin":"Filter","state":"filter-state.json","params":{"Cutoff":0.5}}}]}},
-            "sections":{"verse":{"lines":{"main":{"instrument":"bass","melody":"theme"}}}},
-            "melodies":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]}
+            "sections":{"verse":{"parts":{"main":{"instrument":"bass","phrase":"theme"}}}},
+            "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]}
         }"#;
         std::fs::write(&score_path, yaml).unwrap();
         std::fs::write(
@@ -7185,55 +7036,6 @@ mod tests {
         );
         assert_eq!(changed.points[0].value, -5.0);
         assert!(session.score_owned_difference(&rebuilt).is_some());
-        let multi_lane = yaml.replace(
-            r#""main":{"instrument":"bass","melody":"theme"}"#,
-            r#""main":{"instrument":"bass","melody":"theme"},"second":{"instrument":"bass","melody":"theme","gain_db":-6}"#,
-        ).replace(
-            r#","effects":[{"id":"duck","vst3":{"plugin":"Compressor"}}]"#, ""
-        ).replace(
-            r#""sidechain":[{"from":"drums","to":{"instrument":"bass","effect":"duck"},"level_db":0,"position":"post"}],"#, ""
-        ).replace(
-            r#",
-                {"target":{"sidechain":{"from":"drums","to":{"instrument":"bass","effect":"duck"}}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-4}]}"#, ""
-        );
-        let mut multi_document = production_document(&multi_lane);
-        let multi_session = build(
-            &mut multi_document,
-            None,
-            &store,
-            &mut staged,
-            BuildMode::Stage,
-        )
-        .expect("multi-lane send automation build");
-        let bass_ids = multi_session
-            .arrangement
-            .tracks
-            .iter()
-            .filter(|track| track.score_instrument.as_deref() == Some("bass"))
-            .map(|track| &track.id)
-            .collect::<Vec<_>>();
-        assert_eq!(bass_ids.len(), 2);
-        let sends = multi_session
-            .arrangement
-            .mixer
-            .sends
-            .iter()
-            .filter(|send| bass_ids.contains(&&send.track_id))
-            .collect::<Vec<_>>();
-        assert_eq!(sends.len(), 2);
-        for send in sends {
-            assert!(
-                multi_session
-                    .arrangement
-                    .automation_lanes
-                    .iter()
-                    .any(|lane| lane.target
-                        == AutomationTarget::SendLevel {
-                            send_id: send.id.clone()
-                        }
-                        && lane.points[0].value == -20.0)
-            );
-        }
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -7310,7 +7112,7 @@ mod tests {
             tracks: &session.arrangement.tracks,
             mixer: &session.arrangement.mixer,
         };
-        let lanes = build_automation(&structure, None, &[]).unwrap();
+        let lanes = build_automation(&structure, None).unwrap();
         assert!(lanes.iter().any(|lane| {
             lane.target
                 == AutomationTarget::DeviceParameter {
@@ -7416,7 +7218,7 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_pairs_lanes_by_instrument_and_gain_change() {
+    fn rebuild_keeps_lead_identity_when_an_instrument_is_inserted() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-pair-{}",
             riffra_control::new_instance_id()
@@ -7464,67 +7266,6 @@ mod tests {
             lead_device
         );
         assert_eq!(rebuilt.arrangement.tracks.len(), 3);
-
-        // Changing the lane gain reuses the single remaining lane of its instrument.
-        let mut changed_gain = document(&yaml.replace(
-            r#"{"instrument":"lead","melody":"theme"}"#,
-            r#"{"instrument":"lead","melody":"theme","gain_db":-6}"#,
-        ));
-        let rebuilt = build(
-            &mut changed_gain,
-            Some(&rebuilt),
-            &store,
-            &mut staged,
-            BuildMode::Stage,
-        )
-        .expect("gain rebuild");
-        let rebuilt_lead = rebuilt
-            .arrangement
-            .tracks
-            .iter()
-            .find(|track| track.score_instrument.as_deref() == Some("lead"))
-            .expect("lead track");
-        assert_eq!(rebuilt_lead.id, lead.id);
-        assert_eq!(rebuilt_lead.gain_db, -6.0);
-        assert_eq!(
-            rebuilt_lead.instrument.as_ref().expect("device").id,
-            lead_device
-        );
-
-        // A lane added beside the kept one numbers only the new track.
-        let mut added_lane = document(&yaml.replace(
-            r#"{"instrument":"lead","melody":"theme"}"#,
-            r#"{"instrument":"lead","melody":"theme","gain_db":-6},"second":{"instrument":"lead","melody":"theme"}"#,
-        ));
-        let rebuilt = build(
-            &mut added_lane,
-            Some(&rebuilt),
-            &store,
-            &mut staged,
-            BuildMode::Stage,
-        )
-        .expect("lane addition rebuild");
-        let added = rebuilt
-            .arrangement
-            .tracks
-            .iter()
-            .find(|track| track.score_instrument.as_deref() == Some("lead") && track.gain_db == 0.0)
-            .expect("added lead lane");
-        assert_eq!(added.id, "score:track:lead:2");
-        assert_eq!(
-            added.instrument.as_ref().expect("device").id,
-            "score:device:lead:2:source"
-        );
-        let kept = rebuilt
-            .arrangement
-            .tracks
-            .iter()
-            .find(|track| {
-                track.score_instrument.as_deref() == Some("lead") && track.gain_db == -6.0
-            })
-            .expect("kept lead lane");
-        assert_eq!(kept.id, lead.id);
-        assert_eq!(kept.instrument.as_ref().expect("device").id, lead_device);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -7545,8 +7286,8 @@ mod tests {
         let mut ids = ScoreIds::kept(&claims);
 
         // Act
-        let lane = ids.lane("lead", 1);
-        let replacement = ids.replace_source(kept.instrument.as_ref(), "lead", 1);
+        let lane = ids.lane("lead");
+        let replacement = ids.replace_source(kept.instrument.as_ref(), "lead");
 
         // Assert: a new lane numbers around the kept ids, and a replaced device
         // frees its id for the rule.

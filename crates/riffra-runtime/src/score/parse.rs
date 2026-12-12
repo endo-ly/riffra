@@ -78,7 +78,6 @@ fn node(
                         | "duration_steps"
                         | "duration_quarters"
                         | "offset_quarters"
-                        | "at_quarters"
                         | "last_bar_quarters"
                 )
             );
