@@ -95,7 +95,7 @@ mod tests {
         "meta":{"title":"Kit","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
         "form":[{"section":"a","bars":1,"tonic":"C"}],
         "sections":{"a":{"drums":"beat"}},
-        "drums":{"beat":{"parts":{"kick":"x...|....|....|....","snare":"....|x...|....|...."}}},
+        "drums":{"beat":{"kick":"x...|....|....|....","snare":"....|x...|....|...."}},
         "instruments":{
             "kick":{"kit":"drums","trigger_note_midi":36},
             "snare":{"kit":"drums","trigger_note_midi":38}

@@ -185,10 +185,10 @@ mod tests {
             "sections": {
                 "intro": {
                     "notes": "A long enough description that the map cannot share a line.",
-                    "lines": {"main": {"instrument": "lead", "melody": "intro_line"}}
+                    "parts": {"main": {"instrument": "lead", "phrase": "intro_line"}}
                 }
             },
-            "melodies": {"intro_line": ["1:16 3:16", "5:16 7:16"]}
+            "phrases": {"intro_line": ["1:16 3:16", "5:16 7:16"]}
         });
 
         let text = yaml(&document);
@@ -198,11 +198,11 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("    lines: {main: {instrument: lead, melody: intro_line}}\n"),
+            text.contains("    parts: {main: {instrument: lead, phrase: intro_line}}\n"),
             "{text}"
         );
         assert!(
-            text.contains("melodies: {intro_line: [\"1:16 3:16\", \"5:16 7:16\"]}\n"),
+            text.contains("phrases: {intro_line: [\"1:16 3:16\", \"5:16 7:16\"]}\n"),
             "{text}"
         );
         assert!(text.ends_with('\n'));
@@ -249,7 +249,7 @@ mod tests {
             ],
             "sections": {
                 "a": {
-                    "lines": {"main": {"instrument": "lead", "melody": "a_line"}},
+                    "parts": {"main": {"instrument": "lead", "phrase": "a_line"}},
                     "chords": ["1:m7", "<4:7"],
                     "events": [
                         {"kind": "cc", "instrument": "lead", "at": {"bar": 1, "step": 3}, "number": 11, "value": 96},
@@ -258,7 +258,7 @@ mod tests {
                 },
                 "b": {"notes": "ほかの調"}
             },
-            "melodies": {"a_line": {"items": [".:4 1:12", "3:16"], "pickup_steps": 0}},
+            "phrases": {"a_line": {"items": [".:4 1:12", "3:16"], "pickup_steps": 0}},
             "instruments": {
                 "lead": {"source": {"vst3": {"plugin": "Synth", "state": "states/lead.json"}}, "gain_db": -3.5}
             },

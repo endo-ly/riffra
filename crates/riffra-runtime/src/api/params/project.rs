@@ -79,21 +79,21 @@ pub struct ScoreInspectParams {
 pub enum ScoreSpecTopic {
     /// Minimal working template and topic index.
     Overview,
-    /// Top-level structure, meta, form, and scale_definitions.
+    /// Top-level structure, meta, form, and built-in scales.
     Structure,
     /// Degrees, octaves, relative_to, register, c-tokens, and tonic override.
     Pitch,
-    /// Common time axis, pattern grammar, melodies, drums, articulations, swing, and timing_offset_steps.
+    /// Common time axis, pattern grammar, phrases (single notes and chords), drums, pedal, articulations, swing, and timing_offset_steps.
     Pattern,
-    /// Chord notation, modifiers, anticipation (<), voicing, comp, arps, and counters.
+    /// Chord notation, modifiers, chords bars (equal split, explicit lengths, anticipation <, | assertions).
     Chords,
-    /// Melodies inheritance (from/replace/use/pickup_steps), sections.from, and drums.overrides.
+    /// Phrase inheritance (from/replace/use/pickup_steps), sections.from parts/drums merging, and drums.overrides.
     Materials,
-    /// Section lines, placements, audio_clips, time_changes, and partial bars.
+    /// Parts, pedal, drums, audio_clips, time_changes, and partial bars.
     Sections,
-    /// Instruments (built-in, VST3 source, kit, audio, effects), lanes, and kits.
+    /// Instruments (built-in, VST3 source, kit, audio, effects) and kits.
     Instruments,
-    /// Events, macros, priority rules, and VST3 articulation/CC control.
+    /// All event kinds (hit/phrase/sustain/pitch_bend/mod_wheel/aftertouch/automation), control boundaries, and VST3 articulation/CC control.
     Events,
     /// Mix routing (tracks, buses, sends, sidechain, master) and mix.automation.
     Mix,

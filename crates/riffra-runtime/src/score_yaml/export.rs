@@ -368,11 +368,6 @@ impl LinkedScore {
             .and_then(|source| source.get("articulations"))
             .or_else(|| self.field(&["kits", id, "source", "articulations"]))
     }
-
-    /// Returns the transitions block verbatim.
-    pub(super) fn transitions(&self) -> Option<&Value> {
-        self.field(&["transitions"])
-    }
 }
 
 /// The musical clock used by the arrangement.
@@ -976,7 +971,7 @@ mod tests {
         ],
         "sections":{
             "verse":{
-                "lines":{"main":{"instrument":"lead","melody":"verse_line"},"bass":{"instrument":"bass","melody":"bass_line","register":"bass"}},
+                "parts":{"main":{"instrument":"lead","phrase":"verse_line"},"bass":{"instrument":"bass","phrase":"bass_line","register":"bass"}},
                 "chords":["1:maj","6:m7"],
                 "events":[
                     {"kind":"cc","instrument":"lead","at":{"bar":1,"step":3},"number":11,"value":96}
@@ -984,15 +979,15 @@ mod tests {
             },
             "chorus":{
                 "drums":"beat",
-                "lines":{"main":{"instrument":"lead","melody":"chorus_line"}}
+                "parts":{"main":{"instrument":"lead","phrase":"chorus_line"}}
             }
         },
-        "melodies":{
+        "phrases":{
             "verse_line":["1@64:8 3:8","5:8 1':8"],
             "bass_line":["1:16","5:16"],
             "chorus_line":["6:8 b7:8","1':16"]
         },
-        "drums":{"beat":{"parts":{"kick":["x... .... .... ...."],"snare":[".... .... x... ...."]}}},
+        "drums":{"beat":{"kick":["x... .... .... ...."],"snare":[".... .... x... ...."]}},
         "instruments":{
             "lead":{"source":{"vst3":{"plugin":"Synth"}},"gain_db":-3},
             "bass":{"source":{"vst3":{"plugin":"Bass"}}},
@@ -1332,8 +1327,8 @@ form:
   - {section: verse, bars: 2, tonic: C, scale: ionian}
 sections:
   verse:
-    lines: {main: {instrument: lead, melody: line}}
-melodies:
+    parts: {main: {instrument: lead, phrase: line}}
+phrases:
   line: ["1:16", "1:16"]
 instruments:
   lead:
@@ -1664,7 +1659,7 @@ mix:
         "meta":{"title":"Articulations","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
         "form":[{"section":"verse","bars":2,"tonic":"C","scale":"ionian"}],
         "sections":{"verse":{
-            "lines":{"main":{"instrument":"part","melody":"line"}},
+            "parts":{"main":{"instrument":"part","phrase":"line"}},
             "events":[
                 {"kind":"articulation","instrument":"part","name":"mute","at":{"bar":1,"step":1},"duration_quarters":1},
                 {"kind":"articulation","instrument":"part","name":"open","at":{"bar":1,"step":5},"duration_quarters":1},
@@ -1672,7 +1667,7 @@ mix:
                 {"kind":"articulation","instrument":"part","name":"open","at":{"bar":2,"step":13},"duration_quarters":1}
             ]
         }},
-        "melodies":{"line":["1:16","1:16"]},
+        "phrases":{"line":["1:16","1:16"]},
         "instruments":{"part":{"role":"Lead role","sound":"Lead sound","source":{
             "vst3":{"plugin":"Synth"},
             "articulations":{
@@ -1688,12 +1683,12 @@ mix:
         "meta":{"title":"Hold","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
         "form":[{"section":"verse","bars":1,"tonic":"C"}],
         "sections":{"verse":{
-            "lines":{"main":{"instrument":"part","melody":"line"}},
+            "parts":{"main":{"instrument":"part","phrase":"line"}},
             "events":[
                 {"kind":"articulation","instrument":"part","name":"open","at":{"bar":1,"step":1},"duration_quarters":1}
             ]
         }},
-        "melodies":{"line":["1:16"]},
+        "phrases":{"line":["1:16"]},
         "instruments":{"part":{"source":{
             "vst3":{"plugin":"Synth"},
             "articulations":{
@@ -1853,7 +1848,7 @@ mix:
                 "events":[{"kind":"hit","instrument":"kick","at":{"bar":2,"step":1},"velocity":64}]
             }
         },
-        "drums":{"beat":{"parts":{"kick":["x...x.","x....."],"snare":["....x.","..x..."]}}},
+        "drums":{"beat":{"kick":["x...x.","x....."],"snare":["....x.","..x..."]}},
         "instruments":{
             "kick":{"kit":"drums","trigger_note_midi":36,"role":"Kick role","sound":"Kick sound"},
             "snare":{"kit":"drums","trigger_note_midi":38,"role":"Snare role","sound":"Snare sound"}
@@ -1898,10 +1893,10 @@ mix:
         "meta":{"title":"CC","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
         "form":[{"section":"verse","bars":1,"tonic":"C"}],
         "sections":{"verse":{
-            "lines":{"main":{"instrument":"lead","melody":"theme"}},
+            "parts":{"main":{"instrument":"lead","phrase":"theme"}},
             "events":[{"kind":"automation","instrument":"lead","control":"cc:11","at":{"bar":1,"step":1},"from_value":0,"to_value":127,"duration_quarters":"1/32"}]
         }},
-        "melodies":{"theme":["1:16"]},
+        "phrases":{"theme":["1:16"]},
         "instruments":{"lead":{"source":{"vst3":{"plugin":"Synth"}}}}
     }"#;
 
@@ -2015,7 +2010,7 @@ mix:
                     note: 38,
                     start_tick: TimelineTick(ppq),
                     duration_ticks: ppq / 4,
-                    velocity: 96,
+                    velocity: 100,
                     channel: 1,
                 },
                 MidiNote {
@@ -2024,7 +2019,7 @@ mix:
                     note: 36,
                     start_tick: TimelineTick(ppq),
                     duration_ticks: ppq / 4,
-                    velocity: 96,
+                    velocity: 100,
                     channel: 1,
                 },
             ],
@@ -2074,9 +2069,7 @@ mix:
             "the standalone instrument does not inherit a kit member declaration"
         );
         assert!(
-            document["drums"]["grid_drums"]["parts"]
-                .get("snare_3")
-                .is_some(),
+            document["drums"]["grid_drums"].get("snare_3").is_some(),
             "{document}"
         );
         assert!(
@@ -2273,46 +2266,6 @@ mix:
         );
         assert_eq!(controls[0].0, 3840);
         assert!((controls[0].1 - 0.5).abs() < 1e-6);
-    }
-
-    #[test]
-    fn kit_controls_at_the_song_end_are_reported() {
-        use riffra_core::{InstrumentControlEvent, InstrumentControlEventKind};
-
-        let root = root("end-kit");
-        catalog(&root);
-        let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
-            WALTZ,
-            &root.join("source"),
-            &root,
-            catalog,
-        );
-        let track = session.arrangement.tracks[0].id.clone();
-        let clip = session
-            .arrangement
-            .midi_clips
-            .iter_mut()
-            .find(|clip| clip.track_id == track)
-            .expect("the kit has a clip");
-        clip.instrument_control_events.push(InstrumentControlEvent {
-            id: "event:end".into(),
-            tick: TimelineTick(2880),
-            source_order: 0,
-            kind: InstrumentControlEventKind::ControlChange {
-                number: 1,
-                value: 64,
-            },
-        });
-
-        let exported = exported(&session, &root, catalog);
-        assert!(
-            exported.omissions.iter().any(|omission| {
-                omission.subject.contains("control") && omission.message.contains("kit track")
-            }),
-            "{:?}",
-            exported.omissions
-        );
     }
 
     #[test]
@@ -2812,15 +2765,15 @@ mix:
         let exported = exported(&session, &root, catalog);
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
         let document = crate::score::parse_document(&yaml).expect("the document parses");
-        let changes = document["sections"]["verse"]["chord_changes"]
+        let chords = document["sections"]["verse"]["chords"]
             .as_array()
-            .expect("the verse has explicit changes");
+            .expect("the verse has chords bars");
         assert_eq!(
-            changes
+            chords
                 .iter()
-                .map(|change| change["chord"].as_str().unwrap())
+                .map(|chord| chord.as_str().unwrap())
                 .collect::<Vec<_>>(),
-            ["1:maj", "NC", "6:m7", "NC"]
+            ["1:maj:4 NC:12", "6:m7:8 NC:8"]
         );
 
         let imported = crate::score_yaml::import::session_from_score(
@@ -2857,15 +2810,15 @@ mix:
         "form":[{"section":"quiet","bars":2,"tonic":"C"},{"section":"loud","bars":2,"tonic":"C"}],
         "sections":{
             "quiet":{
-                "lines":{"main":{"instrument":"lead","melody":"theme"}},
+                "parts":{"main":{"instrument":"lead","phrase":"theme"}},
                 "audio_clips":[{"id":"rain","instrument":"ambience","file":"audio/rain.wav","at":{"bar":1,"step":1},"gain_db":-6,"pan":0.25}]
             },
             "loud":{
-                "lines":{"main":{"instrument":"lead","melody":"theme"}},
+                "parts":{"main":{"instrument":"lead","phrase":"theme"}},
                 "audio_clips":[{"id":"rain","instrument":"ambience","file":"audio/rain.wav","at":{"bar":2,"step":1},"gain_db":-6,"pan":0.25}]
             }
         },
-        "melodies":{"theme":["1:16","1:16"]},
+        "phrases":{"theme":["1:16","1:16"]},
         "instruments":{"lead":{"source":{"vst3":{"plugin":"Synth"}}},"ambience":{"audio":true}},
         "mix":{
             "buses":{"main":{"kind":"group"},"room":{"kind":"return"}},
@@ -2921,6 +2874,20 @@ mix:
             }
         }
         assert_eq!(ids.len(), 2, "{ids:?}");
+        // The lead phrase is identical in both sections, so it is hoisted.
+        assert_eq!(
+            document["phrases"]["quiet_lead"],
+            json!(["1:16", "1:16"]),
+            "{document}"
+        );
+        assert_eq!(
+            document["sections"]["quiet"]["parts"]["lead"]["phrase"],
+            "quiet_lead"
+        );
+        assert_eq!(
+            document["sections"]["loud"]["parts"]["lead"]["phrase"],
+            "quiet_lead"
+        );
         let imported = crate::score_yaml::import::session_from_score(
             &yaml,
             &root.join("song"),
@@ -3043,11 +3010,11 @@ mix:
     const STATE_SCORE: &str = r#"{
         "meta":{"title":"States","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
         "form":[{"section":"verse","bars":1,"tonic":"C"}],
-        "sections":{"verse":{"lines":{
-            "main":{"instrument":"lead","melody":"theme"},
-            "bass":{"instrument":"bass","melody":"bass_line","register":"bass"}
+        "sections":{"verse":{"parts":{
+            "main":{"instrument":"lead","phrase":"theme"},
+            "bass":{"instrument":"bass","phrase":"bass_line","register":"bass"}
         }}},
-        "melodies":{"theme":["1:16"],"bass_line":["1:16"]},
+        "phrases":{"theme":["1:16"],"bass_line":["1:16"]},
         "instruments":{
             "lead":{
                 "source":{"vst3":{"plugin":"Synth"}},
@@ -3383,5 +3350,186 @@ mix:
         );
         let text = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
         assert!(text.contains("section: song"), "{text}");
+    }
+
+    const ROUND_TRIP: &str = r#"{
+        "meta":{"title":"RoundTrip","bpm":120,"meter":"4/4","gate":1},
+        "form":[{"section":"verse","bars":2,"tonic":"C","scale":"ionian"}],
+        "time_changes":[{"at":{"bar":2,"step":9},"bpm":90}],
+        "sections":{"verse":{
+            "chords":["1:maj:8 5:maj:8","4:maj"],
+            "parts":{"main":{"instrument":"lead","pedal":["p--- ---- ---- ----","p--- ---- ---- ----"],"phrase":["(1 3 5):4 (5 7 1'):4 .:8","(4 6 1'):8 .:8"]}},
+            "drums":"beat",
+            "events":[
+                {"kind":"pitch_bend","instrument":"lead","value":-0.25,"at":{"bar":1,"step":3}},
+                {"kind":"mod_wheel","instrument":"drums","value":0.5,"at":{"bar":1,"step":5}},
+                {"kind":"sustain","instrument":"drums","down":true,"at":{"bar":1,"step":6}},
+                {"kind":"sustain","instrument":"drums","down":false,"at":{"bar":1,"step":9}}
+            ]
+        }},
+        "drums":{"beat":{"kick":"x... .... .... ....","snare":".... X... .... ...."}},
+        "instruments":{
+            "lead":{"source":{"vst3":{"plugin":"Synth"}}},
+            "kick":{"kit":"drums","trigger_note_midi":36},
+            "snare":{"kit":"drums","trigger_note_midi":38}
+        },
+        "kits":{"drums":{"source":{"vst3":{"plugin":"Drums"}}}}
+    }"#;
+
+    #[test]
+    fn chords_pedal_drums_and_time_changes_survive_the_round_trip() {
+        let root = root("round-trip");
+        catalog(&root);
+        let catalog = crate::test_support::empty_built_in_catalog();
+        let session = crate::score_yaml::import::session_from_score(
+            ROUND_TRIP,
+            &root.join("source"),
+            &root,
+            catalog,
+        );
+        let exported = exported(&session, &root, catalog);
+        assert!(exported.omissions.is_empty(), "{:?}", exported.omissions);
+        let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
+        let document = crate::score::parse_document(&yaml).expect("the document parses");
+
+        // New-schema shape: no tuning, flat drums, time-grammar chords,
+        // musical time_changes, inline single-use phrase, pedal on the part.
+        assert!(document["meta"].get("tuning").is_none(), "{document}");
+        assert_eq!(
+            document["sections"]["verse"]["chords"],
+            json!(["1:maj:8 5:maj:8", "4:maj:16"])
+        );
+        let part = &document["sections"]["verse"]["parts"]["lead"];
+        assert_eq!(
+            part["phrase"],
+            json!(["(1 3 5):4 (5 7 1'):4 .:8", "(4 6 1'):8 .:8"])
+        );
+        // The two identical pedal bars compress to one repeating bar.
+        assert_eq!(part["pedal"], json!("p---------------"));
+        assert_eq!(document["drums"]["verse_drums"]["kick"], "x...............");
+        assert!(document["drums"]["verse_drums"].get("parts").is_none());
+        let time_changes = document["time_changes"].as_array().expect("time_changes");
+        assert_eq!(time_changes.len(), 1, "{document}");
+        assert_eq!(time_changes[0]["at"], json!({"bar": 2, "step": 9}));
+        assert_eq!(time_changes[0]["bpm"], json!(90.0));
+
+        let imported = crate::score_yaml::import::session_from_score(
+            &yaml,
+            &root.join("song"),
+            &root,
+            catalog,
+        );
+        let notes_of = |session: &CreativeSession, score_instrument: &str| {
+            let track = session
+                .arrangement
+                .tracks
+                .iter()
+                .find(|track| track.score_instrument.as_deref() == Some(score_instrument))
+                .expect("track");
+            let mut notes = session
+                .arrangement
+                .midi_clips
+                .iter()
+                .filter(|clip| clip.track_id == track.id)
+                .flat_map(|clip| {
+                    clip.notes.iter().map(|note| {
+                        (
+                            note.note,
+                            clip.start_tick.0 + note.start_tick.0,
+                            note.duration_ticks,
+                            note.velocity,
+                        )
+                    })
+                })
+                .collect::<Vec<_>>();
+            notes.sort_unstable();
+            notes
+        };
+        assert_eq!(notes_of(&imported, "lead"), notes_of(&session, "lead"));
+        assert_eq!(
+            notes_of(&imported, "kit:drums"),
+            notes_of(&session, "kit:drums")
+        );
+
+        let controls_of = |session: &CreativeSession, score_instrument: &str| {
+            let track = session
+                .arrangement
+                .tracks
+                .iter()
+                .find(|track| track.score_instrument.as_deref() == Some(score_instrument))
+                .expect("track");
+            let mut controls = session
+                .arrangement
+                .midi_clips
+                .iter()
+                .filter(|clip| clip.track_id == track.id)
+                .flat_map(|clip| {
+                    clip.instrument_control_events.iter().map(|event| {
+                        (
+                            clip.start_tick.0 + event.tick.0,
+                            format!("{:?}", event.kind),
+                        )
+                    })
+                })
+                .collect::<Vec<_>>();
+            controls.sort();
+            controls
+        };
+        assert_eq!(
+            controls_of(&imported, "lead"),
+            controls_of(&session, "lead")
+        );
+        assert_eq!(
+            controls_of(&imported, "kit:drums"),
+            controls_of(&session, "kit:drums")
+        );
+    }
+
+    #[test]
+    fn notes_crossing_a_section_end_survive_the_round_trip() {
+        let root = root("crossing");
+        catalog(&root);
+        let catalog = crate::test_support::empty_built_in_catalog();
+        let source = r#"{
+            "meta":{"title":"Crossing","bpm":120,"meter":"4/4","gate":1},
+            "form":[
+                {"section":"verse","bars":1,"tonic":"C"},
+                {"section":"chorus","bars":1,"tonic":"C"}
+            ],
+            "sections":{
+                "verse":{
+                    "parts":{"main":{"instrument":"lead","phrase":"whole"}},
+                    "events":[{"kind":"phrase","instrument":"lead","phrase":"long","at":{"bar":1,"step":9}}]
+                },
+                "chorus":{"parts":{"main":{"instrument":"lead","phrase":"whole"}}}
+            },
+            "phrases":{"whole":["1:16"],"long":["3:12"]},
+            "instruments":{"lead":{"source":{"vst3":{"plugin":"Synth"}}}}
+        }"#;
+        let session = crate::score_yaml::import::session_from_score(
+            source,
+            &root.join("source"),
+            &root,
+            catalog,
+        );
+        let exported = exported(&session, &root, catalog);
+        assert!(exported.omissions.is_empty(), "{:?}", exported.omissions);
+        let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
+        let imported = crate::score_yaml::import::session_from_score(
+            &yaml,
+            &root.join("song"),
+            &root,
+            catalog,
+        );
+        let notes = |session: &CreativeSession| {
+            let mut notes = session.arrangement.midi_clips[0]
+                .notes
+                .iter()
+                .map(|note| (note.note, note.start_tick.0, note.duration_ticks))
+                .collect::<Vec<_>>();
+            notes.sort_unstable();
+            notes
+        };
+        assert_eq!(notes(&imported), notes(&session), "{yaml}");
     }
 }

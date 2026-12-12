@@ -1,4 +1,4 @@
-//! The scale spellings Score knows without `scale_definitions`.
+//! The built-in scale spellings Score knows.
 
 use super::syntax;
 
@@ -15,7 +15,7 @@ const KNOWN: &[(&str, &[&str])] = &[
     ("melodic_minor", &["1", "2", "b3", "4", "5", "6", "7"]),
     ("major_pentatonic", &["1", "2", "3", "5", "6"]),
     ("minor_pentatonic", &["1", "b3", "4", "5", "b7"]),
-    ("whole_tone", &["1", "2", "3", "#4", "#5", "#6"]),
+    ("whole_tone", &["1", "2", "3", "#4", "#5", "b7"]),
 ];
 
 /// Returns the degree spellings of a built-in scale.

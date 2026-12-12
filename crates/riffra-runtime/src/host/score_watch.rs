@@ -345,8 +345,8 @@ mod tests {
             "meta":{"title":"Warnings","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
             "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
             "instruments":{"bass":{"source":{"vst3":{"plugin":"Bass"}}}},
-            "sections":{"verse":{"lines":{"main":{"instrument":"bass","melody":"theme"},"second":{"instrument":"bass","melody":"theme","gain_db":-6}}}},
-            "melodies":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]}
+            "sections":{"verse":{"parts":{"main":{"instrument":"bass","phrase":"theme"}},"events":[{"kind":"dynamics","instrument":"bass","from":0,"to":100,"duration_quarters":4,"at":{"bar":1,"step":1}}]}},
+            "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]}
         }"#;
         std::fs::write(&score_path, yaml).unwrap();
         crate::plugins::catalog::save(
@@ -385,7 +385,15 @@ mod tests {
             Path::new("unused"),
         )
         .unwrap();
-        assert_eq!(imported.diagnostics.len(), 1);
+        // The dynamics ramp pushes the last two notes past velocity 127.
+        assert_eq!(imported.diagnostics.len(), 2);
+        assert!(
+            imported
+                .diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.severity
+                    == crate::api::output::ScoreDiagnosticSeverity::Warning)
+        );
         let state = HostState::for_test(
             &root,
             imported.session.clone(),

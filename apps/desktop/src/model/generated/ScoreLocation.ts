@@ -5,7 +5,7 @@
  */
 export type ScoreLocation = { 
 /**
- * Score field path, such as `melodies.theme`.
+ * Score field path, such as `phrases.theme`.
  */
 path: string, line: number, column: number, spelling: string | null, 
 /**

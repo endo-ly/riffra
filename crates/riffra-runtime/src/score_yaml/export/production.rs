@@ -58,7 +58,6 @@ fn meta(export: &mut Export<'_>, document: &mut Map<String, Value>) {
             Value::String(format!("{}/{}", section.meter.0, section.meter.1)),
         );
     }
-    meta.insert("tuning".into(), Value::String("12edo".into()));
     if session.settings.mixdown.fade_out_seconds > 0.0 {
         meta.insert(
             "fade_out_seconds".into(),
@@ -125,6 +124,13 @@ fn time_changes(export: &mut Export<'_>, document: &mut Map<String, Value>) {
         .iter()
         .map(|section| section.start_tick)
         .collect::<BTreeSet<_>>();
+    // Song-absolute bar number of each section's first bar.
+    let mut bar_bases = Vec::with_capacity(export.sections.len());
+    let mut base = 0usize;
+    for section in &export.sections {
+        bar_bases.push(base);
+        base += section.bars();
+    }
     let mut changes = Vec::new();
     let mut previous = export.sections.first().map(|section| section.bpm);
     for change in &export.session.arrangement.timebase.tempo_changes {
@@ -139,11 +145,27 @@ fn time_changes(export: &mut Export<'_>, document: &mut Map<String, Value>) {
             previous = Some(change.bpm);
             continue;
         }
-        changes.push(json!({
-            "at_quarters": rational(change.tick, export.ppq),
-            "bpm": change.bpm,
-        }));
         previous = Some(change.bpm);
+        let Some(index) = export.sections.iter().position(|section| {
+            change.tick >= section.start_tick && change.tick < section.end_tick
+        }) else {
+            continue;
+        };
+        let section = &export.sections[index];
+        let bar_index = section
+            .bar_starts
+            .iter()
+            .rposition(|start| *start <= change.tick)
+            .unwrap_or(0);
+        let bar = bar_bases[index] + bar_index + 1;
+        let offset = change.tick - section.bar_starts[bar_index];
+        let steps = i128::from(offset) * 4;
+        let at = if steps % i128::from(export.ppq.max(1)) == 0 {
+            json!({"bar": bar, "step": u64::try_from(steps / i128::from(export.ppq.max(1))).unwrap_or(0) + 1})
+        } else {
+            json!({"bar": bar, "offset_quarters": rational(offset, export.ppq)})
+        };
+        changes.push(json!({"at": at, "bpm": change.bpm}));
     }
     if !changes.is_empty() {
         document.insert("time_changes".into(), Value::Array(changes));
