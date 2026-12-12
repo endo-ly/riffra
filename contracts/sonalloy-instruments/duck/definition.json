@@ -1,5 +1,5 @@
 {
-  "schema_version": 6,
+  "schema_version": 7,
   "metadata": {
     "name": "Sidechain Ducking",
     "author": "Riffra",
@@ -35,7 +35,7 @@
           "waveform": {
             "type": "saw"
           },
-          "phase_reset": true,
+          "phase_mode": "reset",
           "phase": 0
         }
       }

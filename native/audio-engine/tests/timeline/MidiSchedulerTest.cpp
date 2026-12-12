@@ -265,8 +265,7 @@ TEST(MidiSchedulerTest, ParameterRampUsesVariablePpqTempoMapAndRestoresSeekState
                                                          ordering.data(), events.size(), true);
     ASSERT_EQ(count, 1u);
     EXPECT_EQ(events[0].event_type, SONALLOY_EVENT_PARAMETER_RAMP);
-    EXPECT_FLOAT_EQ(events[0].value, 0.5f);
-    EXPECT_FLOAT_EQ(events[0].target_value, 0.75f);
+    EXPECT_FLOAT_EQ(events[0].value, 0.75f);
     EXPECT_EQ(events[0].duration_frames, 36000u);
     count = MidiScheduler::scheduleInstrumentEvents({compiled}, 80000, 256, events.data(),
                                                     ordering.data(), events.size(), true);
@@ -312,7 +311,7 @@ TEST(MidiSchedulerTest, RestoresLoopControlsFromPreviousIterationAndContinuesCur
         EXPECT_FLOAT_EQ(change->value, 0.8f);
         if (sample == 88800) {
             EXPECT_EQ(ramp->event_type, SONALLOY_EVENT_PARAMETER_RAMP);
-            EXPECT_FLOAT_EQ(ramp->value, 0.5f);
+            EXPECT_FLOAT_EQ(ramp->value, 0.8f);
             EXPECT_EQ(ramp->duration_frames, 2400u);
         } else {
             EXPECT_EQ(ramp->event_type, SONALLOY_EVENT_PARAMETER_CHANGE);

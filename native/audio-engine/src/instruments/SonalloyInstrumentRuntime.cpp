@@ -670,13 +670,6 @@ bool SonalloyInstrumentRuntime::prepareParameterEvent(SonalloyEvent& event,
         error = "Instrument parameter value is out of range: " + parameter;
         return false;
     }
-    if (event.event_type == SONALLOY_EVENT_PARAMETER_RAMP &&
-        sonalloy_compiled_parameter_normalize(compiled.get(), event.parameter_handle,
-                                              event.target_value,
-                                              &event.target_value) != SONALLOY_OK) {
-        error = "Instrument parameter ramp target is out of range: " + parameter;
-        return false;
-    }
     event.parameter_catalog_revision = sonalloy_compiled_parameter_catalog_revision(compiled.get());
     return true;
 }
