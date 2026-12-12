@@ -67,9 +67,9 @@ function stampVersion(version) {
   }
   if (stamped) {
     // Record the new crate versions in Cargo.lock as part of the release commit.
-    execFileSync('cargo', ['update', '--workspace', '--offline'], {
+    execFileSync('cargo', ['update', '--workspace'], {
       cwd: repositoryRoot,
-      stdio: 'ignore',
+      stdio: 'inherit',
     });
   }
   return stamped;
