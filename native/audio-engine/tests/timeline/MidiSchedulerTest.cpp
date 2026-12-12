@@ -807,5 +807,161 @@ TEST(MidiSchedulerTest, RestoresLoopControlStateFromThePreviousIteration) {
     EXPECT_EQ(earlyController->getControllerValue(), 10);
 }
 
+TEST(MidiSchedulerTest, CompilesVst3PerformanceControlsBeforeSameTickNotes) {
+    MidiClipSpec source;
+    source.durationTicks = 4;
+    source.notes.push_back({0, 4, 60, 100, 1});
+    const auto control = [](const std::uint64_t tick, const char* id, const char* type) {
+        InstrumentControlEventSpec event;
+        event.id = id;
+        event.tick = tick;
+        event.type = type;
+        return event;
+    };
+    auto sustain = control(0, "sustain", "sustainPedal");
+    sustain.down = true;
+    source.instrumentControlEvents.push_back(sustain);
+    auto mod = control(0, "mod", "modWheel");
+    mod.value = 0.5f;
+    source.instrumentControlEvents.push_back(mod);
+    auto pitchCenter = control(0, "pitch-center", "pitchBend");
+    pitchCenter.value = 0.0f;
+    source.instrumentControlEvents.push_back(pitchCenter);
+    auto pressure = control(0, "pressure", "aftertouch");
+    pressure.value = 1.0f;
+    source.instrumentControlEvents.push_back(pressure);
+    auto pitchMax = control(1, "pitch-max", "pitchBend");
+    pitchMax.value = 1.0f;
+    source.instrumentControlEvents.push_back(pitchMax);
+    source.instrumentControlEvents.push_back(control(2, "sustain-up", "sustainPedal"));
+    auto pitchMin = control(3, "pitch-min", "pitchBend");
+    pitchMin.value = -1.0f;
+    source.instrumentControlEvents.push_back(pitchMin);
+
+    CompiledMidiClip compiled;
+    juce::String error;
+    ASSERT_TRUE(MidiScheduler::compile(source, {}, TimelineTimebase{10, {{0, 60.0}}, {{0, 4, 4}}},
+                                       10.0, compiled, error))
+        << error.toStdString();
+    ASSERT_EQ(compiled.events.size(), 9u);
+    const auto& events = compiled.events;
+    EXPECT_TRUE(events[0].message.isController() && events[0].message.getChannel() == 1 &&
+                events[0].message.getControllerNumber() == 64 &&
+                events[0].message.getControllerValue() == 127);
+    EXPECT_TRUE(events[1].message.isController() && events[1].message.getChannel() == 1 &&
+                events[1].message.getControllerNumber() == 1 &&
+                events[1].message.getControllerValue() == 64);
+    EXPECT_TRUE(events[2].message.isPitchWheel() && events[2].message.getChannel() == 1 &&
+                events[2].message.getPitchWheelValue() == 8192);
+    EXPECT_TRUE(events[3].message.isChannelPressure() && events[3].message.getChannel() == 1 &&
+                events[3].message.getChannelPressureValue() == 127);
+    EXPECT_TRUE(events[4].message.isNoteOn() && events[4].message.getNoteNumber() == 60);
+    EXPECT_TRUE(events[5].message.isPitchWheel() &&
+                events[5].message.getPitchWheelValue() == 16383);
+    EXPECT_TRUE(events[6].message.isController() && events[6].message.getControllerNumber() == 64 &&
+                events[6].message.getControllerValue() == 0);
+    EXPECT_TRUE(events[7].message.isPitchWheel() && events[7].message.getPitchWheelValue() == 0);
+    EXPECT_TRUE(events[8].message.isNoteOff() && events[8].message.getNoteNumber() == 60);
+}
+
+TEST(MidiSchedulerTest, RestoresLatestVst3PerformanceControlsAfterSeekAndLoop) {
+    MidiClipSpec source;
+    source.durationTicks = 8;
+    const auto control = [](const std::uint64_t tick, const char* id, const char* type,
+                            const float value) {
+        InstrumentControlEventSpec event;
+        event.id = id;
+        event.tick = tick;
+        event.type = type;
+        event.value = value;
+        return event;
+    };
+    auto sustainDown = control(0, "sustain-down", "sustainPedal", 0.0f);
+    sustainDown.down = true;
+    source.instrumentControlEvents.push_back(sustainDown);
+    source.instrumentControlEvents.push_back(control(1, "mod-early", "modWheel", 0.25f));
+    source.instrumentControlEvents.push_back(control(2, "pitch-early", "pitchBend", -0.5f));
+    source.instrumentControlEvents.push_back(control(3, "pressure-early", "aftertouch", 0.5f));
+    source.instrumentControlEvents.push_back(control(4, "sustain-up", "sustainPedal", 0.0f));
+    auto explicitMod = control(4, "mod-explicit", "controlChange", 0.0f);
+    explicitMod.controllerNumber = 1;
+    explicitMod.controllerValue = 10;
+    source.instrumentControlEvents.push_back(explicitMod);
+    source.instrumentControlEvents.push_back(control(5, "pitch-late", "pitchBend", 0.5f));
+    source.instrumentControlEvents.push_back(control(6, "mod-late", "modWheel", 1.0f));
+    source.instrumentControlEvents.push_back(control(7, "pressure-late", "aftertouch", 0.0f));
+
+    const TimelineTimebase timebase{10, {{0, 60.0}}, {{0, 4, 4}}};
+    const auto messagesAt = [&](const CompiledMidiClip& clip, const std::int64_t start,
+                                const bool restore) {
+        juce::MidiBuffer buffer;
+        schedule({clip}, start, 1, buffer, restore);
+        std::vector<juce::MidiMessage> messages;
+        for (const auto metadata : buffer) messages.push_back(metadata.getMessage());
+        return messages;
+    };
+
+    CompiledMidiClip compiled;
+    juce::String error;
+    ASSERT_TRUE(MidiScheduler::compile(source, {}, timebase, 10.0, compiled, error))
+        << error.toStdString();
+    const auto seek = messagesAt(compiled, 8, true);
+    ASSERT_EQ(seek.size(), 4u);
+    EXPECT_TRUE(seek[0].isController() && seek[0].getControllerNumber() == 1 &&
+                seek[0].getControllerValue() == 127);
+    EXPECT_TRUE(seek[1].isController() && seek[1].getControllerNumber() == 64 &&
+                seek[1].getControllerValue() == 0);
+    EXPECT_TRUE(seek[2].isPitchWheel() && seek[2].getPitchWheelValue() == 12287);
+    EXPECT_TRUE(seek[3].isChannelPressure() && seek[3].getChannelPressureValue() == 0);
+
+    // Before the first pitchBend / aftertouch / modWheel, seeking restores the
+    // neutral values instead of leaving stale plugin state.
+    CompiledMidiClip future = compiled;
+    future.startSample = 10;
+    const auto beforeStart = messagesAt(future, 5, true);
+    ASSERT_EQ(beforeStart.size(), 3u);
+    EXPECT_TRUE(beforeStart[0].isController() && beforeStart[0].getControllerNumber() == 1 &&
+                beforeStart[0].getControllerValue() == 0);
+    EXPECT_TRUE(beforeStart[1].isPitchWheel() && beforeStart[1].getPitchWheelValue() == 8192);
+    EXPECT_TRUE(beforeStart[2].isChannelPressure() &&
+                beforeStart[2].getChannelPressureValue() == 0);
+
+    CompiledMidiClip looped;
+    ASSERT_TRUE(MidiScheduler::compile(source, {.loop = true}, timebase, 10.0, looped, error))
+        << error.toStdString();
+    const auto loopSeek = messagesAt(looped, 11, true);
+    // Four restored values, then the aftertouch scheduled at this loop position.
+    ASSERT_EQ(loopSeek.size(), 5u);
+    EXPECT_TRUE(loopSeek[0].isController() && loopSeek[0].getControllerNumber() == 1 &&
+                loopSeek[0].getControllerValue() == 32);
+    EXPECT_TRUE(loopSeek[1].isController() && loopSeek[1].getControllerNumber() == 64 &&
+                loopSeek[1].getControllerValue() == 127);
+    EXPECT_TRUE(loopSeek[2].isPitchWheel() && loopSeek[2].getPitchWheelValue() == 4096);
+    EXPECT_TRUE(loopSeek[3].isChannelPressure() && loopSeek[3].getChannelPressureValue() == 0);
+    EXPECT_TRUE(loopSeek[4].isChannelPressure() && loopSeek[4].getChannelPressureValue() == 64);
+}
+
+TEST(MidiSchedulerTest, RejectsParameterControlsOnVst3Tracks) {
+    for (const char* type : {"parameterChange", "parameterRamp"}) {
+        MidiClipSpec source;
+        source.durationTicks = 4;
+        InstrumentControlEventSpec event;
+        event.id = "parameter";
+        event.type = type;
+        event.parameter = "tone";
+        event.value = 0.25f;
+        event.endValue = 0.75f;
+        event.durationTicks = 2;
+        source.instrumentControlEvents.push_back(event);
+
+        CompiledMidiClip compiled;
+        juce::String error;
+        EXPECT_FALSE(MidiScheduler::compile(
+            source, {}, TimelineTimebase{10, {{0, 60.0}}, {{0, 4, 4}}}, 10.0, compiled, error))
+            << type;
+        EXPECT_TRUE(error.contains("Sonalloy")) << error.toStdString() << " (" << type << ")";
+    }
+}
+
 }  // namespace
 }  // namespace riffra
