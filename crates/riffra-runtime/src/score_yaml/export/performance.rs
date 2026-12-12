@@ -541,10 +541,14 @@ fn assign_voices(mut notes: Vec<Note>) -> Vec<Vec<ChordEvent>> {
     let events: Vec<ChordEvent> = notes
         .into_iter()
         .fold(Vec::new(), |mut events: Vec<ChordEvent>, note| {
-            match events
-                .last_mut()
-                .filter(|event| event.start == note.start && event.end == note.end)
-            {
+            match events.last_mut().filter(|event| {
+                event.start == note.start
+                    && event.end == note.end
+                    && !event
+                        .notes
+                        .iter()
+                        .any(|existing| existing.midi == note.midi)
+            }) {
                 Some(event) => event.notes.push(note),
                 None => events.push(ChordEvent {
                     start: note.start,
@@ -2173,6 +2177,40 @@ mod tests {
         section.tonic = "C".into();
         assert_eq!(degree(&section, 66), "#4");
         assert_eq!(degree(&section, 72), "1'");
+    }
+
+    #[test]
+    fn duplicate_pitches_split_across_voices() {
+        let notes = vec![
+            Note {
+                start: 0,
+                end: 480,
+                midi: 69,
+                velocity: 100,
+            },
+            Note {
+                start: 0,
+                end: 480,
+                midi: 69,
+                velocity: 110,
+            },
+            Note {
+                start: 0,
+                end: 480,
+                midi: 57,
+                velocity: 100,
+            },
+        ];
+        let lanes = assign_voices(notes);
+        assert_eq!(lanes.len(), 2);
+        assert_eq!(
+            lanes
+                .iter()
+                .flatten()
+                .map(|event| event.notes.len())
+                .sum::<usize>(),
+            3
+        );
     }
 
     #[test]
