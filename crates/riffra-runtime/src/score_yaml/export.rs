@@ -429,20 +429,31 @@ impl Clock {
     fn bar_start(&self, tick: u64) -> u64 {
         let mut cursor = 0;
         loop {
-            let end = cursor + self.bar_ticks(cursor);
+            let length = self.bar_ticks(cursor);
+            let end = cursor + length;
             if tick < end {
                 return cursor;
             }
-            if !self
+            if self
                 .meters
                 .iter()
                 .any(|(at, ..)| *at > cursor && *at <= end)
             {
-                let bars = (tick - end) / self.bar_ticks(end);
-                cursor = end + bars * self.bar_ticks(end);
+                cursor = end;
                 continue;
             }
-            cursor = end;
+            // Skip whole bars at once, but never past the next meter change:
+            // bar lengths differ across a change, so skipping over it would
+            // land the walk in the middle of a bar.
+            let next_change = self
+                .meters
+                .iter()
+                .map(|(at, ..)| *at)
+                .filter(|at| *at > cursor)
+                .min();
+            let limit = next_change.map_or(tick, |at| at.min(tick + 1).saturating_sub(1));
+            let bars = limit.saturating_sub(end) / length;
+            cursor = end + bars * length;
         }
     }
 
@@ -1173,6 +1184,28 @@ mod tests {
         assert_eq!(unique_id("lead", "track_1", &mut used), "lead");
         assert_eq!(unique_id("lead", "track_2", &mut used), "lead_2");
         assert_eq!(unique_id("lead", "track_3", &mut used), "lead_3");
+    }
+
+    #[test]
+    fn bar_walk_stays_aligned_after_a_meter_change() {
+        // 32 bars of 4/4, one 2/4 bar, then 4/4 again (ppq 960).
+        let clock = Clock {
+            ppq: 960,
+            tempos: Vec::new(),
+            meters: vec![(0, 4, 4), (122_880, 2, 4), (124_800, 4, 4)],
+        };
+        assert_eq!(clock.bar_start(122_880), 122_880);
+        assert_eq!(clock.bar_start(124_800), 124_800);
+        assert_eq!(clock.bar_start(126_720), 124_800);
+        assert!(clock.is_bar_start(128_640));
+        assert_eq!(clock.bar_end(124_800), 128_640);
+
+        let section = clock.section("song", "song", 124_800, 132_480, None);
+        assert_eq!(section.bar_starts, [124_800, 128_640]);
+        assert_eq!(
+            section.position(128_640 + 240, 960),
+            json!({"bar": 2, "step": 2})
+        );
     }
 
     #[test]
