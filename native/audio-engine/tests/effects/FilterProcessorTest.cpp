@@ -188,8 +188,8 @@ TEST(FilterProcessorTest, SuppressesAliasingAtHighDrive) {
                                                              {"cutoff_hz", 20.0},
                                                              {"resonance", 0.0},
                                                              {"drive_db", 18.0}}));
-    // -24 dBFS keeps every folded harmonic of the driven sine below the limit.
-    const auto input = test::sine(96'000, kSampleRate, 5000.0, 0.0625);
+    // At -22 dBFS the limit holds only with the oversampled drive stage.
+    const auto input = test::sine(96'000, kSampleRate, 5000.0, decibelsToGain(-22.0));
     const auto output = test::render(*effect, input, 256);
     constexpr std::size_t kBegin = 48'000;
     constexpr std::size_t kEnd = 96'000;

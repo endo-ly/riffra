@@ -10,7 +10,7 @@ Riffra のネイティブエフェクト基盤上に、残りの標準 DSP 5 エ
 
 既存の品質基準（`f64` フィルター状態・float ヘッドルーム・32 サンプル固定制御グリッド・44.1〜192 kHz 決定論）に加え、以下を必須基準とする：
 
-- **非線形処理のエイリアシング抑制**：`filter` の Drive は **4x 線形位相 FIR オーバーサンプリング** 内で処理し、5 kHz サイン波・`drive_db = 18` 入力時のエイリアシング成分を `-70 dB` 未満へ抑える。
+- **非線形処理のエイリアシング抑制**：`filter` の Drive は **4x 線形位相 FIR オーバーサンプリング** 内で処理し、`-22 dBFS` の 5 kHz サイン波・`drive_db = 18` 入力時のエイリアシング成分を `-70 dB` 未満へ抑える（オーバーサンプリングなしでは満たせない条件）。
 - **レイテンシ整合性**：`latencySamples() > 0` のエフェクトは `prepare()` 時点で固定の整数サンプル遅延を確定する。`InternalEffectRuntime` が単一の Dry 遅延リングを保持し、バイパス経路および `InternalEffectBlock::delayedDry`（内部 `mix` 用）の双方で同一の遅延済み Dry を共有することで、コムフィルターと PDC ズレを防ぐ。
 - **時間軸・テンポ同期の決定論**：`delay`・`phaser`・`flanger` は制御グリッド先頭（`phase == 0`）で `TimelineTimebase` から厳密な `bpm` / `ppqPosition` を引く。レイテンシを含むグラフでのテンポ変更区間を含め、ブロックサイズ（64 / 441 / 512）およびリアルタイム／オフラインの別によらず一致した出力を返す。
 - **EQ の対称性保証**：ZDF-SVF の Bell / Low Shelf / High Shelf は Andrew Simper（Cytomic）方式の正確な式を用い、クランプが生じない帯域（10 kHz 以下）で同周波数・同 Q のブーストとカットが互いに逆関数となることを保証する。
@@ -374,7 +374,7 @@ Dry (L, R) ─┬─→ Stereo Link Envelope (5 ms / 150 ms) → Ducking Gain (0
 ### 6.2 新規 DSP 単体テスト（`native/audio-engine/tests/effects/`）
 
 - **`TransientShaperProcessorTest`**：デフォルトパススルー一致、`attack > 0` でバースト先頭 10 ms のピーク上昇、`attack < 0` で低下、`sustain > 0` で減衰区間のエネルギー増加、`sustain < 0` で減少、無音フロア（`-80 dBFS` ノイズ）で `sustain = +100%` がノイズを持ち上げないこと、60 Hz 持続サイン + `attack = ±100%` での THD（A1 で検出方式と実測閾値を固定）、ステレオリンク一致、入力レベル -6 dB / -24 dB でのゲイン量一致、`advanceSilence` 一致。
-- **`FilterProcessorTest`**：LP / BP / HP の通過域・阻止域減衰特性（12 / 24 dB/oct）、44.1 kHz での 18 kHz まで通過域平坦性（±0.5 dB）、12 / 24 dB/oct ともに `resonance = 100%` の 0 dBFS サイン掃引で最大ピーク `+18 dB ± 1.5 dB`、`-18 dBFS` RMS ノイズへの `drive_db` 0→24 dB で出力ピーク `<= 0 dBFS` かつ RMS 単調増加、5 kHz サイン + `drive_db = 18` でのエイリアシング成分 `< -70 dB`、`latencySamples() > 0` がパラメータ変更で不変、`mix = 0%` で遅延シフト後の Dry と一致、急峻な `cutoff_hz` オートメーションでクリック・発散なし。
+- **`FilterProcessorTest`**：LP / BP / HP の通過域・阻止域減衰特性（12 / 24 dB/oct）、44.1 kHz での 18 kHz まで通過域平坦性（±0.5 dB）、12 / 24 dB/oct ともに `resonance = 100%` の 0 dBFS サイン掃引で最大ピーク `+18 dB ± 1.5 dB`、`-18 dBFS` RMS ノイズへの `drive_db` 0→24 dB で出力ピーク `<= 0 dBFS` かつ RMS 単調増加、`-22 dBFS` の 5 kHz サイン + `drive_db = 18` でのエイリアシング成分 `< -70 dB`、`latencySamples() > 0` がパラメータ変更で不変、`mix = 0%` で遅延シフト後の Dry と一致、急峻な `cutoff_hz` オートメーションでクリック・発散なし。
 - **`DelayProcessorTest`**：`sync = true`（BPM 120・`1/8` = 250 ms、BPM 150・`1/8` = 200 ms）でのインパルス到達位置精度、`stereo` vs `ping_pong` の L/R 交互反復、1 発目のエコーから `hp_hz` / `lp_hz` が効いていること、`feedback = 95%` + 0 dBFS 連続入力で非発散、`ducking = 100%` で Dry 発音中のみ Wet が減衰すること、音価・ルーティング切替時のクリック不在、`hasPendingActivity()` がエコー残存中に `true` を返し減衰後に `false` へ戻ること。
 - **`PhaserProcessorTest`**：`stages` 2 / 6 / 12 でのノッチ数・周波数応答変化、`sync = true` で異なるブロックサイズ（64 vs 512）およびシーク再開後の LFO 位相一致（5 ms クロスフェード後のクリック不在含む）、`stereo_phase_deg = 90` での L/R 差分生成、双極フィードバックでの安定性、`stages` 切替時のクリック不在。
 - **`FlangerProcessorTest`**：極短遅延コムノッチ形成、`sync = true` でのブロックサイズ非依存・シーク決定論（5 ms クロスフェード後のクリック不在含む）、`stereo_phase_deg = 90` でのステレオ広がり、`feedback = ±90%` での DC 非蓄積・非発散。
