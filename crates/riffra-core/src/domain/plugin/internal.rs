@@ -1775,20 +1775,12 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
         }
     }
 
-    fn array_name(effect_type: InternalEffectType) -> &'static str {
-        match effect_type {
-            InternalEffectType::Eq => "eqParameters",
-            InternalEffectType::Compressor(_) => "compressorCleanParameters",
-            InternalEffectType::Utility => "utilityParameters",
-            InternalEffectType::TransientShaper => "transientShaperParameters",
-            InternalEffectType::Filter => "filterParameters",
-            InternalEffectType::Delay => "delayParameters",
-            InternalEffectType::Phaser => "phaserParameters",
-            InternalEffectType::Flanger => "flangerParameters",
-        }
+    fn array_name(effect_type: InternalEffectType) -> String {
+        format!("{}Parameters", array_prefix(effect_type))
     }
 
-    /// array prefix of the choice-value tables of one effect, in lower camel case.
+    /// Prefix of the parameter and choice-value tables of one effect, in lower
+    /// camel case.
     fn array_prefix(effect_type: InternalEffectType) -> &'static str {
         match effect_type {
             InternalEffectType::Eq => "eq",
