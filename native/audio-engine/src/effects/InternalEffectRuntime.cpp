@@ -37,6 +37,13 @@ void clearRange(float* const* channels, const int channelCount, const int offset
     return std::string_view(value.toRawUTF8(), static_cast<std::size_t>(value.length())) == id;
 }
 
+/// Channel of a source that serves output `channel`: a mono source feeds both
+/// channels, and an absent source yields null.
+[[nodiscard]] const float* sourceChannel(const float* const* channels, const int channelCount,
+                                         const int channel) noexcept {
+    return channelCount > 0 ? channels[std::min(channel, channelCount - 1)] : nullptr;
+}
+
 /// Copies `count` samples of `sourceChannels` into the output, filling a missing
 /// source with silence.
 void copySource(const float* const* sourceChannels, const int sourceChannelCount,
@@ -45,9 +52,7 @@ void copySource(const float* const* sourceChannels, const int sourceChannelCount
     for (auto channel = 0; channel < channelCount; ++channel) {
         auto* const destination = outputChannels[channel];
         if (destination == nullptr) continue;
-        const auto* const source = sourceChannelCount > 0
-                                       ? sourceChannels[std::min(channel, sourceChannelCount - 1)]
-                                       : nullptr;
+        const auto* const source = sourceChannel(sourceChannels, sourceChannelCount, channel);
         if (source != nullptr)
             juce::FloatVectorOperations::copy(destination + offset, source + offset, count);
         else
@@ -253,9 +258,7 @@ void InternalEffectRuntime::delayDry(const float* const* inputChannels, const in
     for (auto index = 0; index < count; ++index) {
         const auto read = dryWriteIndex + 1 == ringSize ? 0 : dryWriteIndex + 1;
         for (auto channel = 0; channel < 2; ++channel) {
-            const auto* const source = inputChannelCount > 0
-                                           ? inputChannels[std::min(channel, inputChannelCount - 1)]
-                                           : nullptr;
+            const auto* const source = sourceChannel(inputChannels, inputChannelCount, channel);
             ring[channel][dryWriteIndex] = source != nullptr ? source[offset + index] : 0.0f;
             delayed[channel][offset + index] = ring[channel][read];
         }
@@ -311,21 +314,14 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
             segmentOutput[channel] = channel < renderedChannels && rendered[channel] != nullptr
                                          ? rendered[channel] + offset
                                          : nullptr;
-            const auto* const source = inputChannelCount > 0
-                                           ? inputChannels[std::min(channel, inputChannelCount - 1)]
-                                           : nullptr;
-            segmentInput[channel] =
-                source != nullptr ? source + offset : silentChannels[channel] + offset;
-            const auto* const drySource =
-                dryChannelCount > 0 ? delayedChannels[std::min(channel, dryChannelCount - 1)]
-                                    : nullptr;
-            segmentDry[channel] =
-                drySource != nullptr ? drySource + offset : silentChannels[channel] + offset;
-            if (auxChannelCount > 0) {
-                const auto* const auxSource = auxChannels[std::min(channel, auxChannelCount - 1)];
-                segmentAux[channel] =
-                    auxSource != nullptr ? auxSource + offset : silentChannels[channel] + offset;
-            }
+            // A source the block does not have reads as silence.
+            const auto segmentOf = [&](const float* const* channels, const int count) {
+                const auto* const source = sourceChannel(channels, count, channel);
+                return (source != nullptr ? source : silentChannels[channel]) + offset;
+            };
+            segmentInput[channel] = segmentOf(inputChannels, inputChannelCount);
+            segmentDry[channel] = segmentOf(delayedChannels, dryChannelCount);
+            if (auxChannelCount > 0) segmentAux[channel] = segmentOf(auxChannels, auxChannelCount);
         }
         const effects::InternalEffectBlock block{segmentInput.data(),
                                                  segmentDry.data(),
@@ -364,9 +360,7 @@ void InternalEffectRuntime::process(const float* const* inputChannels, const int
                     auto* const destination = outputChannels[channel];
                     if (destination == nullptr) continue;
                     const auto* const drySource =
-                        dryChannelCount > 0
-                            ? delayedChannels[std::min(channel, dryChannelCount - 1)]
-                            : nullptr;
+                        sourceChannel(delayedChannels, dryChannelCount, channel);
                     const auto dry = drySource != nullptr ? drySource[offset + index] : 0.0f;
                     const auto wetSample = wetChannels[std::min(channel, 1)][offset + index];
                     destination[offset + index] = dry + (wetSample - dry) * mix;
