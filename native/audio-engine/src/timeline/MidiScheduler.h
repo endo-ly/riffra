@@ -10,6 +10,7 @@
 #include "MidiNoteTransform.h"
 #include "TimelineTimebase.h"
 #include "contract/ExecutionGraph.h"
+#include "instruments/InstrumentRuntime.h"
 
 namespace riffra {
 
@@ -32,7 +33,8 @@ enum class MidiControlKind : std::uint8_t {
 
 struct CompiledMidiEvent final {
     std::int64_t sampleOffset = 0;
-    int ordering = 0;
+    /// Same-tick category; see InstrumentEventCategory.
+    InstrumentEventCategory ordering = InstrumentEventCategory::control;
     juce::MidiMessage message;
     std::uint64_t originalTick = 0;
     std::uint32_t sourceOrder = 0;
@@ -55,10 +57,15 @@ struct CompiledMidiClip final {
     std::uint64_t noteIdStride = 0;
 };
 
+/// Ordering key of one scheduled instrument event. The field order mirrors
+/// the VST3 scheduling key so both paths resolve ties identically.
 struct InstrumentEventOrder final {
     std::uint64_t tick = 0;
-    int priority = 0;
+    InstrumentEventCategory ordering = InstrumentEventCategory::control;
+    std::uint64_t clipOrder = 0;
+    std::uint64_t iteration = 0;
     std::uint32_t sourceOrder = 0;
+    std::uint64_t eventOrder = 0;
     std::int64_t absoluteSample = 0;
 };
 

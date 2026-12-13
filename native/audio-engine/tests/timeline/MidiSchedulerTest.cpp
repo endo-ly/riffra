@@ -117,18 +117,21 @@ TEST(MidiSchedulerTest, CalculatesDensityInsteadOfTotalClipEventCount) {
     distributed.lengthSamples = 2'000;
     for (std::int64_t offset = 0; offset < 2'000; ++offset)
         distributed.events.push_back(
-            {offset, 0, juce::MidiMessage::controllerEvent(1, 1, static_cast<int>(offset % 127))});
+            {offset, InstrumentEventCategory::control,
+             juce::MidiMessage::controllerEvent(1, 1, static_cast<int>(offset % 127))});
 
     CompiledMidiClip dense;
     dense.lengthSamples = 2'000;
     for (std::int64_t offset = 400; offset < 1'500; ++offset)
         dense.events.push_back(
-            {offset, 0, juce::MidiMessage::controllerEvent(1, 1, static_cast<int>(offset % 127))});
+            {offset, InstrumentEventCategory::control,
+             juce::MidiMessage::controllerEvent(1, 1, static_cast<int>(offset % 127))});
 
     CompiledMidiClip burst;
     burst.lengthSamples = 2'000;
     for (int index = 0; index < 1'100; ++index)
-        burst.events.push_back({400, 0, juce::MidiMessage::controllerEvent(1, 1, index % 127)});
+        burst.events.push_back({400, InstrumentEventCategory::control,
+                                juce::MidiMessage::controllerEvent(1, 1, index % 127)});
 
     EXPECT_EQ(MidiScheduler::maximumEventsPerBlock({distributed}, 4), 4u);
     EXPECT_EQ(MidiScheduler::maximumEventsPerBlock({dense}, 256), 256u);
@@ -141,8 +144,10 @@ TEST(MidiSchedulerTest, CalculatesDensityAcrossSeparatedClipsUsingAbsoluteSample
         CompiledMidiClip clip;
         clip.startSample = static_cast<std::int64_t>(index) * 512;
         clip.lengthSamples = 128;
-        clip.events.push_back({0, 0, juce::MidiMessage::controllerEvent(1, 1, index % 127)});
-        clip.events.push_back({1, 0, juce::MidiMessage::controllerEvent(1, 2, index % 127)});
+        clip.events.push_back({0, InstrumentEventCategory::control,
+                               juce::MidiMessage::controllerEvent(1, 1, index % 127)});
+        clip.events.push_back({1, InstrumentEventCategory::control,
+                               juce::MidiMessage::controllerEvent(1, 2, index % 127)});
         clips.push_back(std::move(clip));
     }
 
@@ -153,13 +158,15 @@ TEST(MidiSchedulerTest, CalculatesDensityAcrossLoopClipsUsingAbsolutePhase) {
     CompiledMidiClip first;
     first.lengthSamples = 16;
     first.loop = true;
-    first.events.push_back({0, 0, juce::MidiMessage::controllerEvent(1, 1, 1)});
+    first.events.push_back(
+        {0, InstrumentEventCategory::control, juce::MidiMessage::controllerEvent(1, 1, 1)});
 
     CompiledMidiClip second;
     second.startSample = 8;
     second.lengthSamples = 16;
     second.loop = true;
-    second.events.push_back({0, 0, juce::MidiMessage::controllerEvent(1, 1, 2)});
+    second.events.push_back(
+        {0, InstrumentEventCategory::control, juce::MidiMessage::controllerEvent(1, 1, 2)});
 
     EXPECT_EQ(MidiScheduler::maximumEventsPerBlock({first, second}, 4), 1u);
 }
@@ -170,7 +177,8 @@ TEST(MidiSchedulerTest, PreservesDenseBlocksAfterPrepareCapacityIsCalculated) {
     compiled.lengthSamples = 512;
     for (std::int64_t offset = 0; offset < 300; ++offset)
         compiled.events.push_back(
-            {offset, 0, juce::MidiMessage::controllerEvent(1, 1, static_cast<int>(offset % 127))});
+            {offset, InstrumentEventCategory::control,
+             juce::MidiMessage::controllerEvent(1, 1, static_cast<int>(offset % 127))});
 
     juce::MidiBuffer buffer;
     const auto capacity = MidiScheduler::maximumEventsPerBlock({compiled}, 512);
@@ -320,9 +328,9 @@ TEST(MidiSchedulerTest, RestoresLoopControlsFromPreviousIterationAndContinuesCur
     }
 }
 
-TEST(MidiSchedulerTest, RestoresLatestParameterAcrossClipsByTimePriorityAndSourceOrder) {
-    const auto clip = [](const std::int64_t start, const int priority,
-                         const std::uint32_t sourceOrder, const float value) {
+TEST(MidiSchedulerTest, RestoresLatestParameterAcrossClipsByTimeClipAndSourceOrder) {
+    const auto clip = [](const std::int64_t start, const std::uint32_t sourceOrder,
+                         const float value) {
         CompiledMidiClip result;
         result.startSample = start;
         result.startTick = static_cast<std::uint64_t>(start);
@@ -332,29 +340,22 @@ TEST(MidiSchedulerTest, RestoresLatestParameterAcrossClipsByTimePriorityAndSourc
         control.event_type = SONALLOY_EVENT_PARAMETER_CHANGE;
         control.parameter_handle = 7;
         control.value = value;
-        result.events.push_back({0, priority, {}, 0, sourceOrder, control, {}});
+        result.events.push_back(
+            {0, InstrumentEventCategory::control, {}, 0, sourceOrder, control, {}});
         return result;
     };
-    const auto old = clip(100, 2, 9, 0.2f);
-    const auto recent = clip(200, 2, 0, 0.8f);
-    const auto highPriority = clip(200, 3, 0, 0.7f);
-    const auto lastSource = clip(200, 3, 1, 0.9f);
+    const auto old = clip(100, 9, 0.2f);
+    const auto recent = clip(200, 0, 0.8f);
     std::array<SonalloyEvent, 4> events{};
     std::array<InstrumentEventOrder, 4> ordering{};
 
-    for (auto clips : {std::vector{recent, old}, std::vector{old, recent}}) {
-        auto count = MidiScheduler::scheduleInstrumentEvents(clips, 300, 16, events.data(),
-                                                             ordering.data(), events.size(), true);
+    for (const auto& clips : {std::vector{recent, old}, std::vector{old, recent}}) {
+        const auto count = MidiScheduler::scheduleInstrumentEvents(
+            clips, 300, 16, events.data(), ordering.data(), events.size(), true);
         ASSERT_EQ(count, 1u);
         EXPECT_FLOAT_EQ(events[0].value, 0.8f);
-        clips.insert(clips.begin(), lastSource);
-        clips.push_back(highPriority);
-        count = MidiScheduler::scheduleInstrumentEvents(clips, 300, 16, events.data(),
-                                                        ordering.data(), events.size(), true);
-        ASSERT_EQ(count, 1u);
-        EXPECT_FLOAT_EQ(events[0].value, 0.9f);
     }
-    const std::vector tied{recent, clip(200, 2, 0, 0.6f)};
+    const std::vector tied{recent, clip(200, 0, 0.6f)};
     ASSERT_EQ(MidiScheduler::scheduleInstrumentEvents(tied, 200, 1, events.data(), ordering.data(),
                                                       events.size()),
               2u);
@@ -363,6 +364,13 @@ TEST(MidiSchedulerTest, RestoresLatestParameterAcrossClipsByTimePriorityAndSourc
                                                       events.size(), true),
               1u);
     EXPECT_FLOAT_EQ(events[0].value, 0.6f);
+
+    auto sameClip = clip(200, 0, 0.6f);
+    sameClip.events.push_back(clip(200, 1, 0.9f).events.front());
+    ASSERT_EQ(MidiScheduler::scheduleInstrumentEvents({sameClip}, 300, 1, events.data(),
+                                                      ordering.data(), events.size(), true),
+              1u);
+    EXPECT_FLOAT_EQ(events[0].value, 0.9f);
 }
 
 TEST(MidiSchedulerTest, CompilesVst3KeyswitchesAndCcBeforeNormalNotes) {
@@ -862,6 +870,88 @@ TEST(MidiSchedulerTest, CompilesVst3PerformanceControlsBeforeSameTickNotes) {
                 events[6].message.getControllerValue() == 0);
     EXPECT_TRUE(events[7].message.isPitchWheel() && events[7].message.getPitchWheelValue() == 0);
     EXPECT_TRUE(events[8].message.isNoteOff() && events[8].message.getNoteNumber() == 60);
+}
+
+TEST(MidiSchedulerTest, SameTickOrderingIsSharedBySonalloyAndVst3) {
+    MidiClipSpec source;
+    source.durationTicks = 4;
+    source.notes = {{0, 2, 60, 100, 1}, {2, 2, 64, 100, 1}};
+    InstrumentControlEventSpec pedal;
+    pedal.id = "pedal";
+    pedal.tick = 2;
+    pedal.type = "sustainPedal";
+    pedal.down = true;
+    source.instrumentControlEvents.push_back(pedal);
+    InstrumentControlEventSpec bend;
+    bend.id = "bend";
+    bend.tick = 2;
+    bend.type = "pitchBend";
+    bend.value = 0.5f;
+    source.instrumentControlEvents.push_back(bend);
+    const TimelineTimebase timebase{10, {{0, 60.0}}, {{0, 4, 4}}};
+
+    MidiCompileOptions direct;
+    direct.directInstrumentEvents = true;
+    CompiledMidiClip sonalloy;
+    juce::String error;
+    ASSERT_TRUE(MidiScheduler::compile(source, direct, timebase, 10.0, sonalloy, error))
+        << error.toStdString();
+    std::array<SonalloyEvent, 4> events{};
+    std::array<InstrumentEventOrder, 4> ordering{};
+    ASSERT_EQ(MidiScheduler::scheduleInstrumentEvents({sonalloy}, 2, 1, events.data(),
+                                                      ordering.data(), events.size()),
+              4u);
+    EXPECT_EQ(events[0].event_type, SONALLOY_EVENT_NOTE_OFF);
+    EXPECT_EQ(events[0].note_number, 60);
+    EXPECT_EQ(events[1].event_type, SONALLOY_EVENT_SUSTAIN);
+    EXPECT_TRUE(events[1].bool_value != 0);
+    EXPECT_EQ(events[2].event_type, SONALLOY_EVENT_PITCH_BEND);
+    EXPECT_EQ(events[3].event_type, SONALLOY_EVENT_NOTE_ON);
+    EXPECT_EQ(events[3].note_number, 64);
+
+    CompiledMidiClip vst3;
+    ASSERT_TRUE(MidiScheduler::compile(source, {}, timebase, 10.0, vst3, error))
+        << error.toStdString();
+    const auto messages = scheduledMessages(vst3, 2, 1);
+    ASSERT_EQ(messages.size(), 4u);
+    EXPECT_TRUE(messages[0].isNoteOff() && messages[0].getNoteNumber() == 60);
+    EXPECT_TRUE(messages[1].isController() && messages[1].getControllerNumber() == 64 &&
+                messages[1].getControllerValue() == 127);
+    EXPECT_TRUE(messages[2].isPitchWheel());
+    EXPECT_TRUE(messages[3].isNoteOn() && messages[3].getNoteNumber() == 64);
+}
+
+TEST(MidiSchedulerTest, OrdersSameSampleEventsByTickBeforeCategoryOnBothPaths) {
+    CompiledMidiClip vst3;
+    vst3.durationTicks = 100;
+    vst3.lengthSamples = 100;
+    vst3.events.push_back({5, InstrumentEventCategory::sustainPedal,
+                           juce::MidiMessage::controllerEvent(1, 64, 127), 10, 0});
+    vst3.events.push_back(
+        {5, InstrumentEventCategory::noteOff, juce::MidiMessage::noteOff(1, 60), 11, 1});
+    const auto messages = scheduledMessages(vst3, 5, 1);
+    ASSERT_EQ(messages.size(), 2u);
+    EXPECT_TRUE(messages[0].isController() && messages[0].getControllerNumber() == 64);
+    EXPECT_TRUE(messages[1].isNoteOff() && messages[1].getNoteNumber() == 60);
+
+    SonalloyEvent sustain{};
+    sustain.event_type = SONALLOY_EVENT_SUSTAIN;
+    sustain.bool_value = 1;
+    SonalloyEvent off{};
+    off.event_type = SONALLOY_EVENT_NOTE_OFF;
+    off.note_number = 60;
+    CompiledMidiClip sonalloy;
+    sonalloy.durationTicks = 100;
+    sonalloy.lengthSamples = 100;
+    sonalloy.events.push_back({5, InstrumentEventCategory::sustainPedal, {}, 10, 0, sustain, {}});
+    sonalloy.events.push_back({5, InstrumentEventCategory::noteOff, {}, 11, 1, off, {}});
+    std::array<SonalloyEvent, 2> events{};
+    std::array<InstrumentEventOrder, 2> ordering{};
+    ASSERT_EQ(MidiScheduler::scheduleInstrumentEvents({sonalloy}, 5, 1, events.data(),
+                                                      ordering.data(), events.size()),
+              2u);
+    EXPECT_EQ(events[0].event_type, SONALLOY_EVENT_SUSTAIN);
+    EXPECT_EQ(events[1].event_type, SONALLOY_EVENT_NOTE_OFF);
 }
 
 TEST(MidiSchedulerTest, RestoresLatestVst3PerformanceControlsAfterSeekAndLoop) {

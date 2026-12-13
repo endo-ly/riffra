@@ -192,7 +192,6 @@ private:
     [[nodiscard]] ActiveNote* findLatestActiveNote(std::uint8_t channel, std::uint8_t noteNumber,
                                                    std::uint32_t sampleOffset) noexcept;
     [[nodiscard]] ActiveNote* allocateActiveNote() noexcept;
-    [[nodiscard]] static int eventPriority(const SonalloyEvent& event) noexcept;
     [[nodiscard]] static juce::String resultName(SonalloyResult result);
 
     CompiledPtr compiled;

@@ -31,6 +31,32 @@ struct InstrumentProcessContext final {
     PluginTransportPosition transport;
 };
 
+/// Canonical ordering of events that share one tick, shared by the Sonalloy
+/// and VST3 timeline paths and by Sonalloy live MIDI insertion: note-offs
+/// first so a note ending where the pedal goes down is not captured by that
+/// pedal, then the sustain pedal, then every other control, then note-ons.
+enum class InstrumentEventCategory : int {
+    noteOff = 0,
+    sustainPedal = 1,
+    control = 2,
+    noteOn = 3,
+};
+
+/// Returns the canonical same-tick category of a Sonalloy event.
+[[nodiscard]] constexpr InstrumentEventCategory instrumentEventCategory(
+    const SonalloyEvent& event) noexcept {
+    switch (event.event_type) {
+        case SONALLOY_EVENT_NOTE_OFF:
+            return InstrumentEventCategory::noteOff;
+        case SONALLOY_EVENT_SUSTAIN:
+            return InstrumentEventCategory::sustainPedal;
+        case SONALLOY_EVENT_NOTE_ON:
+            return InstrumentEventCategory::noteOn;
+        default:
+            return InstrumentEventCategory::control;
+    }
+}
+
 /// Runtime interface shared by VST3 and Riffra Sonalloy instruments.
 class InstrumentRuntime {
 public:

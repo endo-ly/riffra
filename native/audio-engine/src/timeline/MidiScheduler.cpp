@@ -18,19 +18,22 @@ int midiValue(const double normalized, const int maximum) noexcept {
 }
 
 void appendEvent(CompiledMidiClip& destination, const juce::MidiMessage& message,
-                 const std::int64_t offset, const int ordering) {
+                 const std::int64_t offset, const InstrumentEventCategory category,
+                 const std::uint64_t originalTick) {
     if (offset < 0 || offset > destination.lengthSamples) return;
-    destination.events.push_back({offset, ordering, message});
+    destination.events.push_back({offset, category, message, originalTick});
 }
 
-// Playback and seek restoration share this order. Absolute time comes first, then the
-// prepared event type, absolute musical time, canonical clip order, loop iteration,
-// source order, and compiled order. No controller value or note number decides priority.
-using MidiOrderKey = std::tuple<std::int64_t, int, std::uint64_t, std::uint64_t, std::uint64_t,
-                                std::uint32_t, std::uint64_t>;
+// Playback and seek restoration share this order on both the VST3 and the
+// built-in instrument paths. Absolute sample comes first, then absolute
+// musical tick, then the same-tick category (note-off, sustain pedal, other
+// controls, note-on), canonical clip order, loop iteration, source order, and
+// compiled order. No controller value or note number decides priority.
+using MidiOrderKey = std::tuple<std::int64_t, std::uint64_t, InstrumentEventCategory, std::uint64_t,
+                                std::uint64_t, std::uint32_t, std::uint64_t>;
 
 MidiOrderKey midiOrderKey(const MidiEventRef& ref) noexcept {
-    return {ref.absoluteSample, ref.event->ordering,    ref.absoluteTick, ref.clipOrder,
+    return {ref.absoluteSample, ref.absoluteTick,       ref.event->ordering, ref.clipOrder,
             ref.iteration,      ref.event->sourceOrder, ref.eventOrder};
 }
 
@@ -280,17 +283,29 @@ bool MidiScheduler::compile(const MidiClipSpec& source, const MidiCompileOptions
             off.event_type = SONALLOY_EVENT_NOTE_OFF;
             off.note_id = on.note_id;
             off.note_number = on.note_number;
-            destination.events.push_back({noteStart, 6, {}, note.startTick, noteOrder, on, {}});
-            destination.events.push_back(
-                {noteEnd, 1, {}, note.startTick + note.durationTicks, noteOrder++, off, {}});
+            destination.events.push_back({noteStart,
+                                          InstrumentEventCategory::noteOn,
+                                          {},
+                                          note.startTick,
+                                          noteOrder,
+                                          on,
+                                          {}});
+            destination.events.push_back({noteEnd,
+                                          InstrumentEventCategory::noteOff,
+                                          {},
+                                          note.startTick + note.durationTicks,
+                                          noteOrder++,
+                                          off,
+                                          {}});
         } else {
             appendEvent(destination,
                         juce::MidiMessage::noteOn(channel(note.channel), *outputNote,
                                                   static_cast<juce::uint8>(juce::jlimit(
                                                       1, 127, static_cast<int>(note.velocity)))),
-                        noteStart, 3);
+                        noteStart, InstrumentEventCategory::noteOn, note.startTick);
             appendEvent(destination, juce::MidiMessage::noteOff(channel(note.channel), *outputNote),
-                        noteEnd, 0);
+                        noteEnd, InstrumentEventCategory::noteOff,
+                        note.startTick + note.durationTicks);
         }
     }
     for (const auto& event : source.events) {
@@ -310,24 +325,28 @@ bool MidiScheduler::compile(const MidiClipSpec& source, const MidiCompileOptions
         if (event.kind == MidiEventKindSpec::controlChange)
             appendEvent(destination,
                         juce::MidiMessage::controllerEvent(eventChannel, event.data1, event.data2),
-                        offset, 2);
+                        offset,
+                        event.data1 == 64 ? InstrumentEventCategory::sustainPedal
+                                          : InstrumentEventCategory::control,
+                        event.tick);
         else if (event.kind == MidiEventKindSpec::pitchBend)
             appendEvent(
                 destination,
                 juce::MidiMessage::pitchWheel(eventChannel, event.data1 | (event.data2 << 7)),
-                offset, 2);
+                offset, InstrumentEventCategory::control, event.tick);
         else
             appendEvent(destination,
                         juce::MidiMessage::channelPressureChange(eventChannel, event.data1), offset,
-                        2);
+                        InstrumentEventCategory::control, event.tick);
     }
     for (const auto& control : source.instrumentControlEvents) {
         const auto offset = timebase.tickToSample(options.startTick + control.tick, sampleRate) -
                             destination.startSample;
         if (!options.directInstrumentEvents) {
             const auto appendControl = [&](const std::int64_t at, const juce::MidiMessage& message,
-                                           const int ordering, const MidiControlKind kind,
-                                           const std::uint8_t number, const std::uint16_t value,
+                                           const InstrumentEventCategory ordering,
+                                           const MidiControlKind kind, const std::uint8_t number,
+                                           const std::uint16_t value,
                                            const std::uint64_t originalTick) {
                 if (at < 0 || at > destination.lengthSamples) return;
                 destination.events.push_back({at,
@@ -360,18 +379,21 @@ bool MidiScheduler::compile(const MidiClipSpec& source, const MidiCompileOptions
                     appendControl(
                         pressSample,
                         juce::MidiMessage::noteOn(1, control.note, static_cast<juce::uint8>(127)),
-                        1, MidiControlKind::keyswitchLatch, control.note, 0, control.tick);
-                    appendControl(releaseSample, juce::MidiMessage::noteOff(1, control.note), 1,
-                                  MidiControlKind::keyswitchLatch, control.note, 0,
-                                  releaseOriginalTick);
+                        InstrumentEventCategory::control, MidiControlKind::keyswitchLatch,
+                        control.note, 0, control.tick);
+                    appendControl(releaseSample, juce::MidiMessage::noteOff(1, control.note),
+                                  InstrumentEventCategory::noteOff, MidiControlKind::keyswitchLatch,
+                                  control.note, 0, releaseOriginalTick);
                 } else if (control.down) {
                     appendControl(
                         offset,
                         juce::MidiMessage::noteOn(1, control.note, static_cast<juce::uint8>(127)),
-                        1, MidiControlKind::keyswitchHold, control.note, 0, control.tick);
+                        InstrumentEventCategory::control, MidiControlKind::keyswitchHold,
+                        control.note, 0, control.tick);
                 } else {
-                    appendControl(offset, juce::MidiMessage::noteOff(1, control.note), 0,
-                                  MidiControlKind::keyswitchHold, control.note, 0, control.tick);
+                    appendControl(offset, juce::MidiMessage::noteOff(1, control.note),
+                                  InstrumentEventCategory::noteOff, MidiControlKind::keyswitchHold,
+                                  control.note, 0, control.tick);
                 }
                 continue;
             }
@@ -379,40 +401,45 @@ bool MidiScheduler::compile(const MidiClipSpec& source, const MidiCompileOptions
                 appendControl(offset,
                               juce::MidiMessage::controllerEvent(1, control.controllerNumber,
                                                                  control.controllerValue),
-                              1, MidiControlKind::controlChange, control.controllerNumber,
+                              control.controllerNumber == 64 ? InstrumentEventCategory::sustainPedal
+                                                             : InstrumentEventCategory::control,
+                              MidiControlKind::controlChange, control.controllerNumber,
                               control.controllerValue, control.tick);
                 continue;
             }
             if (control.type == "sustainPedal") {
                 const auto value = static_cast<std::uint16_t>(control.down ? 127 : 0);
-                appendControl(offset, juce::MidiMessage::controllerEvent(1, 64, value), 1,
-                              MidiControlKind::controlChange, 64, value, control.tick);
+                appendControl(offset, juce::MidiMessage::controllerEvent(1, 64, value),
+                              InstrumentEventCategory::sustainPedal, MidiControlKind::controlChange,
+                              64, value, control.tick);
                 continue;
             }
             if (control.type == "modWheel") {
                 const auto value = static_cast<std::uint16_t>(midiValue(control.value, 127));
-                appendControl(offset, juce::MidiMessage::controllerEvent(1, 1, value), 1,
-                              MidiControlKind::controlChange, 1, value, control.tick);
+                appendControl(offset, juce::MidiMessage::controllerEvent(1, 1, value),
+                              InstrumentEventCategory::control, MidiControlKind::controlChange, 1,
+                              value, control.tick);
                 continue;
             }
             if (control.type == "pitchBend") {
                 const auto value =
                     static_cast<std::uint16_t>(midiValue((control.value + 1.0) * 0.5, 16383));
-                appendControl(offset, juce::MidiMessage::pitchWheel(1, value), 1,
-                              MidiControlKind::pitchBend, 0, value, control.tick);
+                appendControl(offset, juce::MidiMessage::pitchWheel(1, value),
+                              InstrumentEventCategory::control, MidiControlKind::pitchBend, 0,
+                              value, control.tick);
                 continue;
             }
             if (control.type == "aftertouch") {
                 const auto value = static_cast<std::uint16_t>(midiValue(control.value, 127));
-                appendControl(offset, juce::MidiMessage::channelPressureChange(1, value), 1,
-                              MidiControlKind::channelPressure, 0, value, control.tick);
+                appendControl(offset, juce::MidiMessage::channelPressureChange(1, value),
+                              InstrumentEventCategory::control, MidiControlKind::channelPressure, 0,
+                              value, control.tick);
                 continue;
             }
             error = "Instrument controls require a Sonalloy instrument.";
             return false;
         }
         SonalloyEvent event{};
-        int priority = 0;
         event.value = control.value;
         if (control.type == "sustainPedal") {
             event.event_type = SONALLOY_EVENT_SUSTAIN;
@@ -430,32 +457,31 @@ bool MidiScheduler::compile(const MidiClipSpec& source, const MidiCompileOptions
                 return false;
             }
             event.duration_frames = static_cast<std::uint32_t>(frames);
-            priority = 2;
         } else if (control.type == "parameterChange") {
             event.event_type = SONALLOY_EVENT_PARAMETER_CHANGE;
-            priority = 2;
         } else if (control.type == "pitchBend") {
             event.event_type = SONALLOY_EVENT_PITCH_BEND;
-            priority = 3;
         } else if (control.type == "modWheel") {
             event.event_type = SONALLOY_EVENT_MOD_WHEEL;
-            priority = 4;
         } else if (control.type == "aftertouch") {
             event.event_type = SONALLOY_EVENT_AFTERTOUCH;
-            priority = 5;
         } else {
             error = "Unknown instrument control event.";
             return false;
         }
-        destination.events.push_back(
-            {offset, priority, {}, control.tick, control.sourceOrder, event, control.parameter});
+        destination.events.push_back({offset,
+                                      instrumentEventCategory(event),
+                                      {},
+                                      control.tick,
+                                      control.sourceOrder,
+                                      event,
+                                      control.parameter});
     }
     std::stable_sort(destination.events.begin(), destination.events.end(),
                      [](const auto& left, const auto& right) {
                          if (left.sampleOffset != right.sampleOffset)
                              return left.sampleOffset < right.sampleOffset;
-                         if (left.instrumentEvent && right.instrumentEvent &&
-                             left.originalTick != right.originalTick)
+                         if (left.originalTick != right.originalTick)
                              return left.originalTick < right.originalTick;
                          if (left.ordering != right.ordering) return left.ordering < right.ordering;
                          return left.sourceOrder < right.sourceOrder;
@@ -663,18 +689,21 @@ std::size_t MidiScheduler::scheduleInstrumentEvents(
     const int sampleCount, SonalloyEvent* destination, InstrumentEventOrder* ordering,
     const std::size_t capacity, const bool restoreControls) noexcept {
     const auto eventKey = [](const InstrumentEventOrder& order) noexcept {
-        return std::tuple(order.absoluteSample, order.tick, order.priority, order.sourceOrder);
+        return std::tuple(order.absoluteSample, order.tick, order.ordering, order.clipOrder,
+                          order.iteration, order.sourceOrder, order.eventOrder);
     };
     std::size_t count = 0;
     if (restoreControls) {
-        for (const auto& clip : clips) {
+        for (std::size_t clipIndex = 0; clipIndex < clips.size(); ++clipIndex) {
+            const auto& clip = clips[clipIndex];
             if (clip.muted || rangeStart <= clip.startSample || clip.lengthSamples <= 0) continue;
             const auto lastIteration =
                 clip.loop ? (rangeStart - clip.startSample) / clip.lengthSamples : 0;
             const auto firstIteration = std::max<std::int64_t>(0, lastIteration - 1);
             for (auto iteration = firstIteration; iteration <= lastIteration; ++iteration) {
                 const auto start = clip.startSample + iteration * clip.lengthSamples;
-                for (const auto& source : clip.events) {
+                for (std::size_t eventIndex = 0; eventIndex < clip.events.size(); ++eventIndex) {
+                    const auto& source = clip.events[eventIndex];
                     if (start + source.sampleOffset >= rangeStart) break;
                     if (!source.instrumentEvent) continue;
                     auto event = *source.instrumentEvent;
@@ -700,7 +729,12 @@ std::size_t MidiScheduler::scheduleInstrumentEvents(
                         clip.startTick +
                             static_cast<std::uint64_t>(iteration) * clip.durationTicks +
                             source.originalTick,
-                        source.ordering, source.sourceOrder, start + source.sampleOffset};
+                        source.ordering,
+                        static_cast<std::uint64_t>(clipIndex),
+                        static_cast<std::uint64_t>(iteration),
+                        source.sourceOrder,
+                        static_cast<std::uint64_t>(eventIndex),
+                        start + source.sampleOffset};
                     if (position < count && eventKey(order) < eventKey(ordering[position]))
                         continue;
                     if (position == capacity) return capacity + 1;
@@ -735,7 +769,8 @@ std::size_t MidiScheduler::scheduleInstrumentEvents(
         ordering[position] = order;
     }
     const auto rangeEnd = rangeStart + sampleCount;
-    for (const auto& clip : clips) {
+    for (std::size_t clipIndex = 0; clipIndex < clips.size(); ++clipIndex) {
+        const auto& clip = clips[clipIndex];
         if (clip.muted || clip.lengthSamples <= 0) continue;
         const auto first = clip.loop && rangeStart > clip.startSample
                                ? std::max<std::int64_t>(
@@ -770,7 +805,12 @@ std::size_t MidiScheduler::scheduleInstrumentEvents(
                 const InstrumentEventOrder order{
                     clip.startTick + static_cast<std::uint64_t>(iteration) * clip.durationTicks +
                         event->originalTick,
-                    event->ordering, event->sourceOrder, sample};
+                    event->ordering,
+                    static_cast<std::uint64_t>(clipIndex),
+                    static_cast<std::uint64_t>(iteration),
+                    event->sourceOrder,
+                    static_cast<std::uint64_t>(event - clip.events.begin()),
+                    sample};
                 const auto key = eventKey(order);
                 auto position = count++;
                 while (position > 0 && eventKey(ordering[position - 1]) > key) {

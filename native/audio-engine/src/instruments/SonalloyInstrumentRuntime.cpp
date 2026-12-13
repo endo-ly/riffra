@@ -340,39 +340,18 @@ void SonalloyInstrumentRuntime::failBlock(const std::uint32_t code, float* const
     clearOutputs(outputChannels, outputChannelCount, numSamples);
 }
 
-int SonalloyInstrumentRuntime::eventPriority(const SonalloyEvent& event) noexcept {
-    switch (event.event_type) {
-        case SONALLOY_EVENT_SUSTAIN:
-            return 0;
-        case SONALLOY_EVENT_NOTE_OFF:
-            return 1;
-        case SONALLOY_EVENT_PITCH_BEND:
-            return 3;
-        case SONALLOY_EVENT_MOD_WHEEL:
-            return 4;
-        case SONALLOY_EVENT_AFTERTOUCH:
-            return 5;
-        case SONALLOY_EVENT_PARAMETER_RAMP:
-        case SONALLOY_EVENT_PARAMETER_CHANGE:
-            return 2;
-        case SONALLOY_EVENT_NOTE_ON:
-            return 6;
-        default:
-            return 7;
-    }
-}
-
 bool SonalloyInstrumentRuntime::appendEvent(SonalloyEvent event,
                                             std::uint32_t& eventCount) noexcept {
     if (eventCount >= events.size()) return false;
     event.sample_offset = std::min<std::uint32_t>(
         event.sample_offset, static_cast<std::uint32_t>(std::max(0, blockSize - 1)));
     auto insertion = eventCount;
-    const auto priority = eventPriority(event);
+    const auto category = instrumentEventCategory(event);
     while (insertion > 0) {
         const auto& previous = events[insertion - 1];
         if (previous.sample_offset < event.sample_offset ||
-            (previous.sample_offset == event.sample_offset && eventPriority(previous) <= priority))
+            (previous.sample_offset == event.sample_offset &&
+             instrumentEventCategory(previous) <= category))
             break;
         events[insertion] = previous;
         --insertion;
@@ -593,6 +572,8 @@ void SonalloyInstrumentRuntime::process(float* const* outputChannels, const int 
             failBlock(SONALLOY_INVALID_ARGUMENT, outputChannels, outputChannelCount, numSamples);
             return;
         }
+        // Timeline events arrive in scheduler order (tick before same-tick
+        // category), so preserve that sequence verbatim at each sample.
         auto position = eventCount++;
         while (position > 0 && events[position - 1].sample_offset > event.sample_offset) {
             events[position] = events[position - 1];
