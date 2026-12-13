@@ -8,21 +8,53 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 
 namespace riffra::effects {
 namespace {
 
+inline constexpr std::size_t kRateHz = catalogIndex(chorusParameters, "rate_hz");
+inline constexpr std::size_t kDepthMs = catalogIndex(chorusParameters, "depth_ms");
+inline constexpr std::size_t kMix = catalogIndex(chorusParameters, "mix");
 inline constexpr std::size_t kOutputDb = catalogIndex(chorusParameters, "output_db");
 
 /// Tail the processor keeps producing signal for, in seconds.
 constexpr double kTailSeconds = 0.2;
+/// Length of the delay loop, in seconds of audio at the current rate.
+constexpr double kLoopSeconds = 0.08;
+/// Two full turns of the modulation phase.
+constexpr double kTwoPi = 2.0 * std::numbers::pi;
+/// Initial modulation phase, a quarter turn.
+constexpr double kInitialSweep = std::numbers::pi / 2.0;
+
+/// One interpolated tap of the ensemble.
+[[nodiscard]] double readTap(const std::vector<float>& line, const int count,
+                             const double offset) noexcept {
+    const auto whole = static_cast<int>(std::floor(offset));
+    const auto frac = offset - std::floor(offset);
+    const auto base = count + whole;
+    const auto first = static_cast<double>(line[static_cast<std::size_t>(base)]);
+    const auto second = static_cast<double>(line[static_cast<std::size_t>(base + 1)]);
+    const auto third = static_cast<double>(line[static_cast<std::size_t>(base + 2)]);
+    auto tap = first * (1.0 - frac);
+    tap += second;
+    tap += third * frac;
+    tap -= (((first - second) - (second - third)) / 50.0);
+    return tap;
+}
 
 }  // namespace
 
 void ChorusProcessor::prepare(const double value, const int) {
     sampleRate = std::max(1.0, value);
     tail = static_cast<int>(std::ceil(kTailSeconds * sampleRate));
-    output.prepare(std::max(1.0, value));
+    loopLimit = static_cast<int>(std::ceil(kLoopSeconds * sampleRate));
+    const auto capacity = static_cast<std::size_t>(2 * loopLimit + 16);
+    for (auto& line : delayLines) line.assign(capacity, 0.0f);
+    rateHz.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
+    depthMs.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
+    mix.prepare(sampleRate, ParameterSmoother::Domain::linear);
+    output.prepare(sampleRate);
     setCatalogDefaults(*this, chorusParameters);
     reset();
 }
@@ -30,7 +62,24 @@ void ChorusProcessor::prepare(const double value, const int) {
 void ChorusProcessor::setParameterValues(const std::span<const double> values,
                                          const std::uint32_t immediateMask) noexcept {
     if (values.size() < chorusParameters.size()) return;
+    applyParameter(rateHz, values, kRateHz, immediateMask);
+    applyParameter(depthMs, values, kDepthMs, immediateMask);
+    applyParameter(mix, values, kMix, immediateMask);
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
+}
+
+double ChorusProcessor::sweepIncrement() const noexcept {
+    return kTwoPi * rateHz.value() / sampleRate;
+}
+
+void ChorusProcessor::beginSegment(const int samples) noexcept {
+    rateHz.advance(samples);
+    depthMs.advance(samples);
+    mix.advance(samples);
+    output.beginSegment(samples);
+    rateAmount.moveTo(sweepIncrement(), samples);
+    depthAmount.moveTo(depthMs.value() * 0.001 * sampleRate, samples);
+    mixAmount.moveTo(mix.value() * 0.01, samples);
 }
 
 void ChorusProcessor::process(const InternalEffectBlock& block) noexcept {
@@ -41,16 +90,78 @@ void ChorusProcessor::process(const InternalEffectBlock& block) noexcept {
     auto phase = block.controlPhase;
     while (offset < block.numSamples) {
         const auto segment = std::min(block.numSamples - offset, kControlGridSamples - phase);
-        if (phase == 0) output.beginSegment(kControlGridSamples);
+        if (phase == 0) beginSegment(kControlGridSamples);
         for (auto sample = 0; sample < segment; ++sample) {
             const auto index = offset + sample;
+            const auto increment = rateAmount.next();
+            const auto range = depthAmount.next();
+            const auto wetAmount = mixAmount.next();
             const auto trim = output.next();
-            const std::array<double, 2> source{block.inputSample(0, index),
-                                               block.inputSample(1, index)};
-            for (auto channel = 0; channel < channelCount; ++channel) {
-                auto* const destination = block.output[channel];
-                if (destination == nullptr) continue;
-                destination[index] = static_cast<float>(source[channel] * trim);
+            const auto dryLeft = block.drySample(0, index);
+            const auto dryRight = block.drySample(1, index);
+            auto inputLeft = block.inputSample(0, index);
+            auto inputRight = block.inputSample(1, index);
+
+            airFactorL = airPrevL - inputLeft;
+            if (fpFlip) {
+                airEvenL += airFactorL;
+                airOddL -= airFactorL;
+                airFactorL = airEvenL;
+            } else {
+                airOddL += airFactorL;
+                airEvenL -= airFactorL;
+                airFactorL = airOddL;
+            }
+            airOddL = (airOddL - ((airOddL - airEvenL) / 256.0)) / 1.0001;
+            airEvenL = (airEvenL - ((airEvenL - airOddL) / 256.0)) / 1.0001;
+            airPrevL = inputLeft;
+            inputLeft += airFactorL;
+
+            airFactorR = airPrevR - inputRight;
+            if (fpFlip) {
+                airEvenR += airFactorR;
+                airOddR -= airFactorR;
+                airFactorR = airEvenR;
+            } else {
+                airOddR += airFactorR;
+                airEvenR -= airFactorR;
+                airFactorR = airOddR;
+            }
+            airOddR = (airOddR - ((airOddR - airEvenR) / 256.0)) / 1.0001;
+            airEvenR = (airEvenR - ((airEvenR - airOddR) / 256.0)) / 1.0001;
+            airPrevR = inputRight;
+            inputRight += airFactorR;
+
+            if (gcount < 1 || gcount > loopLimit) gcount = loopLimit;
+            const auto writeIndex = static_cast<std::size_t>(gcount);
+            const auto mirrorIndex = static_cast<std::size_t>(gcount + loopLimit);
+            delayLines[0][mirrorIndex] = delayLines[0][writeIndex] = static_cast<float>(inputLeft);
+            delayLines[1][mirrorIndex] = delayLines[1][writeIndex] = static_cast<float>(inputRight);
+            --gcount;
+
+            auto wetLeft = 0.0;
+            auto wetRight = 0.0;
+            for (auto tap = 0; tap < 4; ++tap) {
+                const auto tapOffset = range * static_cast<double>(tap + 1);
+                const auto tapPhase = range * std::sin(sweep + static_cast<double>(tap));
+                const auto tapPosition = tapOffset + tapPhase;
+                wetLeft += readTap(delayLines[0], gcount, tapPosition);
+                wetRight += readTap(delayLines[1], gcount, tapPosition);
+            }
+            wetLeft *= 0.125;
+            wetRight *= 0.125;
+
+            sweep += increment;
+            if (sweep > kTwoPi) sweep -= kTwoPi;
+            fpFlip = !fpFlip;
+
+            if (block.output[0] != nullptr) {
+                const auto blended = dryLeft + (wetLeft - dryLeft) * wetAmount;
+                block.output[0][index] = static_cast<float>(blended * trim);
+            }
+            if (channelCount > 1 && block.output[1] != nullptr) {
+                const auto blended = dryRight + (wetRight - dryRight) * wetAmount;
+                block.output[1][index] = static_cast<float>(blended * trim);
             }
         }
         offset += segment;
@@ -60,9 +171,40 @@ void ChorusProcessor::process(const InternalEffectBlock& block) noexcept {
 
 void ChorusProcessor::advanceSilence(const int numSamples) noexcept {
     if (numSamples <= 0) return;
+    rateHz.advance(numSamples);
+    depthMs.advance(numSamples);
+    mix.advance(numSamples);
     output.advanceSilence(numSamples);
+    rateAmount.snapTo(sweepIncrement());
+    depthAmount.snapTo(depthMs.value() * 0.001 * sampleRate);
+    mixAmount.snapTo(mix.value() * 0.01);
+    clearDelay();
+    const auto increment = sweepIncrement();
+    for (auto sample = 0; sample < numSamples; ++sample) {
+        sweep += increment;
+        if (sweep > kTwoPi) sweep -= kTwoPi;
+    }
+    if ((numSamples & 1) != 0) fpFlip = !fpFlip;
 }
 
-void ChorusProcessor::reset() noexcept { output.snapToTarget(); }
+void ChorusProcessor::reset() noexcept {
+    rateHz.snapToTarget();
+    depthMs.snapToTarget();
+    mix.snapToTarget();
+    output.snapToTarget();
+    rateAmount.snapTo(sweepIncrement());
+    depthAmount.snapTo(depthMs.value() * 0.001 * sampleRate);
+    mixAmount.snapTo(mix.value() * 0.01);
+    clearDelay();
+    sweep = kInitialSweep;
+    gcount = 0;
+    fpFlip = true;
+}
+
+void ChorusProcessor::clearDelay() noexcept {
+    for (auto& line : delayLines) std::fill(line.begin(), line.end(), 0.0f);
+    airPrevL = airEvenL = airOddL = airFactorL = 0.0;
+    airPrevR = airEvenR = airOddR = airFactorR = 0.0;
+}
 
 }  // namespace riffra::effects
