@@ -6,7 +6,7 @@ import type {
   InternalParamValue,
 } from '@/model/generated';
 import { errorText } from '@/shared/errors';
-import { useSessionContext } from '@/session/session-context';
+import { useSession, useSessionContext } from '@/session/session-context';
 import controls from '@/shared/ui/controls.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { NativeEffectModeSelect } from '@/features/devices/NativeEffectModeSelect';
@@ -17,9 +17,21 @@ interface RigNativeParameterEditorProps {
   effect: EffectDevice;
 }
 
+const ADJUSTMENT_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
 /** Catalog-driven parameter controls for one native effect inside a Rig. */
 export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEditorProps) {
   const { api } = useSessionContext();
+  const rigStore = useSession((state) => state.rig);
   const [parameters, setParameters] = useState<DeviceParameterInfo[]>([]);
   const [drafts, setDrafts] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +63,7 @@ export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEd
   ) => {
     setError(null);
     try {
-      await api.setRigNativeEffectParams(rigId, effect.id, params, nextEffectType);
+      await rigStore.setNativeEffectParams(rigId, effect.id, params, nextEffectType);
     } catch (cause) {
       setError(errorText(cause));
     }
@@ -171,6 +183,12 @@ export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEd
                 }}
                 onPointerUp={() => commitDraft(id, committed)}
                 onPointerCancel={() => clearDraft(id)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') clearDraft(id);
+                }}
+                onKeyUp={(event) => {
+                  if (ADJUSTMENT_KEYS.has(event.key)) commitDraft(id, committed);
+                }}
                 onBlur={() => commitDraft(id, committed)}
               />
               <span className={deviceStyles.parameterValue}>

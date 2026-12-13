@@ -30,6 +30,11 @@
   max-width: 240px;
 }
 
+.modeSelect {
+  width: auto;
+  flex: 0 0 auto;
+}
+
 .paramFilter {
   width: 180px;
 }

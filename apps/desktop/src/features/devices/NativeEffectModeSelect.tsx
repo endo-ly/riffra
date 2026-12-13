@@ -7,6 +7,7 @@ import {
   type NativeEffectMode,
 } from '@/model/native-effects';
 import controls from '@/shared/ui/controls.module.css';
+import styles from './Devices.module.css';
 
 interface NativeEffectModeSelectProps {
   effectType: InternalEffectType;
@@ -32,8 +33,7 @@ export function NativeEffectModeSelect({
     <>
       <label htmlFor={inputId}>Mode</label>
       <select
-        className={controls.control}
-        style={{ width: 'auto' }}
+        className={`${controls.control} ${styles.modeSelect}`}
         id={inputId}
         aria-label="Mode"
         value={current}

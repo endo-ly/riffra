@@ -115,6 +115,21 @@ describe('RigNativeParameterEditor', () => {
       { output_db: -12 },
       undefined,
     );
+
+    // Act: adjust with the keyboard and release the key
+    fireEvent.change(slider, { target: { value: '-3' } });
+    fireEvent.keyUp(slider, { key: 'ArrowLeft' });
+
+    // Assert: the keyboard adjustment commits once, with no pointer release
+    await waitFor(() => expect(api.setRigNativeEffectParams).toHaveBeenCalledTimes(2));
+    expect(api.setRigNativeEffectParams).toHaveBeenLastCalledWith(
+      rig.id,
+      effect.id,
+      { output_db: -3 },
+      undefined,
+    );
+    fireEvent.pointerUp(slider);
+    expect(api.setRigNativeEffectParams).toHaveBeenCalledTimes(2);
   });
 
   it('switches modes with one empty-params commit and shows backend rejections', async () => {
