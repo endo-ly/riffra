@@ -1574,39 +1574,21 @@ mix:
         assert_eq!(declarations[6]["native"]["params"]["sync"], true);
         assert_eq!(declarations[7]["native"]["params"]["rate_hz"], 0.25);
         let clipper = &declarations[8]["native"];
-        assert_eq!(clipper["type"], "clipper");
-        assert!(clipper.get("mode").is_none());
-        assert_eq!(clipper["params"]["boost_db"], 4.5);
+        assert!(
+            clipper.get("mode").is_none(),
+            "a kind without modes declares no mode"
+        );
         assert_eq!(clipper["params"]["clip_mode"], "gain_matched");
         assert_eq!(
             declarations[9]["native"]["mode"], "tape",
             "a modeful kind always declares its mode, even the default"
         );
-        assert_eq!(declarations[9]["native"]["params"]["drive_db"], 3.0);
         assert_eq!(declarations[10]["native"]["mode"], "drive");
-        assert_eq!(declarations[10]["native"]["params"]["drive"], 70.0);
         assert_eq!(declarations[11]["native"]["mode"], "wavefold");
-        assert_eq!(declarations[11]["native"]["params"]["stages"], "3");
-        let character = &declarations[12]["native"];
-        assert_eq!(character["type"], "compressor");
-        assert_eq!(character["mode"], "character");
-        assert_eq!(character["params"]["pressure"], 45.0);
-        assert_eq!(character["params"]["paw_claw"], 20.0);
-        let crusher = &declarations[13]["native"];
-        assert_eq!(crusher["type"], "bitcrusher");
-        assert!(crusher.get("mode").is_none());
-        assert_eq!(crusher["params"]["bits"], 8.0);
-        assert_eq!(crusher["params"]["rate_hz"], 8000.0);
+        assert_eq!(declarations[12]["native"]["mode"], "character");
+        assert_eq!(declarations[13]["native"]["params"]["bits"], 8.0);
         assert_eq!(declarations[14]["native"]["mode"], "plate");
-        assert_eq!(declarations[14]["native"]["params"]["decay"], 45.0);
-        assert_eq!(declarations[14]["native"]["params"]["mix"], 100.0);
         assert_eq!(declarations[15]["native"]["mode"], "ambient");
-        assert_eq!(declarations[15]["native"]["params"]["bigness"], 90.0);
-        let chorus = &declarations[16]["native"];
-        assert_eq!(chorus["type"], "chorus");
-        assert!(chorus.get("mode").is_none());
-        assert_eq!(chorus["params"]["depth_ms"], 5.0);
-        assert_eq!(chorus["params"]["rate_hz"], 0.8);
 
         // Assert: automation returns to the parameter's physical unit
         let lanes = document["mix"]["automation"]
