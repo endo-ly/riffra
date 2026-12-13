@@ -91,9 +91,10 @@ pub enum ReverbMode     { Plate, Ambient }
 
 ### 2.3 既存スモークテスト・UI のバグ修正
 
-- **`InternalEffectSmokeTest` の非線形対応（第 1 段階）**：
-  - `SmoothsAnAudibleParameterChange` と `CrossfadesBypassTogglesToDryAndBack` の 4 kHz 以上残差判定を、絶対出力ではなく **「2 本の定常出力（変更前／変更後、または遅延 Dry／Wet）をランタイムと同じ `OutputTrim` / `Crossfade` 軌跡で合成した理想遷移」と実出力の差分** の高域残差ピーク（`< -40 dBFS`）へ改定する。これにより非線形エフェクト自身の高調波や Wet/Dry 差分に誤反応せず、切替クリックのみを正確に分離検出する。
-  - `audibleChange` を `(kind, mode)` で分岐するよう修正する。
+- **`InternalEffectSmokeTest` のクリック判定**：
+  - `SmoothsAnAudibleParameterChange` は、1 本の出力から変更前の定常区間・遷移区間（変更から100 ms）・変更後の定常区間を取り、各区間の 4 kHz 以上残差ピークを測る。遷移区間のピークが `-40 dBFS` と変更前後の定常区間の大きい方に 1 dB を足した値のうち大きい方を超えないことでスムージングを検証する。比較対象は同じ出力とその内部状態の履歴であり、非線形エフェクト自身の高調波に誤反応せず、遷移で余計に増えた高域だけを検出する。
+  - `CrossfadesBypassTogglesToDryAndBack` は、定常 Wet 出力と遅延 Dry をランタイムと同じ `Crossfade` 軌跡で合成した理想遷移との差分の高域残差ピーク（`< -40 dBFS`）で判定する。
+  - `audibleChange` は `(kind, mode)` で分岐し、各エントリの中核パラメータを切り替える。
 - **`RigNativeParameterEditor.tsx` のドラッグ中連続コミット修正（第 2 段階 レーン C）**：
   - スライダー `onChange` ごとに `rig.effect.native.set` を発行している現状を改め、ドラッグ中はローカルドラフト状態のみ更新し、ポインタ解放時に 1 回だけ `rig.effect.native.set` でコミットする形へ修正する（`effect.native.preview` は `EffectOwner` 専用であり Rig 側プレビュー命令は未設のため、まずは連発コミット抑止に絞る）。
 
@@ -329,7 +330,7 @@ effects:
 
 ### 5.1 C++ 共通スモークテスト（全 17 カタログエントリ自動適用）
 
-`InternalEffectSmokeTest` で全 17 エントリに対し、数値安全・NaN 復旧・無音厳密ゼロ／DC 非蓄積・リセット決定論（`ToTape8` / `Galactic3` の `DeterministicRng` 含む）・ブロックサイズ非依存（64 / 441 / 512、`Fracture2` / `DeRez3` 含む）・理想遷移参照との差分によるスムージング／バイパスクロスフェード判定・44.1〜192 kHz 耐性を自動検証する。
+`InternalEffectSmokeTest` で全 17 エントリに対し、数値安全・NaN 復旧・無音厳密ゼロ／DC 非蓄積・リセット決定論（`ToTape8` / `Galactic3` の `DeterministicRng` 含む）・ブロックサイズ非依存（64 / 441 / 512、`Fracture2` / `DeRez3` 含む）・遷移区間と前後の定常区間の高域残差の比較によるスムージング判定と理想遷移参照との差分によるバイパスクロスフェード判定・44.1〜192 kHz 耐性を自動検証する。
 
 ### 5.2 C++ 新規 9 単体テスト（`native/audio-engine/tests/effects/`）
 
