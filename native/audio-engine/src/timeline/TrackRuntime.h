@@ -305,7 +305,7 @@ public:
 
     [[nodiscard]] bool playbackInputActive(const int sampleCount) const noexcept {
         if (effectChain->hasSidechainInput() || effectChain->hasPendingActivity() ||
-            !deviceAutomation.empty())
+            !deviceAutomation.empty() || !instrumentAutomation.empty())
             return true;
         if (instrumentTrack) {
             if (!midiBuffer.isEmpty() || instrumentEventCount > 0 || liveMidiActive() ||
@@ -380,6 +380,9 @@ public:
     AutomationPreviewValue gainPreview;
     AutomationPreviewValue panPreview;
     TrackMeterAccumulator meter;
+    /// Automation lanes bound to the Track's VST3 instrument.
+    std::vector<PluginParameterAutomation> instrumentAutomation;
+    /// Automation lanes bound to effect devices in the Track's chain.
     std::vector<PluginParameterAutomation> deviceAutomation;
     AutomationRuntime volumeAutomation;
     AutomationRuntime panAutomation;

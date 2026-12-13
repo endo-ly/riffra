@@ -112,6 +112,7 @@ class EffectRuntime;
 /// Graph-owned binding of one automation lane; the device and parameter
 /// references are resolved before publication.
 struct PluginParameterAutomation final {
+    /// Effect runtime this lane drives; null for a Track instrument lane.
     EffectRuntime* effect = nullptr;
     /// Catalog index of a native effect, VST3 parameter index of a plugin.
     std::size_t parameterIndex = 0;

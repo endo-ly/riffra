@@ -131,26 +131,25 @@ struct PreparedTimeline final {
         visitAutomationPlugins([](PluginRack& rack) { rack.restoreAutomation(); });
     }
 
-    /// Runs `visit` with the plugin of every lane the graph binds. A lane on an
-    /// instrument resolves to the Track's instrument rack, which carries no
-    /// effect runtime of its own.
+    /// Runs `visit` with the plugin of every lane the graph binds. Instrument
+    /// lanes visit the Track's instrument rack; effect lanes visit their effect.
     template <typename Visit>
     void visitAutomationPlugins(Visit&& visit) noexcept {
-        const auto visitBinding = [&visit](const PluginParameterAutomation& binding,
-                                           PluginRack* instrumentRack) {
-            auto* rack = binding.effect != nullptr ? binding.effect->vst3() : instrumentRack;
+        const auto visitRack = [&visit](PluginRack* rack) {
             if (rack != nullptr) visit(*rack);
         };
         for (auto& track : tracks) {
-            PluginRack* instrumentRack = nullptr;
-            if (track->runtime->instrument() != nullptr)
-                instrumentRack = track->runtime->instrument()->vst3Rack();
+            if (!track->runtime->instrumentAutomation.empty() &&
+                track->runtime->instrument() != nullptr)
+                visitRack(track->runtime->instrument()->vst3Rack());
             for (auto& binding : track->runtime->deviceAutomation)
-                visitBinding(binding, instrumentRack);
+                visitRack(binding.effect != nullptr ? binding.effect->vst3() : nullptr);
         }
         for (auto& bus : mixer.buses)
-            for (auto& binding : bus->deviceAutomation) visitBinding(binding, nullptr);
-        for (auto& binding : mixer.masterDeviceAutomation) visitBinding(binding, nullptr);
+            for (auto& binding : bus->deviceAutomation)
+                visitRack(binding.effect != nullptr ? binding.effect->vst3() : nullptr);
+        for (auto& binding : mixer.masterDeviceAutomation)
+            visitRack(binding.effect != nullptr ? binding.effect->vst3() : nullptr);
     }
 
     [[nodiscard]] Track* findTrack(const juce::String& trackId) const noexcept {

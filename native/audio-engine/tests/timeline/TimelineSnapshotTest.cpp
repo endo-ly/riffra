@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
 #include <thread>
 #include <vector>
@@ -81,6 +82,72 @@ TEST(TimelineEngineTest, KeepsUnavailableAutomationLanesAsGraphDiagnostics) {
               }));
     ASSERT_EQ(pending->tracks.size(), 1u);
     EXPECT_TRUE(pending->tracks.front()->runtime->deviceAutomation.empty());
+}
+
+TEST(TimelineSnapshotTest, KeepsInstrumentAndEffectAutomationInTheirOwnTargets) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    TimelineEngine engine;
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, makeInstrumentSnapshot("track:automation"), formats,
+                                 48'000.0, 32, error))
+        << error;
+
+    ProcessorTrace trace;
+    auto processor = std::make_unique<TestProcessor>(trace, true);
+    ASSERT_EQ(processor->getParameters().size(), 1);
+    auto* const parameter = processor->getParameters()[0];
+    auto rack = PluginRackTestPeer::installInstrument(std::move(processor), 48'000.0, 32, error);
+    ASSERT_NE(rack, nullptr) << error;
+    ASSERT_TRUE(TimelineEngineTestPeer::installTrackInstrument(
+        engine, "track:automation", "instrument:automation", std::move(rack)));
+
+    auto candidate = makeInstrumentSnapshot("track:automation");
+    candidate.revision = 2;
+    candidate.graph.tracks.front().instrument =
+        Vst3InstrumentSpec{"instrument:automation", "test-instrument.vst3", {}, {}};
+    candidate.graph.tracks.front().effects.push_back(
+        NativeEffectSpec{"fx:trim",
+                         {InternalEffectKindSpec::utility, InternalEffectModeSpec::none},
+                         false,
+                         {0.0, 100.0, 0.0, 120.0, 0.0, 0.0, 0.0}});
+    candidate.graph.automation = {
+        {AutomationTargetKind::deviceParameter,
+         "instrument:automation",
+         "test.parameter",
+         AutomationInterpolationSpec::linear,
+         {{0, 0.75}}},
+        {AutomationTargetKind::deviceParameter,
+         "fx:trim",
+         "output_db",
+         AutomationInterpolationSpec::linear,
+         {{0, 0.5}}},
+    };
+
+    // Act
+    ASSERT_EQ(engine.loadSnapshot(candidate, formats, 48'000.0, 32, error),
+              SnapshotLoadResult::prepared)
+        << error;
+    ASSERT_TRUE(engine.play());
+    std::array<float, 32> left{};
+    std::array<float, 32> right{};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+    engine.mix(outputs.data(), 2, static_cast<int>(left.size()));
+
+    // Assert
+    auto* const graph = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(graph, nullptr);
+    EXPECT_TRUE(graph->summary.automationWarnings.empty())
+        << graph->summary.automationWarnings.front();
+    const auto& runtime = *graph->tracks.front()->runtime;
+    ASSERT_EQ(runtime.instrumentAutomation.size(), 1u);
+    EXPECT_EQ(runtime.instrumentAutomation.front().effect, nullptr);
+    EXPECT_NE(runtime.instrumentAutomation.front().parameter, nullptr);
+    ASSERT_EQ(runtime.deviceAutomation.size(), 1u);
+    EXPECT_NE(runtime.deviceAutomation.front().effect, nullptr);
+    EXPECT_EQ(runtime.deviceAutomation.front().parameter, nullptr);
+    EXPECT_NEAR(parameter->getValue(), 0.75f, 1.0e-6f);
 }
 
 namespace {

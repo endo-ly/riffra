@@ -483,7 +483,7 @@ void TimelineEngine::processInstrumentTrack(const PreparedTimeline& prepared, Tr
     if (runtime.instrument() != nullptr) {
         const auto inputLatency = runtime.externalInputLatency;
         auto context = instrumentProcessContext(prepared, rangeStart - inputLatency, true);
-        context.automation = runtime.deviceAutomation;
+        context.automation = runtime.instrumentAutomation;
         context.timelineSample = rangeStart - inputLatency;
         context.timelineEvents = runtime.instrumentEvents.data();
         context.timelineEventCount = runtime.instrumentEventCount;
@@ -519,7 +519,7 @@ void TimelineEngine::processLiveInstrumentTrack(const PreparedTimeline& prepared
         return;
     }
     auto context = instrumentProcessContext(prepared, rangeStart, playing);
-    context.automation = runtime.deviceAutomation;
+    context.automation = runtime.instrumentAutomation;
     context.timelineSample = rangeStart;
     if (!runtime.externalAudioSources.empty()) {
         runtime.mixExternalInput(sampleCount);

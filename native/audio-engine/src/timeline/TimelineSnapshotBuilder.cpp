@@ -340,7 +340,7 @@ bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prep
                 if (instrument.id == lane.id && runtime.instrument() != nullptr) {
                     plugin = runtime.instrument()->vst3Rack();
                     state = &instrument.state;
-                    bindings = &runtime.deviceAutomation;
+                    bindings = &runtime.instrumentAutomation;
                 }
             }
             findEffect(runtime.effects(), runtime.effectAlignment, track->effects,
