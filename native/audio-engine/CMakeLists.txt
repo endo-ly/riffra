@@ -78,6 +78,29 @@ add_custom_target(riffra-runtime-sidecars ALL
   DEPENDS riffra-audio riffra-plugin-scan riffra-render sonalloy::cli
 )
 
+# The distributed THIRD_PARTY_NOTICES.md joins the staged Sonalloy notices
+# with the repository-root notices (Airwindows algorithms), so both ride in
+# the one file the Tauri bundle and the headless resources ship.
+set(RIFFRA_THIRD_PARTY_NOTICES
+  "${CMAKE_CURRENT_BINARY_DIR}/riffra-third-party-notices/THIRD_PARTY_NOTICES.md")
+add_custom_command(
+  OUTPUT "${RIFFRA_THIRD_PARTY_NOTICES}"
+  COMMAND "${CMAKE_COMMAND}"
+          "-DSONALLOY_NOTICES=${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/THIRD_PARTY_NOTICES.md"
+          "-DRIFFRA_NOTICES=${CMAKE_CURRENT_SOURCE_DIR}/../../THIRD_PARTY_NOTICES.md"
+          "-DOUTPUT=${RIFFRA_THIRD_PARTY_NOTICES}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/merge-third-party-notices.cmake"
+  DEPENDS "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/THIRD_PARTY_NOTICES.md"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../THIRD_PARTY_NOTICES.md"
+          "${CMAKE_CURRENT_SOURCE_DIR}/cmake/merge-third-party-notices.cmake"
+  VERBATIM
+)
+add_custom_target(riffra-third-party-notices ALL
+  DEPENDS "${RIFFRA_THIRD_PARTY_NOTICES}"
+)
+add_dependencies(riffra-third-party-notices riffra-builtin-resource-stage)
+add_dependencies(riffra-runtime-sidecars riffra-third-party-notices)
+
 add_library(riffra-engine-core STATIC)
 add_library(riffra-serve-core STATIC)
 
@@ -787,7 +810,7 @@ if(RIFFRA_HEADLESS_RESOURCES_DESTINATION)
   )
 endif()
 install(FILES
-    "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/THIRD_PARTY_NOTICES.md"
+    "${RIFFRA_THIRD_PARTY_NOTICES}"
     "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/LICENSE-MIT"
     "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/LICENSE-APACHE"
     DESTINATION "apps/desktop/src-tauri/resources"
@@ -795,7 +818,7 @@ install(FILES
 )
 if(RIFFRA_HEADLESS_RESOURCES_DESTINATION)
   install(FILES
-      "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/THIRD_PARTY_NOTICES.md"
+      "${RIFFRA_THIRD_PARTY_NOTICES}"
       "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/LICENSE-MIT"
       "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/LICENSE-APACHE"
       DESTINATION "${RIFFRA_HEADLESS_RESOURCES_DESTINATION}/riffra-resources"
