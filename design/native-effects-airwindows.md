@@ -94,7 +94,7 @@ pub enum ReverbMode     { Plate, Ambient }
 - **`InternalEffectSmokeTest` のクリック判定**：
   - `SmoothsAnAudibleParameterChange` は、1 本の出力から変更前の定常区間・遷移区間（変更から100 ms）・変更後の定常区間を取り、各区間の 4 kHz 以上残差ピークを測る。遷移区間のピークが `-40 dBFS` と変更前後の定常区間の大きい方に 1 dB を足した値のうち大きい方を超えないことでスムージングを検証する。比較対象は同じ出力とその内部状態の履歴であり、非線形エフェクト自身の高調波に誤反応せず、遷移で余計に増えた高域だけを検出する。
   - `CrossfadesBypassTogglesToDryAndBack` は、定常 Wet 出力と遅延 Dry をランタイムと同じ `Crossfade` 軌跡で合成した理想遷移との差分の高域残差ピーク（`< -40 dBFS`）で判定する。
-  - `audibleChange` は `(kind, mode)` で分岐し、各エントリの中核パラメータを切り替える。
+  - `audibleChange` は `(kind, mode)` で分岐し、各エントリの中核パラメータを切り替える。ただし `bitcrusher` は `output_db` とする（`bits`・`rate_hz` の瞬時切替は量子化グリッドを動かすだけで、段差が出力自身の量子化ノイズを超えず、クリックになり得ないため）。
 - **`RigNativeParameterEditor.tsx` のドラッグ中連続コミット修正（第 2 段階 レーン C）**：
   - スライダー `onChange` ごとに `rig.effect.native.set` を発行している現状を改め、ドラッグ中はローカルドラフト状態のみ更新し、ポインタ解放時に 1 回だけ `rig.effect.native.set` でコミットする形へ修正する（`effect.native.preview` は `EffectOwner` 専用であり Rig 側プレビュー命令は未設のため、まずは連発コミット抑止に絞る）。
 
@@ -376,7 +376,7 @@ effects:
   - `native/audio-engine/src/effects/airwindows/AirwindowsCommon.h`（`DeterministicRng`, `AdClipOnly2Stage`, `ReverbWrapper`）
   - 9 プロセッサの `output_db` 最小スタブ：`native/audio-engine/src/effects/airwindows/{ClipperProcessor,TapeSaturatorProcessor,DriveSaturatorProcessor,WavefoldSaturatorProcessor,CharacterCompressorProcessor,BitcrusherProcessor,PlateReverbProcessor,AmbientReverbProcessor,ChorusProcessor}.{h,cpp}`
   - `native/audio-engine/src/effects/InternalEffectRegistry.cpp`（`(kind, mode)` 完全分岐）、`native/audio-engine/CMakeLists.txt`（ソース＋空の 9 単体テスト `.cpp` 登録）
-  - 既存 C++ テストのモード一般化追随とスモークテスト改定：`native/audio-engine/tests/effects/{InternalEffectTestSupport.h,InternalEffectSmokeTest.cpp}`（理想遷移参照との差分によるクリック判定・`(kind, mode)` `audibleChange`・`identifier` 表示）、`native/audio-engine/tests/plugins/PluginChainInternalEffectTest.cpp`、`native/audio-engine/tests/timeline/TimelineRecordingTest.cpp`、`native/audio-engine/tests/contract/ExecutionGraphContractTest.cpp`
+  - 既存 C++ テストのモード一般化追随とスモークテスト改定：`native/audio-engine/tests/effects/{InternalEffectTestSupport.h,InternalEffectSmokeTest.cpp}`（§2.3 のクリック判定・`(kind, mode)` `audibleChange`・`identifier` 表示）、`native/audio-engine/tests/plugins/PluginChainInternalEffectTest.cpp`、`native/audio-engine/tests/timeline/TimelineRecordingTest.cpp`、`native/audio-engine/tests/contract/ExecutionGraphContractTest.cpp`
 - **完了条件**：`cargo test --workspace`、`.\native\audio-engine\build.ps1 -Configuration Debug`（全テストグリーン）、`npm run gen:types`、`npm run typecheck --workspace @riffra/desktop` がすべて通ること。
 
 ### 第 2 段階：完全排他 5 レーン並列実装（各レーン独立 worktree・`FETCHCONTENT_BASE_DIR` 共有）

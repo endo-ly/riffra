@@ -59,7 +59,10 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
                     return {"drive_db", 12.0};
             }
         case InternalEffectKindSpec::bitcrusher:
-            return {"bits", 4.0};
+            // A bit depth or rate switch only moves the quantization grid, so its
+            // step never rises above the output's own quantization noise; the
+            // trim is the switch that can click.
+            return {"output_db", 12.0};
         case InternalEffectKindSpec::reverb:
             return type.mode == InternalEffectModeSpec::ambient ? AudibleChange{"bigness", 20.0}
                                                                 : AudibleChange{"decay", 90.0};
