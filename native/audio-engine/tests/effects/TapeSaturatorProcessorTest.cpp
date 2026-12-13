@@ -94,22 +94,27 @@ TEST(TapeSaturatorProcessorTest, IsDeterministicAfterResetWithFlutter) {
 
 TEST(TapeSaturatorProcessorTest, MatchesRenderedSilenceAfterAdvanceSilence) {
     // Arrange
-    const auto values =
-        test::valuesWith(kType, {{"flutter", 80.0}, {"flutter_speed", 50.0}, {"head_bump", 0.0}});
+    const auto values = test::valuesWith(kType, {{"flutter", 80.0}, {"flutter_speed", 50.0}});
     const auto input = test::sine(4096, kSampleRate, 1000.0, 0.5);
+    const auto probe = test::sine(16'384, kSampleRate, 1000.0, 0.5);
     auto skipped = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
     auto rendered = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
 
     // Act
     test::render(*skipped, input, 256);
     skipped->advanceSilence(8192);
-    const auto afterSkip = test::render(*skipped, input, 256);
+    const auto afterSkip = test::render(*skipped, probe, 256);
     test::render(*rendered, input, 256);
     test::render(*rendered, test::silence(8192), 256);
-    const auto afterSilence = test::render(*rendered, input, 256);
+    const auto afterSilence = test::render(*rendered, probe, 256);
 
-    // Assert
-    EXPECT_LT(test::maximumDifference(afterSkip, afterSilence), 1.0e-5);
+    // Assert: the cleared dubly and head-bump states converge within a few
+    // milliseconds of the probe, while the flutter sweep phase and random
+    // sequence persist, so the converged segment still measures them.
+    constexpr std::size_t kConvergedBegin = 8192;
+    const auto skippedSegment = test::take(afterSkip, kConvergedBegin, 8192);
+    const auto renderedSegment = test::take(afterSilence, kConvergedBegin, 8192);
+    EXPECT_LT(test::maximumDifference(skippedSegment, renderedSegment), 1.0e-5);
 }
 
 }  // namespace

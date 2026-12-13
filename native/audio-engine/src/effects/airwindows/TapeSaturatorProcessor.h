@@ -98,6 +98,7 @@ private:
     void applyBias(double& left, double& right) noexcept;
     void processFlutter(double& left, double& right) noexcept;
     void advanceFlutter(int samples) noexcept;
+    void advanceSweep(int channel) noexcept;
     [[nodiscard]] double nextFlutterRate(int channel) noexcept;
     void clearSignalState() noexcept;
 

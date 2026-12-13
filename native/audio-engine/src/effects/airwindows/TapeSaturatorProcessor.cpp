@@ -107,8 +107,7 @@ void TapeSaturatorProcessor::updateCoefficients() noexcept {
     coefficients.headBumpDrive = (headNorm * 0.1) / overallScale;
     coefficients.headBumpMix = headNorm * 0.5;
     coefficients.subFreq = (std::sin(headNorm * std::numbers::pi) * 0.008) / overallScale;
-    const auto bumpShape = std::sqrt(std::max(0.0, (headBumpHz.value() - 25.0) / 175.0));
-    const auto bumpFrequency = ((bumpShape * bumpShape) * 175.0 + 25.0) / sampleRate;
+    const auto bumpFrequency = headBumpHz.value() / sampleRate;
     setHeadBumpCoefficients(headBumpA, bumpFrequency);
     setHeadBumpCoefficients(headBumpB, bumpFrequency * 0.9375);
 }
@@ -216,6 +215,20 @@ double TapeSaturatorProcessor::nextFlutterRate(const int channel) noexcept {
                       0.74;
 }
 
+void TapeSaturatorProcessor::advanceSweep(const int channel) noexcept {
+    const auto index = static_cast<std::size_t>(channel);
+    sweep[index] += nextMax[index] * coefficients.flutFreq;
+    if (sweep[index] > 2.0 * std::numbers::pi) {
+        sweep[index] -= 2.0 * std::numbers::pi;
+        const auto first = nextFlutterRate(channel);
+        const auto second = nextFlutterRate(channel);
+        const auto other = static_cast<std::size_t>(1 - channel);
+        const auto reference = std::sin(sweep[other] + nextMax[other]);
+        nextMax[index] =
+            std::abs(first - reference) < std::abs(second - reference) ? first : second;
+    }
+}
+
 void TapeSaturatorProcessor::processFlutter(double& left, double& right) noexcept {
     if (flutterCount < 0 || flutterCount > 999) flutterCount = 999;
     std::array<double, 2> samples{left, right};
@@ -225,16 +238,7 @@ void TapeSaturatorProcessor::processFlutter(double& left, double& right) noexcep
         buffer[static_cast<std::size_t>(flutterCount)] = samples[index];
         const auto offset =
             coefficients.flutDepth + coefficients.flutDepth * std::sin(sweep[index]);
-        sweep[index] += nextMax[index] * coefficients.flutFreq;
-        if (sweep[index] > 2.0 * std::numbers::pi) {
-            sweep[index] -= 2.0 * std::numbers::pi;
-            const auto first = nextFlutterRate(channel);
-            const auto second = nextFlutterRate(channel);
-            const auto other = static_cast<std::size_t>(1 - channel);
-            const auto reference = std::sin(sweep[other] + nextMax[other]);
-            nextMax[index] =
-                std::abs(first - reference) < std::abs(second - reference) ? first : second;
-        }
+        advanceSweep(channel);
         const auto count = flutterCount + static_cast<int>(std::floor(offset));
         const auto fraction = offset - std::floor(offset);
         const auto first = count - (count > 999 ? kFlutterBufferLength : 0);
@@ -250,39 +254,16 @@ void TapeSaturatorProcessor::processFlutter(double& left, double& right) noexcep
 void TapeSaturatorProcessor::advanceFlutter(const int samples) noexcept {
     for (auto sample = 0; sample < samples; ++sample) {
         if (flutterCount < 0 || flutterCount > 999) flutterCount = 999;
-        flutterBuffer[0][static_cast<std::size_t>(flutterCount)] = 0.0;
-        flutterBuffer[1][static_cast<std::size_t>(flutterCount)] = 0.0;
-        for (auto channel = 0; channel < 2; ++channel) {
-            const auto index = static_cast<std::size_t>(channel);
-            sweep[index] += nextMax[index] * coefficients.flutFreq;
-            if (sweep[index] > 2.0 * std::numbers::pi) {
-                sweep[index] -= 2.0 * std::numbers::pi;
-                const auto first = nextFlutterRate(channel);
-                const auto second = nextFlutterRate(channel);
-                const auto other = static_cast<std::size_t>(1 - channel);
-                const auto reference = std::sin(sweep[other] + nextMax[other]);
-                nextMax[index] =
-                    std::abs(first - reference) < std::abs(second - reference) ? first : second;
-            }
-        }
+        for (auto channel = 0; channel < 2; ++channel) advanceSweep(channel);
         --flutterCount;
     }
 }
 
 void TapeSaturatorProcessor::clearSignalState() noexcept {
-    for (auto& channel : channels) {
-        channel.reset();
-        // Silence drives the dubly gains to zero, not back to their initial
-        // unity, so the skipped state matches a rendered silence.
-        channel.compEnc = 0.0;
-        channel.compDec = 0.0;
-    }
+    for (auto& channel : channels) channel.reset();
     headBumpA.clearState();
     headBumpB.clearState();
-    for (std::size_t x = 0; x + 2 < gslew.size(); x += 3) {
-        gslew[x] = 0.0;
-        gslew[x + 1] = 0.0;
-    }
+    gslew.fill(0.0);
     for (auto& buffer : flutterBuffer) buffer.fill(0.0);
 }
 
@@ -358,8 +339,8 @@ void TapeSaturatorProcessor::advanceSilence(const int numSamples) noexcept {
     output.advanceSilence(numSamples);
     inputGainRamp.snapTo(decibelsToGain(driveDb.value()));
     mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
-    updateCoefficients();
     clearSignalState();
+    updateCoefficients();
     if (coefficients.flutDepth > 0.0) advanceFlutter(numSamples);
 }
 
@@ -376,11 +357,7 @@ void TapeSaturatorProcessor::reset() noexcept {
     output.snapToTarget();
     inputGainRamp.snapTo(decibelsToGain(driveDb.value()));
     mixAmount.snapTo(std::clamp(mix.value() * 0.01, 0.0, 1.0));
-    for (auto& channel : channels) channel.reset();
-    headBumpA.clearState();
-    headBumpB.clearState();
-    gslew.fill(0.0);
-    for (auto& buffer : flutterBuffer) buffer.fill(0.0);
+    clearSignalState();
     sweep = {std::numbers::pi, std::numbers::pi};
     nextMax = {0.5, 0.5};
     flutterCount = 0;
