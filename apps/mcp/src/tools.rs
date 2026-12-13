@@ -1386,7 +1386,21 @@ mod tests {
         });
         let unknown_kind = json!({
             "action": "add",
+            "params": {"owner": {"kind": "master"}, "native": {"effectType": {"kind": "distortion"}}}
+        });
+        let missing_mode = json!({
+            "action": "add",
             "params": {"owner": {"kind": "master"}, "native": {"effectType": {"kind": "reverb"}}}
+        });
+        let modeful = json!({
+            "action": "add",
+            "params": {
+                "owner": {"kind": "master"},
+                "native": {
+                    "effectType": {"kind": "saturator", "mode": "wavefold"},
+                    "params": {"stages": "3", "drive_db": 6}
+                }
+            }
         });
 
         // Act
@@ -1399,6 +1413,26 @@ mod tests {
             validator.iter_errors(&input).collect::<Vec<_>>()
         );
         assert!(!validator.is_valid(&unknown_kind));
+        assert!(
+            !validator.is_valid(&missing_mode),
+            "a modeful kind declares its mode in a canonical command"
+        );
+        assert!(
+            validator.is_valid(&modeful),
+            "{:?}",
+            validator.iter_errors(&modeful).collect::<Vec<_>>()
+        );
+        let modeful_decoded =
+            client::decode_client_command(action.command, modeful["params"].clone());
+        let modeful_decoded = serde_json::to_value(modeful_decoded.unwrap()).unwrap();
+        assert_eq!(
+            modeful_decoded["params"]["native"]["effectType"],
+            json!({"kind": "saturator", "mode": "wavefold"})
+        );
+        assert_eq!(
+            modeful_decoded["params"]["native"]["params"],
+            json!({"stages": "3", "drive_db": 6.0})
+        );
         let decoded = serde_json::to_value(decoded.unwrap()).unwrap();
         assert_eq!(decoded["command"], "effect.add");
         assert_eq!(

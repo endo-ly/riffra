@@ -661,7 +661,7 @@ fn parse_velocity(value: &Value, path: &str) -> Result<Vec<(u8, u8)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_core::CompressorMode;
+    use riffra_core::{CompressorMode, ReverbMode, SaturatorMode};
     use serde_json::json;
 
     #[test]
@@ -779,6 +779,9 @@ mod tests {
             }}},
             {"id":"vocal-comp", "native":{"type":"compressor", "params":{"ratio":3.5}}},
             {"id":"bass-util", "native":{"type":"utility"}, "bypassed":true},
+            {"id":"bus-tape", "native":{"type":"saturator", "params":{"drive_db":3.0}}},
+            {"id":"vocal-plate", "native":{"type":"reverb", "params":{"decay":45.0}}},
+            {"id":"drum-glue", "native":{"type":"compressor", "mode":"character", "params":{"pressure":45.0}}},
         ]);
 
         // Act
@@ -813,6 +816,38 @@ mod tests {
         };
         assert_eq!(utility.effect_type, InternalEffectType::Utility);
         assert_eq!(parsed[2].bypassed, Some(true));
+        let EffectSource::Native(saturator) = &parsed[3].source else {
+            panic!("saturator must be a native effect")
+        };
+        assert_eq!(
+            saturator.effect_type,
+            InternalEffectType::Saturator(SaturatorMode::Tape),
+            "the default mode is tape"
+        );
+        assert_eq!(
+            saturator.params["drive_db"],
+            InternalParamValue::Number(3.0)
+        );
+        let EffectSource::Native(reverb) = &parsed[4].source else {
+            panic!("reverb must be a native effect")
+        };
+        assert_eq!(
+            reverb.effect_type,
+            InternalEffectType::Reverb(ReverbMode::Plate),
+            "the default mode is plate"
+        );
+        let EffectSource::Native(character) = &parsed[5].source else {
+            panic!("compressor must be a native effect")
+        };
+        assert_eq!(
+            character.effect_type,
+            InternalEffectType::Compressor(CompressorMode::Character)
+        );
+        assert_eq!(
+            character.params["pressure"],
+            InternalParamValue::Number(45.0),
+            "the character catalog owns its own parameters"
+        );
     }
 
     #[test]

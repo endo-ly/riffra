@@ -4982,7 +4982,7 @@ mod tests {
                     "drums":{{"source":{{"vst3":{{"plugin":"Synth"}}}}}},
                     "bass":{{
                         "source":{{"vst3":{{"plugin":"Bass"}}}},
-                        "effects":[{{"id":"comp","native":{{"type":"{effect}"}}}}]
+                        "effects":[{{"id":"comp","native":{{{effect}}}}}]
                     }}
                 }},
                 "mix":{{"sidechain":[{{"from":"drums","to":{{"instrument":"bass","effect":"comp"}}}}]}}
@@ -4992,8 +4992,12 @@ mod tests {
         let catalog = crate::test_support::empty_built_in_catalog();
 
         // Act
-        let session =
-            session_from_score(&score("compressor"), &root.join("source"), &root, catalog);
+        let session = session_from_score(
+            &score(r#""type":"compressor""#),
+            &root.join("source"),
+            &root,
+            catalog,
+        );
 
         // Assert: the compressor declares the sidechain input itself
         let effect = &session
@@ -5014,9 +5018,16 @@ mod tests {
         );
 
         // Act / Assert: the other native effects reject the route during resolution
-        for effect_type in ["eq", "utility"] {
+        for (effect_type, declaration) in [
+            ("eq", r#""type":"eq""#),
+            ("utility", r#""type":"utility""#),
+            (
+                "compressor-character",
+                r#""type":"compressor","mode":"character""#,
+            ),
+        ] {
             let path = root.join(format!("{effect_type}.yaml"));
-            std::fs::write(&path, score(effect_type)).unwrap();
+            std::fs::write(&path, score(declaration)).unwrap();
             let validation = validate(
                 &path,
                 &BTreeMap::new(),
