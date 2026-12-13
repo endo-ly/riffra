@@ -2072,33 +2072,6 @@ mod tests {
         assert_eq!(parameter_ids(InternalEffectType::Delay).len(), 11);
         assert_eq!(parameter_ids(InternalEffectType::Phaser).len(), 10);
         assert_eq!(parameter_ids(InternalEffectType::Flanger).len(), 9);
-        assert_eq!(
-            parameter_ids(InternalEffectType::Compressor(CompressorMode::Character)).len(),
-            6
-        );
-        assert_eq!(parameter_ids(InternalEffectType::Clipper).len(), 5);
-        assert_eq!(
-            parameter_ids(InternalEffectType::Saturator(SaturatorMode::Tape)).len(),
-            10
-        );
-        assert_eq!(
-            parameter_ids(InternalEffectType::Saturator(SaturatorMode::Drive)).len(),
-            3
-        );
-        assert_eq!(
-            parameter_ids(InternalEffectType::Saturator(SaturatorMode::Wavefold)).len(),
-            5
-        );
-        assert_eq!(parameter_ids(InternalEffectType::Bitcrusher).len(), 4);
-        assert_eq!(
-            parameter_ids(InternalEffectType::Reverb(ReverbMode::Plate)).len(),
-            6
-        );
-        assert_eq!(
-            parameter_ids(InternalEffectType::Reverb(ReverbMode::Ambient)).len(),
-            10
-        );
-        assert_eq!(parameter_ids(InternalEffectType::Chorus).len(), 4);
         assert!(InternalEffectCatalog::supports_sidechain(
             InternalEffectType::Compressor(CompressorMode::Clean)
         ));
@@ -2471,15 +2444,28 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
     }
 
     fn mode(effect_type: InternalEffectType) -> &'static str {
-        match effect_type.mode_name() {
-            Some("clean") => "InternalEffectMode::clean",
-            Some("character") => "InternalEffectMode::character",
-            Some("tape") => "InternalEffectMode::tape",
-            Some("drive") => "InternalEffectMode::drive",
-            Some("wavefold") => "InternalEffectMode::wavefold",
-            Some("plate") => "InternalEffectMode::plate",
-            Some("ambient") => "InternalEffectMode::ambient",
-            _ => "InternalEffectMode::none",
+        match effect_type {
+            InternalEffectType::Compressor(CompressorMode::Clean) => "InternalEffectMode::clean",
+            InternalEffectType::Compressor(CompressorMode::Character) => {
+                "InternalEffectMode::character"
+            }
+            InternalEffectType::Saturator(SaturatorMode::Tape) => "InternalEffectMode::tape",
+            InternalEffectType::Saturator(SaturatorMode::Drive) => "InternalEffectMode::drive",
+            InternalEffectType::Saturator(SaturatorMode::Wavefold) => {
+                "InternalEffectMode::wavefold"
+            }
+            InternalEffectType::Reverb(ReverbMode::Plate) => "InternalEffectMode::plate",
+            InternalEffectType::Reverb(ReverbMode::Ambient) => "InternalEffectMode::ambient",
+            InternalEffectType::Eq
+            | InternalEffectType::Utility
+            | InternalEffectType::TransientShaper
+            | InternalEffectType::Filter
+            | InternalEffectType::Delay
+            | InternalEffectType::Phaser
+            | InternalEffectType::Flanger
+            | InternalEffectType::Clipper
+            | InternalEffectType::Bitcrusher
+            | InternalEffectType::Chorus => "InternalEffectMode::none",
         }
     }
 

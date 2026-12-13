@@ -102,23 +102,13 @@ namespace riffra::effects::test {
     return types;
 }
 
-/// Default catalog identity of one catalog kind, in projection form.
+/// Default catalog identity of one catalog kind, in projection form: the
+/// first catalog entry of the kind.
 [[nodiscard]] inline InternalEffectTypeSpec effectType(const InternalEffectKind kind) {
-    auto mode = InternalEffectMode::none;
-    switch (kind) {
-        case InternalEffectKind::compressor:
-            mode = InternalEffectMode::clean;
-            break;
-        case InternalEffectKind::saturator:
-            mode = InternalEffectMode::tape;
-            break;
-        case InternalEffectKind::reverb:
-            mode = InternalEffectMode::plate;
-            break;
-        default:
-            break;
-    }
-    return projectedType({kind, mode});
+    for (const auto& spec : internalEffectCatalog)
+        if (spec.type.kind == kind) return projectedType(spec.type);
+    jassert(false);
+    return {};
 }
 
 [[nodiscard]] inline std::string effectName(const InternalEffectTypeSpec& type) {

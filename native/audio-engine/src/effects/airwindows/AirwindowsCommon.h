@@ -190,22 +190,14 @@ public:
         output.setTarget(params.outputDb, immediate.output);
     }
 
-    void beginSegment(const int samples) noexcept {
-        preDelayMs.advance(samples);
-        hpHz.advance(samples);
-        lpHz.advance(samples);
-        mix.advance(samples);
-        output.beginSegment(samples);
-        preDelayRamp.moveTo(preDelaySamples(), samples);
-        mixAmount.moveTo(mix.value() * 0.01, samples);
-        highPass.moveTo(makeHighPass(hpHz.value(), rate, kButterworthQ), samples);
-        lowPass.moveTo(makeLowPass(lpHz.value(), rate, kButterworthQ), samples);
-    }
-
     /// Runs pre-delay, then `processTankSample`, then the wet filters, the
     /// dry/wet blend against the latency-compensated dry signal, and the trim.
-    template <typename TankFn>
-    void process(const InternalEffectBlock& block, TankFn&& processTankSample) noexcept {
+    /// At the head of every control grid, `beginTankSegment(kControlGridSamples)`
+    /// runs beside the wrapper's own segment start, so the tank advances its
+    /// segment ramps on the same grid.
+    template <typename BeginSegmentFn, typename TankFn>
+    void process(const InternalEffectBlock& block, BeginSegmentFn&& beginTankSegment,
+                 TankFn&& processTankSample) noexcept {
         if (block.numSamples <= 0 || block.output == nullptr) return;
         const auto channelCount = std::min(2, block.outputChannelCount);
         if (channelCount <= 0) return;
@@ -213,7 +205,10 @@ public:
         auto phase = block.controlPhase;
         while (offset < block.numSamples) {
             const auto segment = std::min(block.numSamples - offset, kControlGridSamples - phase);
-            if (phase == 0) beginSegment(kControlGridSamples);
+            if (phase == 0) {
+                beginSegment(kControlGridSamples);
+                beginTankSegment(kControlGridSamples);
+            }
             for (auto sample = 0; sample < segment; ++sample) {
                 const auto index = offset + sample;
                 const auto inputLeft = block.inputSample(0, index);
@@ -221,9 +216,9 @@ public:
                 const auto dryLeft = block.drySample(0, index);
                 const auto dryRight = block.drySample(1, index);
                 const auto delay = preDelayRamp.next();
-                auto delayedLeft = static_cast<double>(preDelayLine.read(0, delay - 1.0));
-                auto delayedRight = static_cast<double>(preDelayLine.read(1, delay - 1.0));
                 preDelayLine.write(static_cast<float>(inputLeft), static_cast<float>(inputRight));
+                const auto delayedLeft = readPreDelay(0, inputLeft, delay);
+                const auto delayedRight = readPreDelay(1, inputRight, delay);
                 auto wetLeft = 0.0;
                 auto wetRight = 0.0;
                 processTankSample(delayedLeft, delayedRight, wetLeft, wetRight);
@@ -286,6 +281,29 @@ public:
 private:
     static constexpr double kPreDelaySmoothingSeconds = 0.020;
     static constexpr double kMaximumPreDelaySeconds = 0.250;
+
+    void beginSegment(const int samples) noexcept {
+        preDelayMs.advance(samples);
+        hpHz.advance(samples);
+        lpHz.advance(samples);
+        mix.advance(samples);
+        output.beginSegment(samples);
+        preDelayRamp.moveTo(preDelaySamples(), samples);
+        mixAmount.moveTo(mix.value() * 0.01, samples);
+        highPass.moveTo(makeHighPass(hpHz.value(), rate, kButterworthQ), samples);
+        lowPass.moveTo(makeLowPass(lpHz.value(), rate, kButterworthQ), samples);
+    }
+
+    /// Pre-delayed sample `delay` frames before the frame just written. The
+    /// line cannot reach below one frame, so a sub-frame delay blends the
+    /// current frame with the previous one.
+    [[nodiscard]] double readPreDelay(const int channel, const double current,
+                                      const double delay) const noexcept {
+        if (delay < 1.0)
+            return current +
+                   (static_cast<double>(preDelayLine.read(channel, 1.0)) - current) * delay;
+        return static_cast<double>(preDelayLine.read(channel, delay));
+    }
 
     [[nodiscard]] double preDelaySamples() const noexcept {
         return std::clamp(preDelayMs.value() * 0.001 * rate, 0.0, kMaximumPreDelaySeconds * rate);
