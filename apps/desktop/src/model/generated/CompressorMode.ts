@@ -3,4 +3,4 @@
 /**
  * Detection and gain law of the native compressor.
  */
-export type CompressorMode = "clean";
+export type CompressorMode = "clean" | "character";

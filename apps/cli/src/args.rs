@@ -5322,6 +5322,36 @@ mod tests {
             ])
             .unwrap(),
         );
+        let default_mode_add = wire(
+            Cli::try_parse_from([
+                "riffra",
+                "effect",
+                "add",
+                "--track-id",
+                "track:1",
+                "--native-type",
+                "saturator",
+            ])
+            .unwrap(),
+        );
+        let ambient_set = wire(
+            Cli::try_parse_from([
+                "riffra",
+                "effect",
+                "native",
+                "set",
+                "--master",
+                "--device-id",
+                "device:1",
+                "--native-type",
+                "reverb",
+                "--native-mode",
+                "ambient",
+                "--params-json",
+                r#"{"bigness":90,"mix":35}"#,
+            ])
+            .unwrap(),
+        );
         let unsupported_mode = Cli::try_parse_from([
             "riffra",
             "effect",
@@ -5343,6 +5373,19 @@ mod tests {
         );
         assert_eq!(set.params["effectType"], json!({"kind": "delay"}));
         assert_eq!(set.params["params"], json!({"mix": 50.0}));
+        assert_eq!(
+            default_mode_add.params["native"],
+            json!({"effectType": {"kind": "saturator", "mode": "tape"}, "name": null, "params": null}),
+            "an omitted mode resolves to the saturator default"
+        );
+        assert_eq!(
+            ambient_set.params["effectType"],
+            json!({"kind": "reverb", "mode": "ambient"})
+        );
+        assert_eq!(
+            ambient_set.params["params"],
+            json!({"bigness": 90.0, "mix": 35.0})
+        );
         assert!(matches!(unsupported_mode, Err(RequestError::Usage(_))));
     }
 

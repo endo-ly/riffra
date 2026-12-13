@@ -319,6 +319,155 @@
               50.0,
               0.0
             ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-compressor-character",
+            "effectType": {
+              "kind": "compressor",
+              "mode": "character"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              35.0,
+              25.0,
+              100.0,
+              0.0,
+              100.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-clipper",
+            "effectType": {
+              "kind": "clipper"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              0.0,
+              -0.5,
+              0.0,
+              100.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-saturator-tape",
+            "effectType": {
+              "kind": "saturator",
+              "mode": "tape"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              0.0,
+              50.0,
+              50.0,
+              0.0,
+              50.0,
+              0.0,
+              50.0,
+              68.75,
+              100.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-saturator-drive",
+            "effectType": {
+              "kind": "saturator",
+              "mode": "drive"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              30.0,
+              100.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-saturator-wavefold",
+            "effectType": {
+              "kind": "saturator",
+              "mode": "wavefold"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              0.0,
+              0.0,
+              50.0,
+              100.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-bitcrusher",
+            "effectType": {
+              "kind": "bitcrusher"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              44100.0,
+              16.0,
+              100.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-reverb-plate",
+            "effectType": {
+              "kind": "reverb",
+              "mode": "plate"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              15.0,
+              50.0,
+              120.0,
+              8000.0,
+              25.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-reverb-ambient",
+            "effectType": {
+              "kind": "reverb",
+              "mode": "ambient"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              20.0,
+              50.0,
+              50.0,
+              50.0,
+              100.0,
+              80.0,
+              120.0,
+              8000.0,
+              30.0,
+              0.0
+            ]
+          },
+          {
+            "type": "internal",
+            "id": "fx-chorus",
+            "effectType": {
+              "kind": "chorus"
+            },
+            "bypassed": false,
+            "parameterValues": [
+              0.4,
+              3.5,
+              50.0,
+              0.0
+            ]
           }
         ],
         "instrument": {

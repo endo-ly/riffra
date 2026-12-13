@@ -56,6 +56,16 @@ function nativeEffectName(effectType: InternalEffectType): string {
       return 'Phaser';
     case 'flanger':
       return 'Flanger';
+    case 'clipper':
+      return 'Clipper';
+    case 'saturator':
+      return 'Saturator';
+    case 'bitcrusher':
+      return 'Bitcrusher';
+    case 'reverb':
+      return 'Reverb';
+    case 'chorus':
+      return 'Chorus';
   }
 }
 

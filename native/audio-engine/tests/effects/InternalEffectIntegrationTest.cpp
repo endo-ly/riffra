@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "effects/InternalEffectTestSupport.h"
+#include "plugins/PluginChain.h"
 #include "support/TimelineTestSupport.h"
 
 namespace riffra {
@@ -31,6 +32,7 @@ const auto kFilterType = effects::test::effectType(effects::InternalEffectKind::
 const auto kDelayType = effects::test::effectType(effects::InternalEffectKind::delay);
 const auto kPhaserType = effects::test::effectType(effects::InternalEffectKind::phaser);
 const auto kFlangerType = effects::test::effectType(effects::InternalEffectKind::flanger);
+const auto kClipperType = effects::test::effectType(effects::InternalEffectKind::clipper);
 
 /// Writes a stereo sine wave into `file`.
 bool writeSineWave(const juce::File& file, const double sampleRate, const int frames,
@@ -717,6 +719,254 @@ TEST(InternalEffectIntegrationTest, ExportsProcessedTakesAtTheProjectTempo) {
               static_cast<std::size_t>(kImpulseFrame + beatFrames + 100));
     EXPECT_GT(peakInWindow(captureSink.processedLeft, kImpulseFrame + beatFrames, 100), 0.02f);
     EXPECT_GT(peakInWindow(captureSink.processedRight, kImpulseFrame + beatFrames, 100), 0.02f);
+}
+
+TEST(InternalEffectIntegrationTest, AlignsAClipperChainToTheTimelineWhenBypassed) {
+    // Arrange: three tracks play the same impulse, one plain, one through the
+    // clipper, and one through the bypassed clipper.
+    test::TemporaryDirectory directory;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const auto clip = directory.get().getChildFile("impulse.wav");
+    constexpr int kFrames = 4000;
+    constexpr int kImpulseFrame = 100;
+    constexpr float kImpulse = 0.25f;
+    constexpr std::uint64_t kClipperLatency = 6;
+    ASSERT_TRUE(writeImpulseWave(clip, kSampleRate, kFrames, kImpulseFrame, kImpulse));
+    const auto clipperValues = effects::test::defaultValues(kClipperType);
+    const auto render = [&](const std::vector<EffectDeviceSpec>& effects) {
+        auto snapshot = makeTestSnapshot();
+        auto track = makeAudioTrack("track:audio");
+        track.panLaw = "unityCenterStereo";
+        track.effects = effects;
+        track.audioClips.push_back(audioClip("clip:source", clip, kFrames));
+        snapshot.graph.tracks.push_back(std::move(track));
+        TimelineEngine engine(/*offline=*/true);
+        juce::String error;
+        EXPECT_TRUE(
+            loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
+            << error;
+        const auto status = engine.status();
+        EXPECT_TRUE(status.graph.has_value());
+        EXPECT_TRUE(engine.play());
+        effects::test::StereoBuffer output(kFrames);
+        for (int offset = 0; offset < kFrames; offset += 256) {
+            const auto count = std::min(256, kFrames - offset);
+            const std::array<float*, 2> channels{output.left.data() + offset,
+                                                 output.right.data() + offset};
+            engine.mix(channels.data(), 2, count);
+        }
+        auto peakIndex = std::size_t{0};
+        auto peak = 0.0f;
+        for (std::size_t index = 0; index < output.size(); ++index) {
+            const auto magnitude =
+                std::max(std::abs(output.left[index]), std::abs(output.right[index]));
+            if (magnitude > peak) {
+                peak = magnitude;
+                peakIndex = index;
+            }
+        }
+        return std::tuple{peak, peakIndex, status.graph->maximumLatencySamples};
+    };
+
+    // Act
+    const auto [plainPeak, plainIndex, plainLatency] = render({});
+    const auto [wetPeak, wetIndex, wetLatency] =
+        render({nativeEffect("fx:clipper", kClipperType, clipperValues)});
+    const auto [bypassedPeak, bypassedIndex, bypassedLatency] =
+        render({nativeEffect("fx:clipper", kClipperType, clipperValues, true)});
+
+    // Assert: the clipper reports its fixed six samples and both the wet and
+    // the bypassed paths land exactly there; bypass passes the dry signal.
+    EXPECT_EQ(plainLatency, 0u);
+    EXPECT_EQ(plainIndex, static_cast<std::size_t>(kImpulseFrame));
+    EXPECT_EQ(wetLatency, kClipperLatency);
+    EXPECT_EQ(wetIndex, static_cast<std::size_t>(kImpulseFrame) + kClipperLatency);
+    EXPECT_EQ(bypassedLatency, kClipperLatency);
+    EXPECT_EQ(bypassedIndex, static_cast<std::size_t>(kImpulseFrame) + kClipperLatency);
+    EXPECT_GT(plainPeak, 0.0f);
+    EXPECT_NEAR(bypassedPeak, plainPeak, 1.0e-6f);
+    EXPECT_GT(wetPeak, 0.0f);
+}
+
+TEST(InternalEffectIntegrationTest, ReplacesOnlyTheNativeDeviceWhenItsModeChanges) {
+    // Arrange: every mode-carrying kind between two adjacent VST3 devices.
+    const auto pluginDevice = [](const juce::String& id) {
+        return Vst3EffectSpec{id, RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
+    };
+    constexpr double kChainSampleRate = kSampleRate;
+    constexpr int kChainBlockSize = 64;
+    const std::vector<std::pair<effects::InternalEffectType, effects::InternalEffectType>> swaps{
+        {{effects::InternalEffectKind::compressor, effects::InternalEffectMode::clean},
+         {effects::InternalEffectKind::compressor, effects::InternalEffectMode::character}},
+        {{effects::InternalEffectKind::saturator, effects::InternalEffectMode::tape},
+         {effects::InternalEffectKind::saturator, effects::InternalEffectMode::drive}},
+        {{effects::InternalEffectKind::saturator, effects::InternalEffectMode::drive},
+         {effects::InternalEffectKind::saturator, effects::InternalEffectMode::wavefold}},
+        {{effects::InternalEffectKind::reverb, effects::InternalEffectMode::plate},
+         {effects::InternalEffectKind::reverb, effects::InternalEffectMode::ambient}}};
+    for (const auto& [from, to] : swaps) {
+        const auto fromType = effects::test::projectedType(from);
+        const auto toType = effects::test::projectedType(to);
+        SCOPED_TRACE(effects::test::effectName(fromType) + " -> " +
+                     effects::test::effectName(toType));
+        PluginChain prepared;
+        juce::String error;
+        ASSERT_TRUE(prepared.load(
+            {pluginDevice("fx:first"),
+             nativeEffect("fx:native", fromType, effects::test::defaultValues(fromType)),
+             pluginDevice("fx:second")},
+            {}, kChainSampleRate, kChainBlockSize, PluginProcessingMode::realtime, error, "test"))
+            << error;
+        auto* const first = prepared.findDevice("fx:first");
+        auto* const second = prepared.findDevice("fx:second");
+        ASSERT_NE(first, nullptr);
+        ASSERT_NE(second, nullptr);
+        const auto firstLoads = first->status().loadCount;
+        const auto secondLoads = second->status().loadCount;
+        ASSERT_NE(prepared.findInternalEffect("fx:native"), nullptr);
+
+        // Act: the device keeps its id but runs another mode of the same kind.
+        PluginChain next;
+        ASSERT_TRUE(
+            next.load({pluginDevice("fx:first"),
+                       nativeEffect("fx:native", toType, effects::test::defaultValues(toType)),
+                       pluginDevice("fx:second")},
+                      {}, kChainSampleRate, kChainBlockSize, PluginProcessingMode::realtime, error,
+                      "test", {}, {}, nullptr, {&prepared, true}))
+            << error;
+
+        // Assert: neither adjacent plugin reloads, and the native device now
+        // runs the new mode.
+        EXPECT_EQ(next.findDevice("fx:first"), first);
+        EXPECT_EQ(next.findDevice("fx:second"), second);
+        EXPECT_EQ(first->status().loadCount, firstLoads);
+        EXPECT_EQ(second->status().loadCount, secondLoads);
+        const auto* const runtime = next.findInternalEffect("fx:native");
+        ASSERT_NE(runtime, nullptr);
+        EXPECT_EQ(runtime->catalog().type.kind, to.kind);
+        EXPECT_EQ(runtime->catalog().type.mode, to.mode);
+    }
+}
+
+TEST(InternalEffectIntegrationTest, KeepsAReverbTailAcrossIdleSuspension) {
+    // Arrange: a click reaches only the return bus, whose reverb tail must
+    // survive long after the bus input goes silent.
+    constexpr std::uint64_t kRenderTicks = 5760;
+    constexpr int kRenderSamples = 192'000;
+    constexpr int kClipFrames = 48'000;
+    constexpr int kClickFrame = 1024;
+    constexpr float kClick = 0.5f;
+    test::TemporaryDirectory directory;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const auto clip = directory.get().getChildFile("click.wav");
+    ASSERT_TRUE(writeImpulseWave(clip, kSampleRate, kClipFrames, kClickFrame, kClick));
+    for (const auto mode :
+         {effects::InternalEffectMode::plate, effects::InternalEffectMode::ambient}) {
+        const auto type = effects::test::projectedType({effects::InternalEffectKind::reverb, mode});
+        SCOPED_TRACE(effects::test::effectName(type));
+        auto snapshot = makeTestSnapshot();
+        snapshot.graph.timebase.tempoChanges = {{0, 90.0}};
+        auto source = makeAudioTrack("track:click");
+        source.panLaw = "unityCenterStereo";
+        source.outputBusId = "bus:dry";
+        source.audioClips.push_back(audioClip("clip:click", clip, kClipFrames));
+        snapshot.graph.tracks.push_back(std::move(source));
+        const auto reverbValues = effects::test::valuesWith(type, {{"mix", 100.0}});
+        snapshot.graph.mixer.buses = {
+            {"bus:dry", MixBusKindSpec::group, 0.0, 0.0, "unityCenterStereo", true, false, {}},
+            {"bus:reverb",
+             MixBusKindSpec::returnBus,
+             0.0,
+             0.0,
+             "unityCenterStereo",
+             false,
+             false,
+             {nativeEffect("fx:reverb", type, reverbValues)}}};
+        snapshot.graph.mixer.sends = {
+            {"send:reverb", "track:click", "bus:reverb", 0.0, SendPositionSpec::postFader, true}};
+
+        TimelineEngine engine;
+        juce::String error;
+        ASSERT_TRUE(
+            loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
+            << error;
+
+        // Act: the realtime graph suspends idle channels, the render does not.
+        ASSERT_TRUE(engine.play());
+        effects::test::StereoBuffer live(kRenderSamples);
+        const std::array<int, 4> blocks{64, 441, 512, 512};
+        for (std::size_t offset = 0, index = 0; offset < live.size(); ++index) {
+            const auto count =
+                std::min<std::size_t>(blocks[index % blocks.size()], live.size() - offset);
+            const std::array<float*, 2> channels{live.left.data() + offset,
+                                                 live.right.data() + offset};
+            engine.mix(channels.data(), 2, static_cast<int>(count));
+            offset += count;
+        }
+        OfflineRenderer::Result rendered;
+        juce::String renderError;
+        const auto file = directory.get().getChildFile(
+            juce::String("reverb-") +
+            (mode == effects::InternalEffectMode::plate ? "plate" : "ambient") + ".wav");
+        ASSERT_TRUE(renderTestSnapshot(snapshot.graph, formats, file, 0, kRenderTicks, kSampleRate,
+                                       kMaximumBlockSize, false, rendered, renderError))
+            << renderError;
+        const auto offline = readWaveform(file, formats, static_cast<int>(rendered.frames));
+
+        // Assert: the tail is still ringing a second after the click, nothing
+        // arrives before the pre-delay, and live equals the offline render.
+        ASSERT_GT(offline.size(), static_cast<std::size_t>(kClickFrame + 72'000));
+        ASSERT_GT(live.size(), static_cast<std::size_t>(kClickFrame + 72'000));
+        EXPECT_GT(peakInWindow(live.left, kClickFrame + 42'000, 30'000), 0.001f);
+        EXPECT_GT(peakInWindow(live.right, kClickFrame + 42'000, 30'000), 0.001f);
+        EXPECT_LT(peakInWindow(live.left, 700, 700), 1.0e-6f);
+        auto difference = 0.0f;
+        auto maxIndex = std::size_t{0};
+        for (std::size_t index = 0; index < offline.size(); ++index) {
+            const auto diff = std::max(std::abs(live.left[index] - offline.left[index]),
+                                       std::abs(live.right[index] - offline.right[index]));
+            if (diff > difference) {
+                difference = diff;
+                maxIndex = index;
+            }
+        }
+        EXPECT_LT(difference, 1.0e-6f) << "at index=" << maxIndex << " live=" << live.left[maxIndex]
+                                       << " offline=" << offline.left[maxIndex];
+    }
+}
+
+TEST(InternalEffectIntegrationTest, ReportsGainReductionForACharacterCompressor) {
+    // Arrange: a character compressor under a loud steady input.
+    constexpr double kChainSampleRate = kSampleRate;
+    constexpr int kChainBlockSize = 64;
+    const auto type = effects::test::projectedType(
+        {effects::InternalEffectKind::compressor, effects::InternalEffectMode::character});
+    const auto values = effects::test::valuesWith(type, {{"pressure", 80.0}});
+    PluginChain chain;
+    juce::String error;
+    ASSERT_TRUE(chain.load({nativeEffect("fx:character", type, values)}, {}, kChainSampleRate,
+                           kChainBlockSize, PluginProcessingMode::realtime, error, "test"))
+        << error;
+
+    // Act: render the loud sine until the meters report the settled reduction.
+    const auto input = effects::test::sine(kChainBlockSize, kChainSampleRate, 1000.0, 0.9);
+    std::array<float, kChainBlockSize> left{};
+    std::array<float, kChainBlockSize> right{};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+    std::vector<InternalEffectMeter> meters;
+    for (auto block = 0; block < 40; ++block) {
+        const std::array<const float*, 2> inputs{input.left.data(), input.right.data()};
+        chain.process(inputs.data(), 2, outputs.data(), 2, kChainBlockSize);
+        meters = chain.consumeInternalEffectMeters();
+    }
+
+    // Assert: the meter carries negative peak and average reduction.
+    ASSERT_EQ(meters.size(), 1u);
+    EXPECT_EQ(meters.front().deviceId, juce::String("fx:character"));
+    EXPECT_LT(meters.front().peakDb, 0.0f);
+    EXPECT_LT(meters.front().averageDb, 0.0f);
 }
 
 }  // namespace

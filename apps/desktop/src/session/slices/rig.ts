@@ -21,6 +21,7 @@ export interface RigSlice {
   removeEffect(rigId: string, deviceId: string): Promise<void>;
   moveEffect(rigId: string, orderedDeviceIds: string[]): Promise<void>;
   setEffectBypassed(rigId: string, deviceId: string, bypassed: boolean): Promise<void>;
+  /** Saves native effect parameters; rejects when the Host refuses the edit. */
   setNativeEffectParams(
     rigId: string,
     deviceId: string,
@@ -88,9 +89,7 @@ export function createRigSlice(
       );
     },
     async setNativeEffectParams(rigId, deviceId, params, effectType) {
-      await run('Effect parameters could not be saved', () =>
-        api.setRigNativeEffectParams(rigId, deviceId, params, effectType),
-      );
+      await api.setRigNativeEffectParams(rigId, deviceId, params, effectType);
     },
     async start(rigId) {
       await run('Rig could not start', () => api.startRig(rigId));

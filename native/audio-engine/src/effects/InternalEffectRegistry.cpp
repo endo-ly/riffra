@@ -11,6 +11,15 @@
 #include "PhaserProcessor.h"
 #include "TransientShaperProcessor.h"
 #include "UtilityProcessor.h"
+#include "airwindows/AmbientReverbProcessor.h"
+#include "airwindows/BitcrusherProcessor.h"
+#include "airwindows/CharacterCompressorProcessor.h"
+#include "airwindows/ChorusProcessor.h"
+#include "airwindows/ClipperProcessor.h"
+#include "airwindows/DriveSaturatorProcessor.h"
+#include "airwindows/PlateReverbProcessor.h"
+#include "airwindows/TapeSaturatorProcessor.h"
+#include "airwindows/WavefoldSaturatorProcessor.h"
 
 namespace riffra::effects {
 namespace {
@@ -42,8 +51,48 @@ namespace {
         case InternalEffectKindSpec::flanger:
             result.kind = InternalEffectKind::flanger;
             break;
+        case InternalEffectKindSpec::clipper:
+            result.kind = InternalEffectKind::clipper;
+            break;
+        case InternalEffectKindSpec::saturator:
+            result.kind = InternalEffectKind::saturator;
+            break;
+        case InternalEffectKindSpec::bitcrusher:
+            result.kind = InternalEffectKind::bitcrusher;
+            break;
+        case InternalEffectKindSpec::reverb:
+            result.kind = InternalEffectKind::reverb;
+            break;
+        case InternalEffectKindSpec::chorus:
+            result.kind = InternalEffectKind::chorus;
+            break;
     }
-    result.mode = CompressorMode::clean;
+    switch (type.mode) {
+        case InternalEffectModeSpec::none:
+            result.mode = InternalEffectMode::none;
+            break;
+        case InternalEffectModeSpec::clean:
+            result.mode = InternalEffectMode::clean;
+            break;
+        case InternalEffectModeSpec::character:
+            result.mode = InternalEffectMode::character;
+            break;
+        case InternalEffectModeSpec::tape:
+            result.mode = InternalEffectMode::tape;
+            break;
+        case InternalEffectModeSpec::drive:
+            result.mode = InternalEffectMode::drive;
+            break;
+        case InternalEffectModeSpec::wavefold:
+            result.mode = InternalEffectMode::wavefold;
+            break;
+        case InternalEffectModeSpec::plate:
+            result.mode = InternalEffectMode::plate;
+            break;
+        case InternalEffectModeSpec::ambient:
+            result.mode = InternalEffectMode::ambient;
+            break;
+    }
     return result;
 }
 
@@ -58,7 +107,15 @@ std::unique_ptr<InternalEffectProcessor> createProcessor(const InternalEffectSpe
         case InternalEffectKind::eq:
             return std::make_unique<EqProcessor>();
         case InternalEffectKind::compressor:
-            return std::make_unique<CompressorProcessor>();
+            switch (spec.type.mode) {
+                case InternalEffectMode::clean:
+                    return std::make_unique<CompressorProcessor>();
+                case InternalEffectMode::character:
+                    return std::make_unique<CharacterCompressorProcessor>();
+                default:
+                    break;
+            }
+            break;
         case InternalEffectKind::utility:
             return std::make_unique<UtilityProcessor>();
         case InternalEffectKind::transient_shaper:
@@ -71,6 +128,34 @@ std::unique_ptr<InternalEffectProcessor> createProcessor(const InternalEffectSpe
             return std::make_unique<PhaserProcessor>();
         case InternalEffectKind::flanger:
             return std::make_unique<FlangerProcessor>();
+        case InternalEffectKind::clipper:
+            return std::make_unique<ClipperProcessor>();
+        case InternalEffectKind::saturator:
+            switch (spec.type.mode) {
+                case InternalEffectMode::tape:
+                    return std::make_unique<TapeSaturatorProcessor>();
+                case InternalEffectMode::drive:
+                    return std::make_unique<DriveSaturatorProcessor>();
+                case InternalEffectMode::wavefold:
+                    return std::make_unique<WavefoldSaturatorProcessor>();
+                default:
+                    break;
+            }
+            break;
+        case InternalEffectKind::bitcrusher:
+            return std::make_unique<BitcrusherProcessor>();
+        case InternalEffectKind::reverb:
+            switch (spec.type.mode) {
+                case InternalEffectMode::plate:
+                    return std::make_unique<PlateReverbProcessor>();
+                case InternalEffectMode::ambient:
+                    return std::make_unique<AmbientReverbProcessor>();
+                default:
+                    break;
+            }
+            break;
+        case InternalEffectKind::chorus:
+            return std::make_unique<ChorusProcessor>();
     }
     return nullptr;
 }

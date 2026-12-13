@@ -119,16 +119,21 @@ enum class InternalEffectKindSpec {
     delay,
     phaser,
     flanger,
+    clipper,
+    saturator,
+    bitcrusher,
+    reverb,
+    chorus,
 };
 
-/// Detection and gain law of the native compressor.
-enum class CompressorModeSpec { clean };
+/// Mode of a mode-carrying family; `none` for a family without modes.
+enum class InternalEffectModeSpec { none, clean, character, tape, drive, wavefold, plate, ambient };
 
 /// Catalog identity of one native effect, including the mode that selects its
 /// parameter table.
 struct InternalEffectTypeSpec final {
     InternalEffectKindSpec kind = InternalEffectKindSpec::eq;
-    CompressorModeSpec mode = CompressorModeSpec::clean;
+    InternalEffectModeSpec mode = InternalEffectModeSpec::none;
     bool operator==(const InternalEffectTypeSpec&) const = default;
 };
 
@@ -148,31 +153,71 @@ inline const juce::String& effectDeviceId(const EffectDeviceSpec& device) {
     return std::visit([](const auto& effect) -> const juce::String& { return effect.id; }, device);
 }
 
+/// Stable name of one native effect family.
+inline juce::String internalEffectKindName(const InternalEffectKindSpec kind) {
+    switch (kind) {
+        case InternalEffectKindSpec::eq:
+            return "eq";
+        case InternalEffectKindSpec::compressor:
+            return "compressor";
+        case InternalEffectKindSpec::utility:
+            return "utility";
+        case InternalEffectKindSpec::transient_shaper:
+            return "transient_shaper";
+        case InternalEffectKindSpec::filter:
+            return "filter";
+        case InternalEffectKindSpec::delay:
+            return "delay";
+        case InternalEffectKindSpec::phaser:
+            return "phaser";
+        case InternalEffectKindSpec::flanger:
+            return "flanger";
+        case InternalEffectKindSpec::clipper:
+            return "clipper";
+        case InternalEffectKindSpec::saturator:
+            return "saturator";
+        case InternalEffectKindSpec::bitcrusher:
+            return "bitcrusher";
+        case InternalEffectKindSpec::reverb:
+            return "reverb";
+        case InternalEffectKindSpec::chorus:
+            return "chorus";
+    }
+    return "unknown";
+}
+
+/// Stable name of one native effect mode; empty for a family without modes.
+inline juce::String internalEffectModeName(const InternalEffectModeSpec mode) {
+    switch (mode) {
+        case InternalEffectModeSpec::none:
+            return {};
+        case InternalEffectModeSpec::clean:
+            return "clean";
+        case InternalEffectModeSpec::character:
+            return "character";
+        case InternalEffectModeSpec::tape:
+            return "tape";
+        case InternalEffectModeSpec::drive:
+            return "drive";
+        case InternalEffectModeSpec::wavefold:
+            return "wavefold";
+        case InternalEffectModeSpec::plate:
+            return "plate";
+        case InternalEffectModeSpec::ambient:
+            return "ambient";
+    }
+    return {};
+}
+
 /// Diagnostic path recorded in LoadProgress and crash breadcrumbs: the plugin
 /// path for a VST3 device, or `internal:<identity>` for a native effect, where
 /// the identity is the Rust catalog identifier (`compressor:clean`, `delay`).
 inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
     if (const auto* plugin = std::get_if<Vst3EffectSpec>(&device)) return plugin->path;
     const auto& native = std::get<NativeEffectSpec>(device);
-    switch (native.effectType.kind) {
-        case InternalEffectKindSpec::eq:
-            return "internal:eq";
-        case InternalEffectKindSpec::compressor:
-            return "internal:compressor:clean";
-        case InternalEffectKindSpec::utility:
-            return "internal:utility";
-        case InternalEffectKindSpec::transient_shaper:
-            return "internal:transient_shaper";
-        case InternalEffectKindSpec::filter:
-            return "internal:filter";
-        case InternalEffectKindSpec::delay:
-            return "internal:delay";
-        case InternalEffectKindSpec::phaser:
-            return "internal:phaser";
-        case InternalEffectKindSpec::flanger:
-            return "internal:flanger";
-    }
-    return "internal:unknown";
+    const auto kind = internalEffectKindName(native.effectType.kind);
+    const auto mode = internalEffectModeName(native.effectType.mode);
+    return mode.isEmpty() ? "internal:" + kind : "internal:" + kind + ":" + mode;
 }
 
 /// Whether two effect projections carry the same devices in the same order.

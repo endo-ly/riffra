@@ -29,6 +29,11 @@ pub enum InternalEffectType {
     Delay,
     Phaser,
     Flanger,
+    Clipper,
+    Saturator(SaturatorMode),
+    Bitcrusher,
+    Reverb(ReverbMode),
+    Chorus,
 }
 
 /// Detection and gain law of the native compressor.
@@ -38,6 +43,28 @@ pub enum InternalEffectType {
 #[serde(rename_all = "snake_case")]
 pub enum CompressorMode {
     Clean,
+    Character,
+}
+
+/// Saturation law of the native saturator.
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SaturatorMode {
+    Tape,
+    Drive,
+    Wavefold,
+}
+
+/// Room law of the native reverb.
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ReverbMode {
+    Plate,
+    Ambient,
 }
 
 /// Failure of a textual native effect identity.
@@ -117,6 +144,11 @@ impl InternalEffectType {
             Self::Delay => "delay",
             Self::Phaser => "phaser",
             Self::Flanger => "flanger",
+            Self::Clipper => "clipper",
+            Self::Saturator(_) => "saturator",
+            Self::Bitcrusher => "bitcrusher",
+            Self::Reverb(_) => "reverb",
+            Self::Chorus => "chorus",
         }
     }
 
@@ -124,6 +156,12 @@ impl InternalEffectType {
     pub fn mode_name(self) -> Option<&'static str> {
         match self {
             Self::Compressor(CompressorMode::Clean) => Some("clean"),
+            Self::Compressor(CompressorMode::Character) => Some("character"),
+            Self::Saturator(SaturatorMode::Tape) => Some("tape"),
+            Self::Saturator(SaturatorMode::Drive) => Some("drive"),
+            Self::Saturator(SaturatorMode::Wavefold) => Some("wavefold"),
+            Self::Reverb(ReverbMode::Plate) => Some("plate"),
+            Self::Reverb(ReverbMode::Ambient) => Some("ambient"),
             _ => None,
         }
     }
@@ -132,13 +170,22 @@ impl InternalEffectType {
     pub fn identifier(self) -> &'static str {
         match self {
             Self::Compressor(CompressorMode::Clean) => "compressor:clean",
+            Self::Compressor(CompressorMode::Character) => "compressor:character",
+            Self::Saturator(SaturatorMode::Tape) => "saturator:tape",
+            Self::Saturator(SaturatorMode::Drive) => "saturator:drive",
+            Self::Saturator(SaturatorMode::Wavefold) => "saturator:wavefold",
+            Self::Reverb(ReverbMode::Plate) => "reverb:plate",
+            Self::Reverb(ReverbMode::Ambient) => "reverb:ambient",
             Self::Eq
             | Self::Utility
             | Self::TransientShaper
             | Self::Filter
             | Self::Delay
             | Self::Phaser
-            | Self::Flanger => self.kind_name(),
+            | Self::Flanger
+            | Self::Clipper
+            | Self::Bitcrusher
+            | Self::Chorus => self.kind_name(),
         }
     }
 
@@ -183,6 +230,7 @@ pub enum ParameterUnit {
     Discrete,
     Bool,
     Degrees,
+    Bits,
 }
 
 impl ParameterUnit {
@@ -404,7 +452,7 @@ impl InternalEffect {
 
 /// The parameter tables of every native effect.
 pub struct InternalEffectCatalog {
-    specs: [InternalEffectSpec; 8],
+    specs: [InternalEffectSpec; 17],
 }
 
 static CATALOG: LazyLock<InternalEffectCatalog> = LazyLock::new(InternalEffectCatalog::build);
@@ -468,6 +516,12 @@ impl InternalEffectCatalog {
                     parameters: compressor_clean_parameters(),
                 },
                 InternalEffectSpec {
+                    effect_type: InternalEffectType::Compressor(CompressorMode::Character),
+                    display_name: "Compressor",
+                    supports_sidechain: false,
+                    parameters: compressor_character_parameters(),
+                },
+                InternalEffectSpec {
                     effect_type: InternalEffectType::Utility,
                     display_name: "Utility",
                     supports_sidechain: false,
@@ -502,6 +556,54 @@ impl InternalEffectCatalog {
                     display_name: "Flanger",
                     supports_sidechain: false,
                     parameters: flanger_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Clipper,
+                    display_name: "Clipper",
+                    supports_sidechain: false,
+                    parameters: clipper_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Saturator(SaturatorMode::Tape),
+                    display_name: "Saturator",
+                    supports_sidechain: false,
+                    parameters: saturator_tape_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Saturator(SaturatorMode::Drive),
+                    display_name: "Saturator",
+                    supports_sidechain: false,
+                    parameters: saturator_drive_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Saturator(SaturatorMode::Wavefold),
+                    display_name: "Saturator",
+                    supports_sidechain: false,
+                    parameters: saturator_wavefold_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Bitcrusher,
+                    display_name: "Bitcrusher",
+                    supports_sidechain: false,
+                    parameters: bitcrusher_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Reverb(ReverbMode::Plate),
+                    display_name: "Reverb",
+                    supports_sidechain: false,
+                    parameters: reverb_plate_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Reverb(ReverbMode::Ambient),
+                    display_name: "Reverb",
+                    supports_sidechain: false,
+                    parameters: reverb_ambient_parameters(),
+                },
+                InternalEffectSpec {
+                    effect_type: InternalEffectType::Chorus,
+                    display_name: "Chorus",
+                    supports_sidechain: false,
+                    parameters: chorus_parameters(),
                 },
             ],
         }
@@ -1164,6 +1266,482 @@ fn flanger_parameters() -> Vec<InternalParameterSpec> {
     ]
 }
 
+const CLIP_MODES: &[&str] = &[
+    "normal",
+    "gain_matched",
+    "clip_only",
+    "afterburner",
+    "explode",
+    "nuke",
+    "apocalypse",
+    "apotheosis",
+];
+
+fn clipper_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "boost_db",
+            "Boost",
+            ParameterUnit::Db,
+            (0.0, 18.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "ceiling_db",
+            "Ceiling",
+            ParameterUnit::Db,
+            (-12.0, 0.0),
+            -0.5,
+            ParameterCurve::Linear,
+        ),
+        choice("clip_mode", "Clip Mode", CLIP_MODES, "normal", false),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+fn saturator_tape_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "drive_db",
+            "Drive",
+            ParameterUnit::Db,
+            (-12.0, 12.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "tilt",
+            "Tilt",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "shape",
+            "Shape",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "flutter",
+            "Flutter",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "flutter_speed",
+            "Flutter Speed",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "bias",
+            "Bias",
+            ParameterUnit::Percent,
+            (-100.0, 100.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "head_bump",
+            "Head Bump",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "head_bump_hz",
+            "Head Bump Frequency",
+            ParameterUnit::Hz,
+            (25.0, 200.0),
+            68.75,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+fn saturator_drive_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "drive",
+            "Drive",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            30.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+const WAVEFOLD_STAGES: &[&str] = &["0", "1", "2", "3", "4", "5", "6", "7", "8"];
+const WAVEFOLD_STAGE_VALUES: &[f64] = &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+
+fn saturator_wavefold_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "drive_db",
+            "Drive",
+            ParameterUnit::Db,
+            (0.0, 20.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        choice_with_values(
+            "stages",
+            "Stages",
+            WAVEFOLD_STAGES,
+            WAVEFOLD_STAGE_VALUES,
+            "0",
+            false,
+        ),
+        number(
+            "threshold",
+            "Threshold",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+fn compressor_character_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "pressure",
+            "Pressure",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            35.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "speed",
+            "Speed",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            25.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "mewiness",
+            "Mewiness",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "paw_claw",
+            "Paw Claw",
+            ParameterUnit::Percent,
+            (-100.0, 100.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+fn bitcrusher_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "rate_hz",
+            "Rate",
+            ParameterUnit::Hz,
+            (50.0, 44100.0),
+            44100.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "bits",
+            "Bits",
+            ParameterUnit::Bits,
+            (1.0, 16.0),
+            16.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+fn reverb_plate_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "pre_delay_ms",
+            "Pre-Delay",
+            ParameterUnit::Ms,
+            (0.0, 250.0),
+            15.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "decay",
+            "Decay",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "hp_hz",
+            "HPF",
+            ParameterUnit::Hz,
+            (20.0, 2000.0),
+            120.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "lp_hz",
+            "LPF",
+            ParameterUnit::Hz,
+            (500.0, 20000.0),
+            8000.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            25.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+fn reverb_ambient_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "pre_delay_ms",
+            "Pre-Delay",
+            ParameterUnit::Ms,
+            (0.0, 250.0),
+            20.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "replace",
+            "Replace",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "brightness",
+            "Brightness",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "detune",
+            "Detune",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "derez",
+            "Derez",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            100.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "bigness",
+            "Bigness",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            80.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "hp_hz",
+            "HPF",
+            ParameterUnit::Hz,
+            (20.0, 2000.0),
+            120.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "lp_hz",
+            "LPF",
+            ParameterUnit::Hz,
+            (500.0, 20000.0),
+            8000.0,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            30.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
+fn chorus_parameters() -> Vec<InternalParameterSpec> {
+    vec![
+        number(
+            "rate_hz",
+            "Rate",
+            ParameterUnit::Hz,
+            (0.05, 5.0),
+            0.4,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "depth_ms",
+            "Depth",
+            ParameterUnit::Ms,
+            (0.5, 15.0),
+            3.5,
+            ParameterCurve::Log2,
+        ),
+        number(
+            "mix",
+            "Mix",
+            ParameterUnit::Percent,
+            (0.0, 100.0),
+            50.0,
+            ParameterCurve::Linear,
+        ),
+        number(
+            "output_db",
+            "Output",
+            ParameterUnit::Db,
+            (-24.0, 24.0),
+            0.0,
+            ParameterCurve::Linear,
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1307,6 +1885,78 @@ mod tests {
                 "output_db",
             ]
         );
+        assert_eq!(
+            ids(InternalEffectType::Compressor(CompressorMode::Character)),
+            [
+                "pressure",
+                "speed",
+                "mewiness",
+                "paw_claw",
+                "mix",
+                "output_db"
+            ]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Clipper),
+            ["boost_db", "ceiling_db", "clip_mode", "mix", "output_db"]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Saturator(SaturatorMode::Tape)),
+            [
+                "drive_db",
+                "tilt",
+                "shape",
+                "flutter",
+                "flutter_speed",
+                "bias",
+                "head_bump",
+                "head_bump_hz",
+                "mix",
+                "output_db",
+            ]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Saturator(SaturatorMode::Drive)),
+            ["drive", "mix", "output_db"]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Saturator(SaturatorMode::Wavefold)),
+            ["drive_db", "stages", "threshold", "mix", "output_db"]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Bitcrusher),
+            ["rate_hz", "bits", "mix", "output_db"]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Reverb(ReverbMode::Plate)),
+            [
+                "pre_delay_ms",
+                "decay",
+                "hp_hz",
+                "lp_hz",
+                "mix",
+                "output_db"
+            ]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Reverb(ReverbMode::Ambient)),
+            [
+                "pre_delay_ms",
+                "replace",
+                "brightness",
+                "detune",
+                "derez",
+                "bigness",
+                "hp_hz",
+                "lp_hz",
+                "mix",
+                "output_db",
+            ]
+        );
+        assert_eq!(
+            ids(InternalEffectType::Chorus),
+            ["rate_hz", "depth_ms", "mix", "output_db"]
+        );
     }
 
     #[test]
@@ -1394,12 +2044,21 @@ mod tests {
             [
                 InternalEffectType::Eq,
                 InternalEffectType::Compressor(CompressorMode::Clean),
+                InternalEffectType::Compressor(CompressorMode::Character),
                 InternalEffectType::Utility,
                 InternalEffectType::TransientShaper,
                 InternalEffectType::Filter,
                 InternalEffectType::Delay,
                 InternalEffectType::Phaser,
                 InternalEffectType::Flanger,
+                InternalEffectType::Clipper,
+                InternalEffectType::Saturator(SaturatorMode::Tape),
+                InternalEffectType::Saturator(SaturatorMode::Drive),
+                InternalEffectType::Saturator(SaturatorMode::Wavefold),
+                InternalEffectType::Bitcrusher,
+                InternalEffectType::Reverb(ReverbMode::Plate),
+                InternalEffectType::Reverb(ReverbMode::Ambient),
+                InternalEffectType::Chorus,
             ]
         );
         assert_eq!(parameter_ids(InternalEffectType::Eq).len(), 32);
@@ -1418,12 +2077,21 @@ mod tests {
         ));
         for effect_type in [
             InternalEffectType::Eq,
+            InternalEffectType::Compressor(CompressorMode::Character),
             InternalEffectType::Utility,
             InternalEffectType::TransientShaper,
             InternalEffectType::Filter,
             InternalEffectType::Delay,
             InternalEffectType::Phaser,
             InternalEffectType::Flanger,
+            InternalEffectType::Clipper,
+            InternalEffectType::Saturator(SaturatorMode::Tape),
+            InternalEffectType::Saturator(SaturatorMode::Drive),
+            InternalEffectType::Saturator(SaturatorMode::Wavefold),
+            InternalEffectType::Bitcrusher,
+            InternalEffectType::Reverb(ReverbMode::Plate),
+            InternalEffectType::Reverb(ReverbMode::Ambient),
+            InternalEffectType::Chorus,
         ] {
             assert!(!InternalEffectCatalog::supports_sidechain(effect_type));
         }
@@ -1437,6 +2105,14 @@ mod tests {
             (InternalEffectType::Delay, "Delay"),
             (InternalEffectType::Phaser, "Phaser"),
             (InternalEffectType::Flanger, "Flanger"),
+            (InternalEffectType::Clipper, "Clipper"),
+            (
+                InternalEffectType::Saturator(SaturatorMode::Tape),
+                "Saturator",
+            ),
+            (InternalEffectType::Bitcrusher, "Bitcrusher"),
+            (InternalEffectType::Reverb(ReverbMode::Plate), "Reverb"),
+            (InternalEffectType::Chorus, "Chorus"),
         ] {
             assert_eq!(InternalEffectCatalog::display_name(effect_type), name);
         }
@@ -1465,12 +2141,20 @@ mod tests {
             InternalEffectType::from_kind_and_mode("compressor", None),
             Ok(InternalEffectType::Compressor(CompressorMode::Clean))
         );
+        assert_eq!(
+            InternalEffectType::from_kind_and_mode("saturator", None),
+            Ok(InternalEffectType::Saturator(SaturatorMode::Tape))
+        );
+        assert_eq!(
+            InternalEffectType::from_kind_and_mode("reverb", None),
+            Ok(InternalEffectType::Reverb(ReverbMode::Plate))
+        );
     }
 
     #[test]
     fn effect_type_parsing_reports_which_part_is_unregistered() {
         // Act
-        let unknown_kind = InternalEffectType::from_kind_and_mode("reverb", None).unwrap_err();
+        let unknown_kind = InternalEffectType::from_kind_and_mode("distortion", None).unwrap_err();
         let unsupported_mode =
             InternalEffectType::from_kind_and_mode("delay", Some("clean")).unwrap_err();
         let unknown_mode =
@@ -1487,6 +2171,11 @@ mod tests {
             "delay",
             "phaser",
             "flanger",
+            "clipper",
+            "saturator",
+            "bitcrusher",
+            "reverb",
+            "chorus",
         ] {
             assert!(message.contains(kind), "{message}");
         }
@@ -1662,21 +2351,26 @@ enum class InternalEffectKind {
     delay,
     phaser,
     flanger,
+    clipper,
+    saturator,
+    bitcrusher,
+    reverb,
+    chorus,
 };
 
-/// Detection and gain law of the compressor.
-enum class CompressorMode { clean };
+/// Mode of a mode-carrying family; `none` for a family without modes.
+enum class InternalEffectMode { none, clean, character, tape, drive, wavefold, plate, ambient };
 
 /// Catalog identity of one internal effect. A mode selects a catalog whose
 /// parameters differ from its siblings.
 struct InternalEffectType final {
     InternalEffectKind kind = InternalEffectKind::eq;
-    CompressorMode mode = CompressorMode::clean;
+    InternalEffectMode mode = InternalEffectMode::none;
     bool operator==(const InternalEffectType&) const = default;
 };
 
 /// Physical unit of one parameter.
-enum class ParameterUnit { hz, db, ms, percent, ratio, q, discrete, boolean, degrees };
+enum class ParameterUnit { hz, db, ms, percent, ratio, q, discrete, boolean, degrees, bits };
 
 /// Mapping between a physical value and the 0..=1 automation value.
 enum class ParameterCurve { linear, log2, discrete };
@@ -1704,6 +2398,7 @@ struct InternalParameterSpec final {
     const CATALOG: &str = r#"/// One internal effect with its parameter table in projection index order.
 struct InternalEffectSpec final {
     InternalEffectType type;
+    std::string_view identifier;
     std::string_view displayName;
     bool supportsSidechain = false;
     std::span<const InternalParameterSpec> parameters;
@@ -1733,15 +2428,44 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
     fn kind(effect_type: InternalEffectType) -> &'static str {
         match effect_type {
             InternalEffectType::Eq => "InternalEffectKind::eq",
-            InternalEffectType::Compressor(CompressorMode::Clean) => {
-                "InternalEffectKind::compressor"
-            }
+            InternalEffectType::Compressor(_) => "InternalEffectKind::compressor",
             InternalEffectType::Utility => "InternalEffectKind::utility",
             InternalEffectType::TransientShaper => "InternalEffectKind::transient_shaper",
             InternalEffectType::Filter => "InternalEffectKind::filter",
             InternalEffectType::Delay => "InternalEffectKind::delay",
             InternalEffectType::Phaser => "InternalEffectKind::phaser",
             InternalEffectType::Flanger => "InternalEffectKind::flanger",
+            InternalEffectType::Clipper => "InternalEffectKind::clipper",
+            InternalEffectType::Saturator(_) => "InternalEffectKind::saturator",
+            InternalEffectType::Bitcrusher => "InternalEffectKind::bitcrusher",
+            InternalEffectType::Reverb(_) => "InternalEffectKind::reverb",
+            InternalEffectType::Chorus => "InternalEffectKind::chorus",
+        }
+    }
+
+    fn mode(effect_type: InternalEffectType) -> &'static str {
+        match effect_type {
+            InternalEffectType::Compressor(CompressorMode::Clean) => "InternalEffectMode::clean",
+            InternalEffectType::Compressor(CompressorMode::Character) => {
+                "InternalEffectMode::character"
+            }
+            InternalEffectType::Saturator(SaturatorMode::Tape) => "InternalEffectMode::tape",
+            InternalEffectType::Saturator(SaturatorMode::Drive) => "InternalEffectMode::drive",
+            InternalEffectType::Saturator(SaturatorMode::Wavefold) => {
+                "InternalEffectMode::wavefold"
+            }
+            InternalEffectType::Reverb(ReverbMode::Plate) => "InternalEffectMode::plate",
+            InternalEffectType::Reverb(ReverbMode::Ambient) => "InternalEffectMode::ambient",
+            InternalEffectType::Eq
+            | InternalEffectType::Utility
+            | InternalEffectType::TransientShaper
+            | InternalEffectType::Filter
+            | InternalEffectType::Delay
+            | InternalEffectType::Phaser
+            | InternalEffectType::Flanger
+            | InternalEffectType::Clipper
+            | InternalEffectType::Bitcrusher
+            | InternalEffectType::Chorus => "InternalEffectMode::none",
         }
     }
 
@@ -1756,6 +2480,7 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
             ParameterUnit::Discrete => "ParameterUnit::discrete",
             ParameterUnit::Bool => "ParameterUnit::boolean",
             ParameterUnit::Degrees => "ParameterUnit::degrees",
+            ParameterUnit::Bits => "ParameterUnit::bits",
         }
     }
 
@@ -1784,13 +2509,22 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
     fn array_prefix(effect_type: InternalEffectType) -> &'static str {
         match effect_type {
             InternalEffectType::Eq => "eq",
-            InternalEffectType::Compressor(_) => "compressorClean",
+            InternalEffectType::Compressor(CompressorMode::Clean) => "compressorClean",
+            InternalEffectType::Compressor(CompressorMode::Character) => "compressorCharacter",
             InternalEffectType::Utility => "utility",
             InternalEffectType::TransientShaper => "transientShaper",
             InternalEffectType::Filter => "filter",
             InternalEffectType::Delay => "delay",
             InternalEffectType::Phaser => "phaser",
             InternalEffectType::Flanger => "flanger",
+            InternalEffectType::Clipper => "clipper",
+            InternalEffectType::Saturator(SaturatorMode::Tape) => "saturatorTape",
+            InternalEffectType::Saturator(SaturatorMode::Drive) => "saturatorDrive",
+            InternalEffectType::Saturator(SaturatorMode::Wavefold) => "saturatorWavefold",
+            InternalEffectType::Bitcrusher => "bitcrusher",
+            InternalEffectType::Reverb(ReverbMode::Plate) => "reverbPlate",
+            InternalEffectType::Reverb(ReverbMode::Ambient) => "reverbAmbient",
+            InternalEffectType::Chorus => "chorus",
         }
     }
 
@@ -1870,8 +2604,10 @@ inline const InternalEffectSpec* findInternalEffectSpec(const InternalEffectType
         ));
         for spec in specs {
             header.push_str(&format!(
-                "    {{{{{}, CompressorMode::clean}}, \"{}\", {}, {}}},\n",
+                "    {{{{{}, {}}}, \"{}\", \"{}\", {}, {}}},\n",
                 kind(spec.effect_type),
+                mode(spec.effect_type),
+                spec.effect_type.identifier(),
                 spec.display_name,
                 spec.supports_sidechain,
                 array_name(spec.effect_type)

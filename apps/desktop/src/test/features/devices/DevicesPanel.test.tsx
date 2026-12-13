@@ -171,6 +171,79 @@ function renderDevices({
   return { store, rerender: () => rerender(tree) };
 }
 
+async function renderNativeCompressor({ automated = false } = {}) {
+  const nativeEffect = {
+    id: 'effect:comp',
+    name: 'Compressor',
+    bypassed: false,
+    source: {
+      type: 'internal' as const,
+      effectType: { kind: 'compressor' as const, mode: 'clean' as const },
+      params: { output_db: 0 },
+    },
+  };
+  const session = defaultSession();
+  session.arrangement.tracks = [{ ...structuredClone(track), effects: [nativeEffect] }];
+  if (automated) {
+    session.arrangement.automationLanes = [
+      {
+        id: 'lane:comp-output',
+        target: { kind: 'deviceParameter', deviceId: nativeEffect.id, parameterId: 'output_db' },
+        interpolation: 'linear',
+        points: [{ id: 'point:comp-output', tick: 0, value: 0 }],
+      },
+    ];
+  }
+  const api = runtimeApi();
+  api.inspectDevice = vi.fn(async () => ({
+    id: nativeEffect.id,
+    name: nativeEffect.name,
+    source: 'native',
+    bypassed: false,
+    capabilities: {
+      parameters: true,
+      state: false,
+      presets: false,
+      editor: false,
+      sidechain: { available: false, mono: false, stereo: false, channels: 0 },
+    },
+    parameterCount: 1,
+    statePersisted: false,
+  }));
+  api.listDeviceParameters = vi.fn(async () => [
+    {
+      index: 0,
+      parameterId: 'output_db',
+      name: 'Output',
+      value: 0.5,
+      defaultValue: 0.5,
+      displayValue: '0.0 dB',
+      label: 'dB',
+      automatable: true,
+      discrete: false,
+      stepCount: 0,
+      choices: [],
+      nativeValue: 0,
+      unit: 'db' as const,
+      min: -24,
+      max: 24,
+    },
+  ]);
+  api.setNativeEffectParams = vi.fn(async () => api.mutationResult(structuredClone(session)));
+  api.formatDeviceParameterValue = vi.fn(async (_owner, _device, _parameter, value) =>
+    String(value),
+  );
+  const { store } = renderDevices({ api, initialSession: structuredClone(session) });
+  fireEvent.click(screen.getByRole('button', { name: 'Compressor' }));
+  await screen.findByRole('group', { name: 'Parameters' });
+  return {
+    api,
+    store,
+    owner: { kind: 'track', id: track.id } as EffectOwner,
+    nativeEffect,
+  };
+}
+
 describe('DevicesPanel', () => {
   it.each(['metadata refresh', 'host change', 'device change', 'unmount'] as const)(
     'handles a pending edit across %s',
@@ -656,6 +729,78 @@ describe('DevicesPanel', () => {
     await waitFor(() =>
       expect(api.setDeviceParameter).toHaveBeenLastCalledWith(owner, nativeEffect.id, 2, 0),
     );
+  });
+
+  it('switches a native effect mode with a single empty-params commit', async () => {
+    // Arrange
+    const { api, owner, nativeEffect } = await renderNativeCompressor();
+
+    // Act
+    const mode = screen.getByLabelText('Mode');
+    expect(mode).toHaveValue('clean');
+    fireEvent.change(mode, { target: { value: 'character' } });
+
+    // Assert
+    await waitFor(() => expect(api.setNativeEffectParams).toHaveBeenCalledTimes(1));
+    expect(api.setNativeEffectParams).toHaveBeenCalledWith(
+      owner,
+      nativeEffect.id,
+      {},
+      {
+        kind: 'compressor',
+        mode: 'character',
+      },
+    );
+  });
+
+  it('disables the mode picker while automation read is active during playback', async () => {
+    // Arrange
+    const { store } = await renderNativeCompressor({ automated: true });
+    const mode = screen.getByLabelText('Mode');
+    expect(mode).toBeEnabled();
+
+    // Act
+    act(() => {
+      store.getState().transport.acceptStatus({
+        state: 'playing',
+        revision: 1,
+        timelineTick: 0,
+        timelineSample: 0,
+        audioClockSample: 0,
+        sampleRate: 48_000,
+        appliedCommandSequence: 0,
+        recordingPhase: 'idle',
+        recordingStartTick: 0,
+        recordingPassOrdinal: 0,
+        armedTrackIds: [],
+        instrumentFaults: [],
+        clockGeneration: 0,
+        discontinuity: 0,
+      });
+    });
+
+    // Assert
+    await waitFor(() => expect(mode).toBeDisabled());
+    expect(
+      screen.getByText('Automation Read is active. Stop playback to edit device state.'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the backend rejection when a mode switch cannot be applied', async () => {
+    // Arrange
+    const { api } = await renderNativeCompressor();
+    api.setNativeEffectParams = vi
+      .fn()
+      .mockRejectedValue(new Error('character mode does not support the sidechain send'));
+
+    // Act
+    fireEvent.change(screen.getByLabelText('Mode'), { target: { value: 'character' } });
+
+    // Assert
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'character mode does not support the sidechain send',
+    );
+    expect(screen.getByLabelText('Mode')).toHaveValue('clean');
   });
 
   it('ignores a parameter response after the device is deleted and keeps errors on the selected owner', async () => {

@@ -202,7 +202,7 @@ TEST(TimelineEngineTest, StreamsOfflineProcessingForASingleLongRecordingSegment)
     auto snapshot = makeAudioTrackSnapshot(1, false, true);
     // The offline pass replays the captured take through the native effect chain.
     const auto utilityType = riffra::effects::test::projectedType(
-        {riffra::effects::InternalEffectKind::utility, riffra::effects::CompressorMode::clean});
+        {riffra::effects::InternalEffectKind::utility, riffra::effects::InternalEffectMode::none});
     auto trim = riffra::effects::test::defaultValues(utilityType);
     trim[riffra::effects::test::parameterIndex(utilityType, "output_db")] = -12.0;
     snapshot.graph.tracks.front().effects.push_back(

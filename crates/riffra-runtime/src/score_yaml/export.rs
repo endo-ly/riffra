@@ -1399,6 +1399,46 @@ instruments:
         native:
           type: flanger
           params: {delay_ms: 2.5, rate_hz: 0.25, depth: 60, feedback: 45, stereo_phase_deg: 90, mix: 45}
+      - id: drum-clip
+        native:
+          type: clipper
+          params: {boost_db: 4.5, ceiling_db: -0.3, clip_mode: gain_matched}
+      - id: bus-tape
+        native:
+          type: saturator
+          params: {drive_db: 3, tilt: 65}
+      - id: bus-drive
+        native:
+          type: saturator
+          mode: drive
+          params: {drive: 70}
+      - id: synth-fold
+        native:
+          type: saturator
+          mode: wavefold
+          params: {drive_db: 6, stages: 3, threshold: 40}
+      - id: drum-glue
+        native:
+          type: compressor
+          mode: character
+          params: {pressure: 45, speed: 35, paw_claw: 20, mix: 75}
+      - id: vocal-crush
+        native:
+          type: bitcrusher
+          params: {rate_hz: 8000, bits: 8}
+      - id: vocal-plate
+        native:
+          type: reverb
+          params: {pre_delay_ms: 25, decay: 45, hp_hz: 180, lp_hz: 7000, mix: 100}
+      - id: pad-ambient
+        native:
+          type: reverb
+          mode: ambient
+          params: {replace: 30, derez: 60, bigness: 90, mix: 35}
+      - id: keys-chorus
+        native:
+          type: chorus
+          params: {rate_hz: 0.8, depth_ms: 5}
 mix:
   automation:
     - target: {effect: {instrument: lead, id: vocal-comp}, parameter: threshold_db}
@@ -1426,7 +1466,7 @@ mix:
             catalog,
         );
         let imported_effects = &session.arrangement.tracks[0].effects;
-        assert_eq!(imported_effects.len(), 8);
+        assert_eq!(imported_effects.len(), 17);
         let eq = imported_effects[0].as_internal().unwrap();
         assert_eq!(
             eq.params["hpf_slope"],
@@ -1464,6 +1504,25 @@ mix:
         assert_eq!(
             phaser.params["stereo_phase_deg"],
             riffra_core::InternalParamValue::Number(90.0)
+        );
+        assert_eq!(
+            imported_effects[9].as_internal().unwrap().effect_type,
+            riffra_core::InternalEffectType::Saturator(riffra_core::SaturatorMode::Tape),
+            "an omitted saturator mode resolves to tape"
+        );
+        assert_eq!(
+            imported_effects[11].as_internal().unwrap().params["stages"],
+            riffra_core::InternalParamValue::Choice("3".into()),
+            "a numeric wavefold stage count names its label"
+        );
+        assert_eq!(
+            imported_effects[13].as_internal().unwrap().params["bits"],
+            riffra_core::InternalParamValue::Number(8.0)
+        );
+        assert_eq!(
+            imported_effects[14].as_internal().unwrap().effect_type,
+            riffra_core::InternalEffectType::Reverb(riffra_core::ReverbMode::Plate),
+            "an omitted reverb mode resolves to plate"
         );
 
         // Act
@@ -1514,6 +1573,22 @@ mix:
         assert_eq!(declarations[6]["native"]["params"]["note_division"], "2/1");
         assert_eq!(declarations[6]["native"]["params"]["sync"], true);
         assert_eq!(declarations[7]["native"]["params"]["rate_hz"], 0.25);
+        let clipper = &declarations[8]["native"];
+        assert!(
+            clipper.get("mode").is_none(),
+            "a kind without modes declares no mode"
+        );
+        assert_eq!(clipper["params"]["clip_mode"], "gain_matched");
+        assert_eq!(
+            declarations[9]["native"]["mode"], "tape",
+            "a modeful kind always declares its mode, even the default"
+        );
+        assert_eq!(declarations[10]["native"]["mode"], "drive");
+        assert_eq!(declarations[11]["native"]["mode"], "wavefold");
+        assert_eq!(declarations[12]["native"]["mode"], "character");
+        assert_eq!(declarations[13]["native"]["params"]["bits"], 8.0);
+        assert_eq!(declarations[14]["native"]["mode"], "plate");
+        assert_eq!(declarations[15]["native"]["mode"], "ambient");
 
         // Assert: automation returns to the parameter's physical unit
         let lanes = document["mix"]["automation"]

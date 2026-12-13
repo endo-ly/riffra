@@ -35,6 +35,7 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
         case InternalEffectKindSpec::eq:
             return {"band3_gain_db", 12.0};
         case InternalEffectKindSpec::compressor:
+            if (type.mode == InternalEffectModeSpec::character) return {"pressure", 80.0};
             return {"threshold_db", -36.0};
         case InternalEffectKindSpec::utility:
             return {"width", 0.0};
@@ -48,8 +49,67 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
             return {"rate_hz", 5.0};
         case InternalEffectKindSpec::flanger:
             return {"depth", 100.0};
+        case InternalEffectKindSpec::clipper:
+            return {"boost_db", 12.0};
+        case InternalEffectKindSpec::saturator:
+            switch (type.mode) {
+                case InternalEffectModeSpec::drive:
+                    return {"drive", 80.0};
+                default:
+                    return {"drive_db", 12.0};
+            }
+        case InternalEffectKindSpec::bitcrusher:
+            // A bit depth or rate switch only moves the quantization grid, so its
+            // step never rises above the output's own quantization noise; the
+            // trim is the switch that can click.
+            return {"output_db", 12.0};
+        case InternalEffectKindSpec::reverb:
+            return type.mode == InternalEffectModeSpec::ambient ? AudibleChange{"bigness", 20.0}
+                                                                : AudibleChange{"decay", 90.0};
+        case InternalEffectKindSpec::chorus:
+            return {"depth_ms", 12.0};
     }
     return {};
+}
+
+/// Input for the switching tests: anti-phase for `utility`, near full scale
+/// for `saturator:drive`, whose wet signal stays within 0.01 of the dry input
+/// at half scale.
+StereoBuffer switchingInput(const InternalEffectTypeSpec& type, const std::size_t length) {
+    if (type.kind == InternalEffectKindSpec::utility)
+        return test::antiPhaseSine(length, kSampleRate, 1000.0, 0.5);
+    const auto amplitude =
+        type.kind == InternalEffectKindSpec::saturator && type.mode == InternalEffectModeSpec::drive
+            ? 0.99
+            : 0.5;
+    return test::sine(length, kSampleRate, 1000.0, amplitude);
+}
+
+/// Steady output of one catalog entry over the whole input.
+StereoBuffer renderSteady(const InternalEffectTypeSpec& type, const std::vector<double>& values,
+                          const StereoBuffer& input) {
+    auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize, values);
+    return test::render(*effect, input, 256);
+}
+
+/// Per-sample difference of two buffers.
+StereoBuffer differenceOf(const StereoBuffer& left, const StereoBuffer& right) {
+    StereoBuffer result(left.size());
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        result.left[index] = left.left[index] - right.left[index];
+        result.right[index] = left.right[index] - right.right[index];
+    }
+    return result;
+}
+
+/// Input delayed by `latency` samples, silence before it.
+StereoBuffer delayedBy(const StereoBuffer& input, const std::size_t latency) {
+    StereoBuffer result(input.size());
+    for (std::size_t index = latency; index < input.size(); ++index) {
+        result.left[index] = input.left[index - latency];
+        result.right[index] = input.right[index - latency];
+    }
+    return result;
 }
 
 TEST(InternalEffectSmokeTest, StaysFiniteAndBoundedOnEverySignal) {
@@ -170,9 +230,7 @@ TEST(InternalEffectSmokeTest, SmoothsAnAudibleParameterChange) {
         const auto change = audibleChange(type);
         auto values = test::defaultValues(type);
         values[test::parameterIndex(type, change.id)] = change.value;
-        const auto input = type.kind == InternalEffectKindSpec::utility
-                               ? test::antiPhaseSine(kLength, kSampleRate, 1000.0, 0.5)
-                               : test::sine(kLength, kSampleRate, 1000.0, 0.5);
+        const auto input = switchingInput(type, kLength);
         auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
         StereoBuffer output(kLength);
         constexpr std::size_t kChunk = 256;
@@ -194,9 +252,23 @@ TEST(InternalEffectSmokeTest, SmoothsAnAudibleParameterChange) {
                       output.right.begin() + static_cast<std::ptrdiff_t>(offset));
         }
 
-        const auto residual =
-            test::residualPeakAbove(output.left, kSampleRate, 4000.0, kChangeSample, kLength);
-        EXPECT_LT(test::decibels(residual), -40.0);
+        // Judge the switch against the high-frequency content of the same
+        // output around it: the steady span before the change, the transition
+        // span (100 ms, twenty smoothing time constants), and the settled span
+        // after it. A click is energy that only the transition adds, so the
+        // transition peak may not exceed the larger of the two steady spans
+        // by more than 1 dB, and never needs to stay below -40 dBFS when an
+        // effect's own harmonics already exceed it.
+        constexpr std::size_t kSteadySamples = 1024;
+        constexpr std::size_t kTransitionSamples = 4800;
+        const auto beforeDb = test::decibels(test::residualPeakAbove(
+            output.left, kSampleRate, 4000.0, kChangeSample - kSteadySamples, kChangeSample));
+        const auto transitionDb = test::decibels(test::residualPeakAbove(
+            output.left, kSampleRate, 4000.0, kChangeSample, kChangeSample + kTransitionSamples));
+        const auto afterDb = test::decibels(test::residualPeakAbove(
+            output.left, kSampleRate, 4000.0, kChangeSample + kTransitionSamples,
+            kChangeSample + kTransitionSamples + kSteadySamples));
+        EXPECT_LE(transitionDb, std::max(-40.0, std::max(beforeDb, afterDb) + 1.0));
     }
 }
 
@@ -209,9 +281,7 @@ TEST(InternalEffectSmokeTest, CrossfadesBypassTogglesToDryAndBack) {
         const auto change = audibleChange(type);
         auto values = test::defaultValues(type);
         values[test::parameterIndex(type, change.id)] = change.value;
-        const auto input = type.kind == InternalEffectKindSpec::utility
-                               ? test::antiPhaseSine(kLength, kSampleRate, 1000.0, 0.5)
-                               : test::sine(kLength, kSampleRate, 1000.0, 0.5);
+        const auto input = switchingInput(type, kLength);
         auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize, values);
         StereoBuffer output(kLength);
         constexpr std::size_t kChunk = 256;
@@ -245,9 +315,42 @@ TEST(InternalEffectSmokeTest, CrossfadesBypassTogglesToDryAndBack) {
             wetDifference =
                 std::max(wetDifference, std::abs(output.left[index] - input.left[index - latency]));
         EXPECT_GT(wetDifference, 0.05f);
-        const auto residual =
-            test::residualPeakAbove(output.left, kSampleRate, 4000.0, kBypassSample, kLength);
-        EXPECT_LT(test::decibels(residual), -40.0);
+        // The ideal transition blends the steady wet output and the delayed
+        // dry input along the 15 ms bypass crossfade; only a click in the
+        // actual output leaves a high-frequency residual against it.
+        const auto wet = renderSteady(type, values, input);
+        const auto dry = delayedBy(input, latency);
+        StereoBuffer ideal(kLength);
+        const auto fadeSamples = 0.015 * kSampleRate;
+        for (std::size_t index = 0; index < kLength; ++index) {
+            double progress = 0.0;
+            const StereoBuffer* from = &wet;
+            const StereoBuffer* to = &wet;
+            if (index >= kBypassSample && index < kUnbypassSample) {
+                from = &wet;
+                to = &dry;
+                progress = std::min(1.0, static_cast<double>(index - kBypassSample) / fadeSamples);
+            } else if (index >= kUnbypassSample) {
+                from = &dry;
+                to = &wet;
+                progress =
+                    std::min(1.0, static_cast<double>(index - kUnbypassSample) / fadeSamples);
+            }
+            ideal.left[index] = static_cast<float>(
+                static_cast<double>(from->left[index]) +
+                (static_cast<double>(to->left[index]) - from->left[index]) * progress);
+            ideal.right[index] = static_cast<float>(
+                static_cast<double>(from->right[index]) +
+                (static_cast<double>(to->right[index]) - from->right[index]) * progress);
+        }
+        const auto difference = differenceOf(output, ideal);
+        const auto residualIn =
+            test::residualPeakAbove(difference.left, kSampleRate, 4000.0, kBypassSample,
+                                    std::min(kLength, kBypassSample + 4800));
+        const auto residualOut =
+            test::residualPeakAbove(difference.left, kSampleRate, 4000.0, kUnbypassSample,
+                                    std::min(kLength, kUnbypassSample + 4800));
+        EXPECT_LT(test::decibels(std::max(residualIn, residualOut)), -40.0);
     }
 }
 

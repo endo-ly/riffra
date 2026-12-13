@@ -22,21 +22,26 @@ enum class InternalEffectKind {
     delay,
     phaser,
     flanger,
+    clipper,
+    saturator,
+    bitcrusher,
+    reverb,
+    chorus,
 };
 
-/// Detection and gain law of the compressor.
-enum class CompressorMode { clean };
+/// Mode of a mode-carrying family; `none` for a family without modes.
+enum class InternalEffectMode { none, clean, character, tape, drive, wavefold, plate, ambient };
 
 /// Catalog identity of one internal effect. A mode selects a catalog whose
 /// parameters differ from its siblings.
 struct InternalEffectType final {
     InternalEffectKind kind = InternalEffectKind::eq;
-    CompressorMode mode = CompressorMode::clean;
+    InternalEffectMode mode = InternalEffectMode::none;
     bool operator==(const InternalEffectType&) const = default;
 };
 
 /// Physical unit of one parameter.
-enum class ParameterUnit { hz, db, ms, percent, ratio, q, discrete, boolean, degrees };
+enum class ParameterUnit { hz, db, ms, percent, ratio, q, discrete, boolean, degrees, bits };
 
 /// Mapping between a physical value and the 0..=1 automation value.
 enum class ParameterCurve { linear, log2, discrete };
@@ -109,6 +114,16 @@ inline constexpr std::array<InternalParameterSpec, 10> compressorCleanParameters
     {"knee_db", "Knee", ParameterUnit::db, 0.0, 24.0, 6.0, ParameterCurve::linear, 0, {}, true},
     {"sc_hpf_hz", "Sidechain HPF", ParameterUnit::hz, 20.0, 500.0, 20.0, ParameterCurve::log2, 0, {}, true},
     {"makeup_db", "Makeup", ParameterUnit::db, -12.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Compressor parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 6> compressorCharacterParameters {{
+    {"pressure", "Pressure", ParameterUnit::percent, 0.0, 100.0, 35.0, ParameterCurve::linear, 0, {}, true},
+    {"speed", "Speed", ParameterUnit::percent, 0.0, 100.0, 25.0, ParameterCurve::linear, 0, {}, true},
+    {"mewiness", "Mewiness", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"paw_claw", "Paw Claw", ParameterUnit::percent, -100.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
     {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
@@ -197,23 +212,114 @@ inline constexpr std::array<InternalParameterSpec, 9> flangerParameters {{
     {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
 }};
 
+/// Clipper parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 5> clipperParameters {{
+    {"boost_db", "Boost", ParameterUnit::db, 0.0, 18.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"ceiling_db", "Ceiling", ParameterUnit::db, -12.0, 0.0, -0.5, ParameterCurve::linear, 0, {}, true},
+    {"clip_mode", "Clip Mode", ParameterUnit::discrete, 0.0, 7.0, 0.0, ParameterCurve::discrete, 8, {}, false},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Saturator parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 10> saturatorTapeParameters {{
+    {"drive_db", "Drive", ParameterUnit::db, -12.0, 12.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"tilt", "Tilt", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"shape", "Shape", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"flutter", "Flutter", ParameterUnit::percent, 0.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"flutter_speed", "Flutter Speed", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"bias", "Bias", ParameterUnit::percent, -100.0, 100.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"head_bump", "Head Bump", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"head_bump_hz", "Head Bump Frequency", ParameterUnit::hz, 25.0, 200.0, 68.75, ParameterCurve::log2, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Saturator parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 3> saturatorDriveParameters {{
+    {"drive", "Drive", ParameterUnit::percent, 0.0, 100.0, 30.0, ParameterCurve::linear, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Saturator Stages in label order.
+inline constexpr std::array<double, 9> saturatorWavefoldStagesChoiceValues {{0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0}};
+/// Saturator parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 5> saturatorWavefoldParameters {{
+    {"drive_db", "Drive", ParameterUnit::db, 0.0, 20.0, 0.0, ParameterCurve::linear, 0, {}, true},
+    {"stages", "Stages", ParameterUnit::discrete, 0.0, 8.0, 0.0, ParameterCurve::discrete, 9, saturatorWavefoldStagesChoiceValues, false},
+    {"threshold", "Threshold", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Bitcrusher parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 4> bitcrusherParameters {{
+    {"rate_hz", "Rate", ParameterUnit::hz, 50.0, 44100.0, 44100.0, ParameterCurve::log2, 0, {}, true},
+    {"bits", "Bits", ParameterUnit::bits, 1.0, 16.0, 16.0, ParameterCurve::linear, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Reverb parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 6> reverbPlateParameters {{
+    {"pre_delay_ms", "Pre-Delay", ParameterUnit::ms, 0.0, 250.0, 15.0, ParameterCurve::linear, 0, {}, true},
+    {"decay", "Decay", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"hp_hz", "HPF", ParameterUnit::hz, 20.0, 2000.0, 120.0, ParameterCurve::log2, 0, {}, true},
+    {"lp_hz", "LPF", ParameterUnit::hz, 500.0, 20000.0, 8000.0, ParameterCurve::log2, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 25.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Reverb parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 10> reverbAmbientParameters {{
+    {"pre_delay_ms", "Pre-Delay", ParameterUnit::ms, 0.0, 250.0, 20.0, ParameterCurve::linear, 0, {}, true},
+    {"replace", "Replace", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"brightness", "Brightness", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"detune", "Detune", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"derez", "Derez", ParameterUnit::percent, 0.0, 100.0, 100.0, ParameterCurve::linear, 0, {}, true},
+    {"bigness", "Bigness", ParameterUnit::percent, 0.0, 100.0, 80.0, ParameterCurve::linear, 0, {}, true},
+    {"hp_hz", "HPF", ParameterUnit::hz, 20.0, 2000.0, 120.0, ParameterCurve::log2, 0, {}, true},
+    {"lp_hz", "LPF", ParameterUnit::hz, 500.0, 20000.0, 8000.0, ParameterCurve::log2, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 30.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
+/// Chorus parameters in projection index order.
+inline constexpr std::array<InternalParameterSpec, 4> chorusParameters {{
+    {"rate_hz", "Rate", ParameterUnit::hz, 0.05, 5.0, 0.4, ParameterCurve::log2, 0, {}, true},
+    {"depth_ms", "Depth", ParameterUnit::ms, 0.5, 15.0, 3.5, ParameterCurve::log2, 0, {}, true},
+    {"mix", "Mix", ParameterUnit::percent, 0.0, 100.0, 50.0, ParameterCurve::linear, 0, {}, true},
+    {"output_db", "Output", ParameterUnit::db, -24.0, 24.0, 0.0, ParameterCurve::linear, 0, {}, true},
+}};
+
 /// One internal effect with its parameter table in projection index order.
 struct InternalEffectSpec final {
     InternalEffectType type;
+    std::string_view identifier;
     std::string_view displayName;
     bool supportsSidechain = false;
     std::span<const InternalParameterSpec> parameters;
 };
 
-inline constexpr std::array<InternalEffectSpec, 8> internalEffectCatalog{{
-    {{InternalEffectKind::eq, CompressorMode::clean}, "EQ", false, eqParameters},
-    {{InternalEffectKind::compressor, CompressorMode::clean}, "Compressor", true, compressorCleanParameters},
-    {{InternalEffectKind::utility, CompressorMode::clean}, "Utility", false, utilityParameters},
-    {{InternalEffectKind::transient_shaper, CompressorMode::clean}, "Transient Shaper", false, transientShaperParameters},
-    {{InternalEffectKind::filter, CompressorMode::clean}, "Filter", false, filterParameters},
-    {{InternalEffectKind::delay, CompressorMode::clean}, "Delay", false, delayParameters},
-    {{InternalEffectKind::phaser, CompressorMode::clean}, "Phaser", false, phaserParameters},
-    {{InternalEffectKind::flanger, CompressorMode::clean}, "Flanger", false, flangerParameters},
+inline constexpr std::array<InternalEffectSpec, 17> internalEffectCatalog{{
+    {{InternalEffectKind::eq, InternalEffectMode::none}, "eq", "EQ", false, eqParameters},
+    {{InternalEffectKind::compressor, InternalEffectMode::clean}, "compressor:clean", "Compressor", true, compressorCleanParameters},
+    {{InternalEffectKind::compressor, InternalEffectMode::character}, "compressor:character", "Compressor", false, compressorCharacterParameters},
+    {{InternalEffectKind::utility, InternalEffectMode::none}, "utility", "Utility", false, utilityParameters},
+    {{InternalEffectKind::transient_shaper, InternalEffectMode::none}, "transient_shaper", "Transient Shaper", false, transientShaperParameters},
+    {{InternalEffectKind::filter, InternalEffectMode::none}, "filter", "Filter", false, filterParameters},
+    {{InternalEffectKind::delay, InternalEffectMode::none}, "delay", "Delay", false, delayParameters},
+    {{InternalEffectKind::phaser, InternalEffectMode::none}, "phaser", "Phaser", false, phaserParameters},
+    {{InternalEffectKind::flanger, InternalEffectMode::none}, "flanger", "Flanger", false, flangerParameters},
+    {{InternalEffectKind::clipper, InternalEffectMode::none}, "clipper", "Clipper", false, clipperParameters},
+    {{InternalEffectKind::saturator, InternalEffectMode::tape}, "saturator:tape", "Saturator", false, saturatorTapeParameters},
+    {{InternalEffectKind::saturator, InternalEffectMode::drive}, "saturator:drive", "Saturator", false, saturatorDriveParameters},
+    {{InternalEffectKind::saturator, InternalEffectMode::wavefold}, "saturator:wavefold", "Saturator", false, saturatorWavefoldParameters},
+    {{InternalEffectKind::bitcrusher, InternalEffectMode::none}, "bitcrusher", "Bitcrusher", false, bitcrusherParameters},
+    {{InternalEffectKind::reverb, InternalEffectMode::plate}, "reverb:plate", "Reverb", false, reverbPlateParameters},
+    {{InternalEffectKind::reverb, InternalEffectMode::ambient}, "reverb:ambient", "Reverb", false, reverbAmbientParameters},
+    {{InternalEffectKind::chorus, InternalEffectMode::none}, "chorus", "Chorus", false, chorusParameters},
 }};
 
 /// Returns the catalog entry of one effect identity, or `nullptr` when the

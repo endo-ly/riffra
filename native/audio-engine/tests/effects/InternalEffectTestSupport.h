@@ -49,8 +49,48 @@ namespace riffra::effects::test {
         case InternalEffectKind::flanger:
             projected.kind = InternalEffectKindSpec::flanger;
             break;
+        case InternalEffectKind::clipper:
+            projected.kind = InternalEffectKindSpec::clipper;
+            break;
+        case InternalEffectKind::saturator:
+            projected.kind = InternalEffectKindSpec::saturator;
+            break;
+        case InternalEffectKind::bitcrusher:
+            projected.kind = InternalEffectKindSpec::bitcrusher;
+            break;
+        case InternalEffectKind::reverb:
+            projected.kind = InternalEffectKindSpec::reverb;
+            break;
+        case InternalEffectKind::chorus:
+            projected.kind = InternalEffectKindSpec::chorus;
+            break;
     }
-    projected.mode = CompressorModeSpec::clean;
+    switch (type.mode) {
+        case InternalEffectMode::none:
+            projected.mode = InternalEffectModeSpec::none;
+            break;
+        case InternalEffectMode::clean:
+            projected.mode = InternalEffectModeSpec::clean;
+            break;
+        case InternalEffectMode::character:
+            projected.mode = InternalEffectModeSpec::character;
+            break;
+        case InternalEffectMode::tape:
+            projected.mode = InternalEffectModeSpec::tape;
+            break;
+        case InternalEffectMode::drive:
+            projected.mode = InternalEffectModeSpec::drive;
+            break;
+        case InternalEffectMode::wavefold:
+            projected.mode = InternalEffectModeSpec::wavefold;
+            break;
+        case InternalEffectMode::plate:
+            projected.mode = InternalEffectModeSpec::plate;
+            break;
+        case InternalEffectMode::ambient:
+            projected.mode = InternalEffectModeSpec::ambient;
+            break;
+    }
     return projected;
 }
 
@@ -62,31 +102,18 @@ namespace riffra::effects::test {
     return types;
 }
 
-/// Catalog identity of one catalog kind, in projection form.
+/// Default catalog identity of one catalog kind, in projection form: the
+/// first catalog entry of the kind.
 [[nodiscard]] inline InternalEffectTypeSpec effectType(const InternalEffectKind kind) {
-    return projectedType({kind, CompressorMode::clean});
+    for (const auto& spec : internalEffectCatalog)
+        if (spec.type.kind == kind) return projectedType(spec.type);
+    jassert(false);
+    return {};
 }
 
 [[nodiscard]] inline std::string effectName(const InternalEffectTypeSpec& type) {
-    switch (type.kind) {
-        case InternalEffectKindSpec::eq:
-            return "eq";
-        case InternalEffectKindSpec::compressor:
-            return "compressor";
-        case InternalEffectKindSpec::utility:
-            return "utility";
-        case InternalEffectKindSpec::transient_shaper:
-            return "transient_shaper";
-        case InternalEffectKindSpec::filter:
-            return "filter";
-        case InternalEffectKindSpec::delay:
-            return "delay";
-        case InternalEffectKindSpec::phaser:
-            return "phaser";
-        case InternalEffectKindSpec::flanger:
-            return "flanger";
-    }
-    return {};
+    const auto* spec = findProjectedEffectSpec(type);
+    return spec != nullptr ? std::string(spec->identifier) : std::string{};
 }
 
 [[nodiscard]] inline const InternalEffectSpec& effectSpec(const InternalEffectTypeSpec& type) {

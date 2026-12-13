@@ -617,12 +617,21 @@ instruments:
             sc_hpf_hz: 100
             makeup_db: 2.0
             mix: 85
+      - id: vocal-tape
+        native:
+          type: saturator
+          mode: tape
+          params: { drive_db: 3.0, head_bump_hz: 60 }
+      - id: vocal-clip
+        native:
+          type: clipper
+          params: { boost_db: 4.5, ceiling_db: -0.3, clip_mode: normal }
 ```
 
 Bus と Master では `mix.buses.<id>.effects` と `mix.master.effects` に同じ形で並べる。
 
 - `vst3` と `native` の同時指定・両方省略はエラー。
-- `native` は `type`、任意の `mode`、任意の `params` を持つ。`type` は `eq`・`compressor`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`。モードを持つのは `compressor` だけで、`mode` は `clean`（省略時 `clean`）を受理し、モードを持たないエフェクトへの `mode` 指定はエラー。
+- `native` は `type`、任意の `mode`、任意の `params` を持つ。`type` は `eq`・`compressor`・`utility`・`transient_shaper`・`filter`・`delay`・`phaser`・`flanger`・`clipper`・`saturator`・`bitcrusher`・`reverb`・`chorus`。モードを持つのは `compressor`（`clean`／`character`、省略時 `clean`）・`saturator`（`tape`／`drive`／`wavefold`、省略時 `tape`）・`reverb`（`plate`／`ambient`、省略時 `plate`）だけで、モードを持たないエフェクトへの `mode` 指定はエラー。書き出しでは、モードを持つ3種には常に `mode` を明示する。
 - `params` は安定パラメータ ID から物理値への対応。省略したパラメータはカタログの既定値になる（`eq` の既定値は完全なフラット）。未定義の ID、型不一致、非有限値、範囲外の数値、未登録の離散ラベルはエラー。
 - 内蔵エフェクトの値は物理単位（Hz・dB・ms・%・比率・Q・度）で書く。離散パラメータはラベル文字列で書き（`filter_type: low_pass`、`note_division: 1/8d`）、YAML 数値を書いた場合（`hpf_slope: 24`、`stages: 6`）は同じ表記のラベルとして照合する。
 - `delay` のルーティングは `mode` と区別するため `routing`（`stereo` / `ping_pong`）で指定する。

@@ -59,11 +59,15 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
               "master-state");
     EXPECT_EQ(full.graph.tracks[1].instrument->index(), 1u);
     const auto& internalEffects = full.graph.tracks[2].effects;
-    ASSERT_EQ(internalEffects.size(), 7u);
+    ASSERT_EQ(internalEffects.size(), 16u);
     const auto internalKind = [&internalEffects](const std::size_t index) {
         return std::get<NativeEffectSpec>(internalEffects[index]).effectType.kind;
     };
+    const auto internalMode = [&internalEffects](const std::size_t index) {
+        return std::get<NativeEffectSpec>(internalEffects[index]).effectType.mode;
+    };
     EXPECT_EQ(internalKind(1), InternalEffectKindSpec::compressor);
+    EXPECT_EQ(internalMode(1), InternalEffectModeSpec::clean);
     EXPECT_TRUE(std::get<NativeEffectSpec>(internalEffects[1]).bypassed);
     EXPECT_EQ(std::get<NativeEffectSpec>(internalEffects[1]).parameterValues.size(), 10u);
     EXPECT_EQ(internalKind(2), InternalEffectKindSpec::transient_shaper);
@@ -72,8 +76,26 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     EXPECT_TRUE(std::get<NativeEffectSpec>(internalEffects[4]).bypassed);
     EXPECT_EQ(internalKind(5), InternalEffectKindSpec::phaser);
     EXPECT_EQ(internalKind(6), InternalEffectKindSpec::flanger);
+    EXPECT_EQ(internalKind(7), InternalEffectKindSpec::compressor);
+    EXPECT_EQ(internalMode(7), InternalEffectModeSpec::character);
+    EXPECT_EQ(internalKind(8), InternalEffectKindSpec::clipper);
+    EXPECT_EQ(internalKind(9), InternalEffectKindSpec::saturator);
+    EXPECT_EQ(internalMode(9), InternalEffectModeSpec::tape);
+    EXPECT_EQ(internalKind(10), InternalEffectKindSpec::saturator);
+    EXPECT_EQ(internalMode(10), InternalEffectModeSpec::drive);
+    EXPECT_EQ(internalKind(11), InternalEffectKindSpec::saturator);
+    EXPECT_EQ(internalMode(11), InternalEffectModeSpec::wavefold);
+    EXPECT_EQ(internalKind(12), InternalEffectKindSpec::bitcrusher);
+    EXPECT_EQ(internalKind(13), InternalEffectKindSpec::reverb);
+    EXPECT_EQ(internalMode(13), InternalEffectModeSpec::plate);
+    EXPECT_EQ(internalKind(14), InternalEffectKindSpec::reverb);
+    EXPECT_EQ(internalMode(14), InternalEffectModeSpec::ambient);
+    EXPECT_EQ(internalKind(15), InternalEffectKindSpec::chorus);
     EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[4]), "internal:delay");
     EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[1]), "internal:compressor:clean");
+    EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[7]), "internal:compressor:character");
+    EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[9]), "internal:saturator:tape");
+    EXPECT_EQ(effectDeviceDiagnosticPath(internalEffects[14]), "internal:reverb:ambient");
     EXPECT_EQ(full.graph.tracks[0].kind, TrackKindSpec::audio);
     EXPECT_EQ(full.graph.tracks[1].kind, TrackKindSpec::instrument);
     EXPECT_TRUE(full.graph.tracks[0].monitorInput);

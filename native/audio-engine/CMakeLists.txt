@@ -78,6 +78,29 @@ add_custom_target(riffra-runtime-sidecars ALL
   DEPENDS riffra-audio riffra-plugin-scan riffra-render sonalloy::cli
 )
 
+# The distributed THIRD_PARTY_NOTICES.md joins the staged Sonalloy notices
+# with the repository-root notices (Airwindows algorithms), so both ride in
+# the one file the Tauri bundle and the headless resources ship.
+set(RIFFRA_THIRD_PARTY_NOTICES
+  "${CMAKE_CURRENT_BINARY_DIR}/riffra-third-party-notices/THIRD_PARTY_NOTICES.md")
+add_custom_command(
+  OUTPUT "${RIFFRA_THIRD_PARTY_NOTICES}"
+  COMMAND "${CMAKE_COMMAND}"
+          "-DSONALLOY_NOTICES=${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/THIRD_PARTY_NOTICES.md"
+          "-DRIFFRA_NOTICES=${CMAKE_CURRENT_SOURCE_DIR}/../../THIRD_PARTY_NOTICES.md"
+          "-DOUTPUT=${RIFFRA_THIRD_PARTY_NOTICES}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/merge-third-party-notices.cmake"
+  DEPENDS "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/THIRD_PARTY_NOTICES.md"
+          "${CMAKE_CURRENT_SOURCE_DIR}/../../THIRD_PARTY_NOTICES.md"
+          "${CMAKE_CURRENT_SOURCE_DIR}/cmake/merge-third-party-notices.cmake"
+  VERBATIM
+)
+add_custom_target(riffra-third-party-notices ALL
+  DEPENDS "${RIFFRA_THIRD_PARTY_NOTICES}"
+)
+add_dependencies(riffra-third-party-notices riffra-builtin-resource-stage)
+add_dependencies(riffra-runtime-sidecars riffra-third-party-notices)
+
 add_library(riffra-engine-core STATIC)
 add_library(riffra-serve-core STATIC)
 
@@ -130,6 +153,25 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/TransientShaperProcessor.h
   src/effects/UtilityProcessor.cpp
   src/effects/UtilityProcessor.h
+  src/effects/airwindows/AirwindowsCommon.h
+  src/effects/airwindows/AmbientReverbProcessor.cpp
+  src/effects/airwindows/AmbientReverbProcessor.h
+  src/effects/airwindows/BitcrusherProcessor.cpp
+  src/effects/airwindows/BitcrusherProcessor.h
+  src/effects/airwindows/CharacterCompressorProcessor.cpp
+  src/effects/airwindows/CharacterCompressorProcessor.h
+  src/effects/airwindows/ChorusProcessor.cpp
+  src/effects/airwindows/ChorusProcessor.h
+  src/effects/airwindows/ClipperProcessor.cpp
+  src/effects/airwindows/ClipperProcessor.h
+  src/effects/airwindows/DriveSaturatorProcessor.cpp
+  src/effects/airwindows/DriveSaturatorProcessor.h
+  src/effects/airwindows/PlateReverbProcessor.cpp
+  src/effects/airwindows/PlateReverbProcessor.h
+  src/effects/airwindows/TapeSaturatorProcessor.cpp
+  src/effects/airwindows/TapeSaturatorProcessor.h
+  src/effects/airwindows/WavefoldSaturatorProcessor.cpp
+  src/effects/airwindows/WavefoldSaturatorProcessor.h
   src/plugins/FaultInjection.cpp
   src/plugins/FaultInjection.h
   src/plugins/CrashBreadcrumb.cpp
@@ -558,7 +600,12 @@ if(BUILD_TESTING)
     tests/contract/SidecarContractTest.cpp
     tests/contract/SidecarMessageFixtureTest.cpp
     tests/device/AudioDeviceControllerTest.cpp
+    tests/effects/AmbientReverbProcessorTest.cpp
+    tests/effects/BitcrusherProcessorTest.cpp
+    tests/effects/ChorusProcessorTest.cpp
+    tests/effects/ClipperProcessorTest.cpp
     tests/effects/CompressorProcessorTest.cpp
+    tests/effects/DriveSaturatorProcessorTest.cpp
     tests/effects/DelayProcessorTest.cpp
     tests/effects/EqProcessorTest.cpp
     tests/effects/FilterProcessorTest.cpp
@@ -566,9 +613,13 @@ if(BUILD_TESTING)
     tests/effects/InternalDspPrimitivesTest.cpp
     tests/effects/InternalEffectIntegrationTest.cpp
     tests/effects/InternalEffectSmokeTest.cpp
+    tests/effects/CharacterCompressorProcessorTest.cpp
     tests/effects/PhaserProcessorTest.cpp
+    tests/effects/PlateReverbProcessorTest.cpp
+    tests/effects/TapeSaturatorProcessorTest.cpp
     tests/effects/TransientShaperProcessorTest.cpp
     tests/effects/UtilityProcessorTest.cpp
+    tests/effects/WavefoldSaturatorProcessorTest.cpp
     tests/device/AudioDeviceServiceTest.cpp
     tests/device/MidiInputServiceTest.cpp
     tests/instruments/SonalloyInstrumentRuntimeTest.cpp
@@ -759,7 +810,7 @@ if(RIFFRA_HEADLESS_RESOURCES_DESTINATION)
   )
 endif()
 install(FILES
-    "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/THIRD_PARTY_NOTICES.md"
+    "${RIFFRA_THIRD_PARTY_NOTICES}"
     "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/LICENSE-MIT"
     "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/LICENSE-APACHE"
     DESTINATION "apps/desktop/src-tauri/resources"
@@ -767,7 +818,7 @@ install(FILES
 )
 if(RIFFRA_HEADLESS_RESOURCES_DESTINATION)
   install(FILES
-      "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/THIRD_PARTY_NOTICES.md"
+      "${RIFFRA_THIRD_PARTY_NOTICES}"
       "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/LICENSE-MIT"
       "${RIFFRA_BUILTIN_RESOURCE_STAGE_ROOT}/LICENSE-APACHE"
       DESTINATION "${RIFFRA_HEADLESS_RESOURCES_DESTINATION}/riffra-resources"

@@ -5,11 +5,13 @@ import type {
   AutomationLane,
   DeviceParameterInfo,
   EffectOwner,
+  InternalEffectType,
   InternalParamValue,
 } from '@/model/generated';
 import { useSession, useSessionContext } from '@/session/session-context';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { DeviceSidechainEditor } from './DeviceSidechainEditor';
+import { NativeEffectModeSelect } from './NativeEffectModeSelect';
 import { NativeParameterList } from './NativeParameterControls';
 import { useNativeEffectDetails } from './hooks/useNativeEffectDetails';
 import styles from './Devices.module.css';
@@ -18,6 +20,7 @@ interface NativeEffectParameterEditorProps {
   owner: EffectOwner;
   deviceId: string;
   name: string;
+  effectType: InternalEffectType;
   /** Committed parameter map; the catalog list is re-read when it changes. */
   sourceParams: Readonly<Record<string, InternalParamValue>>;
   automationLanes: AutomationLane[];
@@ -51,6 +54,9 @@ export function NativeEffectParameterEditor(props: NativeEffectParameterEditorPr
       api.setDeviceParameter(props.owner, props.deviceId, parameter.index, normalizedValue),
     );
   };
+  const selectMode = (effectType: InternalEffectType) => {
+    void mutate(() => api.setNativeEffectParams(props.owner, props.deviceId, {}, effectType));
+  };
   return (
     <section
       className={styles.details}
@@ -59,6 +65,11 @@ export function NativeEffectParameterEditor(props: NativeEffectParameterEditorPr
     >
       <header className={styles.detailsHeader}>
         <strong>{props.name}</strong>
+        <NativeEffectModeSelect
+          effectType={props.effectType}
+          disabled={disabled}
+          onChange={selectMode}
+        />
         <span className={styles.notice}>Native effect</span>
       </header>
       {loading && (
