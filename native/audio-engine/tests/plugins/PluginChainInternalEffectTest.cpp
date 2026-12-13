@@ -18,11 +18,11 @@ using effects::test::nativeEffect;
 using effects::test::projectedType;
 
 InternalEffectTypeSpec eqType() {
-    return projectedType({effects::InternalEffectKind::eq, effects::CompressorMode::clean});
+    return projectedType({effects::InternalEffectKind::eq, effects::InternalEffectMode::none});
 }
 
 InternalEffectTypeSpec utilityType() {
-    return projectedType({effects::InternalEffectKind::utility, effects::CompressorMode::clean});
+    return projectedType({effects::InternalEffectKind::utility, effects::InternalEffectMode::none});
 }
 
 Vst3EffectSpec pluginDevice(const juce::String& id) {
@@ -158,8 +158,8 @@ TEST(PluginChainInternalEffectTest, AdoptsAProjectionWithoutReloadingAnything) {
 
 TEST(PluginChainInternalEffectTest, PreparesASidechainInputForANativeCompressor) {
     // Arrange
-    const auto compressorType =
-        projectedType({effects::InternalEffectKind::compressor, effects::CompressorMode::clean});
+    const auto compressorType = projectedType(
+        {effects::InternalEffectKind::compressor, effects::InternalEffectMode::clean});
     PluginChain chain;
     juce::String error;
     const SidechainSendSpec send{

@@ -130,6 +130,25 @@ target_sources(riffra-engine-core PRIVATE
   src/effects/TransientShaperProcessor.h
   src/effects/UtilityProcessor.cpp
   src/effects/UtilityProcessor.h
+  src/effects/airwindows/AirwindowsCommon.h
+  src/effects/airwindows/AmbientReverbProcessor.cpp
+  src/effects/airwindows/AmbientReverbProcessor.h
+  src/effects/airwindows/BitcrusherProcessor.cpp
+  src/effects/airwindows/BitcrusherProcessor.h
+  src/effects/airwindows/CharacterCompressorProcessor.cpp
+  src/effects/airwindows/CharacterCompressorProcessor.h
+  src/effects/airwindows/ChorusProcessor.cpp
+  src/effects/airwindows/ChorusProcessor.h
+  src/effects/airwindows/ClipperProcessor.cpp
+  src/effects/airwindows/ClipperProcessor.h
+  src/effects/airwindows/DriveSaturatorProcessor.cpp
+  src/effects/airwindows/DriveSaturatorProcessor.h
+  src/effects/airwindows/PlateReverbProcessor.cpp
+  src/effects/airwindows/PlateReverbProcessor.h
+  src/effects/airwindows/TapeSaturatorProcessor.cpp
+  src/effects/airwindows/TapeSaturatorProcessor.h
+  src/effects/airwindows/WavefoldSaturatorProcessor.cpp
+  src/effects/airwindows/WavefoldSaturatorProcessor.h
   src/plugins/FaultInjection.cpp
   src/plugins/FaultInjection.h
   src/plugins/CrashBreadcrumb.cpp
@@ -558,7 +577,12 @@ if(BUILD_TESTING)
     tests/contract/SidecarContractTest.cpp
     tests/contract/SidecarMessageFixtureTest.cpp
     tests/device/AudioDeviceControllerTest.cpp
+    tests/effects/AmbientReverbProcessorTest.cpp
+    tests/effects/BitcrusherProcessorTest.cpp
+    tests/effects/ChorusProcessorTest.cpp
+    tests/effects/ClipperProcessorTest.cpp
     tests/effects/CompressorProcessorTest.cpp
+    tests/effects/DriveSaturatorProcessorTest.cpp
     tests/effects/DelayProcessorTest.cpp
     tests/effects/EqProcessorTest.cpp
     tests/effects/FilterProcessorTest.cpp
@@ -566,9 +590,13 @@ if(BUILD_TESTING)
     tests/effects/InternalDspPrimitivesTest.cpp
     tests/effects/InternalEffectIntegrationTest.cpp
     tests/effects/InternalEffectSmokeTest.cpp
+    tests/effects/CharacterCompressorProcessorTest.cpp
     tests/effects/PhaserProcessorTest.cpp
+    tests/effects/PlateReverbProcessorTest.cpp
+    tests/effects/TapeSaturatorProcessorTest.cpp
     tests/effects/TransientShaperProcessorTest.cpp
     tests/effects/UtilityProcessorTest.cpp
+    tests/effects/WavefoldSaturatorProcessorTest.cpp
     tests/device/AudioDeviceServiceTest.cpp
     tests/device/MidiInputServiceTest.cpp
     tests/instruments/SonalloyInstrumentRuntimeTest.cpp

@@ -241,20 +241,41 @@ bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
     juce::String kind;
     ContractReader tagReader(value, path, {"kind"}, error);
     if (!tagReader.string("kind", kind)) return false;
-    if (kind == "compressor") {
-        ContractReader reader(value, path, {"kind", "mode"}, error);
-        juce::String ignoredKind;
-        juce::String mode;
-        if (!reader.string("kind", ignoredKind) || !reader.string("mode", mode) || !reader.finish())
-            return false;
-        if (mode != "clean") return fail(error, child(path, "mode"), unknownValue(mode));
-        output.kind = InternalEffectKindSpec::compressor;
-        output.mode = CompressorModeSpec::clean;
-        return true;
-    }
+    const auto acceptMode =
+        [&](const InternalEffectKindSpec decoded,
+            std::initializer_list<std::pair<const char*, InternalEffectModeSpec>> modes) {
+            ContractReader reader(value, path, {"kind", "mode"}, error);
+            juce::String ignoredKind;
+            juce::String mode;
+            if (!reader.string("kind", ignoredKind) || !reader.string("mode", mode) ||
+                !reader.finish())
+                return false;
+            for (const auto& [name, mapped] : modes) {
+                if (mode == name) {
+                    output.kind = decoded;
+                    output.mode = mapped;
+                    return true;
+                }
+            }
+            return fail(error, child(path, "mode"), unknownValue(mode));
+        };
+    if (kind == "compressor")
+        return acceptMode(InternalEffectKindSpec::compressor,
+                          {{"clean", InternalEffectModeSpec::clean},
+                           {"character", InternalEffectModeSpec::character}});
+    if (kind == "saturator")
+        return acceptMode(InternalEffectKindSpec::saturator,
+                          {{"tape", InternalEffectModeSpec::tape},
+                           {"drive", InternalEffectModeSpec::drive},
+                           {"wavefold", InternalEffectModeSpec::wavefold}});
+    if (kind == "reverb")
+        return acceptMode(InternalEffectKindSpec::reverb,
+                          {{"plate", InternalEffectModeSpec::plate},
+                           {"ambient", InternalEffectModeSpec::ambient}});
     const auto acceptModeLess = [&](const InternalEffectKindSpec decoded) {
         if (!tagReader.finish()) return false;
         output.kind = decoded;
+        output.mode = InternalEffectModeSpec::none;
         return true;
     };
     if (kind == "eq") return acceptModeLess(InternalEffectKindSpec::eq);
@@ -264,6 +285,9 @@ bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
     if (kind == "delay") return acceptModeLess(InternalEffectKindSpec::delay);
     if (kind == "phaser") return acceptModeLess(InternalEffectKindSpec::phaser);
     if (kind == "flanger") return acceptModeLess(InternalEffectKindSpec::flanger);
+    if (kind == "clipper") return acceptModeLess(InternalEffectKindSpec::clipper);
+    if (kind == "bitcrusher") return acceptModeLess(InternalEffectKindSpec::bitcrusher);
+    if (kind == "chorus") return acceptModeLess(InternalEffectKindSpec::chorus);
     return fail(error, child(path, "kind"), unknownValue(kind));
 }
 

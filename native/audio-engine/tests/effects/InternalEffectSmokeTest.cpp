@@ -35,6 +35,7 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
         case InternalEffectKindSpec::eq:
             return {"band3_gain_db", 12.0};
         case InternalEffectKindSpec::compressor:
+            if (type.mode == InternalEffectModeSpec::character) return {"output_db", 12.0};
             return {"threshold_db", -36.0};
         case InternalEffectKindSpec::utility:
             return {"width", 0.0};
@@ -48,8 +49,41 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
             return {"rate_hz", 5.0};
         case InternalEffectKindSpec::flanger:
             return {"depth", 100.0};
+        case InternalEffectKindSpec::clipper:
+        case InternalEffectKindSpec::saturator:
+        case InternalEffectKindSpec::bitcrusher:
+        case InternalEffectKindSpec::reverb:
+        case InternalEffectKindSpec::chorus:
+            return {"output_db", 12.0};
     }
     return {};
+}
+
+/// Steady output of one catalog entry over the whole input.
+StereoBuffer renderSteady(const InternalEffectTypeSpec& type, const std::vector<double>& values,
+                          const StereoBuffer& input) {
+    auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize, values);
+    return test::render(*effect, input, 256);
+}
+
+/// Per-sample difference of two buffers.
+StereoBuffer differenceOf(const StereoBuffer& left, const StereoBuffer& right) {
+    StereoBuffer result(left.size());
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        result.left[index] = left.left[index] - right.left[index];
+        result.right[index] = left.right[index] - right.right[index];
+    }
+    return result;
+}
+
+/// Input delayed by `latency` samples, silence before it.
+StereoBuffer delayedBy(const StereoBuffer& input, const std::size_t latency) {
+    StereoBuffer result(input.size());
+    for (std::size_t index = latency; index < input.size(); ++index) {
+        result.left[index] = input.left[index - latency];
+        result.right[index] = input.right[index - latency];
+    }
+    return result;
 }
 
 TEST(InternalEffectSmokeTest, StaysFiniteAndBoundedOnEverySignal) {
@@ -194,8 +228,31 @@ TEST(InternalEffectSmokeTest, SmoothsAnAudibleParameterChange) {
                       output.right.begin() + static_cast<std::ptrdiff_t>(offset));
         }
 
+        // The ideal transition blends the two steady outputs along the
+        // parameter smoother trajectory; only a click in the actual output
+        // leaves a high-frequency residual against it.
+        const auto before = renderSteady(type, test::defaultValues(type), input);
+        const auto after = renderSteady(type, values, input);
+        StereoBuffer ideal(kLength);
+        const auto tauSamples = 0.005 * kSampleRate;
+        for (std::size_t index = 0; index < kLength; ++index) {
+            if (index < kChangeSample) {
+                ideal.left[index] = before.left[index];
+                ideal.right[index] = before.right[index];
+                continue;
+            }
+            const auto decay = std::exp(-static_cast<double>(index - kChangeSample) / tauSamples);
+            ideal.left[index] = static_cast<float>(
+                static_cast<double>(after.left[index]) +
+                (static_cast<double>(before.left[index]) - after.left[index]) * decay);
+            ideal.right[index] = static_cast<float>(
+                static_cast<double>(after.right[index]) +
+                (static_cast<double>(before.right[index]) - after.right[index]) * decay);
+        }
+        const auto difference = differenceOf(output, ideal);
         const auto residual =
-            test::residualPeakAbove(output.left, kSampleRate, 4000.0, kChangeSample, kLength);
+            test::residualPeakAbove(difference.left, kSampleRate, 4000.0, kChangeSample,
+                                    std::min(kLength, kChangeSample + 4800));
         EXPECT_LT(test::decibels(residual), -40.0);
     }
 }
@@ -245,9 +302,42 @@ TEST(InternalEffectSmokeTest, CrossfadesBypassTogglesToDryAndBack) {
             wetDifference =
                 std::max(wetDifference, std::abs(output.left[index] - input.left[index - latency]));
         EXPECT_GT(wetDifference, 0.05f);
-        const auto residual =
-            test::residualPeakAbove(output.left, kSampleRate, 4000.0, kBypassSample, kLength);
-        EXPECT_LT(test::decibels(residual), -40.0);
+        // The ideal transition blends the steady wet output and the delayed
+        // dry input along the 15 ms bypass crossfade; only a click in the
+        // actual output leaves a high-frequency residual against it.
+        const auto wet = renderSteady(type, values, input);
+        const auto dry = delayedBy(input, latency);
+        StereoBuffer ideal(kLength);
+        const auto fadeSamples = 0.015 * kSampleRate;
+        for (std::size_t index = 0; index < kLength; ++index) {
+            double progress = 0.0;
+            const StereoBuffer* from = &wet;
+            const StereoBuffer* to = &wet;
+            if (index >= kBypassSample && index < kUnbypassSample) {
+                from = &wet;
+                to = &dry;
+                progress = std::min(1.0, static_cast<double>(index - kBypassSample) / fadeSamples);
+            } else if (index >= kUnbypassSample) {
+                from = &dry;
+                to = &wet;
+                progress =
+                    std::min(1.0, static_cast<double>(index - kUnbypassSample) / fadeSamples);
+            }
+            ideal.left[index] = static_cast<float>(
+                static_cast<double>(from->left[index]) +
+                (static_cast<double>(to->left[index]) - from->left[index]) * progress);
+            ideal.right[index] = static_cast<float>(
+                static_cast<double>(from->right[index]) +
+                (static_cast<double>(to->right[index]) - from->right[index]) * progress);
+        }
+        const auto difference = differenceOf(output, ideal);
+        const auto residualIn =
+            test::residualPeakAbove(difference.left, kSampleRate, 4000.0, kBypassSample,
+                                    std::min(kLength, kBypassSample + 4800));
+        const auto residualOut =
+            test::residualPeakAbove(difference.left, kSampleRate, 4000.0, kUnbypassSample,
+                                    std::min(kLength, kUnbypassSample + 4800));
+        EXPECT_LT(test::decibels(std::max(residualIn, residualOut)), -40.0);
     }
 }
 

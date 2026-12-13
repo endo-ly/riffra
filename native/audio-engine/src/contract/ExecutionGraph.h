@@ -119,16 +119,21 @@ enum class InternalEffectKindSpec {
     delay,
     phaser,
     flanger,
+    clipper,
+    saturator,
+    bitcrusher,
+    reverb,
+    chorus,
 };
 
-/// Detection and gain law of the native compressor.
-enum class CompressorModeSpec { clean };
+/// Mode of a mode-carrying family; `none` for a family without modes.
+enum class InternalEffectModeSpec { none, clean, character, tape, drive, wavefold, plate, ambient };
 
 /// Catalog identity of one native effect, including the mode that selects its
 /// parameter table.
 struct InternalEffectTypeSpec final {
     InternalEffectKindSpec kind = InternalEffectKindSpec::eq;
-    CompressorModeSpec mode = CompressorModeSpec::clean;
+    InternalEffectModeSpec mode = InternalEffectModeSpec::none;
     bool operator==(const InternalEffectTypeSpec&) const = default;
 };
 
@@ -158,7 +163,15 @@ inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
         case InternalEffectKindSpec::eq:
             return "internal:eq";
         case InternalEffectKindSpec::compressor:
-            return "internal:compressor:clean";
+            switch (native.effectType.mode) {
+                case InternalEffectModeSpec::clean:
+                    return "internal:compressor:clean";
+                case InternalEffectModeSpec::character:
+                    return "internal:compressor:character";
+                default:
+                    break;
+            }
+            return "internal:compressor";
         case InternalEffectKindSpec::utility:
             return "internal:utility";
         case InternalEffectKindSpec::transient_shaper:
@@ -171,6 +184,34 @@ inline juce::String effectDeviceDiagnosticPath(const EffectDeviceSpec& device) {
             return "internal:phaser";
         case InternalEffectKindSpec::flanger:
             return "internal:flanger";
+        case InternalEffectKindSpec::clipper:
+            return "internal:clipper";
+        case InternalEffectKindSpec::saturator:
+            switch (native.effectType.mode) {
+                case InternalEffectModeSpec::tape:
+                    return "internal:saturator:tape";
+                case InternalEffectModeSpec::drive:
+                    return "internal:saturator:drive";
+                case InternalEffectModeSpec::wavefold:
+                    return "internal:saturator:wavefold";
+                default:
+                    break;
+            }
+            return "internal:saturator";
+        case InternalEffectKindSpec::bitcrusher:
+            return "internal:bitcrusher";
+        case InternalEffectKindSpec::reverb:
+            switch (native.effectType.mode) {
+                case InternalEffectModeSpec::plate:
+                    return "internal:reverb:plate";
+                case InternalEffectModeSpec::ambient:
+                    return "internal:reverb:ambient";
+                default:
+                    break;
+            }
+            return "internal:reverb";
+        case InternalEffectKindSpec::chorus:
+            return "internal:chorus";
     }
     return "internal:unknown";
 }
