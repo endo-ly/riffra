@@ -438,6 +438,76 @@ mod tests {
                         bypassed: false,
                         parameter_values: vec![0.0, 0.3, 1.0, 2.5, 60.0, 40.0, 90.0, 50.0, 0.0],
                     },
+                    GraphEffectDevice::Internal {
+                        id: "fx-compressor-character".into(),
+                        effect_type: riffra_core::InternalEffectType::Compressor(
+                            riffra_core::CompressorMode::Character,
+                        ),
+                        bypassed: false,
+                        parameter_values: vec![35.0, 25.0, 100.0, 0.0, 100.0, 0.0],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-clipper".into(),
+                        effect_type: riffra_core::InternalEffectType::Clipper,
+                        bypassed: false,
+                        parameter_values: vec![0.0, -0.5, 0.0, 100.0, 0.0],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-saturator-tape".into(),
+                        effect_type: riffra_core::InternalEffectType::Saturator(
+                            riffra_core::SaturatorMode::Tape,
+                        ),
+                        bypassed: false,
+                        parameter_values: vec![
+                            0.0, 50.0, 50.0, 0.0, 50.0, 0.0, 50.0, 68.75, 100.0, 0.0,
+                        ],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-saturator-drive".into(),
+                        effect_type: riffra_core::InternalEffectType::Saturator(
+                            riffra_core::SaturatorMode::Drive,
+                        ),
+                        bypassed: false,
+                        parameter_values: vec![30.0, 100.0, 0.0],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-saturator-wavefold".into(),
+                        effect_type: riffra_core::InternalEffectType::Saturator(
+                            riffra_core::SaturatorMode::Wavefold,
+                        ),
+                        bypassed: false,
+                        parameter_values: vec![0.0, 0.0, 50.0, 100.0, 0.0],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-bitcrusher".into(),
+                        effect_type: riffra_core::InternalEffectType::Bitcrusher,
+                        bypassed: false,
+                        parameter_values: vec![44100.0, 16.0, 100.0, 0.0],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-reverb-plate".into(),
+                        effect_type: riffra_core::InternalEffectType::Reverb(
+                            riffra_core::ReverbMode::Plate,
+                        ),
+                        bypassed: false,
+                        parameter_values: vec![15.0, 50.0, 120.0, 8000.0, 25.0, 0.0],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-reverb-ambient".into(),
+                        effect_type: riffra_core::InternalEffectType::Reverb(
+                            riffra_core::ReverbMode::Ambient,
+                        ),
+                        bypassed: false,
+                        parameter_values: vec![
+                            20.0, 50.0, 50.0, 50.0, 100.0, 80.0, 120.0, 8000.0, 30.0, 0.0,
+                        ],
+                    },
+                    GraphEffectDevice::Internal {
+                        id: "fx-chorus".into(),
+                        effect_type: riffra_core::InternalEffectType::Chorus,
+                        bypassed: false,
+                        parameter_values: vec![0.4, 3.5, 50.0, 0.0],
+                    },
                 ],
                 instrument,
                 audio_clips,

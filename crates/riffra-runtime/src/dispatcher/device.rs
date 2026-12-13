@@ -181,6 +181,7 @@ fn unit_label(unit: ParameterUnit) -> &'static str {
         ParameterUnit::Ms => "ms",
         ParameterUnit::Percent => "%",
         ParameterUnit::Ratio => ":1",
+        ParameterUnit::Bits => "bit",
         ParameterUnit::Degrees => "°",
         ParameterUnit::Q | ParameterUnit::Discrete | ParameterUnit::Bool => "",
     }
@@ -538,6 +539,22 @@ mod tests {
         assert_eq!(info.label, "°");
         assert_eq!(info.display_value, "90°");
         assert_eq!(info.unit, Some(riffra_core::ParameterUnit::Degrees));
+    }
+
+    #[test]
+    fn bit_parameters_format_with_a_gap() {
+        // Arrange
+        let spec =
+            riffra_core::InternalEffectCatalog::spec(riffra_core::InternalEffectType::Bitcrusher);
+        let parameter = spec.parameter("bits").unwrap();
+
+        // Act
+        let info = internal_parameter_info(0, parameter, &parameter.default);
+
+        // Assert
+        assert_eq!(info.label, "bit");
+        assert_eq!(info.display_value, "16 bit");
+        assert_eq!(info.unit, Some(riffra_core::ParameterUnit::Bits));
     }
 
     #[test]

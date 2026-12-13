@@ -15,7 +15,8 @@ use riffra_core::{
     InternalEffectType, InternalParamValue, Marker, MidiClip, MidiClipMove, MidiClipPatch,
     MidiInputRoute, MidiNote, MonitoringState, MusicalNoteName, ParameterUnit, ProjectTimebase,
     RecordingPassRecord, RecordingSessionRecord, RecordingSessionTrackSlot, RecordingTakeRecord,
-    Rig, SessionSettings, TimelineLoopRange, TimelineRegion, Track, TrackKind, Vst3Plugin,
+    ReverbMode, Rig, SaturatorMode, SessionSettings, TimelineLoopRange, TimelineRegion, Track,
+    TrackKind, Vst3Plugin,
 };
 use riffra_runtime::api::output::{
     AudioAnalysis, BackgroundJobStatus, DropoutInformation, JobKind, JobState, LibraryAsset,
@@ -65,6 +66,8 @@ fn export_types() {
     Marker::export_all(&cfg).expect("Marker bindings");
     Vst3Plugin::export_all(&cfg).expect("Vst3Plugin bindings");
     CompressorMode::export_all(&cfg).expect("CompressorMode bindings");
+    SaturatorMode::export_all(&cfg).expect("SaturatorMode bindings");
+    ReverbMode::export_all(&cfg).expect("ReverbMode bindings");
     InternalEffectType::export_all(&cfg).expect("InternalEffectType bindings");
     InternalParamValue::export_all(&cfg).expect("InternalParamValue bindings");
     InternalEffect::export_all(&cfg).expect("InternalEffect bindings");

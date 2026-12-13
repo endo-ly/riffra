@@ -830,7 +830,7 @@ mod tests {
                 json!({"type":"compressor", "mode":"glue"}),
                 "effects[0].native.mode",
             ),
-            (json!({"type":"reverb"}), "effects[0].native.type"),
+            (json!({"type":"distortion"}), "effects[0].native.type"),
             (
                 json!({"type":"eq", "params":{"ratio":2.0}}),
                 "effects[0].native.params.ratio",
