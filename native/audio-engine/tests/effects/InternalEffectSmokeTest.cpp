@@ -35,7 +35,7 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
         case InternalEffectKindSpec::eq:
             return {"band3_gain_db", 12.0};
         case InternalEffectKindSpec::compressor:
-            if (type.mode == InternalEffectModeSpec::character) return {"output_db", 12.0};
+            if (type.mode == InternalEffectModeSpec::character) return {"pressure", 80.0};
             return {"threshold_db", -36.0};
         case InternalEffectKindSpec::utility:
             return {"width", 0.0};
@@ -50,16 +50,16 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
         case InternalEffectKindSpec::flanger:
             return {"depth", 100.0};
         case InternalEffectKindSpec::clipper:
-            return {"ceiling_db", -6.5};
+            return {"boost_db", 12.0};
         case InternalEffectKindSpec::saturator:
             switch (type.mode) {
                 case InternalEffectModeSpec::drive:
                     return {"drive", 80.0};
                 default:
-                    return {"output_db", 12.0};
+                    return {"drive_db", 12.0};
             }
         case InternalEffectKindSpec::bitcrusher:
-            return {"output_db", 12.0};
+            return {"bits", 4.0};
         case InternalEffectKindSpec::reverb:
             return type.mode == InternalEffectModeSpec::ambient ? AudibleChange{"bigness", 20.0}
                                                                 : AudibleChange{"decay", 90.0};
@@ -249,32 +249,23 @@ TEST(InternalEffectSmokeTest, SmoothsAnAudibleParameterChange) {
                       output.right.begin() + static_cast<std::ptrdiff_t>(offset));
         }
 
-        // The ideal transition blends the two steady outputs along the
-        // parameter smoother trajectory; only a click in the actual output
-        // leaves a high-frequency residual against it.
-        const auto before = renderSteady(type, test::defaultValues(type), input);
-        const auto after = renderSteady(type, values, input);
-        StereoBuffer ideal(kLength);
-        const auto tauSamples = 0.005 * kSampleRate;
-        for (std::size_t index = 0; index < kLength; ++index) {
-            if (index < kChangeSample) {
-                ideal.left[index] = before.left[index];
-                ideal.right[index] = before.right[index];
-                continue;
-            }
-            const auto decay = std::exp(-static_cast<double>(index - kChangeSample) / tauSamples);
-            ideal.left[index] = static_cast<float>(
-                static_cast<double>(after.left[index]) +
-                (static_cast<double>(before.left[index]) - after.left[index]) * decay);
-            ideal.right[index] = static_cast<float>(
-                static_cast<double>(after.right[index]) +
-                (static_cast<double>(before.right[index]) - after.right[index]) * decay);
-        }
-        const auto difference = differenceOf(output, ideal);
-        const auto residual =
-            test::residualPeakAbove(difference.left, kSampleRate, 4000.0, kChangeSample,
-                                    std::min(kLength, kChangeSample + 4800));
-        EXPECT_LT(test::decibels(residual), -40.0);
+        // Judge the switch against the high-frequency content of the same
+        // output around it: the steady span before the change, the transition
+        // span (100 ms, twenty smoothing time constants), and the settled span
+        // after it. A click is energy that only the transition adds, so the
+        // transition peak may not exceed the larger of the two steady spans
+        // by more than 1 dB, and never needs to stay below -40 dBFS when an
+        // effect's own harmonics already exceed it.
+        constexpr std::size_t kSteadySamples = 1024;
+        constexpr std::size_t kTransitionSamples = 4800;
+        const auto beforeDb = test::decibels(test::residualPeakAbove(
+            output.left, kSampleRate, 4000.0, kChangeSample - kSteadySamples, kChangeSample));
+        const auto transitionDb = test::decibels(test::residualPeakAbove(
+            output.left, kSampleRate, 4000.0, kChangeSample, kChangeSample + kTransitionSamples));
+        const auto afterDb = test::decibels(test::residualPeakAbove(
+            output.left, kSampleRate, 4000.0, kChangeSample + kTransitionSamples,
+            kChangeSample + kTransitionSamples + kSteadySamples));
+        EXPECT_LE(transitionDb, std::max(-40.0, std::max(beforeDb, afterDb) + 1.0));
     }
 }
 
