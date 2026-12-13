@@ -743,7 +743,8 @@ TEST(InternalEffectIntegrationTest, AlignsAClipperChainToTheTimelineWhenBypassed
         snapshot.graph.tracks.push_back(std::move(track));
         TimelineEngine engine(/*offline=*/true);
         juce::String error;
-        EXPECT_TRUE(loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
+        EXPECT_TRUE(
+            loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
             << error;
         const auto status = engine.status();
         EXPECT_TRUE(status.graph.has_value());
@@ -807,7 +808,8 @@ TEST(InternalEffectIntegrationTest, ReplacesOnlyTheNativeDeviceWhenItsModeChange
     for (const auto& [from, to] : swaps) {
         const auto fromType = effects::test::projectedType(from);
         const auto toType = effects::test::projectedType(to);
-        SCOPED_TRACE(effects::test::effectName(fromType) + " -> " + effects::test::effectName(toType));
+        SCOPED_TRACE(effects::test::effectName(fromType) + " -> " +
+                     effects::test::effectName(toType));
         PluginChain prepared;
         juce::String error;
         ASSERT_TRUE(prepared.load(
@@ -826,12 +828,12 @@ TEST(InternalEffectIntegrationTest, ReplacesOnlyTheNativeDeviceWhenItsModeChange
 
         // Act: the device keeps its id but runs another mode of the same kind.
         PluginChain next;
-        ASSERT_TRUE(next.load(
-            {pluginDevice("fx:first"),
-             nativeEffect("fx:native", toType, effects::test::defaultValues(toType)),
-             pluginDevice("fx:second")},
-            {}, kChainSampleRate, kChainBlockSize, PluginProcessingMode::realtime, error, "test",
-            {}, {}, nullptr, {&prepared, true}))
+        ASSERT_TRUE(
+            next.load({pluginDevice("fx:first"),
+                       nativeEffect("fx:native", toType, effects::test::defaultValues(toType)),
+                       pluginDevice("fx:second")},
+                      {}, kChainSampleRate, kChainBlockSize, PluginProcessingMode::realtime, error,
+                      "test", {}, {}, nullptr, {&prepared, true}))
             << error;
 
         // Assert: neither adjacent plugin reloads, and the native device now
@@ -860,9 +862,9 @@ TEST(InternalEffectIntegrationTest, KeepsAReverbTailAcrossIdleSuspension) {
     formats.registerBasicFormats();
     const auto clip = directory.get().getChildFile("click.wav");
     ASSERT_TRUE(writeImpulseWave(clip, kSampleRate, kClipFrames, kClickFrame, kClick));
-    for (const auto mode : {effects::InternalEffectMode::plate, effects::InternalEffectMode::ambient}) {
-        const auto type = effects::test::projectedType(
-            {effects::InternalEffectKind::reverb, mode});
+    for (const auto mode :
+         {effects::InternalEffectMode::plate, effects::InternalEffectMode::ambient}) {
+        const auto type = effects::test::projectedType({effects::InternalEffectKind::reverb, mode});
         SCOPED_TRACE(effects::test::effectName(type));
         auto snapshot = makeTestSnapshot();
         snapshot.graph.timebase.tempoChanges = {{0, 90.0}};
@@ -887,7 +889,8 @@ TEST(InternalEffectIntegrationTest, KeepsAReverbTailAcrossIdleSuspension) {
 
         TimelineEngine engine;
         juce::String error;
-        ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
+        ASSERT_TRUE(
+            loadTestSnapshot(engine, snapshot, formats, kSampleRate, kMaximumBlockSize, error))
             << error;
 
         // Act: the realtime graph suspends idle channels, the render does not.
@@ -897,15 +900,16 @@ TEST(InternalEffectIntegrationTest, KeepsAReverbTailAcrossIdleSuspension) {
         for (std::size_t offset = 0, index = 0; offset < live.size(); ++index) {
             const auto count =
                 std::min<std::size_t>(blocks[index % blocks.size()], live.size() - offset);
-            const std::array<float*, 2> channels{live.left.data() + offset, live.right.data() + offset};
+            const std::array<float*, 2> channels{live.left.data() + offset,
+                                                 live.right.data() + offset};
             engine.mix(channels.data(), 2, static_cast<int>(count));
             offset += count;
         }
         OfflineRenderer::Result rendered;
         juce::String renderError;
         const auto file = directory.get().getChildFile(
-            juce::String("reverb-") + (mode == effects::InternalEffectMode::plate ? "plate" : "ambient") +
-            ".wav");
+            juce::String("reverb-") +
+            (mode == effects::InternalEffectMode::plate ? "plate" : "ambient") + ".wav");
         ASSERT_TRUE(renderTestSnapshot(snapshot.graph, formats, file, 0, kRenderTicks, kSampleRate,
                                        kMaximumBlockSize, false, rendered, renderError))
             << renderError;
