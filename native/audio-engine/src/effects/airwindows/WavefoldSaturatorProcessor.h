@@ -26,7 +26,18 @@ public:
     [[nodiscard]] int tailSamples() const noexcept override { return 0; }
 
 private:
+    void beginSegment(int samples) noexcept;
+
+    ParameterSmoother driveDb;
+    ParameterSmoother threshold;
+    ParameterSmoother mix;
+    Crossfade stageBlend;
+    SegmentRamp densityRamp;
+    SegmentRamp thresholdRamp;
+    SegmentRamp mixAmount;
     OutputTrim output;
+    int stages = 0;
+    int previousStages = 0;
 };
 
 }  // namespace riffra::effects

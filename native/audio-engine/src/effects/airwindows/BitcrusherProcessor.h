@@ -26,7 +26,24 @@ public:
     [[nodiscard]] int tailSamples() const noexcept override { return 0; }
 
 private:
+    void beginSegment(int samples) noexcept;
+    [[nodiscard]] double rezTarget() const noexcept;
+
+    double overallScale = 1.0;
+    ParameterSmoother rateHz;
+    ParameterSmoother bits;
+    ParameterSmoother mix;
+    SegmentRamp rezRamp;
+    SegmentRamp bitRamp;
+    SegmentRamp mixAmount;
     OutputTrim output;
+    double cycle = 1.0;
+    double anchorLeft = 0.0;
+    double midLeft = 0.0;
+    double farLeft = 0.0;
+    double anchorRight = 0.0;
+    double midRight = 0.0;
+    double farRight = 0.0;
 };
 
 }  // namespace riffra::effects
