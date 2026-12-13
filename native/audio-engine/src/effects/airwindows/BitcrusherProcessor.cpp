@@ -36,7 +36,7 @@ constexpr double kMinimumRez = 0.0005;
 
 void BitcrusherProcessor::prepare(const double value, const int) {
     const auto rate = std::max(1.0, value);
-    overallScale = rate / 44100.0;
+    sampleRate = rate;
     rateHz.prepare(rate, ParameterSmoother::Domain::logarithmic);
     bits.prepare(rate, ParameterSmoother::Domain::linear);
     mix.prepare(rate, ParameterSmoother::Domain::linear);
@@ -54,10 +54,7 @@ void BitcrusherProcessor::setParameterValues(const std::span<const double> value
     output.setTarget(values[kOutputDb], isImmediate(immediateMask, kOutputDb));
 }
 
-double BitcrusherProcessor::rezTarget() const noexcept {
-    const auto scaled = std::cbrt(rateHz.value() / 44100.0);
-    return std::pow(scaled, 3.0) / overallScale;
-}
+double BitcrusherProcessor::rezTarget() const noexcept { return rateHz.value() / sampleRate; }
 
 void BitcrusherProcessor::beginSegment(const int samples) noexcept {
     rateHz.advance(samples);

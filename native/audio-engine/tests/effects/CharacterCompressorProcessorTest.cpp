@@ -31,6 +31,7 @@ TEST(CharacterCompressorProcessorTest, CompressesALoudSignalAndReportsGainReduct
     EXPECT_LT(applied, -3.0) << "applied gain " << applied << " dB";
     EXPECT_LT(reduction.peakDb, 0.0f);
     EXPECT_LT(reduction.averageDb, 0.0f);
+    EXPECT_EQ(effect->latencySamples(), 0);
 }
 
 TEST(CharacterCompressorProcessorTest, PawClawChangesTheTransientResponse) {
@@ -44,11 +45,6 @@ TEST(CharacterCompressorProcessorTest, PawClawChangesTheTransientResponse) {
     const auto pawedOutput = test::render(*pawed, input, 256);
 
     EXPECT_GT(test::maximumDifference(clawedOutput, pawedOutput), 0.01);
-}
-
-TEST(CharacterCompressorProcessorTest, ReportsNoLatency) {
-    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize);
-    EXPECT_EQ(effect->latencySamples(), 0);
 }
 
 TEST(CharacterCompressorProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {

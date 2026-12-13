@@ -29,7 +29,7 @@ private:
     void beginSegment(int samples) noexcept;
     [[nodiscard]] double rezTarget() const noexcept;
 
-    double overallScale = 1.0;
+    double sampleRate = 48000.0;
     ParameterSmoother rateHz;
     ParameterSmoother bits;
     ParameterSmoother mix;
