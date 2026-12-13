@@ -50,13 +50,36 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
         case InternalEffectKindSpec::flanger:
             return {"depth", 100.0};
         case InternalEffectKindSpec::clipper:
+            return {"ceiling_db", -6.5};
         case InternalEffectKindSpec::saturator:
+            switch (type.mode) {
+                case InternalEffectModeSpec::drive:
+                    return {"drive", 80.0};
+                default:
+                    return {"output_db", 12.0};
+            }
         case InternalEffectKindSpec::bitcrusher:
-        case InternalEffectKindSpec::reverb:
-        case InternalEffectKindSpec::chorus:
             return {"output_db", 12.0};
+        case InternalEffectKindSpec::reverb:
+            return type.mode == InternalEffectModeSpec::ambient ? AudibleChange{"bigness", 20.0}
+                                                                : AudibleChange{"decay", 90.0};
+        case InternalEffectKindSpec::chorus:
+            return {"depth_ms", 12.0};
     }
     return {};
+}
+
+/// Input for the switching tests: anti-phase for `utility`, near full scale
+/// for `saturator:drive`, whose wet signal stays within 0.01 of the dry input
+/// at half scale.
+StereoBuffer switchingInput(const InternalEffectTypeSpec& type, const std::size_t length) {
+    if (type.kind == InternalEffectKindSpec::utility)
+        return test::antiPhaseSine(length, kSampleRate, 1000.0, 0.5);
+    const auto amplitude =
+        type.kind == InternalEffectKindSpec::saturator && type.mode == InternalEffectModeSpec::drive
+            ? 0.99
+            : 0.5;
+    return test::sine(length, kSampleRate, 1000.0, amplitude);
 }
 
 /// Steady output of one catalog entry over the whole input.
@@ -204,9 +227,7 @@ TEST(InternalEffectSmokeTest, SmoothsAnAudibleParameterChange) {
         const auto change = audibleChange(type);
         auto values = test::defaultValues(type);
         values[test::parameterIndex(type, change.id)] = change.value;
-        const auto input = type.kind == InternalEffectKindSpec::utility
-                               ? test::antiPhaseSine(kLength, kSampleRate, 1000.0, 0.5)
-                               : test::sine(kLength, kSampleRate, 1000.0, 0.5);
+        const auto input = switchingInput(type, kLength);
         auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize);
         StereoBuffer output(kLength);
         constexpr std::size_t kChunk = 256;
@@ -266,9 +287,7 @@ TEST(InternalEffectSmokeTest, CrossfadesBypassTogglesToDryAndBack) {
         const auto change = audibleChange(type);
         auto values = test::defaultValues(type);
         values[test::parameterIndex(type, change.id)] = change.value;
-        const auto input = type.kind == InternalEffectKindSpec::utility
-                               ? test::antiPhaseSine(kLength, kSampleRate, 1000.0, 0.5)
-                               : test::sine(kLength, kSampleRate, 1000.0, 0.5);
+        const auto input = switchingInput(type, kLength);
         auto effect = test::makeRuntime(type, kSampleRate, kMaximumBlockSize, values);
         StereoBuffer output(kLength);
         constexpr std::size_t kChunk = 256;
