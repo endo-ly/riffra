@@ -9,7 +9,7 @@ mod internal;
 pub use internal::{
     CompressorMode, InternalEffect, InternalEffectCatalog, InternalEffectSpec, InternalEffectType,
     InternalEffectTypeParseError, InternalParamValue, InternalParameterSpec, ParameterCurve,
-    ParameterUnit,
+    ParameterUnit, ReverbMode, SaturatorMode,
 };
 
 use serde::{Deserialize, Serialize};
