@@ -36,7 +36,7 @@ constexpr std::array<double, 12> kBaseDelays{3407.0, 1823.0, 859.0,  331.0,  480
 /// Storage capacity of each comb, in comb order.
 constexpr std::array<int, 12> kCombCapacities{6480, 3660, 1720,  680,  9700, 6000,
                                               2320, 940,  15220, 8460, 4540, 3200};
-/// Two full turns of the vibrato phase.
+/// One full turn of the vibrato phase.
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
 
 /// Householder combination of four signals: each output is its own input
@@ -111,11 +111,8 @@ void AmbientReverbProcessor::beginTankSegment(const int samples) noexcept {
     detune.advance(samples);
     derez.advance(samples);
     bigness.advance(samples);
-    replaceAmount.moveTo(replace.value() * 0.01, samples);
-    brightnessAmount.moveTo(brightness.value() * 0.01, samples);
-    detuneAmount.moveTo(detune.value() * 0.01, samples);
-    derezAmount.moveTo(derez.value() * 0.01, samples);
-    bignessAmount.moveTo(bigness.value() * 0.01, samples);
+    deriveParameters(replace.value() * 0.01, brightness.value() * 0.01, detune.value() * 0.01,
+                     derez.value() * 0.01, bigness.value() * 0.01);
 }
 
 void AmbientReverbProcessor::deriveParameters(const double replaceValue,
@@ -137,9 +134,6 @@ void AmbientReverbProcessor::deriveParameters(const double replaceValue,
 
 void AmbientReverbProcessor::processTankSample(const double inputLeft, const double inputRight,
                                                double& wetLeft, double& wetRight) noexcept {
-    deriveParameters(replaceAmount.next(), brightnessAmount.next(), detuneAmount.next(),
-                     derezAmount.next(), bignessAmount.next());
-
     vibM += (oldfpd * drift) / overallScale;
     if (vibM > kTwoPi) {
         vibM = 0.0;
@@ -290,11 +284,6 @@ void AmbientReverbProcessor::advanceSilence(const int numSamples) noexcept {
     detune.advance(numSamples);
     derez.advance(numSamples);
     bigness.advance(numSamples);
-    replaceAmount.snapTo(replace.value() * 0.01);
-    brightnessAmount.snapTo(brightness.value() * 0.01);
-    detuneAmount.snapTo(detune.value() * 0.01);
-    derezAmount.snapTo(derez.value() * 0.01);
-    bignessAmount.snapTo(bigness.value() * 0.01);
     wrapper.advanceSilence(numSamples);
     clearTankBuffers();
     deriveParameters(replace.value() * 0.01, brightness.value() * 0.01, detune.value() * 0.01,
@@ -316,11 +305,6 @@ void AmbientReverbProcessor::reset() noexcept {
     detune.snapToTarget();
     derez.snapToTarget();
     bigness.snapToTarget();
-    replaceAmount.snapTo(replace.value() * 0.01);
-    brightnessAmount.snapTo(brightness.value() * 0.01);
-    detuneAmount.snapTo(detune.value() * 0.01);
-    derezAmount.snapTo(derez.value() * 0.01);
-    bignessAmount.snapTo(bigness.value() * 0.01);
     wrapper.reset();
     clearTankBuffers();
     rng.reset();

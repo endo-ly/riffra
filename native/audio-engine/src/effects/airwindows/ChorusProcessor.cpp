@@ -22,7 +22,7 @@ inline constexpr std::size_t kOutputDb = catalogIndex(chorusParameters, "output_
 constexpr double kTailSeconds = 0.2;
 /// Length of the delay loop, in seconds of audio at the current rate.
 constexpr double kLoopSeconds = 0.08;
-/// Two full turns of the modulation phase.
+/// One full turn of the modulation phase.
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
 /// Initial modulation phase, a quarter turn.
 constexpr double kInitialSweep = std::numbers::pi / 2.0;

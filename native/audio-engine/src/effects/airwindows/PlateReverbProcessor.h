@@ -45,7 +45,6 @@ private:
     static constexpr int kEarlyG = 563;
     static constexpr int kEarlyH = 47;
     static constexpr int kEarlyI = 409;
-    static constexpr int kPredelay = 24010;
     static constexpr int kDelayA = 631;
     static constexpr int kDelayB = 281;
     static constexpr int kDelayC = 97;
@@ -123,7 +122,6 @@ private:
     int tail = 0;
     int cycleEnd = 1;
     int cycle = 0;
-    int predelayLength = 0;
     double iirAmount = 0.0;
     std::array<FixedBiquad, 4> fixedBiquads;
     double iirAL = 0.0;
@@ -302,9 +300,6 @@ private:
     int countWR = 1;
     int countXR = 1;
     int countYR = 1;
-    std::array<double, kPredelay + 5> aZL{};
-    std::array<double, kPredelay + 5> aZR{};
-    int countZ = 1;
 };
 
 }  // namespace riffra::effects

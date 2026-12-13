@@ -88,11 +88,6 @@ private:
     ParameterSmoother detune;
     ParameterSmoother derez;
     ParameterSmoother bigness;
-    SegmentRamp replaceAmount;
-    SegmentRamp brightnessAmount;
-    SegmentRamp detuneAmount;
-    SegmentRamp derezAmount;
-    SegmentRamp bignessAmount;
     DeterministicRng rng;
     double overallScale = 1.0;
     double sqrtOverallScale = 1.0;

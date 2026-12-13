@@ -66,9 +66,6 @@ void PlateReverbProcessor::prepare(const double value, const int) {
     if (cycle > cycleEnd - 1) cycle = cycleEnd - 1;
     const auto downRate = rate / static_cast<double>(cycleEnd);
     iirAmount = ((0.3 + 0.04) * 1000.0) / downRate;
-    // The tank predelay control is fixed at zero, so its length is zero at
-    // every rate and the pre-delay belongs to the wrapper alone.
-    predelayLength = 0;
     const auto freqA = 46.0 / downRate;
     const auto freqD = 22.0 / downRate;
     fixedBiquads = {makeFixedBiquad(freqA, 0.0061504),
@@ -177,16 +174,10 @@ void PlateReverbProcessor::runTankStep(double& inputLeft, double& inputRight) no
     const auto oeDR = stepAllpass((oeBR + oeHR) - oeER, eDR, earlyDR, kEarlyD);
     const auto oeGR = stepAllpass((oeBR + oeER) - oeHR, eGR, earlyGR, kEarlyG);
 
-    const auto predelayL = (oeGL + oeHL + oeIL) * 0.25;
-    const auto predelayR = (oeAR + oeDR + oeGR) * 0.25;
-    if (std::abs(predelayL) > kTankLoudThreshold || std::abs(predelayR) > kTankLoudThreshold)
+    inputLeft = (oeGL + oeHL + oeIL) * 0.25;
+    inputRight = (oeAR + oeDR + oeGR) * 0.25;
+    if (std::abs(inputLeft) > kTankLoudThreshold || std::abs(inputRight) > kTankLoudThreshold)
         stepLoud = true;
-    aZL[static_cast<std::size_t>(countZ)] = predelayL;
-    aZR[static_cast<std::size_t>(countZ)] = predelayR;
-    ++countZ;
-    if (countZ < 0 || countZ > predelayLength) countZ = 0;
-    inputLeft = aZL[static_cast<std::size_t>(countZ)];
-    inputRight = aZR[static_cast<std::size_t>(countZ)];
 
     auto outAL = stepComb(inputLeft + (feedbackAL * regen), aAL, countAL, kDelayA);
     auto outBL = stepComb(inputLeft + (feedbackBL * regen), aBL, countBL, kDelayB);
@@ -463,8 +454,6 @@ void PlateReverbProcessor::clearTank() noexcept {
     clearBuffer(aWR);
     clearBuffer(aXR);
     clearBuffer(aYR);
-    clearBuffer(aZL);
-    clearBuffer(aZR);
     for (auto& biquad : fixedBiquads) biquad.clear();
     iirAL = iirAR = iirBL = iirBR = 0.0;
     gainIn = gainOutL = gainOutR = 1.0;
@@ -491,7 +480,6 @@ void PlateReverbProcessor::clearTank() noexcept {
     countKR = countLR = countMR = countNR = countOR = 1;
     countPR = countQR = countRR = countSR = countTR = 1;
     countUR = countVR = countWR = countXR = countYR = 1;
-    countZ = 1;
     tankSteps = 0;
     lastLoudTankStep = -(std::int64_t{1} << 40);
     stepLoud = false;
