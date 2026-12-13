@@ -29,10 +29,6 @@ public:
 
     void reset() noexcept { state = initialSeed; }
 
-    void advance(const int steps) noexcept {
-        for (auto step = 0; step < steps; ++step) nextUInt32();
-    }
-
     std::uint32_t nextUInt32() noexcept {
         state ^= state << 13;
         state ^= state >> 17;
@@ -65,21 +61,9 @@ public:
         right = {};
     }
 
-    [[nodiscard]] double lastSampleLeft() const noexcept { return left.last; }
-
-    [[nodiscard]] double lastSampleRight() const noexcept { return right.last; }
-
-    [[nodiscard]] double processLeft(const double input) noexcept {
-        return processChannel(left, input);
-    }
-
-    [[nodiscard]] double processRight(const double input) noexcept {
-        return processChannel(right, input);
-    }
-
     [[nodiscard]] std::array<double, 2> process(const double leftInput,
                                                 const double rightInput) noexcept {
-        return {processLeft(leftInput), processRight(rightInput)};
+        return {processChannel(left, leftInput), processChannel(right, rightInput)};
     }
 
 private:
