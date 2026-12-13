@@ -6,6 +6,7 @@ import type {
   InstrumentMidiInspection,
   InstrumentTrackSource,
   InstrumentMidiSettings,
+  InternalEffectType,
   InternalParamValue,
   NativeEffectAddSpec,
   PluginPresetInfo,
@@ -50,6 +51,7 @@ export interface DeviceApi {
     owner: EffectOwner,
     deviceId: string,
     params: Record<string, InternalParamValue>,
+    effectType?: InternalEffectType,
   ): Promise<ArrangementMutationResult>;
   /** Auditions native effect parameters without changing canonical state. */
   previewNativeEffectParams(
@@ -165,10 +167,11 @@ async function setNativeEffectParams(
   owner: EffectOwner,
   deviceId: string,
   params: Record<string, InternalParamValue>,
+  effectType?: InternalEffectType,
 ): Promise<ArrangementMutationResult> {
   return dispatchControl({
     command: 'effect.native.set',
-    params: { owner, deviceId, params },
+    params: { owner, deviceId, ...(effectType ? { effectType } : {}), params },
   });
 }
 

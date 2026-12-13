@@ -188,6 +188,7 @@ function DevicesPanelContent() {
                 owner={target.owner}
                 deviceId={nativeEffect.id}
                 name={nativeEffect.name}
+                effectType={nativeEffect.source.effectType}
                 sourceParams={nativeEffect.source.params}
                 onOpenSidechainAutomation={(sidechainSendId) =>
                   openAutomation({ kind: 'sidechainSendLevel', sidechainSendId })

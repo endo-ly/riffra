@@ -91,6 +91,31 @@ describe('PluginPicker', () => {
     expect(onSelectNativeEffect).toHaveBeenCalledTimes(1);
   });
 
+  it('offers all thirteen native effects with their default modes', () => {
+    const onSelectNativeEffect = vi.fn();
+    render(
+      <TestSessionProvider api={createFakeNativeApi()}>
+        <PluginPicker
+          title="Add Effect"
+          role="effect"
+          plugins={[]}
+          nativeEffects={NATIVE_EFFECTS}
+          onSelectNativeEffect={onSelectNativeEffect}
+          onSelectPlugin={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </TestSessionProvider>,
+    );
+
+    expect(screen.getAllByRole('button', { name: /— Native effect$/ })).toHaveLength(13);
+    fireEvent.click(screen.getByRole('button', { name: 'Clipper — Native effect' }));
+    expect(onSelectNativeEffect).toHaveBeenLastCalledWith({ kind: 'clipper' });
+    fireEvent.click(screen.getByRole('button', { name: 'Saturator — Native effect' }));
+    expect(onSelectNativeEffect).toHaveBeenLastCalledWith({ kind: 'saturator', mode: 'tape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Reverb — Native effect' }));
+    expect(onSelectNativeEffect).toHaveBeenLastCalledWith({ kind: 'reverb', mode: 'plate' });
+  });
+
   it('routes library and external instrument selections to their distinct callbacks', () => {
     const onSelectInstrument = vi.fn();
     const onSelectPlugin = vi.fn();
