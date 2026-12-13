@@ -6,11 +6,13 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
 #include "../InternalDspPrimitives.h"
 #include "../InternalEffectProcessor.h"
+#include "AirwindowsCommon.h"
 
 namespace riffra::effects {
 
@@ -27,11 +29,37 @@ public:
     [[nodiscard]] int tailSamples() const noexcept override { return 0; }
 
 private:
+    /// One clip mode running its own cascade and padding ring, so a mode
+    /// switch can crossfade between the outgoing and incoming modes.
+    struct Voice final {
+        std::array<AdClipOnly2Stage, 6> stages{};
+        std::array<std::array<double, 2>, 6> padding{};
+        std::size_t paddingHead = 0;
+        int mode = 0;
+
+        void reset() noexcept {
+            for (auto& stage : stages) stage.reset();
+            for (auto& frame : padding) frame = {};
+            paddingHead = 0;
+        }
+    };
+
+    void beginSegment(int samples) noexcept;
+    [[nodiscard]] std::array<double, 2> processVoice(Voice& voice, double left, double right,
+                                                     double totalGain, double ceiling) noexcept;
+
+    ParameterSmoother boostDb;
+    ParameterSmoother ceilingDb;
+    ParameterSmoother mix;
+    SegmentRamp boostGain;
+    SegmentRamp ceilingGain;
+    SegmentRamp mixAmount;
     OutputTrim output;
-    /// Six-frame stereo ring that holds the wet signal at the
-    /// declared latency.
-    std::array<std::array<double, 2>, 6> ring{};
-    std::size_t ringIndex = 0;
+    std::array<Voice, 2> voices{};
+    int activeVoice = 0;
+    bool modeFading = false;
+    int fadeElapsed = 0;
+    int fadeTotal = 1;
 };
 
 }  // namespace riffra::effects

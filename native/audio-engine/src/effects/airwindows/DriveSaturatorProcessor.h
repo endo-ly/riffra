@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <span>
 
@@ -26,7 +27,14 @@ public:
     [[nodiscard]] int tailSamples() const noexcept override { return 0; }
 
 private:
+    void beginSegment(int samples) noexcept;
+
+    ParameterSmoother drive;
+    ParameterSmoother mix;
+    SegmentRamp driveAmount;
+    SegmentRamp mixAmount;
     OutputTrim output;
+    std::array<double, 2> previousSample{};
 };
 
 }  // namespace riffra::effects
