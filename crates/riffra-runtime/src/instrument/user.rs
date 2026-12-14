@@ -852,10 +852,12 @@ pub(crate) fn format_sonalloy_failure(command: &str, output: &std::process::Outp
         sonalloy_diagnostics(&stdout).unwrap_or(stdout)
     };
     if detail.is_empty() {
-        format!("Sonalloy {command} failed with exit code {}", output.status)
-    } else {
-        format!("Sonalloy {command} failed: {detail}")
+        return match output.status.code() {
+            Some(code) => format!("Sonalloy {command} failed with exit code {code}"),
+            None => format!("Sonalloy {command} failed: {}", output.status),
+        };
     }
+    format!("Sonalloy {command} failed: {detail}")
 }
 
 /// `path: message` lines of a Sonalloy JSON error report.
@@ -881,8 +883,13 @@ mod tests {
         use std::os::unix::process::ExitStatusExt;
         #[cfg(windows)]
         use std::os::windows::process::ExitStatusExt;
+        // Exit code 1: wait status 1 << 8 on Unix, raw code 1 on Windows.
+        #[cfg(unix)]
+        let status = std::process::ExitStatus::from_raw(1 << 8);
+        #[cfg(windows)]
+        let status = std::process::ExitStatus::from_raw(1);
         std::process::Output {
-            status: std::process::ExitStatus::from_raw(1),
+            status,
             stdout: stdout.into(),
             stderr: stderr.into(),
         }
@@ -893,6 +900,7 @@ mod tests {
         let report = r#"{"status":"error","exit_code":1,"diagnostics":[{"code":"unsupported","path":"schema_version","message":"unsupported schema_version 6, expected 7"}]}"#;
         let from_stdout = failure_output(report, "");
         let from_stderr = failure_output("", "plain stderr");
+        let raw_stdout = failure_output("plain stdout", "");
         let empty = failure_output("", "");
 
         assert_eq!(
@@ -903,7 +911,14 @@ mod tests {
             format_sonalloy_failure("inspect", &from_stderr),
             "Sonalloy inspect failed: plain stderr"
         );
-        assert!(format_sonalloy_failure("inspect", &empty).contains("exit code"));
+        assert_eq!(
+            format_sonalloy_failure("inspect", &raw_stdout),
+            "Sonalloy inspect failed: plain stdout"
+        );
+        assert_eq!(
+            format_sonalloy_failure("inspect", &empty),
+            "Sonalloy inspect failed with exit code 1"
+        );
     }
 
     #[test]
