@@ -1011,6 +1011,7 @@ mod tests {
             "tracks":{"lead":{"output":"rhythm","sends":{"room":-12}},"drums":{"output":"rhythm","sends":{"room":-20}}},
             "automation":[
                 {"target":{"instrument":"lead","parameter":"volume"},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":0},{"at":{"bar":2,"step":9},"value":-6}]},
+                {"target":{"send":{"instrument":"lead","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-12}]},
                 {"target":{"send":{"kit":"drums","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-20}]}
             ]
         }
@@ -1343,6 +1344,16 @@ mod tests {
         assert_eq!(
             kit_send["points"],
             json!([{"at":{"bar":1,"step":1},"value":-20.0}])
+        );
+        let instrument_send = document["mix"]["automation"]
+            .as_array()
+            .expect("automation")
+            .iter()
+            .find(|lane| lane["target"]["send"]["instrument"] == "lead")
+            .expect("the instrument send is exported");
+        assert_eq!(
+            instrument_send["target"],
+            json!({"send":{"instrument":"lead","bus":"room"}})
         );
 
         let imported = crate::score_yaml::import::session_from_score(
