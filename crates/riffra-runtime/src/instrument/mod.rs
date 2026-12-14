@@ -7,4 +7,4 @@ mod user;
 pub(crate) use builtin::BuiltInInstrumentCatalog;
 #[cfg(test)]
 pub(crate) use user::UserInstrumentManifest;
-pub(crate) use user::{ResolvedUserInstrument, UserInstrumentStore};
+pub(crate) use user::{ResolvedUserInstrument, UserInstrumentStore, format_sonalloy_failure};

@@ -843,10 +843,14 @@ fn canonical_parent_is_inside(parent: &Path, source: &Path) -> Result<bool, Stri
     Ok(parent.starts_with(source))
 }
 
-fn format_sonalloy_failure(command: &str, output: &std::process::Output) -> String {
+pub(crate) fn format_sonalloy_failure(command: &str, output: &std::process::Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let detail = if stderr.is_empty() { stdout } else { stderr };
+    let detail = if !stderr.is_empty() {
+        stderr
+    } else {
+        sonalloy_diagnostics(&stdout).unwrap_or(stdout)
+    };
     if detail.is_empty() {
         format!("Sonalloy {command} failed with exit code {}", output.status)
     } else {
@@ -854,9 +858,53 @@ fn format_sonalloy_failure(command: &str, output: &std::process::Output) -> Stri
     }
 }
 
+/// `path: message` lines of a Sonalloy JSON error report.
+fn sonalloy_diagnostics(stdout: &str) -> Option<String> {
+    let report: serde_json::Value = serde_json::from_str(stdout).ok()?;
+    let lines: Vec<String> = report["diagnostics"]
+        .as_array()?
+        .iter()
+        .map(|diagnostic| match diagnostic["path"].as_str() {
+            Some(path) => format!("{path}: {}", diagnostic["message"].as_str().unwrap_or("")),
+            None => diagnostic["message"].as_str().unwrap_or("").to_owned(),
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("; "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn failure_output(stdout: &str, stderr: &str) -> std::process::Output {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        std::process::Output {
+            status: std::process::ExitStatus::from_raw(1),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
+    }
+
+    #[test]
+    fn sonalloy_failures_prefer_stderr_and_read_json_diagnostics() {
+        let report = r#"{"status":"error","exit_code":1,"diagnostics":[{"code":"unsupported","path":"schema_version","message":"unsupported schema_version 6, expected 7"}]}"#;
+        let from_stdout = failure_output(report, "");
+        let from_stderr = failure_output("", "plain stderr");
+        let empty = failure_output("", "");
+
+        assert_eq!(
+            format_sonalloy_failure("inspect", &from_stdout),
+            "Sonalloy inspect failed: schema_version: unsupported schema_version 6, expected 7"
+        );
+        assert_eq!(
+            format_sonalloy_failure("inspect", &from_stderr),
+            "Sonalloy inspect failed: plain stderr"
+        );
+        assert!(format_sonalloy_failure("inspect", &empty).contains("exit code"));
+    }
 
     #[test]
     fn user_ids_are_canonical_and_scoped() {

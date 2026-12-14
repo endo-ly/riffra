@@ -4565,9 +4565,8 @@ fn inspect_definition(sonalloy: &Path, definition: &Path) -> Result<Value, Strin
         .output()
         .map_err(|error| format!("instrument inspection could not start: {error}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "instrument inspection failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+        return Err(crate::instrument::format_sonalloy_failure(
+            "inspect", &output,
         ));
     }
     serde_json::from_slice(&output.stdout)
