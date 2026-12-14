@@ -172,19 +172,19 @@ TEST(TransientShaperProcessorTest, AppliesTheSameGainAtEveryLevel) {
 /// decay, half a second apart, the signal the native-effect bench measures.
 StereoBuffer decayingBursts(const std::size_t events) {
     constexpr std::size_t kSpacing = 24'000;
-    constexpr std::size_t kLength = 21'600;
-    const auto noise = test::whiteNoise(kLength, 1.0, 7U);
-    std::vector<float> shape(kLength);
+    constexpr std::size_t kDecaySamples = 21'600;
+    const auto noise = test::whiteNoise(kDecaySamples, 1.0, 7U);
+    std::vector<float> shape(kDecaySamples);
     auto peak = 0.0;
-    for (std::size_t index = 0; index < kLength; ++index) {
+    for (std::size_t index = 0; index < kDecaySamples; ++index) {
         const auto attack = std::min(1.0, static_cast<double>(index) / (0.001 * kSampleRate));
         const auto envelope = attack * std::exp(-static_cast<double>(index) / (0.12 * kSampleRate));
         shape[index] = static_cast<float>(static_cast<double>(noise.left[index]) * envelope);
         peak = std::max(peak, std::abs(static_cast<double>(shape[index])));
     }
-    StereoBuffer buffer(kSpacing * events + kLength);
+    StereoBuffer buffer(kSpacing * events + kDecaySamples);
     for (std::size_t event = 0; event < events; ++event)
-        for (std::size_t index = 0; index < kLength; ++index) {
+        for (std::size_t index = 0; index < kDecaySamples; ++index) {
             const auto value = static_cast<float>(static_cast<double>(shape[index]) / peak * 0.5);
             buffer.left[event * kSpacing + index] = value;
             buffer.right[event * kSpacing + index] = value;

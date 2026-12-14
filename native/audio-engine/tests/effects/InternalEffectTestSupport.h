@@ -378,12 +378,8 @@ inline void place(const StereoBuffer& source, StereoBuffer& destination, const s
     return 20.0 * std::log10(std::max(rendered, 1.0e-12) / std::max(source, 1.0e-12));
 }
 
-/// Applies a 24 dB/oct Butterworth high pass to one channel in place.
-inline void applyHighPass(std::vector<float>& samples, const double sampleRate, const double hz) {
-    std::array<SvfStage, 2> stages;
-    for (auto& stage : stages) stage.prepare();
-    stages[0].snapTo(makeHighPass(hz, sampleRate, 0.54119610));
-    stages[1].snapTo(makeHighPass(hz, sampleRate, 1.30656296));
+/// Applies a prepared 24 dB/oct Butterworth filter chain to one channel in place.
+inline void applyFilter(std::vector<float>& samples, std::array<SvfStage, 2>& stages) {
     for (auto& value : samples) {
         auto sample = static_cast<double>(value);
         for (auto& stage : stages) {
@@ -394,20 +390,22 @@ inline void applyHighPass(std::vector<float>& samples, const double sampleRate, 
     }
 }
 
+/// Applies a 24 dB/oct Butterworth high pass to one channel in place.
+inline void applyHighPass(std::vector<float>& samples, const double sampleRate, const double hz) {
+    std::array<SvfStage, 2> stages;
+    for (auto& stage : stages) stage.prepare();
+    stages[0].snapTo(makeHighPass(hz, sampleRate, kButterworthFirstQ));
+    stages[1].snapTo(makeHighPass(hz, sampleRate, kButterworthSecondQ));
+    applyFilter(samples, stages);
+}
+
 /// Applies a 24 dB/oct Butterworth low pass to one channel in place.
 inline void applyLowPass(std::vector<float>& samples, const double sampleRate, const double hz) {
     std::array<SvfStage, 2> stages;
     for (auto& stage : stages) stage.prepare();
     stages[0].snapTo(makeLowPass(hz, sampleRate, kButterworthFirstQ));
     stages[1].snapTo(makeLowPass(hz, sampleRate, kButterworthSecondQ));
-    for (auto& value : samples) {
-        auto sample = static_cast<double>(value);
-        for (auto& stage : stages) {
-            stage.advance();
-            sample = stage.process(sample, 0);
-        }
-        value = static_cast<float>(sample);
-    }
+    applyFilter(samples, stages);
 }
 
 /// Peak of the residual above `hz` inside `[begin, end)`.

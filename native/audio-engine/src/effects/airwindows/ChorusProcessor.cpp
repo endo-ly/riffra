@@ -65,8 +65,6 @@ void ChorusProcessor::prepare(const double value, const int) {
     wetHighPass.prepare();
     wetHighPass.snapTo(makeHighPass(kWetHighPassHz, sampleRate, kButterworthQ));
     rateHz.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
-    // A depth change moves every tap at once; easing it keeps the comb from
-    // sweeping the tone fast enough to add a transient.
     depthMs.prepare(sampleRate, ParameterSmoother::Domain::logarithmic, kDepthSmoothingSeconds);
     mix.prepare(sampleRate, ParameterSmoother::Domain::linear);
     output.prepare(sampleRate);

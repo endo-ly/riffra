@@ -35,8 +35,8 @@ constexpr double kPawClawFactor = 1.618033988749894848204586;
 double updateMu(double& muSpeed, double& muCoefficient, const double inputSense,
                 const double threshold, const double release, const double fastest) noexcept {
     if (inputSense > threshold) {
-        // The ratio limit is the true target; clamping it at the threshold made
-        // hot input pass at unity after the makeup gain.
+        // The ratio limit is the true target; clamping it at the threshold
+        // would leave the makeup gain uncancelled above unity.
         const auto vary = threshold / inputSense;
         const auto attack = std::sqrt(std::abs(muSpeed));
         muCoefficient = muCoefficient * (attack - 1.0);

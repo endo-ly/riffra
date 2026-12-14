@@ -80,7 +80,7 @@ StereoBuffer switchingInput(const InternalEffectTypeSpec& type, const std::size_
     return test::sine(length, kSampleRate, 1000.0, 0.5);
 }
 
-/// Settings far from the defaults, where a level-dependent stage engages.
+/// Settings away from the defaults that engage each effect's audible stage.
 std::vector<double> characterValues(const InternalEffectTypeSpec& type) {
     switch (type.kind) {
         case InternalEffectKindSpec::bitcrusher:

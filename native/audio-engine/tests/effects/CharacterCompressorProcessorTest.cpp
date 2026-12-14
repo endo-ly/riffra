@@ -87,7 +87,8 @@ TEST(CharacterCompressorProcessorTest, KeepsTheStaticCurveMonotonic) {
                         << levels[step] << " dBFS";
             }
 
-    // The fastest release leaves the least time for the envelope to settle.
+    // A fast release pulls the coefficient up between cycles the most, so it
+    // is the hardest case for the ratio limit.
     {
         SCOPED_TRACE("speed 100");
         auto effect = test::makeRuntime(
