@@ -6087,10 +6087,12 @@ mod tests {
 
     /// The Kit Send Score with one automation target replaced.
     fn kit_send_target(target: &str) -> String {
-        KIT_SEND.replace(
-            r#"{"send":{"kit":"drums","bus":"room"}}"#,
-            &format!(r#"{{"send":{target}}}"#),
-        )
+        const KIT_TARGET: &str = r#"{"send":{"kit":"drums","bus":"room"}}"#;
+        assert!(
+            KIT_SEND.contains(KIT_TARGET),
+            "the fixture carries a kit send target"
+        );
+        KIT_SEND.replace(KIT_TARGET, &format!(r#"{{"send":{target}}}"#))
     }
 
     #[test]
