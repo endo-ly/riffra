@@ -36,7 +36,7 @@ double updateMu(double& muSpeed, double& muCoefficient, const double inputSense,
                 const double threshold, const double release, const double fastest) noexcept {
     if (inputSense > threshold) {
         // The ratio limit is the true target; clamping it at the threshold
-        // would leave the makeup gain uncancelled above unity.
+        // would cancel the makeup gain and leave hot input at unity.
         const auto vary = threshold / inputSense;
         const auto attack = std::sqrt(std::abs(muSpeed));
         muCoefficient = muCoefficient * (attack - 1.0);
