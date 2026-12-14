@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <memory>
 #include <tuple>
 #include <vector>
@@ -235,11 +236,11 @@ TEST(TimelineEngineTest, KeepsProcessedTakesOutOfTheCurrentTrackEffectChain) {
         engine.mix(outputChannels.data(), 2, kBlockSamples);
         // Offline output preserves the attack from the first latency-aligned sample.
         if (block == 0) {
-            EXPECT_NEAR(left[20], (0.05f * 2.0f + 0.10f) * 0.5f, 0.002f);
+            EXPECT_NEAR(left[20], (0.05f * 2.0f + 0.10f) * std::sqrt(0.5f), 0.002f);
             EXPECT_NEAR(right[20], left[20], 0.002f);
         }
     }
-    const auto expected = (0.05f * 2.0f + 0.10f) * 0.5f;
+    const auto expected = (0.05f * 2.0f + 0.10f) * std::sqrt(0.5f);
 
     // Assert
     ASSERT_FALSE(processOrder.empty());

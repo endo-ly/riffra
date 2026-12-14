@@ -242,4 +242,59 @@ TEST(TimelineSnapshotTest, DispatchesEachDeviceLoadWhileTheMessageLoopKeepsRunni
     EXPECT_GT(interleavedWork.load(std::memory_order_acquire), 0);
 }
 
+TEST(TimelineSnapshotTest, AppliesClipPanAsALinearBalanceAroundUnityCentre) {
+    // Arrange
+    constexpr std::size_t kFrames = 64;
+    test::TemporaryDirectory directory;
+    const auto source = directory.get().getChildFile("clip.wav");
+    ASSERT_TRUE(writePcmWave(source, 48'000, 1, kFrames, 1000));
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    struct Case final {
+        double gainDb;
+        double pan;
+        float left;
+        float right;
+    };
+    const std::array<Case, 4> cases{{
+        {0.0, 0.0, 1.0f, 1.0f},
+        {0.0, 1.0, 0.0f, 1.0f},
+        {0.0, -0.5, 1.0f, 0.5f},
+        {-6.0, 0.0, 0.501187f, 0.501187f},
+    }};
+    auto snapshot = makeTestSnapshot();
+    auto track = makeAudioTrack("track:pan");
+    for (std::size_t index = 0; index < cases.size(); ++index) {
+        AudioClipSpec clip;
+        clip.id = "clip:" + juce::String(static_cast<int>(index));
+        clip.path = source.getFullPathName();
+        clip.sourceSampleRate = 48'000;
+        clip.sourceEndFrame = kFrames;
+        clip.durationFrames = kFrames;
+        clip.durationSampleRate = 48'000;
+        clip.startTick = 240 * index;
+        clip.gainDb = cases[index].gainDb;
+        clip.pan = cases[index].pan;
+        track.audioClips.push_back(clip);
+    }
+    snapshot.graph.tracks.push_back(std::move(track));
+    TimelineEngine engine;
+    juce::String error;
+
+    // Act
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 1024, error)) << error;
+
+    // Assert
+    const auto* const graph = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(graph, nullptr);
+    ASSERT_EQ(graph->tracks.size(), 1u);
+    const auto& clips = graph->tracks.front()->clips;
+    ASSERT_EQ(clips.size(), cases.size());
+    for (std::size_t index = 0; index < cases.size(); ++index) {
+        SCOPED_TRACE(index);
+        EXPECT_NEAR(clips[index]->leftGain, cases[index].left, 1.0e-3f);
+        EXPECT_NEAR(clips[index]->rightGain, cases[index].right, 1.0e-3f);
+    }
+}
+
 }  // namespace riffra
