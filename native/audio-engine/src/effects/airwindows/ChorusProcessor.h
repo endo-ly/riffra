@@ -46,6 +46,7 @@ private:
     SegmentRamp depthAmount;
     SegmentRamp mixAmount;
     OutputTrim output;
+    SvfStage wetHighPass;
     std::array<std::vector<float>, 2> delayLines;
     double sweep = 0.0;
     int gcount = 0;

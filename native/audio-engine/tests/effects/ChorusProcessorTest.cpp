@@ -47,17 +47,19 @@ double meanOf(const std::vector<double>& series) {
     return series.empty() ? 0.0 : sum / static_cast<double>(series.size());
 }
 
-/// Root mean square of one channel inside `[begin, end)`.
-double windowRmsValue(const std::vector<float>& samples, const std::size_t begin,
-                      const std::size_t end) {
-    auto sum = 0.0;
-    const auto last = std::min(end, samples.size());
-    for (auto index = begin; index < last; ++index) {
-        const auto value = static_cast<double>(samples[index]);
-        sum += value * value;
+/// Correlation of the two channels over everything after `begin`.
+double channelCorrelation(const StereoBuffer& buffer, const std::size_t begin) {
+    auto leftPower = 0.0;
+    auto rightPower = 0.0;
+    auto cross = 0.0;
+    for (auto index = begin; index < buffer.size(); ++index) {
+        const auto left = static_cast<double>(buffer.left[index]);
+        const auto right = static_cast<double>(buffer.right[index]);
+        leftPower += left * left;
+        rightPower += right * right;
+        cross += left * right;
     }
-    const auto count = static_cast<double>(last > begin ? last - begin : 0);
-    return count > 0.0 ? std::sqrt(sum / count) : 0.0;
+    return cross / std::sqrt(std::max(leftPower * rightPower, 1.0e-24));
 }
 
 /// Dominant period of the envelope, in seconds, by autocorrelation search.
@@ -118,7 +120,7 @@ TEST(ChorusProcessorTest, ModulatesAtTheSamePhysicalRateAndDepthAtEverySampleRat
             const auto begin = rendered.left.size() / 2;
             const auto tone = test::magnitudeAt(rendered.left, sampleRate, kCarrierHz, begin,
                                                 rendered.left.size());
-            const auto level = windowRmsValue(rendered.left, begin, rendered.left.size());
+            const auto level = test::rootMeanSquare(rendered.left, begin, rendered.left.size());
             return tone / (std::sqrt(2.0) * std::max(level, 1.0e-12));
         };
         EXPECT_LT(tonality(deep), 0.7 * tonality(shallow));
@@ -164,6 +166,66 @@ TEST(ChorusProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {
     const auto afterSilence = test::render(*rendered, probe, 256);
 
     EXPECT_LT(test::maximumDifference(afterSkip, afterSilence), 1.0e-5);
+}
+
+TEST(ChorusProcessorTest, WidensAMonoInput) {
+    // Arrange: the same noise on both channels, fully wet.
+    auto input = test::whiteNoise(48'000, 0.5, 99U);
+    input.right = input.left;
+
+    // Act
+    const auto output = chorusRender(48'000.0, test::valuesWith(kType, {{"mix", 100.0}}), input);
+
+    // Assert
+    EXPECT_LE(channelCorrelation(output, output.size() / 2), 0.5);
+}
+
+TEST(ChorusProcessorTest, KeepsTheWetLevelAboveTheLowEnd) {
+    const auto values = test::valuesWith(kType, {{"mix", 100.0}});
+
+    // Act: the band above the wet high pass keeps the dry level.
+    const auto noise = test::whiteNoise(48'000, 0.5, 4242U);
+    const auto wetNoise = chorusRender(48'000.0, values, noise);
+    auto dryBand = noise.left;
+    auto wetBand = wetNoise.left;
+    test::applyHighPass(dryBand, 48'000.0, 200.0);
+    test::applyHighPass(wetBand, 48'000.0, 200.0);
+    const auto begin = dryBand.size() / 2;
+    const auto bandGain = 20.0 * std::log10(test::rootMeanSquare(wetBand, begin, wetBand.size()) /
+                                            test::rootMeanSquare(dryBand, begin, dryBand.size()));
+
+    // Act: a tone below the corner stays with the dry signal.
+    const auto low = test::sine(48'000, 48'000.0, 60.0, 0.5);
+    const auto wetLow = chorusRender(48'000.0, values, low);
+    const auto lowBegin = low.left.size() / 2;
+    const auto lowGain =
+        20.0 * std::log10(test::rootMeanSquare(wetLow.left, lowBegin, low.left.size()) /
+                          test::rootMeanSquare(low.left, lowBegin, low.left.size()));
+
+    // Assert
+    EXPECT_NEAR(bandGain, 0.0, 1.5) << bandGain;
+    EXPECT_LT(lowGain, -6.0) << lowGain;
+}
+
+TEST(ChorusProcessorTest, KeepsTheBaseDelayIndependentOfDepth) {
+    // Arrange: an impulse renders one tap at its current delay, so the base
+    // delay is the earliest moment any wet signal can appear.
+    const auto input = test::unitImpulse(9600);
+    const auto beforeBase = static_cast<std::size_t>(0.006 * 48'000.0);
+
+    for (const auto depth : {0.5, 2.0, 5.0, 10.0, 15.0}) {
+        SCOPED_TRACE(depth);
+        auto effect =
+            test::makeRuntime(kType, 48'000.0, kMaximumBlockSize,
+                              test::valuesWith(kType, {{"depth_ms", depth}, {"mix", 100.0}}));
+
+        // Act
+        const auto output = test::render(*effect, input, 256);
+
+        // Assert: depth sweeps above the base delay, never down to the input.
+        EXPECT_LT(test::peakBetween(output.left, 0, beforeBase), 1.0e-6);
+        EXPECT_GT(test::peakBetween(output.left, beforeBase, output.left.size()), 0.01);
+    }
 }
 
 }  // namespace

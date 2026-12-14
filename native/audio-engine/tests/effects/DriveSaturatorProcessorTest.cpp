@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 
 #include "effects/InternalEffectTestSupport.h"
@@ -48,6 +51,35 @@ TEST(DriveSaturatorProcessorTest, AddsOddHarmonicsAtHighDrive) {
     // Assert
     EXPECT_GT(drivenThird, 0.005);
     EXPECT_GT(drivenThird, cleanThird * 10.0 + 0.001);
+}
+
+TEST(DriveSaturatorProcessorTest, AddsHarmonicsAtMixingLevels) {
+    // Arrange: the mixing level the Score references measure at, well below
+    // the full scale the sine stage needs on its own to fold.
+    const auto input = test::sine(kLength, kSampleRate, 100.0, 0.25);
+    const std::array<double, 4> drives{0.0, 30.0, 60.0, 100.0};
+    std::array<double, 4> thirdToFundamental{};
+    for (std::size_t index = 0; index < drives.size(); ++index) {
+        auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                        test::valuesWith(kType, {{"drive", drives[index]}}));
+
+        // Act
+        const auto output = test::render(*effect, input, 256);
+
+        // Assert
+        const auto fundamental =
+            test::magnitudeAt(output.left, kSampleRate, 100.0, kSteadyBegin, kLength);
+        const auto third =
+            test::magnitudeAt(output.left, kSampleRate, 300.0, kSteadyBegin, kLength);
+        thirdToFundamental[index] =
+            20.0 * std::log10(std::max(third, 1.0e-12) / std::max(fundamental, 1.0e-12));
+    }
+    EXPECT_GT(thirdToFundamental[2], -40.0) << thirdToFundamental[2];
+    EXPECT_GT(thirdToFundamental[3], -20.0) << thirdToFundamental[3];
+    for (std::size_t index = 1; index < drives.size(); ++index) {
+        SCOPED_TRACE(drives[index]);
+        EXPECT_GT(thirdToFundamental[index], thirdToFundamental[index - 1]);
+    }
 }
 
 TEST(DriveSaturatorProcessorTest, PassesThroughAtZeroMix) {

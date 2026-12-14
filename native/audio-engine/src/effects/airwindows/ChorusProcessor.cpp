@@ -26,6 +26,17 @@ constexpr double kLoopSeconds = 0.08;
 constexpr double kTwoPi = 2.0 * std::numbers::pi;
 /// Initial modulation phase, a quarter turn.
 constexpr double kInitialSweep = std::numbers::pi / 2.0;
+/// Base delay of each ensemble tap, in milliseconds; depth only sweeps above it.
+constexpr std::array<double, 4> kTapBaseMs{7.0, 9.0, 11.5, 14.0};
+/// Phase offset of the right channel's sweep, a quarter turn.
+constexpr double kRightPhase = std::numbers::pi / 2.0;
+/// Gain that keeps four decorrelated taps, each weighted about 2 by readTap, at unity RMS.
+constexpr double kTapNormalization = 0.25;
+/// Corner below which the wet path is removed so the low end stays with the dry signal.
+constexpr double kWetHighPassHz = 120.0;
+/// Time the depth takes to follow a change; slower than the other parameters so
+/// a depth jump cannot sweep the comb through the tone as a transient.
+constexpr double kDepthSmoothingSeconds = 0.03;
 
 /// One interpolated tap of the ensemble.
 [[nodiscard]] double readTap(const std::vector<float>& line, const int count,
@@ -51,8 +62,12 @@ void ChorusProcessor::prepare(const double value, const int) {
     loopLimit = static_cast<int>(std::ceil(kLoopSeconds * sampleRate));
     const auto capacity = static_cast<std::size_t>(2 * loopLimit + 16);
     for (auto& line : delayLines) line.assign(capacity, 0.0f);
+    wetHighPass.prepare();
+    wetHighPass.snapTo(makeHighPass(kWetHighPassHz, sampleRate, kButterworthQ));
     rateHz.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
-    depthMs.prepare(sampleRate, ParameterSmoother::Domain::logarithmic);
+    // A depth change moves every tap at once; easing it keeps the comb from
+    // sweeping the tone fast enough to add a transient.
+    depthMs.prepare(sampleRate, ParameterSmoother::Domain::logarithmic, kDepthSmoothingSeconds);
     mix.prepare(sampleRate, ParameterSmoother::Domain::linear);
     output.prepare(sampleRate);
     setCatalogDefaults(*this, chorusParameters);
@@ -141,15 +156,17 @@ void ChorusProcessor::process(const InternalEffectBlock& block) noexcept {
 
             auto wetLeft = 0.0;
             auto wetRight = 0.0;
+            const auto swing = 0.5 * range;
             for (auto tap = 0; tap < 4; ++tap) {
-                const auto tapOffset = range * static_cast<double>(tap + 1);
-                const auto tapPhase = range * std::sin(sweep + static_cast<double>(tap));
-                const auto tapPosition = tapOffset + tapPhase;
-                wetLeft += readTap(delayLines[0], gcount, tapPosition);
-                wetRight += readTap(delayLines[1], gcount, tapPosition);
+                const auto base = kTapBaseMs[static_cast<std::size_t>(tap)] * 0.001 * sampleRate;
+                const auto tapPhase = sweep + static_cast<double>(tap);
+                wetLeft +=
+                    readTap(delayLines[0], gcount, base + swing * (1.0 + std::sin(tapPhase)));
+                wetRight += readTap(delayLines[1], gcount,
+                                    base + swing * (1.0 + std::sin(tapPhase + kRightPhase)));
             }
-            wetLeft *= 0.125;
-            wetRight *= 0.125;
+            wetLeft = wetHighPass.process(wetLeft * kTapNormalization, 0);
+            wetRight = wetHighPass.process(wetRight * kTapNormalization, 1);
 
             sweep += increment;
             if (sweep > kTwoPi) sweep -= kTwoPi;
@@ -205,6 +222,7 @@ void ChorusProcessor::clearDelay() noexcept {
     for (auto& line : delayLines) std::fill(line.begin(), line.end(), 0.0f);
     airPrevL = airEvenL = airOddL = airFactorL = 0.0;
     airPrevR = airEvenR = airOddR = airFactorR = 0.0;
+    wetHighPass.reset();
 }
 
 }  // namespace riffra::effects

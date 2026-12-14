@@ -21,7 +21,7 @@ constexpr double kMinimumRez = 0.0005;
 
 /// Quantizes one sample to `bitFactor` steps, rounding half up.
 [[nodiscard]] double quantize(const double input, const double bitFactor) noexcept {
-    return std::floor(input * bitFactor + (0.5 / bitFactor)) / bitFactor;
+    return std::floor(input * bitFactor + 0.5) / bitFactor;
 }
 
 /// Bezier reconstruction of one channel at the current cycle position.

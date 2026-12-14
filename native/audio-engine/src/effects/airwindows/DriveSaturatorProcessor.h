@@ -32,6 +32,7 @@ private:
     ParameterSmoother drive;
     ParameterSmoother mix;
     SegmentRamp driveAmount;
+    SegmentRamp preGain;
     SegmentRamp mixAmount;
     OutputTrim output;
     std::array<double, 2> previousSample{};

@@ -154,6 +154,10 @@ void CharacterCompressorProcessor::process(const InternalEffectBlock& block) noe
                                 settings.release, settings.fastest);
             auto coefficient = positiveMu ? std::pow(updated, 2.0) : std::sqrt(updated);
             coefficient = coefficient * mewing + updated * (1.0 - mewing);
+            // A coefficient below the ratio limit would make a louder input come
+            // out quieter, so the limit bounds the whole character law.
+            if (inputSense > settings.threshold)
+                coefficient = std::max(coefficient, settings.threshold / inputSense);
 
             const auto reductionDb =
                 coefficient < 1.0 ? std::max(kGainReductionFloorDb,

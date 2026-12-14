@@ -317,6 +317,29 @@ inline void place(const StereoBuffer& source, StereoBuffer& destination, const s
     return samples.empty() ? 0.0 : total / static_cast<double>(samples.size());
 }
 
+/// Root mean square of one range of a channel.
+[[nodiscard]] inline double rootMeanSquare(const std::vector<float>& samples,
+                                           const std::size_t begin, const std::size_t end) {
+    auto power = 0.0;
+    const auto last = std::min(end, samples.size());
+    for (auto index = begin; index < last; ++index) {
+        const auto value = static_cast<double>(samples[index]);
+        power += value * value;
+    }
+    const auto count = last > begin ? last - begin : 0;
+    return count > 0 ? std::sqrt(power / static_cast<double>(count)) : 0.0;
+}
+
+/// Largest absolute sample of one range of a channel.
+[[nodiscard]] inline double peakBetween(const std::vector<float>& samples, const std::size_t begin,
+                                        const std::size_t end) {
+    auto peak = 0.0;
+    const auto last = std::min(end, samples.size());
+    for (auto index = begin; index < last; ++index)
+        peak = std::max(peak, std::abs(static_cast<double>(samples[index])));
+    return peak;
+}
+
 /// Sine magnitude at `hz` over `[begin, end)`.
 [[nodiscard]] inline double magnitudeAt(const std::vector<float>& samples, const double sampleRate,
                                         const double hz, const std::size_t begin,
