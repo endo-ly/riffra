@@ -81,13 +81,27 @@ TEST(CharacterCompressorProcessorTest, KeepsTheStaticCurveMonotonic) {
                 // Act
                 const auto output = test::render(*effect, input, 256);
 
-                // Assert: a louder step never comes out quieter. The ratio
-                // limit keeps the curve flat; the envelope release leaves a
-                // fraction of a decibel of ripple between steps.
+                // Assert: a louder step never comes out quieter.
                 for (std::size_t step = 1; step < levels.size(); ++step)
-                    EXPECT_GE(levelOf(output.left, step), levelOf(output.left, step - 1) - 0.5)
+                    EXPECT_GE(levelOf(output.left, step), levelOf(output.left, step - 1) - 0.1)
                         << levels[step] << " dBFS";
             }
+
+    // The fastest release leaves the least time for the envelope to settle.
+    {
+        SCOPED_TRACE("speed 100");
+        auto effect = test::makeRuntime(
+            kType, kSampleRate, kMaximumBlockSize,
+            test::valuesWith(kType, {{"pressure", 100.0}, {"mewiness", 50.0}, {"speed", 100.0}}));
+
+        // Act
+        const auto output = test::render(*effect, input, 256);
+
+        // Assert
+        for (std::size_t step = 1; step < levels.size(); ++step)
+            EXPECT_GE(levelOf(output.left, step), levelOf(output.left, step - 1) - 0.1)
+                << levels[step] << " dBFS";
+    }
 }
 
 TEST(CharacterCompressorProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {

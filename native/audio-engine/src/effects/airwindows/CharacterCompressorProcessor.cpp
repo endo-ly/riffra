@@ -35,10 +35,12 @@ constexpr double kPawClawFactor = 1.618033988749894848204586;
 double updateMu(double& muSpeed, double& muCoefficient, const double inputSense,
                 const double threshold, const double release, const double fastest) noexcept {
     if (inputSense > threshold) {
+        // The ratio limit is the true target; clamping it at the threshold made
+        // hot input pass at unity after the makeup gain.
         const auto vary = threshold / inputSense;
         const auto attack = std::sqrt(std::abs(muSpeed));
         muCoefficient = muCoefficient * (attack - 1.0);
-        muCoefficient = muCoefficient + (vary < threshold ? threshold : vary);
+        muCoefficient = muCoefficient + vary;
         muCoefficient = muCoefficient / attack;
     } else {
         muCoefficient = muCoefficient * ((muSpeed * muSpeed) - 1.0);
@@ -154,10 +156,9 @@ void CharacterCompressorProcessor::process(const InternalEffectBlock& block) noe
                                 settings.release, settings.fastest);
             auto coefficient = positiveMu ? std::pow(updated, 2.0) : std::sqrt(updated);
             coefficient = coefficient * mewing + updated * (1.0 - mewing);
-            // A coefficient below the ratio limit would make a louder input come
-            // out quieter, so the limit bounds the whole character law.
-            if (inputSense > settings.threshold)
-                coefficient = std::max(coefficient, settings.threshold / inputSense);
+            // Squaring past the ratio limit would make a louder input come out
+            // quieter, so the limit bounds the whole character law.
+            if (inputSense > settings.threshold) coefficient = std::max(coefficient, updated);
 
             const auto reductionDb =
                 coefficient < 1.0 ? std::max(kGainReductionFloorDb,
