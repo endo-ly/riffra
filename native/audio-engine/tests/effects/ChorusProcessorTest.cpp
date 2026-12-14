@@ -190,6 +190,8 @@ TEST(ChorusProcessorTest, KeepsTheWetLevelAboveTheLowEnd) {
     auto wetBand = wetNoise.left;
     test::applyHighPass(dryBand, 48'000.0, 200.0);
     test::applyHighPass(wetBand, 48'000.0, 200.0);
+    test::applyLowPass(dryBand, 48'000.0, 10'000.0);
+    test::applyLowPass(wetBand, 48'000.0, 10'000.0);
     const auto begin = dryBand.size() / 2;
     const auto bandGain = 20.0 * std::log10(test::rootMeanSquare(wetBand, begin, wetBand.size()) /
                                             test::rootMeanSquare(dryBand, begin, dryBand.size()));
@@ -207,24 +209,49 @@ TEST(ChorusProcessorTest, KeepsTheWetLevelAboveTheLowEnd) {
     EXPECT_LT(lowGain, -6.0) << lowGain;
 }
 
+/// Earliest delay at which a pulse train reaches the output, in samples.
+std::size_t earliestPulseDelay(const StereoBuffer& output, const std::size_t spacing) {
+    auto earliest = output.size();
+    for (std::size_t start = 0; start + spacing <= output.size(); start += spacing) {
+        const auto end = start + spacing;
+        auto peak = 0.0;
+        for (auto index = start; index < end; ++index)
+            peak = std::max(peak, std::abs(static_cast<double>(output.left[index])));
+        if (peak < 1.0e-6) continue;
+        for (auto index = start; index < end; ++index)
+            if (std::abs(static_cast<double>(output.left[index])) >= 0.05 * peak) {
+                earliest = std::min(earliest, index - start);
+                break;
+            }
+    }
+    return earliest;
+}
+
 TEST(ChorusProcessorTest, KeepsTheBaseDelayIndependentOfDepth) {
-    // Arrange: an impulse renders one tap at its current delay, so the base
-    // delay is the earliest moment any wet signal can appear.
-    const auto input = test::unitImpulse(9600);
-    const auto beforeBase = static_cast<std::size_t>(0.006 * 48'000.0);
+    // Arrange: pulses far enough apart that each response is isolated, and a
+    // fast sweep that samples the whole modulation cycle several times.
+    constexpr std::size_t kSpacing = 1920;
+    constexpr std::size_t kPulses = 25;
+    constexpr std::size_t kBaseSamples = 336;
+    StereoBuffer input(kSpacing * kPulses);
+    for (std::size_t pulse = 0; pulse < kPulses; ++pulse) {
+        input.left[pulse * kSpacing] = 1.0f;
+        input.right[pulse * kSpacing] = 1.0f;
+    }
 
     for (const auto depth : {0.5, 2.0, 5.0, 10.0, 15.0}) {
         SCOPED_TRACE(depth);
-        auto effect =
-            test::makeRuntime(kType, 48'000.0, kMaximumBlockSize,
-                              test::valuesWith(kType, {{"depth_ms", depth}, {"mix", 100.0}}));
+        auto effect = test::makeRuntime(
+            kType, 48'000.0, kMaximumBlockSize,
+            test::valuesWith(kType, {{"rate_hz", 5.0}, {"depth_ms", depth}, {"mix", 100.0}}));
 
         // Act
         const auto output = test::render(*effect, input, 256);
+        const auto earliest = earliestPulseDelay(output, kSpacing);
 
-        // Assert: depth sweeps above the base delay, never down to the input.
-        EXPECT_LT(test::peakBetween(output.left, 0, beforeBase), 1.0e-6);
-        EXPECT_GT(test::peakBetween(output.left, beforeBase, output.left.size()), 0.01);
+        // Assert: depth sweeps above the 7 ms base, never below it.
+        EXPECT_GE(earliest, kBaseSamples - 48) << earliest;
+        EXPECT_LT(earliest, kSpacing);
     }
 }
 

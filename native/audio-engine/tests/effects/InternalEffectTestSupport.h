@@ -394,6 +394,22 @@ inline void applyHighPass(std::vector<float>& samples, const double sampleRate, 
     }
 }
 
+/// Applies a 24 dB/oct Butterworth low pass to one channel in place.
+inline void applyLowPass(std::vector<float>& samples, const double sampleRate, const double hz) {
+    std::array<SvfStage, 2> stages;
+    for (auto& stage : stages) stage.prepare();
+    stages[0].snapTo(makeLowPass(hz, sampleRate, kButterworthFirstQ));
+    stages[1].snapTo(makeLowPass(hz, sampleRate, kButterworthSecondQ));
+    for (auto& value : samples) {
+        auto sample = static_cast<double>(value);
+        for (auto& stage : stages) {
+            stage.advance();
+            sample = stage.process(sample, 0);
+        }
+        value = static_cast<float>(sample);
+    }
+}
+
 /// Peak of the residual above `hz` inside `[begin, end)`.
 [[nodiscard]] inline double residualPeakAbove(const std::vector<float>& samples,
                                               const double sampleRate, const double hz,

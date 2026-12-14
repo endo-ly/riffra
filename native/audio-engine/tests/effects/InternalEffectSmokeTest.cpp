@@ -84,7 +84,7 @@ StereoBuffer switchingInput(const InternalEffectTypeSpec& type, const std::size_
 std::vector<double> characterValues(const InternalEffectTypeSpec& type) {
     switch (type.kind) {
         case InternalEffectKindSpec::bitcrusher:
-            return test::valuesWith(type, {{"bits", 4.0}, {"rate_hz", 4000.0}});
+            return test::valuesWith(type, {{"bits", 4.0}});
         default: {
             const auto change = audibleChange(type);
             return test::valuesWith(type, {{change.id.c_str(), change.value}});

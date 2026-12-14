@@ -168,27 +168,54 @@ TEST(TransientShaperProcessorTest, AppliesTheSameGainAtEveryLevel) {
     EXPECT_NEAR(loud, quiet, 0.05);
 }
 
-TEST(TransientShaperProcessorTest, KeepsTheAttackOfARepeatedSoundAtSustainBoost) {
-    // Arrange: decays half a second apart leave the sustain detector resting
-    // between them, so its difference is at its maximum when the next sound starts.
+/// Repeating decaying noise bursts with a millisecond attack and a 120 ms
+/// decay, half a second apart, the signal the native-effect bench measures.
+StereoBuffer decayingBursts(const std::size_t events) {
     constexpr std::size_t kSpacing = 24'000;
-    constexpr std::size_t kEvents = 4;
+    constexpr std::size_t kLength = 21'600;
+    const auto noise = test::whiteNoise(kLength, 1.0, 7U);
+    std::vector<float> shape(kLength);
+    auto peak = 0.0;
+    for (std::size_t index = 0; index < kLength; ++index) {
+        const auto attack = std::min(1.0, static_cast<double>(index) / (0.001 * kSampleRate));
+        const auto envelope = attack * std::exp(-static_cast<double>(index) / (0.12 * kSampleRate));
+        shape[index] = static_cast<float>(static_cast<double>(noise.left[index]) * envelope);
+        peak = std::max(peak, std::abs(static_cast<double>(shape[index])));
+    }
+    StereoBuffer buffer(kSpacing * events + kLength);
+    for (std::size_t event = 0; event < events; ++event)
+        for (std::size_t index = 0; index < kLength; ++index) {
+            const auto value = static_cast<float>(static_cast<double>(shape[index]) / peak * 0.5);
+            buffer.left[event * kSpacing + index] = value;
+            buffer.right[event * kSpacing + index] = value;
+        }
+    return buffer;
+}
+
+TEST(TransientShaperProcessorTest, KeepsTheAttackOfARepeatedSoundAtSustainBoost) {
+    // Arrange: bursts half a second apart leave the sustain detector resting
+    // between them, so its difference is at its maximum when the next sound
+    // starts.
+    constexpr std::size_t kEvents = 3;
+    constexpr std::size_t kOnset = 24'000;
     constexpr std::size_t kHeadSamples = 240;
     constexpr std::size_t kTailBegin = 4800;
     constexpr std::size_t kTailEnd = 14'400;
-    StereoBuffer input(kSpacing * kEvents + kTailEnd);
-    for (std::size_t event = 0; event < kEvents; ++event)
-        test::place(decay(kSpacing), input, event * kSpacing);
-    const auto onset = kSpacing;
+    const auto input = decayingBursts(kEvents);
     const auto render = [&](const std::initializer_list<std::pair<const char*, double>> values) {
         auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
                                         test::valuesWith(kType, values));
         return test::render(*effect, input, 256);
     };
-    const auto rise = [&](const StereoBuffer& output, const std::size_t begin,
-                          const std::size_t end) {
-        return 20.0 * std::log10(test::rootMeanSquare(output.left, begin, end) /
-                                 test::rootMeanSquare(input.left, begin, end));
+    const auto tailRise = [&](const StereoBuffer& output) {
+        return 20.0 *
+               std::log10(
+                   test::rootMeanSquare(output.left, kOnset + kTailBegin, kOnset + kTailEnd) /
+                   test::rootMeanSquare(input.left, kOnset + kTailBegin, kOnset + kTailEnd));
+    };
+    const auto headPeak = [&](const StereoBuffer& output) {
+        return 20.0 * std::log10(test::peakBetween(output.left, kOnset, kOnset + kHeadSamples) /
+                                 test::peakBetween(input.left, kOnset, kOnset + kHeadSamples));
     };
 
     // Act
@@ -197,16 +224,13 @@ TEST(TransientShaperProcessorTest, KeepsTheAttackOfARepeatedSoundAtSustainBoost)
     const auto attacked = render({{"attack", 100.0}});
 
     // Assert: the boost and cut shape the tail without touching the onset.
-    EXPECT_LT(rise(boosted, onset, onset + kHeadSamples), 1.5);
-    EXPECT_GT(rise(boosted, onset + kTailBegin, onset + kTailEnd), 6.0);
-    EXPECT_GT(rise(cut, onset, onset + kHeadSamples), -1.5);
-    EXPECT_LT(rise(cut, onset + kTailBegin, onset + kTailEnd), -6.0);
+    EXPECT_LT(headPeak(boosted), 1.5);
+    EXPECT_GT(tailRise(boosted), 6.0);
+    EXPECT_GT(headPeak(cut), -1.5);
+    EXPECT_LT(tailRise(cut), -6.0);
     // The attack pair keeps the contour it had on a single sound.
-    const auto attackHead =
-        20.0 * std::log10(test::peakBetween(attacked.left, onset, onset + kHeadSamples) /
-                          test::peakBetween(input.left, onset, onset + kHeadSamples));
-    EXPECT_NEAR(attackHead, 18.0, 1.5);
-    EXPECT_NEAR(rise(attacked, onset + kTailBegin, onset + kTailEnd), 0.0, 1.0);
+    EXPECT_NEAR(headPeak(attacked), 18.0, 1.5);
+    EXPECT_NEAR(tailRise(attacked), 0.0, 1.0);
 }
 
 TEST(TransientShaperProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {
