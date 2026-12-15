@@ -62,6 +62,17 @@ TEST(PluginRackTest, SelectsTheRequestedComponentOfAMultiComponentBundle) {
     EXPECT_EQ(selectedSecond->name, "Second");
     EXPECT_EQ(selectPluginComponent(descriptions, {})->name, "First");
     EXPECT_FALSE(selectPluginComponent(descriptions, "VST3-Missing-3333").has_value());
+
+    const auto firstIdentifier = first->createIdentifierString();
+    const auto secondIdentifier = second->createIdentifierString();
+    first->fileOrIdentifier = "\\\\?\\C:\\Bundle.vst3";
+    second->fileOrIdentifier = "\\\\?\\C:\\Bundle.vst3";
+    const auto reselectedFirst = selectPluginComponent(descriptions, firstIdentifier);
+    const auto reselectedSecond = selectPluginComponent(descriptions, secondIdentifier);
+    ASSERT_TRUE(reselectedFirst.has_value());
+    ASSERT_TRUE(reselectedSecond.has_value());
+    EXPECT_EQ(reselectedFirst->name, "First");
+    EXPECT_EQ(reselectedSecond->name, "Second");
 }
 
 TEST(PluginRackTest, LoadsOnlyTheRequestedComponentIdentifier) {

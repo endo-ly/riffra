@@ -570,7 +570,11 @@ pub fn validated_plugin_with_identifier(
                 requested_path.display()
             )
         })?;
-    Ok((entry.name, requested, Some(identifier.to_owned())))
+    Ok((
+        entry.name,
+        PathBuf::from(&entry.path),
+        Some(identifier.to_owned()),
+    ))
 }
 
 /// Returns the catalog component identifier when exactly one validated class
@@ -961,6 +965,25 @@ mod tests {
         second.identifier = Some("class-b".into());
         classes.plugins.push(second.clone());
         save(&root, &classes).unwrap();
+        assert_eq!(
+            validated_plugin_with_identifier(
+                &root,
+                &plugin_path,
+                PluginRole::Effect,
+                Some("class-a"),
+            )
+            .unwrap(),
+            ("Amp".into(), plugin_path.clone(), Some("class-a".into()))
+        );
+        assert!(
+            validated_plugin_with_identifier(
+                &root,
+                &plugin_path,
+                PluginRole::Effect,
+                Some("missing-class"),
+            )
+            .is_err()
+        );
         assert!(
             selected_named_plugin(&root, "Amp", None, PluginRole::Effect)
                 .unwrap_err()
