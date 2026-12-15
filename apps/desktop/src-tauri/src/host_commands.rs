@@ -5,7 +5,6 @@ use crate::host_connection::{
 use riffra_runtime::api::params::EditorWindowAnchor;
 use riffra_runtime::api::{ControlCommand, RuntimeCommand};
 use serde_json::Value;
-use tauri::State;
 
 fn window_center_anchor(x: i32, y: i32, width: u32, height: u32) -> Option<EditorWindowAnchor> {
     let half_width = i32::try_from(width / 2).ok()?;
@@ -61,7 +60,7 @@ pub(crate) async fn get_bootstrap_state(
 ) -> Result<BootstrapState, NativeCommandError> {
     run_blocking(app, |state| {
         state
-            .host_connection
+            .host_connection()?
             .desktop_bootstrap()
             .map_err(NativeCommandError::command_failed)
     })
@@ -79,7 +78,7 @@ pub(crate) async fn dispatch_control(
     let mut command = ControlCommand::decode(&command, params)?;
     attach_editor_window_anchor(&mut command, &app);
     run_blocking(app, move |state| {
-        let output = state.host_connection.dispatch(command)?;
+        let output = state.host_connection()?.dispatch(command)?;
         let mut result = serde_json::to_value(output)
             .map_err(|error| NativeCommandError::command_failed(error.to_string()))?;
         Ok(result["value"].take())
@@ -88,26 +87,23 @@ pub(crate) async fn dispatch_control(
 }
 
 #[tauri::command]
-pub(crate) fn get_host_connection_state(
-    state: State<'_, crate::AppState>,
+pub(crate) async fn get_host_connection_state(
+    app: AppHandle,
 ) -> Result<HostConnectionState, NativeCommandError> {
-    Ok(state.host_connection.state())
+    run_blocking(app, |state| Ok(state.host_connection()?.state())).await
 }
 
 #[tauri::command]
 pub(crate) async fn list_local_hosts(
     app: AppHandle,
 ) -> Result<Vec<LocalHostInfo>, NativeCommandError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        app.state::<crate::AppState>()
-            .host_connection
+    run_blocking(app, |state| {
+        state
+            .host_connection()?
             .list_local_hosts()
+            .map_err(NativeCommandError::host_unavailable)
     })
     .await
-    .map_err(|error| {
-        NativeCommandError::command_failed(format!("Local Host discovery failed: {error}"))
-    })?
-    .map_err(|error| NativeCommandError::host_unavailable(error.to_string()))
 }
 
 #[tauri::command]
@@ -115,26 +111,26 @@ pub(crate) async fn switch_host(
     target: HostTarget,
     app: AppHandle,
 ) -> Result<HostConnectionBootstrap, NativeCommandError> {
-    let manager = Arc::clone(&app.state::<crate::AppState>().host_connection);
+    let manager = Arc::clone(app.state::<crate::AppState>().host_connection()?);
     tauri::async_runtime::spawn_blocking(move || manager.switch(target))
         .await
         .map_err(|error| {
             NativeCommandError::command_failed(format!("Host switch failed: {error}"))
         })?
-        .map_err(|error| NativeCommandError::host_unavailable(error.to_string()))
+        .map_err(NativeCommandError::host_unavailable)
 }
 
 #[tauri::command]
 pub(crate) async fn reconnect_host(
     app: AppHandle,
 ) -> Result<HostConnectionBootstrap, NativeCommandError> {
-    let manager = Arc::clone(&app.state::<crate::AppState>().host_connection);
+    let manager = Arc::clone(app.state::<crate::AppState>().host_connection()?);
     tauri::async_runtime::spawn_blocking(move || manager.reconnect())
         .await
         .map_err(|error| {
             NativeCommandError::command_failed(format!("Host reconnect failed: {error}"))
         })?
-        .map_err(|error| NativeCommandError::host_unavailable(error.to_string()))
+        .map_err(NativeCommandError::host_unavailable)
 }
 
 #[cfg(test)]

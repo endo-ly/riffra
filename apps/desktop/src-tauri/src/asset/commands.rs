@@ -29,7 +29,7 @@ pub async fn import_midi_bytes(
                 "MIDI staging file could not be written: {error}"
             )));
         }
-        let result = app.state::<AppState>().host_connection.dispatch(
+        let result = app.state::<AppState>().host_connection()?.dispatch(
             CanonicalCommand::AssetImportMidi(AssetImportParams {
                 path: staging.clone(),
                 name: Some(name),

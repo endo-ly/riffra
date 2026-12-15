@@ -53,12 +53,13 @@ pub struct HostConnectionState {
 }
 
 /// Structured error exposed by the Desktop command boundary.
-#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeCommandError {
     pub code: String,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(type = "unknown")]
     pub details: Option<Value>,
 }
 
@@ -99,6 +100,16 @@ impl From<CommandDecodeError> for NativeCommandError {
     }
 }
 
+impl From<ProtocolError> for NativeCommandError {
+    fn from(error: ProtocolError) -> Self {
+        Self {
+            code: error.code.to_string(),
+            message: error.message,
+            details: error.details,
+        }
+    }
+}
+
 impl std::fmt::Display for NativeCommandError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.message)
@@ -114,8 +125,12 @@ impl From<NativeCommandError> for String {
 }
 
 /// A Host target selected by the Desktop Host Selector.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum HostTarget {
     Embedded,
     Registration { instance_id: String },
@@ -123,7 +138,7 @@ pub enum HostTarget {
 }
 
 /// One verified Host available to the Desktop Host Selector.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalHostInfo {
     pub instance_id: String,
@@ -136,11 +151,19 @@ pub struct LocalHostInfo {
 }
 
 /// The new Host state and bootstrap returned after a successful switch.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HostConnectionBootstrap {
     pub state: HostConnectionState,
     pub bootstrap: BootstrapState,
+}
+
+/// The Host connection state sent to the WebView when a connection changes or is invalidated.
+#[derive(Clone, Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HostConnectionChangedEvent {
+    pub state: HostConnectionState,
+    pub bootstrap: Option<BootstrapState>,
 }
 
 enum ActiveHost {
@@ -181,21 +204,20 @@ impl AttachedEventStream {
     /// its blocking read after one cancellation.
     fn halt(&self) {
         self.stop.store(true, Ordering::Release);
-        let Ok(reader) = self.reader.lock() else {
-            return;
-        };
-        let Some(handle) = reader.as_ref() else {
+        let handle = self.reader.lock().ok().and_then(|mut reader| reader.take());
+        let Some(handle) = handle else {
             return;
         };
         for _ in 0..100 {
             self.closer.close();
             #[cfg(windows)]
-            riffra_control::transport::cancel_synchronous_io(handle);
+            riffra_control::transport::cancel_synchronous_io(&handle);
             if handle.is_finished() {
-                return;
+                break;
             }
             thread::sleep(Duration::from_millis(20));
         }
+        let _ = handle.join();
     }
 }
 
@@ -303,7 +325,10 @@ impl ConnectionEventOutlet for TauriConnectionOutlet {
     fn emit_invalidated(&self, state: &HostConnectionState, bootstrap: Option<&BootstrapState>) {
         let _ = self.app.emit(
             "host-connection-changed",
-            json!({"state": state, "bootstrap": bootstrap}),
+            HostConnectionChangedEvent {
+                state: state.clone(),
+                bootstrap: bootstrap.cloned(),
+            },
         );
     }
 }
@@ -526,7 +551,7 @@ impl HostConnectionManager {
             router,
             messages,
         });
-        manager.start_message_loop(receiver);
+        manager.start_message_loop(receiver)?;
         manager.initialize()
     }
 
@@ -551,9 +576,12 @@ impl HostConnectionManager {
         Ok(Arc::clone(self))
     }
 
-    fn start_message_loop(self: &Arc<Self>, receiver: Receiver<ConnectionMessage>) {
+    fn start_message_loop(
+        self: &Arc<Self>,
+        receiver: Receiver<ConnectionMessage>,
+    ) -> Result<(), String> {
         let weak = Arc::downgrade(self);
-        let _ = thread::Builder::new()
+        thread::Builder::new()
             .name("riffra-desktop-host-events".into())
             .spawn(move || {
                 while let Ok(message) = receiver.recv() {
@@ -562,7 +590,12 @@ impl HostConnectionManager {
                     };
                     manager.handle_message(message);
                 }
-            });
+            })
+            .map(|_| ())
+            .map_err(|error| {
+                tracing::error!(%error, "Desktop Host event loop thread could not start");
+                format!("Desktop Host event loop thread could not start: {error}")
+            })
     }
 
     fn handle_message(&self, message: ConnectionMessage) {
@@ -608,17 +641,14 @@ impl HostConnectionManager {
                 reason: reason.clone(),
             },
         );
-        let (data_root, instance_id, pid) = match previous {
+        let (data_root, instance_id, pid, events) = match previous {
             ActiveHost::Attached {
                 data_root,
                 instance_id,
                 pid,
                 events,
                 ..
-            } => {
-                events.halt();
-                (Some(data_root), Some(instance_id), Some(pid))
-            }
+            } => (Some(data_root), Some(instance_id), Some(pid), Some(events)),
             other => {
                 *active = other;
                 return;
@@ -638,6 +668,9 @@ impl HostConnectionManager {
         let state = active.state();
         drop(active);
         drop(_write);
+        if let Some(events) = events {
+            events.halt();
+        }
         let bootstrap = self.desktop_bootstrap().ok();
         self.router
             .invalidate(state.generation, &state, bootstrap.as_ref());
@@ -936,11 +969,11 @@ impl HostConnectionManager {
             .active
             .read()
             .map_err(|_| "Host connection lock was poisoned".to_string())?;
-        Ok(match &*active {
-            ActiveHost::Embedded { host, .. } => host.recording_active(),
+        match &*active {
+            ActiveHost::Embedded { host, .. } => Ok(host.recording_active()),
             ActiveHost::Attached { client, .. } => attached_recording_active(client),
-            ActiveHost::Disconnected { .. } => false,
-        })
+            ActiveHost::Disconnected { .. } => Ok(false),
+        }
     }
 
     /// Switches Hosts transactionally. The current Host remains active if prepare fails.
@@ -961,6 +994,17 @@ impl HostConnectionManager {
                 return Err(error);
             }
         };
+        // Re-check after target preparation so a recording that started while
+        // the target was bootstrapping cannot be cut off by the swap. The
+        // attached Host query runs outside the operation barrier.
+        if let Err(error) = self
+            .current_recording_active()
+            .and_then(ensure_no_active_recording)
+        {
+            self.router.discard(generation);
+            shutdown_old(prepared.active);
+            return Err(error);
+        }
         let write = match self.operation_barrier.write() {
             Ok(write) => write,
             Err(_) => {
@@ -969,17 +1013,6 @@ impl HostConnectionManager {
                 return Err("Host operation barrier was poisoned".into());
             }
         };
-        // Re-check after target preparation so a recording that started while
-        // the target was bootstrapping cannot be cut off by the swap.
-        if let Err(error) = self
-            .current_recording_active()
-            .and_then(ensure_no_active_recording)
-        {
-            self.router.discard(generation);
-            drop(write);
-            shutdown_old(prepared.active);
-            return Err(error);
-        }
         let installed = self.install_prepared(prepared);
         drop(write);
         let (connection, old) = installed?;
@@ -1257,33 +1290,34 @@ fn ensure_no_active_recording(recording_active: bool) -> Result<(), String> {
 }
 
 /// Queries one attached Host for its native recording state.
-fn attached_recording_active(client: &LocalHostClient) -> bool {
-    let project_id = client
+fn attached_recording_active(client: &LocalHostClient) -> Result<bool, String> {
+    let response = client
         .request(
             &ControlCommand::from(ProjectCommand::ProjectList(EmptyParams {})).into_request(
                 format!("desktop-recording-project-{}", new_instance_id()),
                 RequestOrigin::Person,
             ),
         )
-        .ok()
-        .and_then(|response| match response_output(response) {
-            Ok(ControlOutput::ProjectState(state)) => Some(state.active_project_id),
-            _ => None,
-        });
+        .map_err(|error| error.to_string())?;
+    let project_id = match response_output(response).map_err(|error| error.to_string())? {
+        ControlOutput::ProjectState(state) => state.active_project_id,
+        other => return Err(unexpected_output(other).to_string()),
+    };
     let mut request = ControlCommand::from(RuntimeCommand::RecordStatus(EmptyParams {}))
         .into_request(
             format!("desktop-recording-status-{}", new_instance_id()),
             RequestOrigin::Person,
         );
-    request.expected_project_id = project_id;
-    client
+    request.expected_project_id = Some(project_id);
+    let response = client
         .request(&request)
-        .ok()
-        .and_then(|response| match response_output(response) {
-            Ok(ControlOutput::AudioStatus(status)) => Some(status),
-            _ => None,
-        })
-        .is_some_and(|status| status.recording.active || status.recording.processing)
+        .map_err(|error| error.to_string())?;
+    match response_output(response).map_err(|error| error.to_string())? {
+        ControlOutput::AudioStatus(status) => {
+            Ok(status.recording.active || status.recording.processing)
+        }
+        other => Err(unexpected_output(other).to_string()),
+    }
 }
 
 fn host_info(discovery: LocalHostDiscovery) -> Result<LocalHostInfo, String> {
