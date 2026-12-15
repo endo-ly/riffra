@@ -84,17 +84,26 @@ pub fn resolve_harmony_chord(symbol: &str) -> Result<HarmonyChord, crate::Domain
 }
 
 /// Lists harmony events in musical coordinates from a canonical session.
-pub fn list_harmony_events(session: &CreativeSession) -> Vec<MusicalHarmonyEventView> {
+///
+/// # Errors
+///
+/// Returns an error when an event position cannot be represented by the
+/// session timebase.
+pub fn list_harmony_events(
+    session: &CreativeSession,
+) -> Result<Vec<MusicalHarmonyEventView>, ApplicationError> {
     let timebase = &session.arrangement.timebase;
     session
         .arrangement
         .harmony_events
         .iter()
-        .map(|event| MusicalHarmonyEventView {
-            id: event.id.clone(),
-            start: timebase.tick_to_musical_position(event.start_tick),
-            end: timebase.tick_to_musical_position(event.end_tick),
-            chord: event.chord.clone(),
+        .map(|event| {
+            Ok(MusicalHarmonyEventView {
+                id: event.id.clone(),
+                start: timebase.tick_to_musical_position(event.start_tick)?,
+                end: timebase.tick_to_musical_position(event.end_tick)?,
+                chord: event.chord.clone(),
+            })
         })
         .collect()
 }
@@ -252,7 +261,7 @@ where
     /// Returns an error when the canonical session cannot be read.
     pub fn list_harmony_events(&self) -> Result<Vec<MusicalHarmonyEventView>, ApplicationError> {
         let snapshot = self.core.snapshot();
-        Ok(list_harmony_events(&snapshot.session))
+        list_harmony_events(&snapshot.session)
     }
 
     /// Realizes selected harmony events into MIDI notes in one canonical edit
@@ -271,9 +280,11 @@ where
         velocity: Option<u8>,
         channel: Option<u8>,
     ) -> Result<super::ApplicationMutation, ApplicationError> {
-        if velocity.is_some_and(|value| value > 127) {
+        if velocity.is_some_and(|value| {
+            !(crate::MIDI_VELOCITY_MIN..=crate::MIDI_DATA_MAX).contains(&value)
+        }) {
             return Err(ApplicationError::InvalidCommand(
-                "harmony velocity must be between 0 and 127".into(),
+                "harmony velocity must be between 1 and 127".into(),
             ));
         }
         if channel.is_some_and(|value| !(1..=16).contains(&value)) {

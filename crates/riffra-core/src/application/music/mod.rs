@@ -355,17 +355,24 @@ pub fn get_musical_note(
 }
 
 /// Lists named timeline ranges from a canonical session.
-pub fn list_regions(session: &CreativeSession) -> Vec<MusicalRegionView> {
+///
+/// # Errors
+///
+/// Returns an error when a region position cannot be represented by the
+/// session timebase.
+pub fn list_regions(session: &CreativeSession) -> Result<Vec<MusicalRegionView>, ApplicationError> {
     let timebase = &session.arrangement.timebase;
     session
         .arrangement
         .regions
         .iter()
-        .map(|region| MusicalRegionView {
-            id: region.id.clone(),
-            name: region.name.clone(),
-            start: timebase.tick_to_musical_position(region.start_tick),
-            end: timebase.tick_to_musical_position(region.end_tick),
+        .map(|region| {
+            Ok(MusicalRegionView {
+                id: region.id.clone(),
+                name: region.name.clone(),
+                start: timebase.tick_to_musical_position(region.start_tick)?,
+                end: timebase.tick_to_musical_position(region.end_tick)?,
+            })
         })
         .collect()
 }
@@ -581,7 +588,7 @@ where
                         }
                         if let Some(transpose) = request.transpose_semitones {
                             let next_pitch = i32::from(note.note) + i32::from(transpose);
-                            if !(0..=127).contains(&next_pitch) {
+                            if !(0..=i32::from(crate::MIDI_DATA_MAX)).contains(&next_pitch) {
                                 return Err(ApplicationError::InvalidCommand(
                                     "note transform would move a pitch outside the MIDI range"
                                         .into(),
@@ -590,9 +597,11 @@ where
                             note.note = u8::try_from(next_pitch).expect("pitch range was checked");
                         }
                         if let Some(offset) = request.velocity_offset {
-                            let next_velocity = i32::from(note.velocity)
-                                .saturating_add(offset)
-                                .clamp(0, 127);
+                            let next_velocity =
+                                i32::from(note.velocity).saturating_add(offset).clamp(
+                                    i32::from(crate::MIDI_VELOCITY_MIN),
+                                    i32::from(crate::MIDI_DATA_MAX),
+                                );
                             note.velocity =
                                 u8::try_from(next_velocity).expect("velocity was clamped");
                         }
@@ -736,7 +745,7 @@ where
     /// Returns an error when the canonical session cannot be read.
     pub fn list_regions(&self) -> Result<Vec<MusicalRegionView>, ApplicationError> {
         let snapshot = self.core.snapshot();
-        Ok(list_regions(&snapshot.session))
+        list_regions(&snapshot.session)
     }
 
     /// Adds a named timeline range from absolute musical positions and returns
@@ -821,9 +830,9 @@ fn resolve_musical_note(
 ) -> Result<ResolvedMidiNoteInput, DomainError> {
     let velocity = input.velocity.unwrap_or(100);
     let channel = input.channel.unwrap_or(1);
-    if velocity > 127 {
+    if !(crate::MIDI_VELOCITY_MIN..=crate::MIDI_DATA_MAX).contains(&velocity) {
         return Err(DomainError::InvalidMusicalValue(
-            "midi velocity must be between 0 and 127".into(),
+            "midi velocity must be between 1 and 127".into(),
         ));
     }
     if !(1..=16).contains(&channel) {
@@ -854,7 +863,7 @@ fn musical_note_view(
         lyric: note.lyric.clone(),
         id: include_id.then(|| note.id.clone()),
         pitch: MusicalPitch::from_midi_pitch(note.note)?,
-        position: timebase.tick_to_musical_position(TimelineTick(absolute_start)),
+        position: timebase.tick_to_musical_position(TimelineTick(absolute_start))?,
         duration: timebase.ticks_to_musical_duration(note.duration_ticks)?,
         velocity: note.velocity,
         channel: note.channel,

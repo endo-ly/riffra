@@ -212,18 +212,19 @@ pub fn inspect_canonical_state(
         )));
     }
 
-    let regions = arrangement
+    let mut regions = arrangement
         .regions
         .iter()
         .filter(|region| includes_range(selection_ticks, region.start_tick.0, region.end_tick.0))
-        .map(|region| MusicalRegionView {
-            id: region.id.clone(),
-            name: region.name.clone(),
-            start: timebase.tick_to_musical_position(region.start_tick),
-            end: timebase.tick_to_musical_position(region.end_tick),
+        .map(|region| {
+            Ok(MusicalRegionView {
+                id: region.id.clone(),
+                name: region.name.clone(),
+                start: timebase.tick_to_musical_position(region.start_tick)?,
+                end: timebase.tick_to_musical_position(region.end_tick)?,
+            })
         })
-        .collect::<Vec<_>>();
-    let mut regions = regions;
+        .collect::<Result<Vec<_>, ApplicationError>>()?;
     regions.sort_by(|left, right| {
         compare_positions(left.start, right.start)
             .then_with(|| compare_positions(left.end, right.end))
@@ -234,13 +235,15 @@ pub fn inspect_canonical_state(
         .harmony_events
         .iter()
         .filter(|event| includes_range(selection_ticks, event.start_tick.0, event.end_tick.0))
-        .map(|event| MusicalHarmonyEventView {
-            id: event.id.clone(),
-            start: timebase.tick_to_musical_position(event.start_tick),
-            end: timebase.tick_to_musical_position(event.end_tick),
-            chord: event.chord.clone(),
+        .map(|event| {
+            Ok(MusicalHarmonyEventView {
+                id: event.id.clone(),
+                start: timebase.tick_to_musical_position(event.start_tick)?,
+                end: timebase.tick_to_musical_position(event.end_tick)?,
+                chord: event.chord.clone(),
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, ApplicationError>>()?;
     harmony_events.sort_by(|left, right| {
         compare_positions(left.start, right.start)
             .then_with(|| compare_positions(left.end, right.end))
@@ -252,12 +255,14 @@ pub fn inspect_canonical_state(
         .markers
         .iter()
         .filter(|marker| includes_point(selection_ticks, marker.tick))
-        .map(|marker| MusicalMarkerView {
-            id: marker.id.clone(),
-            name: marker.name.clone(),
-            position: timebase.tick_to_musical_position(TimelineTick(marker.tick)),
+        .map(|marker| {
+            Ok(MusicalMarkerView {
+                id: marker.id.clone(),
+                name: marker.name.clone(),
+                position: timebase.tick_to_musical_position(TimelineTick(marker.tick))?,
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, ApplicationError>>()?;
     markers.sort_by(|left, right| {
         compare_positions(left.position, right.position).then_with(|| left.id.cmp(&right.id))
     });
@@ -275,7 +280,7 @@ pub fn inspect_canonical_state(
                 selection_ticks,
             )
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, ApplicationError>>()?;
 
     let automation = automation_counts(
         arrangement.automation_lanes.iter().filter(|lane| {
@@ -312,14 +317,15 @@ pub fn inspect_canonical_state(
             ppq: timebase.ppq,
             time_signature_numerator: timebase.time_signature_changes[0].numerator,
             time_signature_denominator: timebase.time_signature_changes[0].denominator,
-            content_end: content_end(arrangement, work, &timebase),
+            content_end: content_end(arrangement, work, &timebase)?,
             master_db: canonical.session.settings.master_db,
             metronome_enabled: work.metronome_enabled,
             count_in_beats: work.count_in_beats,
-            loop_range: musical_loop_range(work.loop_range, &timebase),
-            punch_range: work.punch_range.map_or_else(empty_range, |range| {
-                musical_range(true, range.start_tick, range.end_tick, &timebase)
-            }),
+            loop_range: musical_loop_range(work.loop_range, &timebase)?,
+            punch_range: match work.punch_range {
+                Some(range) => musical_range(true, range.start_tick, range.end_tick, &timebase)?,
+                None => empty_range(),
+            },
         },
         selection: InspectionSelection {
             start: query.start,
@@ -361,7 +367,7 @@ fn content_end(
     arrangement: &crate::Arrangement,
     work: &crate::WorkState,
     timebase: &ProjectTimebase,
-) -> Option<MusicalPosition> {
+) -> Result<Option<MusicalPosition>, ApplicationError> {
     let mut end = None;
     for clip in &arrangement.audio_clips {
         let duration = timebase.duration_to_ticks(clip.start_tick, clip.timeline_duration);
@@ -388,6 +394,8 @@ fn content_end(
         }
     }
     end.map(|tick| timebase.tick_to_musical_position(TimelineTick(tick)))
+        .transpose()
+        .map_err(Into::into)
 }
 
 fn update_max(current: &mut Option<u64>, candidate: u64) {
@@ -397,7 +405,7 @@ fn update_max(current: &mut Option<u64>, candidate: u64) {
 fn musical_loop_range(
     range: crate::TimelineLoopRange,
     timebase: &ProjectTimebase,
-) -> MusicalRangeInspection {
+) -> Result<MusicalRangeInspection, ApplicationError> {
     musical_range(range.enabled, range.start_tick, range.end_tick, timebase)
 }
 
@@ -406,12 +414,12 @@ fn musical_range(
     start_tick: TimelineTick,
     end_tick: TimelineTick,
     timebase: &ProjectTimebase,
-) -> MusicalRangeInspection {
-    MusicalRangeInspection {
+) -> Result<MusicalRangeInspection, ApplicationError> {
+    Ok(MusicalRangeInspection {
         enabled,
-        start: Some(timebase.tick_to_musical_position(start_tick)),
-        end: Some(timebase.tick_to_musical_position(end_tick)),
-    }
+        start: Some(timebase.tick_to_musical_position(start_tick)?),
+        end: Some(timebase.tick_to_musical_position(end_tick)?),
+    })
 }
 
 fn empty_range() -> MusicalRangeInspection {
@@ -428,19 +436,25 @@ fn inspect_track(
     work: crate::TrackWork,
     timebase: &ProjectTimebase,
     selection: Option<SelectionTicks>,
-) -> TrackInspection {
+) -> Result<TrackInspection, ApplicationError> {
     let mut clips = arrangement
         .audio_clips
         .iter()
         .filter(|clip| clip.track_id == track.id)
-        .filter_map(|clip| inspect_audio_clip(clip, timebase, selection))
+        .map(|clip| inspect_audio_clip(clip, timebase, selection))
+        .collect::<Result<Vec<_>, ApplicationError>>()?
+        .into_iter()
+        .flatten()
         .collect::<Vec<_>>();
     clips.extend(
         arrangement
             .midi_clips
             .iter()
             .filter(|clip| clip.track_id == track.id)
-            .filter_map(|clip| inspect_midi_clip(clip, timebase, selection)),
+            .map(|clip| inspect_midi_clip(clip, timebase, selection))
+            .collect::<Result<Vec<_>, ApplicationError>>()?
+            .into_iter()
+            .flatten(),
     );
     clips.sort_by(|left, right| {
         let (left_position, left_id) = clip_sort_key(left);
@@ -476,7 +490,7 @@ fn inspect_track(
         selection,
     );
 
-    TrackInspection {
+    Ok(TrackInspection {
         id: track.id.clone(),
         name: track.name.clone(),
         kind: track.kind,
@@ -504,7 +518,7 @@ fn inspect_track(
         automation_lane_count: automation.0,
         automation_point_count: automation.1,
         clips,
-    }
+    })
 }
 
 fn automation_counts<'a>(
@@ -552,47 +566,47 @@ fn inspect_audio_clip(
     clip: &AudioClip,
     timebase: &ProjectTimebase,
     selection: Option<SelectionTicks>,
-) -> Option<ClipInspection> {
+) -> Result<Option<ClipInspection>, ApplicationError> {
     let end_tick = clip
         .start_tick
         .0
         .saturating_add(timebase.duration_to_ticks(clip.start_tick, clip.timeline_duration));
     if !includes_range(selection, clip.start_tick.0, end_tick) {
-        return None;
+        return Ok(None);
     }
-    Some(ClipInspection::Audio {
+    Ok(Some(ClipInspection::Audio {
         id: clip.id.clone(),
         name: clip.name.clone(),
         track_id: clip.track_id.clone(),
-        start: timebase.tick_to_musical_position(clip.start_tick),
-        end: timebase.tick_to_musical_position(TimelineTick(end_tick)),
+        start: timebase.tick_to_musical_position(clip.start_tick)?,
+        end: timebase.tick_to_musical_position(TimelineTick(end_tick))?,
         muted: clip.muted,
         loop_enabled: clip.loop_enabled,
         asset_id: clip.asset_id.clone(),
-    })
+    }))
 }
 
 fn inspect_midi_clip(
     clip: &MidiClip,
     timebase: &ProjectTimebase,
     selection: Option<SelectionTicks>,
-) -> Option<ClipInspection> {
+) -> Result<Option<ClipInspection>, ApplicationError> {
     let end_tick = clip.start_tick.0.saturating_add(clip.duration_ticks);
     if !includes_range(selection, clip.start_tick.0, end_tick) {
-        return None;
+        return Ok(None);
     }
     let (note_count, event_count) = midi_counts(clip, selection);
-    Some(ClipInspection::Midi {
+    Ok(Some(ClipInspection::Midi {
         id: clip.id.clone(),
         name: clip.name.clone(),
         track_id: clip.track_id.clone(),
-        start: timebase.tick_to_musical_position(clip.start_tick),
-        end: timebase.tick_to_musical_position(TimelineTick(end_tick)),
+        start: timebase.tick_to_musical_position(clip.start_tick)?,
+        end: timebase.tick_to_musical_position(TimelineTick(end_tick))?,
         muted: clip.muted,
         loop_enabled: clip.loop_enabled,
         note_count,
         event_count,
-    })
+    }))
 }
 
 fn midi_counts(clip: &MidiClip, selection: Option<SelectionTicks>) -> (usize, usize) {

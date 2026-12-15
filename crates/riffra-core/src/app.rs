@@ -295,7 +295,7 @@ impl AppCore {
         let mut candidate = candidate
             .validate_and_normalize()
             .map_err(ApplicationError::InvalidSession)?;
-        let work = self.work_at(candidate.arrangement.timebase.ppq)?;
+        let work = self.reconcile_work(&candidate)?;
         storage
             .check_new_references(&self.snapshot.session, &candidate)
             .map_err(application_error_from_port)?;
@@ -320,6 +320,11 @@ impl AppCore {
         &mut self,
         storage: &S,
     ) -> Result<(), ApplicationError> {
+        if !is_linked(&self.snapshot.session) {
+            return Err(ApplicationError::InvalidCommand(
+                "an unlinked Project has no score base".into(),
+            ));
+        }
         let is_score_base = self
             .history
             .index()
@@ -383,7 +388,7 @@ impl AppCore {
         if self.is_unchanged(&mut candidate) {
             return Ok(Arc::clone(&self.snapshot.session));
         }
-        let work = self.work_at(candidate.arrangement.timebase.ppq)?;
+        let work = self.reconcile_work(&candidate)?;
         self.push_revision(storage, source, candidate, work, false)
     }
 
@@ -420,7 +425,7 @@ impl AppCore {
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let number = self.history.index().entries[cursor].number;
         let session = self.revision(storage, number)?;
-        let work = self.work_at(session.arrangement.timebase.ppq)?;
+        let work = self.reconcile_work(&session)?;
         let index = self.history.moved(cursor);
         if work != *self.snapshot.work {
             storage
@@ -475,12 +480,13 @@ impl AppCore {
         Ok(session)
     }
 
-    /// Returns the current work state expressed in `ppq`.
-    fn work_at(&self, ppq: u32) -> Result<WorkState, ApplicationError> {
+    /// Returns the current work state expressed in the session's PPQ and
+    /// normalized against the song.
+    fn reconcile_work(&self, session: &CreativeSession) -> Result<WorkState, ApplicationError> {
         let mut work = (*self.snapshot.work).clone();
-        work.rescale_to(ppq)
-            .map_err(|error| ApplicationError::InvalidSession(error.to_string()))?;
-        Ok(work)
+        work.rescale_nearest(session.arrangement.timebase.ppq);
+        work.validate_and_normalize(session)
+            .map_err(ApplicationError::InvalidSession)
     }
 
     /// Whether the candidate holds the same content as the current Session.
@@ -520,8 +526,7 @@ fn validate_pair(
     let session = session
         .validate_and_normalize()
         .map_err(ApplicationError::InvalidSession)?;
-    work.rescale_to(session.arrangement.timebase.ppq)
-        .map_err(|error| ApplicationError::InvalidSession(error.to_string()))?;
+    work.rescale_nearest(session.arrangement.timebase.ppq);
     let work = work
         .validate_and_normalize(&session)
         .map_err(ApplicationError::InvalidSession)?;
@@ -1331,6 +1336,76 @@ mod tests {
     }
 
     #[test]
+    fn session_settings_write_loop_and_render_to_the_work_state_only() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(CreativeSession::new(1));
+        core.application(&storage, commit_source())
+            .update_loop_range(true, TimelineTick(0), TimelineTick(960))
+            .unwrap();
+
+        // Act
+        let committed = core
+            .application(&storage, commit_source())
+            .update_session_settings(crate::application::SessionSettingsPatch {
+                loop_enabled: Some(false),
+                mixdown: Some(crate::application::MixdownSettingsPatch {
+                    fade_out_seconds: Some(1.5),
+                    ..Default::default()
+                }),
+                render: Some(crate::application::RenderConditionsPatch {
+                    tail_seconds: Some(2.0),
+                    sample_rate: Some(Some(44_100)),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // Assert
+        assert_eq!(committed.settings.mixdown.fade_out_seconds, 1.5);
+        let work = core.canonical_state().work;
+        assert!(!work.loop_range.enabled);
+        assert_eq!(work.render.tail_seconds, 2.0);
+        assert_eq!(work.render.sample_rate, Some(44_100));
+    }
+
+    #[test]
+    fn an_unlinked_project_cannot_adopt_a_score_base() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(CreativeSession::new(1));
+
+        // Act
+        let error = core.adopt_head_as_score_base(&storage).unwrap_err();
+
+        // Assert
+        assert!(matches!(error, ApplicationError::InvalidCommand(_)));
+        assert_eq!(core.canonical_state().history.score_base, None);
+    }
+
+    #[test]
+    fn score_commit_scales_work_ticks_to_the_nearest_ppq_position() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(CreativeSession::new(1));
+        core.application(&storage, commit_source())
+            .add_marker_with_created_ids(TimelineTick(100), "Marker".into())
+            .unwrap();
+        let mut candidate = core.canonical_state().session;
+        candidate.arrangement.timebase.ppq = 7;
+
+        // Act
+        core.commit_score(&storage, candidate, "score.rebuild")
+            .unwrap();
+
+        // Assert
+        let work = core.canonical_state().work;
+        assert_eq!(work.ppq, 7);
+        assert_eq!(work.markers[0].tick, 1);
+    }
+
+    #[test]
     fn application_facade_owns_midi_note_edits() {
         let storage = MemoryStorage::default();
         let mut core = app_core(CreativeSession::new(1));
@@ -1799,7 +1874,7 @@ mod tests {
 
         let notes = &transformed.arrangement.midi_clips[0].notes;
         assert_eq!(notes[0].note, 127);
-        assert_eq!(notes[0].velocity, 0);
+        assert_eq!(notes[0].velocity, 1);
     }
 
     #[test]

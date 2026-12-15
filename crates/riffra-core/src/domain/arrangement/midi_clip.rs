@@ -2,7 +2,14 @@ use super::{Track, TrackKind};
 use crate::domain::asset::AssetId;
 use crate::domain::timeline::TimelineTick;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use ts_rs::TS;
+
+/// Lowest MIDI note velocity accepted by Riffra.
+pub const MIDI_VELOCITY_MIN: u8 = 1;
+
+/// Highest value of one MIDI data byte.
+pub const MIDI_DATA_MAX: u8 = 127;
 
 /// A single MIDI note inside a [`MidiClip`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -134,6 +141,13 @@ pub struct MidiClip {
 }
 
 impl MidiClip {
+    /// Copies the clip without the recording Take it was placed from.
+    pub(crate) fn clone_detached(&self) -> Self {
+        let mut copy = self.clone();
+        copy.recording_take_id = None;
+        copy
+    }
+
     /// Validates the rules owned by one MIDI clip and its track relationship.
     pub(crate) fn validate_and_normalize(&self, track: Option<&Track>) -> Result<(), String> {
         if self.id.trim().is_empty()
@@ -158,31 +172,40 @@ impl MidiClip {
                 self.name
             ));
         }
-        if track.expect("track existence was checked above").kind != TrackKind::Instrument {
+        if track
+            .ok_or_else(|| format!("MIDI clip '{}' requires an Instrument Track.", self.name))?
+            .kind
+            != TrackKind::Instrument
+        {
             return Err(format!(
                 "MIDI clip '{}' requires an Instrument Track.",
                 self.name
             ));
         }
+        let mut note_ids = HashSet::new();
         for (index, note) in self.notes.iter().enumerate() {
             self.validate_note(index, note)?;
-        }
-        for event in &self.events {
-            if event.id.trim().is_empty()
-                || event.tick.0 >= self.duration_ticks
-                || event.channel == 0
-                || event.channel > 16
-            {
+            if !note_ids.insert(note.id.as_str()) {
                 return Err(format!(
-                    "MIDI clip '{}' contains an invalid event.",
-                    self.name
+                    "MIDI clip '{}' contains duplicate note id '{}'.",
+                    self.name, note.id
+                ));
+            }
+        }
+        let mut event_ids = HashSet::new();
+        for event in &self.events {
+            self.validate_event(event)?;
+            if !event_ids.insert(event.id.as_str()) {
+                return Err(format!(
+                    "MIDI clip '{}' contains duplicate event id '{}'.",
+                    self.name, event.id
                 ));
             }
         }
         if self.instrument_control_events.len() > 200_000 {
             return Err("too many instrument control events".into());
         }
-        let mut ids = std::collections::HashSet::new();
+        let mut ids = HashSet::new();
         for event in &self.instrument_control_events {
             let valid = match &event.kind {
                 InstrumentControlEventKind::SustainPedal { .. } => true,
@@ -238,12 +261,14 @@ impl MidiClip {
         Ok(())
     }
 
-    pub(super) fn validate_note(&self, index: usize, note: &MidiNote) -> Result<(), String> {
+    fn validate_note(&self, index: usize, note: &MidiNote) -> Result<(), String> {
         let reason = if note.id.trim().is_empty() {
             Some("note id is empty")
-        } else if note.note > 127 {
+        } else if note.note > MIDI_DATA_MAX {
             Some("pitch exceeds 127")
-        } else if note.velocity > 127 {
+        } else if note.velocity < MIDI_VELOCITY_MIN {
+            Some("velocity must be at least 1")
+        } else if note.velocity > MIDI_DATA_MAX {
             Some("velocity exceeds 127")
         } else if !(1..=16).contains(&note.channel) {
             Some("channel must be between 1 and 16")
@@ -262,6 +287,21 @@ impl MidiClip {
             return Err(format!(
                 "MIDI clip '{}' ({}) note {index} (id {:?}, pitch {}, start tick {}, duration {}): {reason}",
                 self.name, self.id, note.id, note.note, note.start_tick.0, note.duration_ticks
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_event(&self, event: &MidiEvent) -> Result<(), String> {
+        if event.id.trim().is_empty()
+            || event.tick.0 >= self.duration_ticks
+            || !(1..=16).contains(&event.channel)
+            || event.data1 > MIDI_DATA_MAX
+            || event.data2 > MIDI_DATA_MAX
+        {
+            return Err(format!(
+                "MIDI clip '{}' contains an invalid event.",
+                self.name
             ));
         }
         Ok(())
@@ -359,6 +399,9 @@ mod tests {
         candidate.note = 128;
         cases.push((candidate, "pitch exceeds 127"));
         let mut candidate = note.clone();
+        candidate.velocity = 0;
+        cases.push((candidate, "velocity must be at least 1"));
+        let mut candidate = note.clone();
         candidate.velocity = 128;
         cases.push((candidate, "velocity exceeds 127"));
         let mut candidate = note.clone();
@@ -391,6 +434,21 @@ mod tests {
                     && error.contains(&format!("duration {}", candidate.duration_ticks))
             );
         }
+    }
+
+    #[test]
+    fn validation_rejects_duplicate_note_and_event_ids() {
+        let track = Track::instrument("instrument".into(), "Instrument".into());
+        let mut clip = midi_clip("instrument");
+        let mut duplicate_note = clip.notes[0].clone();
+        duplicate_note.start_tick = TimelineTick(0);
+        clip.notes.push(duplicate_note);
+        assert!(clip.validate_and_normalize(Some(&track)).is_err());
+
+        clip.notes.pop();
+        let duplicate_event = clip.events[0].clone();
+        clip.events.push(duplicate_event);
+        assert!(clip.validate_and_normalize(Some(&track)).is_err());
     }
 
     #[test]

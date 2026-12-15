@@ -224,14 +224,14 @@ where
         new_asset_id: AssetId,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
-            let mut arrangement_changed = false;
-            for clip in &mut session.arrangement.audio_clips {
-                if clip.asset_id == *old_asset_id {
-                    clip.asset_id = new_asset_id.clone();
-                    arrangement_changed = true;
+            let mut replaced = false;
+            session.arrangement.visit_asset_ids_mut(|asset_id| {
+                if *asset_id == *old_asset_id {
+                    *asset_id = new_asset_id.clone();
+                    replaced = true;
                 }
-            }
-            if !arrangement_changed {
+            });
+            if !replaced {
                 return Err(ApplicationError::InvalidCommand(format!(
                     "asset is not referenced by the project: {old_asset_id}"
                 )));
@@ -239,5 +239,71 @@ where
             session.arrangement.revision = session.arrangement.revision.saturating_add(1);
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::asset::mint_asset_id;
+    use crate::test_support::{MemoryStorage, app_core, commit_source};
+
+    #[test]
+    fn replace_asset_references_updates_midi_clips_and_rejects_no_matches() {
+        // Arrange
+        let old = mint_asset_id();
+        let new = mint_asset_id();
+        let mut session = CreativeSession::new(1);
+        session
+            .arrangement
+            .tracks
+            .push(Track::audio("track:audio".into(), "Audio".into()));
+        session
+            .arrangement
+            .tracks
+            .push(Track::instrument("track:instrument".into(), "Keys".into()));
+        session.arrangement.audio_clips.push(AudioClip::full_source(
+            "clip:audio".into(),
+            "Audio".into(),
+            "track:audio".into(),
+            old.clone(),
+            TimelineTick(0),
+            48_000,
+            480,
+        ));
+        session.arrangement.midi_clips.push(MidiClip {
+            instrument_control_events: Vec::new(),
+            id: "clip:midi".into(),
+            name: "MIDI".into(),
+            track_id: "track:instrument".into(),
+            asset_id: Some(old.clone()),
+            start_tick: TimelineTick(0),
+            duration_ticks: 960,
+            notes: Vec::new(),
+            events: Vec::new(),
+            muted: false,
+            loop_enabled: false,
+            recording_take_id: None,
+        });
+        let storage = MemoryStorage::default();
+        let mut core = app_core(session);
+
+        // Act
+        let committed = core
+            .application(&storage, commit_source())
+            .replace_asset_references(&old, new.clone())
+            .unwrap();
+        let error = core
+            .application(&storage, commit_source())
+            .replace_asset_references(&old, new.clone())
+            .unwrap_err();
+
+        // Assert
+        assert_eq!(committed.arrangement.audio_clips[0].asset_id, new);
+        assert_eq!(
+            committed.arrangement.midi_clips[0].asset_id,
+            Some(new.clone())
+        );
+        assert!(matches!(error, ApplicationError::InvalidCommand(_)));
     }
 }

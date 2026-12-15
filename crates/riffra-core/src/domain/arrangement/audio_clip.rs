@@ -44,6 +44,13 @@ pub struct AudioClip {
 }
 
 impl AudioClip {
+    /// Copies the clip without the recording Take it was placed from.
+    pub(crate) fn clone_detached(&self) -> Self {
+        let mut copy = self.clone();
+        copy.recording_take_id = None;
+        copy
+    }
+
     /// Creates a clip that references an entire source at its native rate.
     pub fn full_source(
         id: String,

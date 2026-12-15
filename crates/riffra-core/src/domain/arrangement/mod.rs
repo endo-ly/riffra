@@ -23,8 +23,8 @@ pub use automation::{
     TrackMixParameter,
 };
 pub use midi_clip::{
-    InstrumentControlEvent, InstrumentControlEventKind, KeySwitchMode, MidiClip, MidiClipMove,
-    MidiClipPatch, MidiEvent, MidiEventKind, MidiNote,
+    InstrumentControlEvent, InstrumentControlEventKind, KeySwitchMode, MIDI_DATA_MAX,
+    MIDI_VELOCITY_MIN, MidiClip, MidiClipMove, MidiClipPatch, MidiEvent, MidiEventKind, MidiNote,
 };
 pub(crate) use mixer::normalize_gain;
 pub use mixer::{
@@ -171,6 +171,30 @@ impl Arrangement {
             scale(&mut take.duration_ticks)?;
         }
         Ok(())
+    }
+
+    /// Visits every Asset reference the Arrangement owns: the Asset of each
+    /// clip and the sources of each Take.
+    pub(crate) fn visit_asset_ids_mut(&mut self, mut visit: impl FnMut(&mut AssetId)) {
+        for clip in &mut self.audio_clips {
+            visit(&mut clip.asset_id);
+        }
+        for clip in &mut self.midi_clips {
+            if let Some(asset_id) = clip.asset_id.as_mut() {
+                visit(asset_id);
+            }
+        }
+        for take in &mut self.takes {
+            if let Some(source) = take.raw_audio.as_mut() {
+                visit(&mut source.asset_id);
+            }
+            if let Some(source) = take.processed_audio.as_mut() {
+                visit(&mut source.asset_id);
+            }
+            if let Some(asset_id) = take.midi_asset_id.as_mut() {
+                visit(asset_id);
+            }
+        }
     }
 
     /// Validates a named timeline range without imposing a section taxonomy.
@@ -497,56 +521,14 @@ impl Arrangement {
         Ok(())
     }
 
-    /// Validates a MIDI clip against the instrument-track rules.
-    pub fn validate_midi_clip(&self, clip: &MidiClip) -> Result<(), DomainError> {
-        let track = self
-            .tracks
-            .iter()
-            .find(|track| track.id == clip.track_id)
-            .ok_or_else(|| DomainError::UnknownTrack(clip.track_id.clone()))?;
-        if track.kind != TrackKind::Instrument {
-            return Err(DomainError::InvalidClip(format!(
-                "MIDI clip '{}' requires an Instrument Track.",
-                clip.id
-            )));
-        }
-        if clip.id.trim().is_empty()
-            || clip.name.trim().is_empty()
-            || clip.track_id.trim().is_empty()
-            || clip.duration_ticks == 0
-        {
-            return Err(DomainError::InvalidClip(
-                "MIDI clips require non-empty identity and a positive duration.".into(),
-            ));
-        }
-        if clip.notes.len() > MAX_MIDI_NOTES_PER_CLIP || clip.events.len() > 200_000 {
-            return Err(DomainError::InvalidClip(format!(
-                "MIDI clip '{}' contains too many events.",
-                clip.name
-            )));
-        }
-        for (index, note) in clip.notes.iter().enumerate() {
-            clip.validate_note(index, note)
-                .map_err(DomainError::InvalidClip)?;
-        }
-        for event in &clip.events {
-            if event.id.trim().is_empty()
-                || event.tick.0 >= clip.duration_ticks
-                || event.channel == 0
-                || event.channel > 16
-            {
-                return Err(DomainError::InvalidClip(format!(
-                    "MIDI clip '{}' contains an invalid event.",
-                    clip.name
-                )));
-            }
-        }
-        Ok(())
+    fn validate_midi_clip_track(&self, clip: &MidiClip) -> Result<(), DomainError> {
+        clip.validate_and_normalize(self.tracks.iter().find(|track| track.id == clip.track_id))
+            .map_err(DomainError::InvalidClip)
     }
 
     /// Adds a MIDI clip without converting its musical ticks to audio frames.
     pub fn add_midi_clip(&mut self, clip: MidiClip) -> Result<(), DomainError> {
-        self.validate_midi_clip(&clip)?;
+        self.validate_midi_clip_track(&clip)?;
         self.midi_clips.push(clip);
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -585,7 +567,7 @@ impl Arrangement {
             ));
         }
         candidate.notes.extend(notes);
-        self.validate_midi_clip(&candidate)?;
+        self.validate_midi_clip_track(&candidate)?;
         self.midi_clips[index] = candidate;
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -635,7 +617,7 @@ impl Arrangement {
         if let Some(loop_enabled) = patch.loop_enabled {
             clip.loop_enabled = loop_enabled;
         }
-        self.validate_midi_clip(&clip)?;
+        self.validate_midi_clip_track(&clip)?;
         self.midi_clips[index] = clip;
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -714,7 +696,7 @@ impl Arrangement {
             }
             event.tick = TimelineTick(relative_tick);
         }
-        self.validate_midi_clip(&candidate)?;
+        self.validate_midi_clip_track(&candidate)?;
         self.midi_clips[index] = candidate;
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -810,7 +792,7 @@ impl Arrangement {
         for event in &mut clip.instrument_control_events {
             event.tick = TimelineTick(event.tick.0 - relative_start);
         }
-        self.validate_midi_clip(&clip)?;
+        self.validate_midi_clip_track(&clip)?;
         self.midi_clips[index] = clip;
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -979,8 +961,8 @@ impl Arrangement {
         for event in &mut right.events {
             event.tick = TimelineTick(event.tick.0 - relative);
         }
-        self.validate_midi_clip(&left)?;
-        self.validate_midi_clip(&right)?;
+        self.validate_midi_clip_track(&left)?;
+        self.validate_midi_clip_track(&right)?;
         self.midi_clips[index] = left;
         self.midi_clips.insert(index + 1, right);
         self.revision = self.revision.saturating_add(1);
@@ -1052,7 +1034,7 @@ impl Arrangement {
                 note.start_tick = TimelineTick(rounded.saturating_sub(candidate.start_tick.0));
             }
         }
-        self.validate_midi_clip(&candidate)?;
+        self.validate_midi_clip_track(&candidate)?;
         self.midi_clips[index] = candidate;
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -1115,7 +1097,7 @@ impl Arrangement {
                 })?);
             candidate.notes.push(note);
         }
-        self.validate_midi_clip(&candidate)?;
+        self.validate_midi_clip_track(&candidate)?;
         self.midi_clips[index] = candidate;
         self.revision = self.revision.saturating_add(1);
         Ok(created_ids)
@@ -1515,13 +1497,16 @@ impl Arrangement {
                 "Disable Clip Loop before splitting the clip.".into(),
             ));
         }
-        let tick_offset = split_tick
-            .0
-            .checked_sub(left.start_tick.0)
-            .ok_or_else(|| DomainError::InvalidClip("Split must be inside the clip.".into()))?;
-        let frame_offset = self
-            .timebase
-            .ticks_to_frames(tick_offset, left.source_sample_rate);
+        if split_tick <= left.start_tick {
+            return Err(DomainError::InvalidClip(
+                "Split must be inside the clip.".into(),
+            ));
+        }
+        let frame_offset = self.timebase.ticks_to_frames_between(
+            left.start_tick.0,
+            split_tick.0,
+            left.source_sample_rate,
+        );
         if frame_offset == 0 || frame_offset >= left.timeline_duration.frames {
             return Err(DomainError::InvalidClip(
                 "Split must leave audio on both sides.".into(),
@@ -1746,15 +1731,22 @@ impl Arrangement {
         } else {
             (second_index, first_index)
         };
-        let overlap_ticks = overlap_end - overlap_start;
         let left_rate = self.audio_clips[left_index].source_sample_rate;
         let right_rate = self.audio_clips[right_index].source_sample_rate;
+        let left_frames = self
+            .timebase
+            .ticks_to_frames_between(overlap_start, overlap_end, left_rate)
+            .min(self.audio_clips[left_index].timeline_duration.frames);
+        let right_frames = self
+            .timebase
+            .ticks_to_frames_between(overlap_start, overlap_end, right_rate)
+            .min(self.audio_clips[right_index].timeline_duration.frames);
         self.audio_clips[left_index].fade_out = FrameDuration {
-            frames: self.timebase.ticks_to_frames(overlap_ticks, left_rate),
+            frames: left_frames,
             sample_rate: left_rate,
         };
         self.audio_clips[right_index].fade_in = FrameDuration {
-            frames: self.timebase.ticks_to_frames(overlap_ticks, right_rate),
+            frames: right_frames,
             sample_rate: right_rate,
         };
         self.revision = self.revision.saturating_add(1);
@@ -1785,9 +1777,9 @@ impl Arrangement {
         arrangement.validate_mixer()?;
         let audio_clips = std::mem::take(&mut arrangement.audio_clips);
         let mut normalized_clips = Vec::with_capacity(audio_clips.len());
-        let mut audio_clip_ids = std::collections::HashSet::new();
+        let mut clip_ids = std::collections::HashSet::new();
         for mut clip in audio_clips {
-            if !audio_clip_ids.insert(clip.id.clone()) {
+            if !clip_ids.insert(clip.id.clone()) {
                 return Err("Audio clips require ids, names, tracks and asset ids.".into());
             }
             clip.validate_and_normalize()?;
@@ -1805,10 +1797,9 @@ impl Arrangement {
             .iter()
             .map(|track| track.id.as_str())
             .collect::<std::collections::HashSet<_>>();
-        let mut midi_clip_ids = std::collections::HashSet::new();
         for clip in &mut arrangement.midi_clips {
-            if !midi_clip_ids.insert(clip.id.clone()) {
-                return Err("MIDI clips require non-empty ids and names.".into());
+            if !clip_ids.insert(clip.id.clone()) {
+                return Err("Timeline clip ids must be unique across audio and MIDI clips.".into());
             }
             let track = arrangement
                 .tracks
@@ -2684,5 +2675,184 @@ mod tests {
         arrangement.update_timebase(edited.clone()).unwrap();
         assert_eq!(arrangement.timebase, edited);
         assert_eq!(arrangement.midi_clips, previous.midi_clips);
+    }
+
+    #[test]
+    fn asset_visitor_covers_clips_and_every_take_source() {
+        // Arrange
+        let old = mint_asset_id();
+        let new = mint_asset_id();
+        let mut arrangement = Arrangement::default();
+        arrangement.audio_clips.push(AudioClip::full_source(
+            "clip:audio".into(),
+            "Audio".into(),
+            "audio".into(),
+            old.clone(),
+            TimelineTick(0),
+            48_000,
+            480,
+        ));
+        arrangement.midi_clips.push(MidiClip {
+            instrument_control_events: Vec::new(),
+            id: "clip:midi".into(),
+            name: "MIDI".into(),
+            track_id: "instrument".into(),
+            asset_id: Some(old.clone()),
+            start_tick: TimelineTick(0),
+            duration_ticks: 960,
+            notes: Vec::new(),
+            events: Vec::new(),
+            muted: false,
+            loop_enabled: false,
+            recording_take_id: None,
+        });
+        let source = TakeAudioSource {
+            asset_id: old.clone(),
+            source_start_sample: 0,
+            source_end_sample: 1,
+            tail_end_sample: 1,
+            sample_rate: 48_000,
+        };
+        arrangement.takes.push(RecordingTakeRecord {
+            id: "take:1".into(),
+            session_id: "recording:1".into(),
+            pass_id: "pass:1".into(),
+            track_id: "audio".into(),
+            start_tick: TimelineTick(0),
+            duration_ticks: 1,
+            source_start_sample: 0,
+            source_end_sample: 1,
+            raw_audio: Some(source.clone()),
+            processed_audio: Some(source),
+            midi_asset_id: Some(old.clone()),
+        });
+
+        // Act
+        let mut visited = 0;
+        arrangement.visit_asset_ids_mut(|asset_id| {
+            if *asset_id == old {
+                *asset_id = new.clone();
+                visited += 1;
+            }
+        });
+
+        // Assert
+        assert_eq!(visited, 5);
+        assert_eq!(arrangement.audio_clips[0].asset_id, new);
+        assert_eq!(arrangement.midi_clips[0].asset_id, Some(new.clone()));
+        let take = &arrangement.takes[0];
+        assert_eq!(take.raw_audio.as_ref().unwrap().asset_id, new);
+        assert_eq!(take.processed_audio.as_ref().unwrap().asset_id, new);
+        assert_eq!(take.midi_asset_id, Some(new));
+    }
+
+    #[test]
+    fn validation_rejects_a_clip_id_shared_by_audio_and_midi_clips() {
+        // Arrange
+        let mut arrangement = Arrangement::default();
+        arrangement
+            .tracks
+            .push(Track::audio("audio".into(), "Audio".into()));
+        arrangement
+            .tracks
+            .push(Track::instrument("instrument".into(), "Instrument".into()));
+        arrangement.audio_clips.push(AudioClip::full_source(
+            "clip:shared".into(),
+            "Audio".into(),
+            "audio".into(),
+            mint_asset_id(),
+            TimelineTick(0),
+            48_000,
+            480,
+        ));
+        arrangement.midi_clips.push(MidiClip {
+            instrument_control_events: Vec::new(),
+            id: "clip:shared".into(),
+            name: "MIDI".into(),
+            track_id: "instrument".into(),
+            asset_id: None,
+            start_tick: TimelineTick(0),
+            duration_ticks: 960,
+            notes: Vec::new(),
+            events: Vec::new(),
+            muted: false,
+            loop_enabled: false,
+            recording_take_id: None,
+        });
+
+        // Act and assert
+        assert!(Arrangement::validate_and_normalize(&mut arrangement).is_err());
+    }
+
+    #[test]
+    fn splitting_after_a_tempo_change_measures_frames_from_the_clip_start() {
+        // Arrange
+        let mut arrangement = Arrangement {
+            timebase: ProjectTimebase {
+                tempo_changes: vec![
+                    crate::TempoChange {
+                        tick: 0,
+                        bpm: 120.0,
+                    },
+                    crate::TempoChange {
+                        tick: 1920,
+                        bpm: 60.0,
+                    },
+                ],
+                ..ProjectTimebase::default()
+            },
+            ..Arrangement::default()
+        };
+        arrangement
+            .tracks
+            .push(Track::audio("audio".into(), "Audio".into()));
+        arrangement.audio_clips.push(AudioClip::full_source(
+            "clip:left".into(),
+            "Clip".into(),
+            "audio".into(),
+            mint_asset_id(),
+            TimelineTick(1920),
+            48_000,
+            48_000,
+        ));
+
+        // Act
+        arrangement
+            .split_audio_clip("clip:left", TimelineTick(2400), "clip:right".into())
+            .unwrap();
+
+        // Assert
+        assert_eq!(arrangement.audio_clips[0].timeline_duration.frames, 24_000);
+        assert_eq!(arrangement.audio_clips[1].timeline_duration.frames, 24_000);
+    }
+
+    #[test]
+    fn crossfade_clamps_each_fade_to_the_clip_duration() {
+        // Arrange
+        let mut arrangement = Arrangement::default();
+        arrangement
+            .tracks
+            .push(Track::audio("audio".into(), "Audio".into()));
+        let first = AudioClip::full_source(
+            "clip:a".into(),
+            "A".into(),
+            "audio".into(),
+            mint_asset_id(),
+            TimelineTick(0),
+            48_000,
+            20,
+        );
+        let mut second = first.clone();
+        second.id = "clip:b".into();
+        arrangement.audio_clips.extend([first, second]);
+
+        // Act
+        arrangement
+            .crossfade_audio_clips("clip:a", "clip:b")
+            .unwrap();
+
+        // Assert
+        assert_eq!(arrangement.audio_clips[0].fade_out.frames, 20);
+        assert_eq!(arrangement.audio_clips[1].fade_in.frames, 20);
     }
 }

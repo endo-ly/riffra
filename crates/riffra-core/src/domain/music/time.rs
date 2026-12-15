@@ -582,26 +582,35 @@ impl ProjectTimebase {
     }
 
     /// Converts an absolute tick using the meter effective at that position.
-    pub fn tick_to_musical_position(&self, tick: TimelineTick) -> MusicalPosition {
-        let (start_tick, start_bar, signature, _) = self
-            .signature_segment(Some(tick.0), None)
-            .expect("validated project timebase");
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the timebase is invalid or the position cannot be
+    /// represented.
+    pub fn tick_to_musical_position(
+        &self,
+        tick: TimelineTick,
+    ) -> Result<MusicalPosition, DomainError> {
+        let (start_tick, start_bar, signature, _) = self.signature_segment(Some(tick.0), None)?;
         let whole_note_ticks = u128::from(self.ppq) * 4;
         let delta = u128::from(tick.0 - start_tick) * u128::from(signature.denominator);
         let beats = delta / whole_note_ticks;
         let bar = u128::from(start_bar) + beats / u128::from(signature.numerator);
         let remainder = delta % whole_note_ticks;
         let divisor = gcd_u128(remainder, whole_note_ticks);
+        let offset_numerator = u32::try_from(remainder / divisor)
+            .map_err(|_| invalid_value("position offset is too large"))?;
+        let offset_denominator = u32::try_from(whole_note_ticks / divisor)
+            .map_err(|_| invalid_value("position offset is too large"))?;
+        let beat = u32::try_from(beats % u128::from(signature.numerator))
+            .ok()
+            .and_then(|beat| beat.checked_add(1))
+            .ok_or_else(|| invalid_value("position is too large"))?;
         MusicalPosition::new(
             u32::try_from(bar.saturating_add(1)).unwrap_or(u32::MAX),
-            (beats % u128::from(signature.numerator)) as u32 + 1,
-            MusicalFraction::new(
-                (remainder / divisor) as u32,
-                (whole_note_ticks / divisor) as u32,
-            )
-            .expect("valid meter fraction"),
+            beat,
+            MusicalFraction::new(offset_numerator, offset_denominator)?,
         )
-        .expect("valid meter position")
     }
 
     fn signature_segment(
@@ -866,7 +875,9 @@ mod tests {
             TimelineTick(17_760)
         );
         assert_eq!(
-            timebase.tick_to_musical_position(TimelineTick(17_760)),
+            timebase
+                .tick_to_musical_position(TimelineTick(17_760))
+                .unwrap(),
             "5:3+1/2".parse().unwrap()
         );
 
@@ -930,6 +941,7 @@ mod tests {
         assert_eq!(
             timebase
                 .tick_to_musical_position(TimelineTick(1))
+                .unwrap()
                 .to_string(),
             "1:1+2/3"
         );
@@ -1020,7 +1032,10 @@ mod tests {
             .musical_grid_boundaries(start, end, "1/16".parse().unwrap(), 4)
             .unwrap();
         assert_eq!(
-            standard.tick_to_musical_position(sixteenths[1]).to_string(),
+            standard
+                .tick_to_musical_position(sixteenths[1])
+                .unwrap()
+                .to_string(),
             "20:1+1/4"
         );
     }
@@ -1074,6 +1089,14 @@ mod tests {
                     denominator: 0,
                 })
                 .is_err()
+        );
+        assert!(
+            ProjectTimebase {
+                tempo_changes: Vec::new(),
+                ..ProjectTimebase::default()
+            }
+            .tick_to_musical_position(TimelineTick(0))
+            .is_err()
         );
     }
 

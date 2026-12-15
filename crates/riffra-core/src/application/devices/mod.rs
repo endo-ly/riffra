@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Largest parameter index a VST3 plugin may address.
+pub const MAX_PLUGIN_PARAMETERS: usize = 16_384;
+
 impl<'a, S> Application<'a, S>
 where
     S: ProjectStorage + ?Sized,
@@ -371,6 +374,11 @@ where
                 "track device parameter value must be finite".into(),
             ));
         }
+        if parameter_index >= MAX_PLUGIN_PARAMETERS {
+            return Err(ApplicationError::InvalidCommand(format!(
+                "plugin parameter index must be below {MAX_PLUGIN_PARAMETERS}"
+            )));
+        }
         self.commit(|session, _work| {
             let parameter_values = &mut find_device_mut(session, owner, device_id)?
                 .into_plugin("internal devices do not expose parameters")?
@@ -615,4 +623,48 @@ fn remove_sidechain_routes(arrangement: &mut crate::Arrangement, device_id: &str
                 if removed.contains(sidechain_send_id)
         )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{MemoryStorage, app_core, commit_source};
+
+    #[test]
+    fn device_parameter_rejects_an_index_above_the_plugin_limit() {
+        // Arrange
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::instrument("track:keys".into(), "Keys".into());
+        track.instrument = Some(
+            TrackInstrument::vst3("device:synth".into(), "Synth".into(), "Synth.vst3".into())
+                .unwrap(),
+        );
+        session.arrangement.tracks.push(track);
+        let storage = MemoryStorage::default();
+        let mut core = app_core(session);
+
+        // Act
+        let error = core
+            .application(&storage, commit_source())
+            .set_device_parameter(
+                &crate::EffectOwner::Track {
+                    id: "track:keys".into(),
+                },
+                "device:synth",
+                MAX_PLUGIN_PARAMETERS,
+                0.5,
+            )
+            .unwrap_err();
+
+        // Assert
+        assert!(matches!(error, ApplicationError::InvalidCommand(_)));
+        let state = core.canonical_state().session;
+        let plugin = state.arrangement.tracks[0]
+            .instrument
+            .as_ref()
+            .unwrap()
+            .as_vst3()
+            .unwrap();
+        assert!(plugin.parameter_values.is_empty());
+    }
 }

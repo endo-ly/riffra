@@ -1,7 +1,7 @@
 //! The persisted documents of a Project: revisions, the work state, the
 //! history index, and the session of a `.riffra` package.
 //!
-//! Every document is `{"schemaVersion": 5, ...}`. The version is read before
+//! Every document is `{"schemaVersion": 6, ...}`. The version is read before
 //! the body, so a document written in another format is reported as such
 //! instead of as a corrupt one.
 
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 
 /// The document schema written and read by this build.
-pub const DOCUMENT_SCHEMA_VERSION: u32 = 5;
+pub const DOCUMENT_SCHEMA_VERSION: u32 = 6;
 
 /// What one revision refers to outside its own document, recorded when the
 /// revision is written so that collection never reads revisions again.
@@ -28,10 +28,10 @@ pub struct RevisionRefs {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RevisionDocument<'a> {
+struct RevisionDocument<'a, S: Serialize + ?Sized> {
     schema_version: u32,
     meta: &'a RevisionMeta,
-    session: &'a CreativeSession,
+    session: &'a S,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +148,43 @@ pub fn deserialize_revision(
     payload: &[u8],
 ) -> Result<(RevisionMeta, CreativeSession), DocumentError> {
     let document = decode::<OwnedRevisionDocument>(payload)?;
+    Ok((document.meta, document.session))
+}
+
+/// Encodes one revision whose session is already a JSON value.
+///
+/// # Errors
+///
+/// Returns a JSON error when the document cannot be encoded.
+pub fn serialize_revision_json(
+    meta: &RevisionMeta,
+    session: &serde_json::Value,
+) -> Result<Vec<u8>, serde_json::Error> {
+    serde_json::to_vec_pretty(&RevisionDocument {
+        schema_version: DOCUMENT_SCHEMA_VERSION,
+        meta,
+        session,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct OwnedRevisionJsonDocument {
+    #[serde(rename = "schemaVersion")]
+    _schema_version: u32,
+    meta: RevisionMeta,
+    session: serde_json::Value,
+}
+
+/// Decodes one revision into its metadata and session JSON value.
+///
+/// # Errors
+///
+/// Returns the same errors as [`deserialize_revision`].
+pub fn deserialize_revision_json(
+    payload: &[u8],
+) -> Result<(RevisionMeta, serde_json::Value), DocumentError> {
+    let document = decode::<OwnedRevisionJsonDocument>(payload)?;
     Ok((document.meta, document.session))
 }
 

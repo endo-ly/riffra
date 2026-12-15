@@ -29,7 +29,6 @@ pub struct WorkState {
     /// PPQ in which the ticks of this state are expressed.
     pub ppq: u32,
     pub loop_range: TimelineLoopRange,
-    pub loop_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub punch_range: Option<TimelinePunchRange>,
@@ -104,7 +103,6 @@ impl WorkState {
         Self {
             ppq: session.arrangement.timebase.ppq,
             loop_range: TimelineLoopRange::default(),
-            loop_enabled: false,
             punch_range: None,
             markers: Vec::new(),
             count_in_beats: 0,
@@ -163,6 +161,29 @@ impl WorkState {
         candidate.ppq = ppq;
         *self = candidate;
         Ok(())
+    }
+
+    /// Converts the ticks of this state to `ppq`, rounding to the nearest
+    /// representable position.
+    pub(crate) fn rescale_nearest(&mut self, ppq: u32) {
+        if self.ppq == ppq {
+            return;
+        }
+        let from = u128::from(self.ppq.max(1));
+        let to = u128::from(ppq);
+        let scale = |tick: &mut u64| {
+            *tick = u64::try_from((u128::from(*tick) * to + from / 2) / from).unwrap_or(u64::MAX);
+        };
+        scale(&mut self.loop_range.start_tick.0);
+        scale(&mut self.loop_range.end_tick.0);
+        if let Some(range) = &mut self.punch_range {
+            scale(&mut range.start_tick.0);
+            scale(&mut range.end_tick.0);
+        }
+        for marker in &mut self.markers {
+            scale(&mut marker.tick);
+        }
+        self.ppq = ppq;
     }
 
     /// Replaces the transport loop selection.
@@ -251,24 +272,18 @@ impl WorkState {
             };
         }
         for track in &song.arrangement.tracks {
-            let Some(work) = self.tracks.get(&track.id) else {
+            let Some(work) = self.tracks.get_mut(&track.id) else {
                 continue;
             };
-            if track.kind == TrackKind::Instrument && work.audio_input.is_some() {
-                return Err(format!(
-                    "Instrument Track '{}' cannot route a physical Audio Input.",
-                    track.name
-                ));
+            if track.kind == TrackKind::Instrument {
+                work.audio_input = None;
             }
             if work
                 .midi_input
                 .channel
                 .is_some_and(|channel| !(1..=16).contains(&channel))
             {
-                return Err(format!(
-                    "Track '{}' has an invalid MIDI channel.",
-                    track.name
-                ));
+                work.midi_input.channel = None;
             }
         }
         self.tracks.retain(|_, work| *work != TrackWork::default());
@@ -380,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn validation_checks_entries_of_song_tracks_only() {
+    fn validation_normalizes_entries_of_song_tracks_and_keeps_removed_entries() {
         // Arrange
         let mut session = CreativeSession::new(1);
         session
@@ -389,20 +404,18 @@ mod tests {
             .push(Track::instrument("track:keys".into(), "Keys".into()));
         let mut work = WorkState::for_song(&session);
         work.track_mut("track:keys").audio_input = Some(AudioInputRoute { channel_index: 0 });
+        work.track_mut("track:keys").midi_input.channel = Some(99);
         work.track_mut("track:removed").midi_input.channel = Some(99);
 
         // Act
-        let error = work.clone().validate_and_normalize(&session).unwrap_err();
-        work.track_mut("track:keys").audio_input = None;
-        let kept = work.clone().validate_and_normalize(&session).unwrap();
+        let normalized = work.validate_and_normalize(&session).unwrap();
 
         // Assert
+        assert!(!normalized.tracks.contains_key("track:keys"));
         assert_eq!(
-            error,
-            "Instrument Track 'Keys' cannot route a physical Audio Input."
+            normalized.track("track:removed").midi_input.channel,
+            Some(99)
         );
-        assert!(!kept.tracks.contains_key("track:keys"));
-        assert!(kept.tracks.contains_key("track:removed"));
     }
 
     #[test]

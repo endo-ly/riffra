@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use uuid::Uuid;
 
+pub use devices::MAX_PLUGIN_PARAMETERS;
 pub use music::{
     ChordVoicingInput, HarmonyEventInput, HarmonyEventPatch, HarmonyRealizeSelection,
     MusicalHarmonyEventView, MusicalMidiNoteInput, MusicalMidiNotePatch, MusicalMidiNoteView,
@@ -75,6 +76,7 @@ impl ApplicationMutation {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SessionSettingsPatch {
     pub mixdown: Option<MixdownSettingsPatch>,
+    pub render: Option<RenderConditionsPatch>,
     pub project_name: Option<Option<String>>,
     pub master_db: Option<f64>,
     pub loop_enabled: Option<bool>,
@@ -84,7 +86,8 @@ pub struct SessionSettingsPatch {
     pub note: Option<String>,
 }
 
-/// Partial update for render settings; omitted fields keep their current values.
+/// Partial update for the mixdown settings the song owns; omitted fields keep
+/// their current values.
 #[derive(
     Clone, Debug, Default, serde::Deserialize, serde::Serialize, ts_rs::TS, schemars::JsonSchema,
 )]
@@ -92,7 +95,6 @@ pub struct SessionSettingsPatch {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MixdownSettingsPatch {
     pub musical_end_tick: Option<u64>,
-    pub tail_seconds: Option<f64>,
     pub fade_out_seconds: Option<f64>,
     /// `null` clears the mastering targets.
     #[serde(
@@ -103,6 +105,30 @@ pub struct MixdownSettingsPatch {
     #[ts(optional)]
     #[schemars(with = "Option<crate::LoudnessMastering>")]
     pub mastering: Option<Option<crate::LoudnessMastering>>,
+}
+
+impl MixdownSettingsPatch {
+    fn applied_to(&self, current: &crate::MixdownSettings) -> crate::MixdownSettings {
+        crate::MixdownSettings {
+            musical_end_tick: self.musical_end_tick.unwrap_or(current.musical_end_tick),
+            fade_out_seconds: self.fade_out_seconds.unwrap_or(current.fade_out_seconds),
+            mastering: self
+                .mastering
+                .clone()
+                .unwrap_or_else(|| current.mastering.clone()),
+        }
+    }
+}
+
+/// Partial update for the render conditions the work state owns; omitted
+/// fields keep their current values.
+#[derive(
+    Clone, Debug, Default, serde::Deserialize, serde::Serialize, ts_rs::TS, schemars::JsonSchema,
+)]
+#[ts(optional_fields = nullable)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RenderConditionsPatch {
+    pub tail_seconds: Option<f64>,
     /// `null` restores the default sample rate.
     #[serde(
         default,
@@ -123,19 +149,8 @@ pub struct MixdownSettingsPatch {
     pub block_size: Option<Option<u32>>,
 }
 
-impl MixdownSettingsPatch {
-    fn applied_to(&self, current: &crate::MixdownSettings) -> crate::MixdownSettings {
-        crate::MixdownSettings {
-            musical_end_tick: self.musical_end_tick.unwrap_or(current.musical_end_tick),
-            fade_out_seconds: self.fade_out_seconds.unwrap_or(current.fade_out_seconds),
-            mastering: self
-                .mastering
-                .clone()
-                .unwrap_or_else(|| current.mastering.clone()),
-        }
-    }
-
-    fn applied_to_render(&self, current: &crate::RenderConditions) -> crate::RenderConditions {
+impl RenderConditionsPatch {
+    fn applied_to(&self, current: &crate::RenderConditions) -> crate::RenderConditions {
         crate::RenderConditions {
             tail_seconds: self.tail_seconds.unwrap_or(current.tail_seconds),
             sample_rate: self.sample_rate.unwrap_or(current.sample_rate),

@@ -153,7 +153,7 @@ where
                 .audio_clips
                 .iter()
                 .filter(|clip| clip.track_id == track_id)
-                .cloned()
+                .map(AudioClip::clone_detached)
                 .enumerate()
                 .map(|(index, mut clip)| {
                     clip.id = format!("clip:{operation_id}:{index}");
@@ -168,7 +168,7 @@ where
                 .midi_clips
                 .iter()
                 .filter(|clip| clip.track_id == track_id)
-                .cloned()
+                .map(MidiClip::clone_detached)
                 .enumerate()
                 .map(|(index, mut clip)| {
                     clip.id = format!("midi-clip:{operation_id}:{index}");
@@ -756,14 +756,14 @@ where
             ));
         }
         for input in &inputs {
-            if input.pitch > 127 {
+            if input.pitch > crate::MIDI_DATA_MAX {
                 return Err(ApplicationError::InvalidCommand(
                     "midi pitch must be between 0 and 127".into(),
                 ));
             }
-            if input.velocity > 127 {
+            if !(crate::MIDI_VELOCITY_MIN..=crate::MIDI_DATA_MAX).contains(&input.velocity) {
                 return Err(ApplicationError::InvalidCommand(
-                    "midi velocity must be between 0 and 127".into(),
+                    "midi velocity must be between 1 and 127".into(),
                 ));
             }
             if !(1..=16).contains(&input.channel) {
@@ -871,9 +871,13 @@ where
                     note.channel = channel;
                 }
             }
-            arrangement
-                .validate_midi_clip(&candidate)
-                .map_err(ApplicationError::from)?;
+            let track = arrangement
+                .tracks
+                .iter()
+                .find(|track| track.id == candidate.track_id);
+            candidate
+                .validate_and_normalize(track)
+                .map_err(crate::DomainError::InvalidClip)?;
             arrangement.midi_clips[index] = candidate;
             arrangement.revision = arrangement.revision.saturating_add(1);
             Ok(())
@@ -945,8 +949,8 @@ where
     /// Transposes and velocity-offsets MIDI notes in a clip.
     ///
     /// When `note_ids` is non-empty only those notes are touched. When empty
-    /// all notes in the clip are transformed. Pitch and velocity are clamped
-    /// to `0..=127`.
+    /// all notes in the clip are transformed. Pitch is clamped to
+    /// `0..=127` and velocity to `1..=127`.
     pub fn transform_midi_notes(
         &mut self,
         clip_id: &str,
@@ -992,8 +996,13 @@ where
                 if !targets.is_empty() && !targets.contains(note.id.as_str()) {
                     continue;
                 }
-                let next_pitch = (note.note as i16 + transpose_semitones).clamp(0, 127) as u8;
-                let next_velocity = (note.velocity as i16 + velocity_offset).clamp(0, 127) as u8;
+                let next_pitch = (note.note as i16 + transpose_semitones)
+                    .clamp(0, i16::from(crate::MIDI_DATA_MAX))
+                    as u8;
+                let next_velocity = (note.velocity as i16 + velocity_offset).clamp(
+                    i16::from(crate::MIDI_VELOCITY_MIN),
+                    i16::from(crate::MIDI_DATA_MAX),
+                ) as u8;
                 note.note = next_pitch;
                 note.velocity = next_velocity;
             }
@@ -1199,5 +1208,81 @@ mod tests {
         );
         let redone = core.redo(&storage).unwrap();
         assert_eq!(redone.arrangement.audio_clips.len(), 1);
+    }
+
+    #[test]
+    fn duplicating_a_track_detaches_the_copied_clips_from_recording_takes() {
+        // Arrange
+        let mut session = CreativeSession::new(1);
+        session
+            .arrangement
+            .tracks
+            .push(Track::audio("track:audio".into(), "Audio".into()));
+        session
+            .arrangement
+            .tracks
+            .push(Track::instrument("track:keys".into(), "Keys".into()));
+        let mut audio_clip = AudioClip::full_source(
+            "clip:audio".into(),
+            "Audio".into(),
+            "track:audio".into(),
+            crate::domain::asset::mint_asset_id(),
+            TimelineTick(0),
+            48_000,
+            480,
+        );
+        audio_clip.recording_take_id = Some("take:audio".into());
+        session.arrangement.audio_clips.push(audio_clip);
+        session.arrangement.midi_clips.push(MidiClip {
+            instrument_control_events: Vec::new(),
+            id: "clip:midi".into(),
+            name: "MIDI".into(),
+            track_id: "track:keys".into(),
+            asset_id: None,
+            start_tick: TimelineTick(0),
+            duration_ticks: 960,
+            notes: Vec::new(),
+            events: Vec::new(),
+            muted: false,
+            loop_enabled: false,
+            recording_take_id: Some("take:midi".into()),
+        });
+        let storage = MemoryStorage::default();
+        let mut core = crate::test_support::app_core(session);
+
+        // Act
+        for track_id in ["track:audio", "track:keys"] {
+            core.application(&storage, commit_source())
+                .duplicate_track_with_created_ids(track_id)
+                .unwrap();
+        }
+
+        // Assert
+        let session = core.canonical_state().session;
+        let audio_copy = session
+            .arrangement
+            .audio_clips
+            .iter()
+            .find(|clip| clip.id != "clip:audio")
+            .unwrap();
+        let midi_copy = session
+            .arrangement
+            .midi_clips
+            .iter()
+            .find(|clip| clip.id != "clip:midi")
+            .unwrap();
+        assert_eq!(audio_copy.recording_take_id, None);
+        assert_eq!(midi_copy.recording_take_id, None);
+        assert_eq!(
+            session
+                .arrangement
+                .audio_clips
+                .iter()
+                .find(|clip| clip.id == "clip:audio")
+                .unwrap()
+                .recording_take_id
+                .as_deref(),
+            Some("take:audio")
+        );
     }
 }
