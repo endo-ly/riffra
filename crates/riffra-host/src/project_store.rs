@@ -14,9 +14,9 @@ const WORKSPACE_FILE: &str = "workspace.json";
 /// The DataRoot-level active Project reference.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceState {
+pub(crate) struct WorkspaceState {
     /// UUID of the Project opened by the Host.
-    pub active_project_id: String,
+    pub(crate) active_project_id: String,
 }
 
 /// Metadata needed by Project selectors and CLI list output.

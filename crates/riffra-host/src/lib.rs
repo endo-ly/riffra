@@ -19,13 +19,12 @@ pub mod recording;
 mod rig_store;
 
 pub use asset::{
-    discard_output_registration, discard_staged_audio_import, ensure_assets_schema,
-    import_midi_asset, import_midi_bytes, library_schema_is_current, load,
-    mark_library_schema_current, register, register_derived, registered_render_asset_count,
-    relocate_content_location, remove_render_assets, render_asset_dependents,
-    render_asset_location_owners, resolve_audio_path, resolve_content_location,
-    resolve_content_locations, stage_audio_import, update_metadata,
+    discard_output_registration, discard_staged_audio_import, import_midi_asset, import_midi_bytes,
+    load, register, register_derived, registered_render_asset_count, relocate_content_location,
+    remove_render_assets, render_asset_dependents, render_asset_location_owners,
+    resolve_content_location, resolve_content_locations, stage_audio_import, update_metadata,
 };
+pub(crate) use asset::{library_schema_is_current, mark_library_schema_current};
 pub use atomic_io::{
     new_instance_id, now_ms, rename_without_replace, replace_file, sidecar_command, write_atomic,
 };
@@ -35,9 +34,8 @@ pub use library::{InstrumentCollection, LibraryAsset};
 pub use midi_file::{encode_smf, parse_smf};
 pub use project::{ProjectExport, export as export_project, import as import_project};
 pub use project_files::{ProjectFiles, ProjectLoadError};
-pub use project_store::{
-    ProjectInitialization, ProjectStore, ProjectSummary, WorkspaceState, validate_project_id,
-};
+pub(crate) use project_store::validate_project_id;
+pub use project_store::{ProjectInitialization, ProjectStore, ProjectSummary};
 pub use recording::{DropoutInformation, RecordingAsset, RecordingCapture, RecordingCaptureStatus};
 pub use rig_store::RigStore;
 

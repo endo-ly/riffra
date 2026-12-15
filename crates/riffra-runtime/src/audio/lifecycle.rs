@@ -34,10 +34,6 @@ struct SpawnedSidecar {
 }
 
 impl AudioSupervisor {
-    pub fn offline(message: impl Into<String>) -> Self {
-        Self::offline_with_events(message, Arc::new(crate::NoopHostEventSink))
-    }
-
     pub fn offline_with_events(message: impl Into<String>, events: SharedHostEventSink) -> Self {
         let process = Arc::new(SidecarProcess::new(true));
         let startup_transition_gate = Arc::clone(&process.startup_transition_gate);

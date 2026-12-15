@@ -8,7 +8,6 @@ use crate::projects;
 use crate::render;
 use crate::runtime::RuntimeReconciler;
 use crate::{AudioPreferences, plugins};
-pub use riffra_api::output::HostBootstrap;
 use riffra_control::HostIdentity;
 use riffra_core::CanonicalState;
 use riffra_host::{DataRootLease, ProjectStore};
@@ -146,9 +145,9 @@ impl HostState {
         })
     }
 
-    pub(super) fn bootstrap(&self) -> Result<HostBootstrap, HostError> {
+    pub(super) fn bootstrap(&self) -> Result<riffra_api::output::HostBootstrap, HostError> {
         let snapshot = self.project.read();
-        Ok(HostBootstrap {
+        Ok(riffra_api::output::HostBootstrap {
             canonical: snapshot.canonical.clone(),
             project_state: projects::state(&self.project_store, &snapshot.canonical.project_id)
                 .map_err(HostError::State)?,

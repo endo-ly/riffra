@@ -15,11 +15,8 @@ pub type RuntimeRestartHandler = Arc<dyn Fn(&AudioSupervisor, u64) + Send + Sync
 /// Describes who owns Runtime restoration after an audio device reopen.
 #[derive(Debug)]
 pub enum AudioDeviceReopenOutcome {
-    ReopenedInPlace(AudioStatus),
-    RestoredPrevious {
-        status: AudioStatus,
-        error: NativeAudioError,
-    },
+    ReopenedInPlace(Box<AudioStatus>),
+    RestoredPrevious { error: NativeAudioError },
 }
 
 #[derive(Clone, Debug, Default)]

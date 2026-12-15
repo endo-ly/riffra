@@ -503,7 +503,7 @@ impl AudioSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RecordingHostEventSink;
+    use crate::test_support::RecordingHostEventSink;
     use std::path::Path;
 
     fn supervisor() -> (AudioSupervisor, Arc<RecordingHostEventSink>) {

@@ -1692,7 +1692,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
     #[test]
     fn write_audio_copies_the_material_and_reports_its_score_place_and_seconds() {
-        use crate::ScorePosition;
+        use crate::score_yaml::locate::ScorePosition;
         use riffra_api::output::ScoreAudioWritten;
 
         // Arrange

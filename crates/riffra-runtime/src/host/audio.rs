@@ -38,7 +38,7 @@ impl HostState {
             };
 
             let status = match outcome {
-                AudioDeviceReopenOutcome::ReopenedInPlace(status) => status,
+                AudioDeviceReopenOutcome::ReopenedInPlace(status) => *status,
                 AudioDeviceReopenOutcome::RestoredPrevious { error, .. } => {
                     host.reproject_after_audio_device_change()
                         .map_err(graph_failed)?;

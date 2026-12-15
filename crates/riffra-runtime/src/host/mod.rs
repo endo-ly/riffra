@@ -10,11 +10,8 @@ mod rig;
 mod score_watch;
 mod state;
 
-pub use events::{
-    HostEvent, HostEventHub, HostEventSink, HostEventSubscription, NoopHostEventSink,
-    RecordingHostEventSink, SharedHostEventSink,
-};
-pub use state::HostBootstrap;
+pub use events::{HostEvent, HostEventSink, NoopHostEventSink};
+pub(crate) use events::{HostEventHub, HostEventSubscription, SharedHostEventSink};
 
 pub(crate) use control::PublishOptions;
 
@@ -118,7 +115,7 @@ impl DawHost {
     }
 
     /// Returns the Host-owned bootstrap snapshot used by Desktop shells.
-    pub fn bootstrap(&self) -> Result<HostBootstrap, HostError> {
+    pub fn bootstrap(&self) -> Result<riffra_api::output::HostBootstrap, HostError> {
         self.state.bootstrap()
     }
 

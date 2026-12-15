@@ -86,7 +86,7 @@ pub(crate) fn command(name: &str, params: serde_json::Value) -> riffra_api::Cont
 }
 
 /// Returns the wire `type` of a dispatched result.
-pub(crate) fn output_type(result: &crate::DispatchResult) -> String {
+pub(crate) fn output_type(result: &crate::dispatcher::DispatchResult) -> String {
     serde_json::to_value(&result.output).unwrap()["type"]
         .as_str()
         .unwrap()
@@ -94,12 +94,12 @@ pub(crate) fn output_type(result: &crate::DispatchResult) -> String {
 }
 
 /// Returns the wire `value` of a dispatched result.
-pub(crate) fn output_value(result: &crate::DispatchResult) -> serde_json::Value {
+pub(crate) fn output_value(result: &crate::dispatcher::DispatchResult) -> serde_json::Value {
     serde_json::to_value(&result.output).unwrap()["value"].take()
 }
 
 /// Returns the canonical work state committed by a mutation result.
-pub(crate) fn mutated_work(result: &crate::DispatchResult) -> riffra_core::WorkState {
+pub(crate) fn mutated_work(result: &crate::dispatcher::DispatchResult) -> riffra_core::WorkState {
     match &result.output {
         riffra_api::ControlOutput::ArrangementMutation(mutation) => mutation.canonical.work.clone(),
         output => panic!("expected an arrangement mutation, got {output:?}"),
@@ -107,11 +107,38 @@ pub(crate) fn mutated_work(result: &crate::DispatchResult) -> riffra_core::WorkS
 }
 
 /// Returns the canonical session committed by a mutation result.
-pub(crate) fn mutated_session(result: &crate::DispatchResult) -> riffra_core::CreativeSession {
+pub(crate) fn mutated_session(
+    result: &crate::dispatcher::DispatchResult,
+) -> riffra_core::CreativeSession {
     match &result.output {
         riffra_api::ControlOutput::ArrangementMutation(mutation) => {
             mutation.canonical.session.clone()
         }
         output => panic!("expected an arrangement mutation, got {output:?}"),
+    }
+}
+
+/// A Host event sink that records every event for test assertions.
+#[derive(Debug, Default)]
+pub(crate) struct RecordingHostEventSink {
+    events: std::sync::Mutex<Vec<crate::HostEvent>>,
+}
+
+impl RecordingHostEventSink {
+    /// Returns a snapshot of events observed so far.
+    pub(crate) fn events(&self) -> Vec<crate::HostEvent> {
+        self.events
+            .lock()
+            .expect("host event sink lock poisoned")
+            .clone()
+    }
+}
+
+impl crate::HostEventSink for RecordingHostEventSink {
+    fn emit(&self, event: crate::HostEvent) {
+        self.events
+            .lock()
+            .expect("host event sink lock poisoned")
+            .push(event);
     }
 }

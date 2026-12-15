@@ -895,15 +895,14 @@ impl AudioSupervisor {
             "Audio device recovery requested; output remains muted until the device is ready.",
             AUDIO_DEVICE_COMMAND_TIMEOUT,
         ) {
-            Ok(status) => Ok(AudioDeviceReopenOutcome::ReopenedInPlace(status)),
+            Ok(status) => Ok(AudioDeviceReopenOutcome::ReopenedInPlace(Box::new(status))),
             Err(error) if device_command_requires_restart(&error) => {
                 self.restart_sidecar(
                     "Native audio sidecar is restarting with the startup guard active.",
                     expected_generation,
                 )?;
-                let status = self.refresh_status()?;
+                self.refresh_status()?;
                 Ok(AudioDeviceReopenOutcome::RestoredPrevious {
-                    status,
                     error: restored_previous_device_error(error, "audioDevice.recover"),
                 })
             }
@@ -929,15 +928,14 @@ impl AudioSupervisor {
             "Audio driver switch requested; output remains muted until the new device is ready.",
             AUDIO_DEVICE_COMMAND_TIMEOUT,
         ) {
-            Ok(status) => Ok(AudioDeviceReopenOutcome::ReopenedInPlace(status)),
+            Ok(status) => Ok(AudioDeviceReopenOutcome::ReopenedInPlace(Box::new(status))),
             Err(error) if device_command_requires_restart(&error) => {
                 self.restart_sidecar(
                     "The audio driver switch stalled; the isolated engine is restarting.",
                     expected_generation,
                 )?;
-                let status = self.refresh_status()?;
+                self.refresh_status()?;
                 Ok(AudioDeviceReopenOutcome::RestoredPrevious {
-                    status,
                     error: restored_previous_device_error(error, "audioDevice.activate"),
                 })
             }

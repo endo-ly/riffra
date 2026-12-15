@@ -341,7 +341,7 @@ pub(super) fn fail_pending_requests(pending: &SharedPendingRequests, error: Nati
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RecordingHostEventSink;
+    use crate::test_support::RecordingHostEventSink;
 
     fn pending_with(requests: &[(u64, ExpectedResponse)]) -> SharedPendingRequests {
         let pending = CommandBus::new().pending;

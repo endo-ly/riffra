@@ -475,35 +475,11 @@ impl Drop for HostEventSubscription {
     }
 }
 
-/// A small event sink useful to tests and embedding applications.
-#[derive(Debug, Default)]
-pub struct RecordingHostEventSink {
-    events: std::sync::Mutex<Vec<HostEvent>>,
-}
-
-impl RecordingHostEventSink {
-    /// Returns a snapshot of events observed so far.
-    pub fn events(&self) -> Vec<HostEvent> {
-        self.events
-            .lock()
-            .expect("host event sink lock poisoned")
-            .clone()
-    }
-}
-
-impl HostEventSink for RecordingHostEventSink {
-    fn emit(&self, event: HostEvent) {
-        self.events
-            .lock()
-            .expect("host event sink lock poisoned")
-            .push(event);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{RecordingPhase, TransportState};
+    use crate::test_support::RecordingHostEventSink;
 
     fn transport(timeline_tick: u64) -> TransportStatus {
         TransportStatus {

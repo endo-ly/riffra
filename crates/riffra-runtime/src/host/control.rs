@@ -2378,6 +2378,7 @@ fn resolve_instrument_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use riffra_api::output::HostBootstrap;
     use riffra_control::{
         HelloRequest, HelloResponse, LocalHostClient, LocalHostRegistry, RequestOrigin,
         endpoint_path, new_instance_id, read_endpoint, transport,
