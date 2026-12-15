@@ -1545,7 +1545,22 @@ mod tests {
         let project = store.initialize().unwrap();
         let jobs = crate::jobs::JobRegistry::default();
         let mut referenced = session_with_clips();
-        referenced.arrangement.midi_clips[0].asset_id = Some(render.asset_id.clone());
+        referenced
+            .arrangement
+            .tracks
+            .push(riffra_core::Track::audio("audio".into(), "Audio".into()));
+        referenced
+            .arrangement
+            .audio_clips
+            .push(riffra_core::AudioClip::full_source(
+                "clip:audio".into(),
+                "Audio Clip".into(),
+                "audio".into(),
+                render.asset_id.clone(),
+                riffra_core::TimelineTick(0),
+                48_000,
+                128,
+            ));
         let active_jobs = crate::jobs::JobRegistry::default();
         let _ = active_jobs.start(crate::api::output::JobKind::Render);
         let active_job_error = delete_render(

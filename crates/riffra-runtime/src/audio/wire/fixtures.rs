@@ -401,6 +401,10 @@ fn decode_fixture(file: &str, bytes: &[u8]) -> Result<String, String> {
                 PluginScanMessage::Result { .. } => "pluginScan.result.json".into(),
                 PluginScanMessage::Error { .. } => "pluginScan.error.json".into(),
                 PluginScanMessage::LoadTestResult { .. } => "pluginScan.loadTestResult.json".into(),
+                PluginScanMessage::SidechainCapability { .. } => {
+                    "pluginScan.sidechainCapability.json".into()
+                }
+                PluginScanMessage::Parameters { .. } => "pluginScan.parameters.json".into(),
             })
             .map_err(|error| error.to_string());
     }
@@ -483,6 +487,8 @@ fn sidecar_message_fixtures_decode() {
                 "pluginScan.result.json",
                 "pluginScan.error.json",
                 "pluginScan.loadTestResult.json",
+                "pluginScan.sidechainCapability.json",
+                "pluginScan.parameters.json",
             ]
             .map(str::to_owned),
         )

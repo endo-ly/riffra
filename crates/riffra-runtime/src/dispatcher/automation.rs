@@ -71,7 +71,9 @@ pub(super) fn evaluate(
             None => static_value.expect("static value validated"),
         };
         points.push(AutomationEvaluationPoint {
-            position: timebase.tick_to_musical_position(tick),
+            position: timebase
+                .tick_to_musical_position(tick)
+                .map_err(|error| DispatchError::invalid_request(error.to_string()))?,
             tick: tick.0,
             sample,
             value,

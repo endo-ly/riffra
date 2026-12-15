@@ -43,10 +43,10 @@ pub(crate) fn locate_changes(
     from_origin: Origin,
     to: &CreativeSession,
     diff: &SongDiff,
-) -> Result<Vec<LocatedChange>, CompileError> {
-    let to_score = LinkedScore::load(to)?;
+) -> Result<Vec<LocatedChange>, String> {
+    let to_score = LinkedScore::load(to).map_err(|error| error.to_string())?;
     let from_score = if from_origin == Origin::ScoreFile {
-        LinkedScore::load(from)?
+        LinkedScore::load(from).map_err(|error| error.to_string())?
     } else {
         None
     };
@@ -296,8 +296,13 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[3].velocity = 90;
 
-        let located =
-            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located,
@@ -332,8 +337,13 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[0].velocity = 90;
 
-        let located =
-            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located,
@@ -366,8 +376,13 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[2].velocity = 90;
 
-        let located =
-            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located[0].1,
@@ -390,8 +405,13 @@ instruments:
         to.arrangement.midi_clips[0].track_id = "track:lead".into();
         to.arrangement.midi_clips[0].notes[3].velocity = 90;
 
-        let located =
-            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located[0].1,
@@ -418,8 +438,13 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[1].velocity = 90;
 
-        let located =
-            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located[0].0,
@@ -447,11 +472,16 @@ instruments:
             &from,
             Origin::Person,
             &modified,
-            &diff_songs(&from, &modified),
+            &diff_songs(&from, &modified).unwrap(),
         )
         .unwrap();
-        let added_note =
-            locate_changes(&from, Origin::ScoreFile, &added, &diff_songs(&from, &added)).unwrap();
+        let added_note = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &added,
+            &diff_songs(&from, &added).unwrap(),
+        )
+        .unwrap();
 
         assert!(not_from_score[0].0.is_some());
         assert_eq!(not_from_score[0].1, None);
@@ -468,8 +498,13 @@ instruments:
             .notes
             .push(note(72, 12 * u64::from(plan.ticks_per_beat)));
 
-        let located =
-            locate_changes(&from, Origin::ScoreFile, &added, &diff_songs(&from, &added)).unwrap();
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &added,
+            &diff_songs(&from, &added).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(located[0].0, None);
     }

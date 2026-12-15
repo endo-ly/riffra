@@ -159,13 +159,13 @@ impl HostDispatcher<'_> {
                     .map_err(riffra_core::ApplicationError::from)?,
             )),
             CanonicalCommand::MusicHarmonyList(_) => Ok(ControlOutput::HarmonyEvents(
-                riffra_core::application::list_harmony_events(session),
+                riffra_core::application::list_harmony_events(session)?,
             )),
             CanonicalCommand::MusicPhrasePreview(params) => {
                 self.phrase_preview(session, timebase, params)
             }
             CanonicalCommand::MusicRegionList(_) => Ok(ControlOutput::Regions(
-                riffra_core::application::list_regions(session),
+                riffra_core::application::list_regions(session)?,
             )),
             CanonicalCommand::AssetImportMidi(params) => Ok(ControlOutput::AssetId(
                 crate::asset::application::import_midi_asset(
@@ -334,9 +334,18 @@ impl HostDispatcher<'_> {
                 application.remove_sidechain_send(&params.sidechain_send_id)?,
                 application,
             ),
-            CanonicalCommand::MixdownSet(mixdown) => self.edited(
+            CanonicalCommand::MixdownSet(patch) => self.edited(
                 application.update_session_settings(SessionSettingsPatch {
-                    mixdown: Some(mixdown),
+                    mixdown: Some(riffra_core::application::MixdownSettingsPatch {
+                        musical_end_tick: patch.musical_end_tick,
+                        fade_out_seconds: patch.fade_out_seconds,
+                        mastering: patch.mastering,
+                    }),
+                    render: Some(riffra_core::application::RenderConditionsPatch {
+                        tail_seconds: patch.tail_seconds,
+                        sample_rate: patch.sample_rate,
+                        block_size: patch.block_size,
+                    }),
                     ..Default::default()
                 })?,
                 application,

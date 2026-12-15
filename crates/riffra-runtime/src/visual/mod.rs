@@ -176,13 +176,13 @@ impl Drop for StagingExport {
 pub(crate) fn snapshot_optional(
     session: &CreativeSession,
     work: &WorkState,
-) -> Result<Option<VisualSnapshot>, crate::score_yaml::linked::CompileError> {
+) -> Result<Option<VisualSnapshot>, String> {
     let end_tick = entire_arrangement_end_tick(session);
     if end_tick == 0 {
         return Ok(None);
     }
     let timebase = &session.arrangement.timebase;
-    let linked = LinkedScore::load(session)?;
+    let linked = LinkedScore::load(session).map_err(|error| error.to_string())?;
     let sections = sections(session, linked.as_deref(), timebase);
     let chords = harmony::chords(session, &sections, timebase);
     let mut tracks = tracks(session, work, end_tick, timebase, linked.as_deref());
@@ -194,7 +194,7 @@ pub(crate) fn snapshot_optional(
         }
         harmony::mark_top(&mut track.notes);
     }
-    let drum_lanes = drums::lanes(&tracks, linked.as_deref(), timebase);
+    let drum_lanes = drums::lanes(&tracks, linked.as_deref(), timebase)?;
     Ok(Some(VisualSnapshot {
         schema_version: SCHEMA_VERSION,
         title: session.project_name.clone().unwrap_or_default(),
@@ -210,15 +210,18 @@ pub(crate) fn snapshot_optional(
         meters: timebase
             .time_signature_changes
             .iter()
-            .map(|change| VisualMeter {
-                t: timebase.ticks_to_seconds(change.tick),
-                bar: timebase
-                    .tick_to_musical_position(TimelineTick(change.tick))
-                    .bar,
-                numerator: change.numerator,
-                denominator: change.denominator,
+            .map(|change| {
+                Ok(VisualMeter {
+                    t: timebase.ticks_to_seconds(change.tick),
+                    bar: timebase
+                        .tick_to_musical_position(TimelineTick(change.tick))
+                        .map_err(|error| error.to_string())?
+                        .bar,
+                    numerator: change.numerator,
+                    denominator: change.denominator,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, String>>()?,
         beats: beats(timebase, end_tick),
         sections,
         chords,

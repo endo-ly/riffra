@@ -366,7 +366,7 @@ pub(crate) struct WirePluginStateResponse {
     pub(crate) state: WirePluginState,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceSidechainCapability {
     pub(crate) available: bool,
@@ -552,6 +552,50 @@ pub(crate) enum PluginScanMessage {
         message: String,
         duration_ms: f64,
     },
+    #[serde(rename = "pluginSidechainCapability")]
+    SidechainCapability {
+        path: String,
+        sidechain: WireDeviceSidechainCapability,
+    },
+    #[serde(rename = "pluginParameters")]
+    Parameters {
+        path: String,
+        parameters: Vec<PluginParameterDescription>,
+        parameter_values: Vec<f32>,
+        #[serde(deserialize_with = "nullable")]
+        state_data: Option<String>,
+        conversions: Vec<Vec<PluginParameterDisplayConversion>>,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PluginParameterChoice {
+    pub(crate) value: f32,
+    pub(crate) display_value: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PluginParameterDescription {
+    pub(crate) index: u32,
+    #[serde(deserialize_with = "nullable")]
+    pub(crate) parameter_id: Option<String>,
+    pub(crate) name: String,
+    pub(crate) default_value: f32,
+    pub(crate) automatable: bool,
+    pub(crate) discrete: bool,
+    pub(crate) choices: Vec<PluginParameterChoice>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PluginParameterDisplayConversion {
+    pub(crate) index: u32,
+    #[serde(deserialize_with = "nullable")]
+    pub(crate) value: Option<f32>,
+    #[serde(deserialize_with = "nullable")]
+    pub(crate) error: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

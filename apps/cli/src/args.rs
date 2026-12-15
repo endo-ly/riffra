@@ -3310,6 +3310,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 SessionSettingsCommand::Update(args) => {
                     Canonical::SessionSettingsUpdate(SessionSettingsPatch {
                         mixdown: None,
+                        render: None,
                         project_name: None,
                         master_db: args.master_db,
                         loop_enabled: args.loop_enabled,

@@ -19,15 +19,16 @@ impl<'a> SectionPlan<'a> {
         start_tick: u64,
         end_tick: u64,
         duration: f64,
-    ) -> Self {
-        Self {
-            ranges: ranges(markers, timebase, start_tick, end_tick, duration),
-            score_sections: score_regions.map_or_else(Vec::new, |regions| {
-                score_ranges(regions, timebase, start_tick, end_tick, duration)
-            }),
+    ) -> Result<Self, String> {
+        Ok(Self {
+            ranges: ranges(markers, timebase, start_tick, end_tick, duration)?,
+            score_sections: match score_regions {
+                Some(regions) => score_ranges(regions, timebase, start_tick, end_tick, duration)?,
+                None => Vec::new(),
+            },
             timebase,
             start_tick,
-        }
+        })
     }
 }
 
@@ -37,7 +38,7 @@ fn score_ranges(
     start_tick: u64,
     end_tick: u64,
     duration: f64,
-) -> Vec<ScoreSectionMeasurement> {
+) -> Result<Vec<ScoreSectionMeasurement>, String> {
     let origin = timebase.ticks_to_seconds(start_tick);
     let mut occurrences = BTreeMap::new();
     let mut measured = Vec::new();
@@ -73,7 +74,7 @@ fn score_ranges(
             },
         });
     }
-    measured
+    Ok(measured)
 }
 
 fn ranges(
@@ -82,9 +83,9 @@ fn ranges(
     start_tick: u64,
     end_tick: u64,
     duration: f64,
-) -> Vec<SectionMeasurement> {
+) -> Result<Vec<SectionMeasurement>, String> {
     if markers.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let markers: BTreeMap<_, _> = markers.iter().map(|m| (m.tick, m.name.clone())).collect();
     let initial = markers
@@ -109,11 +110,14 @@ fn ranges(
             let end_seconds = starts.get(index + 1).map_or(duration, |(next, _)| {
                 timebase.ticks_to_seconds(*next) - origin
             });
-            SectionMeasurement {
+            Ok(SectionMeasurement {
                 name: name.clone(),
-                start: timebase.tick_to_musical_position(riffra_core::TimelineTick(*tick)),
+                start: timebase
+                    .tick_to_musical_position(riffra_core::TimelineTick(*tick))
+                    .map_err(|error| error.to_string())?,
                 end: timebase
-                    .tick_to_musical_position(timebase.seconds_to_ticks(origin + end_seconds)),
+                    .tick_to_musical_position(timebase.seconds_to_ticks(origin + end_seconds))
+                    .map_err(|error| error.to_string())?,
                 start_seconds,
                 end_seconds,
                 loudness: None,
@@ -122,7 +126,7 @@ fn ranges(
                     mid_db: None,
                     high_db: None,
                 },
-            }
+            })
         })
         .collect()
 }
@@ -157,7 +161,7 @@ mod tests {
             region("verse", 7680, 11520),
         ];
 
-        let sections = score_ranges(&regions, &timebase, 1920, 9600, 5.0);
+        let sections = score_ranges(&regions, &timebase, 1920, 9600, 5.0).unwrap();
 
         assert_eq!(
             sections
@@ -185,8 +189,8 @@ mod tests {
             marker(11520, "Outside"),
         ];
 
-        let sections = ranges(&markers, &timebase, 0, 11520, 7.0);
-        let cropped = ranges(&markers, &timebase, 5760, 11520, 4.0);
+        let sections = ranges(&markers, &timebase, 0, 11520, 7.0).unwrap();
+        let cropped = ranges(&markers, &timebase, 5760, 11520, 4.0).unwrap();
 
         assert_eq!(
             sections
@@ -206,6 +210,6 @@ mod tests {
         assert_eq!(cropped[0].name.as_deref(), Some("Intro"));
         assert_eq!(cropped[1].start_seconds, 1.0);
         assert_eq!(cropped[1].end_seconds, 4.0);
-        assert!(ranges(&[], &timebase, 0, 3840, 2.0).is_empty());
+        assert!(ranges(&[], &timebase, 0, 3840, 2.0).unwrap().is_empty());
     }
 }

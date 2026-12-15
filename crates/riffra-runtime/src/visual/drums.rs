@@ -15,7 +15,7 @@ pub(super) fn lanes(
     tracks: &[TrackVisual<'_>],
     linked: Option<&LinkedScore>,
     timebase: &ProjectTimebase,
-) -> Vec<VisualDrumLane> {
+) -> Result<Vec<VisualDrumLane>, String> {
     let mut lanes = Vec::new();
     for track in tracks
         .iter()
@@ -30,30 +30,35 @@ pub(super) fn lanes(
                 track_id: track.track.id.clone(),
                 pitch,
                 label: label(track.track.score_instrument.as_deref(), &notes, linked),
-                hits: notes.iter().map(|note| hit(note, timebase)).collect(),
+                hits: notes
+                    .iter()
+                    .map(|note| hit(note, timebase))
+                    .collect::<Result<Vec<_>, String>>()?,
             });
         }
     }
-    lanes
+    Ok(lanes)
 }
 
-fn hit(note: &VisualNote, timebase: &ProjectTimebase) -> VisualDrumHit {
-    let position = timebase.tick_to_musical_position(TimelineTick(note.start_tick));
+fn hit(note: &VisualNote, timebase: &ProjectTimebase) -> Result<VisualDrumHit, String> {
+    let position = timebase
+        .tick_to_musical_position(TimelineTick(note.start_tick))
+        .map_err(|error| error.to_string())?;
     let bar_start = timebase
         .musical_position_to_tick(MusicalPosition {
             bar: position.bar,
             beat: 1,
             offset: MusicalFraction::default(),
         })
-        .expect("validated project timebase")
+        .map_err(|error| error.to_string())?
         .0;
-    VisualDrumHit {
+    Ok(VisualDrumHit {
         t: timebase.ticks_to_seconds(note.start_tick),
         bar: position.bar,
         step: (note.start_tick - bar_start) * 4 / u64::from(timebase.ppq),
         velocity: note.velocity,
         accent: note.velocity >= ACCENT_VELOCITY,
-    }
+    })
 }
 
 /// Returns the Score instrument a lane's source pitch belongs to.
@@ -165,7 +170,7 @@ mod tests {
         };
 
         // Act
-        let lanes = lanes(&[visual], Some(&linked()), &ProjectTimebase::default());
+        let lanes = lanes(&[visual], Some(&linked()), &ProjectTimebase::default()).unwrap();
 
         // Assert
         assert_eq!(
@@ -216,7 +221,7 @@ mod tests {
         };
 
         // Act
-        let lanes = lanes(&[visual], None, &timebase);
+        let lanes = lanes(&[visual], None, &timebase).unwrap();
 
         // Assert
         assert_eq!(lanes[0].label.as_deref(), Some("kick"));

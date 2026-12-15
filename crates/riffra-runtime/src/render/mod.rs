@@ -390,7 +390,7 @@ fn render_timeline_pending(
         plan.start_tick,
         plan.end_tick,
         rendered_frames as f64 / f64::from(plan.sample_rate),
-    );
+    )?;
     let (measurements, mut warnings) = mastering::measure_output(
         &plan.output_path,
         plan.sample_rate,
@@ -913,7 +913,7 @@ fn render_capture_pending(
             conditions.start_tick,
             conditions.end_tick,
             count as f64 / f64::from(rate),
-        );
+        )?;
         progress(
             index as f32 / params.targets.len() as f32,
             format!("measuring capture {}: {name}", index + 1),
@@ -1198,8 +1198,10 @@ fn render_stems_pending(
             ));
         }
         frames = Some(stem_frames);
-        let section_plan = section_plan.get_or_insert_with(|| {
-            sections::SectionPlan::new(
+        let section_plan = if let Some(plan) = section_plan.as_ref() {
+            plan
+        } else {
+            let plan = sections::SectionPlan::new(
                 &work.markers,
                 session
                     .score_source
@@ -1209,8 +1211,9 @@ fn render_stems_pending(
                 conditions.start_tick,
                 conditions.end_tick,
                 stem_frames as f64 / f64::from(sample_rate),
-            )
-        });
+            )?;
+            section_plan.insert(plan)
+        };
         progress(
             index as f32 / total as f32,
             format!(

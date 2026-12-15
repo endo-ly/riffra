@@ -1,5 +1,5 @@
-﻿use crate::interactive::with_input_line;
-use riffra_control::{ControlResponse, LocalHostDiscovery, ProtocolError};
+use crate::interactive::with_input_line;
+use riffra_control::{ControlResponse, ProtocolError};
 use riffra_runtime::api::client::{HostSessionClient, WaitedJob};
 use riffra_runtime::api::{ControlCommand, compact_agent_response};
 use std::time::Duration;
@@ -10,11 +10,6 @@ pub struct AttachedBackend {
 }
 
 impl AttachedBackend {
-    /// Creates an attached backend from a Host selected by the caller.
-    pub fn from_discovery(discovery: LocalHostDiscovery) -> Self {
-        Self::from_client(HostSessionClient::from_discovery(discovery))
-    }
-
     /// Creates an attached backend around a selected Host session client.
     pub fn from_client(client: HostSessionClient) -> Self {
         Self { client }

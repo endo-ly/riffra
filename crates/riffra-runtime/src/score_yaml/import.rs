@@ -2434,16 +2434,14 @@ pub(super) fn session_from_score(
             previous: None,
         },
         None,
-        &|_, plugin, displays| {
+        &|_, _, displays| {
             assert!(displays.is_empty());
-            Ok(serde_json::from_value(json!({
-                "type": "pluginParameters",
-                "path": plugin.path,
-                "parameters": [],
-                "parameterValues": [],
-                "conversions": []
-            }))
-            .unwrap())
+            Ok(ParameterDescription {
+                parameters: Vec::new(),
+                parameter_values: Vec::new(),
+                state_data: None,
+                conversions: Vec::new(),
+            })
         },
         &|definition| {
             std::fs::read_to_string(definition)
@@ -5147,8 +5145,6 @@ mod tests {
             Some(vst3_out_of_range),
             &|_, _, _| {
                 Ok(serde_json::from_value(json!({
-                    "type": "parameters",
-                    "path": "",
                     "parameters": [{
                         "parameterId": "cutoff",
                         "index": 0,
@@ -6387,14 +6383,23 @@ mod tests {
         )
         .unwrap();
         let probes = std::cell::Cell::new(0);
-        let describe = |_: &Path, plugin: &Vst3Plugin, displays: &[DisplayRequest]| {
+        let describe = |_: &Path, _: &Vst3Plugin, displays: &[DisplayRequest]| {
             probes.set(probes.get() + 1);
             assert!(displays.is_empty());
-            Ok(serde_json::from_value(json!({
-                "type": "pluginParameters", "path": plugin.path,
-                "parameters": [{"index": 0, "parameterId": "cutoff", "name": "Cutoff", "choices": []}],
-                "parameterValues": [0.0], "conversions": []
-            })).unwrap())
+            Ok(ParameterDescription {
+                parameters: vec![crate::plugins::validation::ParameterInfo {
+                    index: 0,
+                    parameter_id: Some("cutoff".into()),
+                    name: "Cutoff".into(),
+                    default_value: 0.0,
+                    automatable: false,
+                    discrete: false,
+                    choices: Vec::new(),
+                }],
+                parameter_values: vec![0.0],
+                state_data: None,
+                conversions: Vec::new(),
+            })
         };
         let bindings = BTreeMap::new();
         let explicit = BTreeSet::new();

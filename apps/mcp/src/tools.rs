@@ -734,6 +734,7 @@ struct ActionValidator {
 }
 
 impl ToolSpec {
+    #[cfg(test)]
     pub(crate) fn action_validator(&self, action: Option<&str>) -> Option<&jsonschema::Validator> {
         self.action_validators
             .iter()

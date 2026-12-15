@@ -59,7 +59,7 @@ pub struct NativeCommandError {
     pub code: String,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(type = "unknown")]
+    #[ts(optional, type = "unknown")]
     pub details: Option<Value>,
 }
 

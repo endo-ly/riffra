@@ -1319,13 +1319,15 @@ impl HostState {
                 ));
             }
             RuntimeCommand::RecordStatus(_) => {
-                let context = self.recording_context()?;
-                ControlOutput::AudioStatus(Box::new(
-                    context
+                let status = if self.safe_mode {
+                    self.audio.status().map_err(audio_error)?
+                } else {
+                    self.recording_context()?
                         .audio
                         .refresh_status()
-                        .map_err(|error| command_error(error.to_string()))?,
-                ))
+                        .map_err(audio_error)?
+                };
+                ControlOutput::AudioStatus(Box::new(status))
             }
             RuntimeCommand::RecordList(params) => {
                 let context = self.recording_context()?;

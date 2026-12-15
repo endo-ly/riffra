@@ -176,18 +176,25 @@ pub(super) fn measure_output(
             break;
         };
         section.bands = measured.bands;
-        section.loudness = measured
-            .loudness
-            .map(|l| crate::api::output::SectionLoudness {
+        section.loudness = match measured.loudness {
+            Some(l) => Some(crate::api::output::SectionLoudness {
                 integrated_lufs: l.integrated_lufs,
-                true_peak: l.true_peak.map(|p| crate::api::output::SectionPeak {
-                    db: p.db,
-                    seconds: p.seconds,
-                    position: section_plan.timebase.tick_to_musical_position(
-                        section_plan.timebase.seconds_to_ticks(origin + p.seconds),
-                    ),
-                }),
-            });
+                true_peak: match l.true_peak {
+                    Some(p) => Some(crate::api::output::SectionPeak {
+                        db: p.db,
+                        seconds: p.seconds,
+                        position: section_plan
+                            .timebase
+                            .tick_to_musical_position(
+                                section_plan.timebase.seconds_to_ticks(origin + p.seconds),
+                            )
+                            .map_err(|error| error.to_string())?,
+                    }),
+                    None => None,
+                },
+            }),
+            None => None,
+        };
     }
     let mut score_sections = section_plan.score_sections.clone();
     for section in &mut score_sections {
@@ -195,18 +202,25 @@ pub(super) fn measure_output(
             break;
         };
         section.bands = measured.bands;
-        section.loudness = measured
-            .loudness
-            .map(|l| crate::api::output::SectionLoudness {
+        section.loudness = match measured.loudness {
+            Some(l) => Some(crate::api::output::SectionLoudness {
                 integrated_lufs: l.integrated_lufs,
-                true_peak: l.true_peak.map(|p| crate::api::output::SectionPeak {
-                    db: p.db,
-                    seconds: p.seconds,
-                    position: section_plan.timebase.tick_to_musical_position(
-                        section_plan.timebase.seconds_to_ticks(origin + p.seconds),
-                    ),
-                }),
-            });
+                true_peak: match l.true_peak {
+                    Some(p) => Some(crate::api::output::SectionPeak {
+                        db: p.db,
+                        seconds: p.seconds,
+                        position: section_plan
+                            .timebase
+                            .tick_to_musical_position(
+                                section_plan.timebase.seconds_to_ticks(origin + p.seconds),
+                            )
+                            .map_err(|error| error.to_string())?,
+                    }),
+                    None => None,
+                },
+            }),
+            None => None,
+        };
     }
     let mut warnings = Vec::new();
     if sample_peak_dbfs.is_some_and(|peak| peak > 0.0) {
@@ -312,7 +326,7 @@ mod tests {
         let path = root.join("output.wav");
         let sample_rate = 48_000_u32;
         let timebase = riffra_core::ProjectTimebase::default();
-        let sections = SectionPlan::new(&[], None, &timebase, 0, 7680, 4.0);
+        let sections = SectionPlan::new(&[], None, &timebase, 0, 7680, 4.0).unwrap();
         let frames = sample_rate * 4;
         let mut samples = Vec::new();
         for frame in 0..frames {
@@ -436,7 +450,7 @@ mod tests {
         ];
         write_float_wav(&path, sample_rate, &vec![0.25; sample_rate as usize * 6]);
 
-        let sections = SectionPlan::new(&marker, Some(&regions), &timebase, 0, 11520, 6.0);
+        let sections = SectionPlan::new(&marker, Some(&regions), &timebase, 0, 11520, 6.0).unwrap();
         let (measurements, _) =
             measure_output(&path, sample_rate, None, None, &sections, None).unwrap();
 
@@ -476,7 +490,7 @@ mod tests {
             );
         }
 
-        let cropped = SectionPlan::new(&[], Some(&regions), &timebase, 3840, 7680, 2.0);
+        let cropped = SectionPlan::new(&[], Some(&regions), &timebase, 3840, 7680, 2.0).unwrap();
         let (cropped_measurements, _) =
             measure_output(&path, sample_rate, None, None, &cropped, None).unwrap();
         assert!(cropped_measurements.sections.is_empty());
@@ -510,7 +524,7 @@ mod tests {
                 tick: 3840,
             },
         ];
-        let sections = SectionPlan::new(&markers, None, &timebase, 0, 7680, 4.0);
+        let sections = SectionPlan::new(&markers, None, &timebase, 0, 7680, 4.0).unwrap();
         let mut samples = Vec::new();
         for amplitude in [0.25_f32, 0.05_f32] {
             for frame in 0..sample_rate as usize * 2 {
@@ -634,7 +648,9 @@ mod tests {
             );
             assert_eq!(
                 peak.position,
-                timebase.tick_to_musical_position(timebase.seconds_to_ticks(peak.seconds))
+                timebase
+                    .tick_to_musical_position(timebase.seconds_to_ticks(peak.seconds))
+                    .unwrap()
             );
         }
         fs::remove_dir_all(root).unwrap();

@@ -48,8 +48,9 @@ impl HistoryDiff {
         from_session: &CreativeSession,
         to: RevisionMeta,
         to_session: &CreativeSession,
-    ) -> Result<Self, crate::score_yaml::linked::CompileError> {
-        let diff = riffra_core::diff_songs(from_session, to_session);
+    ) -> Result<Self, String> {
+        let diff =
+            riffra_core::diff_songs(from_session, to_session).map_err(|error| error.to_string())?;
         let changes = crate::score_yaml::locate::locate_changes(
             from_session,
             from.origin,
@@ -78,7 +79,7 @@ impl HistoryDiff {
     pub(crate) fn residual(
         previous: &CanonicalState,
         rebuilt: &CanonicalState,
-    ) -> Result<Option<Self>, crate::score_yaml::linked::CompileError> {
+    ) -> Result<Option<Self>, String> {
         if !previous.history.unreflected {
             return Ok(None);
         }

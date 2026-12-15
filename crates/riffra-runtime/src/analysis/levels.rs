@@ -73,14 +73,11 @@ pub(crate) fn prepare(
         .timebase
         .musical_grid_boundaries(start, end, params.grid, max_cells)
         .map_err(|error| error.to_string())?;
-    let origin = render
-        .timebase
-        .ticks_to_frames(render.start_tick, render.sample_rate);
-    let musical_frames = render
-        .timebase
-        .ticks_to_frames(render.end_tick, render.sample_rate)
-        .checked_sub(origin)
-        .ok_or("render frame positions are invalid")?;
+    let musical_frames = render.timebase.ticks_to_frames_between(
+        render.start_tick,
+        render.end_tick,
+        render.sample_rate,
+    );
     if musical_frames == 0 || musical_frames > render.frames {
         return Err("render musical range does not fit its WAV frame count".into());
     }
@@ -89,11 +86,9 @@ pub(crate) fn prepare(
         .map(|tick| {
             render
                 .timebase
-                .ticks_to_frames(tick.0, render.sample_rate)
-                .checked_sub(origin)
-                .ok_or_else(|| "render frame positions are invalid".to_string())
+                .ticks_to_frames_between(render.start_tick, tick.0, render.sample_rate)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Vec<_>>();
     if offsets.windows(2).any(|pair| pair[0] >= pair[1])
         || offsets.last().is_none_or(|end| *end > render.frames)
     {
@@ -173,8 +168,14 @@ pub(crate) fn measure(
             let start = plan.boundaries[index];
             let end = plan.boundaries[index + 1];
             windows.push(AnalysisLevelWindow {
-                start: plan.timebase.tick_to_musical_position(start),
-                end: plan.timebase.tick_to_musical_position(end),
+                start: plan
+                    .timebase
+                    .tick_to_musical_position(start)
+                    .map_err(|error| error.to_string())?,
+                end: plan
+                    .timebase
+                    .tick_to_musical_position(end)
+                    .map_err(|error| error.to_string())?,
                 start_tick: start.0,
                 end_tick: end.0,
                 frames,
@@ -193,8 +194,14 @@ pub(crate) fn measure(
         render_id: plan.render_id,
         grid: plan.grid,
         sample_rate: plan.sample_rate,
-        start: plan.timebase.tick_to_musical_position(start),
-        end: plan.timebase.tick_to_musical_position(end),
+        start: plan
+            .timebase
+            .tick_to_musical_position(start)
+            .map_err(|error| error.to_string())?,
+        end: plan
+            .timebase
+            .tick_to_musical_position(end)
+            .map_err(|error| error.to_string())?,
         start_tick: start.0,
         end_tick: end.0,
         sources,

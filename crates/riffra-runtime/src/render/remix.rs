@@ -160,8 +160,12 @@ pub(crate) fn prepare_remix(
         RenderRange::EntireArrangement
     } else {
         RenderRange::TimeSelection {
-            start: timebase.tick_to_musical_position(TimelineTick(source.start_tick)),
-            end: timebase.tick_to_musical_position(TimelineTick(source.end_tick)),
+            start: timebase
+                .tick_to_musical_position(TimelineTick(source.start_tick))
+                .map_err(|error| error.to_string())?,
+            end: timebase
+                .tick_to_musical_position(TimelineTick(source.end_tick))
+                .map_err(|error| error.to_string())?,
         }
     };
     // The stems hold the tail that followed the musical end, so the tail is the part of their

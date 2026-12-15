@@ -211,7 +211,6 @@ pub(crate) fn audition_output_path(
 fn baked_work(work: &WorkState) -> WorkState {
     let mut baked = work.clone();
     baked.loop_range = Default::default();
-    baked.loop_enabled = false;
     baked.punch_range = None;
     baked.markers.clear();
     baked.count_in_beats = 0;
@@ -365,7 +364,7 @@ mod tests {
             end_tick: 1_920,
         };
         let mut played = work.clone();
-        played.loop_enabled = true;
+        played.loop_range.enabled = true;
         played.metronome_enabled = true;
         played.markers.push(Marker {
             id: "marker:1".into(),
