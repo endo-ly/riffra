@@ -93,6 +93,11 @@ public:
     [[nodiscard]] static std::size_t maximumEventsPerBlock(
         const std::vector<CompiledMidiClip>& clips, int blockSize) noexcept;
 
+    /// Returns the number of distinct instrument controls seek restoration
+    /// can re-emit for these clips (see `scheduleInstrumentEvents`).
+    [[nodiscard]] static std::size_t maximumRestoredInstrumentControls(
+        const std::vector<CompiledMidiClip>& clips) noexcept;
+
     /// Prepares a JUCE MIDI buffer for the exact event capacity calculated at
     /// snapshot preparation time.
     [[nodiscard]] static bool prepareBuffer(juce::MidiBuffer& buffer,

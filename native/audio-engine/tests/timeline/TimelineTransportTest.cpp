@@ -193,6 +193,38 @@ TEST(TimelineEngineTest, RendersBuiltInInstrumentThroughTimelineLiveAndLoopPaths
     EXPECT_EQ(status.graph->armedTrackIds.size(), 1u);
 }
 
+TEST(TimelineEngineTest, LoadsBuiltInInstrumentWithLongSparseControlHistory) {
+    // Arrange
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    TimelineEngine engine;
+    juce::String error;
+    auto snapshot = makeBuiltInInstrumentSnapshot("track:long-controls");
+    auto& clip = snapshot.graph.tracks.front().midiClips.front();
+    clip.durationTicks = 96'000;
+    for (std::uint32_t index = 0; index < 900; ++index)
+        clip.instrumentControlEvents.push_back({"control-" + juce::String(index),
+                                                index * 100ULL,
+                                                index,
+                                                "modWheel",
+                                                false,
+                                                index % 2 == 0 ? 0.25f : 0.75f,
+                                                {}});
+
+    // Act
+    const auto loaded = loadTestSnapshot(engine, snapshot, formats, 48'000.0, 512, error);
+
+    // Assert
+    ASSERT_TRUE(loaded) << error.toStdString();
+    ASSERT_TRUE(engine.seekToTick(0));
+    ASSERT_TRUE(engine.play());
+    std::array<float, 512> left{};
+    std::array<float, 512> right{};
+    const std::array<float*, 2> outputChannels{left.data(), right.data()};
+    engine.mix(outputChannels.data(), 2, 512);
+    EXPECT_GT(juce::FloatVectorOperations::findMaximum(left.data(), 512), 0.0f);
+}
+
 TEST(TimelineEngineTest, MonitorsAudioTrackInputWhileTransportIsStopped) {
     // Arrange
     juce::AudioFormatManager formats;

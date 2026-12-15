@@ -432,20 +432,14 @@ bool prepareTrackMidi(const TrackSpec& spec, const PreparedTimeline& prepared,
             options.startTick = originalStart + iteration * clipSpec.durationTicks;
         } while (true);
     }
-    std::size_t controlCapacity = 0;
     std::size_t restorationCapacity = 0;
     for (const auto& clip : runtime.midiClips)
-        for (const auto& event : clip.events) {
-            if (event.instrumentEvent &&
-                event.instrumentEvent->event_type != SONALLOY_EVENT_NOTE_ON &&
-                event.instrumentEvent->event_type != SONALLOY_EVENT_NOTE_OFF)
-                ++controlCapacity;
+        for (const auto& event : clip.events)
             if (event.controlKind != MidiControlKind::none) ++restorationCapacity;
-        }
     if (restorationCapacity > 0) ++restorationCapacity;
     runtime.midiEventCapacity =
         MidiScheduler::maximumEventsPerBlock(runtime.midiClips, prepared.preparedBlockSize) +
-        controlCapacity + restorationCapacity;
+        MidiScheduler::maximumRestoredInstrumentControls(runtime.midiClips) + restorationCapacity;
     runtime.instrumentEvents.resize(runtime.midiEventCapacity);
     runtime.instrumentEventOrdering.resize(runtime.midiEventCapacity);
     runtime.midiScheduleRefs.reserve(runtime.midiEventCapacity);
