@@ -87,7 +87,7 @@ ScoreにリンクしたProjectでも、GUI・CLI・MCPからの編集はすべ�
   "sequence": 43,
   "result": {
     "type": "mutation",
-    "value": { "createdEntityIds": { "notes": ["note:01..."] } }
+    "value": { "createdEntityIds": { "midiNotes": ["note:01..."] } }
   }
 }
 ```
