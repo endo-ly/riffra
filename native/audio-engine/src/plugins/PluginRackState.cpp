@@ -78,33 +78,62 @@ bool PluginRack::hasPrograms() const noexcept {
 }
 
 bool PluginRack::allocateParameterQueue(const std::size_t count, juce::String& error) noexcept {
-    std::unique_ptr<ParameterQueue> candidate(new (std::nothrow) ParameterQueue(count));
+    auto candidate = makeParameterQueue(count);
     if (candidate == nullptr) {
         error = "The plugin parameter change queue could not be allocated.";
         return false;
     }
+    parameterQueue = std::move(candidate);
+    return true;
+}
+
+std::unique_ptr<PluginRack::ParameterQueue> PluginRack::makeParameterQueue(
+    const std::size_t count) noexcept {
+    std::unique_ptr<ParameterQueue> candidate(new (std::nothrow) ParameterQueue(count));
+    if (candidate == nullptr) return nullptr;
     if (count > 0) {
         candidate->automationRestore = std::unique_ptr<ParameterQueue::Restore[]>(
             new (std::nothrow) ParameterQueue::Restore[count]);
-        if (candidate->automationRestore == nullptr) {
-            error = "plugin automation restore storage could not be allocated";
-            return false;
-        }
         candidate->values =
             std::unique_ptr<std::atomic<float>[]>(new (std::nothrow) std::atomic<float>[count]);
         candidate->dirtyWords = std::unique_ptr<std::atomic<ParameterQueue::DirtyWord>[]>(new (
             std::nothrow) std::atomic<ParameterQueue::DirtyWord>[candidate->dirtyWordCount] {});
+        candidate->notifyWords = std::unique_ptr<std::atomic<ParameterQueue::DirtyWord>[]>(new (
+            std::nothrow) std::atomic<ParameterQueue::DirtyWord>[candidate->dirtyWordCount] {});
         candidate->automationPreview = std::unique_ptr<AutomationPreviewValue[]>(
             new (std::nothrow) AutomationPreviewValue[count]);
-        if (candidate->values == nullptr || candidate->dirtyWords == nullptr ||
-            candidate->automationPreview == nullptr) {
-            error = "The plugin parameter change queue could not be allocated.";
-            return false;
-        }
+        if (candidate->automationRestore == nullptr || candidate->values == nullptr ||
+            candidate->dirtyWords == nullptr || candidate->notifyWords == nullptr ||
+            candidate->automationPreview == nullptr)
+            return nullptr;
         for (std::size_t index = 0; index < count; ++index)
             candidate->values[index].store(0.0f, std::memory_order_relaxed);
     }
-    parameterQueue = std::move(candidate);
+    return candidate;
+}
+
+bool PluginRack::syncParameterQueue(const std::size_t count) noexcept {
+    if (parameterQueue == nullptr || count <= parameterQueue->capacity) return true;
+    auto next = makeParameterQueue(count);
+    if (next == nullptr) return false;
+    const auto previousCount = parameterQueue->capacity;
+    for (std::size_t index = 0; index < previousCount; ++index) {
+        next->values[index].store(parameterQueue->values[index].load(std::memory_order_relaxed),
+                                  std::memory_order_relaxed);
+        next->automationRestore[index] = parameterQueue->automationRestore[index];
+        parameterQueue->automationPreview[index].copyStateTo(next->automationPreview[index]);
+    }
+    for (std::size_t word = 0; word < parameterQueue->dirtyWordCount; ++word) {
+        next->dirtyWords[word].store(
+            parameterQueue->dirtyWords[word].load(std::memory_order_relaxed),
+            std::memory_order_relaxed);
+        next->notifyWords[word].store(
+            parameterQueue->notifyWords[word].load(std::memory_order_relaxed),
+            std::memory_order_relaxed);
+    }
+    next->hasDirty.store(parameterQueue->hasDirty.load(std::memory_order_relaxed),
+                         std::memory_order_relaxed);
+    parameterQueue = std::move(next);
     return true;
 }
 
@@ -157,52 +186,57 @@ bool PluginRack::setProgram(const int index, juce::String& error) {
         error = "device state editing is unavailable during automation read";
         return false;
     }
-    const juce::SpinLock::ScopedLockType lock(pluginLock);
-    if (plugin == nullptr) {
-        error = "No VST3 plugin is loaded.";
-        return false;
-    }
-    try {
-        const auto programCount = plugin->getNumPrograms();
-        if (index < 0 || index >= programCount) {
-            error = "Plugin program index is out of range.";
+    {
+        const juce::SpinLock::ScopedLockType lock(pluginLock);
+        if (plugin == nullptr) {
+            error = "No VST3 plugin is loaded.";
             return false;
         }
-        staticStateDirty.store(true, std::memory_order_release);
-        plugin->setCurrentProgram(index);
-        updateParameterCount(*plugin);
-        return true;
-    } catch (const std::exception& exception) {
-        error = "VST3 program change raised an exception: " + juce::String(exception.what());
-    } catch (...) {
-        error = "VST3 program change failed with an unknown exception.";
+        try {
+            const auto programCount = plugin->getNumPrograms();
+            if (index < 0 || index >= programCount) {
+                error = "Plugin program index is out of range.";
+                return false;
+            }
+            staticStateDirty.store(true, std::memory_order_release);
+            plugin->setCurrentProgram(index);
+        } catch (const std::exception& exception) {
+            error = "VST3 program change raised an exception: " + juce::String(exception.what());
+            return false;
+        } catch (...) {
+            error = "VST3 program change failed with an unknown exception.";
+            return false;
+        }
     }
-    return false;
+    return updateParameterCount(*plugin);
 }
 
 bool PluginRack::applyStateData(const juce::String& base64, juce::String& error) noexcept {
-    const juce::SpinLock::ScopedLockType lock(pluginLock);
-    if (plugin == nullptr) {
-        error = "No VST3 plugin is loaded.";
-        return false;
+    {
+        const juce::SpinLock::ScopedLockType lock(pluginLock);
+        if (plugin == nullptr) {
+            error = "No VST3 plugin is loaded.";
+            return false;
+        }
+        juce::MemoryBlock state;
+        juce::MemoryOutputStream output(state, true);
+        if (!base64.isEmpty() && !juce::Base64::convertFromBase64(output, base64)) {
+            error = "VST3 state data is not valid Base64.";
+            return false;
+        }
+        output.flush();
+        // Restoring opaque state supersedes edits queued for the previous state.
+        if (parameterQueue != nullptr) {
+            parameterQueue->hasDirty.store(false, std::memory_order_release);
+            for (std::size_t word = 0; word < parameterQueue->dirtyWordCount; ++word) {
+                parameterQueue->dirtyWords[word].store(0, std::memory_order_release);
+                parameterQueue->notifyWords[word].store(0, std::memory_order_release);
+            }
+        }
+        staticStateDirty.store(true, std::memory_order_release);
+        plugin->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     }
-    juce::MemoryBlock state;
-    juce::MemoryOutputStream output(state, true);
-    if (!base64.isEmpty() && !juce::Base64::convertFromBase64(output, base64)) {
-        error = "VST3 state data is not valid Base64.";
-        return false;
-    }
-    output.flush();
-    // Restoring opaque state supersedes edits queued for the previous state.
-    if (parameterQueue != nullptr) {
-        parameterQueue->hasDirty.store(false, std::memory_order_release);
-        for (std::size_t word = 0; word < parameterQueue->dirtyWordCount; ++word)
-            parameterQueue->dirtyWords[word].store(0, std::memory_order_release);
-    }
-    staticStateDirty.store(true, std::memory_order_release);
-    plugin->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    updateParameterCount(*plugin);
-    return true;
+    return updateParameterCount(*plugin);
 }
 
 std::vector<float> PluginRack::currentParameterValues() const {
@@ -349,6 +383,11 @@ std::optional<PluginStateSpec> PluginRack::persistedState(juce::String& error) c
 }
 
 void PluginRack::restoreAutomation() noexcept {
+    const juce::SpinLock::ScopedLockType lock(pluginLock);
+    restoreAutomationLocked();
+}
+
+void PluginRack::restoreAutomationLocked() noexcept {
     auto* queue = parameterQueue.get();
     if (queue != nullptr) {
         for (std::size_t index = 0; index < queue->capacity; ++index) {
@@ -365,23 +404,51 @@ void PluginRack::restoreAutomation() noexcept {
 
 void PluginRack::applyAutomation(std::span<PluginParameterAutomation> bindings,
                                  const std::int64_t timelineSample, const bool playing) noexcept {
+    auto* queue = parameterQueue.get();
+    if (queue == nullptr) {
+        activeBindings = nullptr;
+        activeBindingCount = 0;
+        return;
+    }
     if (!playing || activeBindings != bindings.data() || activeBindingCount != bindings.size()) {
-        restoreAutomation();
+        restoreAutomationLocked();
         activeBindings = bindings.data();
         activeBindingCount = bindings.size();
     }
     if (!playing) return;
     for (auto& binding : bindings) {
-        auto& restore = parameterQueue->automationRestore[binding.parameterIndex];
+        if (binding.parameter == nullptr || binding.parameterIndex >= queue->capacity) continue;
+        auto& restore = queue->automationRestore[binding.parameterIndex];
         if (restore.parameter == nullptr)
             restore = {binding.parameter, static_cast<float>(binding.staticValue)};
         auto cursor = binding.lane.cursorAt(timelineSample - binding.inputLatency);
-        const auto preview = parameterQueue->automationPreview[binding.parameterIndex].current();
+        const auto preview = queue->automationPreview[binding.parameterIndex].current();
         const auto value = preview.value_or(cursor.valueAt(
             timelineSample - binding.inputLatency, static_cast<float>(binding.staticValue)));
         if (binding.parameter->getValue() != value) binding.parameter->setValue(value);
         automationActive.store(true, std::memory_order_release);
     }
+}
+
+void PluginRack::notifyHostParameterChanges() noexcept {
+    const juce::SpinLock::ScopedLockType lock(pluginLock);
+    auto* queue = parameterQueue.get();
+    auto* processor = plugin.get();
+    if (queue == nullptr || processor == nullptr) return;
+    const auto& parameters = processor->getParameters();
+    const auto previousEdit = hostEditInProgress.exchange(true, std::memory_order_acq_rel);
+    for (std::size_t word = 0; word < queue->dirtyWordCount; ++word) {
+        auto dirty = queue->notifyWords[word].exchange(0, std::memory_order_acq_rel);
+        while (dirty != 0) {
+            const auto index = word * ParameterQueue::kBitsPerWord +
+                               static_cast<std::size_t>(std::countr_zero(dirty));
+            dirty &= dirty - 1;
+            if (index >= static_cast<std::size_t>(parameters.size())) continue;
+            if (auto* parameter = parameters[static_cast<int>(index)])
+                parameter->setValueNotifyingHost(parameter->getValue());
+        }
+    }
+    hostEditInProgress.store(previousEdit, std::memory_order_release);
 }
 
 void PluginRack::applyQueuedParameterChanges() noexcept {
@@ -401,9 +468,11 @@ void PluginRack::applyQueuedParameterChanges() noexcept {
             const auto bit = ParameterQueue::dirtyBit(index);
             dirty &= ~bit;
             if ((dirtyWord.fetch_and(~bit, std::memory_order_acq_rel) & bit) != 0) {
-                if (auto* parameter = parameters[static_cast<int>(index)])
-                    parameter->setValueNotifyingHost(
-                        queue->values[index].load(std::memory_order_acquire));
+                if (auto* parameter = parameters[static_cast<int>(index)]) {
+                    parameter->setValue(queue->values[index].load(std::memory_order_acquire));
+                    queue->notifyWords[index / ParameterQueue::kBitsPerWord].fetch_or(
+                        ParameterQueue::dirtyBit(index), std::memory_order_release);
+                }
             }
         }
     }
@@ -633,9 +702,11 @@ std::optional<PluginParameterReadback> PluginRack::parameterReadback(const int i
     }
 }
 
-void PluginRack::updateParameterCount(juce::AudioProcessor& processor) {
-    cachedParameterCount.store(static_cast<std::size_t>(processor.getParameters().size()),
-                               std::memory_order_release);
+bool PluginRack::updateParameterCount(juce::AudioProcessor& processor) {
+    const auto count = static_cast<std::size_t>(processor.getParameters().size());
+    cachedParameterCount.store(count, std::memory_order_release);
+    const juce::SpinLock::ScopedLockType lock(pluginLock);
+    return syncParameterQueue(count);
 }
 
 void PluginRack::refreshPreparedLatencySamples() noexcept {

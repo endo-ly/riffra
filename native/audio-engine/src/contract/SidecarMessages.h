@@ -79,11 +79,57 @@ struct PluginLoadTestResultSpec final {
     double durationMs = 0.0;
 };
 
+/// Auxiliary input capability of a plugin probe.
+struct DeviceSidechainCapabilitySpec final {
+    bool available = false;
+    bool mono = false;
+    bool stereo = false;
+    std::uint32_t channels = 0;
+    std::optional<juce::String> reason;
+};
+
+struct PluginSidechainCapabilityResultSpec final {
+    juce::String path;
+    DeviceSidechainCapabilitySpec sidechain;
+};
+
+struct PluginParameterChoiceSpec final {
+    float value = 0.0f;
+    juce::String displayValue;
+};
+
+struct PluginParameterDescriptionSpec final {
+    std::uint32_t index = 0;
+    std::optional<juce::String> parameterId;
+    juce::String name;
+    float defaultValue = 0.0f;
+    bool automatable = false;
+    bool discrete = false;
+    std::vector<PluginParameterChoiceSpec> choices;
+};
+
+struct PluginParameterDisplayConversionSpec final {
+    std::uint32_t index = 0;
+    std::optional<float> value;
+    std::optional<juce::String> error;
+};
+
+struct PluginParametersResultSpec final {
+    juce::String path;
+    std::vector<PluginParameterDescriptionSpec> parameters;
+    std::vector<float> parameterValues;
+    std::optional<juce::String> stateData;
+    std::vector<std::vector<PluginParameterDisplayConversionSpec>> conversions;
+};
+
 [[nodiscard]] juce::var encodeAudioDeviceProbe(const AudioDeviceProbeSpec& probe);
 [[nodiscard]] juce::var encodeDeviceChannels(const DeviceChannelsSpec& channels);
 [[nodiscard]] juce::var encodePluginScanResult(const PluginScanResultSpec& result);
 [[nodiscard]] juce::var encodePluginScanError(const PluginScanErrorSpec& error);
 [[nodiscard]] juce::var encodePluginLoadTestResult(const PluginLoadTestResultSpec& result);
+[[nodiscard]] juce::var encodePluginSidechainCapability(
+    const PluginSidechainCapabilityResultSpec& result);
+[[nodiscard]] juce::var encodePluginParameters(const PluginParametersResultSpec& result);
 
 struct RecordingStatusSpec final {
     bool active = false;
@@ -264,14 +310,6 @@ struct RigAckSpec final {};
 /// A transport command accepted by the realtime command queue.
 struct TransportAcceptedSpec final {
     std::uint64_t commandSequence = 0;
-};
-
-struct DeviceSidechainCapabilitySpec final {
-    bool available = false;
-    bool mono = false;
-    bool stereo = false;
-    std::uint32_t channels = 0;
-    std::optional<juce::String> reason;
 };
 
 struct DeviceCapabilitiesSpec final {

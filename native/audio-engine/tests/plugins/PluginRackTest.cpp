@@ -130,7 +130,7 @@ TEST(PluginRackTest, ChangesAndReportsPluginPrograms) {
     EXPECT_FALSE(rack->setProgram(2, error));
 }
 
-TEST(PluginRackTest, RejectsParametersBeyondThePreparedChangeQueue) {
+TEST(PluginRackTest, GrowsTheParameterChangeQueueWhenThePluginAddsParameters) {
     ProcessorTrace trace;
     juce::String error;
     auto rack = makeRack(trace, error);
@@ -140,12 +140,11 @@ TEST(PluginRackTest, RejectsParametersBeyondThePreparedChangeQueue) {
         *rack, new juce::AudioParameterFloat("added", "Added", 0.0f, 1.0f, 0.5f));
     ASSERT_EQ(rack->parameterCount(), 1u);
 
-    EXPECT_FALSE(rack->setParameter(0, 0.75f, error));
-    EXPECT_EQ(error, "Plugin parameter change queue cannot handle this index.");
+    EXPECT_TRUE(rack->setParameter(0, 0.75f, error)) << error;
     const auto state = rack->persistedState(error);
     ASSERT_TRUE(state.has_value()) << error;
     ASSERT_EQ(state->parameterValues.size(), 1u);
-    EXPECT_FLOAT_EQ(state->parameterValues[0], 0.5f);
+    EXPECT_FLOAT_EQ(state->parameterValues[0], 0.75f);
 }
 
 TEST(PluginRackTest, AppliesLatestQueuedValuesAcrossDirtyWordBoundary) {

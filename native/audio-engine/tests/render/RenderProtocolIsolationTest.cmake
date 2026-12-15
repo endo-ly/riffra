@@ -67,7 +67,8 @@ set(request_template [=[
     "endTick": 960,
     "sampleRate": 48000,
     "blockSize": 512,
-    "normalize": false
+    "normalize": false,
+    "renderMode": "offline"
   }
 }
 ]=])

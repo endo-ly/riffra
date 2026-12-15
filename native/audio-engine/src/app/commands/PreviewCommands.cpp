@@ -122,17 +122,16 @@ bool AudioCommandDispatcher::openPluginAudition(
         error = "Opening a plug-in requires an active audio device.";
         return false;
     }
-    auto loaded = std::make_unique<PluginRack>();
+    auto loaded = std::make_shared<PluginRack>();
     if (const auto loadError =
             loaded->load(path, {}, sampleRate, blockSize, PluginProcessingMode::realtime, false)) {
         error = loadError->scope + ": " + loadError->message;
         return false;
     }
-    auto& rack = *loaded;
-    audition.install(std::move(loaded), sampleRate, blockSize);
+    audition.install(loaded, sampleRate, blockSize);
     auditionEditor = std::make_shared<PluginEditorHost>(
-        rack, PluginEditorHost::StateCallback{}, PluginEditorHost::ClosingStateCallback{},
-        PluginEditorHost::ParameterCallback{}, [this] {
+        std::move(loaded), PluginEditorHost::StateCallback{},
+        PluginEditorHost::ClosingStateCallback{}, PluginEditorHost::ParameterCallback{}, [this] {
             // Closing the window ends the audition; the plug-in is not kept.
             // The audition may have been reopened or replaced before this runs.
             (void)context.runtimeLifecycle.submit(

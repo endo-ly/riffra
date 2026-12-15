@@ -757,10 +757,11 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     }
     const auto sourcesEnd = Clock::now();
 
-    // Device instances already published are shared, never prepared again:
-    // the audio thread may be processing them. The effect chain and the
-    // instrument are shared independently, so dropping or restoring one
-    // never rebuilds the other.
+    // Device instances already published are shared through adopted runtimes,
+    // never reloaded: the audio thread may be processing them. Every snapshot
+    // still receives its own effect chain, so its routing table stays immutable
+    // once published. The instrument block is shared independently, so dropping
+    // or restoring it never rebuilds the effect chain.
     std::vector<bool> reuseInstrument(prepared->tracks.size(), false);
     std::vector<std::shared_ptr<PluginChain>> previousEffectChains(prepared->tracks.size());
     engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
@@ -775,11 +776,9 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                 existing->runtime->preparedBlockSize != track.runtime->preparedBlockSize)
                 continue;
             previousEffectChains[index] = existing->runtime->effectChainHandle();
-            if (canAdoptEffectChain(existing->effects, track.effects) &&
-                existing->runtime->effects().usesSameSidechainTargets(graph.mixer.sidechainSends)) {
-                track.reuseEffects = true;
-                track.runtime->shareEffectsWith(*existing->runtime);
-            }
+            track.reuseEffects =
+                canAdoptEffectChain(existing->effects, track.effects) &&
+                existing->runtime->effects().usesSameSidechainTargets(graph.mixer.sidechainSends);
             if (!track.instrument.has_value() ||
                 !sameInstrumentTopology(existing->instrument, track.instrument) ||
                 !sameInstrumentRuntime(existing->instrument, track.instrument) ||
@@ -849,16 +848,11 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
             return false;
         }
         auto& track = *prepared->tracks[index];
-        if (!track.reuseEffects &&
-            !track.runtime->effects().load(
+        if (!track.runtime->effects().load(
                 track.effects, graph.mixer.sidechainSends, outputSampleRate, maximumBlockSize,
                 processingMode, error, track.id + "/track-effect", deviceObserver(track.id),
                 pluginSteps, cancellation, {previousEffectChains[index].get(), true, false}))
             return false;
-        if (track.reuseEffects)
-            for (const auto& spec : track.effects)
-                report(track.id, effectDeviceId(spec), effectDeviceDiagnosticPath(spec),
-                       LoadPhase::deviceReady);
         if (reuseInstrument[index]) {
             report(track.id, track.instrumentDeviceId, {}, LoadPhase::deviceReady);
         } else {
@@ -1127,7 +1121,6 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         bus->audible = false;
         bus->input.setSize(2, blockSize);
         bus->output.setSize(2, blockSize);
-        bool reused = false;
         std::shared_ptr<PluginChain> previousChain;
         engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
             const auto* previous = graphs.latestCommitted;
@@ -1140,28 +1133,17 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
                 !existing->effects->usesSameSidechainTargets(graph.mixer.sidechainSends))
                 return;
             previousChain = existing->effects;
-            if (canAdoptEffectChain(existing->effectSpecs, spec.effects)) {
-                bus->effects = existing->effects;
-                reused = true;
-            }
         });
-        if (!reused &&
-            !bus->effects->load(spec.effects, graph.mixer.sidechainSends, sampleRate, blockSize,
+        if (!bus->effects->load(spec.effects, graph.mixer.sidechainSends, sampleRate, blockSize,
                                 mode, error, spec.id + "/bus-effect", deviceObserver(spec.id),
                                 pluginSteps, cancellation, {previousChain.get(), true, false}))
             return false;
-        if (reused) {
-            for (const auto& device : spec.effects)
-                report(spec.id, effectDeviceId(device), effectDeviceDiagnosticPath(device),
-                       LoadPhase::deviceReady);
-        }
         bus->prepareIdleSuspension(mode == PluginProcessingMode::realtime, sampleRate);
         prepared.summary.pluginCount += static_cast<std::uint64_t>(bus->effects->size());
         mixer.parallelChannels.push_back(bus.get());
         mixer.buses.push_back(std::move(bus));
     }
     mixer.masterEffectSpecs = graph.mixer.masterEffects;
-    bool masterReused = false;
     std::shared_ptr<PluginChain> previousMasterChain;
     engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
         const auto* previous = graphs.latestCommitted;
@@ -1170,21 +1152,12 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
             !previous->mixer.masterEffects->usesSameSidechainTargets(graph.mixer.sidechainSends))
             return;
         previousMasterChain = previous->mixer.masterEffects;
-        if (canAdoptEffectChain(previous->mixer.masterEffectSpecs, mixer.masterEffectSpecs)) {
-            mixer.masterEffects = previous->mixer.masterEffects;
-            masterReused = true;
-        }
     });
-    if (!masterReused && !mixer.masterEffects->load(
-                             mixer.masterEffectSpecs, graph.mixer.sidechainSends, sampleRate,
-                             blockSize, mode, error, "master-effect", deviceObserver("master"),
-                             pluginSteps, cancellation, {previousMasterChain.get(), true, false}))
+    if (!mixer.masterEffects->load(mixer.masterEffectSpecs, graph.mixer.sidechainSends, sampleRate,
+                                   blockSize, mode, error, "master-effect",
+                                   deviceObserver("master"), pluginSteps, cancellation,
+                                   {previousMasterChain.get(), true, false}))
         return false;
-    if (masterReused) {
-        for (const auto& device : mixer.masterEffectSpecs)
-            report("master", effectDeviceId(device), effectDeviceDiagnosticPath(device),
-                   LoadPhase::deviceReady);
-    }
     mixer.masterIdleSuspension.prepare(mode == PluginProcessingMode::realtime, sampleRate,
                                        mixer.masterEffects->tailSamples());
     prepared.summary.pluginCount += static_cast<std::uint64_t>(mixer.masterEffects->size());

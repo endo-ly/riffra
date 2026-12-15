@@ -72,10 +72,10 @@ struct PreparedTimeline final {
         juce::String instrumentDeviceId;
         std::vector<EffectDeviceSpec> effects;
         std::optional<InstrumentSpec> instrument;
-        // The effect chain is shared with the committed graph only when both
-        // topology and persisted state match it. A state change receives newly
-        // prepared plugin instances so state application never mutates a
-        // published graph.
+        // The effect chain adopts the prepared instances of the committed graph
+        // when both topology and persisted state match it. A state change
+        // receives newly prepared plugin instances so state application never
+        // mutates a published graph.
         bool reuseEffects = false;
     };
 

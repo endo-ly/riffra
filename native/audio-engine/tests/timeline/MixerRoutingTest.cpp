@@ -194,6 +194,10 @@ TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateM
         EXPECT_GT(meters[0].peakLeft, 0.01);
         const auto groupEffects = graph->mixer.buses[0]->effects;
         const auto masterEffects = graph->mixer.masterEffects;
+        const auto groupRack = groupEffects->findDevice("fx:group");
+        const auto masterRack = masterEffects->findDevice("fx:master");
+        ASSERT_NE(groupRack, nullptr);
+        ASSERT_NE(masterRack, nullptr);
         const auto automatedOwner = EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:group"};
         const auto staticState = engine.devicePersistedState(automatedOwner, "fx:group", error);
         ASSERT_TRUE(staticState.has_value()) << error;
@@ -208,8 +212,8 @@ TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateM
         candidate.graph.mixer.sends[0].levelDb = -6.0;
         ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
         graph = TimelineEngineTestPeer::committedGraph(engine);
-        EXPECT_EQ(graph->mixer.buses[0]->effects, groupEffects);
-        EXPECT_EQ(graph->mixer.masterEffects, masterEffects);
+        EXPECT_EQ(graph->mixer.buses[0]->effects->findDevice("fx:group"), groupRack);
+        EXPECT_EQ(graph->mixer.masterEffects->findDevice("fx:master"), masterRack);
         ASSERT_EQ(graph->mixer.buses[0]->deviceAutomation.size(), 1u);
         output.clear();
         engine.mix(output.getArrayOfWritePointers(), 2, 64);
@@ -217,10 +221,11 @@ TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateM
         EXPECT_FALSE(engine.setDeviceParameter(automatedOwner, "fx:group", 0, 0.9f, error));
         candidate.graph.automation.clear();
         ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
-        EXPECT_EQ(TimelineEngineTestPeer::committedGraph(engine)->mixer.buses[0]->effects,
-                  groupEffects);
-        EXPECT_NEAR(groupEffects->findDevice("fx:group")->parameters()[0].value,
-                    staticState->parameterValues[0], 0.0001f);
+        EXPECT_EQ(
+            TimelineEngineTestPeer::committedGraph(engine)->mixer.buses[0]->effects->findDevice(
+                "fx:group"),
+            groupRack);
+        EXPECT_NEAR(groupRack->parameters()[0].value, staticState->parameterValues[0], 0.0001f);
         for (const auto& [owner, id] : std::array<std::pair<EffectOwnerSpec, juce::String>, 3>{
                  std::pair{EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:group"},
                            juce::String("fx:group")},

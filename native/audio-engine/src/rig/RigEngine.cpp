@@ -1,6 +1,7 @@
 #include "RigEngine.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <thread>
@@ -9,11 +10,17 @@
 namespace riffra {
 
 RigEngine::Use::Use(const RigEngine& owner) noexcept : engine(owner) {
-    engine.users.fetch_add(1, std::memory_order_seq_cst);
-    current = engine.active.load(std::memory_order_seq_cst);
+    // Announce the lookup before loading the pointer: replacement waits for
+    // announced lookups before it can destroy the instance they may reach.
+    engine.lookups.fetch_add(1, std::memory_order_acq_rel);
+    current = engine.active.load(std::memory_order_acquire);
+    if (current != nullptr) current->users.fetch_add(1, std::memory_order_acq_rel);
+    engine.lookups.fetch_sub(1, std::memory_order_acq_rel);
 }
 
-RigEngine::Use::~Use() { engine.users.fetch_sub(1, std::memory_order_seq_cst); }
+RigEngine::Use::~Use() {
+    if (current != nullptr) current->users.fetch_sub(1, std::memory_order_acq_rel);
+}
 
 bool RigEngine::keepsPreparedChain(const RigProjectionSpec& projection, const double sampleRate,
                                    const int blockSize) const {
@@ -55,18 +62,11 @@ bool RigEngine::install(const RigProjectionSpec& projection, const double sample
     // A projection of another rig owns its own device state, so only a
     // projection of the rig that plays may keep its prepared instances.
     const auto ownsSameRig = owned != nullptr && owned->projection.rigId == projection.rigId;
-    const auto reuse = keepsPreparedChain(projection, sampleRate, blockSize);
-    auto chain = reuse ? owned->chain : std::make_shared<PluginChain>();
-    if (reuse) {
-        if (!chain->adopt(projection.effects)) {
-            error = "The playing rig does not carry this effect chain.";
-            return false;
-        }
-    } else if (!chain->load(projection.effects, {}, sampleRate, blockSize,
-                            PluginProcessingMode::realtime, error, "rig", {}, {}, nullptr,
-                            {ownsSameRig ? owned->chain.get() : nullptr, false})) {
+    auto chain = std::make_shared<PluginChain>();
+    if (!chain->load(projection.effects, {}, sampleRate, blockSize, PluginProcessingMode::realtime,
+                     error, "rig", {}, {}, nullptr,
+                     {ownsSameRig ? owned->chain.get() : nullptr, false}))
         return false;
-    }
     // Every projection is authoritative for the bypass of the devices it carries.
     // Plugin state is not applied to a reused chain: it only changes through the
     // device's editor, which edits the prepared instance directly, and a stored
@@ -82,10 +82,13 @@ bool RigEngine::install(const RigProjectionSpec& projection, const double sample
     next->renderBuffer.setSize(2, blockSize, false, true, false);
 
     auto previous = std::exchange(owned, std::move(next));
-    active.store(owned.get(), std::memory_order_seq_cst);
-    while (users.load(std::memory_order_seq_cst) != 0) std::this_thread::yield();
-    (void)previous;
-    // The previous instance is destroyed here, on the lifecycle thread.
+    active.store(owned.get(), std::memory_order_release);
+    if (previous != nullptr) {
+        while (lookups.load(std::memory_order_acquire) != 0) std::this_thread::yield();
+        while (previous->users.load(std::memory_order_acquire) != 0) std::this_thread::yield();
+        // The previous instance is destroyed here, on the lifecycle thread.
+        previous.reset();
+    }
     return true;
 }
 
@@ -100,8 +103,9 @@ void RigEngine::uninstall() noexcept {
                std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
-    active.store(nullptr, std::memory_order_seq_cst);
-    while (users.load(std::memory_order_seq_cst) != 0) std::this_thread::yield();
+    active.store(nullptr, std::memory_order_release);
+    while (lookups.load(std::memory_order_acquire) != 0) std::this_thread::yield();
+    while (owned->users.load(std::memory_order_acquire) != 0) std::this_thread::yield();
     owned.reset();
 }
 
@@ -154,35 +158,41 @@ void RigEngine::mix(const float* const* inputChannels, const int inputChannelCou
     const Use use(*this);
     auto* current = use.get();
     if (current == nullptr || current->faded.load(std::memory_order_acquire) ||
-        sampleRate != current->sampleRate || numSamples <= 0 || numSamples > current->blockSize)
+        sampleRate != current->sampleRate || numSamples <= 0)
         return;
-    const auto channel = current->projection.audioInputChannel;
+    const auto channel = (current->projection).audioInputChannel;
     const float* source =
         inputChannels != nullptr && channel < static_cast<std::uint32_t>(inputChannelCount)
             ? inputChannels[channel]
             : nullptr;
     auto& render = current->renderBuffer;
-    const float* chainInput[1] = {source};
-    current->chain->process(chainInput, source != nullptr ? 1 : 0, render.getArrayOfWritePointers(),
-                            2, numSamples, nullptr, {}, current->sampleCounter);
-    current->sampleCounter += numSamples;
-
     const auto gain =
         juce::Decibels::decibelsToGain(static_cast<float>(current->projection.gainDb), -100.0f);
     const auto stopping = current->stopping.load(std::memory_order_acquire);
-    for (int outputChannel = 0; outputChannel < outputChannelCount; ++outputChannel) {
-        auto* output = outputChannels[outputChannel];
-        if (output == nullptr) continue;
-        const auto* rendered = render.getReadPointer(juce::jmin(outputChannel, 1));
-        if (stopping) {
-            for (int sample = 0; sample < numSamples; ++sample) {
-                const auto fade = 1.0f - static_cast<float>(sample + 1) / numSamples;
-                output[sample] += rendered[sample] * gain * fade;
+    const auto chunkSize = std::max(1, current->blockSize);
+    int processed = 0;
+    while (processed < numSamples) {
+        const auto count = std::min(chunkSize, numSamples - processed);
+        const float* chainInput[1] = {source != nullptr ? source + processed : nullptr};
+        std::array<float*, 2> rendered{
+            render.getWritePointer(0, 0),
+            render.getWritePointer(1, 0),
+        };
+        current->chain->process(chainInput, source != nullptr ? 1 : 0, rendered.data(), 2, count,
+                                nullptr, {}, current->sampleCounter);
+        current->sampleCounter += count;
+        for (int outputChannel = 0; outputChannel < outputChannelCount; ++outputChannel) {
+            auto* output = outputChannels[outputChannel];
+            if (output == nullptr) continue;
+            const auto* renderedChannel = render.getReadPointer(juce::jmin(outputChannel, 1));
+            for (int sample = 0; sample < count; ++sample) {
+                const auto position = processed + sample;
+                const auto fade =
+                    stopping ? 1.0f - static_cast<float>(position + 1) / numSamples : 1.0f;
+                output[position] += renderedChannel[sample] * gain * fade;
             }
-        } else {
-            for (int sample = 0; sample < numSamples; ++sample)
-                output[sample] += rendered[sample] * gain;
         }
+        processed += count;
     }
     if (stopping) current->faded.store(true, std::memory_order_release);
 }

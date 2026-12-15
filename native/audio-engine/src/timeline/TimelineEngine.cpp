@@ -216,6 +216,23 @@ RealtimeRequest TimelineEngine::commitPreparedSnapshot(juce::String& error) {
         candidate.meterEpoch = crossesProjectBoundary ? graphs.projectMeterEpoch + 1
                                                       : graphs.latestCommitted->meterEpoch;
         candidate.serial = graphs.nextSerial;
+        // Replace every prepared chain's routing table before the graph can
+        // become audible. The chains are private to this snapshot; the device
+        // instances they carry are shared with the playing graph.
+        for (const auto& track : candidate.tracks)
+            if (!track->runtime->effects().adopt(track->effects)) {
+                error = "The prepared effect chain does not match its Track: " + track->id;
+                return RealtimeRequest::rejected;
+            }
+        for (const auto& bus : candidate.mixer.buses)
+            if (!bus->effects->adopt(bus->effectSpecs)) {
+                error = "The prepared effect chain does not match its bus: " + bus->id;
+                return RealtimeRequest::rejected;
+            }
+        if (!candidate.mixer.masterEffects->adopt(candidate.mixer.masterEffectSpecs)) {
+            error = "The prepared effect chain does not match the master.";
+            return RealtimeRequest::rejected;
+        }
         RealtimeCommand publish;
         publish.kind = RealtimeCommand::Kind::publishGraph;
         publish.graph = &candidate;
@@ -223,12 +240,6 @@ RealtimeRequest TimelineEngine::commitPreparedSnapshot(juce::String& error) {
             error = "The realtime command queue is full.";
             return RealtimeRequest::queueFull;
         }
-        // Apply deferred native parameter and bypass projections only once the
-        // candidate graph is committed, so a discarded prepare never mutates
-        // live instances.
-        for (const auto& track : candidate.tracks) track->runtime->effects().adopt(track->effects);
-        for (const auto& bus : candidate.mixer.buses) bus->effects->adopt(bus->effectSpecs);
-        candidate.mixer.masterEffects->adopt(candidate.mixer.masterEffectSpecs);
         ++graphs.nextSerial;
         if (crossesProjectBoundary) graphs.projectMeterEpoch = candidate.meterEpoch;
         graphs.devicesNeedReprepare = false;
@@ -251,20 +262,23 @@ void TimelineEngine::discardPreparedSnapshot() noexcept {
 
 bool TimelineEngine::preparedOwnerReusesRuntimeDevices(const EffectOwnerSpec& deviceOwner) const {
     return graphRegistry.access([&](const ControlGraphRegistry::State& graphs) {
-        if (graphs.pending == nullptr || graphs.latestCommitted == nullptr) return false;
+        const auto* pending = graphs.pending.get();
+        const auto* committed = graphs.latestCommitted;
+        if (pending == nullptr || committed == nullptr) return false;
         if (deviceOwner.kind == EffectOwnerKindSpec::master)
-            return graphs.pending->mixer.masterEffects ==
-                   graphs.latestCommitted->mixer.masterEffects;
+            return pending->mixer.masterEffects->sharesDeviceInstancesWith(
+                *committed->mixer.masterEffects);
         if (deviceOwner.kind == EffectOwnerKindSpec::bus) {
-            const auto* candidate = graphs.pending->mixer.findBus(deviceOwner.id);
-            const auto* current = graphs.latestCommitted->mixer.findBus(deviceOwner.id);
+            const auto* candidate = pending->mixer.findBus(deviceOwner.id);
+            const auto* current = committed->mixer.findBus(deviceOwner.id);
             return candidate != nullptr && current != nullptr &&
-                   candidate->effects == current->effects;
+                   candidate->effects->sharesDeviceInstancesWith(*current->effects);
         }
-        const auto* track = graphs.pending->findTrack(deviceOwner.id);
-        const auto* current = graphs.latestCommitted->findTrack(deviceOwner.id);
+        const auto* track = pending->findTrack(deviceOwner.id);
+        const auto* current = committed->findTrack(deviceOwner.id);
         return track != nullptr && current != nullptr &&
-               &track->runtime->effects() == &current->runtime->effects();
+               track->runtime->instrument() == current->runtime->instrument() &&
+               track->runtime->effects().sharesDeviceInstancesWith(current->runtime->effects());
     });
 }
 
@@ -463,12 +477,15 @@ void TimelineEngine::applyRealtimeCommand(RealtimeState& state,
                 command.commandSequence <=
                     command.pluginRack->cancelledControlSequence.load(std::memory_order_acquire))
                 break;
-            command.pluginRack->requestedControlSequence.store(command.commandSequence,
-                                                               std::memory_order_release);
-            if (command.parameterIndex >= 0)
-                command.pluginRack->queueParameterValue(command.parameterIndex,
-                                                        command.parameterValue);
-            command.pluginRack->applyQueuedParameterChanges();
+            {
+                const juce::SpinLock::ScopedLockType lock(command.pluginRack->pluginLock);
+                command.pluginRack->requestedControlSequence.store(command.commandSequence,
+                                                                   std::memory_order_release);
+                if (command.parameterIndex >= 0)
+                    command.pluginRack->queueParameterValue(command.parameterIndex,
+                                                            command.parameterValue);
+                command.pluginRack->applyQueuedParameterChanges();
+            }
             if (state.transport != TransportState::playing ||
                 owner.load(std::memory_order_relaxed) == RealtimeOwner::control ||
                 command.pluginRack->bypassed.load(std::memory_order_acquire))
@@ -679,8 +696,7 @@ TimelineEngine::ActiveProjectMeterIdentity TimelineEngine::activeProjectMeterIde
 
 bool TimelineEngine::setChannelMixControl(const EffectOwnerSpec& deviceOwner,
                                           const std::optional<float> gainDb,
-                                          const std::optional<float> pan,
-                                          juce::String& error) noexcept {
+                                          const std::optional<float> pan, juce::String& error) {
     if (!gainDb.has_value() && !pan.has_value()) {
         error = "At least one of gainDb or pan is required.";
         return false;
@@ -725,7 +741,7 @@ bool TimelineEngine::setChannelMixControl(const EffectOwnerSpec& deviceOwner,
 }
 
 bool TimelineEngine::setSendLevelControl(const juce::String& sendId, const float levelDb,
-                                         juce::String& error) noexcept {
+                                         juce::String& error) {
     if (!std::isfinite(levelDb)) {
         error = "send level must be finite";
         return false;

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <JuceHeader.h>
 
@@ -48,6 +48,9 @@ public:
     /// cancellation error and releases its partial outputs.
     void cancel() noexcept;
 
+    /// Reports whether cancellation was requested.
+    [[nodiscard]] bool isCancelled() const noexcept;
+
 private:
     friend class TimelineEngineTestPeer;
 
@@ -86,8 +89,6 @@ private:
     /// when a cancellation request stopped the wait.
     bool waitForPacing(const PacingWaiter& waiter, std::chrono::steady_clock::time_point start,
                        std::int64_t processedSamples);
-
-    [[nodiscard]] bool isCancelled() const noexcept;
 
     const Plan plan;
     const std::unique_ptr<TimelineEngine> engine;

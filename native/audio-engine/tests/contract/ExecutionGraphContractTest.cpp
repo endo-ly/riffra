@@ -144,7 +144,7 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     EXPECT_EQ(state.parameterValues.size(), 2u);
 }
 
-TEST(ExecutionGraphContractTest, DecodesRenderModeAndDefaultsToOffline) {
+TEST(ExecutionGraphContractTest, RequiresAnExplicitRenderMode) {
     // Arrange
     auto request = fixture("offline-render-request.json");
     juce::String error;
@@ -159,11 +159,10 @@ TEST(ExecutionGraphContractTest, DecodesRenderModeAndDefaultsToOffline) {
     ASSERT_TRUE(decodeOfflineRenderRequest(request, offline, error)) << error;
     EXPECT_EQ(offline.renderMode, RenderMode::offline);
 
-    // A request written before the field existed stays offline.
     request.getDynamicObject()->removeProperty("renderMode");
     OfflineRenderRequestSpec omitted;
-    ASSERT_TRUE(decodeOfflineRenderRequest(request, omitted, error)) << error;
-    EXPECT_EQ(omitted.renderMode, RenderMode::offline);
+    EXPECT_FALSE(decodeOfflineRenderRequest(request, omitted, error));
+    EXPECT_TRUE(error.contains("renderMode")) << error;
 
     request.getDynamicObject()->setProperty("renderMode", "fast");
     OfflineRenderRequestSpec invalid;

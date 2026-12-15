@@ -605,6 +605,64 @@ juce::var encodePluginLoadTestResult(const PluginLoadTestResultSpec& result) {
         .build();
 }
 
+juce::var encodePluginSidechainCapability(const PluginSidechainCapabilityResultSpec& result) {
+    const auto& sidechain = result.sidechain;
+    return ObjectBuilder{}
+        .set("type", "pluginSidechainCapability")
+        .set("path", result.path)
+        .set("sidechain", ObjectBuilder{}
+                              .set("available", sidechain.available)
+                              .set("mono", sidechain.mono)
+                              .set("stereo", sidechain.stereo)
+                              .set("channels", integer(sidechain.channels))
+                              .set("reason", optionalString(sidechain.reason))
+                              .build())
+        .build();
+}
+
+juce::var encodePluginParameters(const PluginParametersResultSpec& result) {
+    const auto encodeChoice = [](const PluginParameterChoiceSpec& choice) {
+        return ObjectBuilder{}
+            .set("value", static_cast<double>(choice.value))
+            .set("displayValue", choice.displayValue)
+            .build();
+    };
+    const auto encodeParameter = [&](const PluginParameterDescriptionSpec& parameter) {
+        return ObjectBuilder{}
+            .set("index", integer(parameter.index))
+            .set("parameterId", optionalString(parameter.parameterId))
+            .set("name", parameter.name)
+            .set("defaultValue", static_cast<double>(parameter.defaultValue))
+            .set("automatable", parameter.automatable)
+            .set("discrete", parameter.discrete)
+            .set("choices", array(parameter.choices, encodeChoice))
+            .build();
+    };
+    const auto encodeConversion = [](const PluginParameterDisplayConversionSpec& conversion) {
+        return ObjectBuilder{}
+            .set("index", integer(conversion.index))
+            .set("value", conversion.value.has_value()
+                              ? juce::var(static_cast<double>(*conversion.value))
+                              : juce::var())
+            .set("error", optionalString(conversion.error))
+            .build();
+    };
+    juce::Array<juce::var> conversionLists;
+    conversionLists.ensureStorageAllocated(static_cast<int>(result.conversions.size()));
+    for (const auto& conversions : result.conversions)
+        conversionLists.add(array(conversions, encodeConversion));
+    return ObjectBuilder{}
+        .set("type", "pluginParameters")
+        .set("path", result.path)
+        .set("parameters", array(result.parameters, encodeParameter))
+        .set("parameterValues",
+             array(result.parameterValues,
+                   [](const float value) { return juce::var(static_cast<double>(value)); }))
+        .set("stateData", optionalString(result.stateData))
+        .set("conversions", juce::var(conversionLists))
+        .build();
+}
+
 std::string_view sidecarResponseType(const SidecarResponseSpec& response) noexcept {
     return kSidecarResponseTypes[response.index()];
 }

@@ -39,9 +39,9 @@ TEST(PluginEditorHostTest, DefersClosingCaptureUntilAutomationRestoresStaticValu
     const std::array<float*, 2> outputs{left.data(), right.data()};
     std::optional<PluginStateSpec> captured;
     auto editor = std::make_shared<PluginEditorHost>(
-        *rack, PluginEditorHost::StateCallback{},
+        rack, PluginEditorHost::StateCallback{},
         [&](const auto& state, const auto&) { captured = state; },
-        PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{}, rack);
+        PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{});
     ASSERT_TRUE(editor->open(error)) << error;
     rack->process(nullptr, 0, nullptr, 0, outputs.data(), 2, kBlockSize, nullptr, bindings, 0,
                   true);

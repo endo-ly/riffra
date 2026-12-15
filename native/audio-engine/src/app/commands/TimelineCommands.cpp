@@ -83,8 +83,11 @@ void AudioCommandDispatcher::handle(const CommitTimelineSnapshotCommand&,
                                            trackPluginEditor != nullptr &&
                                            !context.timelineEngine.preparedDeviceIsReused(
                                                pluginEditorOwner, trackPluginEditorDeviceId);
-            std::shared_ptr<PluginEditorHost> closingEditor;
-            if (shouldCloseEditor) closingEditor = trackPluginEditor;
+            if (shouldCloseEditor) {
+                // The closing state describes the graph that is still playing;
+                // capture it before the commit retires that graph.
+                trackPluginEditor->close();
+            }
             juce::String timelineError;
             const auto committed = context.timelineEngine.commitPreparedSnapshot(timelineError);
             timelineOperationRunning.store(false, std::memory_order_release);
@@ -92,7 +95,6 @@ void AudioCommandDispatcher::handle(const CommitTimelineSnapshotCommand&,
                                      "runtime.timeline.commit"))
                 return;
             pending->respond(TimelineAckSpec{});
-            if (closingEditor != nullptr) closingEditor->close();
         },
         kTimelineVstLifecycleTimeout);
     if (!submitted) {

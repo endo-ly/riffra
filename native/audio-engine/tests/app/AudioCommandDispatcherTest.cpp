@@ -80,9 +80,9 @@ TEST(AudioCommandDispatcherTest, CommitAcknowledgesAndRetainsDeferredEditorUntil
     std::shared_ptr<PluginRack> rack(std::move(owned));
     std::atomic<bool> captured{false};
     auto editor = std::make_shared<PluginEditorHost>(
-        *rack, PluginEditorHost::StateCallback{},
+        rack, PluginEditorHost::StateCallback{},
         [&](const auto& state, const auto&) { captured.store(state.has_value()); },
-        PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{}, rack);
+        PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{});
     ASSERT_TRUE(editor->open(error)) << error;
     rack->beginAutomationRead();
     AudioCommandDispatcher dispatcher(
@@ -158,7 +158,7 @@ TEST(AudioCommandDispatcherTest, BypassingARigEffectKeepsTheInstanceAndItsEditor
         prepared = pipeline.rig().findRack("effect:1");
         if (prepared == nullptr) return;
         AudioCommandDispatcherTestPeer::setRigEditor(dispatcher,
-                                                     std::make_shared<PluginEditorHost>(*prepared));
+                                                     std::make_shared<PluginEditorHost>(prepared));
         // A bypass change keeps the prepared chain and the editor it belongs to.
         if (!send(OpenRigCommand{rigProjection(rigEffects(true), 2)})) return;
         answered.store(true, std::memory_order_release);

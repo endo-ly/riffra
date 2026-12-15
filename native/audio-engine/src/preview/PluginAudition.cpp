@@ -1,5 +1,6 @@
 #include "PluginAudition.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <thread>
@@ -14,7 +15,7 @@ PluginAudition::Use::Use(PluginAudition& owner) noexcept : audition(owner) {
 
 PluginAudition::Use::~Use() { audition.users.fetch_sub(1, std::memory_order_seq_cst); }
 
-void PluginAudition::install(std::unique_ptr<PluginRack> rack, const double sampleRate,
+void PluginAudition::install(std::shared_ptr<PluginRack> rack, const double sampleRate,
                              const int blockSize) {
     jassert(owned == nullptr);
     auto next = std::make_unique<Installed>();
@@ -27,7 +28,7 @@ void PluginAudition::install(std::unique_ptr<PluginRack> rack, const double samp
     active.store(owned.get(), std::memory_order_seq_cst);
 }
 
-std::unique_ptr<PluginRack> PluginAudition::uninstall() noexcept {
+std::shared_ptr<PluginRack> PluginAudition::uninstall() noexcept {
     if (owned == nullptr) return nullptr;
     owned->rack->allNotesOff();
     owned->stopping.store(true, std::memory_order_release);
@@ -41,7 +42,7 @@ std::unique_ptr<PluginRack> PluginAudition::uninstall() noexcept {
     active.store(nullptr, std::memory_order_seq_cst);
     while (users.load(std::memory_order_seq_cst) != 0) std::this_thread::yield();
     const auto removed = std::exchange(owned, nullptr);
-    return std::move(removed->rack);
+    return removed->rack;
 }
 
 PluginRack* PluginAudition::installed() const noexcept {
@@ -79,25 +80,30 @@ void PluginAudition::mix(const float* const input, float* const* outputChannels,
     const Use use(*this);
     auto* current = use.get();
     if (current == nullptr || current->faded.load(std::memory_order_acquire) ||
-        sampleRate != current->sampleRate || numSamples <= 0 || numSamples > current->blockSize)
+        sampleRate != current->sampleRate || numSamples <= 0)
         return;
     auto& buffer = current->renderBuffer;
-    std::array<float*, 2> render{buffer.getWritePointer(0), buffer.getWritePointer(1)};
-    const std::array<const float*, 1> inputs{input};
     const auto inputCount = !current->instrument && input != nullptr ? 1 : 0;
-    current->rack->process(inputs.data(), inputCount, nullptr, 0, render.data(), 2, numSamples);
     const auto stopping = current->stopping.load(std::memory_order_acquire);
-    for (int channel = 0; channel < outputChannelCount; ++channel) {
-        auto* output = outputChannels[channel];
-        if (output == nullptr) continue;
-        const auto* rendered = buffer.getReadPointer(juce::jmin(channel, 1));
-        if (stopping) {
-            for (int sample = 0; sample < numSamples; ++sample)
-                output[sample] +=
-                    rendered[sample] * (1.0f - static_cast<float>(sample + 1) / numSamples);
-        } else {
-            juce::FloatVectorOperations::add(output, rendered, numSamples);
+    const auto chunkSize = std::max(1, current->blockSize);
+    int processed = 0;
+    while (processed < numSamples) {
+        const auto count = std::min(chunkSize, numSamples - processed);
+        std::array<float*, 2> render{buffer.getWritePointer(0, 0), buffer.getWritePointer(1, 0)};
+        const std::array<const float*, 1> inputs{input != nullptr ? input + processed : nullptr};
+        current->rack->process(inputs.data(), inputCount, nullptr, 0, render.data(), 2, count);
+        for (int channel = 0; channel < outputChannelCount; ++channel) {
+            auto* output = outputChannels[channel];
+            if (output == nullptr) continue;
+            const auto* rendered = buffer.getReadPointer(juce::jmin(channel, 1));
+            for (int sample = 0; sample < count; ++sample) {
+                const auto position = processed + sample;
+                const auto fade =
+                    stopping ? 1.0f - static_cast<float>(position + 1) / numSamples : 1.0f;
+                output[position] += rendered[sample] * fade;
+            }
         }
+        processed += count;
     }
     if (stopping) current->faded.store(true, std::memory_order_release);
 }

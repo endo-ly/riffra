@@ -236,18 +236,20 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
             }
             pluginEditorOwner = command.owner;
             trackPluginEditorDeviceId = command.deviceId;
+            const std::weak_ptr<PluginRack> weakDevice = deviceOwner;
             trackPluginEditor = std::make_shared<PluginEditorHost>(
-                *device,
-                [this, command, device] {
+                std::move(deviceOwner),
+                [this, command, weakDevice] {
                     const auto stateKey =
                         "track-state:" + (command.projectId + ":" + command.deviceId).toStdString();
                     // State events are best-effort latest-value updates. Capacity
                     // drops and shutdown must never become unbounded control errors.
                     (void)context.runtimeLifecycle.submitState(
                         stateKey,
-                        [this, command, device] {
-                            if (context.timelineEngine.findDevice(command.owner,
-                                                                  command.deviceId) != device)
+                        [this, command, weakDevice] {
+                            const auto device = weakDevice.lock();
+                            if (device == nullptr || context.timelineEngine.deviceHandle(
+                                                         command.owner, command.deviceId) != device)
                                 return;
                             juce::String error;
                             const auto state = context.timelineEngine.devicePersistedState(
@@ -276,7 +278,7 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                         command.projectId, command.owner, command.deviceId, *state,
                         context.timelineEngine.committedRevision(), true, sourcePluginPath});
                 },
-                [this, command, device](const int parameterIndex, const float value) {
+                [this, command, weakDevice](const int parameterIndex, const float value) {
                     const auto stateKey =
                         "track-parameter:" +
                         (command.projectId + ":" + command.deviceId).toStdString() + ":" +
@@ -285,9 +287,10 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                     // drops and shutdown must never become unbounded control errors.
                     (void)context.runtimeLifecycle.submitState(
                         stateKey,
-                        [this, command, parameterIndex, value, device] {
-                            if (context.timelineEngine.findDevice(command.owner,
-                                                                  command.deviceId) != device)
+                        [this, command, parameterIndex, value, weakDevice] {
+                            const auto device = weakDevice.lock();
+                            if (device == nullptr || context.timelineEngine.deviceHandle(
+                                                         command.owner, command.deviceId) != device)
                                 return;
                             writeEvent(PluginParameterChangedSpec{
                                 command.projectId, command.owner, command.deviceId,
@@ -295,7 +298,7 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                         },
                         kTrackDeviceWatchdogTimeout);
                 },
-                PluginEditorHost::ClosedCallback{}, std::move(deviceOwner));
+                PluginEditorHost::ClosedCallback{});
             trackPluginEditorOpen.store(true, std::memory_order_release);
             juce::String editorError;
             bool opened = false;

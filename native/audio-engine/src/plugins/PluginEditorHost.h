@@ -27,11 +27,10 @@ public:
     /// Runs on the Message Thread after the user closed the editor window.
     using ClosedCallback = std::function<void()>;
 
-    explicit PluginEditorHost(PluginRack& rack, StateCallback stateCallback = {},
+    explicit PluginEditorHost(std::shared_ptr<PluginRack> rack, StateCallback stateCallback = {},
                               ClosingStateCallback closingStateCallback = {},
                               ParameterCallback parameterCallback = {},
-                              ClosedCallback closedCallback = {},
-                              std::shared_ptr<PluginRack> rackOwner = {});
+                              ClosedCallback closedCallback = {});
     ~PluginEditorHost();
 
     bool open(juce::String& error,
@@ -78,8 +77,8 @@ private:
         PluginEditorHost& host;
     };
 
-    PluginRack& rack;
     std::shared_ptr<PluginRack> rackOwner;
+    PluginRack& rack;
     std::shared_ptr<PluginEditorHost> deferredOwner;
     bool pendingClosingState = false;
     mutable juce::WaitableEvent closingCompleted{true};

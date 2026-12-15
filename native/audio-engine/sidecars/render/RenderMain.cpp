@@ -19,6 +19,7 @@
 #include "contract/ContractReader.h"
 #include "contract/ExecutionGraphDecoder.h"
 #include "contract/SidecarMessages.h"
+#include "protocol/AudioProtocol.h"
 #include "protocol/ProtocolChannel.h"
 #include "render/OfflineRenderer.h"
 
@@ -41,7 +42,12 @@ bool requestPipeClosed() noexcept {
     if (::fstat(STDIN_FILENO, &input) != 0) return false;
     if (!S_ISFIFO(input.st_mode) && !S_ISSOCK(input.st_mode)) return false;
     pollfd descriptor{STDIN_FILENO, POLLIN, 0};
-    return ::poll(&descriptor, 1, 0) > 0;
+    if (::poll(&descriptor, 1, 0) <= 0) return false;
+    if ((descriptor.revents & (POLLHUP | POLLERR)) != 0) return true;
+    if ((descriptor.revents & POLLIN) == 0) return false;
+    // Readable at EOF reports POLLIN with no bytes; one byte of unexpected data is not a close.
+    char byte = 0;
+    return ::read(STDIN_FILENO, &byte, 1) == 0;
 #endif
 }
 
@@ -79,6 +85,7 @@ int reject(const juce::String& kind, const juce::String& message) {
 }
 
 int runRenderWorker() {
+    riffra::ignoreBrokenPipeSignal();
     if (!riffra::isolateProtocolChannel())
         return reject("renderRejected",
                       "Could not isolate the protocol channel on standard output.");
@@ -115,12 +122,18 @@ int runRenderWorker() {
     riffra::OfflineRenderer::Result result;
     auto rendered = false;
     RequestPipeWatcher watcher(*renderer);
-    std::thread renderThread([&] {
-        rendered = renderer->render(formats, result, error);
-        juce::MessageManager::getInstance()->stopDispatchLoop();
-    });
+    std::thread renderThread;
+    // Start the render only once the dispatch loop is about to run, so its
+    // completion cannot call stopDispatchLoop() before the loop starts.
+    if (!juce::MessageManager::callAsync([&] {
+            renderThread = std::thread([&] {
+                rendered = renderer->render(formats, result, error);
+                juce::MessageManager::getInstance()->stopDispatchLoop();
+            });
+        }))
+        return reject("renderRejected", "The render message loop could not be started.");
     juce::MessageManager::getInstance()->runDispatchLoop();
-    renderThread.join();
+    if (renderThread.joinable()) renderThread.join();
     if (!rendered) return reject("renderRejected", error);
 
     writeLine(riffra::encodeOfflineRenderComplete(

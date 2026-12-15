@@ -84,9 +84,14 @@ public:
               const juce::String& runtimeRole, const DeviceLoadObserver& observer = {},
               const PluginStepDispatch& pluginSteps = {},
               const CancellationToken* cancellation = nullptr, const Reuse& reuse = {});
-    /// Publishes new parameter values and bypass of a projection this chain
-    /// already runs. Returns false when the projection needs new instances.
+    /// Publishes new parameter values and bypass of a projection into a chain
+    /// that has not been made audible yet, applying the projection to the
+    /// prepared instances it shares with earlier snapshots. Returns false when
+    /// the projection needs new instances.
     [[nodiscard]] bool adopt(const std::vector<EffectDeviceSpec>& devices);
+    /// Whether both chains run the same prepared device instances in the same
+    /// order, so the projection can keep editing them without reloading.
+    [[nodiscard]] bool sharesDeviceInstancesWith(const PluginChain& other) const noexcept;
     void reset() noexcept;
     void release() noexcept;
     void clear() noexcept;
@@ -134,6 +139,7 @@ public:
 
 private:
     friend class PluginChainTestPeer;
+    friend class TimelineEngine;
     friend class TimelineEngineTestPeer;
 
     struct Device final {
@@ -158,7 +164,6 @@ private:
         const Reuse& reuse, const NativeEffectSpec& spec);
 
     std::vector<Device> devices;
-    std::vector<EffectDeviceSpec> prepared;
     std::vector<juce::String> sidechainTargets;
     juce::AudioBuffer<float> scratchBuffer;
 };

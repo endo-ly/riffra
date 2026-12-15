@@ -71,6 +71,8 @@ int runMain(const juce::StringArray& arguments) {
         return 0;
     }
     if (command == "--serve") {
+        // The output owner must exist before the first fault can be reported.
+        AudioEngine engine;
         if (!riffra::isolateProtocolChannel())
             return failServe("Could not isolate the protocol channel on standard output.");
         std::optional<std::uint32_t> parentPid;
@@ -112,7 +114,6 @@ int runMain(const juce::StringArray& arguments) {
                 crashBreadcrumbPath = value;
             }
         }
-        AudioEngine engine;
         return engine.serve(parentPid, configuration, crashBreadcrumbPath);
     }
     return rejectArguments("Unknown command: " + command);

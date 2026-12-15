@@ -24,10 +24,10 @@ public:
     // Lifecycle thread only.
     /// Starts playing `rack`, which must be prepared for `sampleRate` and
     /// blocks of at most `blockSize` frames.
-    void install(std::unique_ptr<PluginRack> rack, double sampleRate, int blockSize);
+    void install(std::shared_ptr<PluginRack> rack, double sampleRate, int blockSize);
     /// Fades the installed plug-in out, stops every realtime use of it, and
     /// returns it so the caller destroys it on its own thread.
-    [[nodiscard]] std::unique_ptr<PluginRack> uninstall() noexcept;
+    [[nodiscard]] std::shared_ptr<PluginRack> uninstall() noexcept;
     [[nodiscard]] PluginRack* installed() const noexcept;
 
     // MIDI callback threads.
@@ -45,7 +45,7 @@ public:
 
 private:
     struct Installed final {
-        std::unique_ptr<PluginRack> rack;
+        std::shared_ptr<PluginRack> rack;
         bool instrument = false;
         juce::AudioBuffer<float> renderBuffer;
         double sampleRate = 0.0;

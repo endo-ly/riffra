@@ -186,15 +186,6 @@ bool TimelineEngine::preparedDeviceIsReused(const EffectOwnerSpec& owner,
     });
 }
 
-PluginRack* TimelineEngine::findDevice(const EffectOwnerSpec& deviceOwner,
-                                       const juce::String& deviceId) const noexcept {
-    return graphRegistry.access([&](const ControlGraphRegistry::State& graphs) -> PluginRack* {
-        return graphs.latestCommitted != nullptr
-                   ? findRack(*graphs.latestCommitted, deviceOwner, deviceId)
-                   : nullptr;
-    });
-}
-
 PluginRack* TimelineEngine::findCommittedRack(const ControlGraphRegistry::State& graphs,
                                               const EffectOwnerSpec& deviceOwner,
                                               const juce::String& deviceId, const char* noun,
@@ -239,15 +230,15 @@ std::optional<DeviceStatusSpec> TimelineEngine::deviceStatus(const EffectOwnerSp
 
 std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterStatus(
     const EffectOwnerSpec& deviceOwner, const juce::String& deviceId, juce::String& error) {
-    auto* rack = findDevice(deviceOwner, deviceId);
-    if (rack == nullptr) {
+    const auto device = deviceHandle(deviceOwner, deviceId);
+    if (device == nullptr) {
         error = "Channel Device was not found.";
         return std::nullopt;
     }
-    if (!synchronizeDeviceParameters(*rack, error)) return std::nullopt;
+    if (!synchronizeDeviceParameters(*device, error)) return std::nullopt;
     return juce::MessageManager::callSync([&]() -> std::optional<DeviceParametersSpec> {
                DeviceParametersSpec result;
-               for (const auto& parameter : rack->parameters()) {
+               for (const auto& parameter : device->parameters()) {
                    DeviceParameterSpec info{static_cast<std::uint32_t>(parameter.index),
                                             parameter.parameterId,
                                             parameter.name,
@@ -273,19 +264,19 @@ std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterValueForText(
     const juce::String& display, juce::String& error) {
     auto parameters = deviceParameterStatus(owner, deviceId, error);
     if (!parameters) return std::nullopt;
-    auto* rack = findDevice(owner, deviceId);
+    const auto device = deviceHandle(owner, deviceId);
     const auto found = std::find_if(
         parameters->parameters.begin(), parameters->parameters.end(), [&](const auto& parameter) {
             return parameter.parameterId && *parameter.parameterId == parameterId &&
                    parameter.automatable;
         });
-    if (rack == nullptr || found == parameters->parameters.end()) {
+    if (device == nullptr || found == parameters->parameters.end()) {
         error = "automation parameter ID is unavailable";
         return std::nullopt;
     }
     const auto normalized =
         juce::MessageManager::callSync([&] {
-            return rack->parameterValueForText(static_cast<int>(found->index), display, error);
+            return device->parameterValueForText(static_cast<int>(found->index), display, error);
         }).value_or(std::nullopt);
     if (!normalized) return std::nullopt;
     auto result = *found;
@@ -297,14 +288,14 @@ std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterValueForText(
 std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterDisplayValue(
     const EffectOwnerSpec& owner, const juce::String& deviceId, const std::uint32_t parameterIndex,
     const float value, juce::String& error) {
-    auto* rack = findDevice(owner, deviceId);
-    if (rack == nullptr) {
+    const auto device = deviceHandle(owner, deviceId);
+    if (device == nullptr) {
         error = "Channel Device was not found.";
         return std::nullopt;
     }
     const auto display =
         juce::MessageManager::callSync([&] {
-            return rack->parameterDisplayValue(static_cast<int>(parameterIndex), value, error);
+            return device->parameterDisplayValue(static_cast<int>(parameterIndex), value, error);
         }).value_or(std::nullopt);
     if (!display) return std::nullopt;
     DeviceParameterSpec parameter;
@@ -317,10 +308,10 @@ std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterDisplayValue(
 
 std::optional<DeviceProgramsSpec> TimelineEngine::deviceProgramStatus(
     const EffectOwnerSpec& deviceOwner, const juce::String& deviceId, juce::String& error) const {
+    const auto device = deviceHandle(deviceOwner, deviceId);
+    if (device == nullptr) return std::nullopt;
     return juce::MessageManager::callSync([&]() -> std::optional<DeviceProgramsSpec> {
-               const auto* rack = findDevice(deviceOwner, deviceId);
-               if (rack == nullptr) return std::nullopt;
-               const auto programs = rack->programStatus();
+               const auto programs = device->programStatus();
                if (programs.error.has_value()) {
                    error = *programs.error;
                    return std::nullopt;
@@ -338,18 +329,15 @@ std::optional<DeviceProgramsSpec> TimelineEngine::deviceProgramStatus(
 
 std::optional<PluginStateSpec> TimelineEngine::devicePersistedState(
     const EffectOwnerSpec& deviceOwner, const juce::String& deviceId, juce::String& error) {
-    auto* target = findDevice(deviceOwner, deviceId);
+    const auto target = deviceHandle(deviceOwner, deviceId);
     if (target == nullptr) {
         error = "Channel Device was not found.";
         return std::nullopt;
     }
     if (!synchronizeDeviceParameters(*target, error)) return std::nullopt;
-    // The device may have left the graph while its parameters were applied, so
-    // the capture reads the rack it finds on the Message Thread.
+    // The shared handle keeps the rack alive while its state is serialized.
     return juce::MessageManager::callSync([&]() -> std::optional<PluginStateSpec> {
-               const auto* rack = findDevice(deviceOwner, deviceId);
-               if (rack == nullptr) return std::nullopt;
-               return capturePersistedState(*rack, error);
+               return capturePersistedState(*target, error);
            })
         .value_or(std::nullopt);
 }
@@ -413,16 +401,19 @@ bool TimelineEngine::previewInternalEffectParams(const EffectOwnerSpec& deviceOw
 }
 
 bool TimelineEngine::synchronizeDeviceParameters(PluginRack& rack, juce::String& error,
-                                                 const int parameterIndex,
-                                                 const float value) noexcept {
+                                                 const int parameterIndex, const float value) {
     if (rack.isAutomationActive()) return true;
     if (parameterIndex < 0 && !rack.hasQueuedParameterChanges()) {
         // Persisted-state and program operations already ran on the message
         // thread; without queued changes only the cached count and latency
         // need a refresh.
         return juce::MessageManager::callSync([&] {
-                   rack.updateParameterCount(*rack.plugin);
+                   if (!rack.updateParameterCount(*rack.plugin)) {
+                       error = "The plugin parameter change queue could not be grown.";
+                       return false;
+                   }
                    rack.refreshPreparedLatencySamples();
+                   rack.notifyHostParameterChanges();
                    return true;
                })
             .value_or(false);
@@ -451,8 +442,12 @@ bool TimelineEngine::synchronizeDeviceParameters(PluginRack& rack, juce::String&
         return false;
     }
     return juce::MessageManager::callSync([&] {
-               rack.updateParameterCount(*rack.plugin);
+               if (!rack.updateParameterCount(*rack.plugin)) {
+                   error = "The plugin parameter change queue could not be grown.";
+                   return false;
+               }
                rack.refreshPreparedLatencySamples();
+               rack.notifyHostParameterChanges();
                return true;
            })
         .value_or(false);
@@ -462,8 +457,9 @@ bool TimelineEngine::setDeviceParameter(const EffectOwnerSpec& deviceOwner,
                                         const juce::String& deviceId, const int parameterIndex,
                                         const std::optional<float> value, juce::String& error,
                                         const std::optional<juce::String>& display,
-                                        const bool nearest) noexcept {
-    auto* rack = findDevice(deviceOwner, deviceId);
+                                        const bool nearest) {
+    const auto rackOwner = deviceHandle(deviceOwner, deviceId);
+    auto* rack = rackOwner.get();
     if (rack == nullptr) {
         error = "Channel Device was not found.";
         return false;
@@ -511,7 +507,7 @@ bool TimelineEngine::setDevicePersistedState(const EffectOwnerSpec& deviceOwner,
                                              const juce::String& deviceId,
                                              const PluginStateSpec& persistedState,
                                              juce::String& error) {
-    auto* rack = findDevice(deviceOwner, deviceId);
+    const auto rack = deviceHandle(deviceOwner, deviceId);
     if (rack == nullptr) {
         error = "Channel Device was not found.";
         return false;
@@ -525,7 +521,7 @@ bool TimelineEngine::setDevicePersistedState(const EffectOwnerSpec& deviceOwner,
 bool TimelineEngine::setDeviceProgram(const EffectOwnerSpec& deviceOwner,
                                       const juce::String& deviceId, const int programIndex,
                                       juce::String& error) {
-    auto* rack = findDevice(deviceOwner, deviceId);
+    const auto rack = deviceHandle(deviceOwner, deviceId);
     if (rack == nullptr) {
         error = "Channel Device was not found.";
         return false;

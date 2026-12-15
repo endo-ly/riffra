@@ -29,6 +29,15 @@ public:
         return value.load(std::memory_order_relaxed);
     }
 
+    /// Copies the transient state into `target`, used when a prepared queue
+    /// grows to cover more parameters.
+    void copyStateTo(AutomationPreviewValue& target) const noexcept {
+        target.previewToken.store(previewToken.load(std::memory_order_relaxed),
+                                  std::memory_order_relaxed);
+        target.value.store(value.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        target.active.store(active.load(std::memory_order_acquire), std::memory_order_release);
+    }
+
 private:
     std::atomic<std::uint64_t> previewToken{0};
     std::atomic<float> value{0.0f};

@@ -13,6 +13,7 @@
 #include "device/AudioDeviceController.h"
 #include "device/MidiInputService.h"
 #include "pipeline/AudioRenderPipeline.h"
+#include "protocol/AudioProtocol.h"
 #include "timeline/TimelineEngine.h"
 
 namespace riffra {
@@ -31,6 +32,7 @@ public:
                             const juce::String& crashBreadcrumbPath);
 
 private:
+    ProtocolOutput protocolOutput;
     juce::AudioFormatManager formatManager;
     TimelineEngine timelineEngine;
     AudioRenderPipeline pipeline;

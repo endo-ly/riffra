@@ -716,6 +716,7 @@ bool decodeTrack(const juce::var& value, const juce::String& path, TrackSpec& ou
     juce::Array<juce::var> effects;
     juce::Array<juce::var> audioClips;
     juce::Array<juce::var> midiClips;
+    juce::Array<juce::var> sources;
     if (!reader.string("id", output.id) || !reader.string("kind", kind) ||
         !reader.string("panLaw", output.panLaw) ||
 
@@ -727,14 +728,12 @@ bool decodeTrack(const juce::var& value, const juce::String& path, TrackSpec& ou
         !reader.value("audioInput", audioInput) || !reader.object("midiInput", midiInput) ||
         !reader.array("effects", effects) || !reader.value("instrument", instrument) ||
         !reader.array("audioClips", audioClips) || !reader.array("midiClips", midiClips) ||
-        !reader.finish())
+        !reader.array("externalAudioSourceTrackIds", sources) || !reader.finish())
         return false;
     int trackKind = 0;
     if (!readEnum(kind, child(path, "kind"), {{"audio", 0}, {"instrument", 1}}, trackKind, error))
         return false;
     output.kind = static_cast<TrackKindSpec>(trackKind);
-    juce::Array<juce::var> sources;
-    if (!reader.array("externalAudioSourceTrackIds", sources)) return false;
     for (const auto& source : sources) {
         if (!source.isString() || source.toString().isEmpty() ||
             std::find(output.externalAudioSourceTrackIds.begin(),
@@ -1140,7 +1139,7 @@ bool decodeOfflineRenderRequest(const juce::var& value, OfflineRenderRequestSpec
                            "normalize", "tailSeconds", "includeEndEvents", "renderMode"},
                           error);
     juce::var graph, target;
-    juce::String renderMode{"offline"};
+    juce::String renderMode;
     if (!reader.object("graph", graph) || !reader.object("output", target) ||
         !reader.unsignedInteger("startTick", output.startTick) ||
         !reader.unsignedInteger("endTick", output.endTick) ||
@@ -1149,8 +1148,7 @@ bool decodeOfflineRenderRequest(const juce::var& value, OfflineRenderRequestSpec
         !reader.number("tailSeconds", output.tailSeconds) ||
         !reader.boolean("includeEndEvents", output.includeEndEvents) ||
         !reader.boolean("normalize", output.normalize) ||
-        (value.hasProperty("renderMode") && !reader.string("renderMode", renderMode)) ||
-        !reader.finish())
+        !reader.string("renderMode", renderMode) || !reader.finish())
         return false;
     if (renderMode == "offline") {
         output.renderMode = RenderMode::offline;

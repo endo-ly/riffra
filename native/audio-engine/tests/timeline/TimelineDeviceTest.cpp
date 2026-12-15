@@ -85,7 +85,7 @@ TEST(TimelineDeviceTest, DroppingTheInstrumentKeepsTheSharedEffectChain) {
         vst3Effect("fx:parked", RIFFRA_TEST_EFFECT_BUNDLE_PATH));
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 512, error)) << error;
     const auto* first = TimelineEngineTestPeer::committedGraph(engine);
-    const auto* firstEffects = &first->tracks.front()->runtime->effects();
+    auto* firstRack = first->tracks.front()->runtime->effects().findDevice("fx:parked");
 
     // Act: a bypassed instrument holds no instance, so the parked graph
     // carries no instrument at all.
@@ -94,15 +94,15 @@ TEST(TimelineDeviceTest, DroppingTheInstrumentKeepsTheSharedEffectChain) {
     ASSERT_TRUE(loadTestSnapshot(engine, parked, formats, 48'000.0, 512, error)) << error;
     const auto* second = TimelineEngineTestPeer::committedGraph(engine);
 
-    // Assert: only the instrument left; the effect chain is shared.
+    // Assert: only the instrument left; the effect instances are shared.
     EXPECT_TRUE(second->tracks.front()->reuseEffects);
-    EXPECT_EQ(&second->tracks.front()->runtime->effects(), firstEffects);
+    EXPECT_EQ(second->tracks.front()->runtime->effects().findDevice("fx:parked"), firstRack);
     EXPECT_TRUE(second->tracks.front()->instrumentDeviceId.isEmpty());
 
     // Waking the instrument rebuilds only the instrument.
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 512, error)) << error;
     const auto* third = TimelineEngineTestPeer::committedGraph(engine);
-    EXPECT_EQ(&third->tracks.front()->runtime->effects(), firstEffects);
+    EXPECT_EQ(third->tracks.front()->runtime->effects().findDevice("fx:parked"), firstRack);
     EXPECT_NE(third->tracks.front()->runtime->instrument(), nullptr);
 }
 

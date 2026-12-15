@@ -5,6 +5,7 @@
 
 #include "contract/SidecarMessages.h"
 #include "plugins/PluginRack.h"
+#include "protocol/AudioProtocol.h"
 #include "protocol/ProtocolChannel.h"
 
 namespace {
@@ -99,18 +100,11 @@ int probeSidechainCapability(const juce::String& path) {
     }
 
     const auto capability = rack.status().sidechain;
-    auto* result = new juce::DynamicObject();
-    result->setProperty("type", "pluginSidechainCapability");
-    result->setProperty("path", path);
-    auto* sidechain = new juce::DynamicObject();
-    sidechain->setProperty("available", capability.available);
-    sidechain->setProperty("mono", capability.mono);
-    sidechain->setProperty("stereo", capability.stereo);
-    sidechain->setProperty("channels", capability.channels);
-    sidechain->setProperty(
-        "reason", capability.reason.has_value() ? juce::var(*capability.reason) : juce::var());
-    result->setProperty("sidechain", juce::var(sidechain));
-    writeJson(juce::var(result));
+    riffra::PluginSidechainCapabilityResultSpec result;
+    result.path = path;
+    result.sidechain = {capability.available, capability.mono, capability.stereo,
+                        static_cast<std::uint32_t>(capability.channels), capability.reason};
+    writeJson(riffra::encodePluginSidechainCapability(result));
     return 0;
 }
 
@@ -168,29 +162,22 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
         writeJson(makeError(path, error));
         return 4;
     }
-    juce::Array<juce::var> currentValues;
-    for (const auto value : captured->parameterValues) currentValues.add(juce::var(value));
-    juce::Array<juce::var> encoded;
+    riffra::PluginParametersResultSpec result;
+    result.path = path;
     for (const auto& parameter : parameters) {
-        auto* item = new juce::DynamicObject();
-        item->setProperty("index", parameter.index);
-        item->setProperty("parameterId",
-                          parameter.parameterId ? juce::var(*parameter.parameterId) : juce::var());
-        item->setProperty("name", parameter.name);
-        item->setProperty("defaultValue", parameter.defaultValue);
-        item->setProperty("automatable", parameter.automatable);
-        item->setProperty("discrete", parameter.discrete);
-        juce::Array<juce::var> choices;
-        for (const auto& choice : parameter.choices) {
-            auto* entry = new juce::DynamicObject();
-            entry->setProperty("value", choice.value);
-            entry->setProperty("displayValue", choice.displayValue);
-            choices.add(juce::var(entry));
-        }
-        item->setProperty("choices", juce::var(choices));
-        encoded.add(juce::var(item));
+        riffra::PluginParameterDescriptionSpec entry;
+        entry.index = static_cast<std::uint32_t>(parameter.index);
+        entry.parameterId = parameter.parameterId;
+        entry.name = parameter.name;
+        entry.defaultValue = parameter.defaultValue;
+        entry.automatable = parameter.automatable;
+        entry.discrete = parameter.discrete;
+        for (const auto& choice : parameter.choices)
+            entry.choices.push_back({choice.value, choice.displayValue});
+        result.parameters.push_back(std::move(entry));
     }
-    juce::Array<juce::var> conversions;
+    result.parameterValues = captured->parameterValues;
+    result.stateData = captured->stateData;
     for (const auto& display : *displays.getArray()) {
         auto* query = display.getDynamicObject();
         if (query == nullptr || !query->getProperty("name").isString() ||
@@ -204,7 +191,7 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
             writeJson(makeError(path, "Invalid parameter display index."));
             return 2;
         }
-        juce::Array<juce::var> candidates;
+        std::vector<riffra::PluginParameterDisplayConversionSpec> candidates;
         for (const auto& parameter : parameters) {
             const auto matchesIndex =
                 requestedIndex.isVoid() || parameter.index == static_cast<int>(requestedIndex);
@@ -212,29 +199,25 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
             juce::String conversionError;
             const auto text = query->getProperty("display").toString();
             const auto value = rack.resolveParameterDisplay(parameter.index, text, conversionError);
-            auto* candidate = new juce::DynamicObject();
-            candidate->setProperty("index", parameter.index);
-            candidate->setProperty("value", value ? juce::var(*value) : juce::var());
-            candidate->setProperty("error", value ? juce::var() : juce::var(conversionError));
-            candidates.add(juce::var(candidate));
+            riffra::PluginParameterDisplayConversionSpec candidate;
+            candidate.index = static_cast<std::uint32_t>(parameter.index);
+            if (value) {
+                candidate.value = *value;
+            } else {
+                candidate.error = conversionError;
+            }
+            candidates.push_back(std::move(candidate));
         }
-        conversions.add(juce::var(candidates));
+        result.conversions.push_back(std::move(candidates));
     }
-    auto* result = new juce::DynamicObject();
-    result->setProperty("type", "pluginParameters");
-    result->setProperty("path", path);
-    result->setProperty("parameters", juce::var(encoded));
-    result->setProperty("parameterValues", juce::var(currentValues));
-    result->setProperty("stateData",
-                        captured->stateData ? juce::var(*captured->stateData) : juce::var());
-    result->setProperty("conversions", juce::var(conversions));
-    writeJson(juce::var(result));
+    writeJson(riffra::encodePluginParameters(result));
     return 0;
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    riffra::ignoreBrokenPipeSignal();
     if (!riffra::isolateProtocolChannel()) {
         writeJson(makeError({}, "Could not isolate the protocol channel on standard output."));
         return 1;

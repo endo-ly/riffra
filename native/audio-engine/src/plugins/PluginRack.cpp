@@ -101,6 +101,7 @@ juce::CriticalSection& vst3ModuleLock() {
 
 struct PluginDescriptionCacheEntry final {
     juce::String path;
+    int64_t uniqueId = 0;
     juce::Time lastModificationTime;
     int64_t fileSize = 0;
     juce::PluginDescription description;
@@ -112,10 +113,15 @@ juce::File pluginDescriptionCacheFile() {
         .getChildFile("vst3-description-cache.xml");
 }
 
-/// Descriptions cached across processes so a cold start only describes new or changed bundles.
+/// Descriptions cached across processes so a cold start only describes new or
+/// changed bundles. Entries are keyed by bundle path and component UID, so a
+/// multi-component bundle caches every component it publishes.
 class PluginDescriptionCache final {
 public:
-    PluginDescriptionCache() : cacheFile(pluginDescriptionCacheFile()) { load(); }
+    PluginDescriptionCache()
+        : cacheFile(pluginDescriptionCacheFile()), fileLock(cacheFile.getFullPathName() + ".lock") {
+        load();
+    }
 
     std::optional<juce::PluginDescription> findOrDescribe(const juce::File& file,
                                                           const juce::String& path) {
@@ -138,46 +144,55 @@ public:
         }
         if (descriptions.isEmpty()) return std::nullopt;
 
-        const PluginDescriptionCacheEntry entry{
-            path,
-            lastModificationTime,
-            fileSize,
-            *descriptions[0],
-        };
         const juce::ScopedLock guard(lock);
         entries.erase(std::remove_if(entries.begin(), entries.end(),
                                      [&](const auto& current) { return current.path == path; }),
                       entries.end());
-        entries.push_back(entry);
+        for (const auto* description : descriptions) {
+            if (description == nullptr) continue;
+            entries.push_back(PluginDescriptionCacheEntry{
+                path,
+                static_cast<int64_t>(description->uniqueId),
+                lastModificationTime,
+                fileSize,
+                *description,
+            });
+        }
         store();
-        return entry.description;
+        return *descriptions[0];
     }
 
 private:
     void load() {
+        if (!fileLock.enter(2000)) return;
         const auto xml = juce::XmlDocument::parse(cacheFile);
-        if (xml == nullptr) return;
-        for (auto* element = xml->getFirstChildElement(); element != nullptr;
-             element = element->getNextElement()) {
-            if (!element->hasTagName("ENTRY")) continue;
-            const auto* description = element->getFirstChildElement();
-            PluginDescriptionCacheEntry entry;
-            entry.path = element->getStringAttribute("path");
-            entry.lastModificationTime =
-                juce::Time(element->getStringAttribute("lastModificationTime").getLargeIntValue());
-            entry.fileSize = element->getStringAttribute("fileSize").getLargeIntValue();
-            if (description == nullptr || entry.path.isEmpty() ||
-                !entry.description.loadFromXml(*description))
-                continue;
-            entries.push_back(std::move(entry));
+        if (xml != nullptr) {
+            for (auto* element = xml->getFirstChildElement(); element != nullptr;
+                 element = element->getNextElement()) {
+                if (!element->hasTagName("ENTRY")) continue;
+                const auto* description = element->getFirstChildElement();
+                PluginDescriptionCacheEntry entry;
+                entry.path = element->getStringAttribute("path");
+                entry.uniqueId = element->getStringAttribute("uniqueId").getLargeIntValue();
+                entry.lastModificationTime = juce::Time(
+                    element->getStringAttribute("lastModificationTime").getLargeIntValue());
+                entry.fileSize = element->getStringAttribute("fileSize").getLargeIntValue();
+                if (description == nullptr || entry.path.isEmpty() ||
+                    !entry.description.loadFromXml(*description))
+                    continue;
+                entries.push_back(std::move(entry));
+            }
         }
+        fileLock.exit();
     }
 
     void store() const {
+        if (!fileLock.enter(2000)) return;
         juce::XmlElement root("VST3_DESCRIPTION_CACHE");
         for (const auto& entry : entries) {
             auto* element = root.createNewChildElement("ENTRY");
             element->setAttribute("path", entry.path);
+            element->setAttribute("uniqueId", juce::String(entry.uniqueId));
             element->setAttribute("lastModificationTime",
                                   juce::String(entry.lastModificationTime.toMilliseconds()));
             element->setAttribute("fileSize", juce::String(entry.fileSize));
@@ -186,15 +201,16 @@ private:
         }
         cacheFile.getParentDirectory().createDirectory();
         const juce::TemporaryFile temporary(cacheFile);
-        if (!temporary.getFile().replaceWithText(root.toString())) return;
-        temporary.overwriteTargetFileWithTemporary();
+        if (temporary.getFile().replaceWithText(root.toString()))
+            temporary.overwriteTargetFileWithTemporary();
+        fileLock.exit();
     }
 
     const juce::File cacheFile;
+    mutable juce::InterProcessLock fileLock;
     juce::CriticalSection lock;
     std::vector<PluginDescriptionCacheEntry> entries;
 };
-
 PluginDescriptionCache& pluginDescriptionCache() {
     static PluginDescriptionCache cache;
     return cache;
@@ -295,7 +311,6 @@ std::optional<PluginLoadError> PluginRack::load(const juce::String& path,
         // reports the plugin error. A failed capability probe must not prevent
         // the plugin from loading.
     }
-    updateParameterCount(*candidate);
     const auto candidateParameterCount =
         static_cast<std::size_t>(candidate->getParameters().size());
     pendingMidi.reset();
@@ -309,6 +324,7 @@ std::optional<PluginLoadError> PluginRack::load(const juce::String& path,
             return PluginLoadError{"parameterQueue", parameterQueueError};
         previous = std::move(plugin);
         plugin = std::move(candidate);
+        cachedParameterCount.store(candidateParameterCount, std::memory_order_release);
         staticState.reset();
         staticStateDirty.store(true, std::memory_order_release);
         staticParameterValuesLoaded = true;
@@ -498,6 +514,7 @@ void PluginRack::adoptProcessorLayout(const ProcessorLayout& layout, const int b
     processPointers.assign(static_cast<std::size_t>(processChannelCount), nullptr);
     auxInputBuffer.setSize(static_cast<int>(layout.auxInputOffsets.size()), blockSize, false, true,
                            false);
+    auxProcessBuffer.setSize(processChannelCount, blockSize, false, true, false);
     pluginAuxInputChannels.store(static_cast<int>(layout.auxInputOffsets.size()),
                                  std::memory_order_release);
     pluginSidechainAvailable.store(layout.sidechain.available, std::memory_order_release);
@@ -572,6 +589,7 @@ std::string PluginRack::crashBreadcrumbPayload(const char* const stage) const {
 }
 
 bool PluginRack::processControlBlock() noexcept {
+    const juce::SpinLock::ScopedLockType lock(pluginLock);
     if (plugin == nullptr || controlBuffer.getNumSamples() <= 0) return false;
     controlBuffer.clear();
     controlMidi.clear();
@@ -594,6 +612,9 @@ void PluginRack::process(const float* const* inputChannelData, const int numInpu
                          std::span<PluginParameterAutomation> automation,
                          const std::int64_t timelineSample, const bool playing,
                          const PluginTransportPosition* transport) noexcept {
+    // A lifecycle thread may be swapping or restoring the instance. Missing the
+    // lock for this block leaves the input as the output, exactly like bypass.
+    const juce::SpinLock::ScopedTryLockType instanceLock(pluginLock);
     for (int channel = 0; channel < numOutputChannels; ++channel) {
         auto* output = outputChannelData[channel];
         if (output == nullptr) continue;
@@ -605,6 +626,7 @@ void PluginRack::process(const float* const* inputChannelData, const int numInpu
         else
             juce::FloatVectorOperations::clear(output, numSamples);
     }
+    if (!instanceLock.isLocked()) return;
 
     auto* active = plugin.get();
     if (active == nullptr || numOutputChannels <= 0 || numSamples <= 0) {
@@ -665,11 +687,12 @@ void PluginRack::process(const float* const* inputChannelData, const int numInpu
         }
         for (int channel = 0; channel < auxChannels; ++channel) {
             const auto offset = auxInputOffsets[channel];
-            if (offset < numOutputChannels)
-                juce::FloatVectorOperations::copy(
-                    outputChannelData[offset], auxInputBuffer.getReadPointer(channel), numSamples);
-            else
-                processPointers[offset] = auxInputBuffer.getWritePointer(channel);
+            // Auxiliary input buses must never overwrite a main output; they
+            // read from an input-only scratch channel instead.
+            auto* scratch = auxProcessBuffer.getWritePointer(offset);
+            juce::FloatVectorOperations::copy(scratch, auxInputBuffer.getReadPointer(channel),
+                                              numSamples);
+            processPointers[offset] = scratch;
         }
     }
 

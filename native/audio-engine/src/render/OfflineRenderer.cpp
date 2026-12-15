@@ -1,4 +1,4 @@
-#include "OfflineRenderer.h"
+﻿#include "OfflineRenderer.h"
 
 #include <algorithm>
 #include <array>
@@ -45,7 +45,8 @@ std::unique_ptr<juce::AudioFormatWriter> createWriter(const juce::File& file,
 }
 
 bool normalizeFile(const juce::File& source, const juce::File& destination,
-                   juce::AudioFormatManager& formats, const float gain, juce::String& error) {
+                   juce::AudioFormatManager& formats, const float gain,
+                   const OfflineRenderer& renderer, juce::String& error) {
     auto sourceStream = source.createInputStream();
     if (sourceStream == nullptr || !sourceStream->openedOk()) {
         error = "Offline Render normalization source could not be reopened.";
@@ -63,6 +64,10 @@ bool normalizeFile(const juce::File& source, const juce::File& destination,
     juce::AudioBuffer<float> buffer(2, blockSize);
     std::int64_t position = 0;
     while (position < reader->lengthInSamples) {
+        if (renderer.isCancelled()) {
+            error = "Offline Render was cancelled.";
+            return false;
+        }
         const auto count =
             static_cast<int>(std::min<std::int64_t>(blockSize, reader->lengthInSamples - position));
         buffer.clear();
@@ -276,12 +281,16 @@ bool OfflineRenderer::warmUpPlugins() {
     // the message thread dispatching. The configured interval covers such loading with margin.
     const auto blockDuration = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::duration<double>(plan.blockSize / plan.sampleRate));
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::duration<double>(plan.pluginWarmUpSeconds);
-    for (auto next = std::chrono::steady_clock::now(); next < deadline && !isCancelled();
-         next += blockDuration) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                              std::chrono::duration<double>(plan.pluginWarmUpSeconds));
+    const PacingWaiter waiter{false};
+    while (!isCancelled()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) break;
         engine->warmUpPluginDevices(plan.blockSize);
-        std::this_thread::sleep_until(next + blockDuration);
+        const auto remaining = deadline - std::chrono::steady_clock::now();
+        waiter.wait(remaining < blockDuration ? remaining : blockDuration);
     }
     return !isCancelled();
 }
@@ -352,7 +361,6 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
         output.normalized = destination.getSiblingFile(destination.getFileName() + ".normalized");
         output.partial.deleteFile();
         output.normalized.deleteFile();
-        destination.deleteFile();
         output.writer = createWriter(output.partial, plan.sampleRate, error);
         if (output.writer == nullptr) return false;
         return true;
@@ -394,8 +402,8 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
                 engine->applyMasterGain(buffer.getArrayOfWritePointers(), 2, count,
                                         plan.masterGainDb);
             const auto stop = std::min(writeEnd, position + count);
-            if (stop > writeBegin) {
-                const auto from = std::max(writeBegin, position);
+            const auto from = std::max(writeBegin, position);
+            if (stop > from) {
                 const auto offsetInBlock = static_cast<int>(from - position);
                 const auto writeCount = static_cast<int>(stop - from);
                 for (std::size_t i = 0; i < outputs.files.size(); ++i) {
@@ -440,7 +448,7 @@ bool OfflineRenderer::render(juce::AudioFormatManager& formats, Result& result,
         const auto normalizationGain =
             plan.normalize && output.peak > 0.0f ? 0.98f / output.peak : 1.0f;
         if (plan.normalize && std::abs(normalizationGain - 1.0f) > 0.000001f) {
-            if (!normalizeFile(output.partial, output.normalized, formats, normalizationGain,
+            if (!normalizeFile(output.partial, output.normalized, formats, normalizationGain, *this,
                                error) ||
                 !output.normalized.moveFileTo(output.destination)) {
                 if (error.isEmpty())

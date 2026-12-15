@@ -349,7 +349,7 @@ public:
     static void addParameterAndPublishCount(PluginRack& rack,
                                             juce::AudioProcessorParameter* parameter) {
         rack.plugin->addParameter(parameter);
-        rack.updateParameterCount(*rack.plugin);
+        (void)rack.updateParameterCount(*rack.plugin);
     }
 
     static std::unique_ptr<PluginRack> install(std::unique_ptr<juce::AudioProcessor> processor,
@@ -370,7 +370,7 @@ public:
 
         auto rack = std::make_unique<PluginRack>();
         processor->setPlayHead(&rack->playHead);
-        rack->updateParameterCount(*processor);
+        (void)rack->updateParameterCount(*processor);
         if (!rack->allocateParameterQueue(
                 static_cast<std::size_t>(processor->getParameters().size()), error))
             return {};

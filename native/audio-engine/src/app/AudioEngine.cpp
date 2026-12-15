@@ -27,6 +27,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <unistd.h>
+
+#include <csignal>
 #endif
 
 namespace {
@@ -52,8 +56,8 @@ bool parentProcessIsAlive(const std::uint32_t parentPid) noexcept {
     CloseHandle(process);
     return result == WAIT_TIMEOUT;
 #else
-    juce::ignoreUnused(parentPid);
-    return true;
+    return ::getppid() == static_cast<pid_t>(parentPid) &&
+           ::kill(static_cast<pid_t>(parentPid), 0) == 0;
 #endif
 }
 
@@ -86,6 +90,7 @@ AudioEngine::~AudioEngine() = default;
 int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
                        const AudioConfiguration& startupConfiguration,
                        const juce::String& crashBreadcrumbPath) {
+    ignoreBrokenPipeSignal();
     if (crashBreadcrumbPath.isNotEmpty() && !installCrashBreadcrumb(crashBreadcrumbPath))
         std::cerr << "The audio crash breadcrumb could not be recorded at: " << crashBreadcrumbPath
                   << std::endl;
@@ -246,14 +251,16 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
     pipeline.setEngineTransitionMute(true);
     midiInputs.monitor().setActive(false);
     midiInputs.setListening(false);
-    midiInputs.reopenAll();
-    deviceController.close();
     watchdogRunning.store(false, std::memory_order_release);
     if (watchdog.joinable()) watchdog.join();
     midiPollRunning.store(false, std::memory_order_release);
     if (midiPollThread.joinable()) midiPollThread.join();
     telemetryPushRunning.store(false, std::memory_order_release);
     if (telemetryPushThread.joinable()) telemetryPushThread.join();
+    deviceController.setDeviceLossHandler({});
+    midiInputs.reopenAll();
+    deviceController.close();
+    protocolOutput.stop();
     return 0;
 }
 

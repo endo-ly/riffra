@@ -91,13 +91,13 @@ private:
     PluginEditorHost& host;
 };
 
-PluginEditorHost::PluginEditorHost(PluginRack& pluginRack, StateCallback stateCallback,
+PluginEditorHost::PluginEditorHost(std::shared_ptr<PluginRack> pluginRack,
+                                   StateCallback stateCallback,
                                    ClosingStateCallback closingStateCallback,
                                    ParameterCallback parameterCallback,
-                                   ClosedCallback closedCallback,
-                                   std::shared_ptr<PluginRack> ownedRack)
-    : rack(pluginRack),
-      rackOwner(std::move(ownedRack)),
+                                   ClosedCallback closedCallback)
+    : rackOwner(std::move(pluginRack)),
+      rack(*rackOwner),
       onStateChanged(std::move(stateCallback)),
       onClosingState(std::move(closingStateCallback)),
       onParameterChanged(std::move(parameterCallback)),

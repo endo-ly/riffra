@@ -145,13 +145,6 @@ public:
         instrumentBlock = committed.instrumentBlock;
     }
 
-    /// Shares the committed graph's Track effect chain with this runtime so
-    /// reused plugin instances keep their state. Control side, while the new
-    /// graph is being prepared.
-    void shareEffectsWith(const TrackRuntime& committed) noexcept {
-        effectChain = committed.effectChain;
-    }
-
     /// Effect chain handle the snapshot builder may replace while a graph is
     /// being prepared.
     [[nodiscard]] std::shared_ptr<PluginChain>& effectChainHandle() noexcept { return effectChain; }
