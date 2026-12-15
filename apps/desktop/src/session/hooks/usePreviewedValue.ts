@@ -155,6 +155,11 @@ export function usePreviewedValue(options: PreviewedValueOptions): PreviewedValu
   const change = useCallback(
     (value: number) => {
       canceled.current = false;
+      if (completed.current === interaction.current || pending.current !== null) {
+        interaction.current += 1;
+        completed.current = null;
+        if (pending.current !== null) pending.current = null;
+      }
       setDraft(value);
       const current = latest.current;
       if (current.disabled || !current.preview || !Number.isFinite(value)) return;

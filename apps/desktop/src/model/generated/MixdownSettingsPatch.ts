@@ -2,18 +2,11 @@
 import type { LoudnessMastering } from "./LoudnessMastering";
 
 /**
- * Partial update for render settings; omitted fields keep their current values.
+ * Partial update for the mixdown settings the song owns; omitted fields keep
+ * their current values.
  */
-export type MixdownSettingsPatch = { musicalEndTick?: number | null, tailSeconds?: number | null, fadeOutSeconds?: number | null, 
+export type MixdownSettingsPatch = { musicalEndTick?: number | null, fadeOutSeconds?: number | null, 
 /**
  * `null` clears the mastering targets.
  */
-mastering?: LoudnessMastering | null, 
-/**
- * `null` restores the default sample rate.
- */
-sampleRate?: number | null, 
-/**
- * `null` restores the default block size.
- */
-blockSize?: number | null, };
+mastering?: LoudnessMastering | null, };

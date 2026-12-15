@@ -30,9 +30,15 @@ function read<T>(scope: SessionScope, request: SessionRead<T>): Promise<T> {
     current.inputs.every((input, index) => Object.is(input, request.inputs[index]))
   )
     return current.promise as Promise<T>;
+  let promise: Promise<T>;
+  try {
+    promise = Promise.resolve(request.load());
+  } catch (error) {
+    promise = Promise.reject(error);
+  }
   const entry: PendingRead = {
     inputs: request.inputs,
-    promise: Promise.resolve().then(request.load),
+    promise,
   };
   pending.set(request.key, entry);
   const remove = () => {

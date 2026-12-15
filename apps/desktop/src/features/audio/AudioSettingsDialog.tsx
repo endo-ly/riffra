@@ -62,6 +62,7 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (previousProbe.current === probe) return;
     previousProbe.current = probe;
+    failedDeviceKeys.current.clear();
     const nextProbe = mergeAudioStatusChannels(probe, audioRef.current);
     setAvailableProbe(nextProbe);
     setDraft((current) => normalizeAudioSettingsDraft(current, nextProbe));

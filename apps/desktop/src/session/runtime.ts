@@ -138,6 +138,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
         if (initialLoadTimer !== null) clearTimeout(initialLoadTimer);
         initialLoadTimer = null;
         if (selectHostReady(state)) {
+          if (!state.project.boot && !state.host.bootstrapSupplied) void state.project.bootstrap();
           void state.rig.load();
         }
       },
@@ -329,14 +330,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
       else startupUnlisten = stop;
     })
     .catch(logNativeError('onRuntimeStartupFinished'));
-  void store
-    .getState()
-    .host.refresh()
-    .then((state) => {
-      const current = store.getState();
-      if (!disposed && state && selectHostReady(current) && !current.project.boot)
-        void current.project.bootstrap();
-    });
+  void store.getState().host.refresh();
   return () => {
     disposed = true;
     subscriptions.forEach((stop) => stop());

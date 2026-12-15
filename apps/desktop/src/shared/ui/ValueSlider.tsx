@@ -55,7 +55,10 @@ export function ValueSlider({
   };
 
   const onKeyUp = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (ADJUSTMENT_KEYS.has(event.key)) void control.commit(Number(event.currentTarget.value));
+    if (ADJUSTMENT_KEYS.has(event.key)) {
+      control.begin();
+      void control.commit(Number(event.currentTarget.value));
+    }
   };
 
   const onPointerUp = (event: PointerEvent<HTMLInputElement>) => {

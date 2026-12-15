@@ -16,6 +16,7 @@ export interface HostSlice {
   hosts: LocalHostInfo[];
   switching: boolean;
   error: string | null;
+  bootstrapSupplied: boolean;
   refresh(): Promise<HostConnectionState | null>;
   refreshHosts(): Promise<void>;
   switchHost(target: HostTarget): Promise<HostConnectionBootstrap | null>;
@@ -73,10 +74,13 @@ export function createHostSlice(
     hosts: [],
     switching: false,
     error: null,
+    bootstrapSupplied: false,
     adoptConnection,
     acceptEvent(event) {
       const state = event.state;
+      if (event.bootstrap) update({ bootstrapSupplied: true });
       if (adopt(state) && event.bootstrap) acceptBootstrap(event.bootstrap);
+      if (event.bootstrap) update({ bootstrapSupplied: false });
       update({ error: state.mode === 'disconnected' ? state.reason : null });
       void get().refreshHosts();
     },

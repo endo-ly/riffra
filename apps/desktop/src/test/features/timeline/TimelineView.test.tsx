@@ -452,8 +452,13 @@ describe('TimelineView', () => {
       expect(scroller.scrollLeft).toBe(0);
 
       // Once the playhead leaves the viewport the follow resumes automatically.
+      // Extrapolation is clamped to half a second, so playback progress arrives
+      // through the next Host transport status.
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(8_000);
+        api.emitTransportStatus({ state: 'playing', timelineTick: 30_000, discontinuity: 1 });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
       });
       expect(scroller.scrollLeft).toBeGreaterThan(0);
     } finally {

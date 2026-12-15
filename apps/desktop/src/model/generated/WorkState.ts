@@ -14,7 +14,7 @@ export type WorkState = {
 /**
  * PPQ in which the ticks of this state are expressed.
  */
-ppq: number, loopRange: TimelineLoopRange, loopEnabled: boolean, punchRange?: TimelinePunchRange, markers: Array<Marker>, countInBeats: number, metronomeEnabled: boolean, metronomeSound: MetronomeSound, note: string, render: RenderConditions, 
+ppq: number, loopRange: TimelineLoopRange, punchRange?: TimelinePunchRange, markers: Array<Marker>, countInBeats: number, metronomeEnabled: boolean, metronomeSound: MetronomeSound, note: string, render: RenderConditions, 
 /**
  * Per-Track work state; a Track without an entry uses `TrackWork::default()`.
  */
