@@ -148,29 +148,6 @@ impl HostSessionClient {
         )
     }
 
-    /// Reads the current status of a background Job.
-    ///
-    /// # Errors
-    /// Fails when the request fails or the response is not a Job status.
-    pub fn job_status(&self, job_id: &str) -> Result<Option<BackgroundJobStatus>, ProtocolError> {
-        let response = self.request(
-            RuntimeCommand::JobGet(IdParams {
-                id: job_id.to_owned(),
-            })
-            .into(),
-            None,
-        )?;
-        if !response.ok {
-            return Err(response.error.unwrap_or_else(|| {
-                ProtocolError::new(
-                    ErrorCode::CommandFailed,
-                    "Host returned an invalid job.get failure",
-                )
-            }));
-        }
-        job_status_from_response(&response)
-    }
-
     /// Polls a background Job until it reaches a terminal state or the timeout expires.
     ///
     /// # Errors
