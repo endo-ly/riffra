@@ -113,11 +113,9 @@ target_sources(riffra-engine-core PRIVATE
   src/contract/ContractReader.cpp
   src/contract/ContractReader.h
   src/contract/ExecutionGraph.h
-  src/contract/ExecutionGraphDecoder.cpp
   src/contract/ExecutionGraphDecoder.h
   src/contract/InstrumentPreview.h
   src/contract/LoadProgress.h
-  src/contract/SidecarCommands.cpp
   src/contract/SidecarCommands.h
   src/contract/SidecarMessages.h
   src/contract/generated/ContractCodecSupport.gen.hpp

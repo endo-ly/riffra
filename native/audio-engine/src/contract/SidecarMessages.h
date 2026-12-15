@@ -124,7 +124,6 @@ struct PluginParametersResultSpec final {
     std::vector<std::vector<PluginParameterDisplayConversionSpec>> conversions;
 };
 
-
 struct RecordingStatusSpec final {
     bool active = false;
     bool processing = false;
@@ -648,8 +647,7 @@ inline std::vector<wire::WireInstrumentFault> toWireInstrumentFaults(
     return result;
 }
 
-inline wire::WireAudioDiagnostics toWireAudioDiagnostics(
-    const AudioDiagnosticsSpec& diagnostics) {
+inline wire::WireAudioDiagnostics toWireAudioDiagnostics(const AudioDiagnosticsSpec& diagnostics) {
     wire::WireAudioDiagnostics result;
     result.realtime.callbackCount = diagnostics.realtime.callbackCount;
     result.realtime.callbackOverruns = diagnostics.realtime.callbackOverruns;
@@ -1100,15 +1098,14 @@ inline wire::PluginParameterDisplayConversion toWirePluginParameterConversion(
 inline juce::var encodeResponse(const std::uint64_t requestId,
                                 const SidecarResponseSpec& response) {
     wire::SidecarMessage message;
-    message.value = wire::SidecarMessage::Response{
-        requestId, contract_detail::toWireResponse(response)};
+    message.value =
+        wire::SidecarMessage::Response{requestId, contract_detail::toWireResponse(response)};
     return wire::encodeSidecarMessage(message);
 }
 
 inline juce::var encodeError(const std::uint64_t requestId, const SidecarErrorSpec& error) {
     wire::SidecarMessage message;
-    message.value = wire::SidecarMessage::Error{
-        requestId, contract_detail::toWireError(error)};
+    message.value = wire::SidecarMessage::Error{requestId, contract_detail::toWireError(error)};
     return wire::encodeSidecarMessage(message);
 }
 
@@ -1214,8 +1211,7 @@ inline juce::var encodePluginParameters(const PluginParametersResultSpec& result
     payload.path = result.path;
     payload.parameters.reserve(result.parameters.size());
     for (const auto& parameter : result.parameters)
-        payload.parameters.push_back(
-            contract_detail::toWirePluginParameterDescription(parameter));
+        payload.parameters.push_back(contract_detail::toWirePluginParameterDescription(parameter));
     payload.parameterValues = result.parameterValues;
     payload.stateData = result.stateData;
     payload.conversions.reserve(result.conversions.size());

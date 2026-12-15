@@ -44,6 +44,8 @@ bool ContractReader::read(const char* key, juce::var& output) {
     const auto* const found =
         object != nullptr ? object->getProperties().getVarPointer(*declared) : nullptr;
     if (found == nullptr) return fail(key, "missing required key");
+    for (std::size_t index = 0; index < expectedKeyCount; ++index)
+        if (expectedKeys[index] == *declared) readKeys[index] = true;
     output = *found;
     return true;
 }
@@ -211,8 +213,11 @@ bool ContractReader::finish() {
     if (!error.isEmpty()) return false;
     const auto* object = source.getDynamicObject();
     if (object == nullptr) return false;
+    for (std::size_t index = 0; index < expectedKeyCount; ++index) {
+        if (!readKeys[index])
+            return fail(expectedKeys[index].toString().toRawUTF8(), "missing required key");
+    }
     const auto& properties = object->getProperties();
-    if (properties.size() == static_cast<int>(expectedKeyCount)) return true;
     const auto declared = [this](const juce::Identifier& name) {
         return std::find(expectedKeys.begin(), expectedKeys.begin() + expectedKeyCount, name) !=
                expectedKeys.begin() + expectedKeyCount;

@@ -47,6 +47,7 @@ private:
     const juce::var& source;
     juce::String path;
     std::array<juce::Identifier, kMaximumExpectedKeys> expectedKeys;
+    std::array<bool, kMaximumExpectedKeys> readKeys{};
     std::size_t expectedKeyCount = 0;
     juce::String& error;
 };
