@@ -7,6 +7,8 @@ import argparse
 import json
 import keyword
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1188,6 +1190,14 @@ def main() -> int:
     for stale in args.output.glob("*.gen.*"):
         if stale.name not in expected:
             stale.unlink()
+    clang_format = shutil.which("clang-format")
+    if clang_format is None:
+        raise SystemExit("clang-format is required to format generated C++ code")
+    style = ROOT / "native" / "audio-engine" / ".clang-format"
+    subprocess.run(
+        [clang_format, f"--style=file:{style}", "-i", *[str(args.output / name) for name in sorted(expected)]],
+        check=True,
+    )
     return 0
 
 

@@ -12,11 +12,7 @@
 
 namespace riffra::wire {
 
-enum class AudioAccessMode {
-    shared,
-    exclusive,
-    driverManaged
-};
+enum class AudioAccessMode { shared, exclusive, driverManaged };
 
 struct AudioCallbackWindow final {
     std::uint32_t durationMs{};
@@ -36,10 +32,7 @@ struct AudioDeviceInfo final {
     std::vector<AudioChannelInfo> channels{};
 };
 
-enum class AudioDevicePairing {
-    independent,
-    sameDevice
-};
+enum class AudioDevicePairing { independent, sameDevice };
 
 struct AudioDiagnosticsRealtime final {
     std::uint64_t callbackCount{};
@@ -81,8 +74,7 @@ struct EffectOwner final {
     struct Bus final {
         juce::String id{};
     };
-    struct Master final {
-    };
+    struct Master final {};
     std::variant<Track, Bus, Master> value;
 };
 
@@ -199,7 +191,9 @@ struct PluginScanMessage final {
         std::optional<juce::String> stateData{};
         std::vector<std::vector<PluginParameterDisplayConversion>> conversions{};
     };
-    std::variant<PluginScanResult, PluginScanError, PluginLoadTestResult, PluginSidechainCapability, PluginParameters> value;
+    std::variant<PluginScanResult, PluginScanError, PluginLoadTestResult, PluginSidechainCapability,
+                 PluginParameters>
+        value;
 };
 
 struct ProbeMessage final {
@@ -255,14 +249,10 @@ struct RuntimeLoadStep final {
     std::uint32_t totalDevices{};
 };
 
-enum class TakeComparisonVariant {
-    raw,
-    processed
-};
+enum class TakeComparisonVariant { raw, processed };
 
 struct SidecarCommand final {
-    struct Status final {
-    };
+    struct Status final {};
     struct SetEmergencyMute final {
         bool muted{};
     };
@@ -278,28 +268,20 @@ struct SidecarCommand final {
     struct PrepareTimelineSnapshot final {
         TimelineSnapshot snapshot{};
     };
-    struct CommitTimelineSnapshot final {
-    };
-    struct DiscardTimelineSnapshot final {
-    };
+    struct CommitTimelineSnapshot final {};
+    struct DiscardTimelineSnapshot final {};
     struct WaitForTimelineIdle final {
         std::uint64_t timeoutMs{};
     };
-    struct PlayTimeline final {
-    };
-    struct PauseTimeline final {
-    };
-    struct SetTransportStarting final {
-    };
-    struct StopTimeline final {
-    };
+    struct PlayTimeline final {};
+    struct PauseTimeline final {};
+    struct SetTransportStarting final {};
+    struct StopTimeline final {};
     struct SeekTimeline final {
         std::uint64_t tick{};
     };
-    struct EnableMidiListening final {
-    };
-    struct DisableMidiListening final {
-    };
+    struct EnableMidiListening final {};
+    struct DisableMidiListening final {};
     struct SetLiveMidiTarget final {
         std::optional<juce::String> trackId{};
     };
@@ -401,10 +383,8 @@ struct SidecarCommand final {
         juce::String definitionBaseDir{};
         InstrumentPreviewDefinition preview{};
     };
-    struct StopPreview final {
-    };
-    struct StopInstrumentPreview final {
-    };
+    struct StopPreview final {};
+    struct StopInstrumentPreview final {};
     struct OpenPluginAudition final {
         juce::String path{};
         std::optional<EditorWindowAnchor> windowAnchor{};
@@ -412,8 +392,7 @@ struct SidecarCommand final {
     struct OpenRig final {
         RigProjection projection{};
     };
-    struct CloseRig final {
-    };
+    struct CloseRig final {};
     struct OpenRigEditor final {
         juce::String deviceId{};
         std::optional<EditorWindowAnchor> windowAnchor{};
@@ -432,10 +411,8 @@ struct SidecarCommand final {
     struct SwitchTakeComparisonVariant final {
         TakeComparisonVariant variant{};
     };
-    struct StopTakeComparison final {
-    };
-    struct RecoverAudioDevice final {
-    };
+    struct StopTakeComparison final {};
+    struct RecoverAudioDevice final {};
     struct SetAudioDriver final {
         juce::String driver{};
         std::optional<juce::String> inputDevice{};
@@ -448,9 +425,21 @@ struct SidecarCommand final {
         juce::String directory{};
         std::uint8_t countInBeats{};
     };
-    struct StopArrangeRecording final {
-    };
-    std::variant<Status, SetEmergencyMute, SetFeedbackProtection, SetEngineTransitionMute, PreviewMasterGainDb, PrepareTimelineSnapshot, CommitTimelineSnapshot, DiscardTimelineSnapshot, WaitForTimelineIdle, PlayTimeline, PauseTimeline, SetTransportStarting, StopTimeline, SeekTimeline, EnableMidiListening, DisableMidiListening, SetLiveMidiTarget, SendTrackMidi, PanicTrackMidi, SetChannelMix, SetSendLevel, PreviewAutomationValue, SetDeviceBypassed, SetInternalEffectPreviewParams, SetDeviceParameter, GetDeviceStatus, GetDeviceParameters, GetDeviceParameterValueForText, GetDeviceParameterDisplayValue, GetDevicePrograms, GetPluginState, SetPluginState, SetDeviceProgram, OpenPluginEditor, ClosePluginEditor, PreviewSample, PreviewInstrument, StopPreview, StopInstrumentPreview, OpenPluginAudition, OpenRig, CloseRig, OpenRigEditor, CloseRigEditor, StartTakeComparison, SwitchTakeComparisonVariant, StopTakeComparison, RecoverAudioDevice, SetAudioDriver, StartArrangeRecording, StopArrangeRecording> value;
+    struct StopArrangeRecording final {};
+    std::variant<
+        Status, SetEmergencyMute, SetFeedbackProtection, SetEngineTransitionMute,
+        PreviewMasterGainDb, PrepareTimelineSnapshot, CommitTimelineSnapshot,
+        DiscardTimelineSnapshot, WaitForTimelineIdle, PlayTimeline, PauseTimeline,
+        SetTransportStarting, StopTimeline, SeekTimeline, EnableMidiListening, DisableMidiListening,
+        SetLiveMidiTarget, SendTrackMidi, PanicTrackMidi, SetChannelMix, SetSendLevel,
+        PreviewAutomationValue, SetDeviceBypassed, SetInternalEffectPreviewParams,
+        SetDeviceParameter, GetDeviceStatus, GetDeviceParameters, GetDeviceParameterValueForText,
+        GetDeviceParameterDisplayValue, GetDevicePrograms, GetPluginState, SetPluginState,
+        SetDeviceProgram, OpenPluginEditor, ClosePluginEditor, PreviewSample, PreviewInstrument,
+        StopPreview, StopInstrumentPreview, OpenPluginAudition, OpenRig, CloseRig, OpenRigEditor,
+        CloseRigEditor, StartTakeComparison, SwitchTakeComparisonVariant, StopTakeComparison,
+        RecoverAudioDevice, SetAudioDriver, StartArrangeRecording, StopArrangeRecording>
+        value;
 };
 
 struct SidecarCommandEnvelope final {
@@ -494,11 +483,7 @@ struct WireAudioDiagnostics final {
     std::vector<WireInstrumentFault> instrumentFaults{};
 };
 
-enum class WireAudioState {
-    ready,
-    muted,
-    faulted
-};
+enum class WireAudioState { ready, muted, faulted };
 
 struct WireInternalEffectMeter final {
     juce::String deviceId{};
@@ -511,10 +496,7 @@ struct WireMidiDevice final {
     juce::String name{};
 };
 
-enum class WireRecoveryStatus {
-    clean,
-    partial
-};
+enum class WireRecoveryStatus { clean, partial };
 
 struct WireRecordingStatus final {
     bool active{};
@@ -578,12 +560,7 @@ struct WirePluginState final {
     bool bypassed{};
 };
 
-enum class WireRecordingPhase {
-    idle,
-    countingIn,
-    recording,
-    stopping
-};
+enum class WireRecordingPhase { idle, countingIn, recording, stopping };
 
 struct WireTrackMeter final {
     juce::String trackId{};
@@ -593,13 +570,7 @@ struct WireTrackMeter final {
     double rmsRight{};
 };
 
-enum class WireTransportState {
-    stopped,
-    starting,
-    playing,
-    paused,
-    faulted
-};
+enum class WireTransportState { stopped, starting, playing, paused, faulted };
 
 struct SidecarEvent final {
     struct TimelineLoadProgress final {
@@ -721,7 +692,10 @@ struct SidecarEvent final {
         juce::String operation{};
         juce::var details{};
     };
-    std::variant<TimelineLoadProgress, Ready, AudioStatus, AudioMeters, TransportStatus, RecordingComplete, PluginStateChanged, PluginStateFinal, PluginParameterChanged, RigPluginStateChanged, RigPluginStateFinal, Fault> value;
+    std::variant<TimelineLoadProgress, Ready, AudioStatus, AudioMeters, TransportStatus,
+                 RecordingComplete, PluginStateChanged, PluginStateFinal, PluginParameterChanged,
+                 RigPluginStateChanged, RigPluginStateFinal, Fault>
+        value;
 };
 
 struct WireDeviceCapabilities final {
@@ -791,18 +765,12 @@ struct SidecarResponse final {
     struct TransportAccepted final {
         std::uint64_t commandSequence{};
     };
-    struct TimelineAck final {
-    };
-    struct TimelineIdleAck final {
-    };
-    struct MidiAck final {
-    };
-    struct MixAck final {
-    };
-    struct DeviceAck final {
-    };
-    struct RigAck final {
-    };
+    struct TimelineAck final {};
+    struct TimelineIdleAck final {};
+    struct MidiAck final {};
+    struct MixAck final {};
+    struct DeviceAck final {};
+    struct RigAck final {};
     struct DeviceStatus final {
         juce::String name{};
         bool bypassed{};
@@ -822,7 +790,10 @@ struct SidecarResponse final {
     struct DeviceProgramChanged final {
         WirePluginState state{};
     };
-    std::variant<AudioStatus, TransportAccepted, TimelineAck, TimelineIdleAck, MidiAck, MixAck, DeviceAck, RigAck, DeviceStatus, DeviceParameters, DevicePrograms, PluginState, DeviceProgramChanged> value;
+    std::variant<AudioStatus, TransportAccepted, TimelineAck, TimelineIdleAck, MidiAck, MixAck,
+                 DeviceAck, RigAck, DeviceStatus, DeviceParameters, DevicePrograms, PluginState,
+                 DeviceProgramChanged>
+        value;
 };
 
 struct SidecarMessage final {
@@ -841,203 +812,222 @@ struct SidecarMessage final {
 };
 
 [[nodiscard]] bool decodeAudioAccessMode(const juce::var& value, const juce::String& path,
-    AudioAccessMode& output, juce::String& error);
+                                         AudioAccessMode& output, juce::String& error);
 [[nodiscard]] juce::var encodeAudioAccessMode(const AudioAccessMode& value);
 
 [[nodiscard]] bool decodeAudioCallbackWindow(const juce::var& value, const juce::String& path,
-    AudioCallbackWindow& output, juce::String& error);
+                                             AudioCallbackWindow& output, juce::String& error);
 [[nodiscard]] juce::var encodeAudioCallbackWindow(const AudioCallbackWindow& value);
 
 [[nodiscard]] bool decodeAudioChannelInfo(const juce::var& value, const juce::String& path,
-    AudioChannelInfo& output, juce::String& error);
+                                          AudioChannelInfo& output, juce::String& error);
 [[nodiscard]] juce::var encodeAudioChannelInfo(const AudioChannelInfo& value);
 
 [[nodiscard]] bool decodeAudioDeviceInfo(const juce::var& value, const juce::String& path,
-    AudioDeviceInfo& output, juce::String& error);
+                                         AudioDeviceInfo& output, juce::String& error);
 [[nodiscard]] juce::var encodeAudioDeviceInfo(const AudioDeviceInfo& value);
 
 [[nodiscard]] bool decodeAudioDevicePairing(const juce::var& value, const juce::String& path,
-    AudioDevicePairing& output, juce::String& error);
+                                            AudioDevicePairing& output, juce::String& error);
 [[nodiscard]] juce::var encodeAudioDevicePairing(const AudioDevicePairing& value);
 
 [[nodiscard]] bool decodeAudioDiagnosticsRealtime(const juce::var& value, const juce::String& path,
-    AudioDiagnosticsRealtime& output, juce::String& error);
+                                                  AudioDiagnosticsRealtime& output,
+                                                  juce::String& error);
 [[nodiscard]] juce::var encodeAudioDiagnosticsRealtime(const AudioDiagnosticsRealtime& value);
 
 [[nodiscard]] bool decodeAudioDriverInfo(const juce::var& value, const juce::String& path,
-    AudioDriverInfo& output, juce::String& error);
+                                         AudioDriverInfo& output, juce::String& error);
 [[nodiscard]] juce::var encodeAudioDriverInfo(const AudioDriverInfo& value);
 
 [[nodiscard]] bool decodeAudioTrackLoad(const juce::var& value, const juce::String& path,
-    AudioTrackLoad& output, juce::String& error);
+                                        AudioTrackLoad& output, juce::String& error);
 [[nodiscard]] juce::var encodeAudioTrackLoad(const AudioTrackLoad& value);
 
 [[nodiscard]] bool decodeBusAudioMeter(const juce::var& value, const juce::String& path,
-    BusAudioMeter& output, juce::String& error);
+                                       BusAudioMeter& output, juce::String& error);
 [[nodiscard]] juce::var encodeBusAudioMeter(const BusAudioMeter& value);
 
 [[nodiscard]] bool decodeEditorWindowAnchor(const juce::var& value, const juce::String& path,
-    EditorWindowAnchor& output, juce::String& error);
+                                            EditorWindowAnchor& output, juce::String& error);
 [[nodiscard]] juce::var encodeEditorWindowAnchor(const EditorWindowAnchor& value);
 
 [[nodiscard]] bool decodeEffectOwner(const juce::var& value, const juce::String& path,
-    EffectOwner& output, juce::String& error);
+                                     EffectOwner& output, juce::String& error);
 [[nodiscard]] juce::var encodeEffectOwner(const EffectOwner& value);
 
 [[nodiscard]] bool decodeInstrumentPreviewNote(const juce::var& value, const juce::String& path,
-    InstrumentPreviewNote& output, juce::String& error);
+                                               InstrumentPreviewNote& output, juce::String& error);
 [[nodiscard]] juce::var encodeInstrumentPreviewNote(const InstrumentPreviewNote& value);
 
-[[nodiscard]] bool decodeInstrumentPreviewTimeSignature(const juce::var& value, const juce::String& path,
-    InstrumentPreviewTimeSignature& output, juce::String& error);
-[[nodiscard]] juce::var encodeInstrumentPreviewTimeSignature(const InstrumentPreviewTimeSignature& value);
+[[nodiscard]] bool decodeInstrumentPreviewTimeSignature(const juce::var& value,
+                                                        const juce::String& path,
+                                                        InstrumentPreviewTimeSignature& output,
+                                                        juce::String& error);
+[[nodiscard]] juce::var encodeInstrumentPreviewTimeSignature(
+    const InstrumentPreviewTimeSignature& value);
 
-[[nodiscard]] bool decodeInstrumentPreviewDefinition(const juce::var& value, const juce::String& path,
-    InstrumentPreviewDefinition& output, juce::String& error);
+[[nodiscard]] bool decodeInstrumentPreviewDefinition(const juce::var& value,
+                                                     const juce::String& path,
+                                                     InstrumentPreviewDefinition& output,
+                                                     juce::String& error);
 [[nodiscard]] juce::var encodeInstrumentPreviewDefinition(const InstrumentPreviewDefinition& value);
 
 [[nodiscard]] bool decodeOfflineRenderEnvelope(const juce::var& value, const juce::String& path,
-    OfflineRenderEnvelope& output, juce::String& error);
+                                               OfflineRenderEnvelope& output, juce::String& error);
 [[nodiscard]] juce::var encodeOfflineRenderEnvelope(const OfflineRenderEnvelope& value);
 
 [[nodiscard]] bool decodePluginParameterChoice(const juce::var& value, const juce::String& path,
-    PluginParameterChoice& output, juce::String& error);
+                                               PluginParameterChoice& output, juce::String& error);
 [[nodiscard]] juce::var encodePluginParameterChoice(const PluginParameterChoice& value);
 
-[[nodiscard]] bool decodePluginParameterDescription(const juce::var& value, const juce::String& path,
-    PluginParameterDescription& output, juce::String& error);
+[[nodiscard]] bool decodePluginParameterDescription(const juce::var& value,
+                                                    const juce::String& path,
+                                                    PluginParameterDescription& output,
+                                                    juce::String& error);
 [[nodiscard]] juce::var encodePluginParameterDescription(const PluginParameterDescription& value);
 
-[[nodiscard]] bool decodePluginParameterDisplayConversion(const juce::var& value, const juce::String& path,
-    PluginParameterDisplayConversion& output, juce::String& error);
-[[nodiscard]] juce::var encodePluginParameterDisplayConversion(const PluginParameterDisplayConversion& value);
+[[nodiscard]] bool decodePluginParameterDisplayConversion(const juce::var& value,
+                                                          const juce::String& path,
+                                                          PluginParameterDisplayConversion& output,
+                                                          juce::String& error);
+[[nodiscard]] juce::var encodePluginParameterDisplayConversion(
+    const PluginParameterDisplayConversion& value);
 
 [[nodiscard]] bool decodePluginScanErrorDetails(const juce::var& value, const juce::String& path,
-    PluginScanErrorDetails& output, juce::String& error);
+                                                PluginScanErrorDetails& output,
+                                                juce::String& error);
 [[nodiscard]] juce::var encodePluginScanErrorDetails(const PluginScanErrorDetails& value);
 
 [[nodiscard]] bool decodePluginScanMetadata(const juce::var& value, const juce::String& path,
-    PluginScanMetadata& output, juce::String& error);
+                                            PluginScanMetadata& output, juce::String& error);
 [[nodiscard]] juce::var encodePluginScanMetadata(const PluginScanMetadata& value);
 
-[[nodiscard]] bool decodeWireDeviceSidechainCapability(const juce::var& value, const juce::String& path,
-    WireDeviceSidechainCapability& output, juce::String& error);
-[[nodiscard]] juce::var encodeWireDeviceSidechainCapability(const WireDeviceSidechainCapability& value);
+[[nodiscard]] bool decodeWireDeviceSidechainCapability(const juce::var& value,
+                                                       const juce::String& path,
+                                                       WireDeviceSidechainCapability& output,
+                                                       juce::String& error);
+[[nodiscard]] juce::var encodeWireDeviceSidechainCapability(
+    const WireDeviceSidechainCapability& value);
 
 [[nodiscard]] bool decodePluginScanMessage(const juce::var& value, const juce::String& path,
-    PluginScanMessage& output, juce::String& error);
+                                           PluginScanMessage& output, juce::String& error);
 [[nodiscard]] juce::var encodePluginScanMessage(const PluginScanMessage& value);
 
 [[nodiscard]] bool decodeProbeMessage(const juce::var& value, const juce::String& path,
-    ProbeMessage& output, juce::String& error);
+                                      ProbeMessage& output, juce::String& error);
 [[nodiscard]] juce::var encodeProbeMessage(const ProbeMessage& value);
 
 [[nodiscard]] bool decodeRenderMessage(const juce::var& value, const juce::String& path,
-    RenderMessage& output, juce::String& error);
+                                       RenderMessage& output, juce::String& error);
 [[nodiscard]] juce::var encodeRenderMessage(const RenderMessage& value);
 
 [[nodiscard]] bool decodeRuntimeLoadPhase(const juce::var& value, const juce::String& path,
-    RuntimeLoadPhase& output, juce::String& error);
+                                          RuntimeLoadPhase& output, juce::String& error);
 [[nodiscard]] juce::var encodeRuntimeLoadPhase(const RuntimeLoadPhase& value);
 
 [[nodiscard]] bool decodeRuntimeLoadStep(const juce::var& value, const juce::String& path,
-    RuntimeLoadStep& output, juce::String& error);
+                                         RuntimeLoadStep& output, juce::String& error);
 [[nodiscard]] juce::var encodeRuntimeLoadStep(const RuntimeLoadStep& value);
 
 [[nodiscard]] bool decodeTakeComparisonVariant(const juce::var& value, const juce::String& path,
-    TakeComparisonVariant& output, juce::String& error);
+                                               TakeComparisonVariant& output, juce::String& error);
 [[nodiscard]] juce::var encodeTakeComparisonVariant(const TakeComparisonVariant& value);
 
 [[nodiscard]] bool decodeSidecarCommand(const juce::var& value, const juce::String& path,
-    SidecarCommand& output, juce::String& error);
+                                        SidecarCommand& output, juce::String& error);
 [[nodiscard]] juce::var encodeSidecarCommand(const SidecarCommand& value);
 
 [[nodiscard]] bool decodeSidecarCommandEnvelope(const juce::var& value, const juce::String& path,
-    SidecarCommandEnvelope& output, juce::String& error);
+                                                SidecarCommandEnvelope& output,
+                                                juce::String& error);
 [[nodiscard]] juce::var encodeSidecarCommandEnvelope(const SidecarCommandEnvelope& value);
 
 [[nodiscard]] bool decodeSidecarError(const juce::var& value, const juce::String& path,
-    SidecarError& output, juce::String& error);
+                                      SidecarError& output, juce::String& error);
 [[nodiscard]] juce::var encodeSidecarError(const SidecarError& value);
 
 [[nodiscard]] bool decodeWireAudioChannel(const juce::var& value, const juce::String& path,
-    WireAudioChannel& output, juce::String& error);
+                                          WireAudioChannel& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireAudioChannel(const WireAudioChannel& value);
 
 [[nodiscard]] bool decodeWireInstrumentFault(const juce::var& value, const juce::String& path,
-    WireInstrumentFault& output, juce::String& error);
+                                             WireInstrumentFault& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireInstrumentFault(const WireInstrumentFault& value);
 
 [[nodiscard]] bool decodeWireAudioDiagnostics(const juce::var& value, const juce::String& path,
-    WireAudioDiagnostics& output, juce::String& error);
+                                              WireAudioDiagnostics& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireAudioDiagnostics(const WireAudioDiagnostics& value);
 
 [[nodiscard]] bool decodeWireAudioState(const juce::var& value, const juce::String& path,
-    WireAudioState& output, juce::String& error);
+                                        WireAudioState& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireAudioState(const WireAudioState& value);
 
 [[nodiscard]] bool decodeWireInternalEffectMeter(const juce::var& value, const juce::String& path,
-    WireInternalEffectMeter& output, juce::String& error);
+                                                 WireInternalEffectMeter& output,
+                                                 juce::String& error);
 [[nodiscard]] juce::var encodeWireInternalEffectMeter(const WireInternalEffectMeter& value);
 
 [[nodiscard]] bool decodeWireMidiDevice(const juce::var& value, const juce::String& path,
-    WireMidiDevice& output, juce::String& error);
+                                        WireMidiDevice& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireMidiDevice(const WireMidiDevice& value);
 
 [[nodiscard]] bool decodeWireRecoveryStatus(const juce::var& value, const juce::String& path,
-    WireRecoveryStatus& output, juce::String& error);
+                                            WireRecoveryStatus& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireRecoveryStatus(const WireRecoveryStatus& value);
 
 [[nodiscard]] bool decodeWireRecordingStatus(const juce::var& value, const juce::String& path,
-    WireRecordingStatus& output, juce::String& error);
+                                             WireRecordingStatus& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireRecordingStatus(const WireRecordingStatus& value);
 
 [[nodiscard]] bool decodeWireAudioStatus(const juce::var& value, const juce::String& path,
-    WireAudioStatus& output, juce::String& error);
+                                         WireAudioStatus& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireAudioStatus(const WireAudioStatus& value);
 
 [[nodiscard]] bool decodeWirePluginState(const juce::var& value, const juce::String& path,
-    WirePluginState& output, juce::String& error);
+                                         WirePluginState& output, juce::String& error);
 [[nodiscard]] juce::var encodeWirePluginState(const WirePluginState& value);
 
 [[nodiscard]] bool decodeWireRecordingPhase(const juce::var& value, const juce::String& path,
-    WireRecordingPhase& output, juce::String& error);
+                                            WireRecordingPhase& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireRecordingPhase(const WireRecordingPhase& value);
 
 [[nodiscard]] bool decodeWireTrackMeter(const juce::var& value, const juce::String& path,
-    WireTrackMeter& output, juce::String& error);
+                                        WireTrackMeter& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireTrackMeter(const WireTrackMeter& value);
 
 [[nodiscard]] bool decodeWireTransportState(const juce::var& value, const juce::String& path,
-    WireTransportState& output, juce::String& error);
+                                            WireTransportState& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireTransportState(const WireTransportState& value);
 
 [[nodiscard]] bool decodeSidecarEvent(const juce::var& value, const juce::String& path,
-    SidecarEvent& output, juce::String& error);
+                                      SidecarEvent& output, juce::String& error);
 [[nodiscard]] juce::var encodeSidecarEvent(const SidecarEvent& value);
 
 [[nodiscard]] bool decodeWireDeviceCapabilities(const juce::var& value, const juce::String& path,
-    WireDeviceCapabilities& output, juce::String& error);
+                                                WireDeviceCapabilities& output,
+                                                juce::String& error);
 [[nodiscard]] juce::var encodeWireDeviceCapabilities(const WireDeviceCapabilities& value);
 
 [[nodiscard]] bool decodeWireDeviceParameterChoice(const juce::var& value, const juce::String& path,
-    WireDeviceParameterChoice& output, juce::String& error);
+                                                   WireDeviceParameterChoice& output,
+                                                   juce::String& error);
 [[nodiscard]] juce::var encodeWireDeviceParameterChoice(const WireDeviceParameterChoice& value);
 
 [[nodiscard]] bool decodeWireDeviceParameter(const juce::var& value, const juce::String& path,
-    WireDeviceParameter& output, juce::String& error);
+                                             WireDeviceParameter& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireDeviceParameter(const WireDeviceParameter& value);
 
 [[nodiscard]] bool decodeWireDeviceProgram(const juce::var& value, const juce::String& path,
-    WireDeviceProgram& output, juce::String& error);
+                                           WireDeviceProgram& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireDeviceProgram(const WireDeviceProgram& value);
 
 [[nodiscard]] bool decodeSidecarResponse(const juce::var& value, const juce::String& path,
-    SidecarResponse& output, juce::String& error);
+                                         SidecarResponse& output, juce::String& error);
 [[nodiscard]] juce::var encodeSidecarResponse(const SidecarResponse& value);
 
 [[nodiscard]] bool decodeSidecarMessage(const juce::var& value, const juce::String& path,
-    SidecarMessage& output, juce::String& error);
+                                        SidecarMessage& output, juce::String& error);
 [[nodiscard]] juce::var encodeSidecarMessage(const SidecarMessage& value);
 
 }  // namespace riffra::wire

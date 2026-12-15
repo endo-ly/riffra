@@ -16,10 +16,7 @@ struct AutomationInterpolation final {
     double durationSeconds = 0.0;
 };
 
-enum class BusMixParameter {
-    gain,
-    pan
-};
+enum class BusMixParameter { gain, pan };
 
 using DeviceId = juce::String;
 
@@ -29,10 +26,7 @@ using SidechainSendId = juce::String;
 
 using TrackId = juce::String;
 
-enum class TrackMixParameter {
-    volume,
-    pan
-};
+enum class TrackMixParameter { volume, pan };
 
 struct AutomationTarget final {
     struct TrackMix final {
@@ -43,8 +37,7 @@ struct AutomationTarget final {
         juce::String busId{};
         BusMixParameter parameter{};
     };
-    struct MasterGain final {
-    };
+    struct MasterGain final {};
     struct SendLevel final {
         juce::String sendId{};
     };
@@ -55,7 +48,8 @@ struct AutomationTarget final {
         juce::String deviceId{};
         juce::String parameterId{};
     };
-    std::variant<TrackMix, BusMix, MasterGain, SendLevel, SidechainSendLevel, DeviceParameter> value;
+    std::variant<TrackMix, BusMix, MasterGain, SendLevel, SidechainSendLevel, DeviceParameter>
+        value;
 };
 
 struct CaptureTarget final {
@@ -65,17 +59,13 @@ struct CaptureTarget final {
     struct Bus final {
         juce::String id{};
     };
-    struct Master final {
-    };
+    struct Master final {};
     std::variant<Track, Bus, Master> value;
 };
 
 using ClipId = juce::String;
 
-enum class CompressorMode {
-    clean,
-    character
-};
+enum class CompressorMode { clean, character };
 
 struct GraphAutomationPoint final {
     std::uint64_t tick{};
@@ -107,48 +97,33 @@ struct GraphPluginState final {
     bool bypassed{};
 };
 
-enum class ReverbMode {
-    plate,
-    ambient
-};
+enum class ReverbMode { plate, ambient };
 
-enum class SaturatorMode {
-    tape,
-    drive,
-    wavefold
-};
+enum class SaturatorMode { tape, drive, wavefold };
 
 struct InternalEffectType final {
-    struct Eq final {
-    };
+    struct Eq final {};
     struct Compressor final {
         CompressorMode mode{};
     };
-    struct Utility final {
-    };
-    struct TransientShaper final {
-    };
-    struct Filter final {
-    };
-    struct Delay final {
-    };
-    struct Phaser final {
-    };
-    struct Flanger final {
-    };
-    struct Clipper final {
-    };
+    struct Utility final {};
+    struct TransientShaper final {};
+    struct Filter final {};
+    struct Delay final {};
+    struct Phaser final {};
+    struct Flanger final {};
+    struct Clipper final {};
     struct Saturator final {
         SaturatorMode mode{};
     };
-    struct Bitcrusher final {
-    };
+    struct Bitcrusher final {};
     struct Reverb final {
         ReverbMode mode{};
     };
-    struct Chorus final {
-    };
-    std::variant<Eq, Compressor, Utility, TransientShaper, Filter, Delay, Phaser, Flanger, Clipper, Saturator, Bitcrusher, Reverb, Chorus> value;
+    struct Chorus final {};
+    std::variant<Eq, Compressor, Utility, TransientShaper, Filter, Delay, Phaser, Flanger, Clipper,
+                 Saturator, Bitcrusher, Reverb, Chorus>
+        value;
 };
 
 struct GraphEffectDevice final {
@@ -166,16 +141,9 @@ struct GraphEffectDevice final {
     std::variant<Vst3, Internal> value;
 };
 
-enum class MixBusKind {
-    group,
-    return_
-};
+enum class MixBusKind { group, return_ };
 
-enum class PanLaw {
-    equalPower,
-    unityCenterStereo,
-    linearBalance
-};
+enum class PanLaw { equalPower, unityCenterStereo, linearBalance };
 
 struct GraphMixBus final {
     juce::String id{};
@@ -188,10 +156,7 @@ struct GraphMixBus final {
     std::vector<GraphEffectDevice> effects{};
 };
 
-enum class SendPosition {
-    preFader,
-    postFader
-};
+enum class SendPosition { preFader, postFader };
 
 struct Send final {
     juce::String id{};
@@ -223,16 +188,9 @@ struct GraphTickRange final {
     std::uint64_t endTick{};
 };
 
-enum class GraphFadeShape {
-    linear,
-    equalPower,
-    smooth
-};
+enum class GraphFadeShape { linear, equalPower, smooth };
 
-enum class GraphTakeVariant {
-    raw,
-    processed
-};
+enum class GraphTakeVariant { raw, processed };
 
 struct GraphAudioClip final {
     juce::String id{};
@@ -296,11 +254,7 @@ struct GraphInstrument final {
     std::variant<Vst3, Internal> value;
 };
 
-enum class GraphMidiEventKind {
-    controlChange,
-    pitchBend,
-    channelPressure
-};
+enum class GraphMidiEventKind { controlChange, pitchBend, channelPressure };
 
 struct GraphMidiEvent final {
     GraphMidiEventKind kind{};
@@ -318,10 +272,7 @@ struct GraphMidiNote final {
     std::uint8_t channel{};
 };
 
-enum class KeySwitchMode {
-    hold,
-    latch
-};
+enum class KeySwitchMode { hold, latch };
 
 struct InstrumentControlEventKind final {
     struct SustainPedal final {
@@ -355,7 +306,9 @@ struct InstrumentControlEventKind final {
         std::uint8_t number{};
         std::uint8_t value{};
     };
-    std::variant<SustainPedal, PitchBend, ModWheel, Aftertouch, ParameterChange, ParameterRamp, KeySwitch, ControlChange> value;
+    std::variant<SustainPedal, PitchBend, ModWheel, Aftertouch, ParameterChange, ParameterRamp,
+                 KeySwitch, ControlChange>
+        value;
 };
 
 using TimelineTick = std::uint64_t;
@@ -383,10 +336,7 @@ struct GraphMidiInput final {
     std::optional<std::uint8_t> channel{};
 };
 
-enum class GraphTrackKind {
-    audio,
-    instrument
-};
+enum class GraphTrackKind { audio, instrument };
 
 struct GraphTrack final {
     juce::String id{};
@@ -408,10 +358,7 @@ struct GraphTrack final {
     std::vector<GraphMidiClip> midiClips{};
 };
 
-enum class MetronomeSound {
-    beep,
-    wood
-};
+enum class MetronomeSound { beep, wood };
 
 struct TempoChange final {
     std::uint64_t tick{};
@@ -466,10 +413,7 @@ struct OfflineRenderOutput final {
     std::variant<Mixdown, Stems, Capture> value;
 };
 
-enum class RenderMode {
-    offline,
-    realtime
-};
+enum class RenderMode { offline, realtime };
 
 struct OfflineRenderRequest final {
     bool includeEndEvents{};
@@ -499,215 +443,220 @@ struct TimelineSnapshot final {
 };
 
 [[nodiscard]] bool decodeAutomationInterpolation(const juce::var& value, const juce::String& path,
-    AutomationInterpolation& output, juce::String& error);
+                                                 AutomationInterpolation& output,
+                                                 juce::String& error);
 [[nodiscard]] juce::var encodeAutomationInterpolation(const AutomationInterpolation& value);
 
 [[nodiscard]] bool decodeBusMixParameter(const juce::var& value, const juce::String& path,
-    BusMixParameter& output, juce::String& error);
+                                         BusMixParameter& output, juce::String& error);
 [[nodiscard]] juce::var encodeBusMixParameter(const BusMixParameter& value);
 
 [[nodiscard]] bool decodeTrackMixParameter(const juce::var& value, const juce::String& path,
-    TrackMixParameter& output, juce::String& error);
+                                           TrackMixParameter& output, juce::String& error);
 [[nodiscard]] juce::var encodeTrackMixParameter(const TrackMixParameter& value);
 
 [[nodiscard]] bool decodeAutomationTarget(const juce::var& value, const juce::String& path,
-    AutomationTarget& output, juce::String& error);
+                                          AutomationTarget& output, juce::String& error);
 [[nodiscard]] juce::var encodeAutomationTarget(const AutomationTarget& value);
 
 [[nodiscard]] bool decodeCaptureTarget(const juce::var& value, const juce::String& path,
-    CaptureTarget& output, juce::String& error);
+                                       CaptureTarget& output, juce::String& error);
 [[nodiscard]] juce::var encodeCaptureTarget(const CaptureTarget& value);
 
 [[nodiscard]] bool decodeCompressorMode(const juce::var& value, const juce::String& path,
-    CompressorMode& output, juce::String& error);
+                                        CompressorMode& output, juce::String& error);
 [[nodiscard]] juce::var encodeCompressorMode(const CompressorMode& value);
 
 [[nodiscard]] bool decodeGraphAutomationPoint(const juce::var& value, const juce::String& path,
-    GraphAutomationPoint& output, juce::String& error);
+                                              GraphAutomationPoint& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphAutomationPoint(const GraphAutomationPoint& value);
 
 [[nodiscard]] bool decodeGraphAutomationLane(const juce::var& value, const juce::String& path,
-    GraphAutomationLane& output, juce::String& error);
+                                             GraphAutomationLane& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphAutomationLane(const GraphAutomationLane& value);
 
 [[nodiscard]] bool decodeGraphLoopRange(const juce::var& value, const juce::String& path,
-    GraphLoopRange& output, juce::String& error);
+                                        GraphLoopRange& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphLoopRange(const GraphLoopRange& value);
 
 [[nodiscard]] bool decodeGraphMixdown(const juce::var& value, const juce::String& path,
-    GraphMixdown& output, juce::String& error);
+                                      GraphMixdown& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphMixdown(const GraphMixdown& value);
 
 [[nodiscard]] bool decodeGraphPluginState(const juce::var& value, const juce::String& path,
-    GraphPluginState& output, juce::String& error);
+                                          GraphPluginState& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphPluginState(const GraphPluginState& value);
 
 [[nodiscard]] bool decodeReverbMode(const juce::var& value, const juce::String& path,
-    ReverbMode& output, juce::String& error);
+                                    ReverbMode& output, juce::String& error);
 [[nodiscard]] juce::var encodeReverbMode(const ReverbMode& value);
 
 [[nodiscard]] bool decodeSaturatorMode(const juce::var& value, const juce::String& path,
-    SaturatorMode& output, juce::String& error);
+                                       SaturatorMode& output, juce::String& error);
 [[nodiscard]] juce::var encodeSaturatorMode(const SaturatorMode& value);
 
 [[nodiscard]] bool decodeInternalEffectType(const juce::var& value, const juce::String& path,
-    InternalEffectType& output, juce::String& error);
+                                            InternalEffectType& output, juce::String& error);
 [[nodiscard]] juce::var encodeInternalEffectType(const InternalEffectType& value);
 
 [[nodiscard]] bool decodeGraphEffectDevice(const juce::var& value, const juce::String& path,
-    GraphEffectDevice& output, juce::String& error);
+                                           GraphEffectDevice& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphEffectDevice(const GraphEffectDevice& value);
 
 [[nodiscard]] bool decodeMixBusKind(const juce::var& value, const juce::String& path,
-    MixBusKind& output, juce::String& error);
+                                    MixBusKind& output, juce::String& error);
 [[nodiscard]] juce::var encodeMixBusKind(const MixBusKind& value);
 
-[[nodiscard]] bool decodePanLaw(const juce::var& value, const juce::String& path,
-    PanLaw& output, juce::String& error);
+[[nodiscard]] bool decodePanLaw(const juce::var& value, const juce::String& path, PanLaw& output,
+                                juce::String& error);
 [[nodiscard]] juce::var encodePanLaw(const PanLaw& value);
 
 [[nodiscard]] bool decodeGraphMixBus(const juce::var& value, const juce::String& path,
-    GraphMixBus& output, juce::String& error);
+                                     GraphMixBus& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphMixBus(const GraphMixBus& value);
 
 [[nodiscard]] bool decodeSendPosition(const juce::var& value, const juce::String& path,
-    SendPosition& output, juce::String& error);
+                                      SendPosition& output, juce::String& error);
 [[nodiscard]] juce::var encodeSendPosition(const SendPosition& value);
 
-[[nodiscard]] bool decodeSend(const juce::var& value, const juce::String& path,
-    Send& output, juce::String& error);
+[[nodiscard]] bool decodeSend(const juce::var& value, const juce::String& path, Send& output,
+                              juce::String& error);
 [[nodiscard]] juce::var encodeSend(const Send& value);
 
 [[nodiscard]] bool decodeSidechainSend(const juce::var& value, const juce::String& path,
-    SidechainSend& output, juce::String& error);
+                                       SidechainSend& output, juce::String& error);
 [[nodiscard]] juce::var encodeSidechainSend(const SidechainSend& value);
 
 [[nodiscard]] bool decodeGraphMixer(const juce::var& value, const juce::String& path,
-    GraphMixer& output, juce::String& error);
+                                    GraphMixer& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphMixer(const GraphMixer& value);
 
 [[nodiscard]] bool decodeGraphTickRange(const juce::var& value, const juce::String& path,
-    GraphTickRange& output, juce::String& error);
+                                        GraphTickRange& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphTickRange(const GraphTickRange& value);
 
 [[nodiscard]] bool decodeGraphFadeShape(const juce::var& value, const juce::String& path,
-    GraphFadeShape& output, juce::String& error);
+                                        GraphFadeShape& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphFadeShape(const GraphFadeShape& value);
 
 [[nodiscard]] bool decodeGraphTakeVariant(const juce::var& value, const juce::String& path,
-    GraphTakeVariant& output, juce::String& error);
+                                          GraphTakeVariant& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphTakeVariant(const GraphTakeVariant& value);
 
 [[nodiscard]] bool decodeGraphAudioClip(const juce::var& value, const juce::String& path,
-    GraphAudioClip& output, juce::String& error);
+                                        GraphAudioClip& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphAudioClip(const GraphAudioClip& value);
 
 [[nodiscard]] bool decodeGraphAudioInput(const juce::var& value, const juce::String& path,
-    GraphAudioInput& output, juce::String& error);
+                                         GraphAudioInput& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphAudioInput(const GraphAudioInput& value);
 
 [[nodiscard]] bool decodeInstrumentKeyswitch(const juce::var& value, const juce::String& path,
-    InstrumentKeyswitch& output, juce::String& error);
+                                             InstrumentKeyswitch& output, juce::String& error);
 [[nodiscard]] juce::var encodeInstrumentKeyswitch(const InstrumentKeyswitch& value);
 
 [[nodiscard]] bool decodePlayableNotes(const juce::var& value, const juce::String& path,
-    PlayableNotes& output, juce::String& error);
+                                       PlayableNotes& output, juce::String& error);
 [[nodiscard]] juce::var encodePlayableNotes(const PlayableNotes& value);
 
 [[nodiscard]] bool decodeInstrumentMidiSettings(const juce::var& value, const juce::String& path,
-    InstrumentMidiSettings& output, juce::String& error);
+                                                InstrumentMidiSettings& output,
+                                                juce::String& error);
 [[nodiscard]] juce::var encodeInstrumentMidiSettings(const InstrumentMidiSettings& value);
 
 [[nodiscard]] bool decodeGraphInstrument(const juce::var& value, const juce::String& path,
-    GraphInstrument& output, juce::String& error);
+                                         GraphInstrument& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphInstrument(const GraphInstrument& value);
 
 [[nodiscard]] bool decodeGraphMidiEventKind(const juce::var& value, const juce::String& path,
-    GraphMidiEventKind& output, juce::String& error);
+                                            GraphMidiEventKind& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphMidiEventKind(const GraphMidiEventKind& value);
 
 [[nodiscard]] bool decodeGraphMidiEvent(const juce::var& value, const juce::String& path,
-    GraphMidiEvent& output, juce::String& error);
+                                        GraphMidiEvent& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphMidiEvent(const GraphMidiEvent& value);
 
 [[nodiscard]] bool decodeGraphMidiNote(const juce::var& value, const juce::String& path,
-    GraphMidiNote& output, juce::String& error);
+                                       GraphMidiNote& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphMidiNote(const GraphMidiNote& value);
 
 [[nodiscard]] bool decodeKeySwitchMode(const juce::var& value, const juce::String& path,
-    KeySwitchMode& output, juce::String& error);
+                                       KeySwitchMode& output, juce::String& error);
 [[nodiscard]] juce::var encodeKeySwitchMode(const KeySwitchMode& value);
 
-[[nodiscard]] bool decodeInstrumentControlEventKind(const juce::var& value, const juce::String& path,
-    InstrumentControlEventKind& output, juce::String& error);
+[[nodiscard]] bool decodeInstrumentControlEventKind(const juce::var& value,
+                                                    const juce::String& path,
+                                                    InstrumentControlEventKind& output,
+                                                    juce::String& error);
 [[nodiscard]] juce::var encodeInstrumentControlEventKind(const InstrumentControlEventKind& value);
 
 [[nodiscard]] bool decodeInstrumentControlEvent(const juce::var& value, const juce::String& path,
-    InstrumentControlEvent& output, juce::String& error);
+                                                InstrumentControlEvent& output,
+                                                juce::String& error);
 [[nodiscard]] juce::var encodeInstrumentControlEvent(const InstrumentControlEvent& value);
 
 [[nodiscard]] bool decodeGraphMidiClip(const juce::var& value, const juce::String& path,
-    GraphMidiClip& output, juce::String& error);
+                                       GraphMidiClip& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphMidiClip(const GraphMidiClip& value);
 
 [[nodiscard]] bool decodeGraphMidiInput(const juce::var& value, const juce::String& path,
-    GraphMidiInput& output, juce::String& error);
+                                        GraphMidiInput& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphMidiInput(const GraphMidiInput& value);
 
 [[nodiscard]] bool decodeGraphTrackKind(const juce::var& value, const juce::String& path,
-    GraphTrackKind& output, juce::String& error);
+                                        GraphTrackKind& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphTrackKind(const GraphTrackKind& value);
 
 [[nodiscard]] bool decodeGraphTrack(const juce::var& value, const juce::String& path,
-    GraphTrack& output, juce::String& error);
+                                    GraphTrack& output, juce::String& error);
 [[nodiscard]] juce::var encodeGraphTrack(const GraphTrack& value);
 
 [[nodiscard]] bool decodeMetronomeSound(const juce::var& value, const juce::String& path,
-    MetronomeSound& output, juce::String& error);
+                                        MetronomeSound& output, juce::String& error);
 [[nodiscard]] juce::var encodeMetronomeSound(const MetronomeSound& value);
 
 [[nodiscard]] bool decodeTempoChange(const juce::var& value, const juce::String& path,
-    TempoChange& output, juce::String& error);
+                                     TempoChange& output, juce::String& error);
 [[nodiscard]] juce::var encodeTempoChange(const TempoChange& value);
 
 [[nodiscard]] bool decodeTimeSignatureChange(const juce::var& value, const juce::String& path,
-    TimeSignatureChange& output, juce::String& error);
+                                             TimeSignatureChange& output, juce::String& error);
 [[nodiscard]] juce::var encodeTimeSignatureChange(const TimeSignatureChange& value);
 
 [[nodiscard]] bool decodeProjectTimebase(const juce::var& value, const juce::String& path,
-    ProjectTimebase& output, juce::String& error);
+                                         ProjectTimebase& output, juce::String& error);
 [[nodiscard]] juce::var encodeProjectTimebase(const ProjectTimebase& value);
 
 [[nodiscard]] bool decodeExecutionGraph(const juce::var& value, const juce::String& path,
-    ExecutionGraph& output, juce::String& error);
+                                        ExecutionGraph& output, juce::String& error);
 [[nodiscard]] juce::var encodeExecutionGraph(const ExecutionGraph& value);
 
 [[nodiscard]] bool decodeOfflineCaptureOutput(const juce::var& value, const juce::String& path,
-    OfflineCaptureOutput& output, juce::String& error);
+                                              OfflineCaptureOutput& output, juce::String& error);
 [[nodiscard]] juce::var encodeOfflineCaptureOutput(const OfflineCaptureOutput& value);
 
 [[nodiscard]] bool decodeOfflineStemOutput(const juce::var& value, const juce::String& path,
-    OfflineStemOutput& output, juce::String& error);
+                                           OfflineStemOutput& output, juce::String& error);
 [[nodiscard]] juce::var encodeOfflineStemOutput(const OfflineStemOutput& value);
 
 [[nodiscard]] bool decodeOfflineRenderOutput(const juce::var& value, const juce::String& path,
-    OfflineRenderOutput& output, juce::String& error);
+                                             OfflineRenderOutput& output, juce::String& error);
 [[nodiscard]] juce::var encodeOfflineRenderOutput(const OfflineRenderOutput& value);
 
 [[nodiscard]] bool decodeRenderMode(const juce::var& value, const juce::String& path,
-    RenderMode& output, juce::String& error);
+                                    RenderMode& output, juce::String& error);
 [[nodiscard]] juce::var encodeRenderMode(const RenderMode& value);
 
 [[nodiscard]] bool decodeOfflineRenderRequest(const juce::var& value, const juce::String& path,
-    OfflineRenderRequest& output, juce::String& error);
+                                              OfflineRenderRequest& output, juce::String& error);
 [[nodiscard]] juce::var encodeOfflineRenderRequest(const OfflineRenderRequest& value);
 
 [[nodiscard]] bool decodeRigProjection(const juce::var& value, const juce::String& path,
-    RigProjection& output, juce::String& error);
+                                       RigProjection& output, juce::String& error);
 [[nodiscard]] juce::var encodeRigProjection(const RigProjection& value);
 
 [[nodiscard]] bool decodeTimelineSnapshot(const juce::var& value, const juce::String& path,
-    TimelineSnapshot& output, juce::String& error);
+                                          TimelineSnapshot& output, juce::String& error);
 [[nodiscard]] juce::var encodeTimelineSnapshot(const TimelineSnapshot& value);
 
 }  // namespace riffra::wire

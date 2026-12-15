@@ -104,8 +104,8 @@ inline juce::String elementPath(const juce::String& path, const int index) {
 }
 
 template <typename T>
-[[nodiscard]] bool decodeUnsignedValue(const juce::var& value, const juce::String& path,
-                                       T& output, juce::String& error) {
+[[nodiscard]] bool decodeUnsignedValue(const juce::var& value, const juce::String& path, T& output,
+                                       juce::String& error) {
     if (!value.isInt() && !value.isInt64()) return fail(error, path, "expected integer");
     const auto numeric = static_cast<juce::int64>(value);
     if (numeric < 0) return fail(error, path, "integer must be non-negative");
@@ -117,8 +117,8 @@ template <typename T>
 }
 
 template <typename T>
-[[nodiscard]] bool decodeSignedValue(const juce::var& value, const juce::String& path,
-                                     T& output, juce::String& error) {
+[[nodiscard]] bool decodeSignedValue(const juce::var& value, const juce::String& path, T& output,
+                                     juce::String& error) {
     if (!value.isInt() && !value.isInt64()) return fail(error, path, "expected integer");
     const auto numeric = static_cast<juce::int64>(value);
     if (numeric < static_cast<juce::int64>(std::numeric_limits<T>::min()) ||
