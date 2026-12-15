@@ -51,6 +51,24 @@ TEST(BitcrusherProcessorTest, DoesNotDependOnTheBlockSize) {
     EXPECT_LT(test::maximumDifference(fineOutput, coarseOutput), 1.0e-5);
 }
 
+TEST(BitcrusherProcessorTest, QuantizesSymmetrically) {
+    // Arrange
+    const auto values = test::valuesWith(kType, {{"rate_hz", 44100.0}, {"bits", 4.0}});
+    auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize, values);
+    const auto input = test::sine(kLength, kSampleRate, 1000.0, 0.5);
+
+    // Act
+    const auto output = test::render(*effect, input, 256);
+
+    // Assert: rounding leaves no DC, and the two peaks share one grid step.
+    const auto begin = static_cast<std::ptrdiff_t>(kSteadyBegin);
+    const std::vector<float> steady(output.left.begin() + begin, output.left.end());
+    const auto peak = *std::max_element(steady.begin(), steady.end());
+    const auto trough = *std::min_element(steady.begin(), steady.end());
+    EXPECT_LT(std::abs(test::meanValue(steady)), 1.0e-4);
+    EXPECT_LT(std::abs(static_cast<double>(peak) + trough), 1.0 / 16.0);
+}
+
 TEST(BitcrusherProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {
     const auto values = test::valuesWith(kType, {{"rate_hz", 8000.0}, {"bits", 6.0}});
     const auto input = test::sine(4096, kSampleRate, 1000.0, 0.5);

@@ -494,10 +494,11 @@ bool prepareTrackClips(const TrackSpec& spec, const PreparedTimeline& prepared,
                          clipSpec.durationSampleRate));
         clip->fadeShape = static_cast<int>(clipSpec.fadeShape);
         clip->gain = juce::Decibels::decibelsToGain(static_cast<float>(clipSpec.gainDb));
+        // Clip pan is a linear balance around a unity centre; an equal-power law
+        // would make every centred clip 3 dB quieter than the Score states.
         clip->pan = static_cast<float>(clipSpec.pan);
-        const auto panAngle = (clip->pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
-        clip->leftGain = clip->gain * std::cos(panAngle);
-        clip->rightGain = clip->gain * std::sin(panAngle);
+        clip->leftGain = clip->gain * (clip->pan > 0.0f ? 1.0f - clip->pan : 1.0f);
+        clip->rightGain = clip->gain * (clip->pan < 0.0f ? 1.0f + clip->pan : 1.0f);
         clip->loop = clipSpec.loopEnabled;
         clip->muted = clipSpec.muted;
         if (!sources.offline) {

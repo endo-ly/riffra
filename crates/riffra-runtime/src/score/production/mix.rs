@@ -459,9 +459,19 @@ fn target(value: &Value, path: &str) -> Result<AutomationTarget> {
             }
             let send_path = format!("{path}.send");
             let send = &value["send"];
-            fields(send, &["instrument", "bus"], &send_path)?;
+            fields(send, &["instrument", "kit", "bus"], &send_path)?;
+            let owner = match (send.get("instrument"), send.get("kit")) {
+                (Some(_), None) => text(send, "instrument", &send_path)?,
+                (None, Some(_)) => text(send, "kit", &send_path)?,
+                _ => {
+                    return Err(Error::new(
+                        send_path,
+                        "write exactly one of instrument or kit",
+                    ));
+                }
+            };
             AutomationTarget::Send {
-                instrument: text(send, "instrument", &send_path)?,
+                instrument: owner,
                 bus: text(send, "bus", &send_path)?,
             }
         }

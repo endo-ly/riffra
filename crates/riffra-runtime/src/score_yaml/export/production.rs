@@ -1087,7 +1087,10 @@ fn automation_target(
                 );
                 return None;
             };
-            json!({"send": {"instrument": instrument, "bus": bus}})
+            json!({"send": match super::kit_of(export, &send.track_id) {
+                Some(kit) => json!({"kit": kit, "bus": bus}),
+                None => json!({"instrument": instrument, "bus": bus}),
+            }})
         }
         AutomationTarget::SidechainSendLevel { sidechain_send_id } => {
             let Some(send) = export

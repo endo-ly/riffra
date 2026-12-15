@@ -317,6 +317,29 @@ inline void place(const StereoBuffer& source, StereoBuffer& destination, const s
     return samples.empty() ? 0.0 : total / static_cast<double>(samples.size());
 }
 
+/// Root mean square of one range of a channel.
+[[nodiscard]] inline double rootMeanSquare(const std::vector<float>& samples,
+                                           const std::size_t begin, const std::size_t end) {
+    auto power = 0.0;
+    const auto last = std::min(end, samples.size());
+    for (auto index = begin; index < last; ++index) {
+        const auto value = static_cast<double>(samples[index]);
+        power += value * value;
+    }
+    const auto count = last > begin ? last - begin : 0;
+    return count > 0 ? std::sqrt(power / static_cast<double>(count)) : 0.0;
+}
+
+/// Largest absolute sample of one range of a channel.
+[[nodiscard]] inline double peakBetween(const std::vector<float>& samples, const std::size_t begin,
+                                        const std::size_t end) {
+    auto peak = 0.0;
+    const auto last = std::min(end, samples.size());
+    for (auto index = begin; index < last; ++index)
+        peak = std::max(peak, std::abs(static_cast<double>(samples[index])));
+    return peak;
+}
+
 /// Sine magnitude at `hz` over `[begin, end)`.
 [[nodiscard]] inline double magnitudeAt(const std::vector<float>& samples, const double sampleRate,
                                         const double hz, const std::size_t begin,
@@ -355,12 +378,8 @@ inline void place(const StereoBuffer& source, StereoBuffer& destination, const s
     return 20.0 * std::log10(std::max(rendered, 1.0e-12) / std::max(source, 1.0e-12));
 }
 
-/// Applies a 24 dB/oct Butterworth high pass to one channel in place.
-inline void applyHighPass(std::vector<float>& samples, const double sampleRate, const double hz) {
-    std::array<SvfStage, 2> stages;
-    for (auto& stage : stages) stage.prepare();
-    stages[0].snapTo(makeHighPass(hz, sampleRate, 0.54119610));
-    stages[1].snapTo(makeHighPass(hz, sampleRate, 1.30656296));
+/// Applies a prepared 24 dB/oct Butterworth filter chain to one channel in place.
+inline void applyFilter(std::vector<float>& samples, std::array<SvfStage, 2>& stages) {
     for (auto& value : samples) {
         auto sample = static_cast<double>(value);
         for (auto& stage : stages) {
@@ -369,6 +388,24 @@ inline void applyHighPass(std::vector<float>& samples, const double sampleRate, 
         }
         value = static_cast<float>(sample);
     }
+}
+
+/// Applies a 24 dB/oct Butterworth high pass to one channel in place.
+inline void applyHighPass(std::vector<float>& samples, const double sampleRate, const double hz) {
+    std::array<SvfStage, 2> stages;
+    for (auto& stage : stages) stage.prepare();
+    stages[0].snapTo(makeHighPass(hz, sampleRate, kButterworthFirstQ));
+    stages[1].snapTo(makeHighPass(hz, sampleRate, kButterworthSecondQ));
+    applyFilter(samples, stages);
+}
+
+/// Applies a 24 dB/oct Butterworth low pass to one channel in place.
+inline void applyLowPass(std::vector<float>& samples, const double sampleRate, const double hz) {
+    std::array<SvfStage, 2> stages;
+    for (auto& stage : stages) stage.prepare();
+    stages[0].snapTo(makeLowPass(hz, sampleRate, kButterworthFirstQ));
+    stages[1].snapTo(makeLowPass(hz, sampleRate, kButterworthSecondQ));
+    applyFilter(samples, stages);
 }
 
 /// Peak of the residual above `hz` inside `[begin, end)`.

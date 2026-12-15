@@ -72,17 +72,24 @@ AudibleChange audibleChange(const InternalEffectTypeSpec& type) {
     return {};
 }
 
-/// Input for the switching tests: anti-phase for `utility`, near full scale
-/// for `saturator:drive`, whose wet signal stays within 0.01 of the dry input
-/// at half scale.
+/// Input for the switching tests: anti-phase for `utility`, one tone at half
+/// scale for every other effect.
 StereoBuffer switchingInput(const InternalEffectTypeSpec& type, const std::size_t length) {
     if (type.kind == InternalEffectKindSpec::utility)
         return test::antiPhaseSine(length, kSampleRate, 1000.0, 0.5);
-    const auto amplitude =
-        type.kind == InternalEffectKindSpec::saturator && type.mode == InternalEffectModeSpec::drive
-            ? 0.99
-            : 0.5;
-    return test::sine(length, kSampleRate, 1000.0, amplitude);
+    return test::sine(length, kSampleRate, 1000.0, 0.5);
+}
+
+/// Settings away from the defaults that engage each effect's audible stage.
+std::vector<double> characterValues(const InternalEffectTypeSpec& type) {
+    switch (type.kind) {
+        case InternalEffectKindSpec::bitcrusher:
+            return test::valuesWith(type, {{"bits", 4.0}});
+        default: {
+            const auto change = audibleChange(type);
+            return test::valuesWith(type, {{change.id.c_str(), change.value}});
+        }
+    }
 }
 
 /// Steady output of one catalog entry over the whole input.
@@ -168,6 +175,17 @@ TEST(InternalEffectSmokeTest, AccumulatesNoDcOffset) {
         const auto symmetric =
             test::render(*effect, test::sine(4800, kSampleRate, 1000.0, 0.5), 256);
         // The residual is the 2f ripple of the gain envelope, far below -60 dBFS.
+        EXPECT_LT(std::abs(test::meanValue(symmetric.left)), 1.0e-3);
+    }
+}
+
+TEST(InternalEffectSmokeTest, AccumulatesNoDcOffsetAwayFromTheDefaults) {
+    for (const auto& type : effectTypes()) {
+        SCOPED_TRACE(test::effectName(type));
+        auto effect =
+            test::makeRuntime(type, kSampleRate, kMaximumBlockSize, characterValues(type));
+        const auto symmetric =
+            test::render(*effect, test::sine(48'000, kSampleRate, 1000.0, 0.5), 256);
         EXPECT_LT(std::abs(test::meanValue(symmetric.left)), 1.0e-3);
     }
 }
@@ -268,7 +286,9 @@ TEST(InternalEffectSmokeTest, SmoothsAnAudibleParameterChange) {
         const auto afterDb = test::decibels(test::residualPeakAbove(
             output.left, kSampleRate, 4000.0, kChangeSample + kTransitionSamples,
             kChangeSample + kTransitionSamples + kSteadySamples));
-        EXPECT_LE(transitionDb, std::max(-40.0, std::max(beforeDb, afterDb) + 1.0));
+        EXPECT_LE(transitionDb, std::max(-40.0, std::max(beforeDb, afterDb) + 1.0))
+            << "before " << beforeDb << " dB, transition " << transitionDb << " dB, after "
+            << afterDb << " dB";
     }
 }
 

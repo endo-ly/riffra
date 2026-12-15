@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -9,6 +10,8 @@
 
 namespace riffra::effects {
 namespace {
+
+using test::StereoBuffer;
 
 constexpr double kSampleRate = 48'000.0;
 constexpr int kMaximumBlockSize = 512;
@@ -45,6 +48,61 @@ TEST(CharacterCompressorProcessorTest, PawClawChangesTheTransientResponse) {
     const auto pawedOutput = test::render(*pawed, input, 256);
 
     EXPECT_GT(test::maximumDifference(clawedOutput, pawedOutput), 0.01);
+}
+
+TEST(CharacterCompressorProcessorTest, KeepsTheStaticCurveMonotonic) {
+    // Arrange: one second per step leaves the envelope settled; the second
+    // half of each step is measured.
+    constexpr std::size_t kStepSamples = 48'000;
+    constexpr std::size_t kSettled = kStepSamples / 2;
+    const std::array<double, 9> levels{-40.0, -35.0, -30.0, -25.0, -20.0, -15.0, -10.0, -5.0, 0.0};
+    StereoBuffer input(kStepSamples * levels.size());
+    for (std::size_t step = 0; step < levels.size(); ++step)
+        test::place(
+            test::sine(kStepSamples, kSampleRate, 1000.0, std::pow(10.0, levels[step] / 20.0)),
+            input, step * kStepSamples);
+    const auto levelOf = [&](const std::vector<float>& samples, const std::size_t step) {
+        const auto begin = step * kStepSamples + kSettled;
+        const auto end = (step + 1) * kStepSamples;
+        return 20.0 * std::log10(std::max(test::rootMeanSquare(samples, begin, end), 1.0e-12));
+    };
+
+    for (const auto pressure : {0.0, 35.0, 85.0, 100.0})
+        for (const auto mewiness : {0.0, 50.0, 100.0})
+            for (const auto pawClaw : {-100.0, 0.0, 100.0}) {
+                SCOPED_TRACE(pressure);
+                SCOPED_TRACE(mewiness);
+                SCOPED_TRACE(pawClaw);
+                auto effect = test::makeRuntime(kType, kSampleRate, kMaximumBlockSize,
+                                                test::valuesWith(kType, {{"pressure", pressure},
+                                                                         {"mewiness", mewiness},
+                                                                         {"paw_claw", pawClaw}}));
+
+                // Act
+                const auto output = test::render(*effect, input, 256);
+
+                // Assert: a louder step never comes out quieter.
+                for (std::size_t step = 1; step < levels.size(); ++step)
+                    EXPECT_GE(levelOf(output.left, step), levelOf(output.left, step - 1) - 0.1)
+                        << levels[step] << " dBFS";
+            }
+
+    // A fast release pulls the coefficient up between cycles the most, so it
+    // is the hardest case for the ratio limit.
+    {
+        SCOPED_TRACE("speed 100");
+        auto effect = test::makeRuntime(
+            kType, kSampleRate, kMaximumBlockSize,
+            test::valuesWith(kType, {{"pressure", 100.0}, {"mewiness", 50.0}, {"speed", 100.0}}));
+
+        // Act
+        const auto output = test::render(*effect, input, 256);
+
+        // Assert
+        for (std::size_t step = 1; step < levels.size(); ++step)
+            EXPECT_GE(levelOf(output.left, step), levelOf(output.left, step - 1) - 0.1)
+                << levels[step] << " dBFS";
+    }
 }
 
 TEST(CharacterCompressorProcessorTest, MatchesAnOfflineRenderAfterAdvanceSilence) {

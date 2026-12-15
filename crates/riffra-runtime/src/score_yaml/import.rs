@@ -4565,9 +4565,8 @@ fn inspect_definition(sonalloy: &Path, definition: &Path) -> Result<Value, Strin
         .output()
         .map_err(|error| format!("instrument inspection could not start: {error}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "instrument inspection failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+        return Err(crate::instrument::format_sonalloy_failure(
+            "inspect", &output,
         ));
     }
     serde_json::from_slice(&output.stdout)
@@ -5969,7 +5968,7 @@ mod tests {
             },
             "buses":{"rhythm":{"kind":"group"},"room":{"kind":"return"}},
             "automation":[
-                {"target":{"send":{"instrument":"drums","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-20}]},
+                {"target":{"send":{"kit":"drums","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-20}]},
                 {"target":{"send":{"instrument":"kit:lead","bus":"room"}},"section":"verse","points":[{"at":{"bar":1,"step":1},"value":-18}]}
             ]
         }
@@ -6084,6 +6083,50 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The Kit Send Score with one automation target replaced.
+    fn kit_send_target(target: &str) -> String {
+        const KIT_TARGET: &str = r#"{"send":{"kit":"drums","bus":"room"}}"#;
+        assert!(
+            KIT_SEND.contains(KIT_TARGET),
+            "the fixture carries a kit send target"
+        );
+        KIT_SEND.replace(KIT_TARGET, &format!(r#"{{"send":{target}}}"#))
+    }
+
+    #[test]
+    fn kit_and_instrument_send_targets_describe_the_same_lane() {
+        // Arrange
+        let kit = score::compile(&kit_send_target(r#"{"kit":"drums","bus":"room"}"#))
+            .expect("kit send compiles");
+        let instrument = score::compile(&kit_send_target(r#"{"instrument":"drums","bus":"room"}"#))
+            .expect("instrument send compiles");
+
+        // Act
+        let kit_target = &kit.mix.as_ref().unwrap().automation[0].target;
+        let instrument_target = &instrument.mix.as_ref().unwrap().automation[0].target;
+
+        // Assert
+        assert_eq!(kit_target, instrument_target);
+    }
+
+    #[test]
+    fn send_targets_reject_an_ambiguous_or_missing_owner() {
+        for (target, message) in [
+            (
+                r#"{"instrument":"drums","kit":"drums","bus":"room"}"#,
+                "write exactly one of instrument or kit",
+            ),
+            (
+                r#"{"bus":"room"}"#,
+                "write exactly one of instrument or kit",
+            ),
+        ] {
+            let error = score::compile(&kit_send_target(target)).unwrap_err();
+            assert_eq!(error.path, "mix.automation[0].target.send");
+            assert_eq!(error.message, message);
+        }
     }
 
     #[test]

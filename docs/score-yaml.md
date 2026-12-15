@@ -480,7 +480,7 @@ sections:
         }
 ```
 
-- `audio_clips[]` は `id`（セクション内一意）、`instrument`（`audio: true` の楽器）、`file`（Score 相対パス、上位ディレクトリ参照やシンボリックリンクによる曲フォルダ外参照は不可）、`at` を必須とし、`offset_seconds`（既定 0）、`duration_seconds`（省略時は残り全体）、`gain_db`（既定 0）、`pan`（既定 0）、`fade_in_seconds` / `fade_out_seconds`（既定 0）を任意に持つ。
+- `audio_clips[]` は `id`（セクション内一意）、`instrument`（`audio: true` の楽器）、`file`（Score 相対パス、上位ディレクトリ参照やシンボリックリンクによる曲フォルダ外参照は不可）、`at` を必須とし、`offset_seconds`（既定 0）、`duration_seconds`（省略時は残り全体）、`gain_db`（既定 0）、`pan`（既定 0、線形バランスで中央 0 dB）、`fade_in_seconds` / `fade_out_seconds`（既定 0）を任意に持つ。
 - クリップはセクションの全出現へ配置し、`at` は音楽位置、再生時間・ソースオフセット・フェードは実時間で扱う。ソース範囲外・ゼロ長・負値・長さを超えるフェードはエラー。セクション終端を超えて残るクリップは許可する。
 
 ### 6.4 テンポ変更 (`time_changes`)・位置と長さ
@@ -738,16 +738,16 @@ mix:
 
 ### 9.2 オートメーション (`mix.automation`)
 
-| 対象               | YAML `target` の例                                                 | 種別                 |
-| ------------------ | ------------------------------------------------------------------ | -------------------- |
-| トラック音量・パン | `{instrument: bass, parameter: volume}` / `pan`                    | `TrackMix`           |
-| キット音量・パン   | `{kit: drums, parameter: volume}`                                  | `TrackMix`           |
-| バス音量・パン     | `{bus: rhythm, parameter: gain}` / `pan`                           | `BusMix`             |
-| マスターゲイン     | `{master: true, parameter: gain}`                                  | `MasterGain`         |
-| センド量           | `{send: {instrument: bass, bus: room}}`                            | `SendLevel`          |
-| サイドチェイン量   | `{sidechain: {from: drums, to: {instrument: bass, effect: duck}}}` | `SidechainSendLevel` |
-| エフェクト         | `{effect: {instrument: bass, id: eq}, parameter: Mix}`             | `DeviceParameter`    |
-| VST3 楽器本体      | `{source: bass, parameter: Cutoff}`                                | `DeviceParameter`    |
+| 対象               | YAML `target` の例                                                          | 種別                 |
+| ------------------ | --------------------------------------------------------------------------- | -------------------- |
+| トラック音量・パン | `{instrument: bass, parameter: volume}` / `pan`                             | `TrackMix`           |
+| キット音量・パン   | `{kit: drums, parameter: volume}`                                           | `TrackMix`           |
+| バス音量・パン     | `{bus: rhythm, parameter: gain}` / `pan`                                    | `BusMix`             |
+| マスターゲイン     | `{master: true, parameter: gain}`                                           | `MasterGain`         |
+| センド量           | `{send: {instrument: bass, bus: room}}` / `{send: {kit: drums, bus: room}}` | `SendLevel`          |
+| サイドチェイン量   | `{sidechain: {from: drums, to: {instrument: bass, effect: duck}}}`          | `SidechainSendLevel` |
+| エフェクト         | `{effect: {instrument: bass, id: eq}, parameter: Mix}`                      | `DeviceParameter`    |
+| VST3 楽器本体      | `{source: bass, parameter: Cutoff}`                                         | `DeviceParameter`    |
 
 ```yaml
 mix:

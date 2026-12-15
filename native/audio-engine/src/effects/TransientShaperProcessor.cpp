@@ -17,8 +17,10 @@ constexpr double kAttackReleaseSeconds = 0.020;
 /// Attack time both sustain envelopes share, and release time of the short one.
 constexpr double kSustainAttackSeconds = 0.005;
 constexpr double kSustainFastReleaseSeconds = 0.035;
-/// Slowing of the detector gain, in seconds.
-constexpr double kGainSmoothingSeconds = 0.0005;
+/// Slowing of the detector gain, in seconds. Fast enough that an onset removes
+/// the sustain boost within its first few milliseconds, and the envelopes keep
+/// the target itself smooth.
+constexpr double kGainSmoothingSeconds = 0.00025;
 /// Level at which a detector reading counts as silence.
 constexpr double kLevelFloorDb = -100.0;
 /// Maximum gain one pair may contribute.
@@ -28,6 +30,8 @@ constexpr double kDeltaScale = 1.5;
 /// Limits of the summed gain.
 constexpr double kMinimumGainDb = -24.0;
 constexpr double kMaximumGainDb = 24.0;
+/// Rise of the attack pair, in dB, over which the sustain gain fades out at an onset.
+constexpr double kOnsetSuppressionDb = 3.0;
 /// Boost gate knee of the sustain pair, in dBFS.
 constexpr double kBoostGateFloorDb = -70.0;
 constexpr double kBoostGateWidthDb = 15.0;
@@ -158,8 +162,10 @@ double TransientShaperProcessor::gainTargetDb(const double attackLevel, const do
         gate = std::clamp((sustainFastDb - kBoostGateFloorDb) / kBoostGateWidthDb, 0.0, 1.0);
     else if (sustainAmount < 0.0)
         gate = std::clamp((sustainFastDb - kCutGateFloorDb) / kCutGateWidthDb, 0.0, 1.0);
-    const auto sustainGain =
-        sustainAmount * std::min(deltaSustain * kDeltaScale, kMaximumDeltaGainDb) * gate;
+    const auto onset = std::clamp(deltaAttack / kOnsetSuppressionDb, 0.0, 1.0);
+    const auto sustainGain = sustainAmount *
+                             std::min(deltaSustain * kDeltaScale, kMaximumDeltaGainDb) * gate *
+                             (1.0 - onset);
     return std::clamp(attackGain + sustainGain, kMinimumGainDb, kMaximumGainDb);
 }
 

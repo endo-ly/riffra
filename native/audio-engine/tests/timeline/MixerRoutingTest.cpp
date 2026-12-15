@@ -180,7 +180,7 @@ TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateM
         }
 
         // Assert: all dry and parallel paths arrive together, once.
-        const auto signal = 0.25f / std::sqrt(2.0f);
+        const auto signal = 0.25f;
         const auto expected = signal * (masterBypassed ? 0.75f : 0.375f);
         EXPECT_NEAR(output.getSample(0, 500 + latency - 1), 0.0f, 0.0001f);
         EXPECT_NEAR(output.getSample(0, 500 + latency), expected, 0.002f);
@@ -335,7 +335,7 @@ TEST(MixerRoutingTest, AppliesMuteAndAdditiveSoloToDryAndParallelPaths) {
         engine.mix(output.getArrayOfWritePointers(), 2, 704);
 
         // Assert
-        EXPECT_NEAR(output.getSample(0, 532), 0.25f / std::sqrt(2.0f) * testCase.expected, 0.002f);
+        EXPECT_NEAR(output.getSample(0, 532), 0.25f * testCase.expected, 0.002f);
     }
     for (const auto position : {SendPositionSpec::preFader, SendPositionSpec::postFader}) {
         auto candidate = snapshot;
@@ -351,7 +351,7 @@ TEST(MixerRoutingTest, AppliesMuteAndAdditiveSoloToDryAndParallelPaths) {
         output.clear();
         engine.mix(output.getArrayOfWritePointers(), 2, 704);
         const auto expected = position == SendPositionSpec::preFader ? 1.0f : 0.5f;
-        EXPECT_NEAR(output.getSample(0, 532), 0.25f / std::sqrt(2.0f) * expected, 0.002f);
+        EXPECT_NEAR(output.getSample(0, 532), 0.25f * expected, 0.002f);
     }
 }
 
@@ -556,7 +556,7 @@ TEST(MixerRoutingTest, AppliesSidechainSendLevelPositionMuteAndSolo) {
     ASSERT_TRUE(writePcmWave(source, 48'000, 1, 128, 8'192));
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    const auto kContent = 0.25f / std::sqrt(2.0f);
+    const auto kContent = 0.25f;
 
     struct Case {
         const char* name;
@@ -632,7 +632,7 @@ TEST(MixerRoutingTest, SidechainSendLevelFollowsAutomationInRealtimeAndOffline) 
     ASSERT_TRUE(writePcmWave(source, 48'000, 1, 128, 8'192));
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    const auto kContent = 0.25f / std::sqrt(2.0f);
+    const auto kContent = 0.25f;
     auto snapshot = makeTestSnapshot();
     auto audio = makeAudioTrack("track:source");
     audio.panLaw = "unityCenterStereo";
@@ -740,7 +740,7 @@ TEST(MixerRoutingTest, OverridesSidechainSendLevelControlOnThePreparedRoute) {
     ASSERT_TRUE(writePcmWave(source, 48'000, 1, 128, 8'192));
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    const auto kContent = 0.25f / std::sqrt(2.0f);
+    const auto kContent = 0.25f;
     auto snapshot = makeTestSnapshot();
     auto audio = makeAudioTrack("track:source");
     audio.panLaw = "unityCenterStereo";
