@@ -1,11 +1,11 @@
-use crate::api::output::{
+use crate::output::{
     DeviceSidechainCapability, PluginRole, PluginScanState, ScanIssue, ScanReport,
 };
-pub(crate) use crate::audio::wire::{
+pub use crate::scan_protocol::{
     PluginParameterDescription as ParameterInfo,
     PluginParameterDisplayConversion as DisplayConversion,
 };
-use crate::audio::wire::{PluginScanMessage, PluginScanMetadata};
+use crate::scan_protocol::{PluginScanMessage, PluginScanMetadata};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::io::Read;
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 const SCANNER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Probes a plugin's Mono and Stereo auxiliary layouts in the isolated scanner.
-pub(crate) fn probe_sidechain_capability(
+pub fn probe_sidechain_capability(
     scanner: &Path,
     plugin_path: &Path,
 ) -> Result<DeviceSidechainCapability, String> {
@@ -49,7 +49,7 @@ pub(crate) fn probe_sidechain_capability(
 }
 
 fn run_scanner(scanner: &Path, args: &[&OsStr], operation: &str) -> Result<Vec<u8>, String> {
-    let mut child = crate::process::sidecar_command(scanner)
+    let mut child = riffra_host::sidecar_command(scanner)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -113,21 +113,21 @@ fn run_scanner(scanner: &Path, args: &[&OsStr], operation: &str) -> Result<Vec<u
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct DisplayRequest {
-    pub(crate) name: String,
-    pub(crate) index: Option<u32>,
-    pub(crate) display: String,
+pub struct DisplayRequest {
+    pub name: String,
+    pub index: Option<u32>,
+    pub display: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ParameterDescription {
-    pub(crate) parameters: Vec<ParameterInfo>,
-    pub(crate) parameter_values: Vec<f32>,
+pub struct ParameterDescription {
+    pub parameters: Vec<ParameterInfo>,
+    pub parameter_values: Vec<f32>,
     /// Plugin state after the requested values were applied and processed.
     #[serde(default)]
-    pub(crate) state_data: Option<String>,
-    pub(crate) conversions: Vec<Vec<DisplayConversion>>,
+    pub state_data: Option<String>,
+    pub conversions: Vec<Vec<DisplayConversion>>,
 }
 
 struct TemporaryRequest(std::path::PathBuf);
@@ -138,7 +138,7 @@ impl Drop for TemporaryRequest {
     }
 }
 
-pub(crate) fn describe_parameters(
+pub fn describe_parameters(
     scanner: &Path,
     plugin: &riffra_core::Vst3Plugin,
     displays: &[DisplayRequest],
@@ -301,7 +301,7 @@ fn validate_one(
     path: &str,
     cancelled: Option<&AtomicBool>,
 ) -> Result<ValidationOutcome, String> {
-    let mut child = crate::process::sidecar_command(scanner)
+    let mut child = riffra_host::sidecar_command(scanner)
         .args(["--scan", path])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

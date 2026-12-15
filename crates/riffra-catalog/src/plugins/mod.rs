@@ -1,4 +1,4 @@
-use crate::api::output::{PluginEntry, PluginFormat, PluginScanState, ScanIssue, ScanReport};
+use crate::output::{PluginEntry, PluginFormat, PluginScanState, ScanIssue, ScanReport};
 use std::{
     collections::HashSet,
     fs,
@@ -7,22 +7,22 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) mod catalog;
+pub mod catalog;
 mod state;
-pub(crate) mod state_document;
-pub(crate) mod validation;
-pub(crate) use catalog::{
+pub mod state_document;
+pub mod validation;
+pub use catalog::{
     carry_marks, fingerprints, load, reuse_cached_scan_results, save, save_fingerprints,
     selected_plugin, selected_plugin_path, set_own_score, set_realtime, validated_catalog_plugin,
     validated_entry_at_path, validated_plugin, validated_plugin_with_identifier,
 };
-pub(crate) use state::{PluginStateError, validate_plugin_state};
-pub(crate) use validation::{validate_report, validate_report_with_cancel};
+pub use state::{PluginStateError, validate_plugin_state};
+pub use validation::{validate_report, validate_report_with_cancel};
 
 const MAX_ENTRIES: usize = 100_000;
 
 /// Returns the file-stem label used for a plugin path.
-pub(crate) fn display_name(path: &Path) -> String {
+pub fn display_name(path: &Path) -> String {
     path.file_stem()
         .and_then(|value| value.to_str())
         .filter(|value| !value.trim().is_empty())

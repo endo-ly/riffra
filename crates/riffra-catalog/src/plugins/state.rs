@@ -1,8 +1,8 @@
-use crate::api::output::{PluginEntry, PluginStateSnapshot};
+use crate::output::{PluginEntry, PluginStateSnapshot};
 use riffra_control::{ErrorCode, ProtocolError};
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum PluginStateError {
+pub enum PluginStateError {
     #[error("plugin state schemaVersion must be 2")]
     SchemaVersion,
     #[error("plugin state belongs to a different VST3")]
@@ -23,7 +23,7 @@ impl From<PluginStateError> for ProtocolError {
     }
 }
 
-pub(crate) fn validate_plugin_state(
+pub fn validate_plugin_state(
     state: &PluginStateSnapshot,
     plugin: &PluginEntry,
 ) -> Result<(), PluginStateError> {
@@ -50,7 +50,7 @@ pub(crate) fn validate_plugin_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::output::{PluginFormat, PluginScanState};
+    use crate::output::{PluginFormat, PluginScanState};
 
     fn entry(identifier: Option<&str>) -> PluginEntry {
         PluginEntry {
@@ -60,7 +60,7 @@ mod tests {
             version: None,
             identifier: identifier.map(str::to_owned),
             format: PluginFormat::Vst3,
-            role: Some(crate::api::output::PluginRole::Instrument),
+            role: Some(crate::output::PluginRole::Instrument),
             path: "Synth.vst3".into(),
             bundle: true,
             modified_at_ms: None,

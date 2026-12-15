@@ -1,5 +1,5 @@
 use super::metadata::{InstrumentMetadata, validate_instrument_metadata};
-use crate::api::output::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
+use crate::output::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -7,28 +7,28 @@ use std::path::{Component, Path, PathBuf};
 
 /// Metadata used by the built-in instrument library.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BuiltInInstrumentSummary {
-    pub(crate) id: String,
-    pub(crate) name: String,
-    pub(crate) author: Option<String>,
-    pub(crate) description: Option<String>,
-    pub(crate) category: String,
-    pub(crate) tags: Vec<String>,
-    pub(crate) recommended_range: InstrumentRecommendedRange,
-    pub(crate) preview: InstrumentPreviewDefinition,
+pub struct BuiltInInstrumentSummary {
+    pub id: String,
+    pub name: String,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub recommended_range: InstrumentRecommendedRange,
+    pub preview: InstrumentPreviewDefinition,
 }
 
 /// A resolved built-in instrument definition retained by the Host.
 #[derive(Clone, Debug)]
-pub(crate) struct BuiltInInstrumentDefinition {
-    pub(crate) summary: BuiltInInstrumentSummary,
-    pub(crate) definition_json: String,
-    pub(crate) base_dir: PathBuf,
+pub struct BuiltInInstrumentDefinition {
+    pub summary: BuiltInInstrumentSummary,
+    pub definition_json: String,
+    pub base_dir: PathBuf,
 }
 
 /// Immutable catalog loaded from the composition root's resource directory.
 #[derive(Clone, Debug)]
-pub(crate) struct BuiltInInstrumentCatalog {
+pub struct BuiltInInstrumentCatalog {
     definitions: BTreeMap<String, BuiltInInstrumentDefinition>,
     invalid_preset_ids: BTreeSet<String>,
 }
@@ -63,7 +63,7 @@ impl BuiltInInstrumentCatalog {
     /// unavailable without preventing the remaining catalog from loading. A
     /// malformed resource manifest is a packaging error and prevents catalog
     /// creation. Definition contents remain opaque to Riffra.
-    pub(crate) fn load(root: impl Into<PathBuf>) -> Result<Self, String> {
+    pub fn load(root: impl Into<PathBuf>) -> Result<Self, String> {
         let root = root.into();
         if !root.is_dir() {
             return Err(format!(
@@ -174,7 +174,7 @@ impl BuiltInInstrumentCatalog {
     }
 
     /// Returns stable, preset-id-sorted metadata for the instrument library.
-    pub(crate) fn summaries(&self) -> Vec<BuiltInInstrumentSummary> {
+    pub fn summaries(&self) -> Vec<BuiltInInstrumentSummary> {
         self.definitions
             .values()
             .map(|definition| definition.summary.clone())
@@ -182,7 +182,7 @@ impl BuiltInInstrumentCatalog {
     }
 
     /// Resolves one preset for canonical assignment or native projection.
-    pub(crate) fn resolve(&self, preset_id: &str) -> Result<&BuiltInInstrumentDefinition, String> {
+    pub fn resolve(&self, preset_id: &str) -> Result<&BuiltInInstrumentDefinition, String> {
         self.definitions.get(preset_id).ok_or_else(|| {
             if self.invalid_preset_ids.contains(preset_id) {
                 format!("built-in instrument preset is invalid: {preset_id}")
@@ -243,7 +243,8 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let root = std::env::temp_dir().join(format!("riffra-builtins-{suffix}"));
+            let root = std::env::temp_dir()
+                .join(format!("riffra-builtins-{suffix}-{}", uuid::Uuid::now_v7()));
             fs::create_dir_all(&root).unwrap();
             Self(root)
         }

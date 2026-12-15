@@ -8,12 +8,12 @@
 mod value_tree;
 mod xml;
 
-use crate::api::output::{
+use crate::output::PluginStatePatchOperation;
+use crate::output::{
     PluginStateContainer, PluginStateContent, PluginStateEncodedValue, PluginStateInspection,
     PluginStatePropertySummary, PluginStateReadResult, PluginStateTree, PluginStateTreeSummary,
     PluginStateValue,
 };
-use crate::api::params::PluginStatePatchOperation;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use riffra_control::{ErrorCode, ProtocolError};
@@ -35,7 +35,7 @@ const MAX_INLINE_TEXT_LENGTH: usize = 256;
 
 /// Failure to address or change a value inside a plugin state.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum PluginStateDocumentError {
+pub enum PluginStateDocumentError {
     #[error("plugin has not captured any state data")]
     Empty,
     #[error("plugin state does not use the JUCE host format")]
@@ -73,7 +73,7 @@ impl From<PluginStateDocumentError> for ProtocolError {
 type Result<T> = std::result::Result<T, PluginStateDocumentError>;
 
 /// Describes the structure of `state_data` without returning large values.
-pub(crate) fn inspect(state_data: Option<&str>) -> Result<PluginStateInspection> {
+pub fn inspect(state_data: Option<&str>) -> Result<PluginStateInspection> {
     let document = StateDocument::parse(state_data)?;
     Ok(PluginStateInspection {
         container: if document.fxb.is_some() {
@@ -91,7 +91,7 @@ pub(crate) fn inspect(state_data: Option<&str>) -> Result<PluginStateInspection>
 }
 
 /// Reads the tree, property, or XML value at `path`.
-pub(crate) fn read(
+pub fn read(
     state_data: Option<&str>,
     path: &str,
     xml_path: Option<&str>,
@@ -106,10 +106,7 @@ pub(crate) fn read(
 }
 
 /// Applies `operations` in order and returns the re-encoded state data.
-pub(crate) fn patch(
-    state_data: Option<&str>,
-    operations: &[PluginStatePatchOperation],
-) -> Result<String> {
+pub fn patch(state_data: Option<&str>, operations: &[PluginStatePatchOperation]) -> Result<String> {
     let mut document = StateDocument::parse(state_data)?;
     if matches!(&document.body, Body::Data(value) if embedded_xml_of(value).is_none()) {
         return Err(PluginStateDocumentError::OpaqueComponent);
@@ -576,8 +573,8 @@ fn content_of(value: &PluginStateValue) -> PluginStateContent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::output::PluginStateProperty;
-    use crate::api::params::PluginStateXmlValue;
+    use crate::output::PluginStateProperty;
+    use crate::output::PluginStateXmlValue;
     use serde_json::json;
 
     fn property(name: &str, value: PluginStateValue) -> PluginStateProperty {

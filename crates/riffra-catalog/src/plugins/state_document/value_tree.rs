@@ -1,6 +1,6 @@
 //! JUCE's binary encodings: `MemoryBlock` base64, compressed integers, `var`, and `ValueTree`.
 
-use crate::api::output::{
+use crate::output::{
     PluginStateEncodedValue, PluginStateProperty, PluginStateTree, PluginStateValue,
 };
 

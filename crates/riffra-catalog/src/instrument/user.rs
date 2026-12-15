@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::metadata::read_definition_metadata;
-use crate::api::output::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
+use crate::output::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
 
 const USER_INSTRUMENTS_DIRECTORY: &str = "instruments/user";
 const PROJECT_INSTRUMENTS_DIRECTORY: &str = "project-instruments";
@@ -73,7 +73,7 @@ impl UserInstrumentStore {
     /// # Errors
     ///
     /// Returns an error if the store root cannot be inspected or opened as a directory.
-    pub(crate) fn scan(&self) -> Result<Vec<Result<ResolvedUserInstrument, String>>, String> {
+    pub fn scan(&self) -> Result<Vec<Result<ResolvedUserInstrument, String>>, String> {
         let root = self.user_root();
         let metadata = match fs::symlink_metadata(&root) {
             Ok(metadata) => metadata,
@@ -225,7 +225,7 @@ impl UserInstrumentStore {
         self.snapshot_package(&resolved.package_root, new_instance_id())
     }
 
-    pub(crate) fn snapshot_definition(
+    pub fn snapshot_definition(
         &self,
         definition: &Path,
     ) -> Result<ProjectInstrumentSnapshot, String> {
@@ -262,11 +262,7 @@ impl UserInstrumentStore {
     ///
     /// # Errors
     /// Returns an error when either definition cannot be read or decoded.
-    pub(crate) fn snapshot_matches(
-        &self,
-        snapshot_id: &str,
-        definition: &Path,
-    ) -> Result<bool, String> {
+    pub fn snapshot_matches(&self, snapshot_id: &str, definition: &Path) -> Result<bool, String> {
         let root = self.project_instruments_root().join(snapshot_id);
         let snapshot_path = root.join(DEFINITION_FILE_NAME);
         if !snapshot_path.is_file() {
@@ -362,7 +358,7 @@ impl UserInstrumentStore {
         if self.sonalloy.as_os_str().is_empty() {
             return Err("bundled Sonalloy binary path is not configured".into());
         }
-        let output = crate::process::sidecar_command(&self.sonalloy)
+        let output = riffra_host::sidecar_command(&self.sonalloy)
             .args(["instrument", "inspect"])
             .arg(definition_path)
             .arg("--json")
@@ -846,7 +842,7 @@ fn canonical_parent_is_inside(parent: &Path, source: &Path) -> Result<bool, Stri
     Ok(parent.starts_with(source))
 }
 
-pub(crate) fn format_sonalloy_failure(command: &str, output: &std::process::Output) -> String {
+pub fn format_sonalloy_failure(command: &str, output: &std::process::Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     let detail = if !stderr.is_empty() {

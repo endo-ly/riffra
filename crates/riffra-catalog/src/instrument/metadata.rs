@@ -1,4 +1,4 @@
-use crate::api::output::{
+use crate::output::{
     InstrumentPreviewDefinition, InstrumentPreviewNote, InstrumentPreviewTimeSignature,
     InstrumentRecommendedRange,
 };
@@ -21,14 +21,14 @@ const MAX_TAG_CHARS: usize = 32;
 
 /// Display metadata projected from a Sonalloy instrument definition.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct InstrumentMetadata {
-    pub(crate) name: String,
-    pub(crate) author: Option<String>,
-    pub(crate) description: Option<String>,
-    pub(crate) category: Option<String>,
-    pub(crate) tags: Vec<String>,
-    pub(crate) recommended_range: Option<InstrumentRecommendedRange>,
-    pub(crate) preview: Option<InstrumentPreviewDefinition>,
+pub struct InstrumentMetadata {
+    pub name: String,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub category: Option<String>,
+    pub tags: Vec<String>,
+    pub recommended_range: Option<InstrumentRecommendedRange>,
+    pub preview: Option<InstrumentPreviewDefinition>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -88,7 +88,7 @@ struct InstrumentPreviewNoteSource {
 }
 
 /// Reads and validates the display metadata from one Sonalloy definition.
-pub(crate) fn read_definition_metadata(
+pub fn read_definition_metadata(
     definition_json: &str,
     instrument_id: &str,
 ) -> Result<InstrumentMetadata, String> {
@@ -141,7 +141,7 @@ impl From<InstrumentPreviewDefinitionSource> for InstrumentPreviewDefinition {
     }
 }
 
-pub(crate) fn validate_instrument_metadata(
+pub fn validate_instrument_metadata(
     instrument_id: &str,
     metadata: &InstrumentMetadata,
 ) -> Result<(), String> {

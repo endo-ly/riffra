@@ -8,7 +8,7 @@ use std::ops::Range;
 
 /// Failure to address or change a value inside an XML document.
 #[derive(Debug, Eq, PartialEq, thiserror::Error)]
-pub(crate) enum XmlEditError {
+pub enum XmlEditError {
     #[error("xml path {0:?} was not found")]
     NotFound(String),
     #[error("xml path {0:?} is invalid")]

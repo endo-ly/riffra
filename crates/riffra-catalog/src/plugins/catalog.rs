@@ -1,5 +1,5 @@
 use super::fnv1a;
-use crate::api::output::{PluginEntry, PluginRole, PluginScanState, ScanReport};
+use crate::output::{PluginEntry, PluginRole, PluginScanState, ScanReport};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -158,7 +158,7 @@ struct StoredFingerprints {
 ///
 /// A plugin whose content cannot be read is left out, so its cached validation result is
 /// never reused.
-pub(crate) fn fingerprints(report: &ScanReport) -> BTreeMap<String, String> {
+pub fn fingerprints(report: &ScanReport) -> BTreeMap<String, String> {
     let mut by_path = BTreeMap::new();
     for plugin in &report.plugins {
         if by_path.contains_key(&plugin.path) {
@@ -284,7 +284,7 @@ fn fingerprints_path(data_root: &Path) -> PathBuf {
 /// # Errors
 ///
 /// Returns an error when the fingerprint file cannot be written.
-pub(crate) fn save_fingerprints(
+pub fn save_fingerprints(
     data_root: &Path,
     fingerprints: &BTreeMap<String, String>,
 ) -> io::Result<()> {
@@ -392,7 +392,7 @@ const MAX_REALTIME_WARM_UP_SECONDS: f64 = 60.0;
 /// # Errors
 ///
 /// Returns an error when the stored catalog cannot be read or decoded.
-pub(crate) fn carry_marks(data_root: &Path, report: &mut ScanReport) -> Result<(), String> {
+pub fn carry_marks(data_root: &Path, report: &mut ScanReport) -> Result<(), String> {
     let stored =
         load(data_root).map_err(|error| format!("plugin catalog could not be read: {error}"))?;
     for plugin in &mut report.plugins {
@@ -412,7 +412,7 @@ pub(crate) fn carry_marks(data_root: &Path, report: &mut ScanReport) -> Result<(
 ///
 /// Returns an error when the catalog cannot be read or saved, no entry has `id`, or the warm-up
 /// is outside 0 to 60 seconds.
-pub(crate) fn set_realtime(
+pub fn set_realtime(
     data_root: &Path,
     id: &str,
     warm_up_seconds: Option<f64>,
@@ -435,7 +435,7 @@ pub(crate) fn set_realtime(
 /// # Errors
 ///
 /// Returns an error when the catalog cannot be read or saved, or no entry has `id`.
-pub(crate) fn set_own_score(
+pub fn set_own_score(
     data_root: &Path,
     id: &str,
     plays_own_score: bool,
@@ -579,7 +579,7 @@ pub fn validated_plugin_with_identifier(
 
 /// Returns the catalog component identifier when exactly one validated class
 /// is installed at `path`; an absent or ambiguous catalog yields `None`.
-pub(crate) fn plugin_identifier_if_unique(data_root: &Path, path: &str) -> Option<String> {
+pub fn plugin_identifier_if_unique(data_root: &Path, path: &str) -> Option<String> {
     let entries = load(data_root).ok()?;
     let matches: Vec<_> = entries
         .into_iter()
@@ -615,7 +615,7 @@ fn selected_plugin_identifier(data_root: &Path, path: &Path) -> Result<Option<St
 ///
 /// # Errors
 /// Returns an error for ambiguous selection, missing IDs, duplicate IDs, or invalid plugins.
-pub(crate) fn selected_plugin_path(
+pub fn selected_plugin_path(
     data_root: &Path,
     path: Option<&str>,
     id: Option<&str>,
@@ -640,7 +640,7 @@ pub(crate) fn selected_plugin_path(
 
 /// Resolves one plugin selection to its display name, canonical path, and
 /// catalog component identifier.
-pub(crate) fn selected_plugin(
+pub fn selected_plugin(
     data_root: &Path,
     path: Option<&str>,
     id: Option<&str>,
@@ -685,7 +685,7 @@ fn validated_entry(entry: &PluginEntry, expected_role: PluginRole) -> Result<Pat
 /// A VST3 bundle can expose several classes. A path alone cannot identify one,
 /// so this returns an error when the catalog contains more than one validated
 /// class at the same location.
-pub(crate) fn same_plugin_path(first: &str, second: &str) -> bool {
+pub fn same_plugin_path(first: &str, second: &str) -> bool {
     first == second
         || Path::new(first)
             .canonicalize()
@@ -694,7 +694,7 @@ pub(crate) fn same_plugin_path(first: &str, second: &str) -> bool {
             .is_some_and(|(first, second)| first == second)
 }
 
-pub(crate) fn validated_entry_at_path(data_root: &Path, path: &str) -> Result<PluginEntry, String> {
+pub fn validated_entry_at_path(data_root: &Path, path: &str) -> Result<PluginEntry, String> {
     let entries =
         load(data_root).map_err(|error| format!("could not read plugin catalog: {error}"))?;
     let mut matching = entries.into_iter().filter(|entry| {
@@ -711,7 +711,7 @@ pub(crate) fn validated_entry_at_path(data_root: &Path, path: &str) -> Result<Pl
     Ok(entry)
 }
 
-pub(crate) fn selected_named_plugin(
+pub fn selected_named_plugin(
     data_root: &Path,
     name: &str,
     identifier: Option<&str>,
@@ -785,7 +785,7 @@ pub(crate) fn selected_named_plugin(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
+    use crate::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(1);

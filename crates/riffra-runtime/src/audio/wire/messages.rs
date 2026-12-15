@@ -5,6 +5,7 @@
 
 use super::commands::ExpectedResponse;
 use super::nullable;
+use riffra_catalog::scan_protocol::WireDeviceSidechainCapability;
 use riffra_core::{DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -389,18 +390,6 @@ pub(crate) struct WirePluginStateResponse {
     pub(crate) state: WirePluginState,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct WireDeviceSidechainCapability {
-    pub(crate) available: bool,
-    pub(crate) mono: bool,
-    pub(crate) stereo: bool,
-    pub(crate) channels: u32,
-    #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
-    pub(crate) reason: Option<String>,
-}
-
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceCapabilities {
@@ -543,116 +532,4 @@ pub(crate) enum ProbeMessage {
         limiter_ceiling: f64,
     },
     DeviceChannels(crate::api::output::DeviceChannels),
-}
-
-/// Standalone scanner responses, decoded independently of plugin output.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub(crate) enum PluginScanMessage {
-    #[serde(rename = "pluginScanResult")]
-    Result {
-        path: String,
-        plugins: Vec<PluginScanMetadata>,
-        load_tested: bool,
-        load_test_message: String,
-        load_test_duration_ms: f64,
-        scan_duration_ms: f64,
-    },
-    #[serde(rename = "pluginScanError")]
-    Error {
-        kind: String,
-        path: String,
-        message: String,
-        operation: String,
-        details: PluginScanErrorDetails,
-    },
-    #[serde(rename = "pluginLoadTestResult")]
-    LoadTestResult {
-        path: String,
-        success: bool,
-        message: String,
-        duration_ms: f64,
-    },
-    #[serde(rename = "pluginSidechainCapability")]
-    SidechainCapability {
-        path: String,
-        sidechain: WireDeviceSidechainCapability,
-    },
-    #[serde(rename = "pluginParameters")]
-    Parameters {
-        path: String,
-        parameters: Vec<PluginParameterDescription>,
-        parameter_values: Vec<f32>,
-        #[serde(deserialize_with = "nullable")]
-        #[schemars(with = "super::schema::RequiredNullable<String>")]
-        state_data: Option<String>,
-        conversions: Vec<Vec<PluginParameterDisplayConversion>>,
-    },
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PluginParameterChoice {
-    pub(crate) value: f32,
-    pub(crate) display_value: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PluginParameterDescription {
-    pub(crate) index: u32,
-    #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
-    pub(crate) parameter_id: Option<String>,
-    pub(crate) name: String,
-    pub(crate) default_value: f32,
-    pub(crate) automatable: bool,
-    pub(crate) discrete: bool,
-    pub(crate) choices: Vec<PluginParameterChoice>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PluginParameterDisplayConversion {
-    pub(crate) index: u32,
-    #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<f32>")]
-    pub(crate) value: Option<f32>,
-    #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
-    pub(crate) error: Option<String>,
-}
-
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PluginScanMetadata {
-    pub(crate) name: String,
-    pub(crate) descriptive_name: String,
-    pub(crate) vendor: String,
-    pub(crate) version: String,
-    pub(crate) category: String,
-    pub(crate) format: String,
-    pub(crate) path: String,
-    pub(crate) identifier: String,
-    pub(crate) unique_id: i64,
-    pub(crate) deprecated_uid: i64,
-    pub(crate) num_inputs: u32,
-    pub(crate) num_outputs: u32,
-    pub(crate) is_instrument: bool,
-    pub(crate) has_shared_container: bool,
-    pub(crate) last_file_modified_ms: i64,
-    pub(crate) last_info_updated_ms: i64,
-}
-
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PluginScanErrorDetails {
-    #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
-    pub(crate) path: Option<String>,
 }

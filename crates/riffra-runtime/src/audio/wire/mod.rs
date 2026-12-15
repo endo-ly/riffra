@@ -13,16 +13,15 @@ pub(crate) mod schema;
 pub(crate) use commands::{
     ExpectedResponse, OfflineRenderEnvelope, SidecarCommand, TakeComparisonVariant,
 };
-#[cfg(test)]
-pub(crate) use messages::PluginParameterChoice;
 pub(crate) use messages::{
-    PluginParameterDescription, PluginParameterDisplayConversion, PluginScanMessage,
-    PluginScanMetadata, ProbeMessage, RenderMessage, SidecarError, SidecarEvent, SidecarMessage,
-    SidecarResponse, WireAudioChannel, WireAudioMeters, WireAudioState, WireAudioStatus,
-    WireInstrumentFault, WireMidiDevice, WirePluginParameterChanged, WirePluginState,
-    WirePluginStateChanged, WireRecordingComplete, WireRecordingPhase, WireRecoveryStatus,
-    WireRigPluginStateChanged, WireRigPluginStateFinal, WireTransportState, WireTransportStatus,
+    ProbeMessage, RenderMessage, SidecarError, SidecarEvent, SidecarMessage, SidecarResponse,
+    WireAudioChannel, WireAudioMeters, WireAudioState, WireAudioStatus, WireInstrumentFault,
+    WireMidiDevice, WirePluginParameterChanged, WirePluginState, WirePluginStateChanged,
+    WireRecordingComplete, WireRecordingPhase, WireRecoveryStatus, WireRigPluginStateChanged,
+    WireRigPluginStateFinal, WireTransportState, WireTransportStatus,
 };
+#[cfg(test)]
+pub(crate) use riffra_catalog::scan_protocol::PluginScanMessage;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
