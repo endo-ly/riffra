@@ -8,19 +8,19 @@
 //! └─ blobs/<sha256>.bin VST3 plugin states and Score bodies
 //! ```
 
+use crate::atomic_io::write_atomic;
 use crate::blob_store::{BlobCache, BlobStore, blob_references};
 use riffra_core::{
-    CommitSource, CreativeSession, HISTORY_LIMIT, HistoryIndex, LoadedProject, Origin, PortError,
+    CommitSource, CreativeSession, HISTORY_LIMIT, HistoryIndex, LoadedProject, PortError,
     ProjectStorage, RevisionMeta, RevisionNumber, RevisionRefs, WorkState, deserialize_history,
-    deserialize_revision, deserialize_work, serialize_history, serialize_revision, serialize_work,
+    deserialize_revision_json, deserialize_work, serialize_history, serialize_revision_json,
+    serialize_work,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const STORAGE_HEADROOM_BYTES: u64 = 64 * 1024;
@@ -203,14 +203,14 @@ impl ProjectFiles {
     /// Reads one revision document, brings back its blobs, and validates it.
     fn read_session(&self, number: RevisionNumber) -> io::Result<CreativeSession> {
         let payload = fs::read(self.revision_path(number)?)?;
-        let (meta, mut session) = deserialize_revision(&payload).map_err(invalid_data)?;
+        let (meta, session) = deserialize_revision_json(&payload).map_err(invalid_data)?;
         if meta.number != number {
             return Err(invalid_data(format!(
                 "revision file {number} holds revision {}",
                 meta.number
             )));
         }
-        self.blobs()?.hydrate(&mut session)?;
+        let session = self.blobs()?.hydrate(session)?;
         session.validate_and_normalize().map_err(invalid_data)
     }
 
@@ -269,19 +269,29 @@ impl ProjectFiles {
             let Ok(payload) = fs::read(&path) else {
                 continue;
             };
-            let Ok((meta, session)) = deserialize_revision(&payload) else {
+            let Ok((meta, session_value)) = deserialize_revision_json(&payload) else {
                 continue;
             };
             if meta.number == number {
-                found.insert(number, (meta, revision_refs(&payload, &session)));
+                let blobs = blob_references(&session_value);
+                let Ok(session) = self.blobs()?.hydrate_metadata(session_value) else {
+                    continue;
+                };
+                let revision = RevisionRefs {
+                    blobs: blobs.into_iter().collect(),
+                    ids: session_ids(&session),
+                };
+                found.insert(number, (meta, revision, is_linked(&session)));
             }
         }
         let skipped = found.len().saturating_sub(HISTORY_LIMIT);
         let mut entries = Vec::new();
         let mut refs = BTreeMap::new();
-        for (number, (meta, revision)) in found.into_iter().skip(skipped) {
+        let mut head_is_linked = false;
+        for (number, (meta, revision, linked)) in found.into_iter().skip(skipped) {
             refs.insert(number, revision);
             entries.push(meta);
+            head_is_linked = linked;
         }
         let Some(last) = entries.last() else {
             return Err(io::Error::new(
@@ -291,11 +301,7 @@ impl ProjectFiles {
         };
         let index = HistoryIndex {
             cursor: entries.len() - 1,
-            score_base: entries
-                .iter()
-                .rev()
-                .find(|meta| meta.origin == Origin::ScoreFile)
-                .cloned(),
+            score_base: HistoryIndex::derive_score_base(&entries, head_is_linked),
             next_number: last.number + 1,
             entries,
         };
@@ -347,7 +353,7 @@ impl ProjectFiles {
                 let before = work.clone();
                 work.retain_ids(&ids);
                 if work != before {
-                    self.write_work_document(&work)?;
+                    self.write_work_document_locked(&work)?;
                 }
             }
         }
@@ -357,17 +363,9 @@ impl ProjectFiles {
     fn refs_guard(
         &self,
     ) -> io::Result<std::sync::MutexGuard<'_, Option<BTreeMap<RevisionNumber, RevisionRefs>>>> {
-        let mut guard = self
-            .refs
+        self.refs
             .lock()
-            .map_err(|error| io::Error::other(format!("revision record lock poisoned: {error}")))?;
-        if guard.is_none() {
-            *guard = Some(match self.read_history() {
-                Ok((_, refs)) => refs,
-                Err(_) => BTreeMap::new(),
-            });
-        }
-        Ok(guard)
+            .map_err(|error| io::Error::other(format!("revision record lock poisoned: {error}")))
     }
 
     fn save_guard(&self) -> io::Result<std::sync::MutexGuard<'static, ()>> {
@@ -383,19 +381,45 @@ impl ProjectFiles {
         session: &CreativeSession,
     ) -> io::Result<()> {
         let _guard = self.save_guard()?;
-        let externalized = self.blobs()?.externalize(session)?;
-        let payload = serialize_revision(meta, &externalized).map_err(invalid_data)?;
+        let (externalized, blobs) = self.blobs()?.externalize(session)?;
+        let payload = serialize_revision_json(meta, &externalized).map_err(invalid_data)?;
         fs::create_dir_all(self.revisions_dir()?)?;
         ensure_storage_capacity(&self.project_dir()?, payload.len() as u64)?;
         write_atomic(&self.revision_path(meta.number)?, &payload)?;
         let mut refs = self.refs_guard()?;
-        refs.get_or_insert_default()
-            .insert(meta.number, revision_refs(&payload, session));
+        self.ensure_refs_loaded(&mut refs)?.insert(
+            meta.number,
+            RevisionRefs {
+                blobs: blobs.into_iter().collect(),
+                ids: session_ids(session),
+            },
+        );
         Ok(())
+    }
+
+    fn ensure_refs_loaded<'a>(
+        &self,
+        guard: &'a mut Option<BTreeMap<RevisionNumber, RevisionRefs>>,
+    ) -> io::Result<&'a mut BTreeMap<RevisionNumber, RevisionRefs>> {
+        if guard.is_none() {
+            let refs = match self.read_history() {
+                Ok((_, refs)) => refs,
+                Err(error) if self.history_path()?.is_file() => return Err(error),
+                Err(_) => BTreeMap::new(),
+            };
+            *guard = Some(refs);
+        }
+        guard
+            .as_mut()
+            .ok_or_else(|| io::Error::other("history references are unavailable"))
     }
 
     fn write_work_document(&self, work: &WorkState) -> io::Result<()> {
         let _guard = self.save_guard()?;
+        self.write_work_document_locked(work)
+    }
+
+    fn write_work_document_locked(&self, work: &WorkState) -> io::Result<()> {
         let payload = serialize_work(work).map_err(invalid_data)?;
         fs::create_dir_all(self.project_dir()?)?;
         ensure_storage_capacity(&self.project_dir()?, payload.len() as u64)?;
@@ -403,10 +427,10 @@ impl ProjectFiles {
     }
 
     fn write_history_document(&self, index: &HistoryIndex) -> io::Result<()> {
+        let _guard = self.save_guard()?;
         let dropped = {
-            let _guard = self.save_guard()?;
-            let mut refs = self.refs_guard()?;
-            let refs = refs.get_or_insert_default();
+            let mut refs_guard = self.refs_guard()?;
+            let refs = self.ensure_refs_loaded(&mut refs_guard)?;
             let live = live_numbers(index).collect::<BTreeSet<_>>();
             let kept = refs.len();
             refs.retain(|number, _| live.contains(number));
@@ -484,51 +508,21 @@ fn revision_number(path: &Path) -> Option<RevisionNumber> {
     path.file_stem()?.to_str()?.parse().ok()
 }
 
-fn revision_refs(payload: &[u8], session: &CreativeSession) -> RevisionRefs {
-    RevisionRefs {
-        blobs: blob_references(payload).into_iter().collect(),
-        ids: session
-            .arrangement
-            .tracks
-            .iter()
-            .map(|track| track.id.clone())
-            .chain(
-                session
-                    .arrangement
-                    .mixer
-                    .buses
-                    .iter()
-                    .map(|bus| bus.id.clone()),
-            )
-            .collect(),
-    }
-}
-
-/// Replaces `path` with `payload` through a synced temporary file in the same folder.
-///
-/// # Errors
-///
-/// Returns an error when the folder cannot be created, the payload cannot be
-/// written, or the temporary file cannot replace `path`.
-pub fn write_atomic(path: &Path, payload: &[u8]) -> io::Result<()> {
-    let directory = path
-        .parent()
-        .ok_or_else(|| invalid_data("project file has no folder"))?;
-    fs::create_dir_all(directory)?;
-    let temporary = directory.join(format!(
-        ".{}-{}-{}.tmp",
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("file"),
-        std::process::id(),
-        now_ms()
-    ));
-    {
-        let mut file = File::create(&temporary)?;
-        file.write_all(payload)?;
-        file.sync_all()?;
-    }
-    replace_file(&temporary, path)
+fn session_ids(session: &CreativeSession) -> Vec<String> {
+    session
+        .arrangement
+        .tracks
+        .iter()
+        .map(|track| track.id.clone())
+        .chain(
+            session
+                .arrangement
+                .mixer
+                .buses
+                .iter()
+                .map(|bus| bus.id.clone()),
+        )
+        .collect()
 }
 
 fn ensure_storage_capacity(directory: &Path, payload_bytes: u64) -> io::Result<()> {
@@ -573,54 +567,12 @@ fn invalid_data<E: std::fmt::Display>(error: E) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
 
-/// Replaces a file without deleting the old file first. Windows does not let
-/// `std::fs::rename` overwrite an existing destination, so use the native
-/// replace primitive there; the fallback platforms already provide an atomic
-/// same-filesystem rename.
-pub fn replace_file(temporary: &Path, destination: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-        };
-        let mut source = temporary.as_os_str().encode_wide().collect::<Vec<_>>();
-        source.push(0);
-        let mut target = destination.as_os_str().encode_wide().collect::<Vec<_>>();
-        target.push(0);
-        let success = unsafe {
-            MoveFileExW(
-                source.as_ptr(),
-                target.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
-        if success == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        fs::rename(temporary, destination)
-    }
-}
-
-/// Returns the current Unix timestamp in milliseconds.
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .try_into()
-        .unwrap_or(u64::MAX)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::now_ms;
     use riffra_core::{
-        AudioClip, ScoreSource, TimelineTick, Track, TrackInstrument, mint_asset_id,
+        AudioClip, Origin, ScoreSource, TimelineTick, Track, TrackInstrument, mint_asset_id,
     };
 
     const PROJECT_ID: &str = "01900000-0000-7000-8000-000000000001";
@@ -722,7 +674,7 @@ mod tests {
         )
         .unwrap();
         assert!(!document.contains("state-two") && !document.contains("meta: {title"));
-        assert_eq!(document.matches("sha256:").count(), 2);
+        assert_eq!(document.matches("\"storage\": \"ref\"").count(), 2);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -798,7 +750,7 @@ mod tests {
         assert!(loaded.recovered);
         assert_eq!(loaded.index.entries[1..], entries[1..]);
         assert_eq!((loaded.index.cursor, loaded.index.next_number), (2, 4));
-        assert_eq!(loaded.index.score_base, Some(entries[1].clone()));
+        assert_eq!(loaded.index.score_base, None);
         assert_eq!(loaded.head, song("state-three", "track:1"));
         let _ = fs::remove_dir_all(root);
     }

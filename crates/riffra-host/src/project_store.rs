@@ -1,4 +1,5 @@
-use crate::{ProjectFiles, ProjectLoadError, now_ms, replace_file};
+use crate::atomic_io::write_atomic;
+use crate::{ProjectFiles, ProjectLoadError, now_ms};
 use riffra_core::{CommitSource, CreativeSession, LoadedProject, Origin, WorkState};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -258,20 +259,11 @@ impl ProjectStore {
     fn persist_workspace(&self, project_id: &str) -> io::Result<()> {
         validate_project_id(project_id).map_err(invalid_data)?;
         let workspace = self.data_root.join(WORKSPACE_FILE);
-        let temporary = self.data_root.join(format!(
-            ".workspace-{}-{}.tmp",
-            std::process::id(),
-            now_ms()
-        ));
         let payload = serde_json::to_vec_pretty(&WorkspaceState {
             active_project_id: project_id.to_owned(),
         })
         .map_err(invalid_data)?;
-        let mut file = fs::File::create(&temporary)?;
-        use std::io::Write;
-        file.write_all(&payload)?;
-        file.sync_all()?;
-        replace_file(&temporary, &workspace)
+        write_atomic(&workspace, &payload)
     }
 }
 

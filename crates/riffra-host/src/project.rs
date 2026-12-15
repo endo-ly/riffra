@@ -4,6 +4,7 @@ use riffra_core::{
     serialize_package_session,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashSet},
     fs,
@@ -14,6 +15,8 @@ use uuid::Uuid;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PACKAGE_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_PACKAGE_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Summary of a completed project export.
 #[derive(Clone, Debug, Serialize)]
@@ -284,13 +287,24 @@ pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkSta
         .map_err(|error| format!("Project archive could not be opened: {error}"))?;
     let mut archive =
         ZipArchive::new(file).map_err(|error| format!("Project archive is invalid: {error}"))?;
+    let mut total_uncompressed = 0_u64;
     for index in 0..archive.len() {
-        let name = archive
+        let entry = archive
             .by_index(index)
-            .map_err(|error| format!("Project archive is invalid: {error}"))?
-            .name()
-            .to_owned();
+            .map_err(|error| format!("Project archive is invalid: {error}"))?;
+        let name = entry.name().to_owned();
         resolve_packaged_path(Path::new("."), &name)?;
+        if entry.size() > MAX_PACKAGE_ENTRY_BYTES {
+            return Err(format!(
+                "Project archive entry '{name}' exceeds the {MAX_PACKAGE_ENTRY_BYTES} byte limit."
+            ));
+        }
+        total_uncompressed = total_uncompressed.saturating_add(entry.size());
+        if total_uncompressed > MAX_PACKAGE_TOTAL_BYTES {
+            return Err(format!(
+                "Project archive exceeds the {MAX_PACKAGE_TOTAL_BYTES} byte total limit."
+            ));
+        }
     }
     let manifest_payload = read_limited_entry(&mut archive, "project.json", "manifest")?;
     let manifest = serde_json::from_slice::<ProjectManifest>(&manifest_payload)
@@ -304,6 +318,30 @@ pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkSta
         .map_err(|error| error.to_string())?;
     let work = work.validate_and_normalize(&session)?;
     validate_instrument_snapshot_references(&session, &manifest.instrument_snapshots)?;
+    let mut manifest_asset_ids = HashSet::new();
+    for asset in &manifest.assets {
+        AssetId::from_normalized(asset.asset_id.as_str()).map_err(|_| {
+            format!(
+                "Project references a non-canonical AssetId: {}.",
+                asset.asset_id
+            )
+        })?;
+        resolve_packaged_path(Path::new("."), &asset.package_path)?;
+        if !manifest_asset_ids.insert(asset.asset_id.clone()) {
+            return Err(format!(
+                "Project manifest contains duplicate AssetId: {}.",
+                asset.asset_id
+            ));
+        }
+    }
+    let referenced_ids = referenced_asset_ids(&session)
+        .into_iter()
+        .collect::<HashSet<_>>();
+    if manifest_asset_ids != referenced_ids {
+        return Err(
+            "Project manifest Assets do not match the Assets referenced by the session.".into(),
+        );
+    }
     let import_id = Uuid::now_v7();
     let staging_dir = data_root
         .join("assets")
@@ -320,12 +358,6 @@ pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkSta
         let mut staged_assets = Vec::new();
         let mut missing_assets = Vec::new();
         for (index, asset) in manifest.assets.iter().enumerate() {
-            AssetId::from_normalized(asset.asset_id.as_str()).map_err(|_| {
-                format!(
-                    "Project references a non-canonical AssetId: {}.",
-                    asset.asset_id
-                )
-            })?;
             if asset.state == "missing" {
                 missing_assets.push(asset.clone());
                 continue;
@@ -341,37 +373,37 @@ pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkSta
             let mut entry = archive
                 .by_name(&asset.package_path)
                 .map_err(|error| format!("Project Asset is missing from the archive: {error}"))?;
+            if entry.is_dir() {
+                return Err(format!(
+                    "Project Asset archive entry is not a file: {}",
+                    asset.package_path
+                ));
+            }
             let mut destination = fs::File::create(&staging_path).map_err(|error| {
                 format!("Project Asset staging file could not be created: {error}")
             })?;
-            let mut buffer = vec![0u8; 1 << 20];
-            loop {
-                let read = entry
-                    .read(&mut buffer)
-                    .map_err(|error| format!("Project Asset could not be read: {error}"))?;
-                if read == 0 {
-                    break;
-                }
-                destination.write_all(&buffer[..read]).map_err(|error| {
-                    format!("Project Asset staging file could not be written: {error}")
-                })?;
-            }
+            copy_zip_entry_limited(
+                &mut entry,
+                &mut destination,
+                &asset.package_path,
+                "Project Asset",
+            )?;
             destination.sync_all().map_err(|error| {
                 format!("Project Asset staging file could not be synchronized: {error}")
             })?;
             staged_assets.push((asset.clone(), staging_path));
-        }
-        for (asset, staging_path) in staged_assets {
-            import_packaged_asset(data_root, &asset, &staging_path)?;
-        }
-        for asset in missing_assets {
-            import_missing_asset(data_root, &asset)?;
         }
         stage_instrument_snapshots(
             &mut archive,
             &manifest.instrument_snapshots,
             &snapshot_staging_dir,
         )?;
+        for (asset, staging_path) in &staged_assets {
+            import_packaged_asset(data_root, asset, staging_path)?;
+        }
+        for asset in &missing_assets {
+            import_missing_asset(data_root, asset)?;
+        }
         install_instrument_snapshots(
             data_root,
             &manifest.instrument_snapshots,
@@ -653,9 +685,12 @@ fn stage_instrument_snapshots(
             let mut output = fs::File::create(&destination).map_err(|error| {
                 format!("Project instrument snapshot staging file could not be created: {error}")
             })?;
-            std::io::copy(&mut entry, &mut output).map_err(|error| {
-                format!("Project instrument snapshot staging file could not be written: {error}")
-            })?;
+            copy_zip_entry_limited(
+                &mut entry,
+                &mut output,
+                package_path,
+                "Project instrument snapshot",
+            )?;
             output.sync_all().map_err(|error| {
                 format!(
                     "Project instrument snapshot staging file could not be synchronized: {error}"
@@ -788,6 +823,33 @@ fn collect_snapshot_file_set(
     Ok(())
 }
 
+fn copy_zip_entry_limited(
+    entry: &mut impl Read,
+    destination: &mut impl Write,
+    package_path: &str,
+    label: &str,
+) -> Result<(), String> {
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut copied = 0_u64;
+    loop {
+        let read = entry
+            .read(&mut buffer)
+            .map_err(|error| format!("{label} could not be read: {error}"))?;
+        if read == 0 {
+            return Ok(());
+        }
+        copied = copied.saturating_add(read as u64);
+        if copied > MAX_PACKAGE_ENTRY_BYTES {
+            return Err(format!(
+                "{label} '{package_path}' exceeds the {MAX_PACKAGE_ENTRY_BYTES} byte limit."
+            ));
+        }
+        destination
+            .write_all(&buffer[..read])
+            .map_err(|error| format!("{label} staging file could not be written: {error}"))?;
+    }
+}
+
 fn install_staged_asset(staging_path: &Path, destination: &Path) -> Result<(), String> {
     fs::rename(staging_path, destination)
         .map_err(|error| format!("Imported asset could not be installed: {error}"))
@@ -825,30 +887,24 @@ fn files_equal_with_label(left: &Path, right: &Path, label: &str) -> Result<bool
     if left_size != right_size {
         return Ok(false);
     }
+    Ok(file_digest(left, label)? == file_digest(right, label)?)
+}
 
-    let mut left = fs::File::open(left)
-        .map_err(|error| format!("Asset file could not be compared: {error}"))?;
-    let mut right = fs::File::open(right)
+fn file_digest(path: &Path, label: &str) -> Result<[u8; 32], String> {
+    let mut file = fs::File::open(path)
         .map_err(|error| format!("{label} file could not be compared: {error}"))?;
-    let mut left_buffer = vec![0u8; 1 << 20];
-    let mut right_buffer = vec![0u8; 1 << 20];
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 16];
     loop {
-        let left_read = left
-            .read(&mut left_buffer)
+        let read = file
+            .read(&mut buffer)
             .map_err(|error| format!("{label} file could not be compared: {error}"))?;
-        let right_read = right
-            .read(&mut right_buffer)
-            .map_err(|error| format!("{label} file could not be compared: {error}"))?;
-        if left_read != right_read {
-            return Ok(false);
+        if read == 0 {
+            break;
         }
-        if left_read == 0 {
-            return Ok(true);
-        }
-        if left_buffer[..left_read] != right_buffer[..right_read] {
-            return Ok(false);
-        }
+        hasher.update(&buffer[..read]);
     }
+    Ok(hasher.finalize().into())
 }
 
 fn referenced_asset_kind(session: &CreativeSession, asset_id: &AssetId) -> AssetKind {
@@ -1072,6 +1128,55 @@ mod tests {
 
         let error = import_session(&root, &manifest_path).unwrap_err();
         assert!(error.contains("safe relative path"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn import_rejects_duplicate_and_unreferenced_manifest_assets() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!("riffra-project-assets-{}", now_ms()));
+        fs::create_dir_all(&root).unwrap();
+        let session = CreativeSession::new(now_ms());
+        let asset = serde_json::json!({
+            "assetId": mint_asset_id(),
+            "name": "outside",
+            "assetKind": "audio",
+            "provenance": null,
+            "packagePath": "assets/outside.wav",
+            "state": "collected"
+        });
+        let duplicate = package_path(&root, "duplicate.riffra");
+        write_manifest_package(
+            &duplicate,
+            &serde_json::json!({
+                "exportedAtMs": 42,
+                "assets": [asset.clone(), asset.clone()]
+            }),
+            &session,
+        );
+        let unreferenced = package_path(&root, "unreferenced.riffra");
+        write_manifest_package(
+            &unreferenced,
+            &serde_json::json!({
+                "exportedAtMs": 42,
+                "assets": [asset]
+            }),
+            &session,
+        );
+
+        // Act
+        let duplicate_error = import_session(&root, &duplicate).unwrap_err();
+        let unreferenced_error = import_session(&root, &unreferenced).unwrap_err();
+
+        // Assert
+        assert!(
+            duplicate_error.contains("duplicate AssetId"),
+            "{duplicate_error}"
+        );
+        assert!(
+            unreferenced_error.contains("do not match the Assets referenced by the session"),
+            "{unreferenced_error}"
+        );
         let _ = fs::remove_dir_all(root);
     }
 

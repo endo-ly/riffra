@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const DERIVED_FROM: &str = "derived-from";
 
@@ -42,6 +43,9 @@ fn open(data_root: &Path) -> Result<Connection, String> {
         .map_err(|error| format!("Library directory could not be created: {error}"))?;
     let connection = Connection::open(database_path(data_root))
         .map_err(|error| format!("Library database could not be opened: {error}"))?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|error| format!("Library database busy timeout could not be set: {error}"))?;
     ensure_schema(&connection)?;
     Ok(connection)
 }
@@ -584,22 +588,15 @@ pub fn relocate_content_location(
     let connection = open(data_root)?;
     let old_prefix = old_prefix.trim_end_matches(['\\', '/']);
     let new_prefix = new_prefix.trim_end_matches(['\\', '/']);
-    let pattern = format!("{old_prefix}\\\\%");
-    let slash_pattern = format!("{old_prefix}/%");
     connection
         .execute(
             "UPDATE assets
-             SET content_location = replace(content_location, ?1, ?2),
+             SET content_location = ?2 || substr(content_location, length(?1) + 1),
                  updated_at_ms = ?3
-             WHERE content_location = ?4 OR content_location LIKE ?5 OR content_location LIKE ?6",
-            params![
-                old_prefix,
-                new_prefix,
-                now_ms() as i64,
-                old_prefix,
-                pattern,
-                slash_pattern
-            ],
+             WHERE content_location = ?1
+                OR (substr(content_location, 1, length(?1)) = ?1
+                    AND substr(content_location, length(?1) + 1, 1) IN ('/', '\\'))",
+            params![old_prefix, new_prefix, now_ms() as i64],
         )
         .map_err(|error| format!("Asset locations could not be relocated: {error}"))?;
     Ok(())
@@ -800,11 +797,18 @@ pub(crate) fn validate_new_references(
     let mut lookup = connection
         .prepare("SELECT id, kind, name, content_location FROM assets WHERE id = ?1")
         .map_err(|error| format!("Session Asset validation could not prepare a lookup: {error}"))?;
-    let mut checked = std::collections::HashSet::new();
+    let mut checked = std::collections::HashMap::new();
     for (reference_kind, reference_id, asset_id) in references {
-        if !checked.insert(asset_id) {
+        let expected_kind = asset_reference_kind(reference_kind);
+        if let Some(previous_kind) = checked.get(asset_id) {
+            if *previous_kind != expected_kind {
+                return Err(format!(
+                    "Session references AssetId {asset_id} as both {previous_kind:?} and {expected_kind:?}."
+                ));
+            }
             continue;
         }
+        checked.insert(asset_id.clone(), expected_kind);
         let record = lookup
             .query_row(params![asset_id.as_str()], |row| {
                 Ok((
@@ -818,20 +822,38 @@ pub(crate) fn validate_new_references(
             .map_err(|error| {
                 format!("Session Asset validation could not read '{asset_id}': {error}")
             })?;
-        let is_canonical = record.is_some_and(|(id, kind, name, content_location)| {
-            id.and_then(|value| AssetId::from_normalized(value).ok())
-                .is_some()
-                && kind.as_deref().and_then(kind_from_db).is_some()
-                && name.is_some()
-                && content_location.is_some()
-        });
+        let Some((id, kind, name, content_location)) = record else {
+            return Err(format!(
+                "Session references unknown AssetId {asset_id} ({reference_kind} '{reference_id}')."
+            ));
+        };
+        let actual_kind = kind.as_deref().and_then(kind_from_db);
+        let is_canonical = id
+            .and_then(|value| AssetId::from_normalized(value).ok())
+            .is_some()
+            && actual_kind.is_some()
+            && name.is_some()
+            && content_location.is_some();
         if !is_canonical {
             return Err(format!(
                 "Session references unknown AssetId {asset_id} ({reference_kind} '{reference_id}')."
             ));
         }
+        if actual_kind != Some(expected_kind) {
+            return Err(format!(
+                "Session {reference_kind} '{reference_id}' references AssetId {asset_id} of a different kind."
+            ));
+        }
     }
     Ok(())
+}
+
+fn asset_reference_kind(reference_kind: &str) -> AssetKind {
+    if reference_kind == "arrangement MIDI clip" {
+        AssetKind::Midi
+    } else {
+        AssetKind::Audio
+    }
 }
 
 /// Lists the Asset references of a session's clips with a description of
@@ -983,15 +1005,21 @@ pub fn import_midi_bytes(data_root: &Path, name: &str, bytes: &[u8]) -> Result<A
     }
     crate::midi_file::parse_smf(bytes, None)?;
     let destination = unique_import_destination_with_ext(data_root, name, "mid")?;
-    fs::write(&destination, bytes)
+    crate::atomic_io::write_atomic(&destination, bytes)
         .map_err(|error| format!("MIDI file could not be imported: {error}"))?;
-    register(
+    match register(
         data_root,
         AssetKind::Midi,
         name,
         &destination.to_string_lossy(),
         Some(Provenance::imported()),
-    )
+    ) {
+        Ok(id) => Ok(id),
+        Err(error) => {
+            let _ = fs::remove_file(&destination);
+            Err(error)
+        }
+    }
 }
 
 /// Loads a full canonical [`Asset`] by id, including its provenance source ids.
@@ -1355,6 +1383,94 @@ mod tests {
 
         let error = validate_new_references(&root, &CreativeSession::new(0), &session).unwrap_err();
         assert!(error.contains("arrangement MIDI clip 'midi-clip:unknown'"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reference_validation_rejects_an_asset_of_the_wrong_kind() {
+        // Arrange
+        let root = root("validate-kind");
+        std::fs::create_dir_all(&root).unwrap();
+        let wav = root.join("audio.wav");
+        std::fs::write(&wav, b"audio").unwrap();
+        let audio = register(
+            &root,
+            AssetKind::Audio,
+            "audio",
+            &wav.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let mut session = CreativeSession::new(1_000);
+        session
+            .arrangement
+            .tracks
+            .push(Track::instrument("instrument".into(), "Instrument".into()));
+        session.arrangement.midi_clips.push(MidiClip {
+            instrument_control_events: Vec::new(),
+            id: "midi-clip:wrong-kind".into(),
+            name: "wrong".into(),
+            track_id: "instrument".into(),
+            asset_id: Some(audio),
+            start_tick: TimelineTick(0),
+            duration_ticks: 960,
+            notes: Vec::new(),
+            events: Vec::new(),
+            muted: false,
+            loop_enabled: false,
+            recording_take_id: None,
+        });
+
+        // Act
+        let error = validate_new_references(&root, &CreativeSession::new(0), &session).unwrap_err();
+
+        // Assert
+        assert!(error.contains("different kind"), "{error}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn relocating_content_locations_matches_only_a_complete_path_prefix() {
+        // Arrange
+        let root = root("relocate-prefix");
+        let old = root.join("a_b");
+        let sibling_root = root.join("axb");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&sibling_root).unwrap();
+        let inside = old.join("a.wav");
+        let sibling = sibling_root.join("b.wav");
+        std::fs::write(&inside, b"inside").unwrap();
+        std::fs::write(&sibling, b"sibling").unwrap();
+        let inside_id = register(
+            &root,
+            AssetKind::Audio,
+            "inside",
+            &inside.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let sibling_id = register(
+            &root,
+            AssetKind::Audio,
+            "sibling",
+            &sibling.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let new = root.join("new");
+
+        // Act
+        relocate_content_location(&root, &old.to_string_lossy(), &new.to_string_lossy()).unwrap();
+
+        // Assert
+        assert_eq!(
+            load(&root, &inside_id).unwrap().unwrap().content_location,
+            new.join("a.wav").to_string_lossy()
+        );
+        assert_eq!(
+            load(&root, &sibling_id).unwrap().unwrap().content_location,
+            sibling.to_string_lossy()
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

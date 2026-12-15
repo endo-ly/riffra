@@ -1,6 +1,8 @@
 //! Standard MIDI File parsing and encoding.
 
-use riffra_core::{MidiEvent, MidiEventKind, MidiNote, TimelineTick};
+use riffra_core::{
+    MIDI_DATA_MAX, MIDI_VELOCITY_MIN, MidiEvent, MidiEventKind, MidiNote, TimelineTick,
+};
 use std::collections::{HashMap, VecDeque};
 
 /// Parses an SMF into project-tick duration, notes, and non-note events.
@@ -113,6 +115,20 @@ pub fn parse_smf(
                 }
                 continue;
             }
+            if (0xf1..=0xf6).contains(&status) {
+                let length = match status {
+                    0xf2 => 2,
+                    0xf1 | 0xf3 => 1,
+                    _ => 0,
+                };
+                cursor = cursor
+                    .checked_add(length)
+                    .ok_or_else(|| "MIDI system common event length overflowed.".to_string())?;
+                if cursor > track_end {
+                    return Err("MIDI system common event is truncated.".into());
+                }
+                continue;
+            }
 
             let channel = (status & 0x0f) + 1;
             let kind = status >> 4;
@@ -151,7 +167,7 @@ pub fn parse_smf(
                         note: data1,
                         start_tick: TimelineTick(project_tick),
                         duration_ticks: 1,
-                        velocity: data2.max(1),
+                        velocity: data2.max(MIDI_VELOCITY_MIN),
                         channel,
                     });
                     note_positions.push((track_index, tick, event_order, index));
@@ -161,7 +177,9 @@ pub fn parse_smf(
                         .push_back(index);
                 }
                 0xb => events.push(MidiEvent {
-                    id: format!("event:cc:{channel}:{project_tick}:{data1}"),
+                    id: format!(
+                        "event:cc:{track_index}:{event_order}:{channel}:{project_tick}:{data1}"
+                    ),
                     kind: MidiEventKind::ControlChange,
                     tick: TimelineTick(project_tick),
                     channel,
@@ -169,7 +187,9 @@ pub fn parse_smf(
                     data2,
                 }),
                 0xd => events.push(MidiEvent {
-                    id: format!("event:pressure:{channel}:{project_tick}"),
+                    id: format!(
+                        "event:pressure:{track_index}:{event_order}:{channel}:{project_tick}"
+                    ),
                     kind: MidiEventKind::ChannelPressure,
                     tick: TimelineTick(project_tick),
                     channel,
@@ -177,7 +197,7 @@ pub fn parse_smf(
                     data2,
                 }),
                 0xe => events.push(MidiEvent {
-                    id: format!("event:pitch:{channel}:{project_tick}"),
+                    id: format!("event:pitch:{track_index}:{event_order}:{channel}:{project_tick}"),
                     kind: MidiEventKind::PitchBend,
                     tick: TimelineTick(project_tick),
                     channel,
@@ -367,7 +387,9 @@ pub fn encode_smf(
     let mut note_ranges = Vec::new();
     for (clip, offset) in clips {
         for note in &clip.notes {
-            if note.note > 127 || note.velocity == 0 || note.velocity > 127 {
+            if note.note > MIDI_DATA_MAX
+                || !(MIDI_VELOCITY_MIN..=MIDI_DATA_MAX).contains(&note.velocity)
+            {
                 return Err("note pitch or velocity cannot be represented in SMF".into());
             }
             if note.duration_ticks == 0 {
@@ -397,7 +419,7 @@ pub fn encode_smf(
             performance.push((finish, 0, vec![0x80 | channel, note.note, 0]));
         }
         for event in &clip.events {
-            if event.data1 > 127 || event.data2 > 127 {
+            if event.data1 > MIDI_DATA_MAX || event.data2 > MIDI_DATA_MAX {
                 return Err("MIDI event data cannot be represented in SMF".into());
             }
             let tick = offset
@@ -561,6 +583,20 @@ mod tests {
             (notes[0].start_tick.0, notes[0].duration_ticks, duration),
             (4, 3, 7)
         );
+    }
+
+    #[test]
+    fn skips_system_common_messages_and_gives_every_event_a_unique_id() {
+        let track = [
+            0, 0xf1, 0x10, 0, 0xf2, 0x01, 0x02, 0, 0xf3, 0x05, 0, 0xf6, 0, 0x90, 60, 100, 0, 0xb0,
+            1, 20, 0, 0xb0, 1, 20, 10, 0x80, 60, 0, 0, 0xff, 0x2f, 0,
+        ];
+        let (_, notes, events) = parse_smf(&smf_tracks(480, &[&track]), None).unwrap();
+
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].note, 60);
+        assert_eq!(events.len(), 2);
+        assert_ne!(events[0].id, events[1].id);
     }
 
     #[test]

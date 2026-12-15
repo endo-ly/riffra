@@ -5,6 +5,7 @@
 //! Tauri, WebView, audio-runtime, or plugin-lifecycle code.
 
 mod asset;
+mod atomic_io;
 mod audio_file;
 mod blob_store;
 mod data_root;
@@ -22,11 +23,12 @@ pub use asset::{
     render_asset_location_owners, resolve_audio_path, resolve_content_location,
     resolve_content_locations, stage_audio_import, update_metadata,
 };
+pub use atomic_io::{now_ms, replace_file, write_atomic};
 pub use audio_file::{WavMetadata, parse_wav, read_wav_metadata, read_wav_structure};
 pub use data_root::DataRootLease;
 pub use midi_file::{encode_smf, parse_smf};
 pub use project::{ProjectExport, export as export_project, import as import_project};
-pub use project_files::{ProjectFiles, ProjectLoadError, now_ms, replace_file, write_atomic};
+pub use project_files::{ProjectFiles, ProjectLoadError};
 pub use project_store::{
     ProjectInitialization, ProjectStore, ProjectSummary, WorkspaceState, validate_project_id,
 };
