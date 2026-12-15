@@ -2,7 +2,6 @@ use super::error::NativeAudioError;
 use std::collections::HashSet;
 use std::io::Write;
 use std::process::{Child, ChildStdin};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -26,39 +25,66 @@ impl ChildProcess {
     }
 }
 
+#[derive(Default)]
+struct SidecarReadinessState {
+    generation: u64,
+    ready_generation: u64,
+    terminated_generation: u64,
+    shutting_down: bool,
+    startup_failure: Option<(u64, NativeAudioError)>,
+}
+
+impl SidecarReadinessState {
+    fn is_ready(&self, generation: u64) -> bool {
+        self.generation == generation && self.ready_generation == generation
+    }
+
+    fn failed_startup(&self, generation: u64) -> bool {
+        self.startup_failure
+            .as_ref()
+            .is_some_and(|(failed, _)| *failed == generation)
+    }
+}
+
 /// Owns the isolated process handle and generation/lifecycle markers. It does
 /// not know how commands are encoded or how recovery restores controls.
 #[derive(Clone)]
 pub(crate) struct SidecarProcess {
     pub(crate) child: Arc<Mutex<Option<ChildProcess>>>,
-    pub(crate) generation: Arc<AtomicU64>,
-    pub(crate) ready_generation: Arc<AtomicU64>,
-    pub(crate) terminated_generation: Arc<AtomicU64>,
     pub(crate) startup_transition_gate: Arc<Mutex<()>>,
-    pub(crate) readiness: Arc<(Mutex<()>, Condvar)>,
+    readiness: Arc<(Mutex<SidecarReadinessState>, Condvar)>,
     pub(crate) command_gate: Arc<Mutex<()>>,
     pub(crate) terminated_generations: Arc<(Mutex<HashSet<u64>>, Condvar)>,
     pub(crate) planned_terminations: Arc<Mutex<HashSet<u64>>>,
-    /// The latest generation whose `ready` handshake was rejected.
-    startup_failure: Arc<Mutex<Option<(u64, NativeAudioError)>>>,
-    pub(crate) shutting_down: Arc<AtomicBool>,
 }
 
 impl SidecarProcess {
     pub(crate) fn new(shutting_down: bool) -> Self {
         Self {
             child: Arc::new(Mutex::new(None)),
-            generation: Arc::new(AtomicU64::new(0)),
-            ready_generation: Arc::new(AtomicU64::new(0)),
-            terminated_generation: Arc::new(AtomicU64::new(0)),
             startup_transition_gate: Arc::new(Mutex::new(())),
-            readiness: Arc::new((Mutex::new(()), Condvar::new())),
+            readiness: Arc::new((
+                Mutex::new(SidecarReadinessState {
+                    shutting_down,
+                    ..SidecarReadinessState::default()
+                }),
+                Condvar::new(),
+            )),
             command_gate: Arc::new(Mutex::new(())),
             terminated_generations: Arc::new((Mutex::new(HashSet::new()), Condvar::new())),
             planned_terminations: Arc::new(Mutex::new(HashSet::new())),
-            startup_failure: Arc::new(Mutex::new(None)),
-            shutting_down: Arc::new(AtomicBool::new(shutting_down)),
         }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, SidecarReadinessState> {
+        self.readiness
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn notify_all(&self) {
+        self.readiness.1.notify_all();
     }
 
     pub(crate) fn next_generation(&self) -> u64 {
@@ -66,18 +92,24 @@ impl SidecarProcess {
             .startup_transition_gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        self.readiness.1.notify_all();
+        let mut readiness = self.lock();
+        readiness.generation = readiness.generation.saturating_add(1);
+        let generation = readiness.generation;
+        drop(readiness);
+        self.notify_all();
         generation
     }
 
     pub(crate) fn current_generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
+        self.lock().generation
     }
 
     pub(crate) fn is_ready(&self, generation: u64) -> bool {
-        self.current_generation() == generation
-            && self.ready_generation.load(Ordering::Acquire) == generation
+        self.lock().is_ready(generation)
+    }
+
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.lock().shutting_down
     }
 
     pub(crate) fn wait_for_ready(&self, generation: u64, timeout: Duration) -> bool {
@@ -85,21 +117,19 @@ impl SidecarProcess {
             return true;
         }
         let (readiness, changed) = &*self.readiness;
-        let guard = match readiness.lock() {
-            Ok(guard) => guard,
-            Err(_) => return false,
-        };
-        let _ = match changed.wait_timeout_while(guard, timeout, |_| {
-            !self.is_ready(generation)
-                && self.current_generation() == generation
-                && self.terminated_generation.load(Ordering::Acquire) != generation
-                && self.startup_failure(generation).is_none()
-                && !self.shutting_down.load(Ordering::Acquire)
-        }) {
-            Ok(result) => result,
-            Err(_) => return false,
-        };
-        self.is_ready(generation)
+        let guard = readiness
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (state, _) = changed
+            .wait_timeout_while(guard, timeout, |state| {
+                !state.is_ready(generation)
+                    && state.generation == generation
+                    && state.terminated_generation != generation
+                    && !state.failed_startup(generation)
+                    && !state.shutting_down
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.is_ready(generation)
     }
 
     pub(crate) fn wait_for_next_generation(
@@ -107,46 +137,54 @@ impl SidecarProcess {
         generation: u64,
         timeout: Duration,
     ) -> Option<u64> {
-        if self.current_generation() > generation {
-            return Some(self.current_generation());
-        }
         let (readiness, changed) = &*self.readiness;
-        let guard = readiness.lock().ok()?;
-        let _ = changed
-            .wait_timeout_while(guard, timeout, |_| {
-                self.current_generation() <= generation
-                    && !self.shutting_down.load(Ordering::Acquire)
+        let guard = readiness
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.generation > generation {
+            return Some(guard.generation);
+        }
+        let (guard, _) = changed
+            .wait_timeout_while(guard, timeout, |state| {
+                state.generation <= generation && !state.shutting_down
             })
-            .ok()?;
-        let current = self.current_generation();
-        (current > generation).then_some(current)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (guard.generation > generation).then_some(guard.generation)
     }
 
     pub(crate) fn is_terminated(&self, generation: u64) -> bool {
-        generation != 0 && self.terminated_generation.load(Ordering::Acquire) == generation
+        generation != 0 && self.lock().terminated_generation == generation
     }
 
     pub(crate) fn mark_ready(&self, generation: u64) {
-        self.ready_generation.store(generation, Ordering::Release);
-        self.readiness.1.notify_all();
+        let mut readiness = self.lock();
+        readiness.ready_generation = generation;
+        drop(readiness);
+        self.notify_all();
     }
 
     /// Records that a generation failed its handshake and will never be ready.
     pub(crate) fn fail_startup(&self, generation: u64, error: NativeAudioError) {
-        if let Ok(mut failure) = self.startup_failure.lock() {
-            *failure = Some((generation, error));
-        }
-        self.readiness.1.notify_all();
+        let mut readiness = self.lock();
+        readiness.startup_failure = Some((generation, error));
+        drop(readiness);
+        self.notify_all();
     }
 
     /// Returns the handshake failure of a generation, if any.
     pub(crate) fn startup_failure(&self, generation: u64) -> Option<NativeAudioError> {
-        self.startup_failure
-            .lock()
-            .ok()?
+        self.lock()
+            .startup_failure
             .as_ref()
             .filter(|(failed, _)| *failed == generation)
             .map(|(_, error)| error.clone())
+    }
+
+    pub(crate) fn begin_shutdown(&self) {
+        let mut readiness = self.lock();
+        readiness.shutting_down = true;
+        drop(readiness);
+        self.notify_all();
     }
 
     pub(crate) fn mark_planned_termination(&self, generation: u64) {
@@ -182,9 +220,10 @@ impl SidecarProcess {
             .startup_transition_gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.terminated_generation
-            .fetch_max(generation, Ordering::AcqRel);
-        self.readiness.1.notify_all();
+        let mut readiness = self.lock();
+        readiness.terminated_generation = readiness.terminated_generation.max(generation);
+        drop(readiness);
+        self.notify_all();
         let (terminated, changed) = &*self.terminated_generations;
         if let Ok(mut generations) = terminated.lock() {
             generations.insert(generation);
@@ -234,5 +273,21 @@ mod tests {
         let second_generation = process.next_generation();
 
         assert_eq!(waiter.join().unwrap(), Some(second_generation));
+    }
+
+    #[test]
+    fn shutdown_wakes_a_readiness_wait() {
+        let process = Arc::new(SidecarProcess::new(false));
+        let generation = process.next_generation();
+        let waiter_process = Arc::clone(&process);
+        let waiter = std::thread::spawn(move || {
+            waiter_process.wait_for_ready(generation, Duration::from_secs(30))
+        });
+        std::thread::sleep(Duration::from_millis(20));
+
+        process.begin_shutdown();
+
+        assert!(!waiter.join().unwrap());
+        assert!(process.is_shutting_down());
     }
 }
