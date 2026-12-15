@@ -4,7 +4,7 @@ use super::control::{audio_error, command_error, runtime_error, runtime_unavaila
 use super::open_project::{Committed, ProjectWriter};
 use super::{HostEvent, HostState};
 use crate::api::output::{ArrangementMutationResult, AuditionState, AuditionStatus, JobKind};
-use crate::api::params::AuditionStartParams;
+use crate::api::params::{AuditionRange, AuditionStartParams};
 use crate::execution;
 use crate::jobs;
 use crate::render;
@@ -103,7 +103,33 @@ impl HostState {
                 .map_err(|error| command_error(error.to_string()))?;
             (meta.number, session)
         };
-        if params.range.end_tick <= params.range.start_tick {
+        let requested_range = match params.range {
+            AuditionRange::Ticks(range) => range,
+            AuditionRange::Musical(range) => {
+                let timebase = &current.session.arrangement.timebase;
+                let start = range
+                    .start
+                    .parse::<riffra_core::MusicalPosition>()
+                    .map_err(|error| {
+                        invalid_audition(format!("invalid audition start: {error}"))
+                    })?;
+                let end = range
+                    .end
+                    .parse::<riffra_core::MusicalPosition>()
+                    .map_err(|error| invalid_audition(format!("invalid audition end: {error}")))?;
+                TickRange {
+                    start_tick: timebase
+                        .musical_position_to_tick(start)
+                        .map_err(|error| invalid_audition(error.to_string()))?
+                        .0,
+                    end_tick: timebase
+                        .musical_position_to_tick(end)
+                        .map_err(|error| invalid_audition(error.to_string()))?
+                        .0,
+                }
+            }
+        };
+        if requested_range.end_tick <= requested_range.start_tick {
             return Err(invalid_audition(
                 "the audition range must have a positive duration",
             ));
@@ -113,7 +139,7 @@ impl HostState {
             return Ok((AuditionStatus::default(), current.sequence));
         }
         let range = range_in(
-            params.range,
+            requested_range,
             current.session.arrangement.timebase.ppq,
             session.arrangement.timebase.ppq,
         )?;
@@ -132,8 +158,8 @@ impl HostState {
         let committed = context.commit(|mut app| {
             app.update_loop_range(
                 true,
-                TimelineTick(params.range.start_tick),
-                TimelineTick(params.range.end_tick),
+                TimelineTick(requested_range.start_tick),
+                TimelineTick(requested_range.end_tick),
             )
         });
         drop(context);

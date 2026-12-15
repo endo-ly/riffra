@@ -152,6 +152,18 @@ macro_rules! control_commands {
             ]
         }
 
+        /// Returns the scope of the command named `name`.
+        ///
+        /// Returns `None` for an unknown command.
+        pub fn command_scope(name: &str) -> Option<CommandScope> {
+            match name {
+                $( $canonical_name => Some(control_commands!(@scope $canonical_scope $(($canonical_long))?)), )*
+                $( $project_name => Some(control_commands!(@scope $project_scope $(($project_long))?)), )*
+                $( $runtime_name => Some(control_commands!(@scope $runtime_scope $(($runtime_long))?)), )*
+                _ => None,
+            }
+        }
+
         /// Generates the params schema for one Control Command into `generator`.
         ///
         /// Returns `None` for an unknown command. Sharing one generator across

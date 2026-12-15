@@ -4906,12 +4906,14 @@ fn session_apply(args: SessionApplyArgs) -> Result<ControlCommand, RequestError>
         if line.trim().is_empty() {
             continue;
         }
-        let operation = serde_json::from_str::<BatchOperation>(line).map_err(|error| {
+        let mut operation = serde_json::from_str::<BatchOperation>(line).map_err(|error| {
             format!(
                 "session apply line {} is not a valid Control Command: {error}",
                 line_index + 1
             )
         })?;
+        client::resolve_field_files(&operation.command, &mut operation.params)
+            .map_err(|error| format!("session apply line {}: {error}", line_index + 1))?;
         operations.push(operation);
     }
     if operations.is_empty() {

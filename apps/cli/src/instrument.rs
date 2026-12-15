@@ -26,7 +26,10 @@ where
     let mut prepared = Vec::with_capacity(args.len() + 1);
     let mut help_terminated = false;
     for (index, argument) in args.into_iter().enumerate() {
-        if index >= passthrough_start && !help_terminated && argument == "--help" {
+        if index >= passthrough_start
+            && !help_terminated
+            && (argument == "--help" || argument == "-h")
+        {
             prepared.push(OsString::from("--"));
             help_terminated = true;
         }

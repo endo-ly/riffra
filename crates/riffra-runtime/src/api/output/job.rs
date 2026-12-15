@@ -96,6 +96,34 @@ pub enum BackgroundJobStatus {
     },
 }
 
+impl BackgroundJobStatus {
+    /// Returns the background Job identifier.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Scan { id, .. }
+            | Self::Render { id, .. }
+            | Self::RenderStems { id, .. }
+            | Self::RenderCapture { id, .. }
+            | Self::AnalysisMeasure { id, .. }
+            | Self::AnalysisLevels { id, .. }
+            | Self::Audition { id, .. } => id,
+        }
+    }
+
+    /// Returns the current lifecycle state of the background Job.
+    pub fn state(&self) -> JobState {
+        match self {
+            Self::Scan { state, .. }
+            | Self::Render { state, .. }
+            | Self::RenderStems { state, .. }
+            | Self::RenderCapture { state, .. }
+            | Self::AnalysisMeasure { state, .. }
+            | Self::AnalysisLevels { state, .. }
+            | Self::Audition { state, .. } => *state,
+        }
+    }
+}
+
 /// RMS and sample peak windows for every selected Render source.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

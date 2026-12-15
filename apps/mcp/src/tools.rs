@@ -2,7 +2,8 @@
 
 use riffra_runtime::api::client;
 use riffra_runtime::api::{
-    batchable_command_names, command_params_allow_omitted, command_params_subschema,
+    CommandScope, batchable_command_names, command_params_allow_omitted, command_params_subschema,
+    command_scope,
 };
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use schemars::SchemaGenerator;
@@ -729,7 +730,7 @@ pub(crate) struct ToolSpec {
 
 struct ActionValidator {
     action: Option<&'static str>,
-    validator: jsonschema::Validator,
+    validator: Arc<jsonschema::Validator>,
 }
 
 impl ToolSpec {
@@ -737,7 +738,17 @@ impl ToolSpec {
         self.action_validators
             .iter()
             .find(|validator| validator.action == action)
-            .map(|validator| &validator.validator)
+            .map(|validator| validator.validator.as_ref())
+    }
+
+    pub(crate) fn action_validator_arc(
+        &self,
+        action: Option<&str>,
+    ) -> Option<Arc<jsonschema::Validator>> {
+        self.action_validators
+            .iter()
+            .find(|validator| validator.action == action)
+            .map(|validator| Arc::clone(&validator.validator))
     }
 }
 
@@ -769,7 +780,7 @@ pub(crate) fn build_tools() -> Result<Vec<ToolSpec>, String> {
                     })?;
                     Ok(ActionValidator {
                         action: action.action,
-                        validator,
+                        validator: Arc::new(validator),
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?;
@@ -896,12 +907,21 @@ fn action_selector(
         }),
     );
     properties.insert("params".into(), json!({ "anyOf": params_schemas }));
-    properties.extend(expectation_properties());
+    if definition.actions.iter().any(action_targets_project) {
+        properties.extend(expectation_properties());
+    }
     let mut selector = Map::new();
     selector.insert("properties".into(), Value::Object(properties));
     selector.insert("required".into(), json!(["action"]));
     selector.insert("additionalProperties".into(), json!(false));
     Ok(selector)
+}
+
+fn action_targets_project(action: &ActionDef) -> bool {
+    matches!(
+        command_scope(action.command),
+        Some(CommandScope::Project { .. })
+    )
 }
 
 fn expectation_properties() -> Map<String, Value> {
@@ -1084,7 +1104,9 @@ fn action_branch(
             properties.insert("params".into(), params);
         }
     }
-    properties.extend(expectation_properties());
+    if action_targets_project(action) {
+        properties.extend(expectation_properties());
+    }
     let mut required = Vec::new();
     if action.action.is_some() {
         required.push(json!("action"));

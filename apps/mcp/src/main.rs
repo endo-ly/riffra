@@ -1,20 +1,17 @@
 mod dispatch;
-mod host;
 mod tools;
 
-use crate::host::{HostBridge, HostSelection};
 use crate::tools::{ToolDef, ToolSpec, build_tools};
 use clap::Parser;
 use riffra_control::ErrorCode;
 use riffra_control::ProtocolError;
-use riffra_runtime::api::client;
+use riffra_runtime::api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
-use serde_json::Value;
 use std::sync::Arc;
 
 #[derive(Debug, Parser)]
@@ -33,12 +30,12 @@ struct Cli {
 }
 
 struct RiffraMcp {
-    bridge: Arc<HostBridge>,
+    bridge: Arc<HostSessionClient>,
     tools: Vec<ToolSpec>,
 }
 
 impl RiffraMcp {
-    fn new(bridge: Arc<HostBridge>) -> Result<Self, String> {
+    fn new(bridge: Arc<HostSessionClient>) -> Result<Self, String> {
         let tools = build_tools()?;
         Ok(Self { bridge, tools })
     }
@@ -79,7 +76,7 @@ impl ServerHandler for RiffraMcp {
         let tool = self.tool(&request.name).ok_or_else(|| {
             rmcp::ErrorData::invalid_params(format!("unknown tool: {}", request.name), None)
         })?;
-        let mut arguments = request.arguments.unwrap_or_default();
+        let arguments = request.arguments.unwrap_or_default();
         let action = match tools::resolve_action(tool.definition, &arguments) {
             Ok(action) => action,
             Err(message) => {
@@ -90,16 +87,7 @@ impl ServerHandler for RiffraMcp {
                 .into());
             }
         };
-        if let Some(params) = arguments.get_mut("params")
-            && let Err(message) = client::resolve_field_files(action.command, params)
-        {
-            return Ok(dispatch::tool_error(
-                ProtocolError::new(ErrorCode::InvalidRequest, message)
-                    .with_details(serde_json::json!({ "path": "/params" })),
-            )
-            .into());
-        }
-        let Some(validator) = tool.action_validator(action.action) else {
+        let Some(validator) = tool.action_validator_arc(action.action) else {
             return Ok(dispatch::tool_error(ProtocolError::new(
                 ErrorCode::CommandFailed,
                 format!(
@@ -110,28 +98,19 @@ impl ServerHandler for RiffraMcp {
             ))
             .into());
         };
-        let input = Value::Object(arguments.clone());
-        if let Some(error) = validator.iter_errors(&input).next() {
-            let details = serde_json::json!({
-                "path": error.instance_path().to_string(),
-                "message": error.to_string(),
-            });
-            return Ok(dispatch::tool_error(
-                ProtocolError::new(
-                    ErrorCode::InvalidRequest,
-                    format!("invalid arguments for {}: {error}", tool.tool.name),
-                )
-                .with_details(details),
-            )
-            .into());
-        }
         let tool_definition: &'static ToolDef = tool.definition;
         let bridge = Arc::clone(&self.bridge);
-        Ok(
-            dispatch::execute(bridge, tool_definition, arguments, context.ct)
-                .await
-                .into(),
+        Ok(dispatch::execute(
+            bridge,
+            tool_definition,
+            action.action,
+            action.command,
+            validator,
+            arguments,
+            context.ct,
         )
+        .await
+        .into())
     }
 }
 
@@ -143,19 +122,18 @@ async fn main() {
         .without_time()
         .init();
     let cli = Cli::parse();
-    let selection = match host::connect(cli.host.as_deref()) {
-        Ok(selection) => selection,
+    let selected = match client::select_host(cli.host.as_deref(), HostDiscoveryRetryPolicy::NONE) {
+        Ok(selected) => selected,
         Err(error) => {
-            eprintln!("riffra-mcp: {error}");
+            eprintln!("riffra-mcp: {}", error.message);
             std::process::exit(1);
         }
     };
-    let selected: HostSelection = selection;
     tracing::info!(
-        instance_id = selected.instance_id,
+        instance_id = selected.registration.instance_id,
         "connected to Riffra Host"
     );
-    let bridge = Arc::new(HostBridge::new(selected));
+    let bridge = Arc::new(HostSessionClient::from_discovery(selected));
     let server = match RiffraMcp::new(Arc::clone(&bridge)) {
         Ok(server) => server,
         Err(error) => {
