@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+﻿import { useEffect, useMemo } from 'react';
 import type { VisualSnapshot } from '@riffra/visual-renderer';
 import { useSession, useSessionContext } from '@/session/session-context';
 import { useSessionRead } from '@/session/hooks/useSessionRead';
@@ -24,7 +24,7 @@ export function useVisualSnapshot(): VisualSnapshotState {
     }),
     [api, sequence],
   );
-  const { data, error, loading } = useSessionRead(request);
+  const { data, error, loading } = useSessionRead(request, { keepPrevious: true });
 
   useEffect(() => {
     if (error) notify.error('Could not load the Showcase view', { cause: error });

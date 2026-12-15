@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useMemo,
-  type CSSProperties,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react';
+﻿import { useCallback, useMemo, type ReactNode } from 'react';
 import type {
   AutomationLane,
   CanonicalState,
@@ -18,22 +12,12 @@ import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
 import { useAutomationValueDisplay } from '@/shared/hooks/useAutomationValueDisplay';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
+import { ValueSlider } from '@/shared/ui/ValueSlider';
 import styles from './Devices.module.css';
 
 interface NativeParameter extends DeviceParameterInfo {
   parameterId: string;
 }
-
-const ADJUSTMENT_KEYS = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
 
 function isAddressable(parameter: DeviceParameterInfo): parameter is NativeParameter {
   return parameter.parameterId !== null;
@@ -290,7 +274,13 @@ function ContinuousParameter(props: ParameterControlProps) {
     onError: props.onError,
   });
   const dirty = control.value !== committed;
-  const percent = max > min ? ((control.value - min) / (max - min)) * 100 : 0;
+  const sliderControl = {
+    value: control.value,
+    begin: control.begin,
+    change: (value: number) => control.change(roundPhysical(value)),
+    commit: (value: number) => control.commit(roundPhysical(value)),
+    cancel: control.cancel,
+  };
   return (
     <ParameterRow
       parameter={parameter}
@@ -302,43 +292,13 @@ function ContinuousParameter(props: ParameterControlProps) {
       onOpenAutomation={props.onOpenAutomation}
       onReset={() => props.onCommit(parameter, parameter.defaultValue)}
     >
-      <input
-        className={controls.fillSlider}
-        style={
-          {
-            '--fill-start': '0%',
-            '--fill-end': `${percent}%`,
-          } as CSSProperties
-        }
+      <ValueSlider
+        control={sliderControl}
         id={`native-parameter-${parameter.index}`}
-        type="range"
-        min={min}
-        max={max}
-        step="any"
-        value={control.value}
+        ariaLabel={parameter.name || `Parameter ${parameter.index}`}
+        range={{ min, max, step: 0.001, defaultValue: committed }}
+        fillOrigin={min}
         disabled={props.disabled || canonical === undefined}
-        onPointerDown={control.begin}
-        onChange={(event) => control.change(roundPhysical(Number(event.currentTarget.value)))}
-        onPointerUp={(event) =>
-          void control.commit(roundPhysical(Number(event.currentTarget.value)))
-        }
-        onPointerCancel={control.cancel}
-        onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            control.cancel();
-          } else if (ADJUSTMENT_KEYS.has(event.key)) {
-            control.begin();
-          }
-        }}
-        onKeyUp={(event) => {
-          if (ADJUSTMENT_KEYS.has(event.key))
-            void control.commit(roundPhysical(Number(event.currentTarget.value)));
-        }}
-        onBlur={(event) => {
-          if (dirty) void control.commit(roundPhysical(Number(event.currentTarget.value)));
-        }}
       />
     </ParameterRow>
   );

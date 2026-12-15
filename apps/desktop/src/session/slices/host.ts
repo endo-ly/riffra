@@ -1,5 +1,14 @@
-import type { HostConnectionState, HostTarget, LocalHostInfo } from '@/model/generated';
-import type { HostConnectionApi, HostConnectionBootstrap } from '@/native/api/host-connection';
+﻿import type {
+  BootstrapState,
+  HostConnectionState,
+  HostTarget,
+  LocalHostInfo,
+} from '@/model/generated';
+import type {
+  HostConnectionApi,
+  HostConnectionBootstrap,
+  HostConnectionChangedEvent,
+} from '@/native/api/host-connection';
 import { errorText } from '@/shared/errors';
 
 export interface HostSlice {
@@ -12,7 +21,7 @@ export interface HostSlice {
   switchHost(target: HostTarget): Promise<HostConnectionBootstrap | null>;
   reconnect(): Promise<HostConnectionBootstrap | null>;
   adoptConnection(state: HostConnectionState): void;
-  acceptEvent(state: HostConnectionState): void;
+  acceptEvent(event: HostConnectionChangedEvent): void;
   setError(error: string): void;
 }
 
@@ -24,13 +33,18 @@ export function createHostSlice(
   get: () => HostSlice,
   update: (patch: Partial<HostSlice>) => void,
   resetSession: () => void,
+  acceptBootstrap: (state: BootstrapState) => void,
 ): HostSlice {
   let refreshSerial = 0;
   let switchSerial = 0;
-  const adoptConnection = (state: HostConnectionState) => {
-    if (state.generation < get().connection.generation) return;
+  const adopt = (state: HostConnectionState) => {
+    if (state.generation < get().connection.generation) return false;
     if (state.generation !== get().connection.generation) resetSession();
     update({ connection: state });
+    return true;
+  };
+  const adoptConnection = (state: HostConnectionState) => {
+    adopt(state);
   };
   const changeConnection = async (operation: () => Promise<HostConnectionBootstrap>) => {
     const serial = ++switchSerial;
@@ -38,7 +52,7 @@ export function createHostSlice(
     update({ switching: true, error: null });
     try {
       const result = await operation();
-      if (serial === switchSerial) adoptConnection(result.state);
+      if (serial === switchSerial && adopt(result.state)) acceptBootstrap(result.bootstrap);
       return result;
     } catch (error) {
       if (serial === switchSerial) update({ error: errorText(error) });
@@ -60,8 +74,9 @@ export function createHostSlice(
     switching: false,
     error: null,
     adoptConnection,
-    acceptEvent(state) {
-      adoptConnection(state);
+    acceptEvent(event) {
+      const state = event.state;
+      if (adopt(state) && event.bootstrap) acceptBootstrap(event.bootstrap);
       update({ error: state.mode === 'disconnected' ? state.reason : null });
       void get().refreshHosts();
     },

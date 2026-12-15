@@ -1,20 +1,13 @@
-import type {
-  BootstrapState,
+﻿import type {
+  HostConnectionBootstrap,
+  HostConnectionChangedEvent,
   HostConnectionState,
   HostTarget,
   LocalHostInfo,
 } from '@/model/generated';
 import { listen } from '@tauri-apps/api/event';
 import { adoptHostConnection, HostConnectionChangedError, invoke } from '@/native/invoke';
-export interface HostConnectionBootstrap {
-  state: HostConnectionState;
-  bootstrap: BootstrapState;
-}
-
-export interface HostConnectionChangedEvent {
-  state: HostConnectionState;
-  bootstrap: BootstrapState | null;
-}
+export type { HostConnectionBootstrap, HostConnectionChangedEvent };
 
 export interface HostConnectionApi {
   getHostConnectionState(): Promise<HostConnectionState>;

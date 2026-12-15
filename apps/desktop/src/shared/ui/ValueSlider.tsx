@@ -1,5 +1,6 @@
-import { useMemo, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+﻿import { useMemo, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import type { MixRange } from '@/model/mix';
+import { ADJUSTMENT_KEYS } from '@/shared/input';
 import controls from './controls.module.css';
 
 /** The edit lifecycle a slider drives: a value, its preview and one commit. */
@@ -15,6 +16,7 @@ interface ValueSliderProps {
   control: ValueControl;
   range: MixRange;
   ariaLabel: string;
+  id?: string;
   disabled?: boolean;
   /** Value the fill grows from; omitted for sliders drawn without a fill. */
   fillOrigin?: number;
@@ -22,21 +24,11 @@ interface ValueSliderProps {
   className?: string;
 }
 
-const ADJUSTMENT_KEYS = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
-
 export function ValueSlider({
   control,
   range,
   ariaLabel,
+  id,
   disabled,
   fillOrigin,
   orientation = 'horizontal',
@@ -72,6 +64,7 @@ export function ValueSlider({
 
   return (
     <input
+      id={id}
       type="range"
       className={className ?? (fillOrigin === undefined ? undefined : controls.fillSlider)}
       style={style}

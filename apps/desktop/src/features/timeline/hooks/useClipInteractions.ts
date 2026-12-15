@@ -1,4 +1,4 @@
-import type { EditorCommit } from './useTimelineEditor';
+﻿import type { EditorCommit } from './useTimelineEditor';
 import { useCallback } from 'react';
 import type {
   AudioAnalysis,
@@ -9,7 +9,7 @@ import type {
 } from '@/model/generated';
 import { useSessionContext } from '@/session/session-context';
 import { notify } from '@/shared/notify';
-import { ticksToFrames } from '@/model/timebase';
+import { framesToTicks, ticksDeltaToFrames } from '@/model/timebase';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
 import { clipDurationTicks, midiClipDurationTicks } from '@/model/clip-time';
 import type { TimelineTool } from '@/features/timeline/model/timeline-layout';
@@ -372,9 +372,15 @@ export function useClipInteractions(options: ClipInteractionOptions) {
       const originX = event.clientX;
       const origin = side === 'in' ? clip.fadeIn.frames : clip.fadeOut.frames;
       const originLeft = handle.style.left;
+      const anchorTick =
+        side === 'in'
+          ? clip.startTick
+          : clip.startTick +
+            framesToTicks(clip.timelineDuration.frames, clip.sourceSampleRate, timebase);
       let frames = origin;
       const move = (pointer: PointerEvent) => {
-        const delta = ticksToFrames(
+        const delta = ticksDeltaToFrames(
+          anchorTick,
           (pointer.clientX - originX) / pixelsPerTick,
           clip.sourceSampleRate,
           timebase,

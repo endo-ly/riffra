@@ -1,4 +1,4 @@
-import { createStore } from 'zustand/vanilla';
+﻿import { createStore } from 'zustand/vanilla';
 import { subscribeWithSelector } from 'zustand/middleware';
 import { buildSessionReadModel, type SessionReadModel } from '@/model/session-read-model';
 import type { Mutate, StoreApi } from 'zustand/vanilla';
@@ -94,6 +94,7 @@ export function createSessionStore(api: NativeApi): SessionStore {
             get().workspace.reset();
             get().history.reset();
           },
+          (state) => get().project.acceptBootstrap(state),
         ),
         history: createHistorySlice(
           api,
@@ -174,6 +175,7 @@ export function createSessionStore(api: NativeApi): SessionStore {
           () => get().transport,
           (patch) => set((state) => ({ transport: { ...state.transport, ...patch } })),
           () => !!get().project.boot?.canonical.session,
+          () => get().project.boot?.canonical.work.loopRange ?? null,
         ),
         audio: createAudioSlice(
           api,

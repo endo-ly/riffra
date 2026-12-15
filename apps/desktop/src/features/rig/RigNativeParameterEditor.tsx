@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+﻿import { useMemo, useState } from 'react';
 import type {
   DeviceParameterInfo,
   EffectDevice,
@@ -7,6 +7,9 @@ import type {
 } from '@/model/generated';
 import { errorText } from '@/shared/errors';
 import { useSession, useSessionContext } from '@/session/session-context';
+import { useSessionRead } from '@/session/hooks/useSessionRead';
+import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
+import { ValueSlider } from '@/shared/ui/ValueSlider';
 import controls from '@/shared/ui/controls.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { NativeEffectModeSelect } from '@/features/devices/NativeEffectModeSelect';
@@ -17,45 +20,65 @@ interface RigNativeParameterEditorProps {
   effect: EffectDevice;
 }
 
-const ADJUSTMENT_KEYS = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
+interface RigParameterSliderProps {
+  rigId: string;
+  deviceId: string;
+  parameter: DeviceParameterInfo & { parameterId: string };
+  onCommit: (value: number) => Promise<boolean>;
+}
+
+function RigParameterSlider({ rigId, deviceId, parameter, onCommit }: RigParameterSliderProps) {
+  const sessionId = useSession((state) => state.project.boot?.canonical.session.sessionId ?? '');
+  const min = parameter.min ?? 0;
+  const max = parameter.max ?? 1;
+  const committed = typeof parameter.nativeValue === 'number' ? parameter.nativeValue : min;
+  const name = parameter.name || `Parameter ${parameter.index}`;
+  const inputId = `rig-parameter-${deviceId}-${parameter.index}`;
+  const control = usePreviewedValue({
+    value: committed,
+    sessionId,
+    target: `rigEffect:${rigId}:${deviceId}:${parameter.parameterId}`,
+    commitValue: onCommit,
+  });
+  return (
+    <div className={deviceStyles.parameter}>
+      <label htmlFor={inputId} title={name}>
+        {name}
+      </label>
+      <ValueSlider
+        control={control}
+        id={inputId}
+        ariaLabel={name}
+        range={{ min, max, step: 0.001, defaultValue: committed }}
+        fillOrigin={min}
+      />
+      <span className={deviceStyles.parameterValue}>
+        <output title={name}>{parameter.displayValue}</output>
+      </span>
+    </div>
+  );
+}
 
 /** Catalog-driven parameter controls for one native effect inside a Rig. */
 export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEditorProps) {
   const { api } = useSessionContext();
   const rigStore = useSession((state) => state.rig);
-  const [parameters, setParameters] = useState<DeviceParameterInfo[]>([]);
-  const [drafts, setDrafts] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   const effectType = effect.source.type === 'internal' ? effect.source.effectType : undefined;
   const paramsKey =
     effect.source.type === 'internal'
       ? JSON.stringify([effect.source.effectType, effect.source.params])
       : '';
-
-  useEffect(() => {
-    let disposed = false;
-    setDrafts({});
-    void api
-      .listRigEffectParameters(rigId, effect.id)
-      .then((list) => {
-        if (!disposed) setParameters(list);
-      })
-      .catch(() => {
-        if (!disposed) setParameters([]);
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [api, rigId, effect.id, paramsKey]);
+  const request = useMemo(
+    () => ({
+      key: `rig-effect-parameters:${rigId}:${effect.id}`,
+      inputs: [paramsKey],
+      load: () => api.listRigEffectParameters(rigId, effect.id),
+    }),
+    [api, rigId, effect.id, paramsKey],
+  );
+  const { data } = useSessionRead(request);
+  const parameters = data ?? [];
 
   const commitParams = async (
     params: Record<string, InternalParamValue>,
@@ -69,19 +92,15 @@ export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEd
     }
   };
 
-  const clearDraft = (parameterId: string) => {
-    setDrafts((current) => {
-      const next = { ...current };
-      delete next[parameterId];
-      return next;
-    });
-  };
-
-  const commitDraft = (parameterId: string, committed: number) => {
-    const draft = drafts[parameterId];
-    if (draft === undefined) return;
-    clearDraft(parameterId);
-    if (draft !== committed) void commitParams({ [parameterId]: draft });
+  const commitParameter = async (parameterId: string, value: number) => {
+    setError(null);
+    try {
+      await rigStore.setNativeEffectParams(rigId, effect.id, { [parameterId]: value });
+      return true;
+    } catch (cause) {
+      setError(errorText(cause));
+      return false;
+    }
   };
 
   return (
@@ -158,43 +177,14 @@ export function RigNativeParameterEditor({ rigId, effect }: RigNativeParameterEd
             );
           }
 
-          const min = parameter.min ?? 0;
-          const max = parameter.max ?? 1;
-          const committed = typeof parameter.nativeValue === 'number' ? parameter.nativeValue : min;
-          const current = drafts[id] ?? committed;
-          const percent = max > min ? ((current - min) / (max - min)) * 100 : 0;
           return (
-            <div key={id} className={deviceStyles.parameter}>
-              <label htmlFor={inputId} title={name}>
-                {name}
-              </label>
-              <input
-                className={controls.fillSlider}
-                style={{ '--fill-start': '0%', '--fill-end': `${percent}%` } as CSSProperties}
-                id={inputId}
-                type="range"
-                min={min}
-                max={max}
-                step="any"
-                value={current}
-                onChange={(event) => {
-                  const value = Number(event.currentTarget.value);
-                  setDrafts((draft) => ({ ...draft, [id]: value }));
-                }}
-                onPointerUp={() => commitDraft(id, committed)}
-                onPointerCancel={() => clearDraft(id)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') clearDraft(id);
-                }}
-                onKeyUp={(event) => {
-                  if (ADJUSTMENT_KEYS.has(event.key)) commitDraft(id, committed);
-                }}
-                onBlur={() => commitDraft(id, committed)}
-              />
-              <span className={deviceStyles.parameterValue}>
-                <output title={name}>{parameter.displayValue}</output>
-              </span>
-            </div>
+            <RigParameterSlider
+              key={id}
+              rigId={rigId}
+              deviceId={effect.id}
+              parameter={{ ...parameter, parameterId: id }}
+              onCommit={(value) => commitParameter(id, value)}
+            />
           );
         })}
       </div>

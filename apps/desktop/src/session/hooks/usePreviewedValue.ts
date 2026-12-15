@@ -1,4 +1,4 @@
-import type { ArrangementMutationResult, CanonicalState } from '@/model/generated';
+﻿import type { ArrangementMutationResult, CanonicalState } from '@/model/generated';
 import { useSessionContext, useSessionStore } from '@/session/session-context';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -10,7 +10,9 @@ interface PreviewedValueOptions {
   target: string;
   /** Reads the committed value from the latest accepted canonical state. */
   read?: (canonical: CanonicalState) => number | undefined;
-  submit: (value: number) => Promise<ArrangementMutationResult>;
+  submit?: (value: number) => Promise<ArrangementMutationResult>;
+  /** Commits without a canonical session mutation, returning whether it succeeded. */
+  commitValue?: (value: number) => Promise<boolean>;
   /** Sends a Runtime-only value while dragging; omitted for values without a preview. */
   preview?: (value: number) => Promise<unknown>;
   disabled?: boolean;
@@ -152,6 +154,7 @@ export function usePreviewedValue(options: PreviewedValueOptions): PreviewedValu
 
   const change = useCallback(
     (value: number) => {
+      canceled.current = false;
       setDraft(value);
       const current = latest.current;
       if (current.disabled || !current.preview || !Number.isFinite(value)) return;
@@ -204,6 +207,39 @@ export function usePreviewedValue(options: PreviewedValueOptions): PreviewedValu
         return;
 
       const currentOptions = latest.current;
+      if (currentOptions.commitValue) {
+        if (value === canonical.current) {
+          completed.current = operationId;
+          pending.current = null;
+          previewDirty.current = false;
+          setDraft(canonical.current);
+          return;
+        }
+        const succeeded = await currentOptions.commitValue(value);
+        if (
+          disposed.current ||
+          identity.current.sessionId !== operationIdentity.sessionId ||
+          identity.current.target !== operationIdentity.target ||
+          latest.current.sessionId !== operationIdentity.sessionId ||
+          latest.current.target !== operationIdentity.target ||
+          interaction.current !== operationId
+        )
+          return;
+        if (succeeded) {
+          previewDirty.current = false;
+        } else {
+          restoreRuntime(canonical.current);
+        }
+        completed.current = operationId;
+        pending.current = null;
+        return;
+      }
+      const submit = currentOptions.submit;
+      if (!submit) {
+        completed.current = operationId;
+        pending.current = null;
+        return;
+      }
       const before = store.getState().project.boot?.canonical ?? null;
       if (currentOptions.read) {
         if (!before || before.session.sessionId !== operationIdentity.sessionId) {
@@ -236,7 +272,7 @@ export function usePreviewedValue(options: PreviewedValueOptions): PreviewedValu
         return;
       }
 
-      const result = await sessionCommit(currentOptions.submit(value), {
+      const result = await sessionCommit(submit(value), {
         onError: currentOptions.onError,
       });
       if (

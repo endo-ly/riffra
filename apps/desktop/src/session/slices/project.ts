@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   BootstrapState,
   CanonicalState,
   ProjectActivationResult,
@@ -156,14 +156,17 @@ export function createProjectSlice(
     update(next);
     return true;
   };
-  const perform = async (operation: () => Promise<ProjectActivationResult>, label: string) => {
+  const perform = async (
+    operation: () => Promise<ProjectActivationResult | null>,
+    label: string,
+  ) => {
     if (switching) return null;
     switching = true;
     const current = generation;
     update({ switching: true, error: null });
     try {
       const next = await operation();
-      if (current !== generation) return null;
+      if (current !== generation || !next) return null;
       if (!get().acceptActivation(next)) {
         const activation = get().lastActivation;
         if (
@@ -317,10 +320,7 @@ export function createProjectSlice(
       }
       if (!path) return;
       const imported = await perform(() => api.importProject(path.trim()), 'Project import');
-      if (!imported) {
-        notify.error('Import failed', { message: 'The current Project is unchanged.' });
-        return;
-      }
+      if (!imported) return;
       const { activeProjectId, projects } = imported.projectState;
       notify.success('Project imported', {
         message:
@@ -352,7 +352,7 @@ export function createProjectSlice(
           for (const id of details.instrumentIds) {
             if (typeof id !== 'string') throw error;
             const definition = await openScoreInstrumentDefinition(id);
-            if (!definition) throw new Error('Score import cancelled', { cause: error });
+            if (!definition) return null;
             bindings[id] = definition;
           }
           return await api.importScore(path, bindings);

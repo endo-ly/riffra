@@ -1,3 +1,20 @@
+﻿/** Keys whose activation adjusts a focused value control rather than committing on each step. */
+export const ADJUSTMENT_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
+/** Returns whether the primary modifier (Control or Command) is held. */
+export function isPrimaryMod(event: { ctrlKey: boolean; metaKey: boolean }): boolean {
+  return event.ctrlKey || event.metaKey;
+}
+
 /** Returns whether a keyboard event originated in a control that owns text input. */
 export function isEditableTypingTarget(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;

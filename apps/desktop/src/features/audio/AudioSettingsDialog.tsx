@@ -1,4 +1,4 @@
-import { errorText } from '@/shared/errors';
+﻿import { errorText } from '@/shared/errors';
 import { useSession } from '@/session/session-context';
 import { useEffect, useRef, useState } from 'react';
 import type { AudioStatus } from '@/model/generated';
@@ -53,6 +53,7 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
   const [applying, setApplying] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const inFlightDeviceKeys = useRef(new Set<string>());
+  const failedDeviceKeys = useRef(new Set<string>());
   const previousProbe = useRef(probe);
   const audioRef = useRef(audio);
   audioRef.current = audio;
@@ -99,7 +100,8 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
     if (refreshing || applying || recovering) return;
     const outputDevice = draft.outputDevice ?? inputDevice;
     const deviceKey = `${driver}\u0000${inputDevice}\u0000${outputDevice}`;
-    if (inFlightDeviceKeys.current.has(deviceKey)) return;
+    if (inFlightDeviceKeys.current.has(deviceKey) || failedDeviceKeys.current.has(deviceKey))
+      return;
     inFlightDeviceKeys.current.add(deviceKey);
     let cancelled = false;
     setError(null);
@@ -113,6 +115,7 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
         setAvailableProbe((current) => mergeDeviceChannels(current, detail));
       })
       .catch((reason) => {
+        failedDeviceKeys.current.add(deviceKey);
         if (!cancelled)
           setError(errorText(reason) || 'Device channel details could not be loaded.');
       })
@@ -177,11 +180,12 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
   };
 
   const refresh = async () => {
+    failedDeviceKeys.current.clear();
     setRefreshing(true);
     setError(null);
     try {
       const nextProbe = await onRefresh();
-      const effectiveProbe = mergeAudioStatusChannels(nextProbe, audio);
+      const effectiveProbe = mergeAudioStatusChannels(nextProbe, audioRef.current);
       setAvailableProbe(effectiveProbe);
       setDraft((current) => normalizeAudioSettingsDraft(current, effectiveProbe));
     } catch (reason) {

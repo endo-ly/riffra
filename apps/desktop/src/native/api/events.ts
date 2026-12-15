@@ -1,4 +1,4 @@
-export interface NativeEventApi {
+﻿export interface NativeEventApi {
   /**
    * Subscribes to the `audio-status` event pushed by the Rust audio supervisor.
    * The callback receives the latest AudioStatus when the sidecar reports a
@@ -40,16 +40,20 @@ import type {
   TransportStatus,
 } from '@/model/generated';
 import { listen } from '@tauri-apps/api/event';
+import { logNativeError } from '@/native/invoke';
 
 function subscribe<T>(eventName: string, callback: (payload: T) => void): () => void {
   let unlisten: (() => void) | null = null;
   let cancelled = false;
-  void listen<T>(eventName, (event) => callback(event.payload))
+  void listen<T>(eventName, (event) => {
+    if (cancelled) return;
+    callback(event.payload);
+  })
     .then((stop) => {
       if (cancelled) stop();
       else unlisten = stop;
     })
-    .catch(() => undefined);
+    .catch(logNativeError(`listen:${eventName}`));
   return () => {
     cancelled = true;
     unlisten?.();

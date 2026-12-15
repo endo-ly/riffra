@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   BackgroundJobStatus,
   CreativeSession,
   LoudnessMastering,
@@ -7,7 +7,7 @@ import type {
 } from '@/model/generated';
 import { chooseRenderDirectory, saveRenderWav } from '@/native/dialog';
 import { errorText } from '@/shared/errors';
-import { useSessionContext } from '@/session/session-context';
+import { useSession, useSessionContext } from '@/session/session-context';
 import controls from '@/shared/ui/controls.module.css';
 import { Icon } from '@/shared/ui/Icon';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -89,7 +89,9 @@ export function MixdownDialog(props: Props) {
   const [trackId, setTrackId] = useState('');
   const [stems, setStems] = useState(false);
   const [outputPath, setOutputPath] = useState('');
+  const jobs = useSession((state) => state.jobs);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [job, setJob] = useState<BackgroundJobStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const formId = useId();
@@ -101,14 +103,19 @@ export function MixdownDialog(props: Props) {
     };
   }, []);
   useEffect(() => {
+    if (dirty) return;
     setEnabled(canonical.mastering !== null);
     if (canonical.mastering) setTarget(canonical.mastering);
     setTail(canonical.tailSeconds);
     setFade(canonical.fadeOutSeconds);
-  }, [canonical]);
-  const active = Boolean(job && ['queued', 'running', 'cancelling'].includes(job.state));
-  const busy = saving || Boolean(active);
-  const jobId = job?.id;
+  }, [canonical, dirty]);
+  useEffect(() => {
+    if (jobs.active) setJob(jobs.active);
+  }, [jobs.active]);
+  const active = Boolean(
+    jobs.active && ['queued', 'running', 'cancelling'].includes(jobs.active.state),
+  );
+  const busy = saving || active;
   const chooseOutput = async () => {
     try {
       const path = stems ? await chooseRenderDirectory() : await saveRenderWav('riffra-render');
@@ -117,31 +124,7 @@ export function MixdownDialog(props: Props) {
       setError(errorText(failure));
     }
   };
-  useEffect(() => {
-    if (!active || !jobId) return;
-    let cancelled = false;
-    let timer: number | undefined;
-    const poll = async () => {
-      try {
-        const current = await api.getBackgroundJob(jobId);
-        if (cancelled) return;
-        if (!current) throw new Error('Render job is unavailable');
-        setJob(current);
-        if (['queued', 'running', 'cancelling'].includes(current.state))
-          timer = window.setTimeout(() => void poll(), 200);
-      } catch (failure) {
-        if (!cancelled) {
-          setError(errorText(failure));
-          setJob(null);
-        }
-      }
-    };
-    timer = window.setTimeout(() => void poll(), 200);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [active, jobId, api]);
+
   const save = async (render: boolean) => {
     if (busy) return;
     setSaving(true);
@@ -156,24 +139,33 @@ export function MixdownDialog(props: Props) {
       if (!sameMixdownForm(settings, canonical)) {
         const result = await sessionCommit(api.setMixdown(settings));
         if (!alive.current || !result || result.projection.state === 'failed') return;
+        setDirty(false);
       }
       if (render) {
         const renderRange: RenderRange =
           range === 'loopRange' ? { kind: range } : { kind: 'entireArrangement' };
-        const queued = stems
-          ? await api.startStemRenderJob({
-              allTracks: !trackId,
-              trackIds: trackId ? [trackId] : [],
-              range: renderRange,
-              outputDirectory: outputPath || null,
-            })
-          : await api.startRenderJob({
-              range: renderRange,
-              trackId: trackId || null,
-              normalize: false,
-              outputPath: outputPath || null,
-            });
-        if (alive.current) setJob(queued);
+        const start = stems
+          ? () =>
+              api.startStemRenderJob({
+                allTracks: !trackId,
+                trackIds: trackId ? [trackId] : [],
+                range: renderRange,
+                outputDirectory: outputPath || null,
+              })
+          : () =>
+              api.startRenderJob({
+                range: renderRange,
+                trackId: trackId || null,
+                normalize: false,
+                outputPath: outputPath || null,
+              });
+        await jobs.run(
+          start,
+          () => undefined,
+          (message) => {
+            if (alive.current) setError(message);
+          },
+        );
       }
     } catch (failure) {
       if (alive.current) setError(errorText(failure));
@@ -181,15 +173,7 @@ export function MixdownDialog(props: Props) {
       if (alive.current) setSaving(false);
     }
   };
-  const cancel = async () => {
-    if (!jobId) return;
-    try {
-      const result = await api.cancelBackgroundJob(jobId);
-      if (alive.current) setJob(result);
-    } catch (failure) {
-      if (alive.current) setError(errorText(failure));
-    }
-  };
+  const cancel = () => jobs.cancel();
   const result =
     job?.state === 'completed' && (job.kind === 'render' || job.kind === 'renderStems')
       ? job.result
@@ -356,7 +340,10 @@ export function MixdownDialog(props: Props) {
                 className={controls.switch}
                 aria-label="Loudness Mastering"
                 checked={enabled}
-                onChange={(e) => setEnabled(e.currentTarget.checked)}
+                onChange={(e) => {
+                  setEnabled(e.currentTarget.checked);
+                  setDirty(true);
+                }}
               />
             }
           >
@@ -372,7 +359,10 @@ export function MixdownDialog(props: Props) {
                 min={-70}
                 max={-5}
                 value={target.integratedLufs}
-                onChange={(value) => setTarget({ ...target, integratedLufs: value ?? NaN })}
+                onChange={(value) => {
+                  setDirty(true);
+                  setTarget({ ...target, integratedLufs: value ?? NaN });
+                }}
               />
               <NumberField
                 label="True Peak ceiling"
@@ -381,7 +371,10 @@ export function MixdownDialog(props: Props) {
                 min={-9}
                 max={0}
                 value={target.truePeakDb}
-                onChange={(value) => setTarget({ ...target, truePeakDb: value ?? NaN })}
+                onChange={(value) => {
+                  setDirty(true);
+                  setTarget({ ...target, truePeakDb: value ?? NaN });
+                }}
               />
               <NumberField
                 label="Range ceiling · monitor only"
@@ -390,7 +383,10 @@ export function MixdownDialog(props: Props) {
                 min={0}
                 required={false}
                 value={target.loudnessRangeLu}
-                onChange={(value) => setTarget({ ...target, loudnessRangeLu: value })}
+                onChange={(value) => {
+                  setDirty(true);
+                  setTarget({ ...target, loudnessRangeLu: value });
+                }}
               />
             </fieldset>
           </DialogSection>
@@ -402,7 +398,10 @@ export function MixdownDialog(props: Props) {
                 unit="s"
                 min={0}
                 value={tail}
-                onChange={(value) => setTail(value ?? NaN)}
+                onChange={(value) => {
+                  setDirty(true);
+                  setTail(value ?? NaN);
+                }}
               />
               <NumberField
                 label="Fade out"
@@ -410,7 +409,10 @@ export function MixdownDialog(props: Props) {
                 unit="s"
                 min={0}
                 value={fade}
-                onChange={(value) => setFade(value ?? NaN)}
+                onChange={(value) => {
+                  setDirty(true);
+                  setFade(value ?? NaN);
+                }}
               />
             </div>
           </DialogSection>

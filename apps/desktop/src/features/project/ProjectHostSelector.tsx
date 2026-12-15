@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   HostConnectionState,
@@ -15,6 +15,7 @@ import { Icon } from '@/shared/ui/Icon';
 import styles from './ProjectHostSelector.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { fileName } from '@/shared/path';
+import { notify } from '@/shared/notify';
 
 type ProjectOrder = 'recent' | 'name';
 
@@ -230,7 +231,9 @@ export function ProjectHostSelector() {
               .then((dataRoot) => {
                 if (dataRoot) switchHost({ type: 'dataRoot', dataRoot });
               })
-              .catch(() => undefined);
+              .catch((error) => {
+                notify.error('Host data root could not be opened', { cause: error });
+              });
           }}
         >
           Connect…

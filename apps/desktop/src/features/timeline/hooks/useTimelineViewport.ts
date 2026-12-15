@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+﻿import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { ProjectTimebase } from '@/model/generated';
 import type { TransportStatus } from '@/model/generated';
 import {
@@ -6,6 +6,7 @@ import {
   BASE_PIXELS_PER_QUARTER,
 } from '@/features/timeline/model/timeline-layout';
 import { scrollWheelVertically } from '@/shared/input';
+import { applyProgrammaticScroll } from '@/shared/dom/scroll';
 
 interface UseTimelineViewportOptions {
   timebase: ProjectTimebase;
@@ -42,8 +43,12 @@ export function useTimelineViewport({
     setZoom(bounded);
     requestAnimationFrame(() => {
       const nextPixels = (BASE_PIXELS_PER_QUARTER * bounded) / timebase.ppq;
-      programmaticScrollRef.current = true;
-      scroller.scrollLeft = Math.max(0, TRACK_HEADER_WIDTH + tick * nextPixels - cursor);
+      applyProgrammaticScroll(
+        scroller,
+        'scrollLeft',
+        TRACK_HEADER_WIDTH + tick * nextPixels - cursor,
+        programmaticScrollRef,
+      );
     });
   };
 
@@ -60,8 +65,12 @@ export function useTimelineViewport({
       setZoom(bounded);
       requestAnimationFrame(() => {
         const nextPixels = (BASE_PIXELS_PER_QUARTER * bounded) / timebase.ppq;
-        programmaticScrollRef.current = true;
-        scroller.scrollLeft = Math.max(0, TRACK_HEADER_WIDTH + startTick * nextPixels - 16);
+        applyProgrammaticScroll(
+          scroller,
+          'scrollLeft',
+          TRACK_HEADER_WIDTH + startTick * nextPixels - 16,
+          programmaticScrollRef,
+        );
       });
     },
     [timebase.ppq],
@@ -112,8 +121,12 @@ export function useTimelineViewport({
         }
       }
       if (!followPausedRef.current && (playheadX < left || playheadX >= left + followOffset)) {
-        programmaticScrollRef.current = true;
-        scroller.scrollLeft = Math.max(0, playheadX - followOffset);
+        applyProgrammaticScroll(
+          scroller,
+          'scrollLeft',
+          playheadX - followOffset,
+          programmaticScrollRef,
+        );
       }
       frame = requestAnimationFrame(update);
     };
@@ -144,8 +157,12 @@ export function useTimelineViewport({
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const playheadX = TRACK_HEADER_WIDTH + transport.timelineTick * pixelsPerTick;
-    programmaticScrollRef.current = true;
-    scroller.scrollLeft = Math.max(0, playheadX - scroller.clientWidth * FOLLOW_LINE_RATIO);
+    applyProgrammaticScroll(
+      scroller,
+      'scrollLeft',
+      playheadX - scroller.clientWidth * FOLLOW_LINE_RATIO,
+      programmaticScrollRef,
+    );
     followPausedRef.current = false;
   }, [pixelsPerTick, transport]);
 

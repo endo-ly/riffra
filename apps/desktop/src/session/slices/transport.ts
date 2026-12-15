@@ -1,4 +1,4 @@
-import type { ProjectTimebase, TransportStatus } from '@/model/generated';
+﻿import type { ProjectTimebase, TimelineLoopRange, TransportStatus } from '@/model/generated';
 import type { NativeApi } from '@/native/native-api';
 import { secondsToTicks, ticksToSeconds } from '@/model/timebase';
 import { HostConnectionChangedError } from '@/native/invoke';
@@ -49,6 +49,7 @@ export function createTransportSlice(
   get: () => TransportSlice,
   update: (patch: Partial<TransportSlice>) => void,
   hasSession: () => boolean,
+  getLoopRange: () => TimelineLoopRange | null,
 ): TransportSlice {
   const playhead = { current: 0 };
   let anchor = { tick: 0, at: performance.now(), playing: false };
@@ -102,8 +103,18 @@ export function createTransportSlice(
       }
     },
     currentSeconds(timebase) {
-      const elapsed = anchor.playing ? (performance.now() - anchor.at) / 1000 : 0;
-      return ticksToSeconds(anchor.tick, timebase) + elapsed;
+      const elapsed = anchor.playing
+        ? Math.min(0.5, Math.max(0, (performance.now() - anchor.at) / 1000))
+        : 0;
+      let seconds = ticksToSeconds(anchor.tick, timebase) + elapsed;
+      const loop = getLoopRange();
+      if (loop?.enabled) {
+        const start = ticksToSeconds(loop.startTick, timebase);
+        const end = ticksToSeconds(loop.endTick, timebase);
+        const span = end - start;
+        if (span > 0 && seconds >= end) seconds = start + ((seconds - end) % span);
+      }
+      return seconds;
     },
     advance(now, timebase) {
       const tick = secondsToTicks(get().currentSeconds(timebase), timebase);

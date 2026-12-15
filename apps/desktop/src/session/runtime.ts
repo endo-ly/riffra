@@ -1,4 +1,4 @@
-import { audioStatusEqual } from '@/model/audio-status';
+﻿import { audioStatusEqual } from '@/model/audio-status';
 import type { AudioStatus } from '@/model/generated';
 import type { NativeApi } from '@/native/native-api';
 import { logNativeError } from '@/native/invoke';
@@ -138,7 +138,6 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
         if (initialLoadTimer !== null) clearTimeout(initialLoadTimer);
         initialLoadTimer = null;
         if (selectHostReady(state)) {
-          if (!state.project.boot) void state.project.bootstrap();
           void state.rig.load();
         }
       },
@@ -312,7 +311,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
   ];
   void api
     .onHostConnectionChanged((event) => {
-      if (!disposed) store.getState().host.acceptEvent(event.state);
+      if (!disposed) store.getState().host.acceptEvent(event);
     })
     .then((stop) => {
       if (disposed) stop();
@@ -330,7 +329,14 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
       else startupUnlisten = stop;
     })
     .catch(logNativeError('onRuntimeStartupFinished'));
-  void store.getState().host.refresh();
+  void store
+    .getState()
+    .host.refresh()
+    .then((state) => {
+      const current = store.getState();
+      if (!disposed && state && selectHostReady(current) && !current.project.boot)
+        void current.project.bootstrap();
+    });
   return () => {
     disposed = true;
     subscriptions.forEach((stop) => stop());

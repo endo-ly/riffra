@@ -1,4 +1,4 @@
-import type { ProjectTimebase } from './generated';
+﻿import type { ProjectTimebase } from './generated';
 
 /** Integrates the canonical tempo segments before converting to samples. */
 export function ticksToSeconds(tick: number, timebase: ProjectTimebase): number {
@@ -119,6 +119,18 @@ export function snapToBar(tick: number, timebase: ProjectTimebase): number {
 
 export function ticksToFrames(ticks: number, sampleRate: number, timebase: ProjectTimebase) {
   return Math.round(ticksToSeconds(ticks, timebase) * sampleRate);
+}
+
+export function ticksDeltaToFrames(
+  anchorTick: number,
+  deltaTicks: number,
+  sampleRate: number,
+  timebase: ProjectTimebase,
+): number {
+  const anchorSeconds = ticksToSeconds(anchorTick, timebase);
+  return Math.round(
+    (ticksToSeconds(anchorTick + deltaTicks, timebase) - anchorSeconds) * sampleRate,
+  );
 }
 
 export function framesToTicks(frames: number, sampleRate: number, timebase: ProjectTimebase) {
