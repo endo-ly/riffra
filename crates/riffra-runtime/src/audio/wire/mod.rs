@@ -20,9 +20,6 @@ pub(crate) use messages::{
     WireRecordingComplete, WireRecordingPhase, WireRecoveryStatus, WireRigPluginStateChanged,
     WireRigPluginStateFinal, WireTransportState, WireTransportStatus,
 };
-#[cfg(test)]
-pub(crate) use riffra_catalog::scan_protocol::PluginScanMessage;
-
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Protocol version announced by `ready` and required by every sidecar request.

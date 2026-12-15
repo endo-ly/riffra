@@ -118,7 +118,7 @@ contract_roots! {
     "sidecar", "RenderMessage" => super::RenderMessage,
     "sidecar", "OfflineRenderEnvelope" => super::OfflineRenderEnvelope,
     "sidecar", "ProbeMessage" => super::ProbeMessage,
-    "sidecar", "PluginScanMessage" => super::PluginScanMessage,
+    "sidecar", "PluginScanMessage" => riffra_catalog::scan_protocol::PluginScanMessage,
     "execution", "TimelineSnapshot" => crate::execution::TimelineSnapshot,
     "execution", "ExecutionGraph" => crate::execution::ExecutionGraph,
     "execution", "OfflineRenderRequest" => crate::execution::OfflineRenderRequest,

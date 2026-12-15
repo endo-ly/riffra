@@ -1958,7 +1958,9 @@ mod tests {
         assert!(transport.record_projection_failure(key(13, 13)));
 
         assert_eq!(machine.status().state, RuntimeProjectionState::Failed);
-        assert!(!transport.is_play_requested(play.operation));
+        assert!(
+            !matches!(transport.intent, super::super::transport::TransportIntent::PlayRequested { operation: requested, .. } if requested == play.operation)
+        );
     }
     #[test]
     fn play_waits_for_the_latest_graph_before_playback() {
@@ -2004,7 +2006,9 @@ mod tests {
         finish(&mut machine, operation, now);
         assert!(transport.release_stale_play(key(2, 2)));
 
-        assert!(!transport.is_play_requested(play.operation));
+        assert!(
+            !matches!(transport.intent, super::super::transport::TransportIntent::PlayRequested { operation: requested, .. } if requested == play.operation)
+        );
         assert_eq!(transport.projection_activated(key(2, 2)), None);
     }
     #[test]

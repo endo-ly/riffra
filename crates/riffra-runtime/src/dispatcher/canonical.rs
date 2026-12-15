@@ -257,13 +257,10 @@ impl HostDispatcher<'_> {
                 "sidechain target '{target_device_id}' is not an available effect"
             )));
         }
-        #[cfg(test)]
-        let capability = match self.test_sidechain_capability.clone() {
+        let capability = match self.sidechain_capability_override.clone() {
             Some(capability) => capability,
             None => self.sidechain_capability(&owner, &target_device_id, &plugin.path)?,
         };
-        #[cfg(not(test))]
-        let capability = self.sidechain_capability(&owner, &target_device_id, &plugin.path)?;
         if capability.mono || capability.stereo {
             return Ok(());
         }

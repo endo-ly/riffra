@@ -50,25 +50,6 @@ pub(crate) enum OfflineRenderTarget {
     Captures(Vec<(riffra_api::params::CaptureTarget, PathBuf)>),
 }
 
-#[cfg(test)]
-impl OfflineRenderRequest {
-    fn destination(&self) -> &Path {
-        match &self.output {
-            OfflineRenderTarget::Mixdown(path) => path,
-            OfflineRenderTarget::Stems(_) => panic!("expected mixdown"),
-            OfflineRenderTarget::Captures(_) => panic!("expected mixdown"),
-        }
-    }
-
-    fn stem_outputs(&self) -> &[(TrackId, PathBuf)] {
-        match &self.output {
-            OfflineRenderTarget::Stems(outputs) => outputs,
-            OfflineRenderTarget::Mixdown(_) => panic!("expected stems"),
-            OfflineRenderTarget::Captures(_) => panic!("expected stems"),
-        }
-    }
-}
-
 const MAX_RENDER_MINUTES: f64 = 30.0;
 const DEFAULT_OFFLINE_SAMPLE_RATE: u32 = 48_000;
 const DEFAULT_OFFLINE_BLOCK_SIZE: u32 = 512;
@@ -1892,6 +1873,24 @@ pub(super) mod tests {
     use riffra_core::{
         AudioClip, EffectDevice, MidiClip, TimelineLoopRange, TimelineTick, Track, TrackInstrument,
     };
+
+    impl OfflineRenderRequest {
+        pub(crate) fn destination(&self) -> &Path {
+            match &self.output {
+                OfflineRenderTarget::Mixdown(path) => path,
+                OfflineRenderTarget::Stems(_) => panic!("expected mixdown"),
+                OfflineRenderTarget::Captures(_) => panic!("expected mixdown"),
+            }
+        }
+
+        pub(crate) fn stem_outputs(&self) -> &[(TrackId, PathBuf)] {
+            match &self.output {
+                OfflineRenderTarget::Stems(outputs) => outputs,
+                OfflineRenderTarget::Mixdown(_) => panic!("expected stems"),
+                OfflineRenderTarget::Captures(_) => panic!("expected stems"),
+            }
+        }
+    }
 
     #[test]
     fn stem_names_are_portable_and_distinct() {

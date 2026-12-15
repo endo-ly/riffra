@@ -1462,7 +1462,7 @@ mod tests {
             ],
         );
         let mut dispatcher = dispatcher;
-        dispatcher.test_sidechain_capability =
+        dispatcher.sidechain_capability_override =
             Some(riffra_api::output::DeviceSidechainCapability {
                 available: true,
                 mono: false,
@@ -2002,7 +2002,7 @@ mod tests {
             root.clone(),
         )
         .unwrap();
-        dispatcher.test_sidechain_capability =
+        dispatcher.sidechain_capability_override =
             Some(riffra_api::output::DeviceSidechainCapability {
                 available: true,
                 mono: false,
@@ -2273,7 +2273,7 @@ mod tests {
             .id
             .clone();
 
-        dispatcher.test_sidechain_capability =
+        dispatcher.sidechain_capability_override =
             Some(riffra_api::output::DeviceSidechainCapability::default());
         let add_params = json!({
             "sourceTrackId":lead_id,
@@ -2323,7 +2323,7 @@ mod tests {
                 .sidechain_sends
                 .is_empty()
         );
-        dispatcher.test_sidechain_capability =
+        dispatcher.sidechain_capability_override =
             Some(riffra_api::output::DeviceSidechainCapability {
                 available: true,
                 mono: false,

@@ -27,11 +27,6 @@ pub(crate) mod index {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn open(data_root: &Path) -> Result<rusqlite::Connection, String> {
-    riffra_host::library::open_library(data_root)
-}
-
 /// Indexes the current plugin scan report.
 pub fn sync_plugins(data_root: &Path, plugins: &[PluginEntry]) -> Result<(), String> {
     let records: Vec<PluginRecord> = plugins

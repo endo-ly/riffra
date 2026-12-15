@@ -136,11 +136,6 @@ pub(crate) enum PlayStart {
 }
 
 impl<D: RuntimeDriver> RuntimeReconciler<D> {
-    #[cfg(test)]
-    pub(crate) fn new(driver: Arc<D>) -> Result<Self, RuntimeError> {
-        Self::with_status_listener(driver, Arc::new(|_| {}))
-    }
-
     pub fn with_status_listener(
         driver: Arc<D>,
         status_listener: ProjectionStatusHook,
@@ -544,7 +539,8 @@ mod tests {
     #[test]
     fn ignores_a_response_from_an_old_runtime_generation() {
         let driver = Arc::new(FakeDriver::new(Duration::from_millis(20)));
-        let reconciler = RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let reconciler =
+            RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {})).unwrap();
         submit_canonical(&reconciler, snapshot(4), key(4, 4));
         wait_until(|| driver.prepare_started.load(Ordering::Acquire) == 1);
         driver.generation.store(2, Ordering::Release);
@@ -565,7 +561,8 @@ mod tests {
         // Arrange
         let driver = Arc::new(FakeDriver::new(Duration::from_millis(5)));
         driver.transport_failure_once.store(1, Ordering::Release);
-        let reconciler = RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let reconciler =
+            RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {})).unwrap();
 
         // Act
         submit_canonical(&reconciler, snapshot(13), key(13, 13));
@@ -584,7 +581,8 @@ mod tests {
     #[test]
     fn stop_does_not_wait_for_runtime_preparation() {
         let driver = Arc::new(FakeDriver::new(Duration::from_millis(100)));
-        let reconciler = RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let reconciler =
+            RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {})).unwrap();
         submit_canonical(&reconciler, snapshot(5), key(5, 5));
         wait_until(|| driver.prepare_started.load(Ordering::Acquire) == 1);
 
@@ -597,7 +595,8 @@ mod tests {
     #[test]
     fn dropping_the_reconciler_does_not_join_a_stalled_runtime_worker() {
         let driver = Arc::new(FakeDriver::new(Duration::from_millis(500)));
-        let reconciler = RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let reconciler =
+            RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {})).unwrap();
         submit_canonical(&reconciler, snapshot(6), key(6, 6));
         wait_until(|| driver.prepare_started.load(Ordering::Acquire) == 1);
 
@@ -610,7 +609,8 @@ mod tests {
     fn an_audition_projects_on_the_canonical_key_until_the_canonical_graph_returns() {
         // Arrange
         let driver = Arc::new(FakeDriver::new(Duration::from_millis(5)));
-        let reconciler = RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let reconciler =
+            RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {})).unwrap();
         submit_canonical(&reconciler, snapshot(1), key(1, 1));
         wait_until(|| reconciler.status().state == RuntimeProjectionState::Active);
 

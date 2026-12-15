@@ -197,30 +197,29 @@ pub(crate) fn project_audition_audio(
 }
 
 #[cfg(test)]
-impl ResolvedResources {
-    pub(crate) fn for_projection(
-        data_root: PathBuf,
-        audio_paths: HashMap<riffra_core::AssetId, PathBuf>,
-        existing_plugin_paths: HashSet<String>,
-        built_in_base_dirs: HashMap<String, PathBuf>,
-    ) -> Self {
-        Self {
-            audio_paths,
-            existing_plugin_paths,
-            built_in_base_dirs,
-            data_root,
-            own_score_plugin_paths: HashSet::new(),
-            quarantined_plugin_paths: Vec::new(),
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use riffra_core::{Track, TrackInstrument};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    impl ResolvedResources {
+        pub(crate) fn for_projection(
+            data_root: PathBuf,
+            audio_paths: HashMap<riffra_core::AssetId, PathBuf>,
+            existing_plugin_paths: HashSet<String>,
+            built_in_base_dirs: HashMap<String, PathBuf>,
+        ) -> Self {
+            Self {
+                audio_paths,
+                existing_plugin_paths,
+                built_in_base_dirs,
+                data_root,
+                own_score_plugin_paths: HashSet::new(),
+                quarantined_plugin_paths: Vec::new(),
+            }
+        }
+    }
 
     struct TempRoot(PathBuf);
 

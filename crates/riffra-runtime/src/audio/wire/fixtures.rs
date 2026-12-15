@@ -12,6 +12,7 @@ use crate::execution::{
 use riffra_api::output::{
     InstrumentPreviewDefinition, InstrumentPreviewNote, InstrumentPreviewTimeSignature,
 };
+use riffra_catalog::scan_protocol::PluginScanMessage;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;

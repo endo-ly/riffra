@@ -31,7 +31,7 @@ pub(crate) struct StopDecision {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TransportController {
     operation: TransportOperationId,
-    intent: TransportIntent,
+    pub(crate) intent: TransportIntent,
 }
 
 impl Default for TransportController {
@@ -156,17 +156,6 @@ impl TransportController {
         self.operation = self.operation.next();
         self.intent = TransportIntent::Stopped;
     }
-
-    #[cfg(test)]
-    pub(crate) fn is_play_requested(&self, operation: TransportOperationId) -> bool {
-        matches!(
-            self.intent,
-            TransportIntent::PlayRequested {
-                operation: requested_operation,
-                ..
-            } if requested_operation == operation
-        )
-    }
 }
 
 #[cfg(test)]
@@ -197,7 +186,9 @@ mod tests {
         let play = controller.request_play(None);
         let stop = controller.request_stop();
 
-        assert!(!controller.is_play_requested(play.operation));
+        assert!(
+            !matches!(controller.intent, TransportIntent::PlayRequested { operation: requested, .. } if requested == play.operation)
+        );
         assert!(stop.operation > play.operation);
     }
 
@@ -222,7 +213,9 @@ mod tests {
 
         controller.invalidate_play_intent();
 
-        assert!(!controller.is_play_requested(play.operation));
+        assert!(
+            !matches!(controller.intent, TransportIntent::PlayRequested { operation: requested, .. } if requested == play.operation)
+        );
     }
 
     #[test]
@@ -231,10 +224,14 @@ mod tests {
         let play = controller.request_play(Some(key(3, 8)));
 
         assert!(!controller.record_projection_failure(key(2, 7)));
-        assert!(controller.is_play_requested(play.operation));
+        assert!(
+            matches!(controller.intent, TransportIntent::PlayRequested { operation: requested, .. } if requested == play.operation)
+        );
 
         assert!(controller.record_projection_failure(key(4, 9)));
-        assert!(!controller.is_play_requested(play.operation));
+        assert!(
+            !matches!(controller.intent, TransportIntent::PlayRequested { operation: requested, .. } if requested == play.operation)
+        );
     }
 
     #[test]

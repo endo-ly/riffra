@@ -188,7 +188,10 @@ impl HostState {
         );
         let event_hub = HostEventHub::new(Arc::new(crate::NoopHostEventSink));
         let events: SharedHostEventSink = event_hub.clone();
-        let runtime = Arc::new(RuntimeReconciler::new(Arc::new(audio.clone())).unwrap());
+        let runtime = Arc::new(
+            RuntimeReconciler::with_status_listener(Arc::new(audio.clone()), Arc::new(|_| {}))
+                .unwrap(),
+        );
         Arc::new_cyclic(|owner| Self {
             owner_weak: owner.clone(),
             lease: Mutex::new(Some(lease)),

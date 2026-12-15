@@ -51,14 +51,6 @@ impl<D: TransportDriver> TransportExecutor<D> {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_play_requested(
-        &self,
-        operation: TransportOperationId,
-    ) -> Result<bool, RuntimeError> {
-        Ok(self.lock_controller()?.is_play_requested(operation))
-    }
-
     pub(crate) fn play_after_projection(
         &self,
         projection: ProjectionKey,
@@ -228,6 +220,7 @@ impl<D: TransportDriver> Drop for TransportExecutionLease<'_, D> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::transport::TransportIntent;
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc;
@@ -284,7 +277,7 @@ mod tests {
         *driver.play_probe.lock().unwrap() = Some(Arc::new(move || {
             if let Some(executor) = weak_executor.upgrade() {
                 sender
-                    .send(executor.is_play_requested(TransportOperationId(1)).unwrap())
+                    .send(matches!(executor.lock_controller().unwrap().intent, TransportIntent::PlayRequested { operation: requested, .. } if requested == TransportOperationId(1)))
                     .unwrap();
             }
         }));
@@ -311,7 +304,9 @@ mod tests {
             let _ = lease.request_play(None).unwrap();
         }
 
-        assert!(!executor.is_play_requested(first_operation).unwrap());
+        assert!(
+            !matches!(executor.lock_controller().unwrap().intent, TransportIntent::PlayRequested { operation: requested, .. } if requested == first_operation)
+        );
     }
 
     #[test]

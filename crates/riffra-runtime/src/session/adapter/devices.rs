@@ -849,7 +849,9 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(true));
-        let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let runtime =
+            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
+                .unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = project(&root, session);
         crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
@@ -881,7 +883,9 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
-        let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let runtime =
+            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
+                .unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = Arc::new(project(&root, session));
         let hook_core = Arc::clone(&core);
@@ -923,7 +927,9 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
-        let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let runtime =
+            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
+                .unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = project(&root, plugin_base_session());
         let mut context = candidate_context(&root, &runtime, &audio, &core);
@@ -959,7 +965,9 @@ mod tests {
         ));
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
-        let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let runtime =
+            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
+                .unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = project(&root, session);
         crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
@@ -1111,7 +1119,11 @@ mod tests {
         // The offline supervisor has no live sidecar, so any live command
         // fails; only commands that skip the live path can succeed.
         let audio = crate::AudioSupervisor::offline("test");
-        let runtime = crate::RuntimeReconciler::new(Arc::new(audio.clone())).unwrap();
+        let runtime = crate::RuntimeReconciler::with_status_listener(
+            Arc::new(audio.clone()),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
         let core = project(&root, session);
         let owner = riffra_core::EffectOwner::Track {
             id: "track:guitar".try_into().unwrap(),

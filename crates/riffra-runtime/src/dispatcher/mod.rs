@@ -260,8 +260,7 @@ pub struct HostDispatcher<'a> {
     showcase_resources_root: PathBuf,
     validate_plugin_roles: bool,
     audio: Option<&'a crate::audio::AudioSupervisor>,
-    #[cfg(test)]
-    test_sidechain_capability: Option<riffra_api::output::DeviceSidechainCapability>,
+    sidechain_capability_override: Option<riffra_api::output::DeviceSidechainCapability>,
 }
 
 /// Standalone canonical editing entry point.
@@ -320,8 +319,7 @@ impl HostDispatcher<'static> {
             showcase_resources_root,
             validate_plugin_roles: false,
             audio: None,
-            #[cfg(test)]
-            test_sidechain_capability: None,
+            sidechain_capability_override: None,
         })
     }
 }
@@ -446,8 +444,7 @@ impl<'a> HostDispatcher<'a> {
             showcase_resources_root: showcase_resources_root.to_path_buf(),
             validate_plugin_roles: true,
             audio: None,
-            #[cfg(test)]
-            test_sidechain_capability: None,
+            sidechain_capability_override: None,
         }
     }
 
