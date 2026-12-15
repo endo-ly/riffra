@@ -7,7 +7,8 @@ use serde::Serialize;
 /// One command accepted by the realtime sidecar.
 ///
 /// `Option` fields serialize as `null`; the sidecar requires every key.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -45,6 +46,7 @@ pub(crate) enum SidecarCommand {
     EnableMidiListening,
     DisableMidiListening,
     SetLiveMidiTarget {
+        #[schemars(with = "super::schema::RequiredNullable<String>")]
         track_id: Option<String>,
     },
     SendTrackMidi {
@@ -56,7 +58,9 @@ pub(crate) enum SidecarCommand {
     },
     SetChannelMix {
         owner: riffra_core::EffectOwner,
+        #[schemars(with = "super::schema::RequiredNullable<f64>")]
         gain_db: Option<f64>,
+        #[schemars(with = "super::schema::RequiredNullable<f64>")]
         pan: Option<f64>,
     },
     SetSendLevel {
@@ -65,6 +69,7 @@ pub(crate) enum SidecarCommand {
     },
     PreviewAutomationValue {
         target: riffra_core::AutomationTarget,
+        #[schemars(with = "super::schema::RequiredNullable<f64>")]
         value: Option<f64>,
         preview_token: u64,
     },
@@ -82,7 +87,9 @@ pub(crate) enum SidecarCommand {
         owner: riffra_core::EffectOwner,
         device_id: String,
         parameter_index: u32,
+        #[schemars(with = "super::schema::RequiredNullable<f32>")]
         value: Option<f32>,
+        #[schemars(with = "super::schema::RequiredNullable<String>")]
         display: Option<String>,
         nearest: bool,
     },
@@ -128,6 +135,9 @@ pub(crate) enum SidecarCommand {
         project_id: String,
         owner: riffra_core::EffectOwner,
         device_id: String,
+        #[schemars(
+            with = "super::schema::RequiredNullable<crate::api::params::EditorWindowAnchor>"
+        )]
         window_anchor: Option<crate::api::params::EditorWindowAnchor>,
     },
     ClosePluginEditor {
@@ -136,6 +146,7 @@ pub(crate) enum SidecarCommand {
     PreviewSample {
         path: String,
         start_ms: u64,
+        #[schemars(with = "super::schema::RequiredNullable<u64>")]
         end_ms: Option<u64>,
         gain: f32,
         #[serde(rename = "loop")]
@@ -150,6 +161,9 @@ pub(crate) enum SidecarCommand {
     StopInstrumentPreview,
     OpenPluginAudition {
         path: String,
+        #[schemars(
+            with = "super::schema::RequiredNullable<crate::api::params::EditorWindowAnchor>"
+        )]
         window_anchor: Option<crate::api::params::EditorWindowAnchor>,
     },
     OpenRig {
@@ -158,6 +172,9 @@ pub(crate) enum SidecarCommand {
     CloseRig,
     OpenRigEditor {
         device_id: String,
+        #[schemars(
+            with = "super::schema::RequiredNullable<crate::api::params::EditorWindowAnchor>"
+        )]
         window_anchor: Option<crate::api::params::EditorWindowAnchor>,
     },
     CloseRigEditor {
@@ -178,10 +195,14 @@ pub(crate) enum SidecarCommand {
     RecoverAudioDevice,
     SetAudioDriver {
         driver: String,
+        #[schemars(with = "super::schema::RequiredNullable<String>")]
         input_device: Option<String>,
         input_channel: u32,
+        #[schemars(with = "super::schema::RequiredNullable<String>")]
         output_device: Option<String>,
+        #[schemars(with = "super::schema::RequiredNullable<u32>")]
         sample_rate: Option<u32>,
+        #[schemars(with = "super::schema::RequiredNullable<u32>")]
         buffer_size: Option<u32>,
     },
     StartArrangeRecording {
@@ -192,7 +213,8 @@ pub(crate) enum SidecarCommand {
 }
 
 /// Audition source selected during take comparison.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum TakeComparisonVariant {
     Raw,
@@ -276,7 +298,8 @@ impl SidecarCommand {
 }
 
 /// The one request line accepted by `riffra-render`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",

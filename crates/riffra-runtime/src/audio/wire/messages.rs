@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// One line written by the realtime sidecar.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -32,7 +32,7 @@ pub(crate) enum SidecarMessage {
 }
 
 /// Successful completion payload of one request.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -81,7 +81,7 @@ impl SidecarResponse {
 }
 
 /// A structured sidecar failure.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SidecarError {
     pub(crate) kind: String,
@@ -89,11 +89,12 @@ pub(crate) struct SidecarError {
     pub(crate) operation: String,
     /// Kind-specific diagnostic values.
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<Value>")]
     pub(crate) details: Option<Value>,
 }
 
 /// A notification written independently of any request.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -124,7 +125,7 @@ pub(crate) enum SidecarEvent {
 }
 
 /// Output state computed by the native safety chain.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum WireAudioState {
     Ready,
@@ -132,31 +133,39 @@ pub(crate) enum WireAudioState {
     Faulted,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireAudioStatus {
     pub(crate) state: WireAudioState,
     pub(crate) message: String,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) driver: Option<String>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) input_device: Option<String>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u32>")]
     pub(crate) input_channel: Option<u32>,
     pub(crate) input_channels: Vec<WireAudioChannel>,
     pub(crate) active_input_channels: Vec<u32>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) output_device: Option<String>,
     pub(crate) output_channels: Vec<WireAudioChannel>,
     pub(crate) active_output_channels: Vec<u32>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<f64>")]
     pub(crate) sample_rate: Option<f64>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u32>")]
     pub(crate) buffer_size: Option<u32>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<f64>")]
     pub(crate) round_trip_ms: Option<f64>,
     /// Transport position of the active graph; `null` when no graph could be read.
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u64>")]
     pub(crate) timeline_tick: Option<u64>,
     pub(crate) recording: WireRecordingStatus,
     pub(crate) midi_inputs: Vec<WireMidiDevice>,
@@ -164,6 +173,7 @@ pub(crate) struct WireAudioStatus {
     pub(crate) midi_input_active: bool,
     pub(crate) midi_messages: u64,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u8>")]
     pub(crate) last_midi_note: Option<u8>,
     pub(crate) input_peak: f64,
     pub(crate) output_peak: f64,
@@ -177,7 +187,7 @@ pub(crate) struct WireAudioStatus {
 }
 
 /// Gain reduction of one native compressor in the active graph.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireInternalEffectMeter {
     pub(crate) device_id: String,
@@ -185,14 +195,14 @@ pub(crate) struct WireInternalEffectMeter {
     pub(crate) gr_db_avg: f64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireAudioChannel {
     pub(crate) index: u32,
     pub(crate) name: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireMidiDevice {
     pub(crate) id: String,
@@ -200,22 +210,24 @@ pub(crate) struct WireMidiDevice {
 }
 
 /// Whether a capture lost any audio block or MIDI event.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum WireRecoveryStatus {
     Clean,
     Partial,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireRecordingStatus {
     pub(crate) active: bool,
     pub(crate) processing: bool,
     pub(crate) cancelled: bool,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) directory: Option<String>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<f64>")]
     pub(crate) sample_rate: Option<f64>,
     pub(crate) samples_written: u64,
     pub(crate) dropped_midi_events: u64,
@@ -228,19 +240,24 @@ pub(crate) struct WireRecordingStatus {
     pub(crate) raw_missing_samples: u64,
     pub(crate) processed_missing_samples: u64,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u64>")]
     pub(crate) raw_dropout_start_sample: Option<u64>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u64>")]
     pub(crate) raw_dropout_end_sample: Option<u64>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u64>")]
     pub(crate) processed_dropout_start_sample: Option<u64>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u64>")]
     pub(crate) processed_dropout_end_sample: Option<u64>,
     pub(crate) recovery_status: WireRecoveryStatus,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) error: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireAudioDiagnostics {
     pub(crate) realtime: crate::api::output::AudioDiagnosticsRealtime,
@@ -259,7 +276,7 @@ pub(crate) struct WireAudioDiagnostics {
     pub(crate) instrument_faults: Vec<WireInstrumentFault>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireInstrumentFault {
     pub(crate) track_id: String,
@@ -268,11 +285,12 @@ pub(crate) struct WireInstrumentFault {
     pub(crate) dropped_midi_events: u64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireAudioMeters {
     /// Project that owns the metered graph; `null` before a graph exists.
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) project_id: Option<String>,
     pub(crate) input_peak: f64,
     pub(crate) output_peak: f64,
@@ -290,7 +308,7 @@ pub(crate) struct WireAudioMeters {
     pub(crate) bus_meters: Vec<crate::model::BusAudioMeter>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireTrackMeter {
     pub(crate) track_id: String,
@@ -300,7 +318,7 @@ pub(crate) struct WireTrackMeter {
     pub(crate) rms_right: f64,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum WireTransportState {
     Stopped,
@@ -310,7 +328,7 @@ pub(crate) enum WireTransportState {
     Faulted,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum WireRecordingPhase {
     Idle,
@@ -319,18 +337,20 @@ pub(crate) enum WireRecordingPhase {
     Stopping,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireTransportStatus {
     pub(crate) state: WireTransportState,
     /// Revision of the active graph; `null` when no graph could be read.
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u64>")]
     pub(crate) revision: Option<u64>,
     pub(crate) timeline_tick: u64,
     pub(crate) timeline_sample: i64,
     pub(crate) audio_clock_sample: u64,
     /// Output sample rate of the active graph; `null` when no graph could be read.
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<f64>")]
     pub(crate) sample_rate: Option<f64>,
     pub(crate) applied_command_sequence: u64,
     pub(crate) recording_phase: WireRecordingPhase,
@@ -342,31 +362,33 @@ pub(crate) struct WireTransportStatus {
     pub(crate) discontinuity: u64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireRecordingComplete {
     pub(crate) directory: String,
     pub(crate) success: bool,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) message: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WirePluginState {
     pub(crate) parameter_values: Vec<f32>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) state_data: Option<String>,
     pub(crate) bypassed: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WirePluginStateResponse {
     pub(crate) state: WirePluginState,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceSidechainCapability {
     pub(crate) available: bool,
@@ -374,10 +396,11 @@ pub(crate) struct WireDeviceSidechainCapability {
     pub(crate) stereo: bool,
     pub(crate) channels: u32,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) reason: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceCapabilities {
     pub(crate) parameters: bool,
@@ -387,7 +410,7 @@ pub(crate) struct WireDeviceCapabilities {
     pub(crate) sidechain: WireDeviceSidechainCapability,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceStatus {
     pub(crate) name: String,
@@ -396,17 +419,18 @@ pub(crate) struct WireDeviceStatus {
     pub(crate) capabilities: WireDeviceCapabilities,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceParameterChoice {
     pub(crate) value: f32,
     pub(crate) display_value: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceParameter {
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) parameter_id: Option<String>,
     pub(crate) index: u32,
     pub(crate) name: String,
@@ -420,29 +444,30 @@ pub(crate) struct WireDeviceParameter {
     pub(crate) choices: Vec<WireDeviceParameterChoice>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceParameters {
     pub(crate) parameters: Vec<WireDeviceParameter>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceProgram {
     pub(crate) index: u32,
     pub(crate) name: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDevicePrograms {
     /// Selected program; `null` when the plugin reports none.
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<u32>")]
     pub(crate) current_index: Option<u32>,
     pub(crate) programs: Vec<WireDeviceProgram>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WirePluginStateChanged {
     pub(crate) project_id: String,
@@ -454,7 +479,7 @@ pub(crate) struct WirePluginStateChanged {
     pub(crate) source_plugin_path: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireRigPluginStateChanged {
     pub(crate) rig_id: String,
@@ -463,7 +488,7 @@ pub(crate) struct WireRigPluginStateChanged {
     pub(crate) revision: u64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireRigPluginStateFinal {
     pub(crate) rig_id: String,
@@ -473,7 +498,7 @@ pub(crate) struct WireRigPluginStateFinal {
     pub(crate) source_plugin_path: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WirePluginParameterChanged {
     pub(crate) project_id: String,
@@ -484,7 +509,7 @@ pub(crate) struct WirePluginParameterChanged {
 }
 
 /// The one line written by `riffra-render`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -501,7 +526,7 @@ pub(crate) enum RenderMessage {
 }
 
 /// Standalone audio device discovery responses.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -520,7 +545,7 @@ pub(crate) enum ProbeMessage {
 }
 
 /// Standalone scanner responses, decoded independently of plugin output.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -563,23 +588,25 @@ pub(crate) enum PluginScanMessage {
         parameters: Vec<PluginParameterDescription>,
         parameter_values: Vec<f32>,
         #[serde(deserialize_with = "nullable")]
+        #[schemars(with = "super::schema::RequiredNullable<String>")]
         state_data: Option<String>,
         conversions: Vec<Vec<PluginParameterDisplayConversion>>,
     },
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PluginParameterChoice {
     pub(crate) value: f32,
     pub(crate) display_value: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PluginParameterDescription {
     pub(crate) index: u32,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) parameter_id: Option<String>,
     pub(crate) name: String,
     pub(crate) default_value: f32,
@@ -588,17 +615,19 @@ pub(crate) struct PluginParameterDescription {
     pub(crate) choices: Vec<PluginParameterChoice>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PluginParameterDisplayConversion {
     pub(crate) index: u32,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<f32>")]
     pub(crate) value: Option<f32>,
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) error: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PluginScanMetadata {
     pub(crate) name: String,
@@ -619,9 +648,10 @@ pub(crate) struct PluginScanMetadata {
     pub(crate) last_info_updated_ms: i64,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PluginScanErrorDetails {
     #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "super::schema::RequiredNullable<String>")]
     pub(crate) path: Option<String>,
 }

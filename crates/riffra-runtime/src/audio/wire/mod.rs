@@ -8,6 +8,7 @@ mod commands;
 #[cfg(test)]
 mod fixtures;
 mod messages;
+pub(crate) mod schema;
 
 pub(crate) use commands::{
     ExpectedResponse, OfflineRenderEnvelope, SidecarCommand, TakeComparisonVariant,

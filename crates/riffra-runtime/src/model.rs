@@ -60,7 +60,7 @@ pub struct TrackAudioMeter {
 }
 
 /// Post-effect and post-fader stereo meter of a Group or Return.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct BusAudioMeter {
     pub bus_id: String,
