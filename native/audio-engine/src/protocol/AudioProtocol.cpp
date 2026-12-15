@@ -1,4 +1,4 @@
-﻿#include "AudioProtocol.h"
+#include "AudioProtocol.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -108,8 +108,6 @@ private:
     bool stopped = false;
 };
 
-std::atomic<ProtocolOutput*> activeOutput{nullptr};
-
 std::string line(const juce::var& value) { return juce::JSON::toString(value, true).toStdString(); }
 
 std::string deviceKey(const juce::String& projectId, const juce::String& deviceId) {
@@ -123,15 +121,9 @@ public:
     OutputWriter writer;
 };
 
-ProtocolOutput::ProtocolOutput() : impl(std::make_unique<Impl>()) {
-    activeOutput.store(this, std::memory_order_release);
-}
+ProtocolOutput::ProtocolOutput() : impl(std::make_unique<Impl>()) {}
 
-ProtocolOutput::~ProtocolOutput() {
-    stop();
-    ProtocolOutput* expected = this;
-    activeOutput.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
-}
+ProtocolOutput::~ProtocolOutput() { stop(); }
 
 void ProtocolOutput::stop() {
     if (impl != nullptr) impl->writer.stop();
@@ -174,25 +166,6 @@ void ProtocolOutput::writeClosingRigPluginState(const RigPluginStateChangedSpec&
     auto closing = event;
     closing.finalCapture = true;
     impl->writer.enqueueClosingState(line(encodeEvent(closing)));
-}
-
-void writeControlEnvelope(const juce::var& envelope) {
-    if (auto* output = activeOutput.load(std::memory_order_acquire))
-        output->writeEnvelope(envelope);
-}
-
-void writeClosingPluginState(const PluginStateChangedSpec& event) {
-    if (auto* output = activeOutput.load(std::memory_order_acquire))
-        output->writeClosingPluginState(event);
-}
-
-void writeClosingRigPluginState(const RigPluginStateChangedSpec& event) {
-    if (auto* output = activeOutput.load(std::memory_order_acquire))
-        output->writeClosingRigPluginState(event);
-}
-
-void writeEvent(const SidecarEventSpec& event) {
-    if (auto* output = activeOutput.load(std::memory_order_acquire)) output->writeEvent(event);
 }
 
 }  // namespace riffra

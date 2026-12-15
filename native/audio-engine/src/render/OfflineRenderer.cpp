@@ -1,4 +1,4 @@
-﻿#include "OfflineRenderer.h"
+#include "OfflineRenderer.h"
 
 #include <algorithm>
 #include <array>

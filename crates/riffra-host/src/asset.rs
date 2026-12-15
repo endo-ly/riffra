@@ -782,11 +782,11 @@ pub(crate) fn validate_new_references(
 ) -> Result<(), String> {
     let known = asset_references(previous)
         .into_iter()
-        .map(|(_, _, asset_id)| asset_id)
+        .map(|(_, _, asset_id, _)| asset_id)
         .collect::<std::collections::HashSet<_>>();
     let references = asset_references(candidate)
         .into_iter()
-        .filter(|(_, _, asset_id)| !known.contains(asset_id))
+        .filter(|(_, _, asset_id, _)| !known.contains(asset_id))
         .collect::<Vec<_>>();
     if references.is_empty() {
         return Ok(());
@@ -798,9 +798,8 @@ pub(crate) fn validate_new_references(
         .prepare("SELECT id, kind, name, content_location FROM assets WHERE id = ?1")
         .map_err(|error| format!("Session Asset validation could not prepare a lookup: {error}"))?;
     let mut checked = std::collections::HashMap::new();
-    for (reference_kind, reference_id, asset_id) in references {
-        let expected_kind = asset_reference_kind(reference_kind);
-        if let Some(previous_kind) = checked.get(asset_id) {
+    for (reference_kind, reference_id, asset_id, expected_kind) in references {
+        if let Some(previous_kind) = checked.get(&asset_id) {
             if *previous_kind != expected_kind {
                 return Err(format!(
                     "Session references AssetId {asset_id} as both {previous_kind:?} and {expected_kind:?}."
@@ -848,28 +847,24 @@ pub(crate) fn validate_new_references(
     Ok(())
 }
 
-fn asset_reference_kind(reference_kind: &str) -> AssetKind {
-    if reference_kind == "arrangement MIDI clip" {
-        AssetKind::Midi
-    } else {
-        AssetKind::Audio
-    }
-}
-
-/// Lists the Asset references of a session's clips with a description of
-/// where each one is made.
-fn asset_references(session: &CreativeSession) -> Vec<(&'static str, &str, &AssetId)> {
-    let mut references = session
+/// Lists every Asset reference of a session with the expected Asset kind and
+/// a description of where the reference is made.
+fn asset_references(session: &CreativeSession) -> Vec<(&'static str, String, AssetId, AssetKind)> {
+    let mut references = Vec::new();
+    session
         .arrangement
-        .audio_clips
-        .iter()
-        .map(|clip| ("arrangement audio clip", clip.id.as_str(), &clip.asset_id))
-        .collect::<Vec<_>>();
-    references.extend(session.arrangement.midi_clips.iter().filter_map(|clip| {
-        clip.asset_id
-            .as_ref()
-            .map(|asset_id| ("arrangement MIDI clip", clip.id.as_str(), asset_id))
-    }));
+        .visit_asset_references(|owner, asset_id, kind| {
+            let (label, reference_id) = match owner {
+                riffra_core::AssetReferenceOwner::AudioClip(id) => {
+                    ("arrangement audio clip", id.as_str())
+                }
+                riffra_core::AssetReferenceOwner::MidiClip(id) => {
+                    ("arrangement MIDI clip", id.as_str())
+                }
+                riffra_core::AssetReferenceOwner::Take(id) => ("recording take", id.as_str()),
+            };
+            references.push((label, reference_id.to_owned(), asset_id.clone(), kind));
+        });
     references
 }
 
@@ -1540,6 +1535,85 @@ mod tests {
                 .unwrap_err()
                 .contains("must not be empty")
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn reference_validation_rejects_unknown_take_asset() {
+        let root = root("validate-take");
+        let asset_id = mint_asset_id();
+        let mut session = CreativeSession::new(1_000);
+        let track_id = track_id("main");
+        session
+            .arrangement
+            .tracks
+            .push(Track::audio(track_id.clone(), "Main".into()));
+        let take_id: riffra_core::TakeId = "take:1".try_into().unwrap();
+        let recording_id: riffra_core::RecordingSessionId = "recording:1".try_into().unwrap();
+        let clip = riffra_core::AudioClip {
+            recording_take_id: Some(take_id.clone()),
+            ..riffra_core::AudioClip::full_source(
+                clip_id("clip:take"),
+                "Take".into(),
+                track_id.clone(),
+                mint_asset_id(),
+                TimelineTick(0),
+                48_000,
+                4_800,
+            )
+        };
+        session.arrangement.audio_clips.push(clip.clone());
+        let previous = session.clone();
+        session
+            .arrangement
+            .recording_sessions
+            .push(riffra_core::RecordingSessionRecord {
+                id: recording_id.clone(),
+                start_tick: TimelineTick(0),
+                track_slots: vec![riffra_core::RecordingSessionTrackSlot {
+                    track_id: track_id.clone(),
+                    active_take_id: take_id.clone(),
+                    timeline_clip_id: clip.id,
+                }],
+                pass_ids: vec!["pass:1".into()],
+            });
+        session
+            .arrangement
+            .recording_passes
+            .push(riffra_core::RecordingPassRecord {
+                id: "pass:1".into(),
+                session_id: recording_id.clone(),
+                ordinal: 1,
+                start_tick: TimelineTick(0),
+                duration_ticks: 960,
+                partial_start: false,
+                partial_end: false,
+                track_take_ids: vec![take_id.clone()],
+            });
+        session
+            .arrangement
+            .takes
+            .push(riffra_core::RecordingTakeRecord {
+                id: take_id,
+                session_id: recording_id,
+                pass_id: "pass:1".into(),
+                track_id,
+                start_tick: TimelineTick(0),
+                duration_ticks: 960,
+                source_start_sample: 0,
+                source_end_sample: 4_800,
+                raw_audio: Some(riffra_core::TakeAudioSource {
+                    asset_id,
+                    source_start_sample: 0,
+                    source_end_sample: 4_800,
+                    tail_end_sample: 4_800,
+                    sample_rate: 48_000,
+                }),
+                processed_audio: None,
+                midi_asset_id: None,
+            });
+
+        let error = validate_new_references(&root, &previous, &session).unwrap_err();
+        assert!(error.contains("recording take 'take:1'"), "{error}");
         let _ = std::fs::remove_dir_all(root);
     }
 }

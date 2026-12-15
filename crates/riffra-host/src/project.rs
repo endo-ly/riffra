@@ -85,27 +85,17 @@ fn read_limited_entry(
     Ok(payload)
 }
 
-/// Collects the distinct asset ids referenced by a session's clips.
+/// Collects the distinct asset ids referenced by a session's clips and takes.
 fn referenced_asset_ids(session: &CreativeSession) -> Vec<AssetId> {
     let mut seen = HashSet::new();
     let mut ids = Vec::new();
-    for asset_id in session
+    session
         .arrangement
-        .audio_clips
-        .iter()
-        .map(|clip| &clip.asset_id)
-        .chain(
-            session
-                .arrangement
-                .midi_clips
-                .iter()
-                .filter_map(|clip| clip.asset_id.as_ref()),
-        )
-    {
-        if seen.insert(asset_id.clone()) {
-            ids.push(asset_id.clone());
-        }
-    }
+        .visit_asset_references(|_, asset_id, _| {
+            if seen.insert(asset_id.clone()) {
+                ids.push(asset_id.clone());
+            }
+        });
     ids
 }
 
@@ -314,8 +304,7 @@ pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkSta
     let (session, mut work) = deserialize_package_session(&session_payload)
         .map_err(|error| format!("Project session is invalid: {error}"))?;
     let session = session.validate_and_normalize()?;
-    work.rescale_to(session.arrangement.timebase.ppq)
-        .map_err(|error| error.to_string())?;
+    work.rescale_nearest(session.arrangement.timebase.ppq);
     let work = work.validate_and_normalize(&session)?;
     validate_instrument_snapshot_references(&session, &manifest.instrument_snapshots)?;
     let mut manifest_asset_ids = HashSet::new();
@@ -908,16 +897,15 @@ fn file_digest(path: &Path, label: &str) -> Result<[u8; 32], String> {
 }
 
 fn referenced_asset_kind(session: &CreativeSession, asset_id: &AssetId) -> AssetKind {
-    if session
+    let mut kind = AssetKind::Audio;
+    session
         .arrangement
-        .midi_clips
-        .iter()
-        .any(|clip| clip.asset_id.as_ref() == Some(asset_id))
-    {
-        AssetKind::Midi
-    } else {
-        AssetKind::Audio
-    }
+        .visit_asset_references(|_, referenced, referenced_kind| {
+            if referenced == asset_id {
+                kind = referenced_kind;
+            }
+        });
+    kind
 }
 
 #[cfg(test)]
@@ -1545,5 +1533,108 @@ mod tests {
         let error = import_session(&root, &package).unwrap_err();
         assert!(error.contains("do not match the snapshots referenced by the session"));
         let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn export_and_import_include_take_only_assets() {
+        use riffra_core::{
+            RecordingPassRecord, RecordingSessionRecord, RecordingSessionTrackSlot,
+            RecordingTakeRecord, TakeAudioSource,
+        };
+        let source_root =
+            std::env::temp_dir().join(format!("riffra-project-take-source-{}", now_ms()));
+        let target_root =
+            std::env::temp_dir().join(format!("riffra-project-take-target-{}", now_ms()));
+        fs::create_dir_all(&source_root).unwrap();
+        fs::create_dir_all(&target_root).unwrap();
+        let content = b"take-only production content";
+        let take_path = source_root.join("take-only.wav");
+        fs::write(&take_path, content).unwrap();
+        let asset_id = asset::register(
+            &source_root,
+            AssetKind::Audio,
+            "Take Only",
+            &take_path.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let mut session = CreativeSession::new(now_ms());
+        let audio_track_id = track_id("main");
+        session
+            .arrangement
+            .tracks
+            .push(Track::audio(audio_track_id.clone(), "Main".into()));
+        let take_id: riffra_core::TakeId = "take:1".try_into().unwrap();
+        let recording_id: riffra_core::RecordingSessionId = "recording:1".try_into().unwrap();
+        let clip = AudioClip {
+            recording_take_id: Some(take_id.clone()),
+            ..AudioClip::full_source(
+                clip_id("clip:1"),
+                "Take".into(),
+                audio_track_id.clone(),
+                asset_id.clone(),
+                TimelineTick(0),
+                48_000,
+                4_800,
+            )
+        };
+        session.arrangement.audio_clips.push(clip.clone());
+        session
+            .arrangement
+            .recording_sessions
+            .push(RecordingSessionRecord {
+                id: recording_id.clone(),
+                start_tick: TimelineTick(0),
+                track_slots: vec![RecordingSessionTrackSlot {
+                    track_id: audio_track_id.clone(),
+                    active_take_id: take_id.clone(),
+                    timeline_clip_id: clip.id.clone(),
+                }],
+                pass_ids: vec!["pass:1".into()],
+            });
+        session
+            .arrangement
+            .recording_passes
+            .push(RecordingPassRecord {
+                id: "pass:1".into(),
+                session_id: recording_id.clone(),
+                ordinal: 1,
+                start_tick: TimelineTick(0),
+                duration_ticks: 960,
+                partial_start: false,
+                partial_end: false,
+                track_take_ids: vec![take_id.clone()],
+            });
+        session.arrangement.takes.push(RecordingTakeRecord {
+            id: take_id,
+            session_id: recording_id,
+            pass_id: "pass:1".into(),
+            track_id: audio_track_id,
+            start_tick: TimelineTick(0),
+            duration_ticks: 960,
+            source_start_sample: 0,
+            source_end_sample: 4_800,
+            raw_audio: Some(TakeAudioSource {
+                asset_id: asset_id.clone(),
+                source_start_sample: 0,
+                source_end_sample: 4_800,
+                tail_end_sample: 4_800,
+                sample_rate: 48_000,
+            }),
+            processed_audio: None,
+            midi_asset_id: None,
+        });
+        let package = source_root.join("take-only.riffra");
+
+        let exported = export_session(&source_root, &session, 19, &package).unwrap();
+        let manifest = read_manifest(Path::new(&exported.path));
+        assert_eq!(manifest["assets"].as_array().unwrap().len(), 1);
+        assert_eq!(manifest["assets"][0]["assetId"], asset_id.as_str());
+
+        let imported = import_session(&target_root, Path::new(&exported.path)).unwrap();
+        assert_eq!(imported.arrangement.takes.len(), 1);
+        let restored = asset::load(&target_root, &asset_id).unwrap().unwrap();
+        assert_eq!(fs::read(&restored.content_location).unwrap(), content);
+        let _ = fs::remove_dir_all(source_root);
+        let _ = fs::remove_dir_all(target_root);
     }
 }

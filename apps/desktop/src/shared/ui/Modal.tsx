@@ -1,4 +1,4 @@
-﻿import type { CSSProperties, MouseEvent, ReactNode } from 'react';
+import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';

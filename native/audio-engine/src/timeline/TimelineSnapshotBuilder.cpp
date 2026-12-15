@@ -863,7 +863,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                 juce::String detail;
                 auto runtime = Vst3InstrumentRuntime::create(
                     vst3->path, track.instrumentDeviceId, outputSampleRate, maximumBlockSize,
-                    processingMode, vst3->state, detail,
+                    processingMode, vst3->pluginIdentifier, vst3->state, detail,
                     pluginObserver(track.id, track.instrumentDeviceId, vst3->path), pluginSteps,
                     cancellation);
                 if (runtime == nullptr) {

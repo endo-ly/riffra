@@ -105,7 +105,22 @@ impl Rig {
     ///
     /// Returns a description when the plugin descriptor or chain is invalid.
     pub fn add_effect(&mut self, name: String, path: String) -> Result<DeviceId, String> {
-        let device = EffectDevice::new(mint_device_id(), name, path)?;
+        self.add_effect_with_identifier(name, path, None)
+    }
+
+    /// Inserts one VST3 component of a plugin bundle into the rig chain.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the plugin descriptor or chain is invalid.
+    pub fn add_effect_with_identifier(
+        &mut self,
+        name: String,
+        path: String,
+        plugin_identifier: Option<String>,
+    ) -> Result<DeviceId, String> {
+        let device =
+            EffectDevice::new_with_identifier(mint_device_id(), name, path, plugin_identifier)?;
         self.insert_effect(device)
     }
 

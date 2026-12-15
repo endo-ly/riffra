@@ -208,7 +208,7 @@ bool PluginRack::setProgram(const int index, juce::String& error) {
             return false;
         }
     }
-    return updateParameterCount(*plugin);
+    return updateParameterCount();
 }
 
 bool PluginRack::applyStateData(const juce::String& base64, juce::String& error) noexcept {
@@ -236,7 +236,7 @@ bool PluginRack::applyStateData(const juce::String& base64, juce::String& error)
         staticStateDirty.store(true, std::memory_order_release);
         plugin->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     }
-    return updateParameterCount(*plugin);
+    return updateParameterCount();
 }
 
 std::vector<float> PluginRack::currentParameterValues() const {
@@ -431,23 +431,29 @@ void PluginRack::applyAutomation(std::span<PluginParameterAutomation> bindings,
 }
 
 void PluginRack::notifyHostParameterChanges() noexcept {
-    const juce::SpinLock::ScopedLockType lock(pluginLock);
-    auto* queue = parameterQueue.get();
-    auto* processor = plugin.get();
-    if (queue == nullptr || processor == nullptr) return;
-    const auto& parameters = processor->getParameters();
-    const auto previousEdit = hostEditInProgress.exchange(true, std::memory_order_acq_rel);
-    for (std::size_t word = 0; word < queue->dirtyWordCount; ++word) {
-        auto dirty = queue->notifyWords[word].exchange(0, std::memory_order_acq_rel);
-        while (dirty != 0) {
-            const auto index = word * ParameterQueue::kBitsPerWord +
-                               static_cast<std::size_t>(std::countr_zero(dirty));
-            dirty &= dirty - 1;
-            if (index >= static_cast<std::size_t>(parameters.size())) continue;
-            if (auto* parameter = parameters[static_cast<int>(index)])
-                parameter->setValueNotifyingHost(parameter->getValue());
+    std::shared_ptr<juce::AudioProcessor> processor;
+    std::vector<juce::AudioProcessorParameter*> notifications;
+    {
+        const juce::SpinLock::ScopedLockType lock(pluginLock);
+        auto* queue = parameterQueue.get();
+        processor = plugin;
+        if (queue == nullptr || processor == nullptr) return;
+        const auto& parameters = processor->getParameters();
+        for (std::size_t word = 0; word < queue->dirtyWordCount; ++word) {
+            auto dirty = queue->notifyWords[word].exchange(0, std::memory_order_acq_rel);
+            while (dirty != 0) {
+                const auto index = word * ParameterQueue::kBitsPerWord +
+                                   static_cast<std::size_t>(std::countr_zero(dirty));
+                dirty &= dirty - 1;
+                if (index >= static_cast<std::size_t>(parameters.size())) continue;
+                if (auto* parameter = parameters[static_cast<int>(index)])
+                    notifications.push_back(parameter);
+            }
         }
     }
+    if (notifications.empty()) return;
+    const auto previousEdit = hostEditInProgress.exchange(true, std::memory_order_acq_rel);
+    for (auto* parameter : notifications) parameter->setValueNotifyingHost(parameter->getValue());
     hostEditInProgress.store(previousEdit, std::memory_order_release);
 }
 
@@ -702,14 +708,16 @@ std::optional<PluginParameterReadback> PluginRack::parameterReadback(const int i
     }
 }
 
-bool PluginRack::updateParameterCount(juce::AudioProcessor& processor) {
-    const auto count = static_cast<std::size_t>(processor.getParameters().size());
-    cachedParameterCount.store(count, std::memory_order_release);
+bool PluginRack::updateParameterCount() {
     const juce::SpinLock::ScopedLockType lock(pluginLock);
+    if (plugin == nullptr) return false;
+    const auto count = static_cast<std::size_t>(plugin->getParameters().size());
+    cachedParameterCount.store(count, std::memory_order_release);
     return syncParameterQueue(count);
 }
 
 void PluginRack::refreshPreparedLatencySamples() noexcept {
+    const juce::SpinLock::ScopedLockType lock(pluginLock);
     const auto* processor = plugin.get();
     if (processor == nullptr) return;
     preparedLatencySamples.store(std::max(0, processor->getLatencySamples()),

@@ -207,6 +207,7 @@ impl AudioSupervisor {
         {
             let _ = child.kill();
         }
+        self.process.mark_terminated(generation);
     }
 
     fn next_sidecar_generation(&self) -> u64 {
@@ -581,6 +582,7 @@ impl AudioSupervisor {
             set_starting(&self.status, starting_message);
             let SpawnedSidecar { child, stdout, stderr } =
                 self.spawn_sidecar().map_err(|spawn_error| {
+                    self.process.mark_terminated(generation);
                     set_faulted(
                         &self.status,
                         format!(
@@ -724,4 +726,32 @@ fn sidecar_restart_paused_message(
         super::crash::SIDECAR_CRASH_LIMIT,
         super::crash::SIDECAR_CRASH_WINDOW.as_secs()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NoopHostEventSink;
+    use std::path::PathBuf;
+
+    #[test]
+    fn failed_initial_spawn_is_marked_terminated_and_retry_attempts_a_new_generation() {
+        let missing = PathBuf::from("missing-riffra-audio-binary-for-retry-test");
+        let binaries =
+            RuntimeBinaries::new(missing.clone(), missing.clone(), missing, PathBuf::new());
+        let supervisor = AudioSupervisor::start(
+            &binaries,
+            AudioPreferences::default(),
+            Arc::new(NoopHostEventSink),
+            None,
+        );
+        let failed_generation = supervisor.sidecar_generation();
+
+        assert!(supervisor.process.is_terminated(failed_generation));
+        let result = supervisor.ensure_running_and_reproject("retrying audio");
+        assert!(result.is_err());
+        let retried_generation = supervisor.sidecar_generation();
+        assert!(retried_generation > failed_generation);
+        assert!(supervisor.process.is_terminated(retried_generation));
+    }
 }

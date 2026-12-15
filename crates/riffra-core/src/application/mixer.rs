@@ -397,7 +397,7 @@ mod tests {
         let device = device_id(
             &core
                 .application(&storage, commit_source())
-                .add_effect_with_created_ids(&owner, "Reverb".into(), "C:/Reverb.vst3".into())
+                .add_effect_with_created_ids(&owner, "Reverb".into(), "C:/Reverb.vst3".into(), None)
                 .unwrap()
                 .created_entity_ids[&CreatedEntityKind::Devices][0],
         );
@@ -408,6 +408,7 @@ mod tests {
                     &EffectOwner::Master,
                     "Master FX".into(),
                     "C:/Master.vst3".into(),
+                    None,
                 )
                 .unwrap()
                 .created_entity_ids[&CreatedEntityKind::Devices][0],
@@ -557,6 +558,7 @@ mod tests {
                 },
                 "Delay".into(),
                 "C:/Delay.vst3".into(),
+                None,
             )
             .unwrap();
 
@@ -660,7 +662,12 @@ mod tests {
         let device_id = &deleted.arrangement.tracks[0].effects[0].id;
         let retained = core
             .application(&storage, commit_source())
-            .prepare_track_plugin_replacement(device_id, "Delay".into(), "C:/Delay.vst3".into())
+            .prepare_track_plugin_replacement(
+                device_id,
+                "Delay".into(),
+                "C:/Delay.vst3".into(),
+                None,
+            )
             .unwrap();
         assert_eq!(
             retained.session().arrangement.automation_lanes,
@@ -668,7 +675,12 @@ mod tests {
         );
         let replacement = core
             .application(&storage, commit_source())
-            .prepare_track_plugin_replacement(device_id, "Reverb".into(), "C:/Reverb.vst3".into())
+            .prepare_track_plugin_replacement(
+                device_id,
+                "Reverb".into(),
+                "C:/Reverb.vst3".into(),
+                None,
+            )
             .unwrap();
         let replaced = core
             .application(&storage, commit_source())
@@ -718,14 +730,24 @@ mod tests {
         let first = device_id(
             &core
                 .application(&storage, commit_source())
-                .add_effect_with_created_ids(&target_owner, "Comp".into(), "C:/Comp.vst3".into())
+                .add_effect_with_created_ids(
+                    &target_owner,
+                    "Comp".into(),
+                    "C:/Comp.vst3".into(),
+                    None,
+                )
                 .unwrap()
                 .created_entity_ids[&CreatedEntityKind::Devices][0],
         );
         let second = device_id(
             &core
                 .application(&storage, commit_source())
-                .add_effect_with_created_ids(&target_owner, "Gate".into(), "C:/Gate.vst3".into())
+                .add_effect_with_created_ids(
+                    &target_owner,
+                    "Gate".into(),
+                    "C:/Gate.vst3".into(),
+                    None,
+                )
                 .unwrap()
                 .created_entity_ids[&CreatedEntityKind::Devices][0],
         );
@@ -738,6 +760,7 @@ mod tests {
                     },
                     "Own".into(),
                     "C:/Own.vst3".into(),
+                    None,
                 )
                 .unwrap()
                 .created_entity_ids[&CreatedEntityKind::Devices][0],
@@ -887,7 +910,12 @@ mod tests {
         let bus_device = device_id(
             &core
                 .application(&storage, commit_source())
-                .add_effect_with_created_ids(&bus_owner, "Reverb".into(), "C:/Reverb.vst3".into())
+                .add_effect_with_created_ids(
+                    &bus_owner,
+                    "Reverb".into(),
+                    "C:/Reverb.vst3".into(),
+                    None,
+                )
                 .unwrap()
                 .created_entity_ids[&CreatedEntityKind::Devices][0],
         );

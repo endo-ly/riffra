@@ -2,7 +2,7 @@
 
 use crate::DomainError;
 use crate::domain::asset::AssetId;
-use crate::domain::ids::{ClipId, RecordingSessionId, TrackId};
+use crate::domain::ids::{ClipId, RecordingSessionId, TakeId, TrackId};
 use crate::domain::music::HarmonyEvent;
 use crate::domain::recording::*;
 use crate::domain::timeline::{FrameDuration, FrameRange, ProjectTimebase, TimelineTick};
@@ -53,6 +53,14 @@ pub struct Arrangement {
     pub recording_sessions: Vec<RecordingSessionRecord>,
     pub recording_passes: Vec<RecordingPassRecord>,
     pub takes: Vec<RecordingTakeRecord>,
+}
+
+/// The owned entity that references an Asset.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AssetReferenceOwner<'a> {
+    AudioClip(&'a ClipId),
+    MidiClip(&'a ClipId),
+    Take(&'a TakeId),
 }
 
 /// A named half-open range on the project timeline.
@@ -172,6 +180,53 @@ impl Arrangement {
             scale(&mut take.duration_ticks)?;
         }
         Ok(())
+    }
+
+    /// Visits every Asset reference the Arrangement owns with the reference's
+    /// owner and expected Asset kind.
+    pub fn visit_asset_references(
+        &self,
+        mut visit: impl FnMut(AssetReferenceOwner<'_>, &AssetId, crate::AssetKind),
+    ) {
+        for clip in &self.audio_clips {
+            visit(
+                AssetReferenceOwner::AudioClip(&clip.id),
+                &clip.asset_id,
+                crate::AssetKind::Audio,
+            );
+        }
+        for clip in &self.midi_clips {
+            if let Some(asset_id) = clip.asset_id.as_ref() {
+                visit(
+                    AssetReferenceOwner::MidiClip(&clip.id),
+                    asset_id,
+                    crate::AssetKind::Midi,
+                );
+            }
+        }
+        for take in &self.takes {
+            if let Some(source) = take.raw_audio.as_ref() {
+                visit(
+                    AssetReferenceOwner::Take(&take.id),
+                    &source.asset_id,
+                    crate::AssetKind::Audio,
+                );
+            }
+            if let Some(source) = take.processed_audio.as_ref() {
+                visit(
+                    AssetReferenceOwner::Take(&take.id),
+                    &source.asset_id,
+                    crate::AssetKind::Audio,
+                );
+            }
+            if let Some(asset_id) = take.midi_asset_id.as_ref() {
+                visit(
+                    AssetReferenceOwner::Take(&take.id),
+                    asset_id,
+                    crate::AssetKind::Midi,
+                );
+            }
+        }
     }
 
     /// Visits every Asset reference the Arrangement owns: the Asset of each

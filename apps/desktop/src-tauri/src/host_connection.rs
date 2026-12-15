@@ -213,11 +213,14 @@ impl AttachedEventStream {
             #[cfg(windows)]
             riffra_control::transport::cancel_synchronous_io(&handle);
             if handle.is_finished() {
-                break;
+                let _ = handle.join();
+                return;
             }
             thread::sleep(Duration::from_millis(20));
         }
-        let _ = handle.join();
+        // A reader stuck in a driver read cannot be joined without blocking the
+        // caller; detach it so the bounded shutdown path returns.
+        drop(handle);
     }
 }
 

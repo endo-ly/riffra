@@ -144,10 +144,11 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                             juce::String error;
                             const auto state = capturePersistedState(*rack, error);
                             if (!state.has_value()) {
-                                writeEvent(FaultSpec{{"rig", error, "rig.editor.capture", {}}});
+                                context.protocolOutput.writeEvent(
+                                    FaultSpec{{"rig", error, "rig.editor.capture", {}}});
                                 return;
                             }
-                            writeEvent(
+                            context.protocolOutput.writeEvent(
                                 RigPluginStateChangedSpec{rigId, deviceId, *state, revision});
                         },
                         kRigEditorWatchdogTimeout, RuntimeLifecycleExecutor::TaskThread::control);
@@ -162,10 +163,11 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                     // The closing state bypasses the best-effort state lane: once the editor is
                     // gone, a dropped or skipped update would never be captured again.
                     if (!state.has_value()) {
-                        writeEvent(FaultSpec{{"rig", error, "rig.editor.capture", {}}});
+                        context.protocolOutput.writeEvent(
+                            FaultSpec{{"rig", error, "rig.editor.capture", {}}});
                         return;
                     }
-                    writeClosingRigPluginState(RigPluginStateChangedSpec{
+                    context.protocolOutput.writeClosingRigPluginState(RigPluginStateChangedSpec{
                         rigId, deviceId, *state, engine.revision(), false, sourcePluginPath});
                 },
                 PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{});

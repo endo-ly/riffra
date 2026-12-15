@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LibraryAsset } from '@/model/generated';
 import { toAssetId } from '@/model/asset-id';
 import { useSession, useSessionContext, useSessionStore } from '@/session/session-context';

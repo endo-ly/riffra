@@ -2,18 +2,54 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "RiffraContracts",
   "x-riffra-roots": [
-    "SidecarCommandEnvelope",
-    "SidecarCommand",
-    "SidecarMessage",
-    "RenderMessage",
-    "OfflineRenderEnvelope",
-    "ProbeMessage",
-    "PluginScanMessage",
-    "TimelineSnapshot",
-    "ExecutionGraph",
-    "OfflineRenderRequest",
-    "GraphPluginState",
-    "RigProjection"
+    {
+      "name": "SidecarCommandEnvelope",
+      "group": "sidecar"
+    },
+    {
+      "name": "SidecarCommand",
+      "group": "sidecar"
+    },
+    {
+      "name": "SidecarMessage",
+      "group": "sidecar"
+    },
+    {
+      "name": "RenderMessage",
+      "group": "sidecar"
+    },
+    {
+      "name": "OfflineRenderEnvelope",
+      "group": "sidecar"
+    },
+    {
+      "name": "ProbeMessage",
+      "group": "sidecar"
+    },
+    {
+      "name": "PluginScanMessage",
+      "group": "sidecar"
+    },
+    {
+      "name": "TimelineSnapshot",
+      "group": "execution"
+    },
+    {
+      "name": "ExecutionGraph",
+      "group": "execution"
+    },
+    {
+      "name": "OfflineRenderRequest",
+      "group": "execution"
+    },
+    {
+      "name": "GraphPluginState",
+      "group": "execution"
+    },
+    {
+      "name": "RigProjection",
+      "group": "execution"
+    }
   ],
   "$defs": {
     "AudioAccessMode": {
@@ -746,6 +782,12 @@
             "path": {
               "type": "string"
             },
+            "pluginIdentifier": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "state": {
               "$ref": "#/$defs/GraphPluginState"
             },
@@ -758,6 +800,7 @@
             "type",
             "id",
             "path",
+            "pluginIdentifier",
             "state"
           ]
         },
@@ -819,6 +862,12 @@
             "path": {
               "type": "string"
             },
+            "pluginIdentifier": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "state": {
               "$ref": "#/$defs/GraphPluginState"
             },
@@ -837,6 +886,7 @@
             "type",
             "id",
             "path",
+            "pluginIdentifier",
             "state",
             "midi",
             "playsOwnScore"

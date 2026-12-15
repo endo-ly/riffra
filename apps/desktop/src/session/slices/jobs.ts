@@ -76,6 +76,7 @@ export function createJobSlice(
           latest = next as J;
           update({ active: next });
         }
+        if (latest.state === 'cancelled') return false;
         if (latest.state !== 'completed' || latest.result == null) {
           onFailed(
             latest.state === 'completed'

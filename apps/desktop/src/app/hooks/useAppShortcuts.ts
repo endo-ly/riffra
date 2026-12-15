@@ -1,4 +1,4 @@
-﻿import { useEffect } from 'react';
+import { useEffect } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { isEditableTypingTarget, isInteractiveControlTarget, isPrimaryMod } from '@/shared/input';
 import { hasOpenOverlay } from '@/shared/ui/overlayStack';

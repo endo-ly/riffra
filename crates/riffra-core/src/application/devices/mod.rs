@@ -175,10 +175,12 @@ where
         owner: &crate::EffectOwner,
         name: String,
         path: String,
+        plugin_identifier: Option<String>,
     ) -> Result<super::ApplicationMutation, ApplicationError> {
         let device_id: DeviceId = next_typed_id("device:effect");
-        let device = EffectDevice::new(device_id.clone(), name, path)
-            .map_err(ApplicationError::InvalidCommand)?;
+        let device =
+            EffectDevice::new_with_identifier(device_id.clone(), name, path, plugin_identifier)
+                .map_err(ApplicationError::InvalidCommand)?;
         let session = self.commit(|session, _work| {
             let effects = session.arrangement.effects_mut(owner)?;
             crate::domain::plugin::push_effect(effects, device)
@@ -290,13 +292,14 @@ where
         owner: &crate::EffectOwner,
         name: String,
         path: String,
+        plugin_identifier: Option<String>,
     ) -> Result<(crate::PreparedSession, DeviceId), ApplicationError> {
         let device_id: DeviceId = next_typed_id("device:effect");
         PreparedSession::from_snapshot(&self.core.snapshot(), |session, _work| {
             let effects = session.arrangement.effects_mut(owner)?;
             crate::domain::plugin::push_effect(
                 effects,
-                EffectDevice::new(device_id.clone(), name, path)
+                EffectDevice::new_with_identifier(device_id.clone(), name, path, plugin_identifier)
                     .map_err(ApplicationError::InvalidCommand)?,
             )
             .map_err(ApplicationError::InvalidCommand)?;
@@ -569,6 +572,7 @@ where
         device_id: &DeviceId,
         name: String,
         path: String,
+        plugin_identifier: Option<String>,
     ) -> Result<crate::PreparedSession, ApplicationError> {
         PreparedSession::from_snapshot(&self.core.snapshot(), |session, _work| {
             let changed_plugin = match find_any_device_mut(session, device_id)? {
@@ -578,15 +582,29 @@ where
                             "built-in instruments cannot be replaced as missing plugins".into(),
                         ));
                     }
-                    let changed = current.as_vst3().is_some_and(|plugin| plugin.path != path);
-                    *current = TrackInstrument::vst3(device_id.clone(), name.clone(), path.clone())
-                        .map_err(ApplicationError::InvalidCommand)?;
+                    let changed = current.as_vst3().is_some_and(|plugin| {
+                        plugin.path != path || plugin.plugin_identifier != plugin_identifier
+                    });
+                    *current = TrackInstrument::vst3_with_identifier(
+                        device_id.clone(),
+                        name.clone(),
+                        path.clone(),
+                        plugin_identifier.clone(),
+                    )
+                    .map_err(ApplicationError::InvalidCommand)?;
                     changed
                 }
                 DeviceMut::Effect(current) => {
-                    let changed = current.as_vst3().is_none_or(|plugin| plugin.path != path);
-                    *current = EffectDevice::new(device_id.clone(), name, path)
-                        .map_err(ApplicationError::InvalidCommand)?;
+                    let changed = current.as_vst3().is_none_or(|plugin| {
+                        plugin.path != path || plugin.plugin_identifier != plugin_identifier
+                    });
+                    *current = EffectDevice::new_with_identifier(
+                        device_id.clone(),
+                        name,
+                        path,
+                        plugin_identifier,
+                    )
+                    .map_err(ApplicationError::InvalidCommand)?;
                     changed
                 }
             };
@@ -602,7 +620,7 @@ where
 fn same_plugin_identity(left: &TrackInstrument, right: &TrackInstrument) -> bool {
     left.id == right.id
         && matches!((&left.source, &right.source),
-        (crate::TrackInstrumentSource::Vst3(left), crate::TrackInstrumentSource::Vst3(right)) if left.path == right.path)
+        (crate::TrackInstrumentSource::Vst3(left), crate::TrackInstrumentSource::Vst3(right)) if left.path == right.path && left.plugin_identifier == right.plugin_identifier)
 }
 
 fn remove_device_automation(lanes: &mut Vec<AutomationLane>, device_id: &DeviceId) {

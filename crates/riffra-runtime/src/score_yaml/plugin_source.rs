@@ -41,6 +41,7 @@ pub(super) fn resolve_plugin(
     )
     .map_err(|error| ResolveError::new("plugin", error))?;
     let mut plugin = Vst3Plugin::new(entry.path.clone());
+    plugin.plugin_identifier = entry.identifier.clone();
     if let Some(path) = &vst3.state {
         let path = super::import::local_input_path(base, path)
             .map_err(|error| ResolveError::new("state", error))?;

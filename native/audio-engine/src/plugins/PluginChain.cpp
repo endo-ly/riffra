@@ -91,7 +91,8 @@ std::shared_ptr<Vst3EffectRuntime> PluginChain::adoptablePlugin(const Reuse& reu
     for (const auto& device : reuse.previous->devices) {
         const auto* previous = std::get_if<Vst3EffectSpec>(&device.spec);
         if (previous == nullptr || previous->id != spec.id) continue;
-        if (previous->path != spec.path) return nullptr;
+        if (previous->path != spec.path || previous->pluginIdentifier != spec.pluginIdentifier)
+            return nullptr;
         if (reuse.matchPersistedState && !(previous->state == spec.state)) return nullptr;
         return std::dynamic_pointer_cast<Vst3EffectRuntime>(device.effect);
     }
@@ -169,8 +170,9 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
                 auto stepCancelled = false;
                 runPluginStep(pluginSteps, [&] {
                     auto loaded = std::make_shared<PluginRack>();
-                    if (const auto loadError = loaded->load(path, id, sampleRate, blockSize, mode,
-                                                            sidechain, report)) {
+                    if (const auto loadError =
+                            loaded->load(path, id, sampleRate, blockSize, mode, sidechain,
+                                         plugin->pluginIdentifier, report)) {
                         failure = runtimeRole + " device " + id + " failed at " + loadError->scope +
                                   ": " + loadError->message;
                         return;
@@ -250,7 +252,9 @@ bool PluginChain::adopt(const std::vector<EffectDeviceSpec>& values) {
         if (effectDeviceId(current) != effectDeviceId(next)) return false;
         if (const auto* plugin = std::get_if<Vst3EffectSpec>(&next)) {
             const auto* hosted = std::get_if<Vst3EffectSpec>(&current);
-            if (hosted == nullptr || hosted->path != plugin->path) return false;
+            if (hosted == nullptr || hosted->path != plugin->path ||
+                hosted->pluginIdentifier != plugin->pluginIdentifier)
+                return false;
         } else {
             const auto* native = std::get_if<NativeEffectSpec>(&next);
             const auto* hosted = std::get_if<NativeEffectSpec>(&current);

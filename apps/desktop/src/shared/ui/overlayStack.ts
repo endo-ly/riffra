@@ -1,4 +1,4 @@
-﻿interface OverlayEntry {
+interface OverlayEntry {
   close: () => void;
   closeDisabled: () => boolean;
 }

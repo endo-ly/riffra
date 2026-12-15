@@ -3798,6 +3798,7 @@ pub(super) mod tests {
             name: "Effect".into(),
             bypassed: false,
             source: riffra_core::EffectDeviceSource::Vst3(riffra_core::Vst3Plugin {
+                plugin_identifier: None,
                 path: plugin.to_string_lossy().into_owned(),
                 parameter_values: Vec::new(),
                 state_data: None,

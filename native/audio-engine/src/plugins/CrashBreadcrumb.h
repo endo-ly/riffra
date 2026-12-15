@@ -28,7 +28,6 @@ struct CrashBreadcrumbInfo final {
 class CrashBreadcrumb final {
 public:
     static constexpr std::size_t kBufferBytes = 4096;
-    static constexpr std::size_t kSlotCount = 32;
 
     CrashBreadcrumb() = default;
     ~CrashBreadcrumb();
@@ -67,7 +66,6 @@ private:
     std::byte* buffer = nullptr;
     /// Bytes of `buffer` that hold the current payload; the rest is zero.
     std::size_t recordLength = 0;
-    std::array<Slot, kSlotCount> slots{};
     std::atomic<bool> copying{false};
     std::atomic<std::uintptr_t> owner{0};
 };

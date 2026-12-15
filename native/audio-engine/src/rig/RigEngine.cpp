@@ -6,6 +6,7 @@
 #include <cmath>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace riffra {
 
@@ -83,13 +84,28 @@ bool RigEngine::install(const RigProjectionSpec& projection, const double sample
 
     auto previous = std::exchange(owned, std::move(next));
     active.store(owned.get(), std::memory_order_release);
-    if (previous != nullptr) {
-        while (lookups.load(std::memory_order_acquire) != 0) std::this_thread::yield();
-        while (previous->users.load(std::memory_order_acquire) != 0) std::this_thread::yield();
-        // The previous instance is destroyed here, on the lifecycle thread.
-        previous.reset();
-    }
+    if (previous != nullptr) retired.push_back(std::move(previous));
+    reclaimRetired();
     return true;
+}
+
+RigEngine::~RigEngine() {
+    active.store(nullptr, std::memory_order_release);
+    reclaimRetired();
+    // A callback still blocked inside a retired instance at teardown must not
+    // make destruction hang; releasing the owning pointer leaves that object
+    // alive for the blocked call rather than destroying it underneath the call.
+    for (auto& previous : retired) (void)previous.release();
+}
+
+void RigEngine::reclaimRetired() noexcept {
+    if (lookups.load(std::memory_order_acquire) != 0) return;
+    retired.erase(std::remove_if(retired.begin(), retired.end(),
+                                 [](const std::unique_ptr<Installed>& previous) {
+                                     return previous == nullptr ||
+                                            previous->users.load(std::memory_order_acquire) == 0;
+                                 }),
+                  retired.end());
 }
 
 void RigEngine::uninstall() noexcept {
@@ -104,9 +120,8 @@ void RigEngine::uninstall() noexcept {
             std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
     active.store(nullptr, std::memory_order_release);
-    while (lookups.load(std::memory_order_acquire) != 0) std::this_thread::yield();
-    while (owned->users.load(std::memory_order_acquire) != 0) std::this_thread::yield();
-    owned.reset();
+    retired.push_back(std::move(owned));
+    reclaimRetired();
 }
 
 juce::String RigEngine::rigId() {

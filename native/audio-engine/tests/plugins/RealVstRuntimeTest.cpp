@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
         juce::String error;
         const auto instrument = riffra::Vst3InstrumentRuntime::create(
             argv[2], "device:instrument", 44'100.0, 64, riffra::PluginProcessingMode::realtime, {},
-            error);
+            {}, error);
         if (!instrument) {
             std::cerr << "realtime instrument did not load: " << error << '\n';
             return 1;

@@ -178,6 +178,8 @@ pub(crate) enum GraphEffectDevice {
     Vst3 {
         id: DeviceId,
         path: String,
+        #[schemars(with = "crate::audio::wire::schema::RequiredNullable<String>")]
+        plugin_identifier: Option<String>,
         state: GraphPluginState,
     },
     /// A native effect. It is projected even while bypassed so that restoring
@@ -206,7 +208,15 @@ impl GraphEffectDevice {
     /// native effect.
     pub(crate) fn implementation(&self) -> String {
         match self {
-            Self::Vst3 { path, .. } => path.clone(),
+            Self::Vst3 {
+                path,
+                plugin_identifier,
+                ..
+            } => format!(
+                "{}#{}",
+                path,
+                plugin_identifier.as_deref().unwrap_or_default()
+            ),
             Self::Internal { effect_type, .. } => format!("internal:{}", effect_type.identifier()),
         }
     }
@@ -233,6 +243,8 @@ pub(crate) enum GraphInstrument {
     Vst3 {
         id: DeviceId,
         path: String,
+        #[schemars(with = "crate::audio::wire::schema::RequiredNullable<String>")]
+        plugin_identifier: Option<String>,
         state: GraphPluginState,
         #[schemars(with = "crate::audio::wire::schema::InstrumentMidiSettingsSchema")]
         midi: riffra_core::InstrumentMidiSettings,
@@ -448,6 +460,7 @@ mod tests {
                     GraphEffectDevice::Vst3 {
                         id: device_id_value("fx-1"),
                         path: "plugins/fx.vst3".into(),
+                        plugin_identifier: Some("VST3-FX-1".into()),
                         state: state(Some("opaque-state"), false),
                     },
                     GraphEffectDevice::Internal {
@@ -686,6 +699,7 @@ mod tests {
             Some(GraphInstrument::Vst3 {
                 id: device_id_value("instrument-vst"),
                 path: "plugins/instrument.vst3".into(),
+                plugin_identifier: Some("VST3-Instrument-1".into()),
                 state: state(None, false),
                 midi: Default::default(),
                 plays_own_score: false,
@@ -727,6 +741,7 @@ mod tests {
             master_effects: vec![GraphEffectDevice::Vst3 {
                 id: device_id_value("device:master"),
                 path: "fx.vst3".into(),
+                plugin_identifier: None,
                 state: state(Some("master-state"), false),
             }],
             buses: vec![
@@ -751,6 +766,7 @@ mod tests {
                     effects: vec![GraphEffectDevice::Vst3 {
                         id: device_id_value("device:return"),
                         path: "fx.vst3".into(),
+                        plugin_identifier: None,
                         state: state(None, true),
                     }],
                 },

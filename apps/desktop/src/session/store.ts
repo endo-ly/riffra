@@ -1,4 +1,4 @@
-﻿import { createStore } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
 import { subscribeWithSelector } from 'zustand/middleware';
 import { buildSessionReadModel, type SessionReadModel } from '@/model/session-read-model';
 import type { Mutate, StoreApi } from 'zustand/vanilla';

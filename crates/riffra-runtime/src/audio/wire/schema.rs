@@ -89,36 +89,47 @@ pub(crate) struct CommandEnvelopeSchema {
 }
 
 #[cfg(test)]
-const ROOT_TYPES: &[&str] = &[
-    "SidecarCommandEnvelope",
-    "SidecarCommand",
-    "SidecarMessage",
-    "RenderMessage",
-    "OfflineRenderEnvelope",
-    "ProbeMessage",
-    "PluginScanMessage",
-    "TimelineSnapshot",
-    "ExecutionGraph",
-    "OfflineRenderRequest",
-    "GraphPluginState",
-    "RigProjection",
-];
+#[derive(Clone, Copy, serde::Serialize)]
+struct ContractRoot {
+    name: &'static str,
+    group: &'static str,
+}
+
+#[cfg(test)]
+macro_rules! contract_roots {
+    ($( $group:literal, $name:literal => $ty:ty ),+ $(,)?) => {
+        #[cfg(test)]
+        const ROOT_TYPES: &[ContractRoot] = &[
+            $(ContractRoot { name: $name, group: $group }),+
+        ];
+
+        #[cfg(test)]
+        fn register_roots(generator: &mut SchemaGenerator) {
+            $( let _ = generator.subschema_for::<$ty>(); )+
+        }
+    };
+}
+
+#[cfg(test)]
+contract_roots! {
+    "sidecar", "SidecarCommandEnvelope" => CommandEnvelopeSchema,
+    "sidecar", "SidecarCommand" => super::SidecarCommand,
+    "sidecar", "SidecarMessage" => super::SidecarMessage,
+    "sidecar", "RenderMessage" => super::RenderMessage,
+    "sidecar", "OfflineRenderEnvelope" => super::OfflineRenderEnvelope,
+    "sidecar", "ProbeMessage" => super::ProbeMessage,
+    "sidecar", "PluginScanMessage" => super::PluginScanMessage,
+    "execution", "TimelineSnapshot" => crate::execution::TimelineSnapshot,
+    "execution", "ExecutionGraph" => crate::execution::ExecutionGraph,
+    "execution", "OfflineRenderRequest" => crate::execution::OfflineRenderRequest,
+    "execution", "GraphPluginState" => crate::execution::GraphPluginState,
+    "execution", "RigProjection" => crate::execution::RigProjection,
+}
 
 #[cfg(test)]
 pub(crate) fn contracts_schema() -> serde_json::Value {
     let mut generator = SchemaGenerator::default();
-    let _ = generator.subschema_for::<CommandEnvelopeSchema>();
-    let _ = generator.subschema_for::<super::SidecarCommand>();
-    let _ = generator.subschema_for::<super::SidecarMessage>();
-    let _ = generator.subschema_for::<super::RenderMessage>();
-    let _ = generator.subschema_for::<super::OfflineRenderEnvelope>();
-    let _ = generator.subschema_for::<super::ProbeMessage>();
-    let _ = generator.subschema_for::<super::PluginScanMessage>();
-    let _ = generator.subschema_for::<crate::execution::TimelineSnapshot>();
-    let _ = generator.subschema_for::<crate::execution::ExecutionGraph>();
-    let _ = generator.subschema_for::<crate::execution::OfflineRenderRequest>();
-    let _ = generator.subschema_for::<crate::execution::GraphPluginState>();
-    let _ = generator.subschema_for::<crate::execution::RigProjection>();
+    register_roots(&mut generator);
 
     let definitions = generator.take_definitions(true);
     let mut sorted = serde_json::Map::new();

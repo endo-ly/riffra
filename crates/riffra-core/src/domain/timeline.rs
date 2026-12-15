@@ -24,6 +24,14 @@ pub fn rescale_tick(tick: u64, from_ppq: u32, to_ppq: u32) -> Result<u64, crate:
         .map_err(|_| crate::DomainError::InvalidClip("rescaled timeline tick overflows".into()))
 }
 
+/// Converts `tick` from `from_ppq` to `to_ppq`, rounding to the nearest
+/// representable position.
+pub fn rescale_tick_nearest(tick: u64, from_ppq: u32, to_ppq: u32) -> u64 {
+    let from = u128::from(from_ppq.max(1));
+    let to = u128::from(to_ppq);
+    u64::try_from((u128::from(tick) * to + from / 2) / from).unwrap_or(u64::MAX)
+}
+
 /// An exact position in musical time.
 #[derive(
     Clone,

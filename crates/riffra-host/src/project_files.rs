@@ -114,8 +114,7 @@ impl ProjectFiles {
             .validate_and_normalize()
             .map_err(invalid_data)?;
         let mut work = work.clone();
-        work.rescale_to(session.arrangement.timebase.ppq)
-            .map_err(invalid_data)?;
+        work.rescale_nearest(session.arrangement.timebase.ppq);
         let work = &work.validate_and_normalize(session).map_err(invalid_data)?;
         let first = RevisionMeta {
             number: 1,
@@ -235,8 +234,7 @@ impl ProjectFiles {
             let payload = fs::read(self.work_path().map_err(|error| error.to_string())?)
                 .map_err(|error| error.to_string())?;
             let mut work = deserialize_work(&payload).map_err(|error| error.to_string())?;
-            work.rescale_to(song.arrangement.timebase.ppq)
-                .map_err(|error| error.to_string())?;
+            work.rescale_nearest(song.arrangement.timebase.ppq);
             work.validate_and_normalize(song)
         };
         read().unwrap_or_else(|error| {
@@ -843,6 +841,38 @@ mod tests {
         assert_eq!(loaded.score_base, Some(base));
         assert!(!loaded.work.tracks.contains_key(&tid("track:dropped")));
         assert!(loaded.work.tracks.contains_key(&tid("track:line")));
+        let _ = fs::remove_dir_all(root);
+    }
+    #[test]
+    fn work_state_at_another_ppq_is_rounded_and_preserved_on_load() {
+        // Arrange
+        let root = test_root("work-ppq-rounding");
+        let mut session = CreativeSession::new(1_000);
+        session.arrangement.timebase.ppq = 7;
+        let mut work = WorkState::for_song(&session);
+        work.ppq = 960;
+        work.loop_range = riffra_core::TimelineLoopRange {
+            enabled: true,
+            start_tick: TimelineTick(0),
+            end_tick: TimelineTick(960),
+        };
+        work.markers.push(riffra_core::Marker {
+            id: "marker:1".into(),
+            name: "A".into(),
+            tick: 960,
+        });
+        let project = files(&root);
+
+        // Act
+        project
+            .create(&source("project.create"), &session, &work)
+            .unwrap();
+        let loaded = project.load().unwrap();
+
+        // Assert
+        assert_eq!(loaded.work.ppq, 7);
+        assert_eq!(loaded.work.loop_range.end_tick, TimelineTick(7));
+        assert_eq!(loaded.work.markers[0].tick, 7);
         let _ = fs::remove_dir_all(root);
     }
 }

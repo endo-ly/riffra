@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   BackgroundJobStatus,
   CreativeSession,
   LoudnessMastering,
@@ -102,6 +102,18 @@ export function MixdownDialog(props: Props) {
       alive.current = false;
     };
   }, []);
+  const form = useMemo<MixdownForm>(
+    () => ({
+      ...canonical,
+      tailSeconds: tail,
+      fadeOutSeconds: fade,
+      mastering: enabled ? target : null,
+    }),
+    [canonical, enabled, fade, tail, target],
+  );
+  useEffect(() => {
+    if (dirty && sameMixdownForm(form, canonical)) setDirty(false);
+  }, [canonical, dirty, form]);
   useEffect(() => {
     if (dirty) return;
     setEnabled(canonical.mastering !== null);
@@ -130,17 +142,11 @@ export function MixdownDialog(props: Props) {
     setSaving(true);
     setError(null);
     try {
-      const settings: MixdownForm = {
-        ...canonical,
-        tailSeconds: tail,
-        fadeOutSeconds: fade,
-        mastering: enabled ? target : null,
-      };
-      if (!sameMixdownForm(settings, canonical)) {
-        const result = await sessionCommit(api.setMixdown(settings));
+      if (!sameMixdownForm(form, canonical)) {
+        const result = await sessionCommit(api.setRenderSettings(form));
         if (!alive.current || !result || result.projection.state === 'failed') return;
-        setDirty(false);
       }
+      setDirty(false);
       if (render) {
         const renderRange: RenderRange =
           range === 'loopRange' ? { kind: range } : { kind: 'entireArrangement' };

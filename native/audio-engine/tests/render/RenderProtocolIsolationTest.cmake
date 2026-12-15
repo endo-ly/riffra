@@ -51,6 +51,7 @@ set(request_template [=[
               "type": "vst3",
               "id": "effect-isolation",
               "path": "__BUNDLE__",
+              "pluginIdentifier": null,
               "state": {"stateData": null, "parameterValues": [], "bypassed": false}
             }
           ],

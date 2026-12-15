@@ -143,16 +143,18 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
     context: &mut SessionContext<'_, D>,
     track_id: &TrackId,
     path: &str,
+    plugin_identifier: Option<String>,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     if context.safe_mode {
         return Err(AdapterError::runtime(
             "Safe Mode blocks VST3 loading. Restart Riffra without --safe-mode to connect instruments.",
         ));
     }
-    let (name, validated_path) = plugins::validated_plugin(
+    let (name, validated_path, _) = plugins::validated_plugin_with_identifier(
         context.data_root,
         Path::new(path),
         crate::api::output::PluginRole::Instrument,
+        plugin_identifier.as_deref(),
     )?;
     let snapshot = current_session(context)?;
     let existing_id = snapshot
@@ -168,10 +170,11 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
         None => DeviceId::new(format!("device:instrument:{track_id}"))
             .map_err(|error| AdapterError::command(error.to_string()))?,
     };
-    let instrument = riffra_core::TrackInstrument::vst3(
+    let instrument = riffra_core::TrackInstrument::vst3_with_identifier(
         id.clone(),
         name,
         validated_path.to_string_lossy().into_owned(),
+        plugin_identifier,
     )
     .map_err(AdapterError::command)?;
     let prepared = context
@@ -199,21 +202,28 @@ pub(crate) fn add_effect(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
     path: &str,
+    plugin_identifier: Option<String>,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     if context.safe_mode {
         return Err(AdapterError::runtime(
             "Safe Mode blocks VST3 loading. Restart Riffra without --safe-mode to connect effects.",
         ));
     }
-    let (name, validated_path) = plugins::validated_plugin(
+    let (name, validated_path, _) = plugins::validated_plugin_with_identifier(
         context.data_root,
         Path::new(path),
         crate::api::output::PluginRole::Effect,
+        plugin_identifier.as_deref(),
     )?;
     let (prepared, device_id) = context
         .prepare_core()
         .application(&context.storage, context.source.clone())
-        .prepare_effect_with_created_id(owner, name, validated_path.to_string_lossy().into_owned())
+        .prepare_effect_with_created_id(
+            owner,
+            name,
+            validated_path.to_string_lossy().into_owned(),
+            plugin_identifier,
+        )
         .map_err(AdapterError::from)?;
     commit_device_arrangement_with_created_ids(
         context,
@@ -628,7 +638,8 @@ pub(crate) fn replace_missing_track_plugin(
             "Track plugin device is not registered: {device_id}"
         ))
     })?;
-    let (name, validated_path) = plugins::validated_plugin(context.data_root, path, role)?;
+    let (name, validated_path, plugin_identifier) =
+        plugins::validated_plugin(context.data_root, path, role)?;
     let prepared = context
         .prepare_core()
         .application(&context.storage, context.source.clone())
@@ -636,6 +647,7 @@ pub(crate) fn replace_missing_track_plugin(
             device_id,
             name,
             validated_path.to_string_lossy().into_owned(),
+            plugin_identifier,
         )
         .map_err(AdapterError::from)?;
     commit_device_arrangement_with_created_ids(context, prepared, Default::default())
@@ -821,6 +833,7 @@ mod tests {
                 },
                 "Candidate".into(),
                 r"C:\plugins\Candidate.vst3".into(),
+                None,
             )
             .unwrap()
             .0

@@ -255,11 +255,11 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                             const auto state = context.timelineEngine.devicePersistedState(
                                 command.owner, command.deviceId, error);
                             if (!state.has_value()) {
-                                writeEvent(FaultSpec{
+                                context.protocolOutput.writeEvent(FaultSpec{
                                     {"trackDevice", error, "track.pluginEditor.capture", {}}});
                                 return;
                             }
-                            writeEvent(PluginStateChangedSpec{
+                            context.protocolOutput.writeEvent(PluginStateChangedSpec{
                                 command.projectId, command.owner, command.deviceId, *state,
                                 context.timelineEngine.committedRevision()});
                         },
@@ -270,11 +270,11 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                     // The closing state bypasses the best-effort state lane: once the editor is
                     // gone, a dropped or skipped update would never be captured again.
                     if (!state.has_value()) {
-                        writeEvent(
+                        context.protocolOutput.writeEvent(
                             FaultSpec{{"trackDevice", error, "track.pluginEditor.capture", {}}});
                         return;
                     }
-                    writeClosingPluginState(PluginStateChangedSpec{
+                    context.protocolOutput.writeClosingPluginState(PluginStateChangedSpec{
                         command.projectId, command.owner, command.deviceId, *state,
                         context.timelineEngine.committedRevision(), true, sourcePluginPath});
                 },
@@ -292,7 +292,7 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                             if (device == nullptr || context.timelineEngine.deviceHandle(
                                                          command.owner, command.deviceId) != device)
                                 return;
-                            writeEvent(PluginParameterChangedSpec{
+                            context.protocolOutput.writeEvent(PluginParameterChangedSpec{
                                 command.projectId, command.owner, command.deviceId,
                                 static_cast<std::uint32_t>(parameterIndex), value});
                         },

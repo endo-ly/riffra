@@ -17,7 +17,8 @@ public:
     /// left to the caller so it can run away from the message thread.
     [[nodiscard]] static std::unique_ptr<Vst3InstrumentRuntime> create(
         const juce::String& path, const juce::String& deviceId, double sampleRate, int blockSize,
-        PluginProcessingMode mode, const PluginStateSpec& persistedState, juce::String& error,
+        PluginProcessingMode mode, const juce::String& pluginIdentifier,
+        const PluginStateSpec& persistedState, juce::String& error,
         const PluginLoadObserver& observer = {}, const PluginStepDispatch& pluginSteps = {},
         const CancellationToken* cancellation = nullptr);
 

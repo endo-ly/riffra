@@ -1052,7 +1052,7 @@ export function createFakeNativeApi(options: FakeNativeApiOptions = {}): FakeNat
 
 const arrangementMutationMethodNames = new Set<keyof NativeApi>([
   'setMasterGainDb',
-  'setMixdown',
+  'setRenderSettings',
   'relinkMissingDependency',
   'undoSession',
   'redoSession',

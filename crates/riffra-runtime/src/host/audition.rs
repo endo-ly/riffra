@@ -11,7 +11,7 @@ use crate::render;
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{
     CanonicalState, CommitSource, CreativeSession, EffectOwner, RevisionNumber, TickRange,
-    TimelineTick, Vst3Plugin, WorkState, rescale_tick,
+    TimelineTick, Vst3Plugin, WorkState,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -171,13 +171,7 @@ impl HostState {
             }
         };
         let canonical = mutation.canonical;
-        let work = match audition_work(&canonical.work, session.arrangement.timebase.ppq) {
-            Ok(work) => work,
-            Err(error) => {
-                self.abort_audition(replaced);
-                return Err(error);
-            }
-        };
+        let work = audition_work(&canonical.work, session.arrangement.timebase.ppq);
         let audition = Audition {
             revision,
             range,
@@ -262,11 +256,6 @@ impl HostState {
         };
         let canonical = self.project.read().canonical.clone();
         let work = audition_work(&canonical.work, audition.session.arrangement.timebase.ppq);
-        let Ok(work) = work else {
-            tracing::warn!("audition work state cannot be expressed at the auditioned revision");
-            self.end_audition();
-            return;
-        };
         match audition.mode {
             AuditionMode::Live => {
                 let projection = execution::project_session(
@@ -280,32 +269,40 @@ impl HostState {
                 if self.audition_rebuild.load(Ordering::Acquire) != revision {
                     return;
                 }
-                let result = projection.map(Arc::new).and_then(|projection| {
-                    self.runtime
-                        .submit_audition(projection, audition.epoch)
-                        .map(|_| ())
-                        .map_err(|error| error.to_string())
-                });
-                if let Err(error) = result {
-                    tracing::warn!(%error, "audition projection could not be rebuilt");
-                    self.end_audition();
-                    return;
-                }
-                if !self.audition_epoch_matches(audition.epoch) {
-                    self.runtime.end_audition();
+                let projection = match projection {
+                    Ok(projection) => projection,
+                    Err(error) => {
+                        tracing::warn!(%error, "audition projection could not be rebuilt");
+                        self.end_audition_if_epoch(audition.epoch);
+                        return;
+                    }
+                };
+                match self
+                    .runtime
+                    .submit_audition(Arc::new(projection), audition.epoch)
+                {
+                    Ok(_) => {}
+                    Err(crate::RuntimeError::Superseded { .. }) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "audition projection could not be rebuilt");
+                        self.end_audition_if_epoch(audition.epoch);
+                    }
                 }
             }
             AuditionMode::Rendered => {
-                if self.audition_rebuild.load(Ordering::Acquire) != revision {
+                if self.audition_rebuild.load(Ordering::Acquire) != revision
+                    || !self.audition_epoch_matches(audition.epoch)
+                {
                     return;
                 }
                 let Some(host) = self.owner() else {
                     return;
                 };
+                let epoch = audition.epoch;
                 let project_id = canonical.project_id.clone();
                 if let Err(error) = host.start_audition_render(audition, work, &project_id) {
                     tracing::warn!(error = %error.message, "audition render could not be restarted");
-                    self.end_audition();
+                    self.end_audition_if_epoch(epoch);
                 }
             }
         }
@@ -454,8 +451,7 @@ impl HostState {
             )
         };
         let canonical = self.project.read();
-        let work = audition_work(&canonical.canonical.work, session.arrangement.timebase.ppq)
-            .map_err(|error| error.message)?;
+        let work = audition_work(&canonical.canonical.work, session.arrangement.timebase.ppq);
         let projection = execution::project_audition_audio(
             &self.data_root,
             project_id,
@@ -476,8 +472,6 @@ impl HostState {
         let Some(audition) = auditions.as_mut().filter(|audition| {
             audition.job_id.as_deref() == Some(job_id) && audition.epoch == epoch
         }) else {
-            drop(auditions);
-            self.runtime.end_audition();
             return Ok(false);
         };
         audition.job_id = None;
@@ -508,6 +502,28 @@ impl HostState {
         if replaced || installed {
             self.release_audition();
         }
+    }
+
+    /// Ends only the audition identified by `epoch`, leaving a newer one alone.
+    fn end_audition_if_epoch(&self, epoch: u64) {
+        let audition = {
+            let mut auditions = self.audition.lock().expect("audition lock was poisoned");
+            if auditions
+                .as_ref()
+                .is_some_and(|audition| audition.epoch == epoch)
+            {
+                auditions.take()
+            } else {
+                None
+            }
+        };
+        let Some(audition) = audition else {
+            return;
+        };
+        if let Some(job_id) = audition.job_id.as_deref() {
+            self.jobs.cancel(job_id);
+        }
+        self.release_audition();
     }
 
     /// Returns playback to the head revision after the audition state is gone.
@@ -546,20 +562,23 @@ impl HostState {
 
 /// Returns `range` converted from `from_ppq` to `to_ppq`.
 fn range_in(range: TickRange, from_ppq: u32, to_ppq: u32) -> Result<TickRange, ProtocolError> {
-    Ok(TickRange {
-        start_tick: rescale_tick(range.start_tick, from_ppq, to_ppq)
-            .map_err(|error| invalid_audition(error.to_string()))?,
-        end_tick: rescale_tick(range.end_tick, from_ppq, to_ppq)
-            .map_err(|error| invalid_audition(error.to_string()))?,
-    })
+    let converted = TickRange {
+        start_tick: riffra_core::rescale_tick_nearest(range.start_tick, from_ppq, to_ppq),
+        end_tick: riffra_core::rescale_tick_nearest(range.end_tick, from_ppq, to_ppq),
+    };
+    if converted.end_tick <= converted.start_tick {
+        return Err(invalid_audition(
+            "the audition range must have a positive duration",
+        ));
+    }
+    Ok(converted)
 }
 
 /// Returns `work` expressed at `ppq`, the PPQ of the auditioned revision.
-fn audition_work(work: &WorkState, ppq: u32) -> Result<WorkState, ProtocolError> {
+fn audition_work(work: &WorkState, ppq: u32) -> WorkState {
     let mut work = work.clone();
-    work.rescale_to(ppq)
-        .map_err(|error| invalid_audition(error.to_string()))?;
-    Ok(work)
+    work.rescale_nearest(ppq);
+    work
 }
 
 /// Whether the auditioned revision plays on the running graph. The VST3 devices

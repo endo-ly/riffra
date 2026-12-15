@@ -1280,6 +1280,7 @@ mod tests {
                 },
                 "Gain".into(),
                 "builtin:gain".into(),
+                None,
             )
             .unwrap();
 

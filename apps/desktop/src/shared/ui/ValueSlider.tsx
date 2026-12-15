@@ -1,4 +1,4 @@
-﻿import { useMemo, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useMemo, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import type { MixRange } from '@/model/mix';
 import { ADJUSTMENT_KEYS } from '@/shared/input';
 import controls from './controls.module.css';
@@ -44,19 +44,22 @@ export function ValueSlider({
     } as CSSProperties;
   }, [control.value, fillOrigin, orientation, range.max, range.min]);
 
+  const keyAdjusting = useRef(false);
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      keyAdjusting.current = false;
       control.cancel();
-    } else if (ADJUSTMENT_KEYS.has(event.key)) {
+    } else if (ADJUSTMENT_KEYS.has(event.key) && !keyAdjusting.current) {
+      keyAdjusting.current = true;
       control.begin();
     }
   };
 
   const onKeyUp = (event: KeyboardEvent<HTMLInputElement>) => {
     if (ADJUSTMENT_KEYS.has(event.key)) {
-      control.begin();
+      keyAdjusting.current = false;
       void control.commit(Number(event.currentTarget.value));
     }
   };
@@ -83,7 +86,10 @@ export function ValueSlider({
       onPointerCancel={control.cancel}
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
-      onBlur={(event) => void control.commit(Number(event.currentTarget.value))}
+      onBlur={(event) => {
+        keyAdjusting.current = false;
+        void control.commit(Number(event.currentTarget.value));
+      }}
       onDoubleClick={() => {
         control.begin();
         control.change(range.defaultValue);

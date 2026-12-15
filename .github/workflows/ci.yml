@@ -65,6 +65,7 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'native/audio-engine/**'
+              - 'contracts/**'
               - 'crates/riffra-runtime/src/audio/**'
               - 'crates/riffra-runtime/src/binaries.rs'
               - 'crates/riffra-runtime/src/host/audio.rs'
@@ -227,6 +228,9 @@ jobs:
           key: ${{ runner.os }}-native-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-native-cargo-
+
+      - name: Check generated contract codecs
+        run: npm run check:contracts
 
       - name: Check clang-format
         shell: bash

@@ -408,7 +408,7 @@ bool TimelineEngine::synchronizeDeviceParameters(PluginRack& rack, juce::String&
         // thread; without queued changes only the cached count and latency
         // need a refresh.
         return juce::MessageManager::callSync([&] {
-                   if (!rack.updateParameterCount(*rack.plugin)) {
+                   if (!rack.updateParameterCount()) {
                        error = "The plugin parameter change queue could not be grown.";
                        return false;
                    }
@@ -426,23 +426,33 @@ bool TimelineEngine::synchronizeDeviceParameters(PluginRack& rack, juce::String&
     });
     command.parameterIndex = parameterIndex;
     command.parameterValue = value;
-    const auto sequence = submit(command);
+    auto sequence = submit(command);
     if (!sequence.has_value()) {
         error = "The realtime command queue is full.";
         return false;
     }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto lastSubmit = std::chrono::steady_clock::now();
     while (rack.completedControlSequence.load(std::memory_order_acquire) < *sequence) {
-        if (std::chrono::steady_clock::now() < deadline) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            continue;
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            rack.cancelledControlSequence.store(*sequence, std::memory_order_release);
+            error = "Plugin parameter application timed out.";
+            return false;
         }
-        rack.cancelledControlSequence.store(*sequence, std::memory_order_release);
-        error = "Plugin parameter application timed out.";
-        return false;
+        if (now - lastSubmit >= std::chrono::milliseconds(100)) {
+            // The audio thread never waits on pluginLock. If a state edit held
+            // the lock when the command drained, the command was skipped; issue
+            // the same change again now that the critical section has moved on.
+            rack.cancelledControlSequence.store(*sequence, std::memory_order_release);
+            const auto retried = submit(command);
+            if (retried.has_value()) sequence = retried;
+            lastSubmit = now;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return juce::MessageManager::callSync([&] {
-               if (!rack.updateParameterCount(*rack.plugin)) {
+               if (!rack.updateParameterCount()) {
                    error = "The plugin parameter change queue could not be grown.";
                    return false;
                }

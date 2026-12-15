@@ -224,6 +224,54 @@ describe('TimelineView', () => {
     expect(analyze).toHaveBeenCalledTimes(3);
   });
 
+  it('keeps loaded waveforms when another asset joins the clips', async () => {
+    const api = createFakeNativeApi();
+    const analysisFor = (assetId: string): AudioAnalysis => ({
+      path: assetId,
+      sampleRate: 48000,
+      channels: 1,
+      bitsPerSample: 16,
+      samples: 48000,
+      durationMs: 1000,
+      peakDb: -3,
+      truePeakDb: -3,
+      rmsDb: -12,
+      clippingSamples: 0,
+      dynamicRangeDb: 9,
+      zeroCrossings: 0,
+      phaseCorrelation: null,
+      spectrumPeakHz: null,
+      waveform: [0.5],
+    });
+    const analyze = vi.fn(async (assetId: string) => analysisFor(assetId));
+    api.analyzeAsset = analyze;
+    const first = mergeAudioClip('clip:a', 0, 0);
+    const second = { ...mergeAudioClip('clip:b', 960, 0), assetId: toAssetId('asset:audio:two') };
+    function WaveformProbe({ clips }: { clips: AudioClip[] }) {
+      const analyses = useWaveformAnalyses(clips);
+      return <output data-testid="analyses">{JSON.stringify(analyses)}</output>;
+    }
+    const { rerender } = renderWithSession(<WaveformProbe clips={[first]} />, { api });
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByTestId('analyses').textContent!)[first.assetId]).toEqual(
+        analysisFor(first.assetId),
+      ),
+    );
+
+    rerender(<WaveformProbe clips={[first, second]} />);
+
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByTestId('analyses').textContent!)[second.assetId]).toEqual(
+        analysisFor(second.assetId),
+      ),
+    );
+    const analyses = JSON.parse(screen.getByTestId('analyses').textContent!);
+    expect(analyses[first.assetId]).toEqual(analysisFor(first.assetId));
+    expect(analyze).toHaveBeenCalledTimes(2);
+    expect(analyze).toHaveBeenCalledWith(first.assetId);
+    expect(analyze).toHaveBeenCalledWith(second.assetId);
+  });
+
   it('does not re-render the track rows when only the playhead moves', async () => {
     // Arrange
     const session = defaultSession();

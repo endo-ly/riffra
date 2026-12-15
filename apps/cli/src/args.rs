@@ -1118,7 +1118,7 @@ pub struct MusicalHarmonyRealizeArgs {
     /// Path to a JSON file containing the rhythm object; mutually exclusive with --rhythm-json.
     #[arg(long)]
     pub rhythm_file: Option<PathBuf>,
-    /// MIDI velocity 0..=127 applied to realized Notes; defaults to 100 when omitted.
+    /// MIDI velocity 1..=127 applied to realized Notes; defaults to 100 when omitted.
     #[arg(long)]
     pub velocity: Option<u8>,
     /// MIDI channel number in the inclusive range 1..=16 applied to realized Notes; defaults to 1 when omitted.
@@ -1236,7 +1236,7 @@ pub enum MusicNoteCommand {
     /// position inside [start, end): a Note that merely overlaps the range without starting in it
     /// is not selected. --pitch and --channel filter on pre-transform values. --timing-offset is a
     /// signed whole-note fraction such as +1/48 or -1/48. --velocity-offset results clamp to
-    /// MIDI velocity 0..127. A --transpose-semitones result outside MIDI pitch 0..127 fails the
+    /// MIDI velocity 1..127. A --transpose-semitones result outside MIDI pitch 0..127 fails the
     /// whole mutation, as does a timing shift that moves a Note outside its Clip. The mutation
     /// fails when no Note is selected or when no Note actually changes.
     Transform(MusicalNoteTransformArgs),
@@ -1250,7 +1250,7 @@ pub struct MusicalNoteBulkArgs {
     /// Shorten notes that extend past the clip end; notes must still start inside the clip.
     #[arg(long)]
     pub clip_to_end: bool,
-    /// Inline JSON array of notes; each element is an object with pitch (note name such as C4), position (arrangement-absolute bar:beat), duration (whole-note fraction such as 1/8), and optional lyric, velocity (0..=127, default 100) and channel (1..=16, default 1). Mutually exclusive with --notes-file and --stdin.
+    /// Inline JSON array of notes; each element is an object with pitch (note name such as C4), position (arrangement-absolute bar:beat), duration (whole-note fraction such as 1/8), and optional lyric, velocity (1..=127, default 100) and channel (1..=16, default 1). Mutually exclusive with --notes-file and --stdin.
     #[arg(long, alias = "notes")]
     pub notes_json: Option<String>,
     /// Path to a JSON file containing an array of musical notes; mutually exclusive with --notes-json and --stdin.
@@ -1316,7 +1316,7 @@ pub struct MusicalNoteUpdateArgs {
     /// New duration as a whole-note fraction such as 1/8 or 3/16.
     #[arg(long)]
     pub duration: Option<String>,
-    /// New MIDI velocity 0..=127.
+    /// New MIDI velocity 1..=127.
     #[arg(long)]
     pub velocity: Option<u8>,
     /// New MIDI channel number in the inclusive range 1..=16.
@@ -1357,7 +1357,7 @@ pub struct MusicalNoteTransformArgs {
     /// Signed whole-note timing displacement such as +1/48 or -1/48 applied to every selected Note; a resulting Note outside its Clip fails the whole mutation.
     #[arg(long, allow_hyphen_values = true)]
     pub timing_offset: Option<String>,
-    /// Signed velocity displacement added to every selected Note and clamped to MIDI velocity 0..127.
+    /// Signed velocity displacement added to every selected Note and clamped to MIDI velocity 1..127.
     #[arg(long, allow_hyphen_values = true)]
     pub velocity_offset: Option<i32>,
     /// Signed semitone transposition applied to every selected Note; a resulting pitch outside MIDI 0..127 fails the whole mutation.
@@ -1467,7 +1467,7 @@ pub struct MidiNoteTransformArgs {
     #[arg(long, default_value_t = 0)]
     #[arg(allow_hyphen_values = true)]
     pub transpose_semitones: i16,
-    /// Signed velocity displacement applied to every selected Note; the resulting velocity clamps to MIDI 0..127.
+    /// Signed velocity displacement applied to every selected Note; the resulting velocity clamps to MIDI 1..127.
     #[arg(long, default_value_t = 0)]
     #[arg(allow_hyphen_values = true)]
     pub velocity_offset: i16,

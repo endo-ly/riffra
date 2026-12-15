@@ -38,7 +38,7 @@ macro_rules! define_id {
             TS,
             schemars::JsonSchema,
         )]
-        #[serde(transparent)]
+        #[serde(try_from = "String")]
         #[ts(type = "string")]
         pub struct $name(String);
 
@@ -166,5 +166,15 @@ mod tests {
         assert_eq!(decoded, id);
         assert_eq!(id.to_string(), "sidechain:1");
         assert_eq!(id.as_str(), "sidechain:1");
+    }
+
+    #[test]
+    fn identifiers_reject_invalid_deserialized_values() {
+        assert!(serde_json::from_str::<TrackId>("\"\"").is_err());
+        assert!(serde_json::from_str::<DeviceId>("\"device:\\n1\"").is_err());
+        assert_eq!(
+            serde_json::from_str::<ClipId>("\"clip:1\"").unwrap(),
+            ClipId::new("clip:1").unwrap()
+        );
     }
 }

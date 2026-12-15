@@ -181,6 +181,7 @@ inline EffectDeviceSpec projectEffectDevice(const wire::GraphEffectDevice& devic
         result.id = vst3->id;
         result.path = vst3->path;
         result.state = projectPluginState(vst3->state);
+        result.pluginIdentifier = vst3->pluginIdentifier.value_or(juce::String{});
         return result;
     }
     const auto& internal = std::get<wire::GraphEffectDevice::Internal>(device.value);
@@ -236,6 +237,7 @@ inline InstrumentSpec projectInstrument(const wire::GraphInstrument& instrument)
         result.state = projectPluginState(vst3->state);
         result.midi = projectInstrumentMidi(vst3->midi);
         result.playsOwnScore = vst3->playsOwnScore;
+        result.pluginIdentifier = vst3->pluginIdentifier.value_or(juce::String{});
         return result;
     }
     const auto& internal = std::get<wire::GraphInstrument::Internal>(instrument.value);

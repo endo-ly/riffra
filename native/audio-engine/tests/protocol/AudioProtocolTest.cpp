@@ -2,9 +2,18 @@
 
 #include <string>
 
+#include "protocol/AudioProtocol.h"
 #include "protocol/OutputQueue.h"
 
 namespace riffra {
+
+TEST(AudioProtocolTest, WritesAfterStopAreIgnored) {
+    ProtocolOutput output;
+
+    output.stop();
+    output.writeEnvelope(juce::var());
+    output.writeEvent(FaultSpec{{"stopped", "late write", "test", {}}});
+}
 
 TEST(AudioProtocolTest, ControlOutputDiscardsQueuedTelemetry) {
     OutputQueue queue;

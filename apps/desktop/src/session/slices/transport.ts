@@ -1,4 +1,4 @@
-﻿import type { ProjectTimebase, TimelineLoopRange, TransportStatus } from '@/model/generated';
+import type { ProjectTimebase, TimelineLoopRange, TransportStatus } from '@/model/generated';
 import type { NativeApi } from '@/native/native-api';
 import { secondsToTicks, ticksToSeconds } from '@/model/timebase';
 import { HostConnectionChangedError } from '@/native/invoke';

@@ -81,11 +81,14 @@ AudioEngine::AudioEngine()
       }) {
     timelineEngine.setPluginStepDispatch(dispatchPluginStepToMessageThread);
     runtimeLifecycle.setStopHandler([this] { timelineEngine.cancelSnapshotLoad(); });
-    commandDispatcher = std::make_unique<AudioCommandDispatcher>(AudioCommandDispatcher::Context{
-        formatManager, timelineEngine, pipeline, deviceController, midiInputs, runtimeLifecycle});
+    commandDispatcher = std::make_unique<AudioCommandDispatcher>(
+        AudioCommandDispatcher::Context{formatManager, timelineEngine, pipeline, deviceController,
+                                        midiInputs, runtimeLifecycle, protocolOutput});
 }
 
 AudioEngine::~AudioEngine() = default;
+
+void AudioEngine::reportEvent(const SidecarEventSpec& event) { protocolOutput.writeEvent(event); }
 
 int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
                        const AudioConfiguration& startupConfiguration,
@@ -107,7 +110,7 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
     auto error = deviceController.initialise(startupConfiguration);
     if (error.isNotEmpty()) {
         deviceController.close();
-        writeEvent(FaultSpec{{"deviceRejected", error, "audioDevice.activate", {}}});
+        protocolOutput.writeEvent(FaultSpec{{"deviceRejected", error, "audioDevice.activate", {}}});
         return 2;
     }
 
@@ -116,11 +119,11 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
             ? manager.getCurrentAudioDevice()->getInputChannelNames().size()
             : 0;
     if (startupInputChannels > 0 && startupConfiguration.inputChannel >= startupInputChannels) {
-        writeEvent(FaultSpec{{"deviceRejected", "The saved input channel is unavailable.",
-                              "audioDevice.activate",
-                              encodeInputChannelDetails(
-                                  {static_cast<std::uint32_t>(startupConfiguration.inputChannel),
-                                   static_cast<std::uint32_t>(startupInputChannels)})}});
+        protocolOutput.writeEvent(FaultSpec{
+            {"deviceRejected", "The saved input channel is unavailable.", "audioDevice.activate",
+             encodeInputChannelDetails(
+                 {static_cast<std::uint32_t>(startupConfiguration.inputChannel),
+                  static_cast<std::uint32_t>(startupInputChannels)})}});
         deviceController.close();
         return 2;
     }
@@ -128,10 +131,10 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
     deviceController.setDeviceLossHandler([&] {
         juce::String ignored;
         (void)pipeline.recording().stop(ignored);
-        writeEvent(currentStatus());
+        protocolOutput.writeEvent(currentStatus());
     });
     deviceController.attach();
-    writeEvent(ReadySpec{currentStatus()});
+    protocolOutput.writeEvent(ReadySpec{currentStatus()});
 
     watchdogRunning.store(true, std::memory_order_release);
     if (parentPid.has_value()) {
@@ -152,7 +155,7 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
             if (!midiInputs.isListening()) continue;
             if (midiInputs.deviceSetChanged()) {
                 midiInputs.reopenAll();
-                writeEvent(currentStatus());
+                protocolOutput.writeEvent(currentStatus());
             }
         }
     });
@@ -163,8 +166,8 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
         while (telemetryPushRunning.load(std::memory_order_acquire)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             if (!telemetryPushRunning.load(std::memory_order_acquire)) break;
-            writeEvent(AudioStatusBuilder::currentMeters(pipeline, timelineEngine));
-            writeEvent(AudioStatusBuilder::currentTransport(timelineEngine));
+            protocolOutput.writeEvent(AudioStatusBuilder::currentMeters(pipeline, timelineEngine));
+            protocolOutput.writeEvent(AudioStatusBuilder::currentTransport(timelineEngine));
         }
     });
 
@@ -192,10 +195,10 @@ int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
             }
             const auto summary = session->summary();
             pipeline.recording().completeProcessing(summary, error);
-            writeEvent(RecordingCompleteSpec{
+            protocolOutput.writeEvent(RecordingCompleteSpec{
                 summary.directory, processed && finished,
                 error.isNotEmpty() ? std::optional<juce::String>(error) : std::nullopt});
-            writeEvent(currentStatus());
+            protocolOutput.writeEvent(currentStatus());
         };
 
     pipeline.recording().setFinalizationDispatcher([&](std::unique_ptr<ArrangeRecordingSession>

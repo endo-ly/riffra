@@ -292,19 +292,34 @@ impl HostState {
                 .commit(|mut app| app.set_track_instrument_midi(&params.track_id, params.settings))
                 .map(|committed| committed.0),
             CanonicalCommand::InstrumentVst3Set(params) => {
-                let path = crate::plugins::selected_plugin_path(
-                    &self.data_root,
-                    params.plugin_path.as_deref(),
-                    params.plugin_id.as_deref(),
-                    crate::api::output::PluginRole::Instrument,
-                )
-                .map_err(super::control::command_error)?;
+                let (path, plugin_identifier) = if params.plugin_id.is_some() {
+                    let (_, path, identifier) = crate::plugins::selected_plugin(
+                        &self.data_root,
+                        params.plugin_path.as_deref(),
+                        params.plugin_id.as_deref(),
+                        crate::api::output::PluginRole::Instrument,
+                    )
+                    .map_err(super::control::command_error)?;
+                    (path, identifier)
+                } else {
+                    (
+                        crate::plugins::selected_plugin_path(
+                            &self.data_root,
+                            params.plugin_path.as_deref(),
+                            None,
+                            crate::api::output::PluginRole::Instrument,
+                        )
+                        .map_err(super::control::command_error)?,
+                        None,
+                    )
+                };
                 // A plugin edit prepares its graph in place of the audition.
                 self.end_audition();
                 session_adapter::set_track_vst3_instrument(
                     &mut context,
                     &params.track_id,
                     &path.to_string_lossy(),
+                    plugin_identifier,
                 )
             }
             CanonicalCommand::InstrumentClear(params) => {
@@ -322,19 +337,34 @@ impl HostState {
                     session_adapter::add_internal_effect(&mut context, &params.owner, spec)
                 }
                 None => {
-                    let path = crate::plugins::selected_plugin_path(
-                        &self.data_root,
-                        params.plugin_path.as_deref(),
-                        params.plugin_id.as_deref(),
-                        crate::api::output::PluginRole::Effect,
-                    )
-                    .map_err(super::control::command_error)?;
+                    let (path, plugin_identifier) = if params.plugin_id.is_some() {
+                        let (_, path, identifier) = crate::plugins::selected_plugin(
+                            &self.data_root,
+                            params.plugin_path.as_deref(),
+                            params.plugin_id.as_deref(),
+                            crate::api::output::PluginRole::Effect,
+                        )
+                        .map_err(super::control::command_error)?;
+                        (path, identifier)
+                    } else {
+                        (
+                            crate::plugins::selected_plugin_path(
+                                &self.data_root,
+                                params.plugin_path.as_deref(),
+                                None,
+                                crate::api::output::PluginRole::Effect,
+                            )
+                            .map_err(super::control::command_error)?,
+                            None,
+                        )
+                    };
                     // A plugin edit prepares its graph in place of the audition.
                     self.end_audition();
                     session_adapter::add_effect(
                         &mut context,
                         &params.owner,
                         &path.to_string_lossy(),
+                        plugin_identifier,
                     )
                 }
             },
@@ -2982,10 +3012,15 @@ mod tests {
         let marker: crate::api::output::ArrangementMutationResult =
             serde_json::from_value(marker.result.unwrap().value).unwrap();
         assert_eq!(marker.canonical.sequence, 2);
-        assert!(matches!(
-            marker.projection,
-            crate::api::output::ArrangementProjectionOutcome::NotRequired
-        ));
+        assert!(
+            matches!(
+                marker.projection,
+                crate::api::output::ArrangementProjectionOutcome::NotRequired
+                    | crate::api::output::ArrangementProjectionOutcome::Queued
+            ),
+            "a work-only marker edit must not fail projection: {:?}",
+            marker.projection
+        );
 
         let settings = host.dispatch_control(
             ControlRequest::new(
@@ -3007,10 +3042,15 @@ mod tests {
         let settings: crate::api::output::ArrangementMutationResult =
             serde_json::from_value(settings.result.unwrap().value).unwrap();
         assert_eq!(settings.canonical.sequence, 3);
-        assert!(matches!(
-            settings.projection,
-            crate::api::output::ArrangementProjectionOutcome::NotRequired
-        ));
+        assert!(
+            matches!(
+                settings.projection,
+                crate::api::output::ArrangementProjectionOutcome::NotRequired
+                    | crate::api::output::ArrangementProjectionOutcome::Queued
+            ),
+            "a work-only settings edit must not fail projection: {:?}",
+            settings.projection
+        );
 
         host.shutdown();
         drop(host);

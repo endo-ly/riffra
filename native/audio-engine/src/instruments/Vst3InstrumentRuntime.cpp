@@ -10,16 +10,16 @@ Vst3InstrumentRuntime::Vst3InstrumentRuntime(std::unique_ptr<PluginRack> rack) n
 
 std::unique_ptr<Vst3InstrumentRuntime> Vst3InstrumentRuntime::create(
     const juce::String& path, const juce::String& deviceId, const double sampleRate,
-    const int blockSize, const PluginProcessingMode mode, const PluginStateSpec& persistedState,
-    juce::String& error, const PluginLoadObserver& observer, const PluginStepDispatch& pluginSteps,
-    const CancellationToken* cancellation) {
+    const int blockSize, const PluginProcessingMode mode, const juce::String& pluginIdentifier,
+    const PluginStateSpec& persistedState, juce::String& error, const PluginLoadObserver& observer,
+    const PluginStepDispatch& pluginSteps, const CancellationToken* cancellation) {
     std::unique_ptr<Vst3InstrumentRuntime> runtime;
     juce::String failure;
     auto stepCancelled = false;
     runPluginStep(pluginSteps, [&] {
         auto rack = std::make_unique<PluginRack>();
-        if (const auto loadError =
-                rack->load(path, deviceId, sampleRate, blockSize, mode, false, observer)) {
+        if (const auto loadError = rack->load(path, deviceId, sampleRate, blockSize, mode, false,
+                                              pluginIdentifier, observer)) {
             failure = loadError->scope + ": " + loadError->message;
             return;
         }

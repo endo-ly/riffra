@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <JuceHeader.h>
 
@@ -11,7 +11,8 @@
 
 namespace riffra {
 
-/// Owns the ordered protocol output lanes for the process lifetime.
+/// Owns the ordered protocol output lanes. The owning component owns this
+/// instance directly and stops it after joining every producer thread.
 class ProtocolOutput final {
 public:
     ProtocolOutput();
@@ -38,21 +39,5 @@ inline void ignoreBrokenPipeSignal() noexcept {
     std::signal(SIGPIPE, SIG_IGN);
 #endif
 }
-
-/// Writes an encoded response or error envelope on the ordered control lane.
-void writeControlEnvelope(const juce::var& envelope);
-
-/// Writes one event on the output lane its type requires.
-///
-/// `ready`, `fault`, and `recordingComplete` are ordering barriers,
-/// `audioStatus` and plugin events keep only their latest value per key, and
-/// meters and transport status are lossy telemetry.
-void writeEvent(const SidecarEventSpec& event);
-
-/// Writes an editor's final state on the ordered control lane.
-void writeClosingPluginState(const PluginStateChangedSpec& event);
-
-/// Writes a rig editor's final state on the ordered control lane.
-void writeClosingRigPluginState(const RigPluginStateChangedSpec& event);
 
 }  // namespace riffra

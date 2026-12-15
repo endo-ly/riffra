@@ -85,7 +85,6 @@ bool CrashBreadcrumb::install(const juce::String& path) {
     fileDescriptor = descriptor;
     buffer = static_cast<std::byte*>(view);
 #endif
-    for (auto& slot : slots) slot.length = 0;
     copying.store(false, std::memory_order_relaxed);
     owner.store(0, std::memory_order_relaxed);
     clear();
@@ -126,10 +125,8 @@ void CrashBreadcrumb::uninstall() noexcept {
 }
 
 CrashBreadcrumb::Slot& CrashBreadcrumb::slotForThisThread() noexcept {
-    static std::atomic<std::size_t> nextSlot{0};
-    thread_local const std::size_t index =
-        nextSlot.fetch_add(1, std::memory_order_relaxed) % kSlotCount;
-    return slots[index];
+    static thread_local Slot slot;
+    return slot;
 }
 
 bool CrashBreadcrumb::publish(const std::uintptr_t token, const Slot& slot,

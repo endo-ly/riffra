@@ -313,6 +313,7 @@ mod tests {
                 name: "Effect".into(),
                 bypassed: false,
                 source: riffra_core::EffectDeviceSource::Vst3(riffra_core::Vst3Plugin {
+                    plugin_identifier: None,
                     path: "effect.vst3".into(),
                     parameter_values: vec![],
                     state_data: None,

@@ -1,4 +1,4 @@
-﻿import { errorText } from '@/shared/errors';
+import { errorText } from '@/shared/errors';
 import { useSession } from '@/session/session-context';
 import { useEffect, useRef, useState } from 'react';
 import type { AudioStatus } from '@/model/generated';

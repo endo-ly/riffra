@@ -1,4 +1,4 @@
-﻿import type { EditorCommit } from './useTimelineEditor';
+import type { EditorCommit } from './useTimelineEditor';
 import { useCallback } from 'react';
 import type {
   AudioAnalysis,

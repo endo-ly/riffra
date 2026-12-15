@@ -4,7 +4,7 @@ use crate::DomainError;
 use crate::domain::arrangement::{AudioInputRoute, MidiInputRoute, MonitoringState, TrackKind};
 use crate::domain::ids::TrackId;
 use crate::domain::session::{CreativeSession, MetronomeSound};
-use crate::domain::timeline::{TimelineLoopRange, TimelinePunchRange, TimelineTick, rescale_tick};
+use crate::domain::timeline::{TimelineLoopRange, TimelinePunchRange, TimelineTick};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -136,44 +136,15 @@ impl WorkState {
         self.buses.entry(id.to_owned()).or_default()
     }
 
-    /// Converts the ticks of this state to `ppq`.
-    ///
-    /// # Errors
-    /// Returns an error when a position cannot be represented exactly.
-    pub fn rescale_to(&mut self, ppq: u32) -> Result<(), DomainError> {
-        if self.ppq == ppq {
-            return Ok(());
-        }
-        let from = self.ppq;
-        let scale = |tick: &mut u64| -> Result<(), DomainError> {
-            *tick = rescale_tick(*tick, from, ppq)?;
-            Ok(())
-        };
-        let mut candidate = self.clone();
-        scale(&mut candidate.loop_range.start_tick.0)?;
-        scale(&mut candidate.loop_range.end_tick.0)?;
-        if let Some(range) = &mut candidate.punch_range {
-            scale(&mut range.start_tick.0)?;
-            scale(&mut range.end_tick.0)?;
-        }
-        for marker in &mut candidate.markers {
-            scale(&mut marker.tick)?;
-        }
-        candidate.ppq = ppq;
-        *self = candidate;
-        Ok(())
-    }
-
-    /// Converts the ticks of this state to `ppq`, rounding to the nearest
-    /// representable position.
-    pub(crate) fn rescale_nearest(&mut self, ppq: u32) {
+    /// Converts the ticks of this state to `ppq`, rounding every position to
+    /// the nearest representable tick.
+    pub fn rescale_nearest(&mut self, ppq: u32) {
         if self.ppq == ppq {
             return;
         }
-        let from = u128::from(self.ppq.max(1));
-        let to = u128::from(ppq);
+        let from = self.ppq;
         let scale = |tick: &mut u64| {
-            *tick = u64::try_from((u128::from(*tick) * to + from / 2) / from).unwrap_or(u64::MAX);
+            *tick = crate::domain::timeline::rescale_tick_nearest(*tick, from, ppq);
         };
         scale(&mut self.loop_range.start_tick.0);
         scale(&mut self.loop_range.end_tick.0);
@@ -304,41 +275,6 @@ mod tests {
     use super::*;
     use crate::domain::arrangement::Track;
     use crate::test_support::track_id;
-
-    #[test]
-    fn rescale_to_converts_every_tick_and_rejects_inexact_positions() {
-        // Arrange
-        let session = CreativeSession::new(1);
-        let mut work = WorkState::for_song(&session);
-        work.loop_range = TimelineLoopRange {
-            enabled: true,
-            start_tick: TimelineTick(960),
-            end_tick: TimelineTick(1_920),
-        };
-        work.punch_range = Some(TimelinePunchRange {
-            start_tick: TimelineTick(480),
-            end_tick: TimelineTick(960),
-        });
-        work.markers.push(Marker {
-            id: "marker:1".into(),
-            name: "A".into(),
-            tick: 1_440,
-        });
-
-        // Act
-        let mut doubled = work.clone();
-        doubled.rescale_to(1_920).unwrap();
-        let mut inexact = work.clone();
-        let error = inexact.rescale_to(7);
-
-        // Assert
-        assert_eq!(doubled.ppq, 1_920);
-        assert_eq!(doubled.loop_range.end_tick, TimelineTick(3_840));
-        assert_eq!(doubled.punch_range.unwrap().start_tick, TimelineTick(960));
-        assert_eq!(doubled.markers[0].tick, 2_880);
-        assert!(error.is_err());
-        assert_eq!(inexact, work);
-    }
 
     #[test]
     fn validation_enforces_the_work_rules_and_normalizes_markers_and_note() {

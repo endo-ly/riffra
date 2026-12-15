@@ -106,6 +106,11 @@ struct PluginParameterReadback final {
     std::uint32_t stepCount = 0;
 };
 
+/// Selects the component matching a scan identifier from the descriptions of
+/// one VST3 bundle, or the first component when no identifier is given.
+[[nodiscard]] std::optional<juce::PluginDescription> selectPluginComponent(
+    const juce::OwnedArray<juce::PluginDescription>& descriptions, const juce::String& identifier);
+
 class PluginRack;
 class EffectRuntime;
 
@@ -135,7 +140,8 @@ public:
 
     [[nodiscard]] std::optional<PluginLoadError> load(
         const juce::String& path, const juce::String& deviceId, double sampleRate, int blockSize,
-        PluginProcessingMode mode, bool sidechainInput, const PluginLoadObserver& observer = {});
+        PluginProcessingMode mode, bool sidechainInput, const juce::String& pluginIdentifier,
+        const PluginLoadObserver& observer = {});
     void release() noexcept;
     /// Reserves callback MIDI storage for prepared timeline events.
     [[nodiscard]] bool prepareTimelineMidiCapacity(std::size_t eventCapacity,
@@ -240,7 +246,7 @@ private:
         std::atomic<bool> hasDirty{false};
     };
 
-    [[nodiscard]] bool updateParameterCount(juce::AudioProcessor& processor);
+    [[nodiscard]] bool updateParameterCount();
     /// Grows the prepared queue while the caller holds pluginLock.
     [[nodiscard]] bool syncParameterQueue(std::size_t count) noexcept;
     [[nodiscard]] static std::unique_ptr<ParameterQueue> makeParameterQueue(
@@ -318,7 +324,7 @@ private:
         juce::Optional<PositionInfo> getPosition() const override { return position; }
         PositionInfo position;
     } playHead;
-    std::unique_ptr<juce::AudioProcessor> plugin;
+    std::shared_ptr<juce::AudioProcessor> plugin;
     std::unique_ptr<ParameterQueue> parameterQueue;
     juce::AudioBuffer<float> auxInputBuffer;
     /// Input-only channels for auxiliary buses that share a process-block index

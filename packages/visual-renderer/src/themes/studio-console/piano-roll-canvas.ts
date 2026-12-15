@@ -1,4 +1,4 @@
-﻿import { midiToLabel } from '../../format';
+import { midiToLabel } from '../../format';
 import type { VisualNote, VisualSnapshot, VisualSustain, VisualTrack } from '../../generated';
 import { findFirstAtOrAfter, findFirstAtOrAfterBy } from '../../query';
 import type { ColorMode } from '../../types';

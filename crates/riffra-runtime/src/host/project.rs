@@ -608,8 +608,7 @@ fn rebuild_score_for(
             let key = project_projection_key(current.sequence, &candidate);
             if !state.safe_mode {
                 let mut work = current.work.clone();
-                work.rescale_to(candidate.arrangement.timebase.ppq)
-                    .map_err(|error| command_error(error.to_string()))?;
+                work.rescale_nearest(candidate.arrangement.timebase.ppq);
                 if let Err(error) = apply_project_runtime_candidate(
                     state,
                     &current.project_id,

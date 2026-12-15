@@ -9,19 +9,12 @@ import keyword
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SCHEMA = ROOT / "contracts" / "schema" / "contracts.schema.json"
 DEFAULT_OUTPUT = ROOT / "native" / "audio-engine" / "src" / "contract" / "generated"
-
-EXECUTION_ROOTS = [
-    "TimelineSnapshot",
-    "ExecutionGraph",
-    "OfflineRenderRequest",
-    "GraphPluginState",
-    "RigProjection",
-]
 
 CPP_KEYWORDS = {
     "alignas",
@@ -150,6 +143,12 @@ class SchemaModel:
     def __init__(self, schema: dict):
         self.schema = schema
         self.defs: dict[str, dict] = schema["$defs"]
+        roots = schema.get("x-riffra-roots", [])
+        self.execution_roots = [
+            root["name"] for root in roots if root.get("group") == "execution"
+        ]
+        if not self.execution_roots:
+            raise ValueError("schema metadata has no execution contract roots")
         self.kinds: dict[str, str] = {}
         self.variants: dict[str, list[dict]] = {}
         self.special: set[str] = set()
@@ -266,7 +265,7 @@ class SchemaModel:
         return result
 
     def partition(self) -> tuple[set[str], set[str]]:
-        execution = self.dependency_closure(EXECUTION_ROOTS)
+        execution = self.dependency_closure(self.execution_roots)
         protocol = set(self.defs) - execution
         return execution, protocol
 
@@ -1171,35 +1170,76 @@ Overloaded(Visitors...) -> Overloaded<Visitors...>;
         raise ValueError(f"unsupported schema node in encoder: {schema}")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
-    args = parser.parse_args()
-
-    schema = json.loads(args.schema.read_text(encoding="utf-8"))
-    model = SchemaModel(schema)
-    files = CppGenerator(model).generate()
-    args.output.mkdir(parents=True, exist_ok=True)
-    expected = set(files)
+def write_generated(output: Path, files: dict[str, str]) -> None:
+    output.mkdir(parents=True, exist_ok=True)
     for name, content in sorted(files.items()):
-        path = args.output / name
+        path = output / name
         normalized = content.replace("\r\n", "\n")
         if not normalized.endswith("\n"):
             normalized += "\n"
         if not path.exists() or path.read_text(encoding="utf-8") != normalized:
             path.write_bytes(normalized.encode("utf-8"))
-    for stale in args.output.glob("*.gen.*"):
-        if stale.name not in expected:
+    for stale in output.glob("*.gen.*"):
+        if stale.name not in files:
             stale.unlink()
+
+
+def format_generated(output: Path, names: list[str]) -> None:
     clang_format = shutil.which("clang-format")
     if clang_format is None:
         raise SystemExit("clang-format is required to format generated C++ code")
     style = ROOT / "native" / "audio-engine" / ".clang-format"
     subprocess.run(
-        [clang_format, f"--style=file:{style}", "-i", *[str(args.output / name) for name in sorted(expected)]],
+        [clang_format, f"--style=file:{style}", "-i", *[str(output / name) for name in names]],
         check=True,
     )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--schema", type=Path, default=DEFAULT_SCHEMA)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="compare freshly generated, formatted codecs with the committed files",
+    )
+    args = parser.parse_args()
+
+    schema = json.loads(args.schema.read_text(encoding="utf-8"))
+    model = SchemaModel(schema)
+    files = CppGenerator(model).generate()
+    names = sorted(files)
+    if not args.check:
+        write_generated(args.output, files)
+        format_generated(args.output, names)
+        return 0
+
+    with tempfile.TemporaryDirectory() as directory:
+        fresh = Path(directory)
+        write_generated(fresh, files)
+        format_generated(fresh, names)
+        stale = sorted(
+            path.name
+            for path in args.output.glob("*.gen.*")
+            if path.name not in files
+        )
+        differences = []
+        for name in names:
+            expected = (fresh / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+            committed = args.output / name
+            if not committed.exists():
+                differences.append(f"missing {name}")
+            elif committed.read_text(encoding="utf-8").replace("\r\n", "\n") != expected:
+                differences.append(f"stale {name}")
+        for name in stale:
+            differences.append(f"unexpected {name}")
+        if differences:
+            print("Generated C++ contracts are out of date:")
+            for difference in differences:
+                print(f"  {difference}")
+            print("Run `npm run gen:contracts` to regenerate them.")
+            return 1
     return 0
 
 

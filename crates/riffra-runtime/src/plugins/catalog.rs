@@ -526,7 +526,7 @@ pub fn validated_plugin(
     data_root: &Path,
     requested_path: &Path,
     expected_role: PluginRole,
-) -> Result<(String, PathBuf), String> {
+) -> Result<(String, PathBuf, Option<String>), String> {
     let (name, path, role) = validated_catalog_plugin(data_root, requested_path)?;
     if role != expected_role {
         return Err(format!(
@@ -534,7 +534,77 @@ pub fn validated_plugin(
             requested_path.display()
         ));
     }
-    Ok((name, path))
+    let identifier = selected_plugin_identifier(data_root, &path)?;
+    Ok((name, path, identifier))
+}
+
+/// Resolves a validated plugin path and, when selected by catalog ID, its
+/// component identifier.
+pub fn validated_plugin_with_identifier(
+    data_root: &Path,
+    requested_path: &Path,
+    expected_role: PluginRole,
+    identifier: Option<&str>,
+) -> Result<(String, PathBuf, Option<String>), String> {
+    let Some(identifier) = identifier else {
+        return validated_plugin(data_root, requested_path, expected_role);
+    };
+    let entries =
+        load(data_root).map_err(|error| format!("could not read plugin catalog: {error}"))?;
+    let requested = requested_path
+        .canonicalize()
+        .map_err(|error| format!("Requested VST3 path is unavailable: {error}"))?;
+    let entry = entries
+        .into_iter()
+        .find(|entry| {
+            entry.scan_state == PluginScanState::Validated
+                && entry.role == Some(expected_role)
+                && entry.identifier.as_deref() == Some(identifier)
+                && Path::new(&entry.path)
+                    .canonicalize()
+                    .is_ok_and(|path| path == requested)
+        })
+        .ok_or_else(|| {
+            format!(
+                "The requested VST3 component is not validated for {expected_role:?}: {identifier} ({})",
+                requested_path.display()
+            )
+        })?;
+    Ok((entry.name, requested, Some(identifier.to_owned())))
+}
+
+/// Returns the catalog component identifier when exactly one validated class
+/// is installed at `path`; an absent or ambiguous catalog yields `None`.
+pub(crate) fn plugin_identifier_if_unique(data_root: &Path, path: &str) -> Option<String> {
+    let entries = load(data_root).ok()?;
+    let matches: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| {
+            entry.scan_state == PluginScanState::Validated && same_plugin_path(&entry.path, path)
+        })
+        .collect();
+    (matches.len() == 1)
+        .then(|| matches[0].identifier.clone())
+        .flatten()
+}
+
+fn selected_plugin_identifier(data_root: &Path, path: &Path) -> Result<Option<String>, String> {
+    let entries =
+        load(data_root).map_err(|error| format!("could not read plugin catalog: {error}"))?;
+    let matches: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| {
+            entry.scan_state == PluginScanState::Validated
+                && same_plugin_path(&entry.path, &path.to_string_lossy())
+        })
+        .collect();
+    if matches.len() != 1 {
+        return Err(format!(
+            "multiple plugin classes share {}; select one by catalog plugin ID",
+            path.display()
+        ));
+    }
+    Ok(matches[0].identifier.clone())
 }
 
 /// Resolves exactly one path or catalog ID, validating IDs in the current catalog.
@@ -559,6 +629,35 @@ pub(crate) fn selected_plugin_path(
                 return Err(format!("plugin ID is ambiguous: {id}"));
             }
             validated_entry(entry, expected_role)
+        }
+        _ => Err("select exactly one of pluginPath or pluginId".into()),
+    }
+}
+
+/// Resolves one plugin selection to its display name, canonical path, and
+/// catalog component identifier.
+pub(crate) fn selected_plugin(
+    data_root: &Path,
+    path: Option<&str>,
+    id: Option<&str>,
+    expected_role: PluginRole,
+) -> Result<(String, PathBuf, Option<String>), String> {
+    match (path, id) {
+        (Some(path), None) if !path.trim().is_empty() => {
+            let requested = Path::new(path);
+            validated_plugin(data_root, requested, expected_role)
+        }
+        (None, Some(id)) if !id.trim().is_empty() => {
+            let entries = load(data_root).map_err(|error| error.to_string())?;
+            let mut matching = entries.iter().filter(|entry| entry.id == id);
+            let entry = matching
+                .next()
+                .ok_or_else(|| format!("plugin ID is not registered: {id}"))?;
+            if matching.next().is_some() {
+                return Err(format!("plugin ID is ambiguous: {id}"));
+            }
+            let path = validated_entry(entry, expected_role)?;
+            Ok((entry.name.clone(), path, entry.identifier.clone()))
         }
         _ => Err("select exactly one of pluginPath or pluginId".into()),
     }
@@ -831,10 +930,11 @@ mod tests {
         assert_eq!(plugins.len(), 1);
         assert_eq!(plugins[0].id, report.plugins[0].id);
         assert_eq!(plugins[0].scan_state, PluginScanState::Validated);
-        let (name, resolved_path) =
+        let (name, resolved_path, identifier) =
             validated_plugin(&root, &plugin_path, PluginRole::Effect).unwrap();
         assert_eq!(name, "Amp");
         assert_eq!(resolved_path, plugin_path);
+        assert_eq!(identifier, None);
 
         assert_eq!(
             selected_plugin_path(&root, None, Some("vst3-amp"), PluginRole::Effect).unwrap(),

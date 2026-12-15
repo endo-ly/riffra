@@ -1,4 +1,4 @@
-﻿import type { ArrangementMutationResult, CanonicalState } from '@/model/generated';
+import type { ArrangementMutationResult, CanonicalState } from '@/model/generated';
 import { useSessionContext, useSessionStore } from '@/session/session-context';
 import { useCallback, useEffect, useRef, useState } from 'react';
 

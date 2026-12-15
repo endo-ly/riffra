@@ -7,6 +7,8 @@
 #include <new>
 #include <set>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "plugins/CrashBreadcrumb.h"
 
@@ -78,6 +80,25 @@ TEST_F(CrashBreadcrumbTest, RecordsBoundaryClearsOnExitAndPreservesOnAbandonment
     alignas(ScopedCrashBreadcrumb) std::array<std::byte, sizeof(ScopedCrashBreadcrumb)> storage{};
     new (storage.data()) ScopedCrashBreadcrumb(loadPayload, false);
     expectRecord("device:2", "C:/plugins/Loading.vst3", "Loading", "load");
+}
+
+TEST_F(CrashBreadcrumbTest, MoreThanSlotCountConcurrentWritersNeverShareSlots) {
+    ASSERT_TRUE(installCrashBreadcrumb(recordPath.getFullPathName()));
+    std::vector<std::thread> writers;
+    for (int index = 0; index < 48; ++index) {
+        writers.emplace_back([index] {
+            const auto payload = encodeCrashBreadcrumb(
+                {"device:" + std::to_string(index), "C:/plugins/Stress.vst3", "Stress", "process"});
+            for (int iteration = 0; iteration < 32; ++iteration) {
+                ScopedCrashBreadcrumb breadcrumb(payload, false);
+                breadcrumb.update(
+                    encodeCrashBreadcrumb({"device:" + std::to_string(index),
+                                           "C:/plugins/Stress.vst3", "Stress", "process"}));
+            }
+        });
+    }
+    for (auto& writer : writers) writer.join();
+    EXPECT_EQ(trimRecord(readRecord(recordPath)), std::string{});
 }
 
 }  // namespace

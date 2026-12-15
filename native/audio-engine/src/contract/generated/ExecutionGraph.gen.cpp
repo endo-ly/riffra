@@ -403,18 +403,33 @@ static bool decodeInline_GraphEffectDevice_Vst3(const juce::var& value, const ju
             return false;
     }
     juce::var fieldValue42;
-    if (!readRequiredField(value, "state", path, fieldValue42, error)) return false;
+    if (!readRequiredField(value, "pluginIdentifier", path, fieldValue42, error)) return false;
     {
-        if (!decodeGraphPluginState(fieldValue42, childPath(path, "state"), output.state, error))
+        if (fieldValue42.isVoid()) {
+            output.pluginIdentifier.reset();
+        } else {
+            output.pluginIdentifier.emplace();
+            if (!decodeStringValue(fieldValue42, childPath(path, "pluginIdentifier"),
+                                   (*output.pluginIdentifier), error))
+                return false;
+        }
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "state", path, fieldValue63, error)) return false;
+    {
+        if (!decodeGraphPluginState(fieldValue63, childPath(path, "state"), output.state, error))
             return false;
     }
-    return finishObject(value, path, {"type", "id", "path", "state"}, error);
+    return finishObject(value, path, {"type", "id", "path", "pluginIdentifier", "state"}, error);
 }
 
 static void encodeInline_GraphEffectDevice_Vst3(JsonObjectWriter& writer,
                                                 const GraphEffectDevice::Vst3& value) {
     writer.set("id", juce::var(value.id));
     writer.set("path", juce::var(value.path));
+    writer.set("pluginIdentifier",
+               encodeOptional(value.pluginIdentifier,
+                              [](const auto& item) -> juce::var { return juce::var(item); }));
     writer.set("state", encodeGraphPluginState(value.state));
 }
 
@@ -541,33 +556,49 @@ static bool decodeInline_GraphInstrument_Vst3(const juce::var& value, const juce
             return false;
     }
     juce::var fieldValue42;
-    if (!readRequiredField(value, "state", path, fieldValue42, error)) return false;
+    if (!readRequiredField(value, "pluginIdentifier", path, fieldValue42, error)) return false;
     {
-        if (!decodeGraphPluginState(fieldValue42, childPath(path, "state"), output.state, error))
-            return false;
+        if (fieldValue42.isVoid()) {
+            output.pluginIdentifier.reset();
+        } else {
+            output.pluginIdentifier.emplace();
+            if (!decodeStringValue(fieldValue42, childPath(path, "pluginIdentifier"),
+                                   (*output.pluginIdentifier), error))
+                return false;
+        }
     }
     juce::var fieldValue63;
-    if (!readRequiredField(value, "midi", path, fieldValue63, error)) return false;
+    if (!readRequiredField(value, "state", path, fieldValue63, error)) return false;
     {
-        if (!decodeInstrumentMidiSettings(fieldValue63, childPath(path, "midi"), output.midi,
-                                          error))
+        if (!decodeGraphPluginState(fieldValue63, childPath(path, "state"), output.state, error))
             return false;
     }
     juce::var fieldValue84;
-    if (!readRequiredField(value, "playsOwnScore", path, fieldValue84, error)) return false;
+    if (!readRequiredField(value, "midi", path, fieldValue84, error)) return false;
     {
-        if (!decodeBoolValue(fieldValue84, childPath(path, "playsOwnScore"), output.playsOwnScore,
+        if (!decodeInstrumentMidiSettings(fieldValue84, childPath(path, "midi"), output.midi,
+                                          error))
+            return false;
+    }
+    juce::var fieldValue105;
+    if (!readRequiredField(value, "playsOwnScore", path, fieldValue105, error)) return false;
+    {
+        if (!decodeBoolValue(fieldValue105, childPath(path, "playsOwnScore"), output.playsOwnScore,
                              error))
             return false;
     }
-    return finishObject(value, path, {"type", "id", "path", "state", "midi", "playsOwnScore"},
-                        error);
+    return finishObject(
+        value, path, {"type", "id", "path", "pluginIdentifier", "state", "midi", "playsOwnScore"},
+        error);
 }
 
 static void encodeInline_GraphInstrument_Vst3(JsonObjectWriter& writer,
                                               const GraphInstrument::Vst3& value) {
     writer.set("id", juce::var(value.id));
     writer.set("path", juce::var(value.path));
+    writer.set("pluginIdentifier",
+               encodeOptional(value.pluginIdentifier,
+                              [](const auto& item) -> juce::var { return juce::var(item); }));
     writer.set("state", encodeGraphPluginState(value.state));
     writer.set("midi", encodeInstrumentMidiSettings(value.midi));
     writer.set("playsOwnScore", juce::var(value.playsOwnScore));

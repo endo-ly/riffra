@@ -1,4 +1,4 @@
-﻿import { audioStatusEqual } from '@/model/audio-status';
+import { audioStatusEqual } from '@/model/audio-status';
 import type { AudioStatus } from '@/model/generated';
 import type { NativeApi } from '@/native/native-api';
 import { logNativeError } from '@/native/invoke';

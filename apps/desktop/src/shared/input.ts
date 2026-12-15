@@ -1,4 +1,4 @@
-﻿/** Keys whose activation adjusts a focused value control rather than committing on each step. */
+/** Keys whose activation adjusts a focused value control rather than committing on each step. */
 export const ADJUSTMENT_KEYS = new Set([
   'ArrowLeft',
   'ArrowRight',

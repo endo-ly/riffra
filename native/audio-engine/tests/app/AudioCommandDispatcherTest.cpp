@@ -10,6 +10,7 @@
 #include "device/AudioDeviceController.h"
 #include "device/MidiInputService.h"
 #include "plugins/PluginEditorHost.h"
+#include "protocol/AudioProtocol.h"
 #include "support/AudioRenderPipelineTestPeer.h"
 #include "support/TimelineTestSupport.h"
 
@@ -72,6 +73,7 @@ TEST(AudioCommandDispatcherTest, CommitAcknowledgesAndRetainsDeferredEditorUntil
     AudioDeviceController deviceController(pipeline);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor lifecycle;
+    ProtocolOutput protocolOutput;
     ProcessorTrace trace;
     juce::String error;
     auto owned = PluginRackTestPeer::install(std::make_unique<TestProcessor>(trace, true, true),
@@ -86,7 +88,7 @@ TEST(AudioCommandDispatcherTest, CommitAcknowledgesAndRetainsDeferredEditorUntil
     ASSERT_TRUE(editor->open(error)) << error;
     rack->beginAutomationRead();
     AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle});
+        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle, protocolOutput});
     AudioCommandDispatcherTestPeer::setTrackPluginEditor(dispatcher, editor, {},
                                                          juce::String("old-device"));
     ASSERT_EQ(timeline.loadSnapshot(makeTestSnapshot(), formats, 48'000.0, 32, error, false),
@@ -134,9 +136,10 @@ TEST(AudioCommandDispatcherTest, BypassingARigEffectKeepsTheInstanceAndItsEditor
     AudioDeviceController deviceController(pipeline);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor lifecycle;
+    ProtocolOutput protocolOutput;
     AudioRenderPipelineTestPeer::prepare(pipeline, 48'000.0, 32);
     AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle});
+        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle, protocolOutput});
     std::uint64_t requestId = 0;
     std::atomic<bool> answered{false};
     std::shared_ptr<PluginRack> prepared;
@@ -195,8 +198,9 @@ TEST(AudioCommandDispatcherTest, ClosingWithoutAnEditorDoesNotWaitForARunningGra
     juce::WaitableEvent loadStarted;
     juce::WaitableEvent releaseLoad;
     RuntimeLifecycleExecutor lifecycle;
+    ProtocolOutput protocolOutput;
     AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle});
+        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle, protocolOutput});
     ASSERT_TRUE(lifecycle.submitLoad([&] {
         loadStarted.signal();
         releaseLoad.wait(5000);
@@ -225,8 +229,9 @@ TEST(AudioCommandDispatcherTest, QueueFullDoesNotPreventSafetyMutes) {
     AudioDeviceController deviceController(pipeline);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor runtimeLifecycle;
-    AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, runtimeLifecycle});
+    ProtocolOutput protocolOutput;
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, deviceController, midiInputs,
+                                       runtimeLifecycle, protocolOutput});
     timeline.setRealtimeOwner(RealtimeOwner::audio);
     for (std::size_t command = 0; command < TimelineEngineTestPeer::realtimeCommandCapacity();
          ++command)
@@ -286,8 +291,9 @@ TEST(AudioCommandDispatcherTest, RejectsDeviceChangesDuringGraphOperations) {
     AudioDeviceController deviceController(pipeline);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor runtimeLifecycle;
-    AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, runtimeLifecycle});
+    ProtocolOutput protocolOutput;
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, deviceController, midiInputs,
+                                       runtimeLifecycle, protocolOutput});
     AudioCommandDispatcherTestPeer::setTimelineOperationRunning(dispatcher, true);
     juce::var reply;
 
@@ -310,8 +316,9 @@ TEST(AudioCommandDispatcherTest, PanicMustApplyBeforeASafetyMuteCanBeReleased) {
     AudioDeviceController deviceController(pipeline);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor runtimeLifecycle;
-    AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, runtimeLifecycle});
+    ProtocolOutput protocolOutput;
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, deviceController, midiInputs,
+                                       runtimeLifecycle, protocolOutput});
     timeline.setRealtimeOwner(RealtimeOwner::audio);
     auto requestId = std::uint64_t{1};
     const auto send = [&](const SidecarCommandSpec& command) {
@@ -367,8 +374,9 @@ TEST(AudioCommandDispatcherTest, StopWaitDoesNotBlockFurtherCommandDispatch) {
     AudioDeviceController deviceController(pipeline);
     MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
     RuntimeLifecycleExecutor runtimeLifecycle;
-    AudioCommandDispatcher dispatcher(
-        {formats, timeline, pipeline, deviceController, midiInputs, runtimeLifecycle});
+    ProtocolOutput protocolOutput;
+    AudioCommandDispatcher dispatcher({formats, timeline, pipeline, deviceController, midiInputs,
+                                       runtimeLifecycle, protocolOutput});
     timeline.setRealtimeOwner(RealtimeOwner::audio);
     juce::var stopReply;
     dispatcher.dispatch(

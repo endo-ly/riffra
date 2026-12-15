@@ -3609,7 +3609,10 @@ fn vst3_instrument(
     let reused = previous
         .and_then(|track| track.instrument.as_ref())
         .and_then(TrackInstrument::as_vst3)
-        .is_some_and(|existing| existing.path == plugin.plugin.path);
+        .is_some_and(|existing| {
+            existing.path == plugin.plugin.path
+                && existing.plugin_identifier == plugin.plugin.plugin_identifier
+        });
     let mut instrument = if reused {
         previous
             .and_then(|track| track.instrument.clone())

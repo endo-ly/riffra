@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { MidiClip } from '@/model/generated';
 import { LANE_LABEL_WIDTH, PITCH_HIGH } from '@/features/midi-editor/model/pitch-grid';
 import { scrollWheelVertically } from '@/shared/input';

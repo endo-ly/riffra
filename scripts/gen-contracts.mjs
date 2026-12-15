@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const check = process.argv.includes('--check');
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -26,13 +27,15 @@ run(
     '--',
     '--exact',
   ],
-  { env: { RIFFRA_UPDATE_CONTRACT_SCHEMAS: '1' } },
+  check ? {} : { env: { RIFFRA_UPDATE_CONTRACT_SCHEMAS: '1' } },
 );
 
 const pythonCandidates = process.platform === 'win32' ? ['python'] : ['python3', 'python'];
 let generated = false;
 for (const python of pythonCandidates) {
-  const result = spawnSync(python, ['contracts/codegen/generate_cpp.py'], {
+  const args = ['contracts/codegen/generate_cpp.py'];
+  if (check) args.push('--check');
+  const result = spawnSync(python, args, {
     cwd: repositoryRoot,
     stdio: 'inherit',
   });

@@ -29,10 +29,11 @@ juce::var makeLoadTestResult(const juce::String& path, const bool success,
     return riffra::encodePluginLoadTestResult({path, success, message, durationMs});
 }
 
-std::optional<juce::String> validateInstanceCreation(const juce::String& path) {
+std::optional<juce::String> validateInstanceCreation(const juce::String& path,
+                                                     const juce::String& identifier = {}) {
     riffra::PluginRack rack;
-    if (const auto loadError =
-            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false))
+    if (const auto loadError = rack.load(path, {}, 44100.0, 512,
+                                         riffra::PluginProcessingMode::realtime, false, identifier))
         return loadError->message;
     return std::nullopt;
 }
@@ -57,7 +58,12 @@ int scan(const juce::String& path) {
     for (const auto* description : descriptions)
         if (description != nullptr) result.plugins.push_back(*description);
     const auto loadTestStarted = juce::Time::getMillisecondCounterHiRes();
-    const auto loadError = validateInstanceCreation(path);
+    std::optional<juce::String> loadError;
+    for (const auto* description : descriptions) {
+        if (description == nullptr) continue;
+        loadError = validateInstanceCreation(path, description->createIdentifierString());
+        if (loadError.has_value()) break;
+    }
     result.loadTestDurationMs = juce::Time::getMillisecondCounterHiRes() - loadTestStarted;
     result.loadTested = !loadError.has_value();
     result.loadTestMessage =
@@ -94,7 +100,7 @@ int probeSidechainCapability(const juce::String& path) {
 
     riffra::PluginRack rack;
     if (const auto loadError =
-            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false)) {
+            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false, {})) {
         writeJson(makeError(path, loadError->message));
         return 4;
     }
@@ -136,7 +142,7 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
     }
     riffra::PluginRack rack;
     if (const auto error =
-            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false)) {
+            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false, {})) {
         writeJson(makeError(path, error->message));
         return 4;
     }

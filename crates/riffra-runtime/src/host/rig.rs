@@ -378,17 +378,35 @@ impl HostState {
                 Ok(())
             });
         }
-        let path = crate::plugins::selected_plugin_path(
-            &self.data_root,
-            plugin_path.as_deref(),
-            plugin_id.as_deref(),
-            crate::api::output::PluginRole::Effect,
-        )
-        .map_err(command_error)?;
-        let name = crate::plugins::display_name(&path);
+        let (name, path, plugin_identifier) = if plugin_id.is_some() {
+            crate::plugins::selected_plugin(
+                &self.data_root,
+                plugin_path.as_deref(),
+                plugin_id.as_deref(),
+                crate::api::output::PluginRole::Effect,
+            )
+            .map_err(command_error)?
+        } else {
+            let path = crate::plugins::selected_plugin_path(
+                &self.data_root,
+                plugin_path.as_deref(),
+                None,
+                crate::api::output::PluginRole::Effect,
+            )
+            .map_err(command_error)?;
+            let identifier = crate::plugins::catalog::plugin_identifier_if_unique(
+                &self.data_root,
+                &path.to_string_lossy(),
+            );
+            (crate::plugins::display_name(&path), path, identifier)
+        };
         self.edit_rig(&rig_id, |rig| {
-            rig.add_effect(name, path.to_string_lossy().into_owned())
-                .map_err(invalid_rig_request)?;
+            rig.add_effect_with_identifier(
+                name,
+                path.to_string_lossy().into_owned(),
+                plugin_identifier,
+            )
+            .map_err(invalid_rig_request)?;
             Ok(())
         })
     }

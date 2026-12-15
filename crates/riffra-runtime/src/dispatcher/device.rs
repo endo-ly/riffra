@@ -280,13 +280,9 @@ impl HostDispatcher<'_> {
         application: &mut riffra_core::application::Application<'_, S>,
         params: PluginPathParams,
     ) -> Result<ControlOutput, DispatchError> {
-        let (name, plugin_path) = self.plugin_for_slot(
-            &plugins::selected_plugin_path(
-                &self.data_root,
-                params.plugin_path.as_deref(),
-                params.plugin_id.as_deref(),
-                PluginRole::Instrument,
-            )?,
+        let (name, plugin_path, plugin_identifier) = self.plugin_for_slot(
+            params.plugin_path.as_deref(),
+            params.plugin_id.as_deref(),
             PluginRole::Instrument,
         )?;
         let snapshot = application.canonical_state();
@@ -303,10 +299,11 @@ impl HostDispatcher<'_> {
                 .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
         };
         let creates_device = track.instrument.is_none();
-        let instrument = riffra_core::TrackInstrument::vst3(
+        let instrument = riffra_core::TrackInstrument::vst3_with_identifier(
             id.clone(),
             name,
             plugin_path.to_string_lossy().into_owned(),
+            plugin_identifier,
         )
         .map_err(DispatchError::CommandFailed)?;
         application.set_track_instrument(&track.id, Some(instrument))?;
@@ -333,13 +330,9 @@ impl HostDispatcher<'_> {
             }
             return self.add_internal_effect(application, &params.owner, native);
         }
-        let (name, plugin_path) = self.plugin_for_slot(
-            &plugins::selected_plugin_path(
-                &self.data_root,
-                params.plugin_path.as_deref(),
-                params.plugin_id.as_deref(),
-                PluginRole::Effect,
-            )?,
+        let (name, plugin_path, plugin_identifier) = self.plugin_for_slot(
+            params.plugin_path.as_deref(),
+            params.plugin_id.as_deref(),
             PluginRole::Effect,
         )?;
         self.created(
@@ -347,6 +340,7 @@ impl HostDispatcher<'_> {
                 &params.owner,
                 name,
                 plugin_path.to_string_lossy().into_owned(),
+                plugin_identifier,
             )?,
             application,
         )
@@ -460,6 +454,7 @@ impl HostDispatcher<'_> {
             .as_vst3_mut()
             .expect("a VST3 replacement was checked above");
         plugin.path = path.to_string_lossy().into_owned();
+        plugin.plugin_identifier = None;
         plugin.disabled_placeholder = false;
         self.edited(
             application.replace_track_plugin(&params.device_id, replacement)?,
@@ -469,14 +464,20 @@ impl HostDispatcher<'_> {
 
     fn plugin_for_slot(
         &self,
-        path: &Path,
+        path: Option<&str>,
+        id: Option<&str>,
         expected_role: PluginRole,
-    ) -> Result<(String, PathBuf), DispatchError> {
+    ) -> Result<(String, PathBuf, Option<String>), DispatchError> {
         if self.validate_plugin_roles {
-            plugins::validated_plugin(&self.data_root, path, expected_role)
+            plugins::selected_plugin(&self.data_root, path, id, expected_role)
                 .map_err(DispatchError::CommandFailed)
         } else {
-            Ok((plugins::display_name(path), path.to_path_buf()))
+            let path = plugins::selected_plugin_path(&self.data_root, path, id, expected_role)?;
+            let identifier = plugins::catalog::plugin_identifier_if_unique(
+                &self.data_root,
+                &path.to_string_lossy(),
+            );
+            Ok((plugins::display_name(&path), path, identifier))
         }
     }
 }

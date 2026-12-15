@@ -224,11 +224,27 @@ pub enum InternalInstrumentResource {
 impl TrackInstrument {
     /// Creates a VST3 instrument assignment.
     pub fn vst3(id: DeviceId, name: String, path: String) -> Result<Self, String> {
+        Self::vst3_with_identifier(id, name, path, None)
+    }
+
+    /// Creates a VST3 instrument assignment for one component of a bundle.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the id, name, or plugin path is empty.
+    pub fn vst3_with_identifier(
+        id: DeviceId,
+        name: String,
+        path: String,
+        plugin_identifier: Option<String>,
+    ) -> Result<Self, String> {
+        let mut plugin = Vst3Plugin::new(path);
+        plugin.plugin_identifier = plugin_identifier;
         let mut instrument = Self {
             id,
             name,
             bypassed: false,
-            source: TrackInstrumentSource::Vst3(Vst3Plugin::new(path)),
+            source: TrackInstrumentSource::Vst3(plugin),
             midi: InstrumentMidiSettings::default(),
         };
         validate_and_normalize(&mut instrument)?;

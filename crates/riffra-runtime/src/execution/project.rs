@@ -310,6 +310,7 @@ fn project_instrument(
                 GraphInstrument::Vst3 {
                     id: instrument.id.clone(),
                     path: plugin.path.clone(),
+                    plugin_identifier: plugin.plugin_identifier.clone(),
                     state,
                     midi: instrument.midi.clone(),
                     plays_own_score: resources.own_score_plugin_paths.contains(&plugin.path),
@@ -379,6 +380,7 @@ pub(super) fn project_effects(
                 Some(GraphEffectDevice::Vst3 {
                     id: device.id.clone(),
                     path: plugin.path.clone(),
+                    plugin_identifier: plugin.plugin_identifier.clone(),
                     state,
                 })
             }

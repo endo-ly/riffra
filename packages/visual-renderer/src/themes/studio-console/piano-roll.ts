@@ -1,4 +1,4 @@
-﻿import type { VisualSnapshot, VisualSustain, VisualTrack } from '../../generated';
+import type { VisualSnapshot, VisualSustain, VisualTrack } from '../../generated';
 import type { ViewState } from '../../types';
 import { indexDrumLanes } from './drum-lanes';
 import { TOKENS } from './tokens';

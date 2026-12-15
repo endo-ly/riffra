@@ -478,7 +478,8 @@ void TimelineEngine::applyRealtimeCommand(RealtimeState& state,
                     command.pluginRack->cancelledControlSequence.load(std::memory_order_acquire))
                 break;
             {
-                const juce::SpinLock::ScopedLockType lock(command.pluginRack->pluginLock);
+                const juce::SpinLock::ScopedTryLockType lock(command.pluginRack->pluginLock);
+                if (!lock.isLocked()) break;
                 command.pluginRack->requestedControlSequence.store(command.commandSequence,
                                                                    std::memory_order_release);
                 if (command.parameterIndex >= 0)

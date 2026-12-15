@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <memory>
+#include <vector>
 
 #include "contract/ExecutionGraph.h"
 #include "plugins/PluginChain.h"
@@ -18,7 +19,7 @@ namespace riffra {
 class RigEngine final {
 public:
     RigEngine() = default;
-    ~RigEngine() = default;
+    ~RigEngine();
 
     RigEngine(const RigEngine&) = delete;
     RigEngine& operator=(const RigEngine&) = delete;
@@ -84,7 +85,10 @@ private:
         Installed* current;
     };
 
+    void reclaimRetired() noexcept;
+
     std::unique_ptr<Installed> owned;
+    std::vector<std::unique_ptr<Installed>> retired;
     std::atomic<Installed*> active{nullptr};
     /// Readers between loading `active` and pinning the instance they loaded.
     mutable std::atomic<int> lookups{0};

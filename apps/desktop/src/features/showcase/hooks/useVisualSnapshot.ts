@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { VisualSnapshot } from '@riffra/visual-renderer';
 import { useSession, useSessionContext } from '@/session/session-context';
 import { useSessionRead } from '@/session/hooks/useSessionRead';

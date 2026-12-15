@@ -130,6 +130,7 @@ struct GraphEffectDevice final {
     struct Vst3 final {
         juce::String id{};
         juce::String path{};
+        std::optional<juce::String> pluginIdentifier{};
         GraphPluginState state{};
     };
     struct Internal final {
@@ -241,6 +242,7 @@ struct GraphInstrument final {
     struct Vst3 final {
         juce::String id{};
         juce::String path{};
+        std::optional<juce::String> pluginIdentifier{};
         GraphPluginState state{};
         InstrumentMidiSettings midi{};
         bool playsOwnScore{};

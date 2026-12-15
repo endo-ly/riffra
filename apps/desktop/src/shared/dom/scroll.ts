@@ -1,4 +1,4 @@
-﻿export type ScrollAxis = 'scrollLeft' | 'scrollTop';
+export type ScrollAxis = 'scrollLeft' | 'scrollTop';
 
 /** Scrolls one axis programmatically and marks the scroll as non-user driven. */
 export function applyProgrammaticScroll(

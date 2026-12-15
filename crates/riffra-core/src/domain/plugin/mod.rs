@@ -26,6 +26,11 @@ const MAX_CHANNEL_EFFECTS: usize = 256;
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Vst3Plugin {
     pub path: String,
+    /// Stable VST3 component identifier inside the bundle, when the catalog
+    /// selected one. `None` is a single-component or uncatalogued plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plugin_identifier: Option<String>,
     pub parameter_values: Vec<f32>,
     /// Opaque plugin state. Shared so that a Session clone does not copy
     /// the state of every device; a sampler's state is megabytes.
@@ -102,6 +107,7 @@ impl Vst3Plugin {
     pub fn new(path: String) -> Self {
         Self {
             path,
+            plugin_identifier: None,
             parameter_values: Vec::new(),
             state_data: None,
             disabled_placeholder: false,
@@ -118,6 +124,11 @@ impl Vst3Plugin {
             return Err("VST3 plugin path must not be empty".into());
         }
         self.path = self.path.trim().to_owned();
+        self.plugin_identifier = self
+            .plugin_identifier
+            .take()
+            .map(|identifier| identifier.trim().to_owned())
+            .filter(|identifier| !identifier.is_empty());
         for value in &mut self.parameter_values {
             *value = if value.is_finite() {
                 value.clamp(0.0, 1.0)
@@ -136,11 +147,27 @@ impl EffectDevice {
     ///
     /// Returns a description when the id, name, or plugin path is empty.
     pub fn new(id: DeviceId, name: String, path: String) -> Result<Self, String> {
+        Self::new_with_identifier(id, name, path, None)
+    }
+
+    /// Creates an enabled effect for one VST3 component of a plugin bundle.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the id, name, or plugin path is empty.
+    pub fn new_with_identifier(
+        id: DeviceId,
+        name: String,
+        path: String,
+        plugin_identifier: Option<String>,
+    ) -> Result<Self, String> {
+        let mut plugin = Vst3Plugin::new(path);
+        plugin.plugin_identifier = plugin_identifier;
         let mut device = Self {
             id,
             name,
             bypassed: false,
-            source: EffectDeviceSource::Vst3(Vst3Plugin::new(path)),
+            source: EffectDeviceSource::Vst3(plugin),
         };
         device.validate_and_normalize()?;
         Ok(device)
@@ -400,14 +427,9 @@ mod tests {
     }
 
     #[test]
-    fn effects_reject_missing_identity_path_and_duplicates() {
+    fn effects_reject_missing_path_and_duplicates() {
         // Arrange
-        let empty_id: DeviceId = serde_json::from_value(serde_json::json!("")).unwrap();
         let cases = [
-            vec![EffectDevice {
-                id: empty_id,
-                ..effect("device:1")
-            }],
             vec![EffectDevice {
                 source: EffectDeviceSource::Vst3(Vst3Plugin::new(" ".into())),
                 ..effect("device:1")

@@ -1,4 +1,4 @@
-﻿export interface NativeEventApi {
+export interface NativeEventApi {
   /**
    * Subscribes to the `audio-status` event pushed by the Rust audio supervisor.
    * The callback receives the latest AudioStatus when the sidecar reports a

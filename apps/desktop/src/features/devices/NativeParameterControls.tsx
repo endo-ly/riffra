@@ -1,4 +1,4 @@
-﻿import { useCallback, useMemo, type ReactNode } from 'react';
+import { useCallback, useMemo, type ReactNode } from 'react';
 import type {
   AutomationLane,
   CanonicalState,
