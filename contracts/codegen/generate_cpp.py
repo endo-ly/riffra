@@ -651,7 +651,9 @@ Overloaded(Visitors...) -> Overloaded<Visitors...>;
                 field_type = self.model.cpp_type(prop_schema, current)
                 lines.append(f"        {field_type} {cpp_identifier(prop_name)}{{}};")
             lines.append("    };")
-        lines.append(f"    std::variant<{', '.join(variant_types)}> value;")
+        lines.append(
+            f"    std::variant<{', '.join(variant_types)}> value = {variant_types[0]}{{}};"
+        )
         lines.append("};")
         return lines
 

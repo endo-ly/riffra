@@ -75,7 +75,7 @@ struct EffectOwner final {
         juce::String id{};
     };
     struct Master final {};
-    std::variant<Track, Bus, Master> value;
+    std::variant<Track, Bus, Master> value = Track{};
 };
 
 struct InstrumentPreviewNote final {
@@ -103,7 +103,7 @@ struct OfflineRenderEnvelope final {
         std::uint32_t protocolVersion{};
         OfflineRenderRequest request{};
     };
-    std::variant<RenderTimelineOffline> value;
+    std::variant<RenderTimelineOffline> value = RenderTimelineOffline{};
 };
 
 struct PluginParameterChoice final {
@@ -193,7 +193,7 @@ struct PluginScanMessage final {
     };
     std::variant<PluginScanResult, PluginScanError, PluginLoadTestResult, PluginSidechainCapability,
                  PluginParameters>
-        value;
+        value = PluginScanResult{};
 };
 
 struct ProbeMessage final {
@@ -211,7 +211,7 @@ struct ProbeMessage final {
         juce::String outputDevice{};
         std::vector<AudioChannelInfo> outputChannels{};
     };
-    std::variant<AudioDeviceProbe, DeviceChannels> value;
+    std::variant<AudioDeviceProbe, DeviceChannels> value = AudioDeviceProbe{};
 };
 
 struct RenderMessage final {
@@ -226,7 +226,7 @@ struct RenderMessage final {
         juce::String operation{};
         juce::var details{};
     };
-    std::variant<OfflineRenderComplete, Error> value;
+    std::variant<OfflineRenderComplete, Error> value = OfflineRenderComplete{};
 };
 
 enum class RuntimeLoadPhase {
@@ -439,7 +439,7 @@ struct SidecarCommand final {
         StopPreview, StopInstrumentPreview, OpenPluginAudition, OpenRig, CloseRig, OpenRigEditor,
         CloseRigEditor, StartTakeComparison, SwitchTakeComparisonVariant, StopTakeComparison,
         RecoverAudioDevice, SetAudioDriver, StartArrangeRecording, StopArrangeRecording>
-        value;
+        value = Status{};
 };
 
 struct SidecarCommandEnvelope final {
@@ -695,7 +695,7 @@ struct SidecarEvent final {
     std::variant<TimelineLoadProgress, Ready, AudioStatus, AudioMeters, TransportStatus,
                  RecordingComplete, PluginStateChanged, PluginStateFinal, PluginParameterChanged,
                  RigPluginStateChanged, RigPluginStateFinal, Fault>
-        value;
+        value = TimelineLoadProgress{};
 };
 
 struct WireDeviceCapabilities final {
@@ -793,7 +793,7 @@ struct SidecarResponse final {
     std::variant<AudioStatus, TransportAccepted, TimelineAck, TimelineIdleAck, MidiAck, MixAck,
                  DeviceAck, RigAck, DeviceStatus, DeviceParameters, DevicePrograms, PluginState,
                  DeviceProgramChanged>
-        value;
+        value = AudioStatus{};
 };
 
 struct SidecarMessage final {
@@ -808,7 +808,7 @@ struct SidecarMessage final {
     struct Event final {
         SidecarEvent event{};
     };
-    std::variant<Response, Error, Event> value;
+    std::variant<Response, Error, Event> value = Response{};
 };
 
 [[nodiscard]] bool decodeAudioAccessMode(const juce::var& value, const juce::String& path,

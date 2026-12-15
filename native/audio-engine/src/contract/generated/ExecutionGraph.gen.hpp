@@ -49,7 +49,7 @@ struct AutomationTarget final {
         juce::String parameterId{};
     };
     std::variant<TrackMix, BusMix, MasterGain, SendLevel, SidechainSendLevel, DeviceParameter>
-        value;
+        value = TrackMix{};
 };
 
 struct CaptureTarget final {
@@ -60,7 +60,7 @@ struct CaptureTarget final {
         juce::String id{};
     };
     struct Master final {};
-    std::variant<Track, Bus, Master> value;
+    std::variant<Track, Bus, Master> value = Track{};
 };
 
 using ClipId = juce::String;
@@ -123,7 +123,7 @@ struct InternalEffectType final {
     struct Chorus final {};
     std::variant<Eq, Compressor, Utility, TransientShaper, Filter, Delay, Phaser, Flanger, Clipper,
                  Saturator, Bitcrusher, Reverb, Chorus>
-        value;
+        value = Eq{};
 };
 
 struct GraphEffectDevice final {
@@ -138,7 +138,7 @@ struct GraphEffectDevice final {
         bool bypassed{};
         std::vector<double> parameterValues{};
     };
-    std::variant<Vst3, Internal> value;
+    std::variant<Vst3, Internal> value = Vst3{};
 };
 
 enum class MixBusKind { group, return_ };
@@ -228,7 +228,7 @@ struct PlayableNotes final {
     struct Set final {
         std::vector<std::uint8_t> notes{};
     };
-    std::variant<Range, Set> value;
+    std::variant<Range, Set> value = Range{};
 };
 
 struct InstrumentMidiSettings final {
@@ -251,7 +251,7 @@ struct GraphInstrument final {
         juce::String definitionBaseDir{};
         InstrumentMidiSettings midi{};
     };
-    std::variant<Vst3, Internal> value;
+    std::variant<Vst3, Internal> value = Vst3{};
 };
 
 enum class GraphMidiEventKind { controlChange, pitchBend, channelPressure };
@@ -308,7 +308,7 @@ struct InstrumentControlEventKind final {
     };
     std::variant<SustainPedal, PitchBend, ModWheel, Aftertouch, ParameterChange, ParameterRamp,
                  KeySwitch, ControlChange>
-        value;
+        value = SustainPedal{};
 };
 
 using TimelineTick = std::uint64_t;
@@ -410,7 +410,7 @@ struct OfflineRenderOutput final {
     struct Capture final {
         std::vector<OfflineCaptureOutput> outputs{};
     };
-    std::variant<Mixdown, Stems, Capture> value;
+    std::variant<Mixdown, Stems, Capture> value = Mixdown{};
 };
 
 enum class RenderMode { offline, realtime };
