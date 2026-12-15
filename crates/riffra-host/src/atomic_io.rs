@@ -72,6 +72,11 @@ pub fn now_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+/// Generates a new unique identifier.
+pub fn new_instance_id() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
 /// Starts building a [`Command`] for a bundled sidecar process.
 ///
 /// Windows gives every console-subsystem child of a GUI-subsystem parent its

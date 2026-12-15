@@ -477,6 +477,7 @@ pub fn open_library(data_root: &Path) -> Result<Connection, String> {
 /// Persisted library preferences and memberships of one instrument.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct InstrumentPreferences {
+    /// Whether the instrument is marked as a favorite.
     pub favorite: bool,
     pub category_override: Option<String>,
     pub user_tags: Vec<String>,
@@ -615,8 +616,9 @@ pub fn all_instrument_preferences(
         .map_err(|error| format!("instrument preference could not be read: {error}"))?;
     drop(statement);
     for id in extra {
-        out.entry(id.clone())
-            .or_insert_with(|| preferences_for(&connection, &id).unwrap_or_default());
+        if !out.contains_key(&id) {
+            out.insert(id.clone(), preferences_for(&connection, &id)?);
+        }
     }
     Ok(out)
 }

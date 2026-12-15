@@ -25,7 +25,9 @@ pub use asset::{
     render_asset_location_owners, resolve_audio_path, resolve_content_location,
     resolve_content_locations, stage_audio_import, update_metadata,
 };
-pub use atomic_io::{now_ms, rename_without_replace, replace_file, sidecar_command, write_atomic};
+pub use atomic_io::{
+    new_instance_id, now_ms, rename_without_replace, replace_file, sidecar_command, write_atomic,
+};
 pub use audio_file::{WavMetadata, parse_wav, read_wav_metadata, read_wav_structure};
 pub use data_root::DataRootLease;
 pub use library::{InstrumentCollection, LibraryAsset};

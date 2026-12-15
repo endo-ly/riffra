@@ -6,10 +6,6 @@
 
 pub mod output;
 pub mod params;
-pub fn new_id() -> String {
-    uuid::Uuid::now_v7().to_string()
-}
-
 pub mod score;
 pub mod score_yaml;
 

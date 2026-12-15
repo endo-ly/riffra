@@ -848,7 +848,7 @@ fn stage(
     std::fs::create_dir_all(parent).map_err(|error| {
         ExportError::new(format!("could not create {}: {error}", parent.display()))
     })?;
-    let staging = parent.join(format!(".riffra-export-{}", crate::new_id()));
+    let staging = parent.join(format!(".riffra-export-{}", riffra_host::new_instance_id()));
     std::fs::create_dir(&staging).map_err(|error| {
         ExportError::new(format!("could not create {}: {error}", staging.display()))
     })?;
@@ -1042,8 +1042,10 @@ mod tests {
     }
 
     fn root(name: &str) -> TempRoot {
-        let root =
-            std::env::temp_dir().join(format!("riffra-score-export-{name}-{}", crate::new_id()));
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-export-{name}-{}",
+            riffra_host::new_instance_id()
+        ));
         std::fs::create_dir_all(&root).unwrap();
         TempRoot(root)
     }
