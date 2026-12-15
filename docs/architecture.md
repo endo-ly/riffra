@@ -82,17 +82,25 @@ flowchart TD
     RUN --> HOSTC["riffra-host<br/>OS境界・保存"]
     RUN --> CTRL["riffra-control<br/>Host間の接続"]
     RUN --> CORE["riffra-core<br/>ドメイン・規則"]
+    RUN --> CAT["riffra-catalog<br/>外部リソースのカタログ"]
+    RUN --> SCORE["riffra-score<br/>Score言語とYAML変換"]
+    SCORE --> CAT
+    SCORE --> HOSTC
+    CAT --> HOSTC
     HOSTC --> CORE
+    SCORE --> CORE
 ```
 
-| クレート       | 責務                                                                                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| riffra-core    | ドメインとアプリケーションの規則。正準モデル(曲の中身と作業状態)、編集の手順、検証と正準化、1 Projectの正準状態と履歴(AppCore)。プラットフォームに依存しない |
-| riffra-host    | OS境界。DataRootの所有と排他(DataRootLease)、Projectの保存(版・作業状態・履歴)、素材の管理、可搬形式(`.riffra`)、WAVとMIDIファイルの読み取り                 |
-| riffra-control | 起動中のHostへの接続基盤。Hostの名乗りと接続先情報、一覧(Registry)、パイプ/ソケット上の要求・応答とイベントの流れ                                            |
-| riffra-runtime | Host本体。Control Commandの表と実行、正準コミット、実行グラフの投影と調停、サイドカーの起動と通信、録音・レンダー・スキャンのジョブ、ライブラリ索引          |
-| riffra-desktop | Tauriシェル。WebViewとHostの接続(Embedded / Attached)、命令の窓口、イベントの橋渡し                                                                          |
-| riffra-cli     | Standalone編集、`riffra serve`、Attached接続、対話モード                                                                                                     |
+| クレート       | 責務                                                                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| riffra-core    | ドメインとアプリケーションの規則。正準モデル(曲の中身と作業状態)、編集の手順、検証と正準化、1 Projectの正準状態と履歴(AppCore)。プラットフォームに依存しない                         |
+| riffra-host    | OS境界。DataRootの所有と排他(DataRootLease)、Projectの保存(版・作業状態・履歴)、素材の管理、可搬形式(`.riffra`)、WAVとMIDIファイルの読み取り、ライブラリ索引と録音リポジトリの永続化 |
+| riffra-catalog | 外部・同梱リソースのカタログ。VST3プラグインのスキャン結果と検証、プラグイン状態ドキュメント、内蔵楽器とユーザー楽器の定義解決。Riffra自身が作るデータは持たない                     |
+| riffra-score   | Score YAML言語のコンパイラと双方向変換。Score文書の解析・展開、正準状態との相互変換とsong folderの入出力。仕様はscore-yaml.mdが定める                                                |
+| riffra-control | 起動中のHostへの接続基盤。Hostの名乗りと接続先情報、一覧(Registry)、パイプ/ソケット上の要求・応答とイベントの流れ                                                                    |
+| riffra-runtime | Host本体。Control Commandの表と実行、正準コミット、実行グラフの投影と調停、サイドカーの起動と通信、録音・レンダー・スキャンのジョブ                                                  |
+| riffra-desktop | Tauriシェル。WebViewとHostの接続(Embedded / Attached)、命令の窓口、イベントの橋渡し                                                                                                  |
+| riffra-cli     | Standalone編集、`riffra serve`、Attached接続、対話モード                                                                                                                             |
 
 フロントエンドは、機能の状態と操作を feature にまとめ、機能に属さない契約や部品を共通領域へ置く。
 型と純粋なドメイン関数は React や Tauri から独立した `model/` に置き、Native API の境界や結合テスト基盤とは分ける。

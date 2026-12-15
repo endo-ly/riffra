@@ -1,4 +1,4 @@
-use super::ports::ProjectionDriver;
+use super::ProjectionDriver;
 use super::projection_machine::{CanonicalSubmit, Effect, Input, Machine, ProjectionOperation};
 use super::{PROJECTION_IDLE_POLL_INTERVAL, RuntimeError, is_retryable_native_kind, now_ms};
 use crate::api::output::RuntimeProjectionStatus;

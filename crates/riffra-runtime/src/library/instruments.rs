@@ -1,43 +1,15 @@
+//! Instrument library assembly: catalog summaries merged with persisted
+//! preferences and collection memberships stored in `riffra-host`.
+
 use crate::api::output::{InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin};
 use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
-use riffra_host::now_ms;
-use rusqlite::{Connection, OptionalExtension, params};
+use riffra_host::library::InstrumentPreferences;
 use std::collections::HashSet;
 use std::path::Path;
 
 const BUILT_IN_ID_PREFIX: &str = "builtin:";
 /// Where a User Instrument is filed when its category is not one the built-in catalog uses.
 const OTHER_CATEGORY: &str = "Other";
-
-/// Creates the instrument preference tables in the shared library database.
-pub(crate) fn ensure_schema(connection: &Connection) -> Result<(), String> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS instrument_preferences (
-                 instrument_id TEXT PRIMARY KEY,
-                 favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
-                 category_override TEXT,
-                 updated_at_ms INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS instrument_user_tags (
-                 instrument_id TEXT NOT NULL,
-                 tag TEXT NOT NULL COLLATE NOCASE,
-                 PRIMARY KEY (instrument_id, tag)
-             );
-             CREATE TABLE IF NOT EXISTS instrument_collections (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                 created_at_ms INTEGER NOT NULL,
-                 updated_at_ms INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS instrument_collection_items (
-                 collection_id INTEGER NOT NULL,
-                 instrument_id TEXT NOT NULL,
-                 PRIMARY KEY (collection_id, instrument_id)
-             );",
-        )
-        .map_err(|error| format!("instrument library schema could not be prepared: {error}"))
-}
 
 /// Lists the categories instruments are filed under: those Sonalloy's built-in
 /// catalog uses, in catalog order, then `Other` for anything else.
@@ -68,16 +40,18 @@ pub fn list(
     data_root: &Path,
     catalog: &BuiltInInstrumentCatalog,
 ) -> Result<Vec<InstrumentLibraryItem>, String> {
-    let connection = super::open(data_root)?;
+    let all = riffra_host::library::all_instrument_preferences(data_root)?;
+    let empty = InstrumentPreferences::default();
     let mut items = catalog
         .summaries()
         .into_iter()
         .map(|summary| {
-            read_item(
-                &connection,
+            read_item_with_preferences(
                 data_root,
                 catalog,
                 &format!("{BUILT_IN_ID_PREFIX}{}", summary.id),
+                all.get(&format!("{BUILT_IN_ID_PREFIX}{}", summary.id))
+                    .unwrap_or(&empty),
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -94,7 +68,17 @@ pub fn list(
                     None
                 }
             })
-            .map(|instrument| read_user_item(&connection, &categories, instrument))
+            .map(|instrument| {
+                let prefs = all
+                    .get(&instrument.manifest.instrument_id)
+                    .cloned()
+                    .unwrap_or_default();
+                Ok::<InstrumentLibraryItem, String>(read_user_item_with_preferences(
+                    instrument,
+                    &categories,
+                    &prefs,
+                ))
+            })
             .collect::<Result<Vec<_>, _>>()?,
     );
     Ok(items)
@@ -106,8 +90,7 @@ pub fn get(
     catalog: &BuiltInInstrumentCatalog,
     instrument_id: &str,
 ) -> Result<InstrumentLibraryItem, String> {
-    let connection = super::open(data_root)?;
-    read_item(&connection, data_root, catalog, instrument_id)
+    read_item(data_root, catalog, instrument_id)
 }
 
 /// Sets the favorite flag for a catalog-backed instrument.
@@ -118,18 +101,8 @@ pub fn set_favorite(
     favorite: bool,
 ) -> Result<InstrumentLibraryItem, String> {
     resolve_library_id(data_root, catalog, instrument_id)?;
-    let connection = super::open(data_root)?;
-    connection
-        .execute(
-            "INSERT INTO instrument_preferences (instrument_id, favorite, updated_at_ms)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(instrument_id) DO UPDATE SET
-                 favorite = excluded.favorite,
-                 updated_at_ms = excluded.updated_at_ms",
-            params![instrument_id, i64::from(favorite), now_ms() as i64],
-        )
-        .map_err(|error| format!("instrument favorite could not be saved: {error}"))?;
-    read_item(&connection, data_root, catalog, instrument_id)
+    riffra_host::library::set_instrument_favorite(data_root, instrument_id, favorite)?;
+    read_item(data_root, catalog, instrument_id)
 }
 
 /// Files a User Instrument under a category, or restores the category its
@@ -151,18 +124,8 @@ pub fn set_category_override(
             })
         })
         .transpose()?;
-    let connection = super::open(data_root)?;
-    connection
-        .execute(
-            "INSERT INTO instrument_preferences (instrument_id, category_override, updated_at_ms)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT(instrument_id) DO UPDATE SET
-                 category_override = excluded.category_override,
-                 updated_at_ms = excluded.updated_at_ms",
-            params![instrument_id, category, now_ms() as i64],
-        )
-        .map_err(|error| format!("instrument category could not be saved: {error}"))?;
-    read_item(&connection, data_root, catalog, instrument_id)
+    riffra_host::library::set_instrument_category_override(data_root, instrument_id, category)?;
+    read_item(data_root, catalog, instrument_id)
 }
 
 /// Replaces user tags for an instrument after validating and deduplicating them.
@@ -174,66 +137,18 @@ pub fn set_user_tags(
 ) -> Result<InstrumentLibraryItem, String> {
     resolve_library_id(data_root, catalog, instrument_id)?;
     let tags = normalize_user_tags(tags)?;
-    let mut connection = super::open(data_root)?;
-    let transaction = connection
-        .transaction()
-        .map_err(|error| format!("instrument tags transaction could not start: {error}"))?;
-    transaction
-        .execute(
-            "DELETE FROM instrument_user_tags WHERE instrument_id = ?1",
-            params![instrument_id],
-        )
-        .map_err(|error| format!("instrument tags could not be replaced: {error}"))?;
-    for tag in &tags {
-        transaction
-            .execute(
-                "INSERT INTO instrument_user_tags (instrument_id, tag) VALUES (?1, ?2)",
-                params![instrument_id, tag],
-            )
-            .map_err(|error| format!("instrument tag could not be saved: {error}"))?;
-    }
-    transaction
-        .commit()
-        .map_err(|error| format!("instrument tags could not be committed: {error}"))?;
-    read_item(&connection, data_root, catalog, instrument_id)
+    riffra_host::library::set_instrument_user_tags(data_root, instrument_id, &tags)?;
+    read_item(data_root, catalog, instrument_id)
 }
 
 /// Lists collections in stable case-insensitive name order.
 pub fn list_collections(data_root: &Path) -> Result<Vec<InstrumentCollection>, String> {
-    let connection = super::open(data_root)?;
-    let mut statement = connection
-        .prepare(
-            "SELECT id, name
-             FROM instrument_collections
-             ORDER BY name COLLATE NOCASE, id",
-        )
-        .map_err(|error| format!("instrument collections query could not be prepared: {error}"))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok(InstrumentCollection {
-                id: row.get(0)?,
-                name: row.get(1)?,
-            })
-        })
-        .map_err(|error| format!("instrument collections query failed: {error}"))?;
-    rows.map(|row| row.map_err(|error| format!("instrument collection could not be read: {error}")))
-        .collect()
+    riffra_host::library::list_instrument_collections(data_root)
 }
 
 /// Creates a collection and returns its persisted identity.
 pub fn create_collection(data_root: &Path, name: String) -> Result<InstrumentCollection, String> {
-    let name = normalize_collection_name(name)?;
-    let connection = super::open(data_root)?;
-    let timestamp = now_ms() as i64;
-    connection
-        .execute(
-            "INSERT INTO instrument_collections (name, created_at_ms, updated_at_ms)
-             VALUES (?1, ?2, ?2)",
-            params![name, timestamp],
-        )
-        .map_err(|error| map_collection_write_error("create", error))?;
-    let id = connection.last_insert_rowid();
-    Ok(InstrumentCollection { id, name })
+    riffra_host::library::create_instrument_collection(data_root, name)
 }
 
 /// Renames an existing collection.
@@ -242,46 +157,12 @@ pub fn rename_collection(
     id: i64,
     name: String,
 ) -> Result<InstrumentCollection, String> {
-    let name = normalize_collection_name(name)?;
-    let connection = super::open(data_root)?;
-    let changed = connection
-        .execute(
-            "UPDATE instrument_collections SET name = ?1, updated_at_ms = ?2 WHERE id = ?3",
-            params![name, now_ms() as i64, id],
-        )
-        .map_err(|error| map_collection_write_error("rename", error))?;
-    if changed == 0 {
-        return Err("instrument collection was not found".into());
-    }
-    Ok(InstrumentCollection { id, name })
+    riffra_host::library::rename_instrument_collection(data_root, id, name)
 }
 
 /// Deletes a collection and its membership rows atomically.
 pub fn delete_collection(data_root: &Path, id: i64) -> Result<(), String> {
-    let mut connection = super::open(data_root)?;
-    let transaction = connection.transaction().map_err(|error| {
-        format!("instrument collection delete transaction could not start: {error}")
-    })?;
-    transaction
-        .execute(
-            "DELETE FROM instrument_collection_items WHERE collection_id = ?1",
-            params![id],
-        )
-        .map_err(|error| {
-            format!("instrument collection memberships could not be deleted: {error}")
-        })?;
-    let changed = transaction
-        .execute(
-            "DELETE FROM instrument_collections WHERE id = ?1",
-            params![id],
-        )
-        .map_err(|error| format!("instrument collection could not be deleted: {error}"))?;
-    if changed == 0 {
-        return Err("instrument collection was not found".into());
-    }
-    transaction
-        .commit()
-        .map_err(|error| format!("instrument collection delete could not be committed: {error}"))
+    riffra_host::library::delete_instrument_collection(data_root, id)
 }
 
 /// Adds or removes an instrument from a collection.
@@ -293,40 +174,13 @@ pub fn set_collection_membership(
     included: bool,
 ) -> Result<InstrumentLibraryItem, String> {
     resolve_library_id(data_root, catalog, instrument_id)?;
-    let connection = super::open(data_root)?;
-    let exists: Option<i64> = connection
-        .query_row(
-            "SELECT id FROM instrument_collections WHERE id = ?1",
-            params![collection_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|error| format!("instrument collection could not be checked: {error}"))?;
-    if exists.is_none() {
-        return Err("instrument collection was not found".into());
-    }
-    if included {
-        connection
-            .execute(
-                "INSERT INTO instrument_collection_items (collection_id, instrument_id)
-                 VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-                params![collection_id, instrument_id],
-            )
-            .map_err(|error| {
-                format!("instrument collection membership could not be saved: {error}")
-            })?;
-    } else {
-        connection
-            .execute(
-                "DELETE FROM instrument_collection_items
-                 WHERE collection_id = ?1 AND instrument_id = ?2",
-                params![collection_id, instrument_id],
-            )
-            .map_err(|error| {
-                format!("instrument collection membership could not be removed: {error}")
-            })?;
-    }
-    read_item(&connection, data_root, catalog, instrument_id)
+    riffra_host::library::set_instrument_collection_membership(
+        data_root,
+        collection_id,
+        instrument_id,
+        included,
+    )?;
+    read_item(data_root, catalog, instrument_id)
 }
 
 fn resolve_library_id(
@@ -353,19 +207,25 @@ fn resolve_library_id(
 }
 
 fn read_item(
-    connection: &Connection,
     data_root: &Path,
     catalog: &BuiltInInstrumentCatalog,
     instrument_id: &str,
 ) -> Result<InstrumentLibraryItem, String> {
-    let (favorite, category_override) = read_preferences(connection, instrument_id)?;
-    let user_tags = read_user_tags(connection, instrument_id)?;
-    let collection_ids = read_collection_ids(connection, instrument_id)?;
+    let prefs = riffra_host::library::instrument_preferences_for(data_root, instrument_id)?;
+    read_item_with_preferences(data_root, catalog, instrument_id, &prefs)
+}
+
+fn read_item_with_preferences(
+    data_root: &Path,
+    catalog: &BuiltInInstrumentCatalog,
+    instrument_id: &str,
+    prefs: &InstrumentPreferences,
+) -> Result<InstrumentLibraryItem, String> {
     if let Some(preset_id) = instrument_id.strip_prefix(BUILT_IN_ID_PREFIX) {
         let definition = catalog
             .resolve(preset_id)
             .map_err(|error| error.to_string())?;
-        let tags = merge_tags(&definition.summary.tags, &user_tags);
+        let tags = merge_tags(&definition.summary.tags, &prefs.user_tags);
         return Ok(InstrumentLibraryItem {
             id: instrument_id.to_owned(),
             preset_id: Some(definition.summary.id.clone()),
@@ -376,10 +236,10 @@ fn read_item(
             default_category: definition.summary.category.clone(),
             category: definition.summary.category.clone(),
             default_tags: definition.summary.tags.clone(),
-            user_tags,
+            user_tags: prefs.user_tags.clone(),
             tags,
-            favorite,
-            collection_ids,
+            favorite: prefs.favorite,
+            collection_ids: prefs.collection_ids.clone(),
             recommended_range: Some(definition.summary.recommended_range.clone()),
             preview: Some(definition.summary.preview.clone()),
         });
@@ -390,32 +250,10 @@ fn read_item(
         return Ok(read_user_item_with_preferences(
             instrument,
             &categories(catalog),
-            favorite,
-            category_override,
-            user_tags,
-            collection_ids,
+            prefs,
         ));
     }
     Err(format!("invalid instrument library id: {instrument_id}"))
-}
-
-fn read_user_item(
-    connection: &Connection,
-    categories: &[String],
-    instrument: crate::instrument::ResolvedUserInstrument,
-) -> Result<InstrumentLibraryItem, String> {
-    let instrument_id = instrument.manifest.instrument_id.clone();
-    let (favorite, category_override) = read_preferences(connection, &instrument_id)?;
-    let user_tags = read_user_tags(connection, &instrument_id)?;
-    let collection_ids = read_collection_ids(connection, &instrument_id)?;
-    Ok(read_user_item_with_preferences(
-        instrument,
-        categories,
-        favorite,
-        category_override,
-        user_tags,
-        collection_ids,
-    ))
 }
 
 /// Files a User Instrument under its chosen category, else the category its
@@ -424,19 +262,18 @@ fn read_user_item(
 fn read_user_item_with_preferences(
     instrument: crate::instrument::ResolvedUserInstrument,
     categories: &[String],
-    favorite: bool,
-    category_override: Option<String>,
-    user_tags: Vec<String>,
-    collection_ids: Vec<i64>,
+    prefs: &InstrumentPreferences,
 ) -> InstrumentLibraryItem {
-    let tags = merge_tags(&instrument.tags, &user_tags);
+    let tags = merge_tags(&instrument.tags, &prefs.user_tags);
     let default_category = instrument
         .category
         .as_deref()
         .and_then(|declared| matching_category(categories, declared))
         .unwrap_or_else(|| OTHER_CATEGORY.into());
-    let category = category_override
-        .and_then(|chosen| matching_category(categories, &chosen))
+    let category = prefs
+        .category_override
+        .as_deref()
+        .and_then(|chosen| matching_category(categories, chosen))
         .unwrap_or_else(|| default_category.clone());
     InstrumentLibraryItem {
         id: instrument.manifest.instrument_id,
@@ -449,61 +286,12 @@ fn read_user_item_with_preferences(
         category,
         default_tags: instrument.tags.clone(),
         tags,
-        user_tags,
-        favorite,
-        collection_ids,
+        user_tags: prefs.user_tags.clone(),
+        favorite: prefs.favorite,
+        collection_ids: prefs.collection_ids.clone(),
         recommended_range: instrument.recommended_range,
         preview: instrument.preview,
     }
-}
-
-fn read_preferences(
-    connection: &Connection,
-    instrument_id: &str,
-) -> Result<(bool, Option<String>), String> {
-    let preferences = connection
-        .query_row(
-            "SELECT favorite, category_override
-             FROM instrument_preferences WHERE instrument_id = ?1",
-            params![instrument_id],
-            |row| {
-                let favorite: i64 = row.get(0)?;
-                Ok((favorite != 0, row.get::<_, Option<String>>(1)?))
-            },
-        )
-        .optional()
-        .map_err(|error| format!("instrument preferences could not be read: {error}"))?;
-    Ok(preferences.unwrap_or((false, None)))
-}
-
-fn read_user_tags(connection: &Connection, instrument_id: &str) -> Result<Vec<String>, String> {
-    let mut statement = connection
-        .prepare(
-            "SELECT tag FROM instrument_user_tags
-             WHERE instrument_id = ?1 ORDER BY tag COLLATE NOCASE",
-        )
-        .map_err(|error| format!("instrument tags query could not be prepared: {error}"))?;
-    let rows = statement
-        .query_map(params![instrument_id], |row| row.get(0))
-        .map_err(|error| format!("instrument tags query failed: {error}"))?;
-    rows.map(|row| row.map_err(|error| format!("instrument tag could not be read: {error}")))
-        .collect()
-}
-
-fn read_collection_ids(connection: &Connection, instrument_id: &str) -> Result<Vec<i64>, String> {
-    let mut statement = connection
-        .prepare(
-            "SELECT collection_id FROM instrument_collection_items
-             WHERE instrument_id = ?1 ORDER BY collection_id",
-        )
-        .map_err(|error| format!("instrument collection query could not be prepared: {error}"))?;
-    let rows = statement
-        .query_map(params![instrument_id], |row| row.get(0))
-        .map_err(|error| format!("instrument collection query failed: {error}"))?;
-    rows.map(|row| {
-        row.map_err(|error| format!("instrument collection membership could not be read: {error}"))
-    })
-    .collect()
 }
 
 fn merge_tags(default_tags: &[String], user_tags: &[String]) -> Vec<String> {
@@ -532,12 +320,6 @@ fn normalize_user_tags(tags: Vec<String>) -> Result<Vec<String>, String> {
     Ok(normalized)
 }
 
-fn normalize_collection_name(name: String) -> Result<String, String> {
-    let name = name.trim().to_owned();
-    validate_text(&name, 96, "instrument collection name")?;
-    Ok(name)
-}
-
 fn validate_text(value: &str, max_chars: usize, label: &str) -> Result<(), String> {
     if value.is_empty() || value.chars().count() > max_chars {
         return Err(format!("{label} must contain 1 to {max_chars} characters"));
@@ -548,19 +330,13 @@ fn validate_text(value: &str, max_chars: usize, label: &str) -> Result<(), Strin
     Ok(())
 }
 
-fn map_collection_write_error(operation: &str, error: rusqlite::Error) -> String {
-    if error.to_string().to_lowercase().contains("unique") {
-        return "instrument collection name is already in use".into();
-    }
-    format!("instrument collection could not {operation}: {error}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::instrument::BuiltInInstrumentCatalog;
     use crate::library::open;
     use riffra_control::new_instance_id;
+    use rusqlite::params;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 

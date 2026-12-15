@@ -191,7 +191,7 @@ impl RenderWorker {
         let encoded = serde_json::to_vec(&payload).map_err(RenderWorkerError::Encode)?;
         tracing::info!("starting offline render worker");
         let mut child = ChildGuard::new(
-            crate::process::sidecar_command(&self.executable)
+            riffra_host::sidecar_command(&self.executable)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())

@@ -1,7 +1,8 @@
 pub(crate) mod application;
 pub(crate) mod materialize;
-pub(crate) mod model;
-mod repository;
+pub(crate) mod repository {
+    pub use riffra_host::recording::*;
+}
 
 pub use application::{
     RecordingContext, archive_recording, delete_recording, detect_duplicate_recordings,

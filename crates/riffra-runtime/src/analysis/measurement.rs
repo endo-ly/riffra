@@ -1,11 +1,12 @@
 //! Shared streaming PCM and FFmpeg measurements of existing WAVs.
-use super::ffmpeg::run;
 use crate::api::output::{AnalysisSectionMeasurement, BandLevels, RangeLoudness, RangePeak};
 use crate::api::{
     output::{AnalysisMeasuredSource, LoudnessMeasurement, LoudnessReadout, MeasurementState},
     params::MeasurementRange,
 };
 use serde_json::Value;
+use std::process::Stdio;
+use std::time::Duration;
 use std::{
     fs,
     path::Path,
@@ -341,7 +342,7 @@ pub(crate) fn measure(
         ranges,
         cancelled,
         |filter, sample_rate, directory, log_level| {
-            run(
+            run_ffmpeg(
                 input,
                 None,
                 filter,
@@ -461,7 +462,7 @@ pub(crate) fn loudnorm(
     directory: &Path,
     cancelled: Option<&AtomicBool>,
 ) -> Result<Value, String> {
-    let text = run(
+    let text = run_ffmpeg(
         input,
         output,
         filter,
@@ -503,6 +504,70 @@ pub(crate) fn measurement(report: &Value) -> Result<LoudnessMeasurement, String>
         true_peak_db: number(report, "input_tp")?,
         loudness_range_lu: number(report, "input_lra")?,
     })
+}
+
+pub(crate) fn run_ffmpeg(
+    input: &Path,
+    output: Option<&Path>,
+    filter: &str,
+    sample_rate: u32,
+    directory: &Path,
+    cancelled: Option<&AtomicBool>,
+    log_level: &str,
+) -> Result<String, String> {
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err("audio processing was cancelled".into());
+    }
+    let log = directory.join("ffmpeg.log");
+    let stderr = fs::File::create(&log)
+        .map_err(|error| format!("ffmpeg log could not be created: {error}"))?;
+    let mut command = riffra_host::sidecar_command("ffmpeg");
+    command
+        .args([
+            "-hide_banner",
+            "-nostdin",
+            "-y",
+            "-loglevel",
+            log_level,
+            "-i",
+        ])
+        .arg(input)
+        .args(["-af", filter]);
+    if let Some(output) = output {
+        command
+            .args(["-ar", &sample_rate.to_string(), "-c:a", "pcm_f32le"])
+            .arg(output);
+    } else {
+        command.args(["-f", "null", "-"]);
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(stderr)
+        .spawn()
+        .map_err(|error| format!("ffmpeg processing could not start: {error}"))?;
+    let status = loop {
+        if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("audio processing was cancelled".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("ffmpeg processing could not be monitored: {error}"));
+            }
+        }
+    };
+    let text = fs::read_to_string(log)
+        .map_err(|error| format!("ffmpeg log could not be read: {error}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg processing failed: {}", text.trim()));
+    }
+    Ok(text)
 }
 
 #[cfg(test)]

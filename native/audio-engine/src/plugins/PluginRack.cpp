@@ -67,6 +67,21 @@ std::uint64_t PluginRack::PendingMidi::droppedEvents() const noexcept {
     return messages.droppedPushes() + droppedEventsCount.load(std::memory_order_acquire);
 }
 
+namespace {
+
+bool descriptionMatchesIdentifier(const juce::PluginDescription& description,
+                                  const juce::String& identifier) {
+    if (description.matchesIdentifierString(identifier)) return true;
+    if (!identifier.startsWith(description.pluginFormatName + "-" + description.name + "-"))
+        return false;
+    const auto endsWithUid = [&identifier](const int uid) {
+        return identifier.endsWithIgnoreCase("-" + juce::String::toHexString(uid));
+    };
+    return endsWithUid(description.uniqueId) || endsWithUid(description.deprecatedUid);
+}
+
+}  // namespace
+
 std::optional<juce::PluginDescription> selectPluginComponent(
     const juce::OwnedArray<juce::PluginDescription>& descriptions, const juce::String& identifier) {
     std::optional<juce::PluginDescription> selected;
@@ -74,7 +89,7 @@ std::optional<juce::PluginDescription> selectPluginComponent(
         if (description == nullptr) continue;
         const auto matches = identifier.isEmpty()
                                  ? !selected.has_value()
-                                 : description->matchesIdentifierString(identifier);
+                                 : descriptionMatchesIdentifier(*description, identifier);
         if (matches && !selected.has_value()) selected = *description;
     }
     return selected;
@@ -145,7 +160,8 @@ public:
         const auto matches = [&](const PluginDescriptionCacheEntry& entry) {
             return entry.path == path && entry.lastModificationTime == lastModificationTime &&
                    entry.fileSize == fileSize &&
-                   (identifier.isEmpty() || entry.identifier == identifier);
+                   (identifier.isEmpty() || entry.identifier == identifier ||
+                    descriptionMatchesIdentifier(entry.description, identifier));
         };
         {
             const juce::ScopedLock guard(lock);

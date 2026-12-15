@@ -2,8 +2,8 @@
 
 use crate::RuntimeDriver;
 use crate::execution::project_session;
+use crate::session::adapter::AdapterError;
 use crate::session::context::SessionContext;
-use crate::session::error::AdapterError;
 use riffra_core::{CreativeSession, WorkState};
 use std::sync::Arc;
 

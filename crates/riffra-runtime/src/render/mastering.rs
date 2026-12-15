@@ -4,7 +4,7 @@
 //! verifies integrated loudness and true peak before replacing the output.
 
 use super::sections::SectionPlan;
-use crate::analysis::ffmpeg::run;
+use crate::analysis::measurement::run_ffmpeg;
 use crate::analysis::measurement::{TemporaryDirectory, loudnorm, measurement};
 use crate::api::output::{AudioMeasurements, LoudnessReadout, MasteringDeviation, MasteringReport};
 use riffra_core::LoudnessMastering;
@@ -53,7 +53,7 @@ pub(super) fn master(
         let filter = format!(
             "volume={gain_db}dB:precision=double,aresample={oversampled_rate},alimiter=limit={limit}:attack=5:release=50:level=0:latency=1,aresample={sample_rate}"
         );
-        run(
+        run_ffmpeg(
             input,
             Some(&normalized),
             &filter,
@@ -75,7 +75,7 @@ pub(super) fn master(
         if output.true_peak_db >= target.true_peak_db {
             // loudnorm reports hundredths of a decibel; reserve one quantum.
             correction_db = output.true_peak_db - target.true_peak_db + 0.01;
-            run(
+            run_ffmpeg(
                 &normalized,
                 Some(&corrected),
                 &volume_filter(-correction_db),

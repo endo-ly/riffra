@@ -77,12 +77,39 @@ but those changes must flow back to Rust if they are to become part of the Proje
     - 無能なAI Agentはとにかくゴミみたいな意味のないテストケースを量産してそれだけで満足する。テストは追加だけでなく、既存で満たせないか、既存に統合できないかを考える。テスト削除の判断基準は「このテストを削除した場合、どのような現実的な不具合を見逃すのか」
   - Rustのunit testは対象実装と同じsource file内に置き、別moduleやtest fileへ集約しない
 - その他ルール
+  - コードコメント: 基本書かなくてよい。核としても、そのプログラム言語で一般的に書くとよいとされるコメントのみ
   - Logging: `tracing` を使用、機密情報禁止
   - Error: `thiserror` で構造化、`Display` は lower-case
   - Doc: public item に doc comment、`# Errors` / `# Panics` / `# Safety`
   - Commit: Conventional Commits
   - PR: ドラフトにしない
   - 現状の変更差分を確認せずにgit checkoutで履歴を戻すことは禁止。ユーザーが意図的に残している差分がある可能性があるため。
+
+#### 壊れない構造にするために
+
+1. 単一正本と完全網羅（SSOT & Exhaustiveness）
+   - 同じ意味の状態を2つのフィールドや2つの層へ二重保持しない。派生状態は常に正本から導出する。
+   - 境界DTO・IPC型は100%生成（`ts-rs` / `contracts`）で統一し、手書き定義の混在を禁止する。
+   - `enum` の分岐に安易な `_ =>` を使わない。バリアント追加時にコンパイルエラーで漏れを検知させるため、共通アクセサ（`id()` / `state()` 等）を正本型側に集約する。
+
+2. 誤用不能な API（Make Illegal States Unrepresentable）
+   - 「ロック保持必須」「tick 0 基準」「解放前に使う」などの前提をコメントや規約に頼らず、型と引数（`&mut ProjectWriter`, `std::shared_ptr`, `(start_tick, end_tick)` 対など）で強制する。
+   - 安全な新APIを導入したら、危険な旧API（生ポインタ返却など）は同じ変更で必ず削除する。並存は禁止。
+
+3. 資源管理と終了順序の対称性（RAII & Reverse Teardown）
+   - 子プロセス・一時ファイル・イベント購読・ロックは必ず RAII / Drop ガードで管理し、途中の早期 return（`?`）でリークさせない。
+   - 終了処理は必ず「新規受付停止 → 上位ワーカー停止・状態フラッシュ → 下位リソース（サイドカー・デバイス・排他リース）解放」の順を守り、下位を止めた後に上位がアクセスする順序を禁止する。
+
+4. 並行・ロック・RT 境界の制約
+   - 排他ロック保持中、および非同期ランタイムのワーカースレッド上で、ブロッキング I/O・同期 IPC・無期限待機を行わない。
+   - `Condvar` の通知は、待機条件となる全状態を保護する同一 `Mutex` のロック内で状態更新と対にして行う。
+   - C++ オーディオ RT スレッドでは、ブロッキングロック取得・動的確保・ホスト通知（`setValueNotifyingHost` 等）を禁止する。制御スレッドとの同期は `try_to_lock` または不変スナップショット交換で行う。
+
+5. 非同期・イベントの世代検証（Stale-Safe Async）
+   - ロック外 I/O・非同期読込・キャンセル可能処理は、必ず世代番号（`epoch` / `serial`）または共通プリミティブ（`useSessionRead` 等）で検証し、古い完了やキャンセル後の応答で現在状態・再生・UI を上書きしない。
+
+6. 失敗の明示（No Silent Swallowing）
+   - `.ok()?`、`.catch(() => undefined)`、エラー時の `false` / `None` 変換で失敗を「正常な空状態」に化けさせない。失敗は構造化エラーで伝播・記録し、ユーザーキャンセルとは明確に区別する。
 
 ### ドキュメント
 

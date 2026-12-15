@@ -1,5 +1,5 @@
 use super::RuntimeError;
-use super::ports::TransportDriver;
+use super::TransportDriver;
 use super::transport::{PlayDecision, StopDecision, TransportController, TransportOperationId};
 use riffra_core::ProjectionKey;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};

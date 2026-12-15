@@ -1,10 +1,12 @@
 //! Params of instrument slot, effect, plugin, and missing-dependency commands.
 
-use crate::api::output::{PluginStateSnapshot, PluginStateTree, PluginStateValue};
+use crate::api::output::PluginStateSnapshot;
 use riffra_core::{DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
+
+pub use riffra_catalog::output::{PluginStatePatchOperation, PluginStateXmlValue};
 
 /// Loads a VST3 into a Track's instrument slot or effect chain.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
@@ -180,38 +182,6 @@ pub struct PluginStatePatchParams {
     pub owner: riffra_core::EffectOwner,
     pub device_id: DeviceId,
     pub operations: Vec<PluginStatePatchOperation>,
-}
-
-/// One edit of a plugin's decoded state.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
-#[serde(
-    tag = "op",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum PluginStatePatchOperation {
-    /// Replaces a property value, keeping its JUCE type, or the whole XML document it holds.
-    Set {
-        path: String,
-        value: PluginStateValue,
-    },
-    /// Replaces a child tree or a property holding an encoded tree.
-    SetTree { path: String, tree: PluginStateTree },
-    /// Sets elements and attributes of the XML held at `path`.
-    SetXml {
-        path: String,
-        values: Vec<PluginStateXmlValue>,
-    },
-}
-
-/// One XML element or attribute assignment.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct PluginStateXmlValue {
-    /// Path below the root element; a missing last element is appended to its parent.
-    pub xml_path: String,
-    pub value: String,
 }
 
 /// Imports a saved VST3 state into the Project without querying a live plugin.

@@ -1,11 +1,13 @@
-use crate::api::output::ArrangementMutationResult;
+use crate::api::output::{ArrangementMutationResult, ArrangementProjectionOutcome};
+use crate::execution::project_session;
 use crate::host::open_project::{Committed, ProjectCell, ProjectWriter};
 use crate::instrument::BuiltInInstrumentCatalog;
-use crate::session::error::AdapterError;
+use crate::session::adapter::AdapterError;
 use crate::{AudioSupervisor, RuntimeDriver, RuntimeReconciler};
 use riffra_core::{AppCore, CreativeSession};
 use riffra_host::ProjectFiles;
 use std::path::Path;
+use std::sync::Arc;
 
 /// A storage that keeps nothing, for building a candidate that the Project's own
 /// core commits afterwards.
@@ -149,4 +151,67 @@ pub(crate) fn current_session<D: RuntimeDriver>(
     context: &SessionContext<'_, D>,
 ) -> Result<CreativeSession, String> {
     Ok(context.snapshot.session.clone())
+}
+
+pub(crate) fn project_committed<D: RuntimeDriver>(
+    canonical: riffra_core::CanonicalState,
+    runtime: &RuntimeReconciler<D>,
+    data_root: &Path,
+    built_in_instruments: &BuiltInInstrumentCatalog,
+    quarantined_plugin_paths: &[String],
+    safe_mode: bool,
+) -> ArrangementMutationResult {
+    if safe_mode {
+        return ArrangementMutationResult {
+            canonical,
+            projection: ArrangementProjectionOutcome::NotRequired,
+            created_entity_ids: Default::default(),
+        };
+    }
+
+    let key = riffra_core::ProjectionKey {
+        sequence: canonical.sequence,
+        session_revision: canonical.session.arrangement.revision,
+    };
+    let projected = match project_session(
+        data_root,
+        built_in_instruments,
+        &canonical.project_id,
+        &canonical.session,
+        &canonical.work,
+        quarantined_plugin_paths,
+    ) {
+        Ok(projected) => projected,
+        Err(message) => {
+            runtime.fail_projection(message.clone());
+            return ArrangementMutationResult {
+                canonical,
+                projection: ArrangementProjectionOutcome::Failed { message },
+                created_entity_ids: Default::default(),
+            };
+        }
+    };
+    let outcome = runtime.project_canonical(Arc::new(projected), key);
+    let projection = match outcome {
+        crate::runtime::CanonicalProjectionOutcome::Adopted => {
+            ArrangementProjectionOutcome::NotRequired
+        }
+        crate::runtime::CanonicalProjectionOutcome::Queued => ArrangementProjectionOutcome::Queued,
+        crate::runtime::CanonicalProjectionOutcome::Failed { status } => {
+            let status = *status;
+            let message = if status.active_projection_sequence.is_some() {
+                "Audio preparation failed. The previous playback state remains available."
+            } else {
+                "Audio preparation failed. Retry to prepare audio."
+            };
+            ArrangementProjectionOutcome::Failed {
+                message: message.into(),
+            }
+        }
+    };
+    ArrangementMutationResult {
+        canonical,
+        projection,
+        created_entity_ids: Default::default(),
+    }
 }

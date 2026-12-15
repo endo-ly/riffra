@@ -12,7 +12,6 @@ mod library;
 mod project;
 mod recording;
 mod rig;
-mod score;
 mod session;
 
 pub use audio::*;
@@ -23,8 +22,16 @@ pub use job::*;
 pub use library::*;
 pub use project::*;
 pub use recording::*;
+pub use riffra_score::output::{
+    ScoreAudioClipInspection, ScoreAudioWritten, ScoreAutomationInspection, ScoreBusInspection,
+    ScoreChordInspection, ScoreDiagnostic, ScoreDiagnosticSeverity, ScoreEffectInspection,
+    ScoreExport, ScoreExportOmission, ScoreFileWritten, ScoreInspection, ScoreInstrumentInspection,
+    ScoreInstrumentKind, ScoreKitInspection, ScoreLaneInspection, ScoreRebuild, ScoreRestore,
+    ScoreSectionInspection, ScoreSendInspection, ScoreSidechainInspection, ScoreSpec,
+    ScoreSpecTopicSummary, ScoreSummary, ScoreSyncState, ScoreSyncStatus, ScoreTrackInspection,
+    ScoreValidation,
+};
 pub use rig::*;
-pub use score::*;
 pub use session::*;
 
 use super::params::AudioDriverConfig;

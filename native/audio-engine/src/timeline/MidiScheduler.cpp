@@ -220,6 +220,24 @@ std::size_t MidiScheduler::maximumEventsPerBlock(const std::vector<CompiledMidiC
     return saturatingAdd(maximumEventsInWindow(nonLoopEventSamples, blockSize), loopMaximum);
 }
 
+std::size_t MidiScheduler::maximumRestoredInstrumentControls(
+    const std::vector<CompiledMidiClip>& clips) noexcept {
+    std::set<juce::String> parameters;
+    std::set<std::uint32_t> types;
+    for (const auto& clip : clips) {
+        if (clip.muted) continue;
+        for (const auto& event : clip.events) {
+            if (!event.instrumentEvent) continue;
+            const auto type = event.instrumentEvent->event_type;
+            if (type == SONALLOY_EVENT_PARAMETER_CHANGE || type == SONALLOY_EVENT_PARAMETER_RAMP)
+                parameters.insert(event.parameter);
+            else if (type != SONALLOY_EVENT_NOTE_ON && type != SONALLOY_EVENT_NOTE_OFF)
+                types.insert(type);
+        }
+    }
+    return parameters.size() + types.size();
+}
+
 bool MidiScheduler::prepareBuffer(juce::MidiBuffer& buffer,
                                   const std::size_t eventCapacity) noexcept {
     constexpr auto bytesPerEvent = kMaximumMessageBytes + kMidiEventOverhead;

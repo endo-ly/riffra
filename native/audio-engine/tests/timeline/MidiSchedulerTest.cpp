@@ -138,6 +138,32 @@ TEST(MidiSchedulerTest, CalculatesDensityInsteadOfTotalClipEventCount) {
     EXPECT_EQ(MidiScheduler::maximumEventsPerBlock({burst}, 256), 1'100u);
 }
 
+TEST(MidiSchedulerTest, CountsDistinctRestoredControlsInsteadOfClipHistory) {
+    // Arrange
+    MidiClipSpec source;
+    source.durationTicks = 96'000;
+    for (std::uint32_t index = 0; index < 900; ++index)
+        source.instrumentControlEvents.push_back({"param-" + juce::String(index), index * 100ULL,
+                                                  index, "parameterChange", false, 0.5f,
+                                                  "vibratoDepth"});
+    for (std::uint32_t index = 0; index < 3; ++index)
+        source.instrumentControlEvents.push_back({"bend-" + juce::String(index),
+                                                  90'000ULL + index,
+                                                  900u + index,
+                                                  "pitchBend",
+                                                  false,
+                                                  0.0f,
+                                                  {}});
+    CompiledMidiClip compiled;
+    juce::String error;
+    ASSERT_TRUE(MidiScheduler::compile(source, {.directInstrumentEvents = true},
+                                       TimelineTimebase{960, {{0, 120.0}}, {{0, 4, 4}}}, 48'000.0,
+                                       compiled, error));
+
+    // Assert
+    EXPECT_EQ(MidiScheduler::maximumRestoredInstrumentControls({compiled}), 2u);
+}
+
 TEST(MidiSchedulerTest, CalculatesDensityAcrossSeparatedClipsUsingAbsoluteSamples) {
     std::vector<CompiledMidiClip> clips;
     for (int index = 0; index < 1'000; ++index) {

@@ -23,8 +23,6 @@ mod runtime_adapter;
 mod sidecar_process;
 pub(crate) mod wire;
 
-pub(crate) use protocol::normalize_sample_rate;
-
 use command_bus::CommandBus;
 pub(crate) use crash::crash_breadcrumb_path;
 use crash::{RuntimeQuarantine, SidecarRestartBreaker};

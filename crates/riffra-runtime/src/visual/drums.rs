@@ -3,7 +3,7 @@
 use super::TrackCategory;
 use super::{TrackVisual, VisualDrumHit, VisualDrumLane, VisualNote};
 use crate::score::ScorePlan;
-use crate::score_yaml::linked::LinkedScore;
+use crate::score_yaml::locate::LinkedScore;
 use riffra_core::{MusicalFraction, MusicalPosition, ProjectTimebase, TimelineTick};
 use std::collections::BTreeMap;
 
