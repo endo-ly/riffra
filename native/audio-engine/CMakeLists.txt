@@ -119,7 +119,6 @@ target_sources(riffra-engine-core PRIVATE
   src/contract/LoadProgress.h
   src/contract/SidecarCommands.cpp
   src/contract/SidecarCommands.h
-  src/contract/SidecarMessages.cpp
   src/contract/SidecarMessages.h
   src/contract/generated/ContractCodecSupport.gen.hpp
   src/contract/generated/ExecutionGraph.gen.cpp
@@ -287,8 +286,12 @@ target_sources(riffra-audio PRIVATE
 
 target_sources(riffra-plugin-scan PRIVATE
   sidecars/plugin-scan/PluginScanMain.cpp
-  src/contract/SidecarMessages.cpp
   src/contract/SidecarMessages.h
+  src/contract/generated/ContractCodecSupport.gen.hpp
+  src/contract/generated/ExecutionGraph.gen.cpp
+  src/contract/generated/ExecutionGraph.gen.hpp
+  src/contract/generated/SidecarProtocol.gen.cpp
+  src/contract/generated/SidecarProtocol.gen.hpp
   src/plugins/CrashBreadcrumb.cpp
   src/plugins/CrashBreadcrumb.h
   src/plugins/FaultInjection.cpp
