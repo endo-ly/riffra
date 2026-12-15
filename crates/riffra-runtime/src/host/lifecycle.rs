@@ -113,8 +113,8 @@ impl DawHost {
                 return Err(HostError::State(error.to_string()));
             }
         };
-        let project = super::open_project::ProjectCell::new(
-            super::open_project::OpenProject::initialized(initialized),
+        let project = riffra_host::open_project::ProjectCell::new(
+            riffra_host::open_project::OpenProject::initialized(initialized),
         );
         let state = Arc::new_cyclic(|owner| HostState {
             owner_weak: owner.clone(),

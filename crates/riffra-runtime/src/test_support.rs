@@ -51,11 +51,11 @@ pub(crate) fn open_project(
     project_id: &str,
     session: riffra_core::CreativeSession,
     sequence: u64,
-) -> crate::host::open_project::OpenProject {
+) -> riffra_host::open_project::OpenProject {
     let files = riffra_host::ProjectFiles::new(root, project_id);
     let work = riffra_core::WorkState::for_song(&session);
     files.create(&commit_source(), &session, &work).unwrap();
-    crate::host::open_project::OpenProject {
+    riffra_host::open_project::OpenProject {
         core: riffra_core::AppCore::open(project_id.into(), files.load().unwrap(), sequence),
         storage: files,
         recovered: false,

@@ -21,7 +21,7 @@ pub(crate) struct HostState {
     pub(super) lease: Mutex<Option<DataRootLease>>,
     pub(super) identity: HostIdentity,
     pub(crate) data_root: PathBuf,
-    pub(crate) project: super::open_project::ProjectCell,
+    pub(crate) project: riffra_host::open_project::ProjectCell,
     pub(crate) audio: AudioSupervisor,
     pub(crate) safe_mode: bool,
     pub(super) project_store: ProjectStore,
@@ -197,11 +197,13 @@ impl HostState {
             )),
             identity: HostIdentity::new(),
             data_root: data_root.to_path_buf(),
-            project: super::open_project::ProjectCell::new(super::open_project::OpenProject {
-                storage: initialized.storage,
-                core: crate::test_support::app_core(&initialized.project_id, session, 0),
-                recovered: false,
-            }),
+            project: riffra_host::open_project::ProjectCell::new(
+                riffra_host::open_project::OpenProject {
+                    storage: initialized.storage,
+                    core: crate::test_support::app_core(&initialized.project_id, session, 0),
+                    recovered: false,
+                },
+            ),
             audio,
             safe_mode,
             project_store,

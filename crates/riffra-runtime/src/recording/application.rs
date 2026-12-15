@@ -1952,7 +1952,7 @@ mod tests {
             ctx.host
                 .project
                 .write(crate::test_support::commit_source())
-                .replace(crate::host::open_project::OpenProject {
+                .replace(riffra_host::open_project::OpenProject {
                     storage: ctx.storage.clone(),
                     core: AppCore::detached(project_id, session, work, 0),
                     recovered: false,

@@ -1,10 +1,10 @@
 //! File watching for the active Project's linked Score YAML.
 
 use super::HostState;
-use super::open_project::{ProjectWriter, ScoreLinkView};
 use crate::api::output::{ScoreDiagnostic, ScoreSyncState, ScoreSyncStatus};
 use riffra_control::ProtocolError;
 use riffra_core::{CanonicalState, CommitSource, Origin};
+use riffra_host::open_project::{ProjectWriter, ScoreLinkView};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -230,7 +230,7 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
 /// command is writing, so it is made again once the lock is held.
 fn lock_if_unchanged<'a>(
     state: &'a HostState,
-    expected: &super::open_project::ProjectSnapshot,
+    expected: &riffra_host::open_project::ProjectSnapshot,
     file: Option<&str>,
     verdict: &Verdict,
 ) -> Option<ProjectWriter<'a>> {

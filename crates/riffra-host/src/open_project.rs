@@ -1,17 +1,24 @@
+//! The shared cell of one opened Project: a single writer publishes
+//! immutable snapshots that readers observe without holding the writer lock.
+
+use crate::{ProjectFiles, ProjectInitialization};
 use riffra_core::application::Application;
 use riffra_core::{AppCore, ApplicationError, CanonicalState, CommitSource};
-use riffra_host::ProjectFiles;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
-pub(crate) struct OpenProject {
-    pub(crate) storage: ProjectFiles,
-    pub(crate) core: AppCore,
-    pub(crate) recovered: bool,
+/// An opened Project: its canonical core and on-disk storage.
+pub struct OpenProject {
+    /// On-disk storage of the Project.
+    pub storage: ProjectFiles,
+    /// The canonical application core.
+    pub core: AppCore,
+    /// Whether the newest history could not be read and an older revision was opened.
+    pub recovered: bool,
 }
 
 impl OpenProject {
     /// Opens the Project a data root initialized, starting at sequence 0.
-    pub(crate) fn initialized(initialized: riffra_host::ProjectInitialization) -> Self {
+    pub fn initialized(initialized: ProjectInitialization) -> Self {
         Self {
             storage: initialized.storage,
             recovered: initialized.loaded.recovered,
@@ -20,20 +27,26 @@ impl OpenProject {
     }
 }
 
-pub(crate) struct ProjectSnapshot {
-    pub(crate) canonical: CanonicalState,
+/// An immutable published view of an [`OpenProject`].
+pub struct ProjectSnapshot {
+    /// The canonical state at publication.
+    pub canonical: CanonicalState,
     /// The line of revisions the canonical state is at.
-    pub(crate) history: riffra_core::HistoryIndex,
-    pub(crate) recovered: bool,
-    pub(crate) score_link: Option<ScoreLinkView>,
+    pub history: riffra_core::HistoryIndex,
+    /// Whether the newest history could not be read and an older revision was opened.
+    pub recovered: bool,
+    /// The linked Score, when the Project has one.
+    pub score_link: Option<ScoreLinkView>,
 }
 
 /// What the Score file watcher needs to know about a linked Project.
-pub(crate) struct ScoreLinkView {
-    pub(crate) path: String,
+pub struct ScoreLinkView {
+    /// Folder of the linked Score song.
+    pub path: String,
     /// Score YAML of the score base revision, if the Project has one.
-    pub(crate) base_yaml: Option<Arc<str>>,
-    pub(crate) unreflected: bool,
+    pub base_yaml: Option<Arc<str>>,
+    /// Whether the canonical history holds changes the Score file does not have.
+    pub unreflected: bool,
 }
 
 impl ProjectSnapshot {
@@ -59,13 +72,18 @@ impl ProjectSnapshot {
     }
 }
 
-pub(crate) struct ProjectCell {
+/// The shared state of one opened Project.
+///
+/// One writer mutates the Project at a time; each successful commit publishes
+/// a new [`ProjectSnapshot`] that readers observe lock-free of the writer.
+pub struct ProjectCell {
     writer: Mutex<OpenProject>,
     published: RwLock<Arc<ProjectSnapshot>>,
 }
 
 impl ProjectCell {
-    pub(crate) fn new(project: OpenProject) -> Self {
+    /// Creates the cell of an opened Project, publishing its first snapshot.
+    pub fn new(project: OpenProject) -> Self {
         let published = Arc::new(ProjectSnapshot::of(&project));
         Self {
             writer: Mutex::new(project),
@@ -73,7 +91,11 @@ impl ProjectCell {
         }
     }
 
-    pub(crate) fn read(&self) -> Arc<ProjectSnapshot> {
+    /// Returns the latest published snapshot.
+    ///
+    /// # Panics
+    /// Panics when the published lock was poisoned.
+    pub fn read(&self) -> Arc<ProjectSnapshot> {
         Arc::clone(
             &self
                 .published
@@ -82,7 +104,11 @@ impl ProjectCell {
         )
     }
 
-    pub(super) fn try_write(&self, source: CommitSource) -> Option<ProjectWriter<'_>> {
+    /// Returns the exclusive writer, or `None` when another writer is held.
+    ///
+    /// # Panics
+    /// Panics when the writer lock was poisoned.
+    pub fn try_write(&self, source: CommitSource) -> Option<ProjectWriter<'_>> {
         match self.writer.try_lock() {
             Ok(project) => Some(ProjectWriter {
                 project,
@@ -94,7 +120,11 @@ impl ProjectCell {
         }
     }
 
-    pub(crate) fn write(&self, source: CommitSource) -> ProjectWriter<'_> {
+    /// Returns the exclusive writer, waiting for any current writer to finish.
+    ///
+    /// # Panics
+    /// Panics when the writer lock was poisoned.
+    pub fn write(&self, source: CommitSource) -> ProjectWriter<'_> {
         ProjectWriter {
             project: self
                 .writer
@@ -106,22 +136,32 @@ impl ProjectCell {
     }
 }
 
-pub(crate) struct ProjectWriter<'a> {
+/// The exclusive writer of a [`ProjectCell`].
+///
+/// A successful commit publishes exactly one new snapshot; a failed commit
+/// publishes nothing and keeps the previously published state.
+pub struct ProjectWriter<'a> {
     project: MutexGuard<'a, OpenProject>,
     cell: &'a ProjectCell,
     source: CommitSource,
 }
 
 impl ProjectWriter<'_> {
-    pub(crate) fn project(&self) -> &OpenProject {
+    /// Returns the Project being written.
+    pub fn project(&self) -> &OpenProject {
         &self.project
     }
 
-    pub(crate) fn source(&self) -> &CommitSource {
+    /// Returns the commit source of this writer.
+    pub fn source(&self) -> &CommitSource {
         &self.source
     }
 
-    pub(crate) fn commit<T>(
+    /// Applies one edit with this writer's commit source and publishes it.
+    ///
+    /// # Errors
+    /// Returns the edit's error without publishing anything.
+    pub fn commit<T>(
         &mut self,
         edit: impl FnOnce(Application<'_, ProjectFiles>) -> Result<T, ApplicationError>,
     ) -> Result<Committed<T>, ApplicationError> {
@@ -129,7 +169,10 @@ impl ProjectWriter<'_> {
     }
 
     /// Commits an edit that has its own source rather than the writer's.
-    pub(crate) fn commit_as<T>(
+    ///
+    /// # Errors
+    /// Returns the edit's error without publishing anything.
+    pub fn commit_as<T>(
         &mut self,
         source: CommitSource,
         edit: impl FnOnce(Application<'_, ProjectFiles>) -> Result<T, ApplicationError>,
@@ -142,7 +185,8 @@ impl ProjectWriter<'_> {
         })
     }
 
-    pub(crate) fn replace(&mut self, next: OpenProject) {
+    /// Replaces the opened Project (for example after activation) and publishes it.
+    pub fn replace(&mut self, next: OpenProject) {
         *self.project = next;
         self.publish();
     }
@@ -158,28 +202,47 @@ impl ProjectWriter<'_> {
     }
 }
 
+/// The value of a committed edit and the snapshot its commit published.
 #[must_use]
-pub(crate) struct Committed<T> {
-    pub(crate) snapshot: Arc<ProjectSnapshot>,
-    pub(crate) value: T,
+pub struct Committed<T> {
+    /// The snapshot published by the commit.
+    pub snapshot: Arc<ProjectSnapshot>,
+    /// The value the edit returned.
+    pub value: T,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::commit_source;
-    use riffra_core::{CreativeSession, TrackKind};
+    use crate::new_instance_id;
+    use riffra_core::{CreativeSession, TrackKind, WorkState};
+
+    fn commit_source() -> CommitSource {
+        CommitSource::new(riffra_core::Origin::Agent, "test")
+    }
 
     fn project(root: &std::path::Path, id: &str, sequence: u64) -> OpenProject {
-        crate::test_support::open_project(root, id, CreativeSession::new(1), sequence)
+        let session = CreativeSession::new(1);
+        let files = ProjectFiles::new(root, id);
+        files
+            .create(&commit_source(), &session, &WorkState::for_song(&session))
+            .unwrap();
+        OpenProject {
+            core: AppCore::open(id.into(), files.load().unwrap(), sequence),
+            storage: files,
+            recovered: false,
+        }
+    }
+
+    fn break_revision_storage(root: &std::path::Path, project_id: &str) {
+        let revisions = root.join("projects").join(project_id).join("revisions");
+        std::fs::remove_dir_all(&revisions).unwrap();
+        std::fs::write(revisions, "not a directory").unwrap();
     }
 
     #[test]
     fn reads_return_the_published_revision_while_a_writer_is_held() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-project-cell-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root = std::env::temp_dir().join(format!("riffra-project-cell-{}", new_instance_id()));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
         let _writer = cell.write(commit_source());
 
@@ -191,10 +254,7 @@ mod tests {
 
     #[test]
     fn commits_publish_only_successful_edits_and_keep_their_own_snapshot() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-project-cell-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root = std::env::temp_dir().join(format!("riffra-project-cell-{}", new_instance_id()));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
         let mut writer = cell.write(commit_source());
 
@@ -222,10 +282,7 @@ mod tests {
 
     #[test]
     fn replacement_publishes_one_project_identity_with_its_session() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-project-cell-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root = std::env::temp_dir().join(format!("riffra-project-cell-{}", new_instance_id()));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
         let mut next = project(&root, "01900000-0000-7000-8000-000000000002", 1);
         next.recovered = true;
@@ -238,10 +295,7 @@ mod tests {
     }
     #[test]
     fn concurrent_edits_keep_their_own_commits_and_preserve_prior_changes() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-project-cell-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root = std::env::temp_dir().join(format!("riffra-project-cell-{}", new_instance_id()));
         let cell = Arc::new(ProjectCell::new(project(
             &root,
             "01900000-0000-7000-8000-000000000001",
@@ -293,12 +347,9 @@ mod tests {
     }
     #[test]
     fn storage_failure_preserves_published_state_and_history() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-project-cell-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root = std::env::temp_dir().join(format!("riffra-project-cell-{}", new_instance_id()));
         let cell = ProjectCell::new(project(&root, "01900000-0000-7000-8000-000000000001", 0));
-        crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
+        break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
         let before = cell.read();
 
         let failed = cell

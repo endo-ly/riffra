@@ -1,7 +1,6 @@
 //! Auditioning one revision, live or rendered, without committing it.
 
 use super::control::{audio_error, command_error, runtime_error, runtime_unavailable};
-use super::open_project::{Committed, ProjectWriter};
 use super::{HostEvent, HostState};
 use crate::api::output::{ArrangementMutationResult, AuditionState, AuditionStatus, JobKind};
 use crate::api::params::{AuditionRange, AuditionStartParams};
@@ -13,6 +12,7 @@ use riffra_core::{
     CanonicalState, CommitSource, CreativeSession, EffectOwner, RevisionNumber, TickRange,
     TimelineTick, Vst3Plugin, WorkState,
 };
+use riffra_host::open_project::{Committed, ProjectWriter};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;

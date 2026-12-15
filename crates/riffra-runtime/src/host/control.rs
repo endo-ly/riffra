@@ -14,29 +14,29 @@ use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use crate::plugins::state_document;
 
 /// A dispatched command that only reads the published Project snapshot.
-pub(super) struct ReadContext<'a>(&'a super::open_project::ProjectSnapshot);
+pub(super) struct ReadContext<'a>(&'a riffra_host::open_project::ProjectSnapshot);
 
 impl<'a> ReadContext<'a> {
-    pub(super) fn new(snapshot: &'a super::open_project::ProjectSnapshot) -> Self {
+    pub(super) fn new(snapshot: &'a riffra_host::open_project::ProjectSnapshot) -> Self {
         Self(snapshot)
     }
 
-    pub(super) fn snapshot(&self) -> &'a super::open_project::ProjectSnapshot {
+    pub(super) fn snapshot(&self) -> &'a riffra_host::open_project::ProjectSnapshot {
         self.0
     }
 }
 
 /// A dispatched command that already holds the Project write lock.
 pub(super) struct ImmediateWriteContext<'w, 'a> {
-    writer: &'w mut super::open_project::ProjectWriter<'a>,
+    writer: &'w mut riffra_host::open_project::ProjectWriter<'a>,
 }
 
 impl<'w, 'a> ImmediateWriteContext<'w, 'a> {
-    pub(super) fn new(writer: &'w mut super::open_project::ProjectWriter<'a>) -> Self {
+    pub(super) fn new(writer: &'w mut riffra_host::open_project::ProjectWriter<'a>) -> Self {
         Self { writer }
     }
 
-    pub(super) fn writer(&mut self) -> &mut super::open_project::ProjectWriter<'a> {
+    pub(super) fn writer(&mut self) -> &mut riffra_host::open_project::ProjectWriter<'a> {
         self.writer
     }
 }
@@ -47,7 +47,7 @@ pub(super) struct StagedWriteContext<'a> {
     state: &'a HostState,
     expected: CanonicalState,
     source: riffra_core::CommitSource,
-    writer: Option<super::open_project::ProjectWriter<'a>>,
+    writer: Option<riffra_host::open_project::ProjectWriter<'a>>,
 }
 
 impl<'a> StagedWriteContext<'a> {
@@ -66,7 +66,7 @@ impl<'a> StagedWriteContext<'a> {
 
     pub(super) fn reacquire_writer(
         &mut self,
-    ) -> Result<&mut super::open_project::ProjectWriter<'a>, ProtocolError> {
+    ) -> Result<&mut riffra_host::open_project::ProjectWriter<'a>, ProtocolError> {
         if self.writer.is_none() {
             let writer = self.state.project.write(self.source.clone());
             let current = writer.project().core.canonical_state();
@@ -97,11 +97,11 @@ impl HostState {
 
     pub(super) fn session_context<'a>(
         &'a self,
-        writer: Option<super::open_project::ProjectWriter<'a>>,
+        writer: Option<riffra_host::open_project::ProjectWriter<'a>>,
         snapshot: CanonicalState,
         publish: &'a dyn Fn(
-            &super::open_project::ProjectWriter<'_>,
-            super::open_project::Committed<()>,
+            &riffra_host::open_project::ProjectWriter<'_>,
+            riffra_host::open_project::Committed<()>,
         ) -> ArrangementMutationResult,
         source: &riffra_core::CommitSource,
     ) -> Result<SessionContext<'a>, ProtocolError> {
@@ -254,15 +254,15 @@ impl HostState {
         command: CanonicalCommand,
         access: CanonicalAccess,
         current: &CanonicalState,
-        writer: Option<super::open_project::ProjectWriter<'_>>,
+        writer: Option<riffra_host::open_project::ProjectWriter<'_>>,
         source: &riffra_core::CommitSource,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         if access == CanonicalAccess::Read {
             let snapshot = self.project.read();
             return self.dispatch_read_canonical(command, ReadContext::new(&snapshot));
         }
-        let publish = |_: &super::open_project::ProjectWriter<'_>,
-                       committed: super::open_project::Committed<()>| {
+        let publish = |_: &riffra_host::open_project::ProjectWriter<'_>,
+                       committed: riffra_host::open_project::Committed<()>| {
             self.finalize_commit(committed, PublishOptions::RUNTIME).0
         };
         let mut context = self.session_context(writer, current.clone(), &publish, source)?;
@@ -633,12 +633,12 @@ impl HostState {
         self: &Arc<Self>,
         command: RuntimeCommand,
         current: &CanonicalState,
-        mut writer: Option<super::open_project::ProjectWriter<'_>>,
+        mut writer: Option<riffra_host::open_project::ProjectWriter<'_>>,
         source: &riffra_core::CommitSource,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         let sequence = current.sequence;
-        let publish = |_: &super::open_project::ProjectWriter<'_>,
-                       committed: super::open_project::Committed<()>| {
+        let publish = |_: &riffra_host::open_project::ProjectWriter<'_>,
+                       committed: riffra_host::open_project::Committed<()>| {
             self.finalize_commit(committed, PublishOptions::RUNTIME).0
         };
         let output = match command {
@@ -1977,7 +1977,7 @@ impl HostState {
 
     pub(crate) fn finalize_commit<T>(
         &self,
-        committed: super::open_project::Committed<T>,
+        committed: riffra_host::open_project::Committed<T>,
         options: PublishOptions,
     ) -> (ArrangementMutationResult, T) {
         let canonical = committed.snapshot.canonical.clone();

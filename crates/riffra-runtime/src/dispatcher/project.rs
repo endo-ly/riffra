@@ -4,11 +4,11 @@ use crate::api::output::{
     HistoryDiff, ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore,
 };
 use crate::api::{ControlOutput, ProjectCommand};
-use crate::host::open_project::{Committed, OpenProject, ProjectWriter};
 use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_core::application::SessionSettingsPatch;
 use riffra_core::{CommitSource, Origin};
 use riffra_host::now_ms;
+use riffra_host::open_project::{Committed, OpenProject, ProjectWriter};
 use std::path::Path;
 
 impl HostDispatcher<'_> {

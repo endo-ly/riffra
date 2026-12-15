@@ -781,8 +781,8 @@ mod tests {
         session
     }
 
-    fn project(root: &Path, session: CreativeSession) -> crate::host::open_project::ProjectCell {
-        crate::host::open_project::ProjectCell::new(crate::test_support::open_project(
+    fn project(root: &Path, session: CreativeSession) -> riffra_host::open_project::ProjectCell {
+        riffra_host::open_project::ProjectCell::new(crate::test_support::open_project(
             root,
             "01900000-0000-7000-8000-000000000001",
             session,
@@ -794,7 +794,7 @@ mod tests {
         root: &'a Path,
         runtime: &'a crate::RuntimeReconciler<D>,
         audio: &'a crate::AudioSupervisor,
-        project: &'a crate::host::open_project::ProjectCell,
+        project: &'a riffra_host::open_project::ProjectCell,
     ) -> SessionContext<'a, D> {
         let snapshot = project.read().canonical.clone();
         let storage = project

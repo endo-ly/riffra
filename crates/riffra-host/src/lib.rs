@@ -11,6 +11,7 @@ mod blob_store;
 mod data_root;
 pub mod library;
 mod midi_file;
+pub mod open_project;
 mod project;
 mod project_files;
 mod project_store;

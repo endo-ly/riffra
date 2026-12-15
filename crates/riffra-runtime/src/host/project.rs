@@ -323,7 +323,7 @@ fn ensure_switch_allowed(state: &HostState) -> Result<(), ProtocolError> {
 /// one is promoted.
 fn activate_project(
     state: &HostState,
-    writer: &mut super::open_project::ProjectWriter<'_>,
+    writer: &mut riffra_host::open_project::ProjectWriter<'_>,
     project_id: &str,
 ) -> Result<(ControlOutput, u64), ProtocolError> {
     state.end_audition_for_project(&state.project.read().canonical.project_id);
@@ -349,7 +349,7 @@ fn activate_project(
             .map_err(super::control::runtime_error)?;
     }
     let previous_sequence = writer.project().core.snapshot().sequence;
-    let next = super::open_project::OpenProject {
+    let next = riffra_host::open_project::OpenProject {
         storage: prepared.storage,
         recovered: prepared.loaded.recovered,
         core: riffra_core::AppCore::open(
@@ -371,7 +371,7 @@ fn activate_project(
         recovered,
     };
     state.finalize_commit(
-        super::open_project::Committed {
+        riffra_host::open_project::Committed {
             snapshot,
             value: (),
         },
@@ -506,14 +506,14 @@ fn restore_source_changed(
 /// the commit; the Score watcher already holds the writer while it rebuilds
 /// from a file it judged under that lock.
 enum ScoreWrite<'w, 'a> {
-    Held(&'w mut super::open_project::ProjectWriter<'a>),
+    Held(&'w mut riffra_host::open_project::ProjectWriter<'a>),
     Staged(Box<super::control::StagedWriteContext<'a>>),
 }
 
 impl<'a> ScoreWrite<'_, 'a> {
     fn commit<T>(
         &mut self,
-        edit: impl FnOnce(&mut super::open_project::ProjectWriter<'a>) -> Result<T, ProtocolError>,
+        edit: impl FnOnce(&mut riffra_host::open_project::ProjectWriter<'a>) -> Result<T, ProtocolError>,
     ) -> Result<T, ProtocolError> {
         let writer = self.reacquire_writer()?;
         edit(writer)
@@ -521,7 +521,7 @@ impl<'a> ScoreWrite<'_, 'a> {
 
     fn reacquire_writer(
         &mut self,
-    ) -> Result<&mut super::open_project::ProjectWriter<'a>, ProtocolError> {
+    ) -> Result<&mut riffra_host::open_project::ProjectWriter<'a>, ProtocolError> {
         match self {
             Self::Held(writer) => Ok(writer),
             Self::Staged(staged) => staged.reacquire_writer(),
@@ -661,7 +661,7 @@ fn rebuild_score_for(
 /// Rebuilds the active Project from its linked Score file.
 pub(super) fn synchronize_score(
     state: &HostState,
-    writer: &mut super::open_project::ProjectWriter<'_>,
+    writer: &mut riffra_host::open_project::ProjectWriter<'_>,
 ) -> Result<(), ProtocolError> {
     let current = writer.project().core.canonical_state();
     let mut write = ScoreWrite::Held(writer);

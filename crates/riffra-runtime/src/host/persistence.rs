@@ -330,21 +330,21 @@ fn collect_plugin_change(
 impl HostState {
     pub(super) fn take_pending_plugin_changes(
         &self,
-        writer: &mut super::open_project::ProjectWriter<'_>,
+        writer: &mut riffra_host::open_project::ProjectWriter<'_>,
     ) -> Result<(), riffra_control::ProtocolError> {
         self.take_pending_plugin_changes_inner(writer, true)
     }
 
     pub(super) fn take_closing_plugin_changes(
         &self,
-        writer: &mut super::open_project::ProjectWriter<'_>,
+        writer: &mut riffra_host::open_project::ProjectWriter<'_>,
     ) -> Result<(), riffra_control::ProtocolError> {
         self.take_pending_plugin_changes_inner(writer, false)
     }
 
     fn take_pending_plugin_changes_inner(
         &self,
-        writer: &mut super::open_project::ProjectWriter<'_>,
+        writer: &mut riffra_host::open_project::ProjectWriter<'_>,
         project_runtime: bool,
     ) -> Result<(), riffra_control::ProtocolError> {
         let Some(taken) = self.take_pending_changes(PendingScope::Project(
@@ -451,7 +451,7 @@ impl HostState {
 
     fn apply_plugin_change(
         &self,
-        writer: &mut super::open_project::ProjectWriter<'_>,
+        writer: &mut riffra_host::open_project::ProjectWriter<'_>,
         queued: &QueuedProjectChange,
         project_runtime: bool,
     ) -> Result<(), String> {
