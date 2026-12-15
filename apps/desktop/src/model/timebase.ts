@@ -121,6 +121,18 @@ export function ticksToFrames(ticks: number, sampleRate: number, timebase: Proje
   return Math.round(ticksToSeconds(ticks, timebase) * sampleRate);
 }
 
+export function ticksDeltaToFrames(
+  anchorTick: number,
+  deltaTicks: number,
+  sampleRate: number,
+  timebase: ProjectTimebase,
+): number {
+  const anchorSeconds = ticksToSeconds(anchorTick, timebase);
+  return Math.round(
+    (ticksToSeconds(anchorTick + deltaTicks, timebase) - anchorSeconds) * sampleRate,
+  );
+}
+
 export function framesToTicks(frames: number, sampleRate: number, timebase: ProjectTimebase) {
   return secondsToTicks(frames / sampleRate, timebase);
 }

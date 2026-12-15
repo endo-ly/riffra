@@ -1,4 +1,5 @@
-use crate::{ProjectFiles, ProjectLoadError, now_ms, replace_file};
+use crate::atomic_io::write_atomic;
+use crate::{ProjectFiles, ProjectLoadError, now_ms};
 use riffra_core::{CommitSource, CreativeSession, LoadedProject, Origin, WorkState};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -258,20 +259,11 @@ impl ProjectStore {
     fn persist_workspace(&self, project_id: &str) -> io::Result<()> {
         validate_project_id(project_id).map_err(invalid_data)?;
         let workspace = self.data_root.join(WORKSPACE_FILE);
-        let temporary = self.data_root.join(format!(
-            ".workspace-{}-{}.tmp",
-            std::process::id(),
-            now_ms()
-        ));
         let payload = serde_json::to_vec_pretty(&WorkspaceState {
             active_project_id: project_id.to_owned(),
         })
         .map_err(invalid_data)?;
-        let mut file = fs::File::create(&temporary)?;
-        use std::io::Write;
-        file.write_all(&payload)?;
-        file.sync_all()?;
-        replace_file(&temporary, &workspace)
+        write_atomic(&workspace, &payload)
     }
 }
 
@@ -314,6 +306,7 @@ fn invalid_data(error: impl std::fmt::Display) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::track_id;
     use riffra_core::ProjectStorage as _;
     use std::fs;
 
@@ -350,9 +343,12 @@ mod tests {
         second_session
             .arrangement
             .tracks
-            .push(riffra_core::Track::audio("source".into(), "Source".into()));
-        let mut consumer = riffra_core::Track::instrument("consumer".into(), "Consumer".into());
-        consumer.external_audio_source_track_ids = vec!["source".into()];
+            .push(riffra_core::Track::audio(
+                track_id("source"),
+                "Source".into(),
+            ));
+        let mut consumer = riffra_core::Track::instrument(track_id("consumer"), "Consumer".into());
+        consumer.external_audio_source_track_ids = vec![track_id("source")];
         second_session.arrangement.tracks.push(consumer);
         let mut second_work = WorkState::for_song(&second_session);
         second_work.note = "second".into();
@@ -383,7 +379,7 @@ mod tests {
             .head;
         assert_eq!(
             restored.arrangement.tracks[1].external_audio_source_track_ids,
-            ["source"]
+            [track_id("source")]
         );
         // Projects never share storage.
         assert_eq!(

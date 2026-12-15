@@ -21,9 +21,11 @@ constexpr auto kSafetyMutePanicApplyTimeout = std::chrono::milliseconds(500);
 AudioCommandDispatcher::AudioCommandDispatcher(Context context) : context(context) {
     context.pipeline.recording().setStopCompletion(
         [this](const bool completed, const juce::String& error) {
-            if (!completed) writeEvent(FaultSpec{{"recording", error, "recording.stop", {}}});
+            if (!completed)
+                this->context.protocolOutput.writeEvent(
+                    FaultSpec{{"recording", error, "recording.stop", {}}});
             // The stop response reported the state at acceptance; this reports the applied stop.
-            writeEvent(currentStatus());
+            this->context.protocolOutput.writeEvent(currentStatus());
         });
 }
 
@@ -54,15 +56,19 @@ void AudioCommandDispatcher::run(std::istream& input) {
         const auto envelope = juce::JSON::parse(juce::String::fromUTF8(line.c_str()));
         SidecarRequestSpec request;
         juce::String error;
+        const auto respond = [this](const juce::var& reply) {
+            context.protocolOutput.writeEnvelope(reply);
+        };
         if (!decodeSidecarRequest(envelope, request, error)) {
             if (const auto requestId = readSidecarRequestId(envelope))
-                CommandResponder(*requestId, writeControlEnvelope)
+                CommandResponder(*requestId, respond)
                     .fail("invalidCommand", error, "sidecar.decode");
             else
-                writeEvent(FaultSpec{{"protocol", error, "sidecar.decode", {}}});
+                context.protocolOutput.writeEvent(
+                    FaultSpec{{"protocol", error, "sidecar.decode", {}}});
             continue;
         }
-        dispatch(request, CommandResponder(request.requestId, writeControlEnvelope));
+        dispatch(request, CommandResponder(request.requestId, respond));
     }
 }
 

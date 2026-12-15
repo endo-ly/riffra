@@ -17,6 +17,8 @@
     "build:tauri": "npm run build:tauri --workspace @riffra/desktop",
     "release:tauri": "npm run release:tauri --workspace @riffra/desktop",
     "gen:types": "npm run gen:types --workspace @riffra/desktop",
+    "gen:contracts": "node scripts/gen-contracts.mjs",
+    "check:contracts": "node scripts/gen-contracts.mjs --check",
     "check": "npm run build && npm run test",
     "typecheck": "npm run typecheck --workspace @riffra/visual-renderer && npm run typecheck --workspace @riffra/desktop",
     "lint": "npm run lint:ts && npm run lint:css",

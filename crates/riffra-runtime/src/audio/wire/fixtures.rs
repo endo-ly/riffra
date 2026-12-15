@@ -66,8 +66,9 @@ fn snapshot() -> TimelineSnapshot {
 }
 
 fn command_samples() -> Vec<SidecarCommand> {
-    let track = || "track-1".to_owned();
-    let device = || "device-1".to_owned();
+    let track = || riffra_core::TrackId::new("track-1").unwrap();
+    let track_id = || riffra_core::TrackId::new("track-1").unwrap();
+    let device = || riffra_core::DeviceId::new("device-1").unwrap();
     vec![
         SidecarCommand::Status,
         SidecarCommand::SetEmergencyMute { muted: true },
@@ -96,7 +97,7 @@ fn command_samples() -> Vec<SidecarCommand> {
         },
         SidecarCommand::PanicTrackMidi { track_id: track() },
         SidecarCommand::SetChannelMix {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             gain_db: Some(-3.0),
             pan: None,
         },
@@ -106,24 +107,24 @@ fn command_samples() -> Vec<SidecarCommand> {
         },
         SidecarCommand::PreviewAutomationValue {
             target: riffra_core::AutomationTarget::TrackMix {
-                track_id: track(),
+                track_id: track_id(),
                 parameter: riffra_core::TrackMixParameter::Volume,
             },
             value: Some(-3.0),
             preview_token: 17,
         },
         SidecarCommand::SetDeviceBypassed {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             bypassed: true,
         },
         SidecarCommand::SetInternalEffectPreviewParams {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             parameter_values: vec![-18.0, 3.5, 120.0],
         },
         SidecarCommand::SetDeviceParameter {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             parameter_index: 2,
             value: Some(0.5),
@@ -131,46 +132,46 @@ fn command_samples() -> Vec<SidecarCommand> {
             nearest: false,
         },
         SidecarCommand::GetDeviceStatus {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
         },
         SidecarCommand::GetDeviceParameters {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
         },
         SidecarCommand::GetDeviceParameterValueForText {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             parameter_id: "stable-gain".into(),
             display: "-6 dB".into(),
         },
         SidecarCommand::GetDeviceParameterDisplayValue {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             parameter_index: 2,
             value: 0.5,
         },
         SidecarCommand::GetDevicePrograms {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
         },
         SidecarCommand::GetPluginState {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
         },
         SidecarCommand::SetPluginState {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             state: plugin_state(),
         },
         SidecarCommand::SetDeviceProgram {
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             program_index: 1,
         },
         SidecarCommand::OpenPluginEditor {
             project_id: "project-1".into(),
-            owner: riffra_core::EffectOwner::Track { id: track() },
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             window_anchor: Some(crate::api::params::EditorWindowAnchor { x: 1920, y: 540 }),
         },
@@ -401,6 +402,10 @@ fn decode_fixture(file: &str, bytes: &[u8]) -> Result<String, String> {
                 PluginScanMessage::Result { .. } => "pluginScan.result.json".into(),
                 PluginScanMessage::Error { .. } => "pluginScan.error.json".into(),
                 PluginScanMessage::LoadTestResult { .. } => "pluginScan.loadTestResult.json".into(),
+                PluginScanMessage::SidechainCapability { .. } => {
+                    "pluginScan.sidechainCapability.json".into()
+                }
+                PluginScanMessage::Parameters { .. } => "pluginScan.parameters.json".into(),
             })
             .map_err(|error| error.to_string());
     }
@@ -483,6 +488,8 @@ fn sidecar_message_fixtures_decode() {
                 "pluginScan.result.json",
                 "pluginScan.error.json",
                 "pluginScan.loadTestResult.json",
+                "pluginScan.sidechainCapability.json",
+                "pluginScan.parameters.json",
             ]
             .map(str::to_owned),
         )

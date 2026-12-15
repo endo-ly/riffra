@@ -1,6 +1,6 @@
 //! Track device, plugin, and dependency results.
 
-use riffra_core::AssetId;
+use riffra_core::{AssetId, DeviceId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -8,7 +8,7 @@ use ts_rs::TS;
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceInspection {
-    pub id: String,
+    pub id: DeviceId,
     pub name: String,
     pub source: String,
     pub bypassed: bool,

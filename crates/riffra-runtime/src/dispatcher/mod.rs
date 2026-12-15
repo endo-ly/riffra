@@ -6,7 +6,7 @@ use crate::api::{
 };
 use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
-use riffra_core::application::ApplicationMutation;
+use riffra_core::application::{ApplicationMutation, CreatedEntityIds};
 use riffra_core::ports::ProjectStorage;
 use riffra_core::{ApplicationError, AssetId, CommitSource, CreativeSession, Origin};
 use riffra_host::{DataRootLease, ProjectStore};
@@ -411,8 +411,16 @@ impl<'a> HostDispatcher<'a> {
                 self.publish_standalone(committed);
                 Ok(result)
             }
+            ControlCommand::Project(command) if policy.scope == CommandScope::Host => {
+                self.execute_project_read(command, canonical)
+            }
             ControlCommand::Project(command) => {
-                self.execute_project(writer.as_mut(), command, canonical)
+                let writer = writer.as_mut().ok_or_else(|| {
+                    DispatchError::CommandFailed(
+                        "the project mutation requires the Project writer".into(),
+                    )
+                })?;
+                self.execute_project(writer, command, canonical)
             }
             ControlCommand::Runtime(_) => Err(DispatchError::requires_live_host()),
         }
@@ -523,7 +531,7 @@ impl<'a> HostDispatcher<'a> {
 
     fn arrangement_mutation<S: ProjectStorage + ?Sized>(
         &self,
-        created_entity_ids: BTreeMap<String, Vec<String>>,
+        created_entity_ids: CreatedEntityIds,
         application: &riffra_core::application::Application<'_, S>,
     ) -> Result<ControlOutput, DispatchError> {
         Ok(ControlOutput::ArrangementMutation(

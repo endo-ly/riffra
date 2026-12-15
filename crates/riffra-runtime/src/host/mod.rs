@@ -17,6 +17,8 @@ pub use events::{
 };
 pub use state::HostBootstrap;
 
+pub(crate) use control::PublishOptions;
+
 pub(crate) use state::HostState;
 
 use crate::api::output::AudioStatus;

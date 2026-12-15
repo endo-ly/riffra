@@ -29,8 +29,8 @@ int rejectArguments(const juce::String& message) {
 }
 
 /// Reports a --serve startup failure as a protocol fault.
-int failServe(const juce::String& message) {
-    riffra::writeEvent(riffra::FaultSpec{{"arguments", message, "sidecar.start", {}}});
+int failServe(AudioEngine& engine, const juce::String& message) {
+    engine.reportEvent(riffra::FaultSpec{{"arguments", message, "sidecar.start", {}}});
     return 1;
 }
 
@@ -71,8 +71,10 @@ int runMain(const juce::StringArray& arguments) {
         return 0;
     }
     if (command == "--serve") {
+        // The output owner must exist before the first fault can be reported.
+        AudioEngine engine;
         if (!riffra::isolateProtocolChannel())
-            return failServe("Could not isolate the protocol channel on standard output.");
+            return failServe(engine, "Could not isolate the protocol channel on standard output.");
         std::optional<std::uint32_t> parentPid;
         AudioConfiguration configuration;
         juce::String crashBreadcrumbPath;
@@ -84,13 +86,13 @@ int runMain(const juce::StringArray& arguments) {
                 argument != "--buffer-size" && argument != "--crash-breadcrumb")
                 continue;
             if (index + 1 >= arguments.size()) {
-                return failServe(argument + " requires a value.");
+                return failServe(engine, argument + " requires a value.");
             }
             const auto value = arguments[++index];
             if (argument == "--parent-pid") {
                 const auto pid = value.getLargeIntValue();
                 if (pid <= 0 || pid > std::numeric_limits<std::uint32_t>::max()) {
-                    return failServe("--parent-pid must be a positive process id.");
+                    return failServe(engine, "--parent-pid must be a positive process id.");
                 }
                 parentPid = static_cast<std::uint32_t>(pid);
             } else if (argument == "--audio-driver") {
@@ -100,7 +102,7 @@ int runMain(const juce::StringArray& arguments) {
             } else if (argument == "--input-channel") {
                 configuration.inputChannel = value.getIntValue();
                 if (configuration.inputChannel < 0) {
-                    return failServe("--input-channel must be zero or greater.");
+                    return failServe(engine, "--input-channel must be zero or greater.");
                 }
             } else if (argument == "--output-device") {
                 configuration.outputDevice = value;
@@ -112,7 +114,6 @@ int runMain(const juce::StringArray& arguments) {
                 crashBreadcrumbPath = value;
             }
         }
-        AudioEngine engine;
         return engine.serve(parentPid, configuration, crashBreadcrumbPath);
     }
     return rejectArguments("Unknown command: " + command);

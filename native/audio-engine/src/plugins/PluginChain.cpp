@@ -91,7 +91,8 @@ std::shared_ptr<Vst3EffectRuntime> PluginChain::adoptablePlugin(const Reuse& reu
     for (const auto& device : reuse.previous->devices) {
         const auto* previous = std::get_if<Vst3EffectSpec>(&device.spec);
         if (previous == nullptr || previous->id != spec.id) continue;
-        if (previous->path != spec.path) return nullptr;
+        if (previous->path != spec.path || previous->pluginIdentifier != spec.pluginIdentifier)
+            return nullptr;
         if (reuse.matchPersistedState && !(previous->state == spec.state)) return nullptr;
         return std::dynamic_pointer_cast<Vst3EffectRuntime>(device.effect);
     }
@@ -169,8 +170,9 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
                 auto stepCancelled = false;
                 runPluginStep(pluginSteps, [&] {
                     auto loaded = std::make_shared<PluginRack>();
-                    if (const auto loadError = loaded->load(path, id, sampleRate, blockSize, mode,
-                                                            sidechain, report)) {
+                    if (const auto loadError =
+                            loaded->load(path, id, sampleRate, blockSize, mode, sidechain,
+                                         plugin->pluginIdentifier, report)) {
                         failure = runtimeRole + " device " + id + " failed at " + loadError->scope +
                                   ": " + loadError->message;
                         return;
@@ -236,48 +238,57 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
     configuredTargets.erase(std::unique(configuredTargets.begin(), configuredTargets.end()),
                             configuredTargets.end());
     devices = std::move(candidate);
-    prepared = values;
     sidechainTargets = std::move(configuredTargets);
     prepareBuffers(blockSize);
     return true;
 }
 
 bool PluginChain::adopt(const std::vector<EffectDeviceSpec>& values) {
-    if (values.size() != prepared.size()) return false;
-    std::vector<Device*> targets;
-    targets.reserve(values.size());
-    for (std::size_t index = 0; index < prepared.size(); ++index) {
-        const auto& current = prepared[index];
+    if (values.size() != devices.size()) return false;
+    // Validate the whole projection before mutating any prepared instance.
+    for (std::size_t index = 0; index < devices.size(); ++index) {
+        const auto& current = devices[index].spec;
         const auto& next = values[index];
-        const auto& deviceId = effectDeviceId(next);
-        if (effectDeviceId(current) != deviceId) return false;
-        const auto found = std::find_if(devices.begin(), devices.end(), [&](const Device& device) {
-            return effectDeviceId(device.spec) == deviceId;
-        });
-        if (found == devices.end()) return false;
+        if (effectDeviceId(current) != effectDeviceId(next)) return false;
         if (const auto* plugin = std::get_if<Vst3EffectSpec>(&next)) {
             const auto* hosted = std::get_if<Vst3EffectSpec>(&current);
-            if (hosted == nullptr || hosted->path != plugin->path) return false;
+            if (hosted == nullptr || hosted->path != plugin->path ||
+                hosted->pluginIdentifier != plugin->pluginIdentifier)
+                return false;
         } else {
             const auto* native = std::get_if<NativeEffectSpec>(&next);
             const auto* hosted = std::get_if<NativeEffectSpec>(&current);
-            if (hosted == nullptr || !(hosted->effectType == native->effectType)) return false;
-            if (dynamic_cast<InternalEffectRuntime*>(found->effect.get()) == nullptr) return false;
+            if (native == nullptr || hosted == nullptr ||
+                !(hosted->effectType == native->effectType))
+                return false;
+            if (dynamic_cast<InternalEffectRuntime*>(devices[index].effect.get()) == nullptr)
+                return false;
         }
-        targets.push_back(&(*found));
     }
+    // The chain belongs to the snapshot being prepared, so its projection can
+    // be updated in place. Keeping the Device objects in place preserves the
+    // sidechain buffer addresses referenced by the prepared mixer routes.
     for (std::size_t index = 0; index < values.size(); ++index) {
-        const auto& next = values[index];
-        auto* target = targets[index];
-        if (const auto* plugin = std::get_if<Vst3EffectSpec>(&next)) {
-            target->effect->setBypassed(plugin->state.bypassed);
+        const auto& spec = values[index];
+        auto& device = devices[index];
+        if (const auto* plugin = std::get_if<Vst3EffectSpec>(&spec)) {
+            device.effect->setBypassed(plugin->state.bypassed);
         } else {
-            const auto* native = std::get_if<NativeEffectSpec>(&next);
-            static_cast<InternalEffectRuntime*>(target->effect.get())->applyProjection(*native);
+            static_cast<InternalEffectRuntime*>(device.effect.get())
+                ->applyProjection(std::get<NativeEffectSpec>(spec));
         }
-        target->spec = next;
+        device.spec = spec;
     }
-    prepared = values;
+    return true;
+}
+
+bool PluginChain::sharesDeviceInstancesWith(const PluginChain& other) const noexcept {
+    if (devices.size() != other.devices.size()) return false;
+    for (std::size_t index = 0; index < devices.size(); ++index) {
+        if (effectDeviceId(devices[index].spec) != effectDeviceId(other.devices[index].spec) ||
+            devices[index].effect.get() != other.devices[index].effect.get())
+            return false;
+    }
     return true;
 }
 
@@ -351,7 +362,6 @@ void PluginChain::release() noexcept {
 
 void PluginChain::clear() noexcept {
     devices.clear();
-    prepared.clear();
     sidechainTargets.clear();
 }
 

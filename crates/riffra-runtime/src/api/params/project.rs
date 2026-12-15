@@ -1,5 +1,6 @@
 //! Params of Project container commands.
 
+use riffra_core::{ClipId, DeviceId};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ts_rs::TS;
@@ -129,7 +130,7 @@ pub struct ScoreWritePluginStateParams {
     /// Channel owning the device.
     pub owner: riffra_core::DeviceOwner,
     /// Device whose plugin state is written.
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Path relative to the song folder, such as `states/bass.json`.
     pub path: String,
 }
@@ -139,7 +140,7 @@ pub struct ScoreWritePluginStateParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ScoreWriteAudioParams {
     /// Clip whose material is written.
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Path relative to the song folder, such as `audio/take-03.wav`.
     pub path: String,
 }

@@ -326,6 +326,10 @@ function drawSustainLane(
   const barHeight = Math.max(4, height - 14);
   const sustains = cache.sustains;
 
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(axis.left, top, axis.width, height);
+  ctx.clip();
   for (
     let index = findFirstAtOrAfterBy(
       sustains,
@@ -344,6 +348,7 @@ function drawSustainLane(
     ctx.fillStyle = active ? sustainColor.activeFill : sustainColor.fill;
     fillRoundedRect(ctx, x, barTop, barWidth, barHeight, 2);
   }
+  ctx.restore();
 
   ctx.fillStyle = text.muted;
   ctx.font = `600 9px ${typography.mono}`;

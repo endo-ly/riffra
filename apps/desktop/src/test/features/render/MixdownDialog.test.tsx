@@ -1,6 +1,6 @@
 import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
 // @vitest-environment jsdom
-import type { MixdownSettings, RenderResult } from '@/model/generated';
+import type { MixdownSettings, RenderResult, RenderSettingsPatch } from '@/model/generated';
 import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { toAssetId } from '@/model/asset-id';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
@@ -15,10 +15,10 @@ afterEach(cleanup);
 it('starts an unchanged mixdown render without committing a settings mutation', async () => {
   const session = defaultSession();
   const api = createFakeNativeApi();
-  const setMixdown = vi.fn(async () => {
+  const setRenderSettings = vi.fn(async () => {
     throw new Error('unchanged settings must not be committed');
   });
-  api.setMixdown = setMixdown;
+  api.setRenderSettings = setRenderSettings;
   const startRenderJob = vi.fn(async () => ({
     kind: 'render' as const,
     id: 'job:render',
@@ -45,7 +45,7 @@ it('starts an unchanged mixdown render without committing a settings mutation', 
   fireEvent.click(screen.getByRole('button', { name: 'Save and render' }));
 
   await waitFor(() => expect(startRenderJob).toHaveBeenCalledOnce());
-  expect(setMixdown).not.toHaveBeenCalled();
+  expect(setRenderSettings).not.toHaveBeenCalled();
 });
 
 it.each(['measured', 'unavailable'] as const)(
@@ -54,8 +54,9 @@ it.each(['measured', 'unavailable'] as const)(
     const session = defaultSession();
     const work = defaultWork();
     const api = createFakeNativeApi();
-    const setMixdown = vi.fn(async ({ tailSeconds, ...settings }) => {
-      session.settings.mixdown = structuredClone(settings as MixdownSettings);
+    const setRenderSettings = vi.fn(async (patch: RenderSettingsPatch) => {
+      const { tailSeconds, ...mixdown } = patch;
+      session.settings.mixdown = structuredClone(mixdown as MixdownSettings);
       work.render.tailSeconds = tailSeconds ?? work.render.tailSeconds;
       return {
         canonical: canonicalState(structuredClone(session), structuredClone(work)),
@@ -63,7 +64,7 @@ it.each(['measured', 'unavailable'] as const)(
         projection: { state: 'notRequired' as const },
       };
     });
-    api.setMixdown = setMixdown;
+    api.setRenderSettings = setRenderSettings;
     const result: RenderResult = {
       renderId: 'render-1',
       mastering:
@@ -165,9 +166,9 @@ it.each(['measured', 'unavailable'] as const)(
       expect(session.settings.mixdown.mastering?.truePeakDb).toBe(-2);
     } else expect(session.settings.mixdown.mastering).toBeNull();
     await screen.findByText('C:/renders/final.wav');
-    expect(setMixdown).toHaveBeenCalledOnce();
+    expect(setRenderSettings).toHaveBeenCalledOnce();
     expect(startRenderJob).toHaveBeenCalledOnce();
-    expect(setMixdown.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(setRenderSettings.mock.invocationCallOrder[0]).toBeLessThan(
       startRenderJob.mock.invocationCallOrder[0],
     );
     if (state === 'measured') {
@@ -184,3 +185,80 @@ it.each(['measured', 'unavailable'] as const)(
     }
   },
 );
+
+it('releases local dirty state when the form returns to canonical values', () => {
+  const session = defaultSession();
+  const work = defaultWork();
+  const api = createFakeNativeApi();
+  function Harness() {
+    const [currentWork, setCurrentWork] = useState(structuredClone(work));
+    return (
+      <TestSessionProvider api={api}>
+        <MixdownDialog session={session} work={currentWork} onClose={() => undefined} />
+        <button
+          type="button"
+          onClick={() =>
+            setCurrentWork((current) => ({
+              ...current,
+              render: { ...current.render, tailSeconds: 5 },
+            }))
+          }
+        >
+          External tail update
+        </button>
+      </TestSessionProvider>
+    );
+  }
+  render(<Harness />);
+  const tail = screen.getByLabelText('Tail (seconds)');
+  fireEvent.change(tail, { target: { value: '3' } });
+  fireEvent.change(tail, { target: { value: '0' } });
+
+  fireEvent.click(screen.getByRole('button', { name: 'External tail update' }));
+
+  expect(screen.getByLabelText('Tail (seconds)')).toHaveValue(5);
+});
+
+it('does not report a user-cancelled render as an error', async () => {
+  const session = defaultSession();
+  const work = defaultWork();
+  const api = createFakeNativeApi();
+  api.startRenderJob = vi.fn(async () => ({
+    kind: 'render' as const,
+    id: 'job:cancel',
+    state: 'running' as const,
+    progress: 0,
+    message: 'rendering',
+    result: null,
+  }));
+  api.cancelBackgroundJob = vi.fn(async () => ({
+    kind: 'render' as const,
+    id: 'job:cancel',
+    state: 'cancelled' as const,
+    progress: 0,
+    message: 'Cancelled by user',
+    result: null,
+  }));
+  api.getBackgroundJob = vi.fn(async () => ({
+    kind: 'render' as const,
+    id: 'job:cancel',
+    state: 'cancelled' as const,
+    progress: 0,
+    message: 'Cancelled by user',
+    result: null,
+  }));
+  render(
+    <TestSessionProvider api={api}>
+      <MixdownDialog session={session} work={work} onClose={() => undefined} />
+    </TestSessionProvider>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save and render' }));
+  const cancel = await screen.findByRole('button', { name: 'Cancel render' });
+  fireEvent.click(cancel);
+
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeInTheDocument(),
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});

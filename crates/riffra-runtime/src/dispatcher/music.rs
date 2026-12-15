@@ -32,7 +32,9 @@ impl HostDispatcher<'_> {
                     .map(|note| {
                         Ok(PhrasePreviewNote {
                             pitch: MusicalPitch::from_midi_pitch(note.pitch).map_err(invalid)?,
-                            position: timebase.tick_to_musical_position(note.start_tick),
+                            position: timebase
+                                .tick_to_musical_position(note.start_tick)
+                                .map_err(invalid)?,
                             duration: timebase
                                 .ticks_to_musical_duration(note.duration_ticks)
                                 .map_err(invalid)?,
@@ -48,8 +50,12 @@ impl HostDispatcher<'_> {
         Ok(ControlOutput::PhrasePreview(PhrasePreview {
             note_count: resolved.notes.len(),
             placement_count: resolved.placement_count,
-            start: timebase.tick_to_musical_position(resolved.start_tick),
-            end: timebase.tick_to_musical_position(resolved.end_tick),
+            start: timebase
+                .tick_to_musical_position(resolved.start_tick)
+                .map_err(invalid)?,
+            end: timebase
+                .tick_to_musical_position(resolved.end_tick)
+                .map_err(invalid)?,
             notes,
         }))
     }

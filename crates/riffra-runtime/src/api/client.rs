@@ -4,13 +4,462 @@
 //! `<field>File` param as the JSON value of `<field>`. The Host only ever receives absolute
 //! paths and inline values.
 
-use super::params::BatchOperation;
-use super::{CanonicalCommand, ControlCommand, ProjectCommand, RuntimeCommand};
+use super::output::{BackgroundJobStatus, ControlOutput, JobState};
+use super::params::{BatchOperation, EmptyParams, IdParams};
+use super::{CanonicalCommand, CommandScope, ControlCommand, ProjectCommand, RuntimeCommand};
+use riffra_control::{
+    ControlRequest, ControlResponse, ErrorCode, LocalHostClient, LocalHostClientError,
+    LocalHostDiscovery, LocalHostRegistry, ProtocolError, RequestOrigin,
+};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// Suffix of a param whose value is the path of a JSON file holding the named field.
 pub const FIELD_FILE_SUFFIX: &str = "File";
+
+/// Time between polls while waiting for a background Job to finish.
+pub const JOB_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Retry policy for discovering a running local Host.
+#[derive(Clone, Copy, Debug)]
+pub struct HostDiscoveryRetryPolicy {
+    attempts: usize,
+    interval: Duration,
+}
+
+impl HostDiscoveryRetryPolicy {
+    /// Discovers once without retrying.
+    pub const NONE: Self = Self {
+        attempts: 1,
+        interval: Duration::ZERO,
+    };
+    /// Retries discovery briefly while a Host is starting.
+    pub const CLI: Self = Self {
+        attempts: 3,
+        interval: Duration::from_millis(100),
+    };
+}
+
+/// A terminal Job response and whether it completed successfully.
+pub struct WaitedJob {
+    pub response: ControlResponse,
+    pub completed: bool,
+}
+
+struct HostSession {
+    instance_id: String,
+    data_root: PathBuf,
+    client: LocalHostClient,
+}
+
+/// Client bound to one local Host that binds Project commands to the active
+/// Project and follows the Host across a restart on the same Data Root.
+pub struct HostSessionClient {
+    host: Mutex<HostSession>,
+    next_request: AtomicU64,
+}
+
+impl From<LocalHostDiscovery> for HostSessionClient {
+    fn from(discovery: LocalHostDiscovery) -> Self {
+        Self::from_discovery(discovery)
+    }
+}
+
+impl HostSessionClient {
+    /// Creates a client for a discovered Host.
+    pub fn from_discovery(discovery: LocalHostDiscovery) -> Self {
+        Self {
+            host: Mutex::new(HostSession {
+                instance_id: discovery.registration.instance_id,
+                data_root: discovery.registration.data_root,
+                client: discovery.client,
+            }),
+            next_request: AtomicU64::new(1),
+        }
+    }
+
+    /// Discovers and selects a running Host.
+    ///
+    /// # Errors
+    /// Fails when discovery fails, several Hosts run without a choice, or the
+    /// requested Host is not running.
+    pub fn connect(
+        requested: Option<&str>,
+        retry_policy: HostDiscoveryRetryPolicy,
+    ) -> Result<Self, ProtocolError> {
+        select_host(requested, retry_policy).map(Self::from_discovery)
+    }
+
+    /// Returns the selected Host instance identifier.
+    pub fn instance_id(&self) -> String {
+        self.host
+            .lock()
+            .map(|host| host.instance_id.clone())
+            .unwrap_or_default()
+    }
+
+    /// Generates a unique request identifier for this client process.
+    pub fn next_request_id(&self, prefix: &str) -> String {
+        format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            self.next_request.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    /// Dispatches a command, binding Project scope to the active Project when
+    /// the caller did not supply an explicit precondition.
+    ///
+    /// # Errors
+    /// Fails when the active Project cannot be read or the Host cannot be reached.
+    pub fn dispatch_with_project_binding(
+        &self,
+        request_id: String,
+        command: ControlCommand,
+        expected_project_id: Option<String>,
+    ) -> Result<ControlResponse, ProtocolError> {
+        let expected_project_id = match (command.policy().scope, expected_project_id) {
+            (_, Some(project_id)) => Some(project_id),
+            (CommandScope::Project { .. }, None) => Some(self.active_project_id()?),
+            (CommandScope::Host, None) => None,
+        };
+        let mut request = command.into_request(request_id, RequestOrigin::Agent);
+        request.expected_project_id = expected_project_id;
+        self.send(&request)
+    }
+
+    /// Dispatches a command with a generated request identifier.
+    ///
+    /// # Errors
+    /// Fails when the active Project cannot be read or the Host cannot be reached.
+    pub fn request(
+        &self,
+        command: ControlCommand,
+        expected_project_id: Option<String>,
+    ) -> Result<ControlResponse, ProtocolError> {
+        self.dispatch_with_project_binding(
+            self.next_request_id("riffra-client"),
+            command,
+            expected_project_id,
+        )
+    }
+
+    /// Reads the current status of a background Job.
+    ///
+    /// # Errors
+    /// Fails when the request fails or the response is not a Job status.
+    pub fn job_status(&self, job_id: &str) -> Result<Option<BackgroundJobStatus>, ProtocolError> {
+        let response = self.request(
+            RuntimeCommand::JobGet(IdParams {
+                id: job_id.to_owned(),
+            })
+            .into(),
+            None,
+        )?;
+        if !response.ok {
+            return Err(response.error.unwrap_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::CommandFailed,
+                    "Host returned an invalid job.get failure",
+                )
+            }));
+        }
+        job_status_from_response(&response)
+    }
+
+    /// Polls a background Job until it reaches a terminal state or the timeout expires.
+    ///
+    /// # Errors
+    /// Fails when the Job is missing, the Host request fails, or the timeout expires.
+    pub fn wait_for_job(
+        &self,
+        job_id: &str,
+        timeout: Option<Duration>,
+    ) -> Result<WaitedJob, ProtocolError> {
+        let deadline = timeout.map(|timeout| Instant::now() + timeout);
+        loop {
+            let response = self.request(
+                RuntimeCommand::JobGet(IdParams {
+                    id: job_id.to_owned(),
+                })
+                .into(),
+                None,
+            )?;
+            if !response.ok {
+                return Ok(WaitedJob {
+                    response,
+                    completed: false,
+                });
+            }
+            let status = job_status_from_response(&response)?.ok_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::CommandFailed,
+                    format!("background job was not found: {job_id}"),
+                )
+            })?;
+            let state = status.state();
+            if matches!(
+                state,
+                JobState::Cancelled | JobState::Completed | JobState::Failed
+            ) {
+                return Ok(WaitedJob {
+                    response,
+                    completed: state == JobState::Completed,
+                });
+            }
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                return Err(ProtocolError::new(
+                    ErrorCode::CommandFailed,
+                    format!("timed out waiting for background job: {job_id}"),
+                ));
+            }
+            thread::sleep(JOB_POLL_INTERVAL);
+        }
+    }
+
+    fn current(&self) -> Result<(String, LocalHostClient), ProtocolError> {
+        let host = self.host.lock().map_err(|_| {
+            ProtocolError::new(
+                ErrorCode::HostUnavailable,
+                "Host selection lock was poisoned",
+            )
+        })?;
+        Ok((host.instance_id.clone(), host.client.clone()))
+    }
+
+    fn send(&self, request: &ControlRequest) -> Result<ControlResponse, ProtocolError> {
+        let (instance_id, client) = self.current()?;
+        match client.request(request) {
+            Err(error) if host_exited(&error) => {
+                let client = self.replace(&instance_id)?;
+                client.request(request).map_err(host_error)
+            }
+            result => result.map_err(host_error),
+        }
+    }
+
+    fn replace(&self, exited: &str) -> Result<LocalHostClient, ProtocolError> {
+        let data_root = {
+            let host = self.host.lock().map_err(|_| {
+                ProtocolError::new(
+                    ErrorCode::HostUnavailable,
+                    "Host selection lock was poisoned",
+                )
+            })?;
+            if host.instance_id != exited {
+                return Ok(host.client.clone());
+            }
+            host.data_root.clone()
+        };
+        let next = discover_hosts(HostDiscoveryRetryPolicy::NONE)?
+            .into_iter()
+            .find(|host| host.registration.data_root == data_root)
+            .ok_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::HostUnavailable,
+                    format!(
+                        "Riffra Host {exited} has exited and no Host is running on {}",
+                        data_root.display()
+                    ),
+                )
+            })?;
+        let mut host = self.host.lock().map_err(|_| {
+            ProtocolError::new(
+                ErrorCode::HostUnavailable,
+                "Host selection lock was poisoned",
+            )
+        })?;
+        if host.instance_id == exited {
+            tracing::info!(
+                exited,
+                instance_id = next.registration.instance_id,
+                "reconnected to the restarted Riffra Host"
+            );
+            *host = HostSession {
+                instance_id: next.registration.instance_id,
+                data_root: next.registration.data_root,
+                client: next.client,
+            };
+        }
+        Ok(host.client.clone())
+    }
+
+    fn active_project_id(&self) -> Result<String, ProtocolError> {
+        let mut request = ControlCommand::from(ProjectCommand::ProjectList(EmptyParams {}))
+            .into_request(
+                self.next_request_id("riffra-project-state"),
+                RequestOrigin::Agent,
+            );
+        request.expected_project_id = None;
+        let response = self.send(&request)?;
+        if !response.ok {
+            return Err(response.error.unwrap_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::HostUnavailable,
+                    "Host returned an invalid project.list failure",
+                )
+            }));
+        }
+        response
+            .result
+            .as_ref()
+            .and_then(|result| result.value.get("activeProjectId"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::HostUnavailable,
+                    "Host project.list response did not contain activeProjectId",
+                )
+            })
+    }
+}
+
+/// Decodes the background Job status from a `job.get` response.
+///
+/// # Errors
+/// Fails when the response has no result or its result is not a Job.
+pub fn job_status_from_response(
+    response: &ControlResponse,
+) -> Result<Option<BackgroundJobStatus>, ProtocolError> {
+    let result = response.result.clone().ok_or_else(|| {
+        ProtocolError::new(
+            ErrorCode::CommandFailed,
+            "job.get response did not contain a result",
+        )
+    })?;
+    match ControlOutput::try_from(result) {
+        Ok(ControlOutput::Job(status)) => Ok(status),
+        _ => Err(ProtocolError::new(
+            ErrorCode::CommandFailed,
+            "job.get response did not contain a background job",
+        )),
+    }
+}
+
+/// Discovers every running local Host, retrying according to `policy`.
+///
+/// # Errors
+/// Fails when the registry cannot be queried after all attempts.
+pub fn discover_hosts(
+    policy: HostDiscoveryRetryPolicy,
+) -> Result<Vec<LocalHostDiscovery>, ProtocolError> {
+    let attempts = policy.attempts.max(1);
+    let registry = LocalHostRegistry::current_user();
+    let mut last_error = None;
+    for attempt in 0..attempts {
+        match registry.discover(|registration| {
+            ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default())).into_request(
+                format!("discovery-{}", registration.instance_id),
+                RequestOrigin::Agent,
+            )
+        }) {
+            Ok(discovered) => return Ok(discovered),
+            Err(error) => {
+                last_error = Some(error);
+                if attempt + 1 < attempts && !policy.interval.is_zero() {
+                    thread::sleep(policy.interval);
+                }
+            }
+        }
+    }
+    Err(ProtocolError::new(
+        ErrorCode::HostUnavailable,
+        format!(
+            "Host discovery failed: {}",
+            last_error
+                .map(|error| error.to_string())
+                .unwrap_or_else(|| "no attempt was made".into())
+        ),
+    ))
+}
+
+/// Discovers running Hosts and selects one.
+///
+/// # Errors
+/// Fails when discovery fails, several Hosts run without a requested choice,
+/// or the requested Host is not running.
+pub fn select_host(
+    requested: Option<&str>,
+    policy: HostDiscoveryRetryPolicy,
+) -> Result<LocalHostDiscovery, ProtocolError> {
+    let mut hosts = discover_hosts(policy)?;
+    hosts.sort_by(|left, right| {
+        left.registration
+            .instance_id
+            .cmp(&right.registration.instance_id)
+    });
+    let candidates = hosts
+        .iter()
+        .map(|host| host.registration.instance_id.clone())
+        .collect::<Vec<_>>();
+    match requested {
+        Some(instance_id) => hosts
+            .into_iter()
+            .find(|host| host.registration.instance_id == instance_id)
+            .ok_or_else(|| {
+                ProtocolError::new(
+                    ErrorCode::HostUnavailable,
+                    unavailable_host_message(Some(instance_id), &candidates),
+                )
+            }),
+        None => match hosts.len() {
+            1 => Ok(hosts.remove(0)),
+            0 => Err(ProtocolError::new(
+                ErrorCode::HostUnavailable,
+                unavailable_host_message(None, &[]),
+            )),
+            _ => Err(ProtocolError::new(
+                ErrorCode::HostUnavailable,
+                format!(
+                    "more than one Riffra Host is running; choose one with --host <instance-id>\nrunning Host instances: {}",
+                    candidates.join(", ")
+                ),
+            )),
+        },
+    }
+}
+
+fn unavailable_host_message(requested: Option<&str>, candidates: &[String]) -> String {
+    let mut message = match requested {
+        Some(instance_id) => format!("Riffra Host {instance_id} is not running"),
+        None => "no Riffra Host is running".to_owned(),
+    };
+    if candidates.is_empty() {
+        message.push_str("\nstart Riffra Desktop or `riffra --data-root <path> serve` first");
+    } else {
+        message.push_str(&format!(
+            "\nrunning Host instances: {}",
+            candidates.join(", ")
+        ));
+    }
+    message
+}
+
+/// Whether the Host's endpoint no longer exists, which happens only after the Host exited.
+fn host_exited(error: &LocalHostClientError) -> bool {
+    matches!(
+        error,
+        LocalHostClientError::Transport(riffra_control::transport::TransportError::Io(error))
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            )
+    )
+}
+
+fn host_error(error: LocalHostClientError) -> ProtocolError {
+    match error {
+        LocalHostClientError::InvalidRequest(message) => {
+            ProtocolError::new(ErrorCode::InvalidRequest, message)
+        }
+        other => ProtocolError::new(ErrorCode::HostUnavailable, other.to_string()),
+    }
+}
 
 /// Decodes a client's command after reading field files and resolving relative paths.
 pub fn decode_client_command(

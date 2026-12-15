@@ -130,9 +130,8 @@ bool TimelineEngine::finalizeRecording(juce::String& error) {
     return false;
 }
 
-bool TimelineEngine::processFinalizedRecording(
-    ArrangementCaptureSink* sink, juce::String& error,
-    const ProcessingProgressCallback& progress) noexcept {
+bool TimelineEngine::processFinalizedRecording(ArrangementCaptureSink* sink, juce::String& error,
+                                               const ProcessingProgressCallback& progress) {
     if (progress) progress();
     std::vector<OfflineRecordingTrack> tracks;
     double sampleRate;
@@ -153,11 +152,12 @@ bool TimelineEngine::processFinalizedRecording(
     return generated && recordingCapture->captureErrors() == 0;
 }
 
-bool TimelineEngine::generateProcessedVariants(
-    const double sampleRate, const int preparedBlockSize,
-    const std::vector<OfflineRecordingTrack>& tracks, const TimelineTimebase& timebase,
-    ArrangementCaptureSink* const sink, juce::String& error,
-    const ProcessingProgressCallback& progress) noexcept {
+bool TimelineEngine::generateProcessedVariants(const double sampleRate, const int preparedBlockSize,
+                                               const std::vector<OfflineRecordingTrack>& tracks,
+                                               const TimelineTimebase& timebase,
+                                               ArrangementCaptureSink* const sink,
+                                               juce::String& error,
+                                               const ProcessingProgressCallback& progress) {
     if (sink == nullptr || sampleRate <= 0.0) return true;
     const auto blockSize = std::max(1, preparedBlockSize);
     juce::AudioFormatManager formatReader;

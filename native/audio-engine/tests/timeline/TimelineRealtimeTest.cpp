@@ -258,7 +258,7 @@ TEST(TimelineRealtimeTest, ReusedTracksShareTheirDeviceInstances) {
     const auto snapshot = makeInstrumentSnapshot("track:shared");
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, kSampleRate, kBlockSamples, error));
     const auto* first = TimelineEngineTestPeer::committedGraph(engine);
-    const auto* firstEffects = &first->tracks.front()->runtime->effects();
+    const auto* firstInstrument = first->tracks.front()->runtime->instrument();
 
     // Act
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, kSampleRate, kBlockSamples, error));
@@ -267,7 +267,7 @@ TEST(TimelineRealtimeTest, ReusedTracksShareTheirDeviceInstances) {
     const auto* second = TimelineEngineTestPeer::committedGraph(engine);
     ASSERT_NE(second, first);
     EXPECT_TRUE(second->tracks.front()->reuseEffects);
-    EXPECT_EQ(&second->tracks.front()->runtime->effects(), firstEffects);
+    EXPECT_EQ(second->tracks.front()->runtime->instrument(), firstInstrument);
 }
 
 TEST(TimelineRealtimeTest, ValidatesLiveMidiTargetAgainstOnlyTheCommittedGraph) {

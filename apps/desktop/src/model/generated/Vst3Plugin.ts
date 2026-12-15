@@ -4,7 +4,12 @@
  * The persisted state of one VST3 plugin, shared by effects and VST3
  * instruments.
  */
-export type Vst3Plugin = { path: string, parameterValues: Array<number>, 
+export type Vst3Plugin = { path: string, 
+/**
+ * Stable VST3 component identifier inside the bundle, when the catalog
+ * selected one. `None` is a single-component or uncatalogued plugin.
+ */
+pluginIdentifier?: string, parameterValues: Array<number>, 
 /**
  * Opaque plugin state. Shared so that a Session clone does not copy
  * the state of every device; a sampler's state is megabytes.

@@ -1,6 +1,7 @@
 //! Recording session, pass, take, and source domain models.
 
 use crate::domain::asset::AssetId;
+use crate::domain::ids::{ClipId, RecordingSessionId, TakeId, TrackId};
 use crate::domain::timeline::TimelineTick;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -18,7 +19,7 @@ pub enum AudioTakeVariant {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RecordingSessionRecord {
-    pub id: String,
+    pub id: RecordingSessionId,
     #[ts(type = "number")]
     pub start_tick: TimelineTick,
     pub track_slots: Vec<RecordingSessionTrackSlot>,
@@ -29,9 +30,9 @@ pub struct RecordingSessionRecord {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RecordingSessionTrackSlot {
-    pub track_id: String,
-    pub active_take_id: String,
-    pub timeline_clip_id: String,
+    pub track_id: TrackId,
+    pub active_take_id: TakeId,
+    pub timeline_clip_id: ClipId,
 }
 
 /// One pass through the recording range.
@@ -39,14 +40,14 @@ pub struct RecordingSessionTrackSlot {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RecordingPassRecord {
     pub id: String,
-    pub session_id: String,
+    pub session_id: RecordingSessionId,
     pub ordinal: u32,
     #[ts(type = "number")]
     pub start_tick: TimelineTick,
     pub duration_ticks: u64,
     pub partial_start: bool,
     pub partial_end: bool,
-    pub track_take_ids: Vec<String>,
+    pub track_take_ids: Vec<TakeId>,
 }
 
 /// A recorded Track product belonging to one recording pass.
@@ -67,10 +68,10 @@ pub struct TakeAudioSource {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RecordingTakeRecord {
-    pub id: String,
-    pub session_id: String,
+    pub id: TakeId,
+    pub session_id: RecordingSessionId,
     pub pass_id: String,
-    pub track_id: String,
+    pub track_id: TrackId,
     #[ts(type = "number")]
     pub start_tick: TimelineTick,
     #[ts(type = "number")]

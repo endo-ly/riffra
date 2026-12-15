@@ -1,5 +1,6 @@
-import { useMemo, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useMemo, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import type { MixRange } from '@/model/mix';
+import { ADJUSTMENT_KEYS } from '@/shared/input';
 import controls from './controls.module.css';
 
 /** The edit lifecycle a slider drives: a value, its preview and one commit. */
@@ -15,6 +16,7 @@ interface ValueSliderProps {
   control: ValueControl;
   range: MixRange;
   ariaLabel: string;
+  id?: string;
   disabled?: boolean;
   /** Value the fill grows from; omitted for sliders drawn without a fill. */
   fillOrigin?: number;
@@ -22,21 +24,11 @@ interface ValueSliderProps {
   className?: string;
 }
 
-const ADJUSTMENT_KEYS = new Set([
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
-
 export function ValueSlider({
   control,
   range,
   ariaLabel,
+  id,
   disabled,
   fillOrigin,
   orientation = 'horizontal',
@@ -52,18 +44,24 @@ export function ValueSlider({
     } as CSSProperties;
   }, [control.value, fillOrigin, orientation, range.max, range.min]);
 
+  const keyAdjusting = useRef(false);
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
+      keyAdjusting.current = false;
       control.cancel();
-    } else if (ADJUSTMENT_KEYS.has(event.key)) {
+    } else if (ADJUSTMENT_KEYS.has(event.key) && !keyAdjusting.current) {
+      keyAdjusting.current = true;
       control.begin();
     }
   };
 
   const onKeyUp = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (ADJUSTMENT_KEYS.has(event.key)) void control.commit(Number(event.currentTarget.value));
+    if (ADJUSTMENT_KEYS.has(event.key)) {
+      keyAdjusting.current = false;
+      void control.commit(Number(event.currentTarget.value));
+    }
   };
 
   const onPointerUp = (event: PointerEvent<HTMLInputElement>) => {
@@ -72,6 +70,7 @@ export function ValueSlider({
 
   return (
     <input
+      id={id}
       type="range"
       className={className ?? (fillOrigin === undefined ? undefined : controls.fillSlider)}
       style={style}
@@ -87,7 +86,10 @@ export function ValueSlider({
       onPointerCancel={control.cancel}
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
-      onBlur={(event) => void control.commit(Number(event.currentTarget.value))}
+      onBlur={(event) => {
+        keyAdjusting.current = false;
+        void control.commit(Number(event.currentTarget.value));
+      }}
       onDoubleClick={() => {
         control.begin();
         control.change(range.defaultValue);

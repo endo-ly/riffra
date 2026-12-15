@@ -1,11 +1,12 @@
 //! Canonical session results.
 
 use crate::score_yaml::locate::{ScoreLocation, ScorePosition};
+use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{
-    AudioInputRoute, BusWork, CanonicalState, Change, ChangeGroup, CreativeSession, EffectDevice,
-    InstrumentMidiSettings, InstrumentMidiWarning, LoudnessMastering, MidiInputRoute, MixBus,
-    MixBusKind, MixdownSettings, Mixer, MonitoringState, MusicalDuration, MusicalPitch,
-    MusicalPosition, PanLaw, RenderConditions, RevisionMeta, Send, SidechainSend, Track,
+    AudioInputRoute, BusWork, CanonicalState, Change, ChangeGroup, CreativeSession, DeviceId,
+    EffectDevice, InstrumentMidiSettings, InstrumentMidiWarning, LoudnessMastering, MidiInputRoute,
+    MixBus, MixBusKind, MixdownSettings, Mixer, MonitoringState, MusicalDuration, MusicalPitch,
+    MusicalPosition, PanLaw, RenderConditions, RevisionMeta, Send, SidechainSend, Track, TrackId,
     TrackInstrument, TrackInstrumentSource, TrackKind, TrackWork, WorkState,
 };
 use serde::{Deserialize, Serialize};
@@ -48,38 +49,48 @@ impl HistoryDiff {
         from_session: &CreativeSession,
         to: RevisionMeta,
         to_session: &CreativeSession,
-    ) -> Self {
-        let diff = riffra_core::diff_songs(from_session, to_session);
-        let changes =
-            crate::score_yaml::locate::locate_changes(from_session, from.origin, to_session, &diff)
-                .into_iter()
-                .zip(diff.changes)
-                .map(|((position, location), change)| LocatedChange {
-                    change,
-                    position,
-                    location,
-                })
-                .collect();
-        Self {
+    ) -> Result<Self, String> {
+        let diff =
+            riffra_core::diff_songs(from_session, to_session).map_err(|error| error.to_string())?;
+        let changes = crate::score_yaml::locate::locate_changes(
+            from_session,
+            from.origin,
+            to_session,
+            &diff,
+        )?
+        .into_iter()
+        .zip(diff.changes)
+        .map(|((position, location), change)| LocatedChange {
+            change,
+            position,
+            location,
+        })
+        .collect();
+        Ok(Self {
             from,
             to,
             ppq: diff.ppq,
             changes,
             groups: diff.groups,
-        }
+        })
     }
 
     /// Compares a Score rebuild of `previous` with the revision it produced,
     /// when `previous` held changes the Score file did not have.
-    pub(crate) fn residual(previous: &CanonicalState, rebuilt: &CanonicalState) -> Option<Self> {
-        previous.history.unreflected.then(|| {
-            Self::between(
-                previous.history.head.clone(),
-                &previous.session,
-                rebuilt.history.head.clone(),
-                &rebuilt.session,
-            )
-        })
+    pub(crate) fn residual(
+        previous: &CanonicalState,
+        rebuilt: &CanonicalState,
+    ) -> Result<Option<Self>, String> {
+        if !previous.history.unreflected {
+            return Ok(None);
+        }
+        Self::between(
+            previous.history.head.clone(),
+            &previous.session,
+            rebuilt.history.head.clone(),
+            &rebuilt.session,
+        )
+        .map(Some)
     }
 }
 
@@ -243,7 +254,7 @@ pub struct AutomationEvaluationPoint {
 pub struct ArrangementMutationResult {
     pub canonical: CanonicalState,
     pub projection: ArrangementProjectionOutcome,
-    pub created_entity_ids: BTreeMap<String, Vec<String>>,
+    pub created_entity_ids: CreatedEntityIds,
 }
 
 /// Outcome of projecting a committed Arrangement mutation into the native
@@ -264,8 +275,8 @@ pub enum ArrangementProjectionOutcome {
 #[serde(rename_all = "camelCase")]
 pub struct TrackSummary {
     pub pan_law: riffra_core::PanLaw,
-    pub external_audio_source_track_ids: Vec<String>,
-    pub id: String,
+    pub external_audio_source_track_ids: Vec<TrackId>,
+    pub id: TrackId,
     pub name: String,
     pub kind: TrackKind,
     pub gain_db: f64,
@@ -291,8 +302,8 @@ pub struct TrackSummary {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InstrumentMidiInspection {
-    pub track_id: String,
-    pub instrument_id: Option<String>,
+    pub track_id: TrackId,
+    pub instrument_id: Option<DeviceId>,
     pub settings: InstrumentMidiSettings,
     pub warnings: Vec<InstrumentMidiWarning>,
 }
@@ -301,7 +312,7 @@ pub struct InstrumentMidiInspection {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackEffectSummary {
-    pub id: String,
+    pub id: DeviceId,
     pub name: String,
     pub bypassed: bool,
     pub source: TrackEffectSummarySource,
@@ -335,7 +346,7 @@ pub enum TrackEffectSummarySource {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackInstrumentSummary {
-    pub id: String,
+    pub id: DeviceId,
     pub name: String,
     pub bypassed: bool,
     pub source: TrackInstrumentSummarySource,
@@ -427,11 +438,11 @@ impl TrackInstrumentSummary {
 #[serde(rename_all = "camelCase")]
 pub struct BatchMutationResult {
     pub applied_commands: usize,
-    pub created_entity_counts: BTreeMap<String, usize>,
+    pub created_entity_counts: BTreeMap<CreatedEntityKind, usize>,
     /// Present only when the batch requested `includeCreatedIds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub created_entity_ids: Option<BTreeMap<String, Vec<String>>>,
+    pub created_entity_ids: Option<CreatedEntityIds>,
     /// Present only when a live Host projected the committed batch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

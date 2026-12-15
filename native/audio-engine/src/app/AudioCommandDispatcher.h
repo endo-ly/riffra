@@ -19,6 +19,7 @@ namespace riffra {
 
 class MidiInputService;
 class PluginEditorHost;
+class ProtocolOutput;
 class TimelineEngine;
 
 /// Owns stdin command decoding and dispatches each typed command.
@@ -31,6 +32,7 @@ public:
         AudioDeviceController& deviceController;
         MidiInputService& midiInputs;
         RuntimeLifecycleExecutor& runtimeLifecycle;
+        ProtocolOutput& protocolOutput;
     };
 
     explicit AudioCommandDispatcher(Context context);

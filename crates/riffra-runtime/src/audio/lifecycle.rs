@@ -10,8 +10,8 @@ use crate::model::RuntimeRestarted;
 use crate::preferences::AudioPreferences;
 use crate::{HostEvent, RuntimeBinaries, SharedHostEventSink};
 use std::io::{BufRead, BufReader};
-use std::process::Stdio;
-use std::sync::{Arc, Mutex, atomic::Ordering};
+use std::process::{ChildStderr, ChildStdout, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,12 @@ pub(super) fn remaining_timeout(
     } else {
         Ok(remaining.min(maximum))
     }
+}
+
+struct SpawnedSidecar {
+    child: ChildProcess,
+    stdout: ChildStdout,
+    stderr: ChildStderr,
 }
 
 impl AudioSupervisor {
@@ -154,21 +160,54 @@ impl AudioSupervisor {
             restart_breaker: Arc::new(Mutex::new(super::crash::SidecarRestartBreaker::default())),
         };
         let generation = supervisor.next_sidecar_generation();
-        match supervisor.spawn_sidecar(generation) {
-            Ok(child) => {
-                if let Ok(mut slot) = supervisor.process.child.lock() {
-                    *slot = Some(child);
-                }
-            }
-            Err(error) => set_faulted(
+        if let Err(error) = supervisor.start_sidecar(generation) {
+            supervisor.abort_sidecar_start(generation);
+            set_faulted(
                 &supervisor.status,
                 format!(
                     "Native audio sidecar could not start; the session and saved data remain available: {error}"
                 ),
-            ),
+            );
         }
 
         supervisor
+    }
+
+    /// Starts one sidecar generation and its readers while the command gate
+    /// keeps command writes from observing a half-started process.
+    fn start_sidecar(&self, generation: u64) -> NativeAudioResult<()> {
+        let _command =
+            self.process
+                .command_gate
+                .lock()
+                .map_err(|_| NativeAudioError::LockPoisoned {
+                    resource: "Audio command gate",
+                })?;
+        let SpawnedSidecar {
+            child,
+            stdout,
+            stderr,
+        } = self.spawn_sidecar()?;
+        let mut slot = self
+            .process
+            .child
+            .lock()
+            .map_err(|_| NativeAudioError::LockPoisoned {
+                resource: "Audio child",
+            })?;
+        *slot = Some(child);
+        drop(slot);
+        self.start_sidecar_readers(generation, stdout, stderr)
+    }
+
+    fn abort_sidecar_start(&self, generation: u64) {
+        self.process.mark_planned_termination(generation);
+        if let Ok(mut slot) = self.process.child.lock()
+            && let Some(child) = slot.take()
+        {
+            let _ = child.kill();
+        }
+        self.process.mark_terminated(generation);
     }
 
     fn next_sidecar_generation(&self) -> u64 {
@@ -195,7 +234,7 @@ impl AudioSupervisor {
     }
 
     pub fn wait_until_ready(&self, generation: u64, timeout: Duration) -> NativeAudioResult<()> {
-        if self.process.shutting_down.load(Ordering::Acquire) {
+        if self.process.is_shutting_down() {
             return Err(NativeAudioError::ShuttingDown);
         }
         if self.process.wait_for_ready(generation, timeout) {
@@ -216,7 +255,7 @@ impl AudioSupervisor {
                 "Native audio sidecar terminated before it became ready.",
             ));
         }
-        if self.process.shutting_down.load(Ordering::Acquire) {
+        if self.process.is_shutting_down() {
             return Err(NativeAudioError::ShuttingDown);
         }
         Err(NativeAudioError::Timeout {
@@ -232,13 +271,13 @@ impl AudioSupervisor {
         generation: u64,
         timeout: Duration,
     ) -> NativeAudioResult<u64> {
-        if self.process.shutting_down.load(Ordering::Acquire) {
+        if self.process.is_shutting_down() {
             return Err(NativeAudioError::ShuttingDown);
         }
         if let Some(next_generation) = self.process.wait_for_next_generation(generation, timeout) {
             return Ok(next_generation);
         }
-        if self.process.shutting_down.load(Ordering::Acquire) {
+        if self.process.is_shutting_down() {
             return Err(NativeAudioError::ShuttingDown);
         }
         Err(NativeAudioError::Timeout {
@@ -253,7 +292,7 @@ impl AudioSupervisor {
         self.process.is_terminated(generation)
     }
 
-    fn spawn_sidecar(&self, generation: u64) -> NativeAudioResult<ChildProcess> {
+    fn spawn_sidecar(&self) -> NativeAudioResult<SpawnedSidecar> {
         let parent_pid = std::process::id().to_string();
         let preferences = self
             .recovery
@@ -315,38 +354,47 @@ impl AudioSupervisor {
             let _ = child.wait();
             NativeAudioError::process("Native audio process stderr is unavailable")
         })?;
+        Ok(SpawnedSidecar {
+            child: ChildProcess { child, stdin },
+            stdout,
+            stderr,
+        })
+    }
 
-        let event_generation = Arc::clone(&self.process.generation);
+    fn start_sidecar_readers(
+        &self,
+        generation: u64,
+        stdout: ChildStdout,
+        stderr: ChildStderr,
+    ) -> NativeAudioResult<()> {
         let event_process = Arc::clone(&self.process);
         let event_supervisor = self.clone();
         if let Err(error) = thread::Builder::new()
             .name("riffra-audio-stdout".into())
             .spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if event_generation.load(Ordering::Acquire) != generation {
+                    if event_process.current_generation() != generation {
                         break;
                     }
                     event_supervisor.handle_sidecar_line(generation, line.as_bytes());
                 }
-                if event_generation.load(Ordering::Acquire) == generation {
+                if event_process.current_generation() == generation {
                     event_supervisor.handle_sidecar_exit(
-                    generation,
-                    NativeAudioError::transport_lost(
-                        "Native audio transport lost: process stopped; saved data remains safe.",
-                    ),
-                );
+                        generation,
+                        NativeAudioError::transport_lost(
+                            "Native audio transport lost: process stopped; saved data remains safe.",
+                        ),
+                    );
                 }
                 event_process.mark_terminated(generation);
             })
         {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(NativeAudioError::process(format!(
                 "audio stdout reader could not start: {error}"
             )));
         }
 
-        let stderr_generation = Arc::clone(&self.process.generation);
+        let diagnostic_process = Arc::clone(&self.process);
         if let Err(error) = thread::Builder::new()
             .name("riffra-audio-stderr".into())
             .spawn(move || {
@@ -358,7 +406,7 @@ impl AudioSupervisor {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {}
                     }
-                    if stderr_generation.load(Ordering::Acquire) != generation {
+                    if diagnostic_process.current_generation() != generation {
                         break;
                     }
                     tracing::warn!(
@@ -368,20 +416,16 @@ impl AudioSupervisor {
                 }
             })
         {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(NativeAudioError::process(format!(
                 "audio stderr reader could not start: {error}"
             )));
         }
-
-        Ok(ChildProcess { child, stdin })
+        Ok(())
     }
-
     fn handle_sidecar_exit(&self, generation: u64, error: NativeAudioError) {
         self.process.mark_terminated(generation);
         let planned = self.process.take_planned_termination(generation);
-        let shutting_down = self.process.shutting_down.load(Ordering::Acquire);
+        let shutting_down = self.process.is_shutting_down();
         let unexpected = !planned && !shutting_down;
         let offender = if unexpected {
             self.crash_offender()
@@ -466,7 +510,7 @@ impl AudioSupervisor {
                 .map_err(|_| NativeAudioError::LockPoisoned {
                     resource: "Audio restart gate",
                 })?;
-        if self.process.shutting_down.load(Ordering::Acquire) {
+        if self.process.is_shutting_down() {
             return Err(NativeAudioError::ShuttingDown);
         }
 
@@ -532,21 +576,23 @@ impl AudioSupervisor {
                     return Err(NativeAudioError::process(message));
                 }
             }
-            if self.process.shutting_down.load(Ordering::Acquire) {
+            if self.process.is_shutting_down() {
                 return Err(NativeAudioError::ShuttingDown);
             }
             set_starting(&self.status, starting_message);
-            let child = self.spawn_sidecar(generation).map_err(|spawn_error| {
-                set_faulted(
-                    &self.status,
-                    format!(
-                        "Native audio sidecar could not restart: {spawn_error}. Saved data remains safe."
-                    ),
-                );
-                NativeAudioError::process(format!(
-                    "Native audio sidecar could not restart: {spawn_error}"
-                ))
-            })?;
+            let SpawnedSidecar { child, stdout, stderr } =
+                self.spawn_sidecar().map_err(|spawn_error| {
+                    self.process.mark_terminated(generation);
+                    set_faulted(
+                        &self.status,
+                        format!(
+                            "Native audio sidecar could not restart: {spawn_error}. Saved data remains safe."
+                        ),
+                    );
+                    NativeAudioError::process(format!(
+                        "Native audio sidecar could not restart: {spawn_error}"
+                    ))
+                })?;
             let mut slot =
                 self.process
                     .child
@@ -554,13 +600,17 @@ impl AudioSupervisor {
                     .map_err(|_| NativeAudioError::LockPoisoned {
                         resource: "Audio child",
                     })?;
-            if self.process.shutting_down.load(Ordering::Acquire) {
+            if self.process.is_shutting_down() {
                 self.process.mark_planned_termination(generation);
                 let _ = child.kill();
                 return Err(NativeAudioError::ShuttingDown);
             }
             *slot = Some(child);
             drop(slot);
+            if let Err(error) = self.start_sidecar_readers(generation, stdout, stderr) {
+                self.abort_sidecar_start(generation);
+                return Err(error);
+            }
             drop(_native_command);
             if let Err(error) = self.restore_runtime_controls(deadline) {
                 set_faulted(
@@ -574,6 +624,7 @@ impl AudioSupervisor {
             Ok(())
         })();
         self.record_restart_outcome(previous_generation, &result);
+        drop(_restart_gate);
         if notify_runtime_restart && result.is_ok() && self.startup_completed() {
             if let Some(handler) = self.runtime_restart_handler() {
                 handler(self, self.sidecar_generation());
@@ -605,8 +656,7 @@ impl AudioSupervisor {
     }
 
     pub(crate) fn cancel_waits_for_shutdown(&self) {
-        self.process.shutting_down.store(true, Ordering::Release);
-        self.process.readiness.1.notify_all();
+        self.process.begin_shutdown();
         self.fail_recording_completion(NativeAudioError::ShuttingDown);
         fail_pending_requests(&self.command_bus.pending, NativeAudioError::ShuttingDown);
     }
@@ -624,13 +674,38 @@ impl AudioSupervisor {
         )
     }
 
-    /// Starts the sidecar again when an earlier crash stopped it.
-    pub(crate) fn ensure_sidecar_running(&self, starting_message: &str) -> NativeAudioResult<()> {
-        let generation = self.sidecar_generation();
-        if !self.process.is_terminated(generation) {
+    /// Resets the crash breaker, ensures the sidecar is running, and restores
+    /// the current graph through the installed Runtime restart handler.
+    ///
+    /// # Errors
+    ///
+    /// Returns the restart failure when a terminated sidecar cannot be
+    /// replaced. A sidecar that has not finished starting is left to the
+    /// startup transaction.
+    pub(crate) fn ensure_running_and_reproject(
+        &self,
+        starting_message: &str,
+    ) -> NativeAudioResult<()> {
+        self.reset_sidecar_restart_breaker();
+        if self.process.is_shutting_down() {
             return Ok(());
         }
-        self.restart_sidecar(starting_message, generation)
+        let generation = self.sidecar_generation();
+        if self.process.is_terminated(generation) {
+            return self.restart_sidecar_with_timeout(
+                starting_message,
+                Duration::from_secs(20),
+                Some(generation),
+                true,
+            );
+        }
+        if self.process.is_ready(generation)
+            && self.startup_completed()
+            && let Some(handler) = self.runtime_restart_handler()
+        {
+            handler(self, generation);
+        }
+        Ok(())
     }
 }
 
@@ -651,4 +726,32 @@ fn sidecar_restart_paused_message(
         super::crash::SIDECAR_CRASH_LIMIT,
         super::crash::SIDECAR_CRASH_WINDOW.as_secs()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NoopHostEventSink;
+    use std::path::PathBuf;
+
+    #[test]
+    fn failed_initial_spawn_is_marked_terminated_and_retry_attempts_a_new_generation() {
+        let missing = PathBuf::from("missing-riffra-audio-binary-for-retry-test");
+        let binaries =
+            RuntimeBinaries::new(missing.clone(), missing.clone(), missing, PathBuf::new());
+        let supervisor = AudioSupervisor::start(
+            &binaries,
+            AudioPreferences::default(),
+            Arc::new(NoopHostEventSink),
+            None,
+        );
+        let failed_generation = supervisor.sidecar_generation();
+
+        assert!(supervisor.process.is_terminated(failed_generation));
+        let result = supervisor.ensure_running_and_reproject("retrying audio");
+        assert!(result.is_err());
+        let retried_generation = supervisor.sidecar_generation();
+        assert!(retried_generation > failed_generation);
+        assert!(supervisor.process.is_terminated(retried_generation));
+    }
 }

@@ -103,12 +103,10 @@ impl HostDispatcher<'_> {
                 let (from, to) = resolve_revisions(history, &params)?;
                 let from_session = self.revision_session(canonical, &from)?;
                 let to_session = self.revision_session(canonical, &to)?;
-                Ok(ControlOutput::HistoryDiff(HistoryDiff::between(
-                    from,
-                    &from_session,
-                    to,
-                    &to_session,
-                )))
+                Ok(ControlOutput::HistoryDiff(
+                    HistoryDiff::between(from, &from_session, to, &to_session)
+                        .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
+                ))
             }
             CanonicalCommand::TrackList(_) => Ok(ControlOutput::Tracks(
                 session
@@ -161,13 +159,13 @@ impl HostDispatcher<'_> {
                     .map_err(riffra_core::ApplicationError::from)?,
             )),
             CanonicalCommand::MusicHarmonyList(_) => Ok(ControlOutput::HarmonyEvents(
-                riffra_core::application::list_harmony_events(session),
+                riffra_core::application::list_harmony_events(session)?,
             )),
             CanonicalCommand::MusicPhrasePreview(params) => {
                 self.phrase_preview(session, timebase, params)
             }
             CanonicalCommand::MusicRegionList(_) => Ok(ControlOutput::Regions(
-                riffra_core::application::list_regions(session),
+                riffra_core::application::list_regions(session)?,
             )),
             CanonicalCommand::AssetImportMidi(params) => Ok(ControlOutput::AssetId(
                 crate::asset::application::import_midi_asset(
@@ -215,7 +213,7 @@ impl HostDispatcher<'_> {
     fn sidechain_capability(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &riffra_core::DeviceId,
         plugin_path: &str,
     ) -> Result<crate::api::output::DeviceSidechainCapability, DispatchError> {
         if let Some(audio) = self.audio
@@ -336,9 +334,18 @@ impl HostDispatcher<'_> {
                 application.remove_sidechain_send(&params.sidechain_send_id)?,
                 application,
             ),
-            CanonicalCommand::MixdownSet(mixdown) => self.edited(
+            CanonicalCommand::MixdownSet(patch) => self.edited(
                 application.update_session_settings(SessionSettingsPatch {
-                    mixdown: Some(mixdown),
+                    mixdown: Some(riffra_core::application::MixdownSettingsPatch {
+                        musical_end_tick: patch.musical_end_tick,
+                        fade_out_seconds: patch.fade_out_seconds,
+                        mastering: patch.mastering,
+                    }),
+                    render: Some(riffra_core::application::RenderConditionsPatch {
+                        tail_seconds: patch.tail_seconds,
+                        sample_rate: patch.sample_rate,
+                        block_size: patch.block_size,
+                    }),
                     ..Default::default()
                 })?,
                 application,
@@ -1070,7 +1077,7 @@ fn invalid_revision_ref(message: impl Into<String>) -> DispatchError {
 fn sidechain_target_to_activate(
     command: &CanonicalCommand,
     canonical: &CanonicalState,
-) -> Option<String> {
+) -> Option<riffra_core::DeviceId> {
     match command {
         CanonicalCommand::SidechainSendAdd(params) => Some(params.target_device_id.clone()),
         CanonicalCommand::SidechainSendUpdate(params) => canonical
@@ -1084,11 +1091,11 @@ fn sidechain_target_to_activate(
                 let target = params
                     .patch
                     .target_device_id
-                    .as_deref()
+                    .as_ref()
                     .unwrap_or(&send.target_device_id);
                 let enabled = params.patch.enabled.unwrap_or(send.enabled);
-                (enabled && (!send.enabled || target != send.target_device_id))
-                    .then(|| target.to_owned())
+                (enabled && (!send.enabled || target != &send.target_device_id))
+                    .then(|| target.clone())
             }),
         _ => None,
     }
@@ -1333,7 +1340,7 @@ mod tests {
         assert_eq!(diff.changes[0].change.kind, ChangeKind::Added);
         assert_eq!(name, "Bass");
         assert_eq!(diff.groups.len(), 1);
-        assert_eq!(diff.groups[0].track_id.as_deref(), Some(track_id.as_str()));
+        assert_eq!(diff.groups[0].track_id.as_ref(), Some(track_id));
         assert!(diff.changes[0].position.is_none());
         assert!(diff.changes[0].location.is_none());
         let _ = std::fs::remove_dir_all(root);
@@ -1342,18 +1349,18 @@ mod tests {
     #[test]
     fn capability_validation_only_runs_when_a_sidechain_route_becomes_active() {
         let mut session = CreativeSession::new(1);
-        session
-            .arrangement
-            .tracks
-            .push(Track::audio("track:source".into(), "Source".into()));
+        session.arrangement.tracks.push(Track::audio(
+            "track:source".try_into().unwrap(),
+            "Source".into(),
+        ));
         session
             .arrangement
             .mixer
             .sidechain_sends
             .push(SidechainSend {
-                id: "sidechain:1".into(),
-                source_track_id: "track:source".into(),
-                target_device_id: "device:first".into(),
+                id: "sidechain:1".try_into().unwrap(),
+                source_track_id: "track:source".try_into().unwrap(),
+                target_device_id: "device:first".try_into().unwrap(),
                 level_db: -6.0,
                 position: SendPosition::PostFader,
                 enabled: false,
@@ -1361,14 +1368,14 @@ mod tests {
         let canonical = crate::test_support::app_core("project:test", session, 0).canonical_state();
 
         let add = CanonicalCommand::SidechainSendAdd(crate::api::params::SidechainSendAddParams {
-            source_track_id: "track:source".into(),
-            target_device_id: "device:first".into(),
+            source_track_id: "track:source".try_into().unwrap(),
+            target_device_id: "device:first".try_into().unwrap(),
             level_db: -6.0,
             position: SendPosition::PostFader,
         });
         let activate =
             CanonicalCommand::SidechainSendUpdate(crate::api::params::SidechainSendUpdateParams {
-                sidechain_send_id: "sidechain:1".into(),
+                sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 patch: SidechainSendPatch {
                     enabled: Some(true),
                     ..Default::default()
@@ -1376,7 +1383,7 @@ mod tests {
             });
         let level_change =
             CanonicalCommand::SidechainSendUpdate(crate::api::params::SidechainSendUpdateParams {
-                sidechain_send_id: "sidechain:1".into(),
+                sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 patch: SidechainSendPatch {
                     level_db: Some(-12.0),
                     ..Default::default()
@@ -1384,29 +1391,29 @@ mod tests {
             });
         let retarget =
             CanonicalCommand::SidechainSendUpdate(crate::api::params::SidechainSendUpdateParams {
-                sidechain_send_id: "sidechain:1".into(),
+                sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 patch: SidechainSendPatch {
-                    target_device_id: Some("device:second".into()),
+                    target_device_id: Some("device:second".try_into().unwrap()),
                     enabled: Some(true),
                     ..Default::default()
                 },
             });
 
         assert_eq!(
-            sidechain_target_to_activate(&add, &canonical).as_deref(),
-            Some("device:first")
+            sidechain_target_to_activate(&add, &canonical),
+            Some("device:first".try_into().unwrap())
         );
         assert_eq!(
-            sidechain_target_to_activate(&activate, &canonical).as_deref(),
-            Some("device:first")
+            sidechain_target_to_activate(&activate, &canonical),
+            Some("device:first".try_into().unwrap())
         );
         assert_eq!(
             sidechain_target_to_activate(&level_change, &canonical),
             None
         );
         assert_eq!(
-            sidechain_target_to_activate(&retarget, &canonical).as_deref(),
-            Some("device:second")
+            sidechain_target_to_activate(&retarget, &canonical),
+            Some("device:second".try_into().unwrap())
         );
     }
 
@@ -1417,26 +1424,26 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("track:1".into(), "Audio".into()));
+            .push(Track::audio("track:1".try_into().unwrap(), "Audio".into()));
         session
             .arrangement
             .mixer
             .sidechain_sends
             .push(SidechainSend {
-                id: "sidechain:1".into(),
-                source_track_id: "track:1".into(),
-                target_device_id: "fx:target".into(),
+                id: "sidechain:1".try_into().unwrap(),
+                source_track_id: "track:1".try_into().unwrap(),
+                target_device_id: "fx:target".try_into().unwrap(),
                 level_db: -6.0,
                 position: SendPosition::PostFader,
                 enabled: true,
             });
         let pan = AutomationTarget::TrackMix {
-            track_id: "track:1".into(),
+            track_id: "track:1".try_into().unwrap(),
             parameter: TrackMixParameter::Pan,
         };
         session.arrangement.automation_lanes = vec![
             AutomationLane {
-                id: "pan".into(),
+                id: "pan".try_into().unwrap(),
                 target: pan.clone(),
                 interpolation: AutomationInterpolation::Step,
                 points: vec![AutomationPoint {
@@ -1446,7 +1453,7 @@ mod tests {
                 }],
             },
             AutomationLane {
-                id: "master".into(),
+                id: "master".try_into().unwrap(),
                 target: AutomationTarget::MasterGain,
                 interpolation: AutomationInterpolation::Linear,
                 points: vec![AutomationPoint {
@@ -1456,9 +1463,9 @@ mod tests {
                 }],
             },
             AutomationLane {
-                id: "sidechain".into(),
+                id: "sidechain".try_into().unwrap(),
                 target: AutomationTarget::SidechainSendLevel {
-                    sidechain_send_id: "sidechain:1".into(),
+                    sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 },
                 interpolation: AutomationInterpolation::Linear,
                 points: vec![AutomationPoint {
@@ -1474,7 +1481,7 @@ mod tests {
         let track = automation_lanes(
             &session,
             Some(EffectOwner::Track {
-                id: "track:1".into(),
+                id: "track:1".try_into().unwrap(),
             }),
         )
         .unwrap();
@@ -1486,15 +1493,15 @@ mod tests {
             ["master", "pan", "sidechain"]
         );
         assert_eq!(lane.len(), 1);
-        assert_eq!(lane[0].id, "pan");
+        assert_eq!(lane[0].id.as_str(), "pan");
         assert_eq!(track.len(), 2);
-        assert_eq!(track[0].id, "pan");
-        assert_eq!(track[1].id, "sidechain");
+        assert_eq!(track[0].id.as_str(), "pan");
+        assert_eq!(track[1].id.as_str(), "sidechain");
         assert!(
             automation_lane(
                 &session,
                 AutomationTarget::TrackMix {
-                    track_id: "missing".into(),
+                    track_id: "missing".try_into().unwrap(),
                     parameter: TrackMixParameter::Volume
                 }
             )

@@ -7,7 +7,7 @@
 use super::decode::{CommandDecodeError, decode_params};
 use super::params::*;
 use super::policy::{CanonicalAccess, CommandExecutor, CommandPolicy, CommandScope};
-use riffra_control::{ControlRequest, RequestOrigin};
+use riffra_control::{ControlRequest, RequestOrigin, RequestTimeoutProfile};
 use riffra_core::application::{SessionInspectionQuery, SessionSettingsPatch};
 use serde::Serialize;
 use serde_json::Value;
@@ -152,6 +152,18 @@ macro_rules! control_commands {
             ]
         }
 
+        /// Returns the scope of the command named `name`.
+        ///
+        /// Returns `None` for an unknown command.
+        pub fn command_scope(name: &str) -> Option<CommandScope> {
+            match name {
+                $( $canonical_name => Some(control_commands!(@scope $canonical_scope $(($canonical_long))?)), )*
+                $( $project_name => Some(control_commands!(@scope $project_scope $(($project_long))?)), )*
+                $( $runtime_name => Some(control_commands!(@scope $runtime_scope $(($runtime_long))?)), )*
+                _ => None,
+            }
+        }
+
         /// Generates the params schema for one Control Command into `generator`.
         ///
         /// Returns `None` for an unknown command. Sharing one generator across
@@ -248,9 +260,17 @@ impl ControlCommand {
         request_id: impl Into<String>,
         origin: RequestOrigin,
     ) -> ControlRequest {
+        let timeout_profile = match &self {
+            Self::Runtime(RuntimeCommand::PluginStateSet(_))
+            | Self::Runtime(RuntimeCommand::PluginStatePatch(_)) => {
+                RequestTimeoutProfile::ExtendedPluginIo
+            }
+            _ => RequestTimeoutProfile::Standard,
+        };
         let name = self.name();
         let mut wire = serde_json::to_value(self).expect("control commands serialize");
         ControlRequest::new(request_id, origin, name, wire["params"].take())
+            .with_timeout_profile(timeout_profile)
     }
 }
 
@@ -334,7 +354,7 @@ control_commands! {
         TimebaseUpdate = "music.timebase.update" (TimebaseUpdateParams) -> ArrangementMutation, mutation(batch), project;
         TimebaseGetMap = "music.timebase.get-map" (EmptyParams) -> Timebase, read, project;
         MixdownGet = "render.settings.get" (EmptyParams) -> Mixdown, read, project;
-        MixdownSet = "render.settings.set" (riffra_core::application::MixdownSettingsPatch) -> ArrangementMutation, mutation(batch), project;
+        MixdownSet = "render.settings.set" (RenderSettingsPatch) -> ArrangementMutation, mutation(batch), project;
         TrackExternalAudioInputSet = "track.external-audio-input.set" (TrackExternalAudioInputSetParams) -> ArrangementMutation, mutation(batch), project;
         TrackExternalAudioInputClear = "track.external-audio-input.clear" (TrackIdParams) -> ArrangementMutation, mutation(batch), project;
         InstrumentEventList = "clip.midi.instrument-event.list" (InstrumentEventClipParams) -> InstrumentEvents, read, project;
@@ -823,6 +843,49 @@ mod tests {
             }
             _ => {}
         }
+    }
+
+    #[test]
+    fn plugin_state_commands_request_the_extended_timeout_profile() {
+        let params = json!({
+            "owner": {"kind": "track", "id": "track:1"},
+            "deviceId": "device:1",
+            "state": {
+                "schemaVersion": 2,
+                "pluginIdentifier": "reverb-class",
+                "pluginPath": "Reverb.vst3",
+                "parameterValues": [0.5]
+            }
+        });
+        let set = ControlCommand::decode("plugin.state.set", params.clone())
+            .unwrap()
+            .into_request("set", RequestOrigin::Agent);
+        let patch = ControlCommand::decode(
+            "plugin.state.patch",
+            json!({
+                "owner": {"kind": "track", "id": "track:1"},
+                "deviceId": "device:1",
+                "operations": [{"op": "set", "path": "Gain", "value": 0.5}]
+            }),
+        )
+        .unwrap()
+        .into_request("patch", RequestOrigin::Agent);
+        let standard = ControlCommand::decode(
+            "plugin.state.get",
+            json!({
+                "owner": {"kind": "track", "id": "track:1"},
+                "deviceId": "device:1"
+            }),
+        )
+        .unwrap()
+        .into_request("get", RequestOrigin::Agent);
+
+        assert_eq!(set.timeout_profile, RequestTimeoutProfile::ExtendedPluginIo);
+        assert_eq!(
+            patch.timeout_profile,
+            RequestTimeoutProfile::ExtendedPluginIo
+        );
+        assert_eq!(standard.timeout_profile, RequestTimeoutProfile::Standard);
     }
 
     #[test]

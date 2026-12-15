@@ -5,9 +5,10 @@ import type { EffectInspection } from "./EffectInspection";
 import type { InstrumentInspection } from "./InstrumentInspection";
 import type { MidiInputRoute } from "./MidiInputRoute";
 import type { MonitoringState } from "./MonitoringState";
+import type { TrackId } from "./TrackId";
 import type { TrackKind } from "./TrackKind";
 
 /**
  * Lightweight projection of one Track and its arrangement activity.
  */
-export type TrackInspection = { id: string, name: string, kind: TrackKind, gainDb: number, pan: number, muted: boolean, solo: boolean, armed: boolean, monitoring: MonitoringState, audioInput: AudioInputRoute | null, midiInput: MidiInputRoute, instrument: InstrumentInspection | null, effects: Array<EffectInspection>, audioClipCount: number, midiClipCount: number, midiNoteCount: number, midiEventCount: number, automationLaneCount: number, automationPointCount: number, clips: Array<ClipInspection>, };
+export type TrackInspection = { id: TrackId, name: string, kind: TrackKind, gainDb: number, pan: number, muted: boolean, solo: boolean, armed: boolean, monitoring: MonitoringState, audioInput: AudioInputRoute | null, midiInput: MidiInputRoute, instrument: InstrumentInspection | null, effects: Array<EffectInspection>, audioClipCount: number, midiClipCount: number, midiNoteCount: number, midiEventCount: number, automationLaneCount: number, automationPointCount: number, clips: Array<ClipInspection>, };

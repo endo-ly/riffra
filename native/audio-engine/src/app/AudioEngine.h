@@ -13,6 +13,7 @@
 #include "device/AudioDeviceController.h"
 #include "device/MidiInputService.h"
 #include "pipeline/AudioRenderPipeline.h"
+#include "protocol/AudioProtocol.h"
 #include "timeline/TimelineEngine.h"
 
 namespace riffra {
@@ -29,8 +30,11 @@ public:
     [[nodiscard]] int serve(std::optional<std::uint32_t> parentPid,
                             const AudioConfiguration& startupConfiguration,
                             const juce::String& crashBreadcrumbPath);
+    /// Writes one protocol event through the engine's ordered output.
+    void reportEvent(const SidecarEventSpec& event);
 
 private:
+    ProtocolOutput protocolOutput;
     juce::AudioFormatManager formatManager;
     TimelineEngine timelineEngine;
     AudioRenderPipeline pipeline;

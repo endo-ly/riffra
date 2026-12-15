@@ -106,6 +106,11 @@ struct PluginParameterReadback final {
     std::uint32_t stepCount = 0;
 };
 
+/// Selects the component matching a scan identifier from the descriptions of
+/// one VST3 bundle, or the first component when no identifier is given.
+[[nodiscard]] std::optional<juce::PluginDescription> selectPluginComponent(
+    const juce::OwnedArray<juce::PluginDescription>& descriptions, const juce::String& identifier);
+
 class PluginRack;
 class EffectRuntime;
 
@@ -135,7 +140,8 @@ public:
 
     [[nodiscard]] std::optional<PluginLoadError> load(
         const juce::String& path, const juce::String& deviceId, double sampleRate, int blockSize,
-        PluginProcessingMode mode, bool sidechainInput, const PluginLoadObserver& observer = {});
+        PluginProcessingMode mode, bool sidechainInput, const juce::String& pluginIdentifier,
+        const PluginLoadObserver& observer = {});
     void release() noexcept;
     /// Reserves callback MIDI storage for prepared timeline events.
     [[nodiscard]] bool prepareTimelineMidiCapacity(std::size_t eventCapacity,
@@ -200,6 +206,9 @@ public:
     void removeProcessorListener(juce::AudioProcessorListener& listener) noexcept;
     /// Queues a live-only editor parameter change for the next audio block.
     void enqueueParameterChange(int index, float value) noexcept;
+    /// Notifies the plugin host of parameter values the audio thread applied
+    /// without notifying it. Message Thread only.
+    void notifyHostParameterChanges() noexcept;
 
 private:
     friend class PluginEditorHost;
@@ -231,11 +240,17 @@ private:
         std::unique_ptr<Restore[]> automationRestore;
         std::unique_ptr<std::atomic<float>[]> values;
         std::unique_ptr<std::atomic<DirtyWord>[]> dirtyWords;
+        /// Parameters the audio thread applied without notifying the host.
+        std::unique_ptr<std::atomic<DirtyWord>[]> notifyWords;
         std::unique_ptr<AutomationPreviewValue[]> automationPreview;
         std::atomic<bool> hasDirty{false};
     };
 
-    void updateParameterCount(juce::AudioProcessor& processor);
+    [[nodiscard]] bool updateParameterCount();
+    /// Grows the prepared queue while the caller holds pluginLock.
+    [[nodiscard]] bool syncParameterQueue(std::size_t count) noexcept;
+    [[nodiscard]] static std::unique_ptr<ParameterQueue> makeParameterQueue(
+        std::size_t count) noexcept;
     void refreshPreparedLatencySamples() noexcept;
     [[nodiscard]] juce::AudioProcessorEditor* createEditor(juce::String& error);
     [[nodiscard]] juce::String currentPluginName() const;
@@ -255,6 +270,8 @@ private:
     /// Reads the current normalized value of every parameter. The caller holds pluginLock.
     [[nodiscard]] std::vector<float> currentParameterValues() const;
     void applyQueuedParameterChanges() noexcept;
+    /// Restores automation without taking pluginLock; the caller holds it.
+    void restoreAutomationLocked() noexcept;
     void applyAutomation(std::span<PluginParameterAutomation> bindings, std::int64_t timelineSample,
                          bool playing) noexcept;
     bool processControlBlock() noexcept;
@@ -307,9 +324,12 @@ private:
         juce::Optional<PositionInfo> getPosition() const override { return position; }
         PositionInfo position;
     } playHead;
-    std::unique_ptr<juce::AudioProcessor> plugin;
+    std::shared_ptr<juce::AudioProcessor> plugin;
     std::unique_ptr<ParameterQueue> parameterQueue;
     juce::AudioBuffer<float> auxInputBuffer;
+    /// Input-only channels for auxiliary buses that share a process-block index
+    /// with a main output.
+    juce::AudioBuffer<float> auxProcessBuffer;
     std::vector<float*> processPointers;
     std::vector<int> auxInputOffsets;
     int processChannelCount = 0;

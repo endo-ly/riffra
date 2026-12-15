@@ -84,14 +84,16 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
       : automationValueAt(points, interpolation, props.playheadTick, baseValue, props.timebase);
   const effectiveText = useAutomationValueDisplay(effectiveValue, formatValue);
 
-  const yForValue = (value: number) => ((max - value) / (max - min)) * HEIGHT;
+  const yForValue = (value: number) => (max === min ? 0 : ((max - value) / (max - min)) * HEIGHT);
   const valueFromY = (clientY: number, top: number) => {
-    const amount = Math.min(1, Math.max(0, (clientY - top) / HEIGHT));
-    const value = max - amount * (max - min);
+    if (max === min) return min;
+    const amount = Math.min(1, Math.max(0, 1 - (clientY - top) / HEIGHT));
     if (props.option.discrete && (props.option.steps ?? 0) >= 2) {
       const steps = props.option.steps! - 1;
-      return Math.round(value * steps) / steps;
+      const snapped = Math.round(amount * steps) / steps;
+      return min + snapped * (max - min);
     }
+    const value = min + amount * (max - min);
     return label === 'dB' ? Math.round(value * 10) / 10 : Math.round(value * 100) / 100;
   };
 

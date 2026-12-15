@@ -10,6 +10,7 @@ use crate::dispatcher::instrument::{
     OwnedProjectInstrumentSnapshot, cleanup_project_instrument_snapshots, with_snapshot_cleanup,
 };
 use crate::session::context::ScratchStorage;
+use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,7 +40,7 @@ impl HostDispatcher<'_> {
             }),
             &mut owned_snapshots,
         )?;
-        let track_id = &created["tracks"][0];
+        let track_id = &created[&CreatedEntityKind::Tracks][0];
         let (command, assignment) = match params.source {
             InstrumentTrackSource::Library { instrument_id } => (
                 "instrument.apply",
@@ -98,8 +99,8 @@ impl HostDispatcher<'_> {
             canonical.sequence,
         );
         let memory = ScratchStorage;
-        let mut created_entity_counts = BTreeMap::<String, usize>::new();
-        let mut created_entity_ids = BTreeMap::<String, Vec<String>>::new();
+        let mut created_entity_counts = BTreeMap::<CreatedEntityKind, usize>::new();
+        let mut created_entity_ids = CreatedEntityIds::new();
         let mut device_bindings = BTreeMap::<String, String>::new();
         let mut owned_snapshots = Vec::<OwnedProjectInstrumentSnapshot>::new();
         for (operation_index, operation) in params.operations.into_iter().enumerate() {
@@ -130,7 +131,8 @@ impl HostDispatcher<'_> {
                     &mut owned_snapshots,
                 )?;
                 if let Some(name) = bind {
-                    let Some([id]) = created.get("devices").map(Vec::as_slice) else {
+                    let Some([id]) = created.get(&CreatedEntityKind::Devices).map(Vec::as_slice)
+                    else {
                         return Err(DispatchError::invalid_request(format!(
                             "bind '{name}' requires exactly one created device"
                         )));
@@ -147,7 +149,7 @@ impl HostDispatcher<'_> {
                 }
             };
             for (kind, ids) in created {
-                *created_entity_counts.entry(kind.clone()).or_default() += ids.len();
+                *created_entity_counts.entry(kind).or_default() += ids.len();
                 created_entity_ids.entry(kind).or_default().extend(ids);
             }
         }
@@ -252,7 +254,7 @@ fn batch_operation(
     name: &str,
     params: Value,
     owned_snapshots: &mut Vec<OwnedProjectInstrumentSnapshot>,
-) -> Result<BTreeMap<String, Vec<String>>, DispatchError> {
+) -> Result<CreatedEntityIds, DispatchError> {
     let params = resolve_batch_references(name, &candidate.canonical_state(), params)?;
     let command = ControlCommand::decode(name, params)?;
     let policy = command.policy();
@@ -280,7 +282,10 @@ fn batch_operation(
             owned_snapshots.push(snapshot);
         }
         return Ok(if prepared.creates_device {
-            [("devices".to_owned(), vec![prepared.device_id])].into()
+            CreatedEntityIds::from([(
+                CreatedEntityKind::Devices,
+                vec![prepared.device_id.to_string()],
+            )])
         } else {
             Default::default()
         });
@@ -366,7 +371,7 @@ fn resolve_batch_references(
                 .tracks
                 .iter()
                 .filter(|track| track.name == name)
-                .map(|track| track.id.clone())
+                .map(|track| track.id.to_string())
                 .collect(),
             Some("bus") => canonical
                 .session
@@ -424,7 +429,7 @@ fn resolve_batch_references(
             .arrangement
             .midi_clips
             .iter()
-            .filter(|clip| clip.track_id == track_id && clip.name == name)
+            .filter(|clip| clip.track_id.as_str() == track_id && clip.name == name)
             .collect::<Vec<_>>();
         let clip_id = match matches.as_slice() {
             [] => {
@@ -442,7 +447,7 @@ fn resolve_batch_references(
         };
         params.remove("clipName");
         params.remove("trackId");
-        params.insert("clipId".into(), Value::String(clip_id));
+        params.insert("clipId".into(), Value::String(clip_id.to_string()));
     }
 
     Ok(Value::Object(params))
@@ -487,7 +492,7 @@ fn resolve_track_name_reference(
         }
     };
     params.remove("trackName");
-    params.insert("trackId".into(), Value::String(track_id));
+    params.insert("trackId".into(), Value::String(track_id.to_string()));
     Ok(())
 }
 
@@ -659,16 +664,19 @@ mod tests {
         assert_eq!(session.arrangement.tracks.len(), 1);
         assert!(session.arrangement.tracks[0].instrument.is_some());
         assert_eq!(
-            output_value(&created)["createdEntityIds"]["tracks"][0],
-            session.arrangement.tracks[0].id
+            output_value(&created)["createdEntityIds"]["tracks"][0].as_str(),
+            Some(session.arrangement.tracks[0].id.as_str())
         );
         assert_eq!(
-            output_value(&created)["createdEntityIds"]["devices"][0],
-            session.arrangement.tracks[0]
-                .instrument
-                .as_ref()
-                .unwrap()
-                .id
+            output_value(&created)["createdEntityIds"]["devices"][0].as_str(),
+            Some(
+                session.arrangement.tracks[0]
+                    .instrument
+                    .as_ref()
+                    .unwrap()
+                    .id
+                    .as_str()
+            )
         );
         let undone = dispatcher
             .dispatch(command("history.undo", json!({})))

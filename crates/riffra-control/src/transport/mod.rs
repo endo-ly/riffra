@@ -2,8 +2,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::path::PathBuf;
-use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::LocalControlEndpoint;
 
@@ -22,6 +21,9 @@ pub trait ReadWrite: Read + Write + Send + Sync {
 
     /// Interrupts a blocked read on the underlying local connection.
     fn close_stream(&self);
+
+    /// Waits until the stream has bytes to read or `timeout` elapses.
+    fn wait_readable(&self, timeout: Duration) -> io::Result<bool>;
 }
 
 #[cfg(unix)]
@@ -32,6 +34,24 @@ impl ReadWrite for std::os::unix::net::UnixStream {
 
     fn close_stream(&self) {
         let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+
+    fn wait_readable(&self, timeout: Duration) -> io::Result<bool> {
+        use std::os::unix::io::AsRawFd;
+
+        let milliseconds = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+        let mut descriptor = libc::pollfd {
+            fd: self.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: the descriptor is valid for the lifetime of `self`, and
+        // `poll` writes only to the local `descriptor`.
+        let ready = unsafe { libc::poll(&mut descriptor, 1, milliseconds) };
+        if ready < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(ready > 0)
     }
 }
 
@@ -45,6 +65,40 @@ impl ReadWrite for std::fs::File {
         // Windows named pipe reads here are synchronous, so the stream handle
         // cannot interrupt them. A blocked reader is interrupted through
         // [`cancel_synchronous_io`] on its own thread instead.
+    }
+
+    fn wait_readable(&self, timeout: Duration) -> io::Result<bool> {
+        use std::os::windows::io::AsRawHandle;
+        use std::time::Instant;
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+        let deadline = Instant::now() + timeout;
+        loop {
+            let mut available = 0_u32;
+            // SAFETY: the handle is valid for the lifetime of `self`; a null
+            // buffer with zero size only asks for the available byte count.
+            let success = unsafe {
+                PeekNamedPipe(
+                    self.as_raw_handle() as _,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    &mut available,
+                    std::ptr::null_mut(),
+                )
+            };
+            if success == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if available > 0 {
+                return Ok(true);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(false);
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(10)));
+        }
     }
 }
 
@@ -110,51 +164,66 @@ fn check_frame_size(size: usize) -> Result<(), TransportError> {
     Ok(())
 }
 
-/// How long an interrupted frame reader still has to observe the interrupt
-/// before its caller reports the timeout anyway.
-const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
-
 /// Reads one length-prefixed JSON frame, giving up after `timeout`.
 ///
-/// The blocking read runs on a dedicated worker so a silent peer can be
-/// interrupted through [`cancel_synchronous_io`] (Windows) or a stream
-/// shutdown (Unix) instead of blocking the caller forever. A timed-out
+/// The stream is waited on for readability before the frame is read, so a
+/// silent peer times out without a per-frame worker thread. A timed-out
 /// connection is closed and must not be reused.
 ///
 /// # Errors
-/// Returns the framing error of the worker, or a timed-out I/O error when the
+/// Returns the framing error of the stream, or a timed-out I/O error when the
 /// frame did not arrive within `timeout`.
 pub fn read_frame_within<R, T>(stream: &R, timeout: Duration) -> Result<T, TransportError>
 where
     R: ReadWrite + ?Sized,
-    T: DeserializeOwned + Send + 'static,
+    T: DeserializeOwned,
 {
-    let mut worker_stream = stream.try_clone_stream()?;
-    let (sender, receiver) = mpsc::channel();
-    let worker = std::thread::Builder::new()
-        .name("riffra-frame-reader".into())
-        .spawn(move || {
-            let _ = sender.send(read_frame::<_, T>(&mut worker_stream));
-        })
-        .map_err(|error| TransportError::Io(io::Error::other(error)))?;
-    match receiver.recv_timeout(timeout) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            stream.close_stream();
-            #[cfg(windows)]
-            cancel_synchronous_io(&worker);
-            #[cfg(not(windows))]
-            let _ = worker;
-            let _ = receiver.recv_timeout(INTERRUPT_GRACE);
-            Err(TransportError::Io(io::Error::new(
+    let deadline = Instant::now() + timeout;
+    let mut reader = stream.try_clone_stream()?;
+    read_frame_payload_before(&mut *reader, deadline)
+        .and_then(|payload| Ok(serde_json::from_str::<T>(&payload)?))
+}
+
+fn read_frame_payload_before<R>(reader: &mut R, deadline: Instant) -> Result<String, TransportError>
+where
+    R: ReadWrite + ?Sized,
+{
+    let mut length_bytes = [0; 4];
+    read_exact_before(reader, &mut length_bytes, deadline)?;
+    let size = u32::from_le_bytes(length_bytes) as usize;
+    check_frame_size(size)?;
+    let mut payload = vec![0; size];
+    read_exact_before(reader, &mut payload, deadline)?;
+    String::from_utf8(payload).map_err(|_| TransportError::InvalidUtf8)
+}
+
+fn read_exact_before<R>(
+    reader: &mut R,
+    mut buffer: &mut [u8],
+    deadline: Instant,
+) -> Result<(), TransportError>
+where
+    R: ReadWrite + ?Sized,
+{
+    while !buffer.is_empty() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || !reader.wait_readable(remaining)? {
+            reader.close_stream();
+            return Err(TransportError::Io(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "control frame did not arrive within the command timeout",
-            )))
+            )));
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(TransportError::Io(io::Error::other(
-            "control frame reader exited unexpectedly",
-        ))),
+        let read = reader.read(buffer)?;
+        if read == 0 {
+            return Err(TransportError::Io(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "control stream ended inside a frame",
+            )));
+        }
+        buffer = &mut buffer[read..];
     }
+    Ok(())
 }
 
 /// Cancels the pending synchronous I/O of one reader thread.
@@ -412,6 +481,11 @@ mod tests {
             *lock.lock().expect("gate lock was poisoned") = true;
             signal.notify_all();
         }
+
+        fn wait_readable(&self, timeout: Duration) -> io::Result<bool> {
+            std::thread::sleep(timeout);
+            Ok(false)
+        }
     }
 
     #[test]
@@ -425,7 +499,83 @@ mod tests {
         assert!(
             matches!(&error, TransportError::Io(error) if error.kind() == io::ErrorKind::TimedOut)
         );
-        assert!(started.elapsed() < INTERRUPT_GRACE);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    struct PartialFrameStream {
+        bytes: Arc<Mutex<Vec<u8>>>,
+        closed: Arc<(Mutex<bool>, Condvar)>,
+    }
+
+    impl PartialFrameStream {
+        fn new(bytes: Vec<u8>) -> Self {
+            Self {
+                bytes: Arc::new(Mutex::new(bytes)),
+                closed: Arc::new((Mutex::new(false), Condvar::new())),
+            }
+        }
+    }
+
+    impl Read for PartialFrameStream {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            let mut bytes = self.bytes.lock().expect("partial bytes lock was poisoned");
+            let amount = buffer.len().min(bytes.len());
+            buffer[..amount].copy_from_slice(&bytes[..amount]);
+            bytes.drain(..amount);
+            Ok(amount)
+        }
+    }
+
+    impl Write for PartialFrameStream {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl ReadWrite for PartialFrameStream {
+        fn try_clone_stream(&self) -> io::Result<Box<dyn ReadWrite>> {
+            Ok(Box::new(Self {
+                bytes: Arc::clone(&self.bytes),
+                closed: Arc::clone(&self.closed),
+            }))
+        }
+
+        fn close_stream(&self) {
+            let (lock, signal) = &*self.closed;
+            *lock.lock().expect("partial close lock was poisoned") = true;
+            signal.notify_all();
+        }
+
+        fn wait_readable(&self, timeout: Duration) -> io::Result<bool> {
+            let bytes = self.bytes.lock().expect("partial bytes lock was poisoned");
+            if !bytes.is_empty() {
+                return Ok(true);
+            }
+            let (lock, signal) = &*self.closed;
+            let closed = lock.lock().expect("partial close lock was poisoned");
+            let (closed, _) = signal
+                .wait_timeout_while(closed, timeout, |closed| !*closed)
+                .expect("partial close lock was poisoned");
+            Ok(*closed)
+        }
+    }
+
+    #[test]
+    fn a_stalled_partial_frame_times_out_within_a_finite_deadline() {
+        let stream = PartialFrameStream::new(vec![1, 0]);
+        let started = Instant::now();
+
+        let error = read_frame_within::<_, serde_json::Value>(&stream, Duration::from_millis(200))
+            .expect_err("must time out");
+
+        assert!(
+            matches!(&error, TransportError::Io(error) if error.kind() == io::ErrorKind::TimedOut)
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[cfg(unix)]

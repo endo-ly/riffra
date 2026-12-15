@@ -166,14 +166,17 @@ pub(crate) fn project_audition_audio(
         .map_err(|error| error.to_string())?;
     let mut session = CreativeSession::new(0);
     session.arrangement.timebase = timebase.clone();
-    session.arrangement.tracks.push(Track::audio(
-        AUDITION_TRACK_ID.to_owned(),
-        "Audition".into(),
-    ));
+    let track_id =
+        riffra_core::TrackId::new(AUDITION_TRACK_ID).map_err(|error| error.to_string())?;
+    let clip_id = riffra_core::ClipId::new(AUDITION_CLIP_ID).map_err(|error| error.to_string())?;
+    session
+        .arrangement
+        .tracks
+        .push(Track::audio(track_id.clone(), "Audition".into()));
     session.arrangement.audio_clips.push(AudioClip::full_source(
-        AUDITION_CLIP_ID.to_owned(),
+        clip_id,
         file_name,
-        AUDITION_TRACK_ID.to_owned(),
+        track_id,
         asset_id.clone(),
         TimelineTick(range.start_tick),
         sample_rate,
@@ -269,10 +272,11 @@ mod tests {
         fs::remove_file(&missing_audio).unwrap();
 
         let mut session = CreativeSession::new(1);
-        let mut track = Track::instrument("track:instrument".into(), "Instrument".into());
+        let mut track =
+            Track::instrument("track:instrument".try_into().unwrap(), "Instrument".into());
         track.effects.push(
             riffra_core::EffectDevice::new(
-                "device:plugin".into(),
+                "device:plugin".try_into().unwrap(),
                 "Plugin".into(),
                 plugin.to_string_lossy().into_owned(),
             )
@@ -280,7 +284,7 @@ mod tests {
         );
         track.instrument = Some(
             TrackInstrument::built_in(
-                "instrument:builtin".into(),
+                "instrument:builtin".try_into().unwrap(),
                 "Built In".into(),
                 "preset-1".into(),
                 "{}".into(),
@@ -292,9 +296,9 @@ mod tests {
             .arrangement
             .audio_clips
             .push(riffra_core::AudioClip::full_source(
-                "clip:audio".into(),
+                "clip:audio".try_into().unwrap(),
                 "Audio".into(),
-                "track:audio".into(),
+                "track:audio".try_into().unwrap(),
                 asset_id.clone(),
                 riffra_core::TimelineTick(0),
                 48_000,
@@ -304,9 +308,9 @@ mod tests {
             .arrangement
             .audio_clips
             .push(riffra_core::AudioClip::full_source(
-                "clip:missing-audio".into(),
+                "clip:missing-audio".try_into().unwrap(),
                 "Missing audio".into(),
-                "track:audio".into(),
+                "track:audio".try_into().unwrap(),
                 missing_asset_id.clone(),
                 riffra_core::TimelineTick(0),
                 48_000,

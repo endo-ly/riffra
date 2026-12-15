@@ -69,7 +69,6 @@ export function defaultWork(ppq = 960): WorkState {
   return {
     ppq,
     loopRange: { enabled: false, startTick: 0, endTick: 0 },
-    loopEnabled: false,
     markers: [],
     countInBeats: 0,
     metronomeEnabled: false,

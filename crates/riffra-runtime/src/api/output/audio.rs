@@ -1,5 +1,6 @@
 //! Audio device, runtime projection, and diagnostic results.
 
+use riffra_core::{ClipId, DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -52,7 +53,9 @@ pub struct RecordingStatus {
 }
 
 /// A channel exposed by an audio device probe.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[derive(
+    Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AudioChannelInfo {
     pub index: u32,
@@ -60,7 +63,9 @@ pub struct AudioChannelInfo {
 }
 
 /// An audio device and the channels exposed by its probe.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[derive(
+    Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AudioDeviceInfo {
     pub name: String,
@@ -76,7 +81,7 @@ pub struct MidiDeviceInfo {
 }
 
 /// A native audio driver and its available devices.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AudioDriverInfo {
     pub name: String,
@@ -87,7 +92,9 @@ pub struct AudioDriverInfo {
 }
 
 /// Whether input and output devices are selected independently or as a pair.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum AudioDevicePairing {
     #[default]
@@ -96,7 +103,9 @@ pub enum AudioDevicePairing {
 }
 
 /// Access mode exposed by a native audio driver.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum AudioAccessMode {
     Shared,
@@ -115,7 +124,9 @@ pub struct AudioDeviceProbe {
 }
 
 /// Channel names resolved for a selected device.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS)]
+#[derive(
+    Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeviceChannels {
     pub driver: String,
@@ -194,10 +205,10 @@ pub struct AudioDiagnostics {
 }
 
 /// Gain reduction of one native compressor in the active graph.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioInternalEffectMeter {
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Peak gain reduction of the last block, in dB.
     pub gr_db_peak: f64,
     /// Average gain reduction of the last block, in dB.
@@ -205,10 +216,10 @@ pub struct AudioInternalEffectMeter {
 }
 
 /// Fault counters for one instrument runtime in the active graph.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioInstrumentFault {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub instrument_type: String,
     pub fault_code: u32,
     pub dropped_midi_events: u64,
@@ -279,7 +290,7 @@ pub(crate) struct AudioDiagnosticsProjection {
 }
 
 /// Realtime callback values included in a stable audio diagnostic snapshot.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AudioDiagnosticsRealtime {
     pub callback_count: u64,
@@ -288,7 +299,7 @@ pub struct AudioDiagnosticsRealtime {
 }
 
 /// Callback timings from the most recently completed audio-clock window.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AudioCallbackWindow {
     pub duration_ms: u32,
@@ -299,10 +310,10 @@ pub struct AudioCallbackWindow {
 }
 
 /// Processing timings of one track in the most recently completed window.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AudioTrackLoad {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub average_processing_us: u32,
     pub maximum_processing_us: u32,
 }
@@ -388,12 +399,12 @@ pub struct RuntimeProjectionStatus {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectionDiagnostics {
-    pub unavailable_clip_ids: Vec<String>,
-    pub missing_device_ids: Vec<String>,
+    pub unavailable_clip_ids: Vec<ClipId>,
+    pub missing_device_ids: Vec<DeviceId>,
     /// Devices whose plugin crashed the live audio engine and stays bypassed
     /// for the rest of this Runtime session.
     #[serde(default)]
-    pub quarantined_device_ids: Vec<String>,
+    pub quarantined_device_ids: Vec<DeviceId>,
 }
 
 /// Last completed native load boundary; repeated transport heartbeats are not progress.

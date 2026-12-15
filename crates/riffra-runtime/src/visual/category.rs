@@ -137,7 +137,7 @@ mod tests {
     }"#;
 
     fn track(score_instrument: Option<&str>) -> Track {
-        let mut track = Track::instrument("track".into(), "Track".into());
+        let mut track = Track::instrument("track".try_into().unwrap(), "Track".into());
         track.score_instrument = score_instrument.map(str::to_owned);
         track
     }
@@ -178,7 +178,9 @@ mod tests {
             bindings: Default::default(),
             production_inputs: Default::default(),
         });
-        LinkedScore::load(&session).expect("the Score compiles")
+        LinkedScore::load(&session)
+            .expect("the Score compiles")
+            .expect("the Score is linked")
     }
 
     fn classify_with(

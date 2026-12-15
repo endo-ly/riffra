@@ -5,6 +5,7 @@ use super::{
     push_resolved_midi_note, repeated_offset_to_ticks,
 };
 use crate::application::Application;
+use crate::domain::ids::ClipId;
 use crate::domain::{
     CreativeSession, HarmonyChord, HarmonyEvent, MusicalNoteName, MusicalPosition, RhythmPattern,
     TimelineTick,
@@ -84,17 +85,26 @@ pub fn resolve_harmony_chord(symbol: &str) -> Result<HarmonyChord, crate::Domain
 }
 
 /// Lists harmony events in musical coordinates from a canonical session.
-pub fn list_harmony_events(session: &CreativeSession) -> Vec<MusicalHarmonyEventView> {
+///
+/// # Errors
+///
+/// Returns an error when an event position cannot be represented by the
+/// session timebase.
+pub fn list_harmony_events(
+    session: &CreativeSession,
+) -> Result<Vec<MusicalHarmonyEventView>, ApplicationError> {
     let timebase = &session.arrangement.timebase;
     session
         .arrangement
         .harmony_events
         .iter()
-        .map(|event| MusicalHarmonyEventView {
-            id: event.id.clone(),
-            start: timebase.tick_to_musical_position(event.start_tick),
-            end: timebase.tick_to_musical_position(event.end_tick),
-            chord: event.chord.clone(),
+        .map(|event| {
+            Ok(MusicalHarmonyEventView {
+                id: event.id.clone(),
+                start: timebase.tick_to_musical_position(event.start_tick)?,
+                end: timebase.tick_to_musical_position(event.end_tick)?,
+                chord: event.chord.clone(),
+            })
         })
         .collect()
 }
@@ -138,7 +148,11 @@ where
                     let start_tick = timebase.musical_position_to_tick(input.start)?;
                     let end_tick = timebase.musical_position_to_tick(input.end)?;
                     let id = super::next_id("harmony");
-                    super::record_created(&mut created_entity_ids, "harmonyEvents", id.clone());
+                    super::record_created(
+                        &mut created_entity_ids,
+                        super::CreatedEntityKind::HarmonyEvents,
+                        id.clone(),
+                    );
                     Ok(HarmonyEvent {
                         id,
                         start_tick,
@@ -252,7 +266,7 @@ where
     /// Returns an error when the canonical session cannot be read.
     pub fn list_harmony_events(&self) -> Result<Vec<MusicalHarmonyEventView>, ApplicationError> {
         let snapshot = self.core.snapshot();
-        Ok(list_harmony_events(&snapshot.session))
+        list_harmony_events(&snapshot.session)
     }
 
     /// Realizes selected harmony events into MIDI notes in one canonical edit
@@ -264,16 +278,18 @@ where
     /// notes are invalid, or when the canonical commit cannot be persisted.
     pub fn realize_harmony_with_created_ids(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         selection: HarmonyRealizeSelection,
         voicing: ChordVoicingInput,
         rhythm: Option<RhythmPattern>,
         velocity: Option<u8>,
         channel: Option<u8>,
     ) -> Result<super::ApplicationMutation, ApplicationError> {
-        if velocity.is_some_and(|value| value > 127) {
+        if velocity.is_some_and(|value| {
+            !(crate::MIDI_VELOCITY_MIN..=crate::MIDI_DATA_MAX).contains(&value)
+        }) {
             return Err(ApplicationError::InvalidCommand(
-                "harmony velocity must be between 0 and 127".into(),
+                "harmony velocity must be between 1 and 127".into(),
             ));
         }
         if channel.is_some_and(|value| !(1..=16).contains(&value)) {
@@ -286,7 +302,7 @@ where
             let clip = arrangement
                 .midi_clips
                 .iter()
-                .find(|clip| clip.id == clip_id)
+                .find(|clip| clip.id == *clip_id)
                 .ok_or_else(|| {
                     crate::DomainError::InvalidClip(format!(
                         "midi clip '{clip_id}' is not registered"
@@ -417,7 +433,11 @@ where
             let ids =
                 insert_resolved_midi_notes_in_arrangement(arrangement, clip_id, false, notes)?;
             for id in ids {
-                super::record_created(&mut created_entity_ids, "midiNotes", id);
+                super::record_created(
+                    &mut created_entity_ids,
+                    super::CreatedEntityKind::MidiNotes,
+                    id,
+                );
             }
             Ok(())
         })?;

@@ -236,7 +236,7 @@ impl AudioSupervisor {
                 *completion = None;
                 return result;
             }
-            if self.process.shutting_down.load(Ordering::Acquire) {
+            if self.process.is_shutting_down() {
                 return Err(NativeAudioError::ShuttingDown);
             }
             completion =

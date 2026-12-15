@@ -3,20 +3,11 @@ import { useEffect, useRef } from 'react';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './Modal.module.css';
+import { pushOverlay } from './overlayStack';
 
 interface ModalEntry {
   close: () => void;
   closeDisabled: boolean;
-}
-
-const openModals: ModalEntry[] = [];
-
-function handleWindowKeyDown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || event.defaultPrevented) return;
-  const topModal = openModals.at(-1);
-  if (!topModal || topModal.closeDisabled) return;
-  event.preventDefault();
-  topModal.close();
 }
 
 interface ModalProps {
@@ -55,12 +46,12 @@ export function Modal({
   useEffect(() => {
     const modalEntry = entry.current;
     const focusTarget = returnFocus;
-    openModals.push(modalEntry);
-    if (openModals.length === 1) window.addEventListener('keydown', handleWindowKeyDown);
+    const removeOverlay = pushOverlay({
+      close: () => modalEntry.close(),
+      closeDisabled: () => modalEntry.closeDisabled,
+    });
     return () => {
-      const index = openModals.indexOf(modalEntry);
-      if (index !== -1) openModals.splice(index, 1);
-      if (openModals.length === 0) window.removeEventListener('keydown', handleWindowKeyDown);
+      removeOverlay();
       focusTarget?.focus();
     };
   }, [returnFocus]);

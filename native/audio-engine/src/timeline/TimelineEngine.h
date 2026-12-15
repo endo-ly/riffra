@@ -173,7 +173,7 @@ public:
     bool finalizeRecording(juce::String& error);
     /// Generates processed recording variants after the realtime graph is stopped.
     bool processFinalizedRecording(ArrangementCaptureSink* sink, juce::String& error,
-                                   const ProcessingProgressCallback& progress = {}) noexcept;
+                                   const ProcessingProgressCallback& progress = {});
     [[nodiscard]] RecordingConfiguration recordingConfiguration() const;
     bool setRecordingSink(ArrangementCaptureSink* sink) noexcept;
     bool clearRecordingSink() noexcept;
@@ -193,10 +193,9 @@ public:
     // Committed-graph controls. Control threads.
     /// Applies a transient gain/pan change to the committed graph without changing
     /// the canonical session or rebuilding the graph.
-    bool setSendLevelControl(const juce::String& sendId, float levelDb,
-                             juce::String& error) noexcept;
+    bool setSendLevelControl(const juce::String& sendId, float levelDb, juce::String& error);
     bool setChannelMixControl(const EffectOwnerSpec& deviceOwner, std::optional<float> gainDb,
-                              std::optional<float> pan, juce::String& error) noexcept;
+                              std::optional<float> pan, juce::String& error);
     /// Applies a token-owned transient value without changing the canonical graph.
     bool previewAutomationValue(AutomationTargetKind kind, const juce::String& id,
                                 const juce::String& parameterId, std::optional<float> value,
@@ -211,8 +210,7 @@ public:
                                      juce::String& error) noexcept;
     bool setDeviceParameter(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
                             int parameterIndex, std::optional<float> value, juce::String& error,
-                            const std::optional<juce::String>& display = {},
-                            bool nearest = false) noexcept;
+                            const std::optional<juce::String>& display = {}, bool nearest = false);
     bool setDeviceProgram(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
                           int programIndex, juce::String& error);
     bool setDevicePersistedState(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
@@ -235,8 +233,6 @@ public:
     [[nodiscard]] std::uint64_t committedRevision() const;
     [[nodiscard]] std::shared_ptr<PluginRack> deviceHandle(const EffectOwnerSpec& owner,
                                                            const juce::String& deviceId) const;
-    [[nodiscard]] PluginRack* findDevice(const EffectOwnerSpec& deviceOwner,
-                                         const juce::String& deviceId) const noexcept;
     [[nodiscard]] std::optional<PluginStateSpec> devicePersistedState(
         const EffectOwnerSpec& deviceOwner, const juce::String& deviceId, juce::String& error);
 
@@ -367,7 +363,7 @@ private:
     void applyRealtimeCommand(RealtimeState& state, const RealtimeCommand& command) noexcept;
     void drainRealtimeCommands(RealtimeState& state) noexcept;
     bool synchronizeDeviceParameters(PluginRack& rack, juce::String& error, int parameterIndex = -1,
-                                     float value = 0.0f) noexcept;
+                                     float value = 0.0f);
     void publishFrame(const RealtimeState& state) noexcept;
     void publishGraph(RealtimeState& state, PreparedTimeline* graph) noexcept;
     void advanceCountIn(RealtimeState& state, int sampleCount) noexcept;
@@ -432,8 +428,7 @@ private:
     bool generateProcessedVariants(double sampleRate, int blockSize,
                                    const std::vector<OfflineRecordingTrack>& tracks,
                                    const TimelineTimebase& timebase, ArrangementCaptureSink* sink,
-                                   juce::String& error,
-                                   const ProcessingProgressCallback& progress) noexcept;
+                                   juce::String& error, const ProcessingProgressCallback& progress);
     [[nodiscard]] static InstrumentProcessContext instrumentProcessContext(
         const PreparedTimeline& timeline, std::int64_t rangeStart, bool playing) noexcept;
     /// Finds a plugin rack in the committed graph. The caller holds the registry lock.

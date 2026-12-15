@@ -116,4 +116,52 @@ impl HistoryIndex {
     pub fn head(&self) -> &RevisionMeta {
         &self.entries[self.cursor]
     }
+
+    /// Derives the score base of a line from its entries: none while the head
+    /// is not linked to a Score file, otherwise the newest revision built from
+    /// that file.
+    pub fn derive_score_base(
+        entries: &[RevisionMeta],
+        head_is_linked: bool,
+    ) -> Option<RevisionMeta> {
+        if !head_is_linked {
+            return None;
+        }
+        entries
+            .iter()
+            .rev()
+            .find(|entry| entry.origin == Origin::ScoreFile)
+            .cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(number: RevisionNumber, origin: Origin) -> RevisionMeta {
+        RevisionMeta {
+            number,
+            created_at_ms: number,
+            origin,
+            action: "test".into(),
+            coalesce: None,
+            project_name: None,
+        }
+    }
+
+    #[test]
+    fn derived_score_base_is_the_newest_score_revision_only_while_linked() {
+        let entries = [
+            meta(1, Origin::ScoreFile),
+            meta(2, Origin::Person),
+            meta(3, Origin::ScoreFile),
+        ];
+
+        assert_eq!(
+            HistoryIndex::derive_score_base(&entries, true),
+            Some(entries[2].clone())
+        );
+        assert_eq!(HistoryIndex::derive_score_base(&entries, false), None);
+    }
 }

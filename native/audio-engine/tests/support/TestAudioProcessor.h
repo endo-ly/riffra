@@ -349,7 +349,7 @@ public:
     static void addParameterAndPublishCount(PluginRack& rack,
                                             juce::AudioProcessorParameter* parameter) {
         rack.plugin->addParameter(parameter);
-        rack.updateParameterCount(*rack.plugin);
+        (void)rack.updateParameterCount();
     }
 
     static std::unique_ptr<PluginRack> install(std::unique_ptr<juce::AudioProcessor> processor,
@@ -370,22 +370,22 @@ public:
 
         auto rack = std::make_unique<PluginRack>();
         processor->setPlayHead(&rack->playHead);
-        rack->updateParameterCount(*processor);
+        rack->plugin = std::move(processor);
+        (void)rack->updateParameterCount();
         if (!rack->allocateParameterQueue(
-                static_cast<std::size_t>(processor->getParameters().size()), error))
+                static_cast<std::size_t>(rack->plugin->getParameters().size()), error))
             return {};
         rack->pendingMidi.reset();
         rack->preparedSampleRate.store(sampleRate, std::memory_order_release);
         rack->preparedBlockSize.store(blockSize, std::memory_order_release);
-        rack->pluginInputChannels.store(processor->getMainBusNumInputChannels(),
+        rack->pluginInputChannels.store(rack->plugin->getMainBusNumInputChannels(),
                                         std::memory_order_release);
-        rack->pluginOutputChannels.store(processor->getMainBusNumOutputChannels(),
+        rack->pluginOutputChannels.store(rack->plugin->getMainBusNumOutputChannels(),
                                          std::memory_order_release);
         rack->pluginIsInstrument.store(isInstrument, std::memory_order_release);
-        rack->cachedProgramCount.store(std::max(0, processor->getNumPrograms()),
+        rack->cachedProgramCount.store(std::max(0, rack->plugin->getNumPrograms()),
                                        std::memory_order_release);
-        rack->cachedHasEditor.store(processor->hasEditor(), std::memory_order_release);
-        rack->plugin = std::move(processor);
+        rack->cachedHasEditor.store(rack->plugin->hasEditor(), std::memory_order_release);
         rack->adoptProcessorLayout(layout, blockSize);
         rack->controlBuffer.setSize(rack->processChannelCount, blockSize);
         rack->preparedLatencySamples = std::max(0, rack->plugin->getLatencySamples());

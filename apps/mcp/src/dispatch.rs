@@ -1,12 +1,12 @@
 //! Translation between MCP tool calls and Control Commands.
 
-use crate::host::HostBridge;
-use crate::tools::{ToolDef, resolve_action};
 use riffra_control::{ControlResponse, ErrorCode, ProtocolError};
-use riffra_runtime::api::decode_params;
-use riffra_runtime::api::output::{BackgroundJobStatus, ControlOutput, JobState};
+use riffra_runtime::api::client::{
+    self, HostSessionClient, JOB_POLL_INTERVAL, job_status_from_response,
+};
+use riffra_runtime::api::output::JobState;
 use riffra_runtime::api::params::IdParams;
-use riffra_runtime::api::{RuntimeCommand, compact_agent_response};
+use riffra_runtime::api::{ControlCommand, RuntimeCommand, compact_agent_response, decode_params};
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -15,8 +15,6 @@ use std::time::{Duration, Instant};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
-const JOB_POLL_INTERVAL: Duration = Duration::from_millis(100);
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct JobWaitParams {
@@ -24,22 +22,88 @@ struct JobWaitParams {
     timeout_ms: Option<u64>,
 }
 
+enum PreparedCall {
+    JobWait {
+        params: Value,
+    },
+    Command {
+        name: String,
+        command: ControlCommand,
+        expected_project_id: Option<String>,
+    },
+}
+
 /// Executes one validated MCP tool call.
 pub(crate) async fn execute(
-    bridge: Arc<HostBridge>,
-    tool: &'static ToolDef,
-    mut arguments: JsonObject,
+    bridge: Arc<HostSessionClient>,
+    tool: &'static crate::tools::ToolDef,
+    action: Option<&'static str>,
+    command_name: &'static str,
+    validator: Arc<jsonschema::Validator>,
+    arguments: JsonObject,
     cancellation: CancellationToken,
 ) -> CallToolResult {
-    let action = match resolve_action(tool, &arguments) {
-        Ok(action) => action,
-        Err(message) => {
-            return tool_error(
-                ProtocolError::new(ErrorCode::InvalidRequest, message)
-                    .with_details(json!({ "path": "/action" })),
-            );
+    let prepared = tokio::task::spawn_blocking(move || {
+        prepare_call(tool.name, action, command_name, &validator, arguments)
+    })
+    .await;
+    let prepared = match prepared {
+        Ok(Ok(prepared)) => prepared,
+        Ok(Err(error)) => return tool_error(error),
+        Err(error) => {
+            return tool_error(ProtocolError::new(
+                ErrorCode::CommandFailed,
+                format!("MCP tool preparation failed: {error}"),
+            ));
         }
     };
+    match prepared {
+        PreparedCall::JobWait { params } => wait_for_job(bridge, params, cancellation).await,
+        PreparedCall::Command {
+            name,
+            command,
+            expected_project_id,
+        } => {
+            let response =
+                tokio::task::spawn_blocking(move || bridge.request(command, expected_project_id))
+                    .await;
+            match response {
+                Ok(Ok(response)) => response_result(&name, response),
+                Ok(Err(error)) => tool_error(error),
+                Err(error) => tool_error(ProtocolError::new(
+                    ErrorCode::CommandFailed,
+                    format!("Host request task failed: {error}"),
+                )),
+            }
+        }
+    }
+}
+
+fn prepare_call(
+    tool_name: &'static str,
+    action: Option<&'static str>,
+    command_name: &'static str,
+    validator: &jsonschema::Validator,
+    mut arguments: JsonObject,
+) -> Result<PreparedCall, ProtocolError> {
+    if let Some(params) = arguments.get_mut("params")
+        && let Err(message) = client::resolve_field_files(command_name, params)
+    {
+        return Err(ProtocolError::new(ErrorCode::InvalidRequest, message)
+            .with_details(json!({ "path": "/params" })));
+    }
+    let input = Value::Object(arguments.clone());
+    if let Some(error) = validator.iter_errors(&input).next() {
+        let details = json!({
+            "path": error.instance_path().to_string(),
+            "message": error.to_string(),
+        });
+        return Err(ProtocolError::new(
+            ErrorCode::InvalidRequest,
+            format!("invalid arguments for {tool_name}: {error}"),
+        )
+        .with_details(details));
+    }
     arguments.remove("action");
     let params = arguments.remove("params").unwrap_or_else(|| json!({}));
     let expected_project_id = arguments
@@ -47,35 +111,26 @@ pub(crate) async fn execute(
         .and_then(|value| value.as_str().map(str::to_owned));
     if !arguments.is_empty() {
         let unknown = arguments.keys().cloned().collect::<Vec<_>>().join(", ");
-        return tool_error(ProtocolError::new(
+        return Err(ProtocolError::new(
             ErrorCode::InvalidRequest,
-            format!("unknown arguments for {}: {unknown}", tool.name),
+            format!("unknown arguments for {tool_name}: {unknown}"),
         ));
     }
-
-    if tool.name == "job" && action.action == Some("wait") {
-        return wait_for_job(bridge, params, cancellation).await;
+    if tool_name == "job" && action == Some("wait") {
+        return Ok(PreparedCall::JobWait { params });
     }
-
-    let command = match riffra_runtime::api::client::decode_client_command(action.command, params) {
-        Ok(command) => command,
-        Err(error) => return tool_error(error),
-    };
-    let command_name = command.name().to_owned();
-    let response =
-        tokio::task::spawn_blocking(move || bridge.request(command, expected_project_id)).await;
-    match response {
-        Ok(Ok(response)) => response_result(&command_name, response),
-        Ok(Err(error)) => tool_error(error),
-        Err(error) => tool_error(ProtocolError::new(
-            ErrorCode::CommandFailed,
-            format!("Host request task failed: {error}"),
-        )),
-    }
+    let mut command = ControlCommand::decode(command_name, params)?;
+    client::prepare_command(&mut command)
+        .map_err(|message| ProtocolError::new(ErrorCode::InvalidRequest, message))?;
+    Ok(PreparedCall::Command {
+        name: command.name().to_owned(),
+        command,
+        expected_project_id,
+    })
 }
 
 async fn wait_for_job(
-    bridge: Arc<HostBridge>,
+    bridge: Arc<HostSessionClient>,
     params: Value,
     cancellation: CancellationToken,
 ) -> CallToolResult {
@@ -89,8 +144,12 @@ async fn wait_for_job(
     loop {
         let job_id = params.id.clone();
         let bridge_for_request = Arc::clone(&bridge);
+        let job_request_id = job_id.clone();
         let response = tokio::task::spawn_blocking(move || {
-            bridge_for_request.request(RuntimeCommand::JobGet(IdParams { id: job_id }).into(), None)
+            bridge_for_request.request(
+                RuntimeCommand::JobGet(IdParams { id: job_request_id }).into(),
+                None,
+            )
         })
         .await;
         let response = match response {
@@ -111,7 +170,7 @@ async fn wait_for_job(
                 )
             }));
         }
-        let status = match job_status(&response) {
+        let status = match job_status_from_response(&response) {
             Ok(Some(status)) => status,
             Ok(None) => {
                 return tool_error(ProtocolError::new(
@@ -171,22 +230,6 @@ async fn wait_for_job(
     }
 }
 
-fn job_status(response: &ControlResponse) -> Result<Option<BackgroundJobStatus>, ProtocolError> {
-    let result = response.result.clone().ok_or_else(|| {
-        ProtocolError::new(
-            ErrorCode::CommandFailed,
-            "job.get response did not contain a result",
-        )
-    })?;
-    match ControlOutput::try_from(result) {
-        Ok(ControlOutput::Job(status)) => Ok(status),
-        _ => Err(ProtocolError::new(
-            ErrorCode::CommandFailed,
-            "job.get response did not contain a background job",
-        )),
-    }
-}
-
 fn state_name(state: JobState) -> &'static str {
     match state {
         JobState::Queued => "queued",
@@ -230,22 +273,4 @@ pub(crate) fn tool_error(error: ProtocolError) -> CallToolResult {
     let mut result = CallToolResult::error(vec![ContentBlock::text(text)]);
     result.structured_content = Some(payload);
     result
-}
-
-trait BackgroundJobStatusState {
-    fn state(&self) -> JobState;
-}
-
-impl BackgroundJobStatusState for BackgroundJobStatus {
-    fn state(&self) -> JobState {
-        match self {
-            Self::Scan { state, .. }
-            | Self::Render { state, .. }
-            | Self::RenderStems { state, .. }
-            | Self::RenderCapture { state, .. }
-            | Self::AnalysisLevels { state, .. }
-            | Self::AnalysisMeasure { state, .. }
-            | Self::Audition { state, .. } => *state,
-        }
-    }
 }

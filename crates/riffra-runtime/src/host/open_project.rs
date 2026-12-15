@@ -204,14 +204,18 @@ mod tests {
         let second = writer
             .commit(|mut app| app.add_track_with_created_ids("Second", TrackKind::Audio))
             .unwrap();
-        let failure = writer.commit(|mut app| app.remove_track("missing"));
+        let failure = writer.commit(|mut app| app.remove_track(&"missing".try_into().unwrap()));
 
         assert!(failure.is_err());
         assert_eq!(first.snapshot.canonical.sequence, 1);
         assert_eq!(first.snapshot.canonical.session.arrangement.tracks.len(), 1);
         assert_eq!(second.snapshot.canonical.sequence, 2);
         assert_eq!(cell.read().canonical, second.snapshot.canonical);
-        assert_eq!(first.value.created_entity_ids["tracks"].len(), 1);
+        assert_eq!(
+            first.value.created_entity_ids[&riffra_core::application::CreatedEntityKind::Tracks]
+                .len(),
+            1
+        );
         drop(writer);
         let _ = std::fs::remove_dir_all(root);
     }

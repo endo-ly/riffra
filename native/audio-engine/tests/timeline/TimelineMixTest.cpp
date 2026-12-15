@@ -1057,6 +1057,11 @@ TEST(TimelineEngineTest, KeepsOwnScoreRealtimeTrackActiveThroughSilence) {
         Vst3InstrumentSpec{"instrument:idle", "test-instrument.vst3", {}, {}, true};
     ASSERT_TRUE(loadTestSnapshot(engine, ownScoreSnapshot, formats, 48'000.0, kBlockSamples, error))
         << error.toStdString();
+    ASSERT_TRUE(TimelineEngineTestPeer::installTrackChainDevice(
+        engine, "track:own-score", "effect:idle",
+        std::make_unique<TestChainProcessor>(1, 1.0f, 0, effectOrder), 48'000.0, kBlockSamples,
+        error))
+        << error.toStdString();
     std::array<float, kBlockSamples> left{};
     std::array<float, kBlockSamples> right{};
     const std::array<float*, 2> outputChannels{left.data(), right.data()};

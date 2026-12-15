@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
+use std::time::Duration;
 
 /// Machine-readable failure classes exposed by the local control boundary.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -82,6 +83,31 @@ impl ProtocolError {
     }
 }
 
+/// Deadline class for one local control request.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RequestTimeoutProfile {
+    /// The standard command deadline of 60 seconds.
+    #[default]
+    Standard,
+    /// The extended deadline of 180 seconds for plugin state I/O.
+    ExtendedPluginIo,
+}
+
+impl RequestTimeoutProfile {
+    /// Returns the deadline for this profile.
+    pub const fn deadline(self) -> Duration {
+        match self {
+            Self::Standard => Duration::from_secs(60),
+            Self::ExtendedPluginIo => Duration::from_secs(180),
+        }
+    }
+
+    const fn is_standard(&self) -> bool {
+        matches!(self, Self::Standard)
+    }
+}
+
 /// Who sent a control request.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +128,8 @@ pub struct ControlRequest {
     pub command: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "RequestTimeoutProfile::is_standard")]
+    pub timeout_profile: RequestTimeoutProfile,
     pub params: Value,
 }
 
@@ -118,6 +146,7 @@ impl ControlRequest {
             origin,
             command: command.into(),
             expected_project_id: None,
+            timeout_profile: RequestTimeoutProfile::Standard,
             params,
         }
     }
@@ -125,6 +154,12 @@ impl ControlRequest {
     /// Adds the active Project precondition for a Project-bound command.
     pub fn with_expected_project_id(mut self, project_id: impl Into<String>) -> Self {
         self.expected_project_id = Some(project_id.into());
+        self
+    }
+
+    /// Selects how long the client waits for this request's response.
+    pub fn with_timeout_profile(mut self, timeout_profile: RequestTimeoutProfile) -> Self {
+        self.timeout_profile = timeout_profile;
         self
     }
 
@@ -306,6 +341,7 @@ mod tests {
             origin: RequestOrigin::Agent,
             command: String::new(),
             expected_project_id: None,
+            timeout_profile: RequestTimeoutProfile::Standard,
             params: Value::Null,
         };
 
@@ -346,5 +382,36 @@ mod tests {
         let project = ProtocolError::project_conflict("project:a", "project:b");
         assert_eq!(project.code, ErrorCode::Conflict);
         assert_eq!(project.details.unwrap()["currentProjectId"], "project:b");
+    }
+
+    #[test]
+    fn timeout_profiles_round_trip_and_standard_omits_the_wire_field() {
+        let standard = ControlRequest::new(
+            "request:1",
+            RequestOrigin::Agent,
+            "session.get",
+            Value::Null,
+        );
+        let encoded = serde_json::to_value(&standard).unwrap();
+        assert!(encoded.get("timeoutProfile").is_none());
+        let decoded: ControlRequest = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.timeout_profile, RequestTimeoutProfile::Standard);
+        assert_eq!(
+            RequestTimeoutProfile::Standard.deadline(),
+            Duration::from_secs(60)
+        );
+
+        let extended = standard.with_timeout_profile(RequestTimeoutProfile::ExtendedPluginIo);
+        let encoded = serde_json::to_value(&extended).unwrap();
+        assert_eq!(encoded["timeoutProfile"], "extendedPluginIo");
+        let decoded: ControlRequest = serde_json::from_value(encoded).unwrap();
+        assert_eq!(
+            decoded.timeout_profile,
+            RequestTimeoutProfile::ExtendedPluginIo
+        );
+        assert_eq!(
+            RequestTimeoutProfile::ExtendedPluginIo.deadline(),
+            Duration::from_secs(180)
+        );
     }
 }

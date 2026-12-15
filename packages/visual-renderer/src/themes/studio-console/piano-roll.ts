@@ -74,14 +74,9 @@ export class PianoRollView {
       if (!onSeek) return;
       const rect = this.canvas.getBoundingClientRect();
       if (rect.width <= 0) return;
-      onSeek(
-        canvasXToTimeSec(
-          event.clientX - rect.left,
-          rect.width,
-          this.lastTimeSec,
-          this.lastDurationSec,
-        ),
-      );
+      const logicalWidth = this.canvasSize?.width ?? rect.width;
+      const logicalX = ((event.clientX - rect.left) / rect.width) * logicalWidth;
+      onSeek(canvasXToTimeSec(logicalX, logicalWidth, this.lastTimeSec, this.lastDurationSec));
     };
 
     this.canvas.addEventListener('click', this.handleClick);

@@ -2,8 +2,9 @@
 
 use crate::DomainError;
 use crate::domain::arrangement::{AudioInputRoute, MidiInputRoute, MonitoringState, TrackKind};
+use crate::domain::ids::TrackId;
 use crate::domain::session::{CreativeSession, MetronomeSound};
-use crate::domain::timeline::{TimelineLoopRange, TimelinePunchRange, TimelineTick, rescale_tick};
+use crate::domain::timeline::{TimelineLoopRange, TimelinePunchRange, TimelineTick};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
@@ -29,7 +30,6 @@ pub struct WorkState {
     /// PPQ in which the ticks of this state are expressed.
     pub ppq: u32,
     pub loop_range: TimelineLoopRange,
-    pub loop_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub punch_range: Option<TimelinePunchRange>,
@@ -40,7 +40,7 @@ pub struct WorkState {
     pub note: String,
     pub render: RenderConditions,
     /// Per-Track work state; a Track without an entry uses `TrackWork::default()`.
-    pub tracks: BTreeMap<String, TrackWork>,
+    pub tracks: BTreeMap<TrackId, TrackWork>,
     /// Per-Bus work state; a Bus without an entry uses `BusWork::default()`.
     pub buses: BTreeMap<String, BusWork>,
 }
@@ -104,7 +104,6 @@ impl WorkState {
         Self {
             ppq: session.arrangement.timebase.ppq,
             loop_range: TimelineLoopRange::default(),
-            loop_enabled: false,
             punch_range: None,
             markers: Vec::new(),
             count_in_beats: 0,
@@ -118,13 +117,13 @@ impl WorkState {
     }
 
     /// Returns the work state of one Track, or the default for a Track without an entry.
-    pub fn track(&self, id: &str) -> TrackWork {
+    pub fn track(&self, id: &TrackId) -> TrackWork {
         self.tracks.get(id).cloned().unwrap_or_default()
     }
 
     /// Returns the work state of one Track, creating the default entry when it is missing.
-    pub fn track_mut(&mut self, id: &str) -> &mut TrackWork {
-        self.tracks.entry(id.to_owned()).or_default()
+    pub fn track_mut(&mut self, id: &TrackId) -> &mut TrackWork {
+        self.tracks.entry(id.clone()).or_default()
     }
 
     /// Returns the work state of one Bus, or the default for a Bus without an entry.
@@ -137,32 +136,26 @@ impl WorkState {
         self.buses.entry(id.to_owned()).or_default()
     }
 
-    /// Converts the ticks of this state to `ppq`.
-    ///
-    /// # Errors
-    /// Returns an error when a position cannot be represented exactly.
-    pub fn rescale_to(&mut self, ppq: u32) -> Result<(), DomainError> {
+    /// Converts the ticks of this state to `ppq`, rounding every position to
+    /// the nearest representable tick.
+    pub fn rescale_nearest(&mut self, ppq: u32) {
         if self.ppq == ppq {
-            return Ok(());
+            return;
         }
         let from = self.ppq;
-        let scale = |tick: &mut u64| -> Result<(), DomainError> {
-            *tick = rescale_tick(*tick, from, ppq)?;
-            Ok(())
+        let scale = |tick: &mut u64| {
+            *tick = crate::domain::timeline::rescale_tick_nearest(*tick, from, ppq);
         };
-        let mut candidate = self.clone();
-        scale(&mut candidate.loop_range.start_tick.0)?;
-        scale(&mut candidate.loop_range.end_tick.0)?;
-        if let Some(range) = &mut candidate.punch_range {
-            scale(&mut range.start_tick.0)?;
-            scale(&mut range.end_tick.0)?;
+        scale(&mut self.loop_range.start_tick.0);
+        scale(&mut self.loop_range.end_tick.0);
+        if let Some(range) = &mut self.punch_range {
+            scale(&mut range.start_tick.0);
+            scale(&mut range.end_tick.0);
         }
-        for marker in &mut candidate.markers {
-            scale(&mut marker.tick)?;
+        for marker in &mut self.markers {
+            scale(&mut marker.tick);
         }
-        candidate.ppq = ppq;
-        *self = candidate;
-        Ok(())
+        self.ppq = ppq;
     }
 
     /// Replaces the transport loop selection.
@@ -251,24 +244,18 @@ impl WorkState {
             };
         }
         for track in &song.arrangement.tracks {
-            let Some(work) = self.tracks.get(&track.id) else {
+            let Some(work) = self.tracks.get_mut(&track.id) else {
                 continue;
             };
-            if track.kind == TrackKind::Instrument && work.audio_input.is_some() {
-                return Err(format!(
-                    "Instrument Track '{}' cannot route a physical Audio Input.",
-                    track.name
-                ));
+            if track.kind == TrackKind::Instrument {
+                work.audio_input = None;
             }
             if work
                 .midi_input
                 .channel
                 .is_some_and(|channel| !(1..=16).contains(&channel))
             {
-                return Err(format!(
-                    "Track '{}' has an invalid MIDI channel.",
-                    track.name
-                ));
+                work.midi_input.channel = None;
             }
         }
         self.tracks.retain(|_, work| *work != TrackWork::default());
@@ -278,7 +265,7 @@ impl WorkState {
 
     /// Drops the Track and Bus entries whose ID is not in `ids`.
     pub fn retain_ids(&mut self, ids: &BTreeSet<String>) {
-        self.tracks.retain(|id, _| ids.contains(id));
+        self.tracks.retain(|id, _| ids.contains(id.as_str()));
         self.buses.retain(|id, _| ids.contains(id));
     }
 }
@@ -287,41 +274,7 @@ impl WorkState {
 mod tests {
     use super::*;
     use crate::domain::arrangement::Track;
-
-    #[test]
-    fn rescale_to_converts_every_tick_and_rejects_inexact_positions() {
-        // Arrange
-        let session = CreativeSession::new(1);
-        let mut work = WorkState::for_song(&session);
-        work.loop_range = TimelineLoopRange {
-            enabled: true,
-            start_tick: TimelineTick(960),
-            end_tick: TimelineTick(1_920),
-        };
-        work.punch_range = Some(TimelinePunchRange {
-            start_tick: TimelineTick(480),
-            end_tick: TimelineTick(960),
-        });
-        work.markers.push(Marker {
-            id: "marker:1".into(),
-            name: "A".into(),
-            tick: 1_440,
-        });
-
-        // Act
-        let mut doubled = work.clone();
-        doubled.rescale_to(1_920).unwrap();
-        let mut inexact = work.clone();
-        let error = inexact.rescale_to(7);
-
-        // Assert
-        assert_eq!(doubled.ppq, 1_920);
-        assert_eq!(doubled.loop_range.end_tick, TimelineTick(3_840));
-        assert_eq!(doubled.punch_range.unwrap().start_tick, TimelineTick(960));
-        assert_eq!(doubled.markers[0].tick, 2_880);
-        assert!(error.is_err());
-        assert_eq!(inexact, work);
-    }
+    use crate::test_support::track_id;
 
     #[test]
     fn validation_enforces_the_work_rules_and_normalizes_markers_and_note() {
@@ -380,37 +333,41 @@ mod tests {
     }
 
     #[test]
-    fn validation_checks_entries_of_song_tracks_only() {
+    fn validation_normalizes_entries_of_song_tracks_and_keeps_removed_entries() {
         // Arrange
         let mut session = CreativeSession::new(1);
         session
             .arrangement
             .tracks
-            .push(Track::instrument("track:keys".into(), "Keys".into()));
+            .push(Track::instrument(track_id("track:keys"), "Keys".into()));
         let mut work = WorkState::for_song(&session);
-        work.track_mut("track:keys").audio_input = Some(AudioInputRoute { channel_index: 0 });
-        work.track_mut("track:removed").midi_input.channel = Some(99);
+        work.track_mut(&track_id("track:keys")).audio_input =
+            Some(AudioInputRoute { channel_index: 0 });
+        work.track_mut(&track_id("track:keys")).midi_input.channel = Some(99);
+        work.track_mut(&track_id("track:removed"))
+            .midi_input
+            .channel = Some(99);
 
         // Act
-        let error = work.clone().validate_and_normalize(&session).unwrap_err();
-        work.track_mut("track:keys").audio_input = None;
-        let kept = work.clone().validate_and_normalize(&session).unwrap();
+        let normalized = work.validate_and_normalize(&session).unwrap();
 
         // Assert
+        assert!(!normalized.tracks.contains_key(&track_id("track:keys")));
         assert_eq!(
-            error,
-            "Instrument Track 'Keys' cannot route a physical Audio Input."
+            normalized
+                .track(&track_id("track:removed"))
+                .midi_input
+                .channel,
+            Some(99)
         );
-        assert!(!kept.tracks.contains_key("track:keys"));
-        assert!(kept.tracks.contains_key("track:removed"));
     }
 
     #[test]
     fn retain_ids_drops_entries_outside_the_set() {
         // Arrange
         let mut work = WorkState::for_song(&CreativeSession::new(1));
-        work.track_mut("track:kept").muted = true;
-        work.track_mut("track:gone").muted = true;
+        work.track_mut(&track_id("track:kept")).muted = true;
+        work.track_mut(&track_id("track:gone")).muted = true;
         work.bus_mut("bus:gone").solo = true;
         let ids = BTreeSet::from(["track:kept".to_owned()]);
 
@@ -418,8 +375,11 @@ mod tests {
         work.retain_ids(&ids);
 
         // Assert
-        assert_eq!(work.tracks.keys().collect::<Vec<_>>(), ["track:kept"]);
+        assert_eq!(
+            work.tracks.keys().map(TrackId::as_str).collect::<Vec<_>>(),
+            ["track:kept"]
+        );
         assert!(work.buses.is_empty());
-        assert!(work.track("track:gone") == TrackWork::default());
+        assert!(work.track(&track_id("track:gone")) == TrackWork::default());
     }
 }

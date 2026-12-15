@@ -5,6 +5,7 @@ import type { MetronomeSound } from "./MetronomeSound";
 import type { RenderConditions } from "./RenderConditions";
 import type { TimelineLoopRange } from "./TimelineLoopRange";
 import type { TimelinePunchRange } from "./TimelinePunchRange";
+import type { TrackId } from "./TrackId";
 import type { TrackWork } from "./TrackWork";
 
 /**
@@ -14,11 +15,11 @@ export type WorkState = {
 /**
  * PPQ in which the ticks of this state are expressed.
  */
-ppq: number, loopRange: TimelineLoopRange, loopEnabled: boolean, punchRange?: TimelinePunchRange, markers: Array<Marker>, countInBeats: number, metronomeEnabled: boolean, metronomeSound: MetronomeSound, note: string, render: RenderConditions, 
+ppq: number, loopRange: TimelineLoopRange, punchRange?: TimelinePunchRange, markers: Array<Marker>, countInBeats: number, metronomeEnabled: boolean, metronomeSound: MetronomeSound, note: string, render: RenderConditions, 
 /**
  * Per-Track work state; a Track without an entry uses `TrackWork::default()`.
  */
-tracks: { [key in string]: TrackWork }, 
+tracks: { [key in TrackId]: TrackWork }, 
 /**
  * Per-Bus work state; a Bus without an entry uses `BusWork::default()`.
  */

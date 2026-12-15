@@ -211,7 +211,6 @@ pub(crate) fn audition_output_path(
 fn baked_work(work: &WorkState) -> WorkState {
     let mut baked = work.clone();
     baked.loop_range = Default::default();
-    baked.loop_enabled = false;
     baked.punch_range = None;
     baked.markers.clear();
     baked.count_in_beats = 0;
@@ -323,14 +322,14 @@ mod tests {
         )
         .unwrap();
         let mut session = CreativeSession::new(1);
-        session
-            .arrangement
-            .tracks
-            .push(Track::audio("track:audio".into(), "Audio".into()));
+        session.arrangement.tracks.push(Track::audio(
+            "track:audio".try_into().unwrap(),
+            "Audio".into(),
+        ));
         session.arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:audio".into(),
+            "clip:audio".try_into().unwrap(),
             "Take".into(),
-            "track:audio".into(),
+            "track:audio".try_into().unwrap(),
             asset,
             TimelineTick(0),
             48_000,
@@ -365,16 +364,16 @@ mod tests {
             end_tick: 1_920,
         };
         let mut played = work.clone();
-        played.loop_enabled = true;
+        played.loop_range.enabled = true;
         played.metronome_enabled = true;
         played.markers.push(Marker {
             id: "marker:1".into(),
             name: "Verse".into(),
             tick: 0,
         });
-        played.track_mut("track:audio").color = Some("#336699".into());
+        played.track_mut(&"track:audio".try_into().unwrap()).color = Some("#336699".into());
         let mut muted = work.clone();
-        muted.track_mut("track:audio").muted = true;
+        muted.track_mut(&"track:audio".try_into().unwrap()).muted = true;
         let path =
             |work: &WorkState| audition_output_path(&root.0, "project-1", 2, range, work).unwrap();
 

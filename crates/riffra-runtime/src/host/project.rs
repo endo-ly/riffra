@@ -15,10 +15,9 @@ const PROJECT_EDITOR_CLOSE_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(super) fn dispatch(
     state: &HostState,
-    mut writer: Option<super::open_project::ProjectWriter<'_>>,
+    mut context: super::control::ImmediateWriteContext<'_, '_>,
     command: ProjectCommand,
     current: &CanonicalState,
-    source: &CommitSource,
 ) -> Result<(ControlOutput, u64), ProtocolError> {
     match command {
         ProjectCommand::ProjectList(_) => Ok((
@@ -44,10 +43,10 @@ pub(super) fn dispatch(
             current.sequence,
         )),
         ProjectCommand::ProjectVisualSnapshot(_) => Ok((
-            ControlOutput::VisualSnapshot(crate::visual::snapshot_optional(
-                &current.session,
-                &current.work,
-            )),
+            ControlOutput::VisualSnapshot(
+                crate::visual::snapshot_optional(&current.session, &current.work)
+                    .map_err(|error| command_error(error.to_string()))?,
+            ),
             current.sequence,
         )),
         ProjectCommand::ProjectExport(params) => Ok((
@@ -63,64 +62,11 @@ pub(super) fn dispatch(
             ),
             current.sequence,
         )),
-        ProjectCommand::ProjectExportScore(params) => {
-            if params.link && linked(&current.session) {
-                return Err(
-                    command_error("the active Project is already linked to a Score file")
-                        .with_details(serde_json::json!({
-                            "domain": "score",
-                            "kind": "scoreExportLinked",
-                        })),
-                );
-            }
-            let plan = crate::score_yaml::export::plan(
-                &current.session,
-                &params.path,
-                &state.data_root,
-                &state.built_in_instruments,
-                &state.binaries.plugin_scan,
-            )
-            .map_err(export_error)?;
-            if !params.link {
-                let path = plan.write().map_err(export_error)?;
-                return Ok((
-                    ControlOutput::ScoreExport(crate::api::output::ScoreExport {
-                        path: path.to_string_lossy().into_owned(),
-                        omissions: plan.omissions,
-                        link: None,
-                    }),
-                    current.sequence,
-                ));
-            }
-            if !plan.omissions.is_empty() {
-                return Err(omissions_error(&plan.omissions));
-            }
-            let path = plan.write().map_err(export_error)?;
-            let linked = plan.linked_session(&current.session);
-            let mut write = deferred_score_write(state, source.clone(), current);
-            let rebuild = rebuild_score_for(
-                state,
-                &mut write,
-                current,
-                &crate::api::params::ProjectRebuildScoreParams {
-                    path: Some(path.clone()),
-                    bindings: BTreeMap::new(),
-                },
-                true,
-                Some(&linked),
-            )?;
-            let sequence = rebuild.sequence;
-            Ok((
-                ControlOutput::ScoreExport(crate::api::output::ScoreExport {
-                    path: path.to_string_lossy().into_owned(),
-                    omissions: Vec::new(),
-                    link: Some(rebuild),
-                }),
-                sequence,
-            ))
-        }
+        ProjectCommand::ProjectRebuildScore(_) | ProjectCommand::ProjectExportScore(_) => Err(
+            command_error("long-running Project commands require staged dispatch"),
+        ),
         ProjectCommand::ProjectCreate(params) => {
-            let writer = writer.as_mut().expect("project mutation holds the writer");
+            let writer = context.writer();
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
             let summary = state
@@ -130,7 +76,7 @@ pub(super) fn dispatch(
             activate_project(state, writer, &summary.project_id)
         }
         ProjectCommand::ProjectOpen(params) => {
-            let writer = writer.as_mut().expect("project mutation holds the writer");
+            let writer = context.writer();
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
             activate_project(state, writer, &params.project_id)
@@ -148,7 +94,7 @@ pub(super) fn dispatch(
             Ok((ControlOutput::ProjectState(project_state), current.sequence))
         }
         ProjectCommand::ProjectRename(params) => {
-            let writer = writer.as_mut().expect("project mutation holds the writer");
+            let writer = context.writer();
             let committed = writer
                 .commit(|mut app| {
                     app.update_session_settings(riffra_core::application::SessionSettingsPatch {
@@ -157,7 +103,8 @@ pub(super) fn dispatch(
                     })
                 })
                 .map_err(|error| command_error(error.to_string()))?;
-            let (mutation, _) = state.publish_commit(committed);
+            let (mutation, _) =
+                state.finalize_commit(committed, super::control::PublishOptions::RUNTIME);
             let project_state = project_state(state)?;
             state
                 .events
@@ -168,7 +115,7 @@ pub(super) fn dispatch(
             ))
         }
         ProjectCommand::ProjectImportScore(params) => {
-            let writer = writer.as_mut().expect("project mutation holds the writer");
+            let writer = context.writer();
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
             let mut imported = crate::score_yaml::import::import(
@@ -203,13 +150,8 @@ pub(super) fn dispatch(
             }
             result
         }
-        ProjectCommand::ProjectRebuildScore(params) => {
-            let mut write = deferred_score_write(state, source.clone(), current);
-            let result = rebuild_score_for(state, &mut write, current, &params, false, None)?;
-            Ok((ControlOutput::ScoreRebuild(result.clone()), result.sequence))
-        }
         ProjectCommand::ProjectRestoreScore(_) => {
-            let writer = writer.as_mut().expect("project mutation holds the writer");
+            let writer = context.writer();
             ensure_recording_idle(state)?;
             let restored = crate::dispatcher::project::restore_score(
                 writer,
@@ -219,7 +161,8 @@ pub(super) fn dispatch(
                 &state.binaries.sonalloy,
             )
             .map_err(|error| error.protocol_error())?;
-            let (mutation, restored) = state.publish_commit(restored);
+            let (mutation, restored) =
+                state.finalize_commit(restored, super::control::PublishOptions::RUNTIME);
             state.set_score_sync(super::state::score_sync_of(
                 &mutation.canonical,
                 restored.diagnostics,
@@ -252,7 +195,7 @@ pub(super) fn dispatch(
             current.sequence,
         )),
         ProjectCommand::ProjectImport(params) => {
-            let writer = writer.as_mut().expect("project mutation holds the writer");
+            let writer = context.writer();
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
             let (session, work) =
@@ -266,6 +209,95 @@ pub(super) fn dispatch(
     }
 }
 
+pub(super) fn dispatch_read(
+    state: &HostState,
+    context: super::control::ReadContext<'_>,
+    command: ProjectCommand,
+) -> Result<(ControlOutput, u64), ProtocolError> {
+    let current = &context.snapshot().canonical;
+    match command {
+        ProjectCommand::ProjectList(_) => Ok((
+            ControlOutput::ProjectState(project_state(state)?),
+            current.sequence,
+        )),
+        _ => Err(command_error("project command requires the Project writer")),
+    }
+}
+
+pub(super) fn dispatch_staged(
+    state: &HostState,
+    command: ProjectCommand,
+    current: &CanonicalState,
+    source: &CommitSource,
+) -> Result<(ControlOutput, u64), ProtocolError> {
+    match command {
+        ProjectCommand::ProjectRebuildScore(params) => {
+            let mut write = staged_score_write(state, source.clone(), current);
+            let result = rebuild_score_for(state, &mut write, current, &params, false, None)?;
+            Ok((ControlOutput::ScoreRebuild(result.clone()), result.sequence))
+        }
+        ProjectCommand::ProjectExportScore(params) => {
+            if params.link && linked(&current.session) {
+                return Err(
+                    command_error("the active Project is already linked to a Score file")
+                        .with_details(serde_json::json!({
+                            "domain": "score",
+                            "kind": "scoreExportLinked",
+                        })),
+                );
+            }
+            let plan = crate::score_yaml::export::plan(
+                &current.session,
+                &params.path,
+                &state.data_root,
+                &state.built_in_instruments,
+                &state.binaries.plugin_scan,
+            )
+            .map_err(export_error)?;
+            if !params.link {
+                let path = plan.write().map_err(export_error)?;
+                return Ok((
+                    ControlOutput::ScoreExport(crate::api::output::ScoreExport {
+                        path: path.to_string_lossy().into_owned(),
+                        omissions: plan.omissions,
+                        link: None,
+                    }),
+                    current.sequence,
+                ));
+            }
+            if !plan.omissions.is_empty() {
+                return Err(omissions_error(&plan.omissions));
+            }
+            let mut write = staged_score_write(state, source.clone(), current);
+            write.reacquire_writer()?;
+            let path = plan.write().map_err(export_error)?;
+            let linked = plan.linked_session(&current.session);
+            let rebuild = rebuild_score_for(
+                state,
+                &mut write,
+                current,
+                &crate::api::params::ProjectRebuildScoreParams {
+                    path: Some(path.clone()),
+                    bindings: BTreeMap::new(),
+                },
+                true,
+                Some(&linked),
+            )?;
+            let sequence = rebuild.sequence;
+            Ok((
+                ControlOutput::ScoreExport(crate::api::output::ScoreExport {
+                    path: path.to_string_lossy().into_owned(),
+                    omissions: Vec::new(),
+                    link: Some(rebuild),
+                }),
+                sequence,
+            ))
+        }
+        _ => Err(command_error(
+            "project command does not support staged dispatch",
+        )),
+    }
+}
 fn project_state(state: &HostState) -> Result<ProjectState, ProtocolError> {
     projects::state(
         &state.project_store,
@@ -302,7 +334,13 @@ fn activate_project(
             .map_err(|error| command_error(error.to_string()))?;
     }
     state.take_closing_plugin_changes(writer)?;
-    state.audio.reset_sidecar_restart_breaker();
+    if !state.safe_mode
+        && let Err(error) = state.audio.ensure_running_and_reproject(
+            "The audio engine is restarting before the Project switch.",
+        )
+    {
+        tracing::warn!(%error, "audio engine could not be prepared for the Project switch");
+    }
     let prepared = projects::prepare(&state.project_store, project_id).map_err(command_error)?;
     if !state.safe_mode {
         state
@@ -332,10 +370,13 @@ fn activate_project(
         canonical: snapshot.canonical.clone(),
         recovered,
     };
-    state.publish_commit(super::open_project::Committed {
-        snapshot,
-        value: (),
-    });
+    state.finalize_commit(
+        super::open_project::Committed {
+            snapshot,
+            value: (),
+        },
+        super::control::PublishOptions::RUNTIME,
+    );
     state
         .events
         .emit(crate::HostEvent::ProjectActivated(activation.clone()));
@@ -466,53 +507,38 @@ fn restore_source_changed(
 /// from a file it judged under that lock.
 enum ScoreWrite<'w, 'a> {
     Held(&'w mut super::open_project::ProjectWriter<'a>),
-    Deferred {
-        state: &'a HostState,
-        source: CommitSource,
-        expected: Box<CanonicalState>,
-    },
+    Staged(Box<super::control::StagedWriteContext<'a>>),
 }
 
-impl ScoreWrite<'_, '_> {
+impl<'a> ScoreWrite<'_, 'a> {
     fn commit<T>(
         &mut self,
-        edit: impl FnOnce(&mut super::open_project::ProjectWriter<'_>) -> Result<T, ProtocolError>,
+        edit: impl FnOnce(&mut super::open_project::ProjectWriter<'a>) -> Result<T, ProtocolError>,
     ) -> Result<T, ProtocolError> {
+        let writer = self.reacquire_writer()?;
+        edit(writer)
+    }
+
+    fn reacquire_writer(
+        &mut self,
+    ) -> Result<&mut super::open_project::ProjectWriter<'a>, ProtocolError> {
         match self {
-            Self::Held(writer) => edit(writer),
-            Self::Deferred {
-                state,
-                source,
-                expected,
-            } => {
-                let mut writer = state.project.write(source.clone());
-                let core = &writer.project().core;
-                if core.project_id() != expected.project_id {
-                    return Err(ProtocolError::project_conflict(
-                        &expected.project_id,
-                        core.project_id(),
-                    ));
-                }
-                let current_sequence = core.snapshot().sequence;
-                if current_sequence != expected.sequence {
-                    return Err(ProtocolError::conflict(expected.sequence, current_sequence));
-                }
-                edit(&mut writer)
-            }
+            Self::Held(writer) => Ok(writer),
+            Self::Staged(staged) => staged.reacquire_writer(),
         }
     }
 }
 
-fn deferred_score_write<'a>(
+fn staged_score_write<'a>(
     state: &'a HostState,
     source: CommitSource,
     current: &CanonicalState,
 ) -> ScoreWrite<'a, 'a> {
-    ScoreWrite::Deferred {
+    ScoreWrite::Staged(Box::new(super::control::StagedWriteContext::new(
         state,
+        current.clone(),
         source,
-        expected: Box::new(current.clone()),
-    }
+    )))
 }
 
 fn rebuild_score_for(
@@ -582,8 +608,7 @@ fn rebuild_score_for(
             let key = project_projection_key(current.sequence, &candidate);
             if !state.safe_mode {
                 let mut work = current.work.clone();
-                work.rescale_to(candidate.arrangement.timebase.ppq)
-                    .map_err(|error| command_error(error.to_string()))?;
+                work.rescale_nearest(candidate.arrangement.timebase.ppq);
                 if let Err(error) = apply_project_runtime_candidate(
                     state,
                     &current.project_id,
@@ -619,27 +644,17 @@ fn rebuild_score_for(
     if changed {
         rebuilt.retain();
     }
-    let canonical = committed.snapshot.canonical.clone();
+    let (mutation, ()) = state.finalize_commit(committed, super::control::PublishOptions::RUNTIME);
+    let canonical = mutation.canonical;
     let sequence = canonical.sequence;
-    let residual = HistoryDiff::residual(current, &canonical);
-    crate::library::index::refresh(
-        &state.data_root,
-        &canonical.project_id,
-        &canonical.session,
-        &canonical.work,
-    );
-    state
-        .events
-        .emit(crate::HostEvent::CanonicalStateChanged(canonical));
+    let residual = HistoryDiff::residual(current, &canonical)
+        .map_err(|error| command_error(error.to_string()))?;
     if changed && let Ok(project_state) = project_state(state) {
         state
             .events
             .emit(crate::HostEvent::ProjectStateChanged(project_state));
     }
-    state.set_score_sync(super::state::score_sync_of(
-        &committed.snapshot.canonical,
-        diagnostics.clone(),
-    ));
+    state.set_score_sync(super::state::score_sync_of(&canonical, diagnostics.clone()));
     Ok(result(sequence, residual))
 }
 
@@ -777,10 +792,10 @@ mod tests {
     fn reopening_current_project_loads_the_final_state_saved_before_preparation() {
         let root = std::env::temp_dir().join(format!("riffra-reopen-{}", new_instance_id()));
         let mut session = riffra_core::CreativeSession::new(1);
-        let mut track = riffra_core::Track::audio("track:1".into(), "Track".into());
+        let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
         track.effects.push(
             riffra_core::EffectDevice::new(
-                "device:1".into(),
+                "device:1".try_into().unwrap(),
                 "Effect".into(),
                 "effect.vst3".into(),
             )
@@ -804,9 +819,9 @@ mod tests {
             crate::PluginStateChanged {
                 project_id: project_id.clone(),
                 owner: riffra_core::EffectOwner::Track {
-                    id: "track:1".into(),
+                    id: "track:1".try_into().unwrap(),
                 },
-                device_id: "device:1".into(),
+                device_id: riffra_core::DeviceId::new("device:1").unwrap(),
                 parameter_values: vec![0.5],
                 state_data: Some("c3RhdGU=".into()),
                 bypassed: false,
@@ -823,7 +838,7 @@ mod tests {
         assert_eq!(plugin.state_data.as_deref(), Some("c3RhdGU="));
         assert_eq!(plugin.parameter_values, [0.5]);
         drop(writer);
-        worker.shutdown();
+        worker.shutdown(true);
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1154,14 +1169,14 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         // The link path must decide from the omission without copying the source.
         std::fs::remove_file(&wav).unwrap();
         let mut session = CreativeSession::new(1);
-        session
-            .arrangement
-            .tracks
-            .push(Track::audio("track:audio".into(), "Audio".into()));
+        session.arrangement.tracks.push(Track::audio(
+            "track:audio".try_into().unwrap(),
+            "Audio".into(),
+        ));
         let mut clip = AudioClip::full_source(
-            "clip:rain".into(),
+            "clip:rain".try_into().unwrap(),
             "Rain".into(),
-            "track:audio".into(),
+            "track:audio".try_into().unwrap(),
             asset,
             TimelineTick(0),
             48_000,

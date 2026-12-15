@@ -184,6 +184,12 @@ private:
                                      std::uint32_t& eventCount) noexcept;
     [[nodiscard]] bool appendEvent(SonalloyEvent event, std::uint32_t& eventCount) noexcept;
     [[nodiscard]] bool resetRuntimeInCallback() noexcept;
+    /// Processes one prepared-buffer-sized slice of a callback.
+    [[nodiscard]] bool processChunk(float* const* outputChannels, int outputChannelCount,
+                                    int chunkOffset, int numSamples, const juce::MidiBuffer* midi,
+                                    const InstrumentProcessContext& context,
+                                    std::uint64_t midiGenerationForBlock,
+                                    std::size_t& timelineEventsUsed) noexcept;
     void failBlock(std::uint32_t code, float* const* outputChannels, int outputChannelCount,
                    int numSamples) noexcept;
     void clearOutputs(float* const* outputChannels, int outputChannelCount,

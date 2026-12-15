@@ -1,3 +1,4 @@
+use crate::domain::ids::{AutomationLaneId, DeviceId, SendId, SidechainSendId, TrackId};
 use crate::domain::timeline::TimelineTick;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -36,7 +37,7 @@ pub enum BusMixParameter {
 #[ts(rename_all_fields = "camelCase")]
 pub enum AutomationTarget {
     TrackMix {
-        track_id: String,
+        track_id: TrackId,
         parameter: TrackMixParameter,
     },
     BusMix {
@@ -45,13 +46,13 @@ pub enum AutomationTarget {
     },
     MasterGain,
     SendLevel {
-        send_id: String,
+        send_id: SendId,
     },
     SidechainSendLevel {
-        sidechain_send_id: String,
+        sidechain_send_id: SidechainSendId,
     },
     DeviceParameter {
-        device_id: String,
+        device_id: DeviceId,
         parameter_id: String,
     },
 }
@@ -227,7 +228,7 @@ pub struct AutomationPoint {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AutomationLane {
-    pub id: String,
+    pub id: AutomationLaneId,
     pub target: AutomationTarget,
     pub interpolation: AutomationInterpolation,
     pub points: Vec<AutomationPoint>,
@@ -236,6 +237,7 @@ pub struct AutomationLane {
 impl AutomationLane {
     /// Validates and normalizes the points owned by one automation lane.
     pub(crate) fn validate_and_normalize(&mut self) -> Result<(), String> {
+        self.id.validate().map_err(|error| error.to_string())?;
         if let AutomationInterpolation::LinearAmplitude { duration_seconds } = self.interpolation
             && (!duration_seconds.is_finite()
                 || duration_seconds <= 0.0
@@ -290,15 +292,16 @@ mod tests {
     use super::*;
     use crate::domain::arrangement::{Arrangement, Track};
     use crate::domain::timeline::TimelineTick;
+    use crate::test_support::{automation_lane_id, device_id, track_id};
 
     #[test]
     fn native_effect_lanes_require_registered_automatable_parameters() {
         // Arrange
         let mut arrangement = Arrangement::default();
-        let mut track = Track::audio("main".into(), "Main".into());
+        let mut track = Track::audio(track_id("main"), "Main".into());
         track.effects.push(
             crate::EffectDevice::internal(
-                "device:eq".into(),
+                device_id("device:eq"),
                 "EQ".into(),
                 crate::InternalEffect::new(crate::InternalEffectType::Eq),
             )
@@ -306,9 +309,9 @@ mod tests {
         );
         arrangement.tracks.push(track);
         let lane = |parameter_id: &str, interpolation| AutomationLane {
-            id: "automation:eq".into(),
+            id: automation_lane_id("automation:eq"),
             target: AutomationTarget::DeviceParameter {
-                device_id: "device:eq".into(),
+                device_id: device_id("device:eq"),
                 parameter_id: parameter_id.into(),
             },
             interpolation,
@@ -343,11 +346,11 @@ mod tests {
         let mut arrangement = Arrangement::default();
         arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(track_id("main"), "Main".into()));
         arrangement.automation_lanes.push(AutomationLane {
-            id: "automation:main:volume".into(),
+            id: automation_lane_id("automation:main:volume"),
             target: crate::AutomationTarget::TrackMix {
-                track_id: "main".into(),
+                track_id: track_id("main"),
                 parameter: crate::TrackMixParameter::Volume,
             },
             interpolation: crate::AutomationInterpolation::Linear,
@@ -381,7 +384,7 @@ mod tests {
         assert!(error.contains("duplicate tick 0") && error.contains("late"));
         duplicate = arrangement.clone();
         duplicate.automation_lanes.push(AutomationLane {
-            id: "another".into(),
+            id: automation_lane_id("another"),
             ..duplicate.automation_lanes[0].clone()
         });
         assert!(Arrangement::validate_and_normalize(&mut duplicate).is_err());
@@ -391,11 +394,11 @@ mod tests {
         duplicate.automation_lanes[0].points[1].value = 0.0;
         assert!(Arrangement::validate_and_normalize(&mut duplicate).is_ok());
         duplicate.automation_lanes[0].target = AutomationTarget::DeviceParameter {
-            device_id: "missing".into(),
+            device_id: device_id("missing"),
             parameter_id: "gain".into(),
         };
         assert!(Arrangement::validate_and_normalize(&mut duplicate).is_err());
-        arrangement.remove_track("main").unwrap();
+        arrangement.remove_track(&track_id("main")).unwrap();
         assert!(arrangement.automation_lanes.is_empty());
     }
 }

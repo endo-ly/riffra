@@ -2,7 +2,7 @@
 
 use crate::score::{self, ScorePlan, events::MusicalEvent};
 use crate::score_yaml::export::{ticks, to_quarters};
-use crate::score_yaml::linked::LinkedScore;
+use crate::score_yaml::linked::{CompileError, LinkedScore};
 use riffra_core::{Change, ChangeKind, ChangeSubject, CreativeSession, Origin, SongDiff, Track};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -31,6 +31,8 @@ pub struct ScorePosition {
     pub step: String,
 }
 
+type LocatedChange = (Option<ScorePosition>, Option<ScoreLocation>);
+
 /// Locates every change of `diff` in the Score.
 ///
 /// `from_origin` is the origin of the `from` revision; a location is known only
@@ -41,12 +43,15 @@ pub(crate) fn locate_changes(
     from_origin: Origin,
     to: &CreativeSession,
     diff: &SongDiff,
-) -> Vec<(Option<ScorePosition>, Option<ScoreLocation>)> {
-    let to_score = LinkedScore::load(to);
-    let from_score = (from_origin == Origin::ScoreFile)
-        .then(|| LinkedScore::load(from))
-        .flatten();
-    diff.changes
+) -> Result<Vec<LocatedChange>, String> {
+    let to_score = LinkedScore::load(to).map_err(|error| error.to_string())?;
+    let from_score = if from_origin == Origin::ScoreFile {
+        LinkedScore::load(from).map_err(|error| error.to_string())?
+    } else {
+        None
+    };
+    Ok(diff
+        .changes
         .iter()
         .map(|change| {
             let position = to_score
@@ -57,13 +62,22 @@ pub(crate) fn locate_changes(
                 .and_then(|score| location_of(score.plan(), from, to, change, diff.ppq));
             (position, location)
         })
-        .collect()
+        .collect())
 }
 
 /// Returns where a tick of `session` falls in its Score form.
-pub(crate) fn position_of_tick(session: &CreativeSession, tick: u64) -> Option<ScorePosition> {
-    let score = LinkedScore::load(session)?;
-    position_of(score.plan(), tick, session.arrangement.timebase.ppq)
+pub(crate) fn position_of_tick(
+    session: &CreativeSession,
+    tick: u64,
+) -> Result<Option<ScorePosition>, CompileError> {
+    let Some(score) = LinkedScore::load(session)? else {
+        return Ok(None);
+    };
+    Ok(position_of(
+        score.plan(),
+        tick,
+        session.arrangement.timebase.ppq,
+    ))
 }
 
 /// Returns where a tick of the diff falls in a compiled Score.
@@ -151,17 +165,17 @@ fn plan_tick(tick: u64, diff_ppq: u32, plan: &ScorePlan) -> Option<u64> {
 fn from_track<'a>(
     from: &'a CreativeSession,
     to: &CreativeSession,
-    track_id: &str,
+    track_id: &riffra_core::TrackId,
 ) -> Option<&'a Track> {
     let tracks = &from.arrangement.tracks;
-    if let Some(track) = tracks.iter().find(|track| track.id == track_id) {
+    if let Some(track) = tracks.iter().find(|track| track.id == *track_id) {
         return Some(track);
     }
     let paired = to
         .arrangement
         .tracks
         .iter()
-        .find(|track| track.id == track_id)?;
+        .find(|track| track.id == *track_id)?;
     let mut candidates = tracks
         .iter()
         .filter(|track| track.name == paired.name && track.kind == paired.kind);
@@ -244,13 +258,13 @@ instruments:
             bindings: BTreeMap::new(),
             production_inputs: BTreeMap::new(),
         });
-        let mut track = Track::instrument("score:track:1".into(), "Lead".into());
+        let mut track = Track::instrument("score:track:1".try_into().unwrap(), "Lead".into());
         track.score_instrument = Some(score_instrument.into());
         session.arrangement.tracks.push(track);
         session.arrangement.midi_clips.push(MidiClip {
-            id: "clip:1".into(),
+            id: "clip:1".try_into().unwrap(),
             name: "Lead".into(),
-            track_id: "score:track:1".into(),
+            track_id: "score:track:1".try_into().unwrap(),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: 16 * u64::from(plan.ticks_per_beat),
@@ -282,7 +296,13 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[3].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located,
@@ -317,7 +337,13 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[0].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located,
@@ -350,7 +376,13 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[2].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located[0].1,
@@ -369,11 +401,17 @@ instruments:
         let plan = score::compile(SHARED).expect("score compiles");
         let from = session(SHARED, "lead", shared_notes(plan.ticks_per_beat));
         let mut to = from.clone();
-        to.arrangement.tracks[0].id = "track:lead".into();
-        to.arrangement.midi_clips[0].track_id = "track:lead".into();
+        to.arrangement.tracks[0].id = "track:lead".try_into().unwrap();
+        to.arrangement.midi_clips[0].track_id = "track:lead".try_into().unwrap();
         to.arrangement.midi_clips[0].notes[3].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located[0].1,
@@ -400,7 +438,13 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[1].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &to,
+            &diff_songs(&from, &to).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(
             located[0].0,
@@ -428,10 +472,16 @@ instruments:
             &from,
             Origin::Person,
             &modified,
-            &diff_songs(&from, &modified),
-        );
-        let added_note =
-            locate_changes(&from, Origin::ScoreFile, &added, &diff_songs(&from, &added));
+            &diff_songs(&from, &modified).unwrap(),
+        )
+        .unwrap();
+        let added_note = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &added,
+            &diff_songs(&from, &added).unwrap(),
+        )
+        .unwrap();
 
         assert!(not_from_score[0].0.is_some());
         assert_eq!(not_from_score[0].1, None);
@@ -448,7 +498,13 @@ instruments:
             .notes
             .push(note(72, 12 * u64::from(plan.ticks_per_beat)));
 
-        let located = locate_changes(&from, Origin::ScoreFile, &added, &diff_songs(&from, &added));
+        let located = locate_changes(
+            &from,
+            Origin::ScoreFile,
+            &added,
+            &diff_songs(&from, &added).unwrap(),
+        )
+        .unwrap();
 
         assert_eq!(located[0].0, None);
     }

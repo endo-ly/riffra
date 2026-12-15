@@ -249,6 +249,18 @@ std::vector<std::pair<juce::String, juce::var>> messageFixtures() {
         "pluginScan.loadTestResult.json",
         encodePluginLoadTestResult({"plugins/test.vst3", true,
                                     "VST3 instance created and initialized successfully.", 5.0}));
+    fixtures.emplace_back("pluginScan.sidechainCapability.json",
+                          encodePluginSidechainCapability(
+                              {"plugins/test.vst3", {true, false, true, 2, std::nullopt}}));
+    PluginParametersResultSpec parameters;
+    parameters.path = "plugins/test.vst3";
+    parameters.parameters = {
+        {0, "stable-gain", "Gain", 0.25f, true, false, {}},
+        {1, std::nullopt, "Mode", 0.0f, true, true, {{0.0f, "Clean"}, {1.0f, "Warm"}}}};
+    parameters.parameterValues = {0.5f, 0.0f};
+    parameters.stateData = juce::String("opaque-state");
+    parameters.conversions = {{{0, 0.5f, std::nullopt}}};
+    fixtures.emplace_back("pluginScan.parameters.json", encodePluginParameters(parameters));
     return fixtures;
 }
 

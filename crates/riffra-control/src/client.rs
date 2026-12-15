@@ -7,11 +7,6 @@ use crate::{
 use std::path::Path;
 use std::time::Duration;
 
-/// Upper bound for one command round trip against an attached Host. Heavy
-/// operations such as plugin scans finish well inside this bound, while a
-/// silent Host must not block Desktop switching forever.
-pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
-
 /// Upper bound for the initial hello exchange of one connection.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -64,7 +59,7 @@ impl LocalHostClient {
     ///
     /// # Errors
     /// Fails when the endpoint is unreachable, the handshake identity does not
-    /// match, or no response arrives within the command deadline (180 seconds for state writes).
+    /// match, or no response arrives within the request's timeout profile.
     pub fn request(
         &self,
         request: &ControlRequest,
@@ -74,10 +69,7 @@ impl LocalHostClient {
             .map_err(|error| LocalHostClientError::InvalidRequest(error.message))?;
         let mut stream = self.open_command_stream()?;
         transport::write_frame(&mut *stream, request)?;
-        let deadline = match request.command.as_str() {
-            "plugin.state.patch" | "plugin.state.set" => Duration::from_secs(180),
-            _ => COMMAND_TIMEOUT,
-        };
+        let deadline = request.timeout_profile.deadline();
         let response: ControlResponse =
             transport::read_frame_within(&*stream, deadline).map_err(|error| match error {
                 TransportError::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => {

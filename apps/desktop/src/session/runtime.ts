@@ -138,7 +138,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
         if (initialLoadTimer !== null) clearTimeout(initialLoadTimer);
         initialLoadTimer = null;
         if (selectHostReady(state)) {
-          if (!state.project.boot) void state.project.bootstrap();
+          if (!state.project.boot && !state.host.bootstrapSupplied) void state.project.bootstrap();
           void state.rig.load();
         }
       },
@@ -312,7 +312,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
   ];
   void api
     .onHostConnectionChanged((event) => {
-      if (!disposed) store.getState().host.acceptEvent(event.state);
+      if (!disposed) store.getState().host.acceptEvent(event);
     })
     .then((stop) => {
       if (disposed) stop();

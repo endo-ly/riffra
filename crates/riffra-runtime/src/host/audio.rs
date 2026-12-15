@@ -264,9 +264,8 @@ impl HostState {
             .startup_gate
             .lock()
             .map_err(|_| HostError::State("Host startup gate was poisoned".into()))?;
-        self.audio.reset_sidecar_restart_breaker();
         self.audio
-            .ensure_sidecar_running(
+            .ensure_running_and_reproject(
                 "The audio engine is restarting after an explicit recovery request.",
             )
             .map_err(|error| HostError::State(error.to_string()))?;

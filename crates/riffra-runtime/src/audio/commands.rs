@@ -10,7 +10,7 @@ use crate::api::output::{
 };
 use crate::api::params::AudioDriverConfig;
 use crate::execution::{GraphPluginState, RigProjection, TimelineSnapshot};
-use riffra_core::AudioTakeVariant;
+use riffra_core::{AudioTakeVariant, DeviceId, TrackId};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
@@ -250,13 +250,13 @@ impl AudioSupervisor {
     pub fn set_device_bypassed(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
         bypassed: bool,
     ) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::SetDeviceBypassed {
                 owner: owner.clone(),
-                device_id: device_id.into(),
+                device_id: device_id.clone(),
                 bypassed,
             },
             COMMAND_ACK_TIMEOUT,
@@ -266,7 +266,7 @@ impl AudioSupervisor {
     pub fn set_device_parameter(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
         parameter_index: u32,
         value: Option<f32>,
         display: Option<String>,
@@ -285,7 +285,7 @@ impl AudioSupervisor {
         self.request_ack(
             SidecarCommand::SetDeviceParameter {
                 owner: owner.clone(),
-                device_id: device_id.into(),
+                device_id: device_id.clone(),
                 parameter_index,
                 value: value.map(|value| value.clamp(0.0, 1.0)),
                 display,
@@ -298,15 +298,15 @@ impl AudioSupervisor {
     pub(crate) fn inspect_device(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
     ) -> NativeAudioResult<DeviceInspection> {
         let command = SidecarCommand::GetDeviceStatus {
             owner: owner.clone(),
-            device_id: device_id.into(),
+            device_id: device_id.clone(),
         };
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DeviceStatus(status) => Ok(DeviceInspection {
-                id: device_id.into(),
+                id: device_id.clone(),
                 name: status.name,
                 source: "vst3".into(),
                 bypassed: status.bypassed,
@@ -333,13 +333,13 @@ impl AudioSupervisor {
     pub(crate) fn device_parameter_value_for_text(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
         parameter_id: &str,
         display: &str,
     ) -> NativeAudioResult<f64> {
         let command = SidecarCommand::GetDeviceParameterValueForText {
             owner: owner.clone(),
-            device_id: device_id.into(),
+            device_id: device_id.clone(),
             parameter_id: parameter_id.into(),
             display: display.into(),
         };
@@ -373,14 +373,14 @@ impl AudioSupervisor {
     pub(crate) fn device_parameter_display_value(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
         parameter_index: u32,
         value: f32,
     ) -> NativeAudioResult<String> {
         match self.request(
             SidecarCommand::GetDeviceParameterDisplayValue {
                 owner: owner.clone(),
-                device_id: device_id.into(),
+                device_id: device_id.clone(),
                 parameter_index,
                 value,
             },
@@ -396,11 +396,11 @@ impl AudioSupervisor {
     pub(crate) fn list_device_parameters(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
     ) -> NativeAudioResult<Vec<DeviceParameterInfo>> {
         let command = SidecarCommand::GetDeviceParameters {
             owner: owner.clone(),
-            device_id: device_id.into(),
+            device_id: device_id.clone(),
         };
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DeviceParameters(status) => Ok(status
@@ -438,24 +438,24 @@ impl AudioSupervisor {
     pub(crate) fn get_plugin_state(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
     ) -> NativeAudioResult<GraphPluginState> {
         self.request_plugin_state(SidecarCommand::GetPluginState {
             owner: owner.clone(),
-            device_id: device_id.into(),
+            device_id: device_id.clone(),
         })
     }
 
     pub(crate) fn set_plugin_state(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
         state: GraphPluginState,
     ) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::SetPluginState {
                 owner: owner.clone(),
-                device_id: device_id.into(),
+                device_id: device_id.clone(),
                 state,
             },
             PLUGIN_STATE_SET_TIMEOUT,
@@ -465,11 +465,11 @@ impl AudioSupervisor {
     pub(crate) fn list_plugin_programs(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
     ) -> NativeAudioResult<PluginPrograms> {
         let command = SidecarCommand::GetDevicePrograms {
             owner: owner.clone(),
-            device_id: device_id.into(),
+            device_id: device_id.clone(),
         };
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DevicePrograms(programs) => Ok(PluginPrograms {
@@ -491,12 +491,12 @@ impl AudioSupervisor {
     pub(crate) fn set_plugin_program(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
         program_index: u32,
     ) -> NativeAudioResult<GraphPluginState> {
         self.request_plugin_state(SidecarCommand::SetDeviceProgram {
             owner: owner.clone(),
-            device_id: device_id.into(),
+            device_id: device_id.clone(),
             program_index,
         })
     }
@@ -505,14 +505,14 @@ impl AudioSupervisor {
         &self,
         project_id: &str,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
         window_anchor: Option<crate::api::params::EditorWindowAnchor>,
     ) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::OpenPluginEditor {
                 project_id: project_id.into(),
                 owner: owner.clone(),
-                device_id: device_id.into(),
+                device_id: device_id.clone(),
                 window_anchor,
             },
             TRACK_DEVICE_COMMAND_TIMEOUT,
@@ -562,7 +562,7 @@ impl AudioSupervisor {
     pub fn preview_internal_effect_params(
         &self,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
         parameter_values: Vec<f64>,
     ) -> NativeAudioResult<()> {
         if parameter_values.iter().any(|value| !value.is_finite()) {
@@ -573,7 +573,7 @@ impl AudioSupervisor {
         match self.request(
             SidecarCommand::SetInternalEffectPreviewParams {
                 owner: owner.clone(),
-                device_id: device_id.into(),
+                device_id: device_id.clone(),
                 parameter_values,
             },
             TRACK_DEVICE_COMMAND_TIMEOUT,
@@ -734,12 +734,12 @@ impl AudioSupervisor {
     /// Returns an error when the sidecar cannot open the editor.
     pub(crate) fn open_rig_editor(
         &self,
-        device_id: &str,
+        device_id: &DeviceId,
         window_anchor: Option<crate::api::params::EditorWindowAnchor>,
     ) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::OpenRigEditor {
-                device_id: device_id.into(),
+                device_id: device_id.clone(),
                 window_anchor,
             },
             TRACK_DEVICE_COMMAND_TIMEOUT,
@@ -841,8 +841,8 @@ impl AudioSupervisor {
         Ok(status)
     }
 
-    pub fn send_track_midi(&self, track_id: &str, bytes: &[u8]) -> NativeAudioResult<()> {
-        if track_id.trim().is_empty() {
+    pub fn send_track_midi(&self, track_id: &TrackId, bytes: &[u8]) -> NativeAudioResult<()> {
+        if track_id.as_str().trim().is_empty() {
             return Err(NativeAudioError::native_rejected(
                 "A target track is required for MIDI input.",
             ));
@@ -850,22 +850,22 @@ impl AudioSupervisor {
         validate_midi_bytes(bytes)?;
         self.request_ack(
             SidecarCommand::SendTrackMidi {
-                track_id: track_id.into(),
+                track_id: track_id.clone(),
                 bytes: bytes.to_vec(),
             },
             COMMAND_ACK_TIMEOUT,
         )
     }
 
-    pub fn set_live_midi_target(&self, track_id: Option<&str>) -> NativeAudioResult<()> {
-        if track_id.is_some_and(|value| value.trim().is_empty()) {
+    pub fn set_live_midi_target(&self, track_id: Option<&TrackId>) -> NativeAudioResult<()> {
+        if track_id.is_some_and(|value| value.as_str().trim().is_empty()) {
             return Err(NativeAudioError::native_rejected(
                 "A live MIDI target must be an Instrument Track.",
             ));
         }
         self.request_status(
             SidecarCommand::SetLiveMidiTarget {
-                track_id: track_id.map(str::to_owned),
+                track_id: track_id.cloned(),
             },
             "Live MIDI target updated.",
             COMMAND_ACK_TIMEOUT,
@@ -873,15 +873,15 @@ impl AudioSupervisor {
         .map(drop)
     }
 
-    pub fn panic_track_midi(&self, track_id: &str) -> NativeAudioResult<()> {
-        if track_id.trim().is_empty() {
+    pub fn panic_track_midi(&self, track_id: &TrackId) -> NativeAudioResult<()> {
+        if track_id.as_str().trim().is_empty() {
             return Err(NativeAudioError::native_rejected(
                 "A target track is required for MIDI panic.",
             ));
         }
         self.request_ack(
             SidecarCommand::PanicTrackMidi {
-                track_id: track_id.into(),
+                track_id: track_id.clone(),
             },
             COMMAND_ACK_TIMEOUT,
         )

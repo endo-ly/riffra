@@ -6,7 +6,7 @@ use crate::api::params::{CaptureTarget, RenderOptions, RenderRange};
 use crate::asset;
 use crate::execution::{ExecutionGraph, project_graph, resolve};
 use crate::instrument::BuiltInInstrumentCatalog;
-use riffra_core::{AssetId, CreativeSession, WorkState};
+use riffra_core::{AssetId, CreativeSession, TrackId, WorkState};
 use std::{
     collections::BTreeSet,
     fs,
@@ -46,7 +46,7 @@ pub(crate) struct OfflineRenderRequest {
 
 pub(crate) enum OfflineRenderTarget {
     Mixdown(PathBuf),
-    Stems(Vec<(String, PathBuf)>),
+    Stems(Vec<(TrackId, PathBuf)>),
     Captures(Vec<(crate::api::params::CaptureTarget, PathBuf)>),
 }
 
@@ -60,7 +60,7 @@ impl OfflineRenderRequest {
         }
     }
 
-    fn stem_outputs(&self) -> &[(String, PathBuf)] {
+    fn stem_outputs(&self) -> &[(TrackId, PathBuf)] {
         match &self.output {
             OfflineRenderTarget::Stems(outputs) => outputs,
             OfflineRenderTarget::Mixdown(_) => panic!("expected stems"),
@@ -113,7 +113,7 @@ pub(crate) struct SharedRenderConditions {
 }
 
 struct RenderRequirements<'a> {
-    tracks: &'a [&'a str],
+    tracks: &'a [TrackId],
     allow_silent: bool,
     /// Range conditions fixed by the caller instead of resolved from the options.
     conditions: Option<&'a SharedRenderConditions>,
@@ -135,9 +135,9 @@ pub(crate) struct TimelineRenderContext<'a> {
 /// Validated Track order and skipped IDs for a stem render request.
 pub(crate) struct StemSelection {
     /// Selected Tracks in canonical order.
-    pub(crate) track_ids: Vec<String>,
+    pub(crate) track_ids: Vec<TrackId>,
     /// Tracks omitted by an all-Tracks request.
-    pub(crate) skipped_track_ids: Vec<String>,
+    pub(crate) skipped_track_ids: Vec<TrackId>,
 }
 
 /// Immutable project inputs captured for one aligned stem render.
@@ -390,7 +390,7 @@ fn render_timeline_pending(
         plan.start_tick,
         plan.end_tick,
         rendered_frames as f64 / f64::from(plan.sample_rate),
-    );
+    )?;
     let (measurements, mut warnings) = mastering::measure_output(
         &plan.output_path,
         plan.sample_rate,
@@ -520,15 +520,18 @@ fn render_timeline_pending(
 pub(crate) fn select_stem_tracks(
     session: &CreativeSession,
     all_tracks: bool,
-    track_ids: &[String],
+    track_ids: &[TrackId],
 ) -> Result<StemSelection, String> {
     if all_tracks == !track_ids.is_empty() {
         return Err("exactly one of allTracks or trackIds must be provided".into());
     }
-    if track_ids.iter().any(|track_id| track_id.trim().is_empty()) {
+    if track_ids
+        .iter()
+        .any(|track_id| track_id.as_str().trim().is_empty())
+    {
         return Err("Track IDs must not be empty".into());
     }
-    let requested = track_ids.iter().collect::<BTreeSet<_>>();
+    let requested = track_ids.iter().cloned().collect::<BTreeSet<_>>();
     if requested.len() != track_ids.len() {
         return Err("trackIds contains a duplicate Track ID".into());
     }
@@ -543,17 +546,17 @@ pub(crate) fn select_stem_tracks(
         }
     }
 
-    let contains_clips = |track_id: &str| {
+    let contains_clips = |track_id: &TrackId| {
         session
             .arrangement
             .audio_clips
             .iter()
-            .any(|clip| clip.track_id == track_id && !clip.muted)
+            .any(|clip| clip.track_id == *track_id && !clip.muted)
             || session
                 .arrangement
                 .midi_clips
                 .iter()
-                .any(|clip| clip.track_id == track_id && !clip.muted)
+                .any(|clip| clip.track_id == *track_id && !clip.muted)
     };
     if !all_tracks {
         for track_id in track_ids {
@@ -630,7 +633,7 @@ fn render_conditions(
         .arrangement
         .audio_clips
         .iter()
-        .find(|clip| !clip.muted && audible_tracks.contains(clip.track_id.as_str()))
+        .find(|clip| !clip.muted && audible_tracks.contains(&clip.track_id))
         .map_or(DEFAULT_OFFLINE_SAMPLE_RATE, |clip| clip.source_sample_rate);
     Ok(SharedRenderConditions {
         start_tick,
@@ -793,7 +796,7 @@ fn render_capture_pending(
         .targets
         .iter()
         .filter_map(|target| match target {
-            CaptureTarget::Track { id } => Some(id.as_str()),
+            CaptureTarget::Track { id } => Some(id.clone()),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -913,7 +916,7 @@ fn render_capture_pending(
             conditions.start_tick,
             conditions.end_tick,
             count as f64 / f64::from(rate),
-        );
+        )?;
         progress(
             index as f32 / params.targets.len() as f32,
             format!("measuring capture {}: {name}", index + 1),
@@ -1013,6 +1016,44 @@ fn render_capture_pending(
     })
 }
 
+/// Returns the work state that isolates the requested stems. Selected Tracks
+/// stay audible, Tracks a selected stem needs through Sidechain or bus routing
+/// stay reachable, and every other Track is muted.
+fn stem_render_work(
+    session: &CreativeSession,
+    work: &WorkState,
+    selected: &[TrackId],
+) -> WorkState {
+    let selected_ids = selected.iter().cloned().collect::<BTreeSet<_>>();
+    let mut probe = work.clone();
+    for track in &session.arrangement.tracks {
+        let track_work = probe.track_mut(&track.id);
+        track_work.solo = selected_ids.contains(&track.id);
+        if track_work.solo {
+            track_work.muted = false;
+        }
+    }
+    for bus in &session.arrangement.mixer.buses {
+        probe.bus_mut(&bus.id).solo = false;
+    }
+    let forced = selected_ids.iter().cloned().collect::<Vec<_>>();
+    let required = processing_track_ids_with_required(session, &probe, &forced);
+    let mut render_work = work.clone();
+    for track in &session.arrangement.tracks {
+        let track_work = render_work.track_mut(&track.id);
+        track_work.solo = false;
+        if selected_ids.contains(&track.id) {
+            track_work.muted = false;
+        } else if !required.contains(&track.id) {
+            track_work.muted = true;
+        }
+    }
+    for bus in &session.arrangement.mixer.buses {
+        render_work.bus_mut(&bus.id).solo = false;
+    }
+    render_work
+}
+
 fn render_stems_pending(
     context: StemRenderContext<'_>,
     mut render: impl FnMut(OfflineRenderRequest) -> Result<Vec<String>, String>,
@@ -1035,11 +1076,7 @@ fn render_stems_pending(
         .as_deref()
         .map(history::validate_output_directory)
         .transpose()?;
-    let required_tracks = selection
-        .track_ids
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>();
+    let required_tracks = selection.track_ids.clone();
     let conditions = shared_render_conditions(session, work, &range)?;
     if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
         return Err("Timeline render was cancelled.".into());
@@ -1085,17 +1122,8 @@ fn render_stems_pending(
 
     let total = selected_tracks.len();
     progress(0.0, format!("starting {total} stems"));
-    let mut render_work = work.clone();
-    for track in &session.arrangement.tracks {
-        let track_work = render_work.track_mut(&track.id);
-        track_work.solo = false;
-        if selection.track_ids.contains(&track.id) {
-            track_work.muted = false;
-        }
-    }
-    for bus in &session.arrangement.mixer.buses {
-        render_work.bus_mut(&bus.id).solo = false;
-    }
+    let render_work = stem_render_work(session, work, &selection.track_ids);
+
     let options = RenderOptions {
         range: range.clone(),
         normalize: false,
@@ -1171,8 +1199,10 @@ fn render_stems_pending(
             ));
         }
         frames = Some(stem_frames);
-        let section_plan = section_plan.get_or_insert_with(|| {
-            sections::SectionPlan::new(
+        let section_plan = if let Some(plan) = section_plan.as_ref() {
+            plan
+        } else {
+            let plan = sections::SectionPlan::new(
                 &work.markers,
                 session
                     .score_source
@@ -1182,8 +1212,9 @@ fn render_stems_pending(
                 conditions.start_tick,
                 conditions.end_tick,
                 stem_frames as f64 / f64::from(sample_rate),
-            )
-        });
+            )?;
+            section_plan.insert(plan)
+        };
         progress(
             index as f32 / total as f32,
             format!(
@@ -1243,7 +1274,10 @@ fn render_stems_pending(
                 "endTick".into(),
                 serde_json::Value::from(conditions.end_tick),
             ),
-            ("trackId".into(), serde_json::Value::from(track.id.clone())),
+            (
+                "trackId".into(),
+                serde_json::Value::from(track.id.to_string()),
+            ),
         ]);
         if let Some(name) = &section_name {
             parameters.insert("sectionName".into(), serde_json::Value::from(name.clone()));
@@ -1343,11 +1377,15 @@ fn render_stems_pending(
     })
 }
 
-fn stem_source_ids(session: &CreativeSession, work: &WorkState, track_id: &str) -> Vec<AssetId> {
+fn stem_source_ids(
+    session: &CreativeSession,
+    work: &WorkState,
+    track_id: &TrackId,
+) -> Vec<AssetId> {
     let mut candidate_work = work.clone();
     for track in &session.arrangement.tracks {
         let track_work = candidate_work.track_mut(&track.id);
-        track_work.solo = track.id == track_id;
+        track_work.solo = track.id == *track_id;
         if track_work.solo {
             track_work.muted = false;
         }
@@ -1355,20 +1393,21 @@ fn stem_source_ids(session: &CreativeSession, work: &WorkState, track_id: &str) 
     for bus in &session.arrangement.mixer.buses {
         candidate_work.bus_mut(&bus.id).solo = false;
     }
-    let tracks = processing_track_ids_with_required(session, &candidate_work, &[track_id]);
+    let forced = vec![track_id.clone()];
+    let tracks = processing_track_ids_with_required(session, &candidate_work, &forced);
     let candidate = session;
     candidate
         .arrangement
         .audio_clips
         .iter()
-        .filter(|clip| !clip.muted && tracks.contains(clip.track_id.as_str()))
+        .filter(|clip| !clip.muted && tracks.contains(&clip.track_id))
         .map(|clip| clip.asset_id.clone())
         .chain(
             candidate
                 .arrangement
                 .midi_clips
                 .iter()
-                .filter(|clip| !clip.muted && tracks.contains(clip.track_id.as_str()))
+                .filter(|clip| !clip.muted && tracks.contains(&clip.track_id))
                 .filter_map(|clip| clip.asset_id.clone()),
         )
         .collect::<BTreeSet<_>>()
@@ -1416,12 +1455,12 @@ fn build_render_plan_with_required(
     } = requirements;
     let mut render_session = session.clone();
     let mut render_work = work.clone();
-    if let Some(track_id) = options.track_id.as_deref() {
+    if let Some(track_id) = options.track_id.as_ref() {
         if !render_session
             .arrangement
             .tracks
             .iter()
-            .any(|track| track.id == track_id)
+            .any(|track| track.id == *track_id)
         {
             return Err(format!("Track is not registered: {track_id}"));
         }
@@ -1429,18 +1468,15 @@ fn build_render_plan_with_required(
         // their return Sends while their Sidechain routes stay audible.
         for track in &render_session.arrangement.tracks {
             let track_work = render_work.track_mut(&track.id);
-            track_work.solo = track.id == track_id;
-            if track.id == track_id {
+            track_work.solo = track.id == *track_id;
+            if track.id == *track_id {
                 track_work.muted = false;
             }
         }
         for bus in &render_session.arrangement.mixer.buses {
             render_work.bus_mut(&bus.id).solo = false;
         }
-        let on_path = processing_track_ids(&render_session, &render_work)
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
+        let on_path = processing_track_ids(&render_session, &render_work);
         render_session
             .arrangement
             .audio_clips
@@ -1455,14 +1491,33 @@ fn build_render_plan_with_required(
     // window moves with it, so the output keeps its timeline position without
     // their plugins.
     let on_path =
-        processing_track_ids_with_required(&render_session, &render_work, required_tracks)
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
+        processing_track_ids_with_required(&render_session, &render_work, required_tracks);
     for track in &mut render_session.arrangement.tracks {
         if !on_path.contains(&track.id) {
             track.instrument = None;
             track.effects.clear();
+        }
+    }
+    let on_path_buses = render_session
+        .arrangement
+        .mixer
+        .buses
+        .iter()
+        .filter(|bus| {
+            let bus_work = render_work.bus(&bus.id);
+            !bus_work.muted
+                && (render_session.arrangement.tracks.iter().any(|track| {
+                    on_path.contains(&track.id)
+                        && track.output_bus_id.as_deref() == Some(bus.id.as_str())
+                }) || render_session.arrangement.mixer.sends.iter().any(|send| {
+                    send.enabled && send.return_bus_id == bus.id && on_path.contains(&send.track_id)
+                }))
+        })
+        .map(|bus| bus.id.clone())
+        .collect::<BTreeSet<_>>();
+    for bus in &mut render_session.arrangement.mixer.buses {
+        if !on_path_buses.contains(&bus.id) {
+            bus.effects.clear();
         }
     }
     let pacing = resolve_pacing(data_root, &render_session, options.render_mode)?;
@@ -1474,7 +1529,8 @@ fn build_render_plan_with_required(
 
     let processing_tracks =
         processing_track_ids_with_required(&render_session, &render_work, required_tracks);
-    let clip_audible = |track_id: &str, muted: bool| !muted && processing_tracks.contains(track_id);
+    let clip_audible =
+        |track_id: &TrackId, muted: bool| !muted && processing_tracks.contains(track_id);
     let audio_clips = render_session
         .arrangement
         .audio_clips
@@ -1611,15 +1667,15 @@ fn resolve_pacing(
     })
 }
 
-fn processing_track_ids<'a>(session: &'a CreativeSession, work: &WorkState) -> BTreeSet<&'a str> {
+fn processing_track_ids(session: &CreativeSession, work: &WorkState) -> BTreeSet<TrackId> {
     processing_track_ids_with_required(session, work, &[])
 }
 
-fn processing_track_ids_with_required<'a>(
-    session: &'a CreativeSession,
+fn processing_track_ids_with_required(
+    session: &CreativeSession,
     work: &WorkState,
-    forced_tracks: &[&str],
-) -> BTreeSet<&'a str> {
+    forced_tracks: &[TrackId],
+) -> BTreeSet<TrackId> {
     let arrangement = &session.arrangement;
     let has_solo = arrangement
         .tracks
@@ -1634,7 +1690,7 @@ fn processing_track_ids_with_required<'a>(
         .tracks
         .iter()
         .filter(|track| {
-            if forced_tracks.contains(&track.id.as_str()) {
+            if forced_tracks.contains(&track.id) {
                 return true;
             }
             let track_work = work.track(&track.id);
@@ -1665,19 +1721,14 @@ fn processing_track_ids_with_required<'a>(
                         })
                 })
         })
-        .map(|track| track.id.as_str())
+        .map(|track| track.id.clone())
         .collect::<BTreeSet<_>>();
     loop {
         let sources = arrangement
             .tracks
             .iter()
-            .filter(|track| required.contains(track.id.as_str()))
-            .flat_map(|track| {
-                track
-                    .external_audio_source_track_ids
-                    .iter()
-                    .map(String::as_str)
-            })
+            .filter(|track| required.contains(&track.id))
+            .flat_map(|track| track.external_audio_source_track_ids.iter().cloned())
             .collect::<Vec<_>>();
         let mut changed = false;
         for source in sources {
@@ -1770,12 +1821,17 @@ fn validate_render_dependencies(
     session: &CreativeSession,
     work: &WorkState,
     diagnostics: &ProjectionDiagnostics,
-    required_tracks: &[&str],
+    required_tracks: &[TrackId],
 ) -> Result<Vec<String>, String> {
     if !diagnostics.unavailable_clip_ids.is_empty() {
         return Err(format!(
             "Offline Render cannot resolve clip assets: {}",
-            diagnostics.unavailable_clip_ids.join(", ")
+            diagnostics
+                .unavailable_clip_ids
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
 
@@ -1784,8 +1840,8 @@ fn validate_render_dependencies(
         .arrangement
         .midi_clips
         .iter()
-        .filter(|clip| !clip.muted && audible_tracks.contains(clip.track_id.as_str()))
-        .map(|clip| clip.track_id.as_str())
+        .filter(|clip| !clip.muted && audible_tracks.contains(&clip.track_id))
+        .map(|clip| clip.track_id.clone())
         .collect::<BTreeSet<_>>();
     let instrument_ids = session
         .arrangement
@@ -1798,9 +1854,14 @@ fn validate_render_dependencies(
         .arrangement
         .tracks
         .iter()
-        .filter(|track| midi_source_tracks.contains(track.id.as_str()))
+        .filter(|track| midi_source_tracks.contains(&track.id))
         .filter_map(|track| track.instrument.as_ref())
-        .filter(|instrument| diagnostics.missing_device_ids.contains(&instrument.id))
+        .filter(|instrument| {
+            diagnostics
+                .missing_device_ids
+                .iter()
+                .any(|id| id == &instrument.id)
+        })
         .map(|instrument| instrument.id.as_str())
         .collect::<Vec<_>>();
     if !missing_instruments.is_empty() {
@@ -1814,7 +1875,7 @@ fn validate_render_dependencies(
         .missing_device_ids
         .iter()
         .filter(|id| !instrument_ids.contains(&id.as_str()))
-        .map(String::as_str)
+        .map(|id| id.as_str())
         .collect::<Vec<_>>();
     if missing_effects.is_empty() {
         return Ok(Vec::new());
@@ -1844,15 +1905,15 @@ pub(super) mod tests {
     }
     pub(super) fn session_with_clips() -> CreativeSession {
         let mut session = CreativeSession::new(1);
-        session
-            .arrangement
-            .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
+        session.arrangement.tracks.push(Track::instrument(
+            "instrument".try_into().unwrap(),
+            "Instrument".into(),
+        ));
         session.arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "clip".into(),
+            id: "clip".try_into().unwrap(),
             name: "Clip".into(),
-            track_id: "instrument".into(),
+            track_id: "instrument".try_into().unwrap(),
             asset_id: None,
             start_tick: TimelineTick(480),
             duration_ticks: 1_920,
@@ -1938,8 +1999,8 @@ pub(super) mod tests {
         ));
         let session = session_with_clips();
         let mut work = WorkState::for_song(&session);
-        work.track_mut("instrument").muted = true;
-        work.track_mut("instrument").solo = true;
+        work.track_mut(&"instrument".try_into().unwrap()).muted = true;
+        work.track_mut(&"instrument".try_into().unwrap()).solo = true;
         assert!(validate_capture_targets(&session, &[]).is_err());
         assert!(
             validate_capture_targets(&session, &[CaptureTarget::Master, CaptureTarget::Master])
@@ -1957,7 +2018,7 @@ pub(super) mod tests {
         let params = crate::api::params::RenderCaptureParams {
             targets: vec![
                 CaptureTarget::Track {
-                    id: "instrument".into(),
+                    id: "instrument".try_into().unwrap(),
                 },
                 CaptureTarget::Master,
             ],
@@ -2068,7 +2129,7 @@ pub(super) mod tests {
                 params: crate::api::params::RenderCaptureParams {
                     targets: vec![
                         CaptureTarget::Track {
-                            id: "instrument".into(),
+                            id: "instrument".try_into().unwrap(),
                         },
                         CaptureTarget::Master,
                     ],
@@ -2138,16 +2199,17 @@ pub(super) mod tests {
         let mut session = session_with_clips();
         session.arrangement.tracks[0].effects.push(
             EffectDevice::new(
-                "effect:missing".into(),
+                "effect:missing".try_into().unwrap(),
                 "Missing FX".into(),
                 "fx.vst3".into(),
             )
             .unwrap(),
         );
-        let mut unused_instrument = Track::instrument("track:unused".into(), "Unused".into());
+        let mut unused_instrument =
+            Track::instrument("track:unused".try_into().unwrap(), "Unused".into());
         unused_instrument.instrument = Some(
             TrackInstrument::vst3(
-                "instrument:unused".into(),
+                "instrument:unused".try_into().unwrap(),
                 "Unused Synth".into(),
                 "unused.vst3".into(),
             )
@@ -2155,7 +2217,10 @@ pub(super) mod tests {
         );
         session.arrangement.tracks.push(unused_instrument);
         let effect_diagnostics = ProjectionDiagnostics {
-            missing_device_ids: vec!["effect:missing".into(), "instrument:unused".into()],
+            missing_device_ids: vec![
+                riffra_core::DeviceId::new("effect:missing").unwrap(),
+                riffra_core::DeviceId::new("instrument:unused").unwrap(),
+            ],
             ..ProjectionDiagnostics::default()
         };
 
@@ -2176,14 +2241,17 @@ pub(super) mod tests {
         // Arrange: an unavailable instrument is required to produce the MIDI source.
         session.arrangement.tracks[0].instrument = Some(
             TrackInstrument::vst3(
-                "instrument:missing".into(),
+                "instrument:missing".try_into().unwrap(),
                 "Missing Synth".into(),
                 "synth.vst3".into(),
             )
             .unwrap(),
         );
         let instrument_diagnostics = ProjectionDiagnostics {
-            missing_device_ids: vec!["effect:missing".into(), "instrument:missing".into()],
+            missing_device_ids: vec![
+                riffra_core::DeviceId::new("effect:missing").unwrap(),
+                riffra_core::DeviceId::new("instrument:missing").unwrap(),
+            ],
             ..ProjectionDiagnostics::default()
         };
 
@@ -2203,7 +2271,9 @@ pub(super) mod tests {
                 &session,
                 &WorkState::for_song(&session),
                 &ProjectionDiagnostics {
-                    unavailable_clip_ids: vec!["clip:missing-source".into()],
+                    unavailable_clip_ids: vec![
+                        riffra_core::ClipId::new("clip:missing-source").unwrap(),
+                    ],
                     ..ProjectionDiagnostics::default()
                 },
                 &[],
@@ -2223,7 +2293,7 @@ pub(super) mod tests {
         let mut session = session_with_clips();
         session.arrangement.tracks[0].effects.push(
             EffectDevice::new(
-                "effect:missing".into(),
+                "effect:missing".try_into().unwrap(),
                 "Missing FX".into(),
                 "missing-effect.vst3".into(),
             )
@@ -2298,29 +2368,35 @@ pub(super) mod tests {
             session
                 .arrangement
                 .tracks
-                .push(Track::audio(id.into(), id.into()));
+                .push(Track::audio(id.try_into().unwrap(), id.into()));
             session.arrangement.audio_clips.push(AudioClip::full_source(
-                format!("clip:{id}"),
+                format!("clip:{id}").try_into().unwrap(),
                 id.into(),
-                id.into(),
+                id.try_into().unwrap(),
                 source.clone(),
                 TimelineTick(0),
                 48_000,
                 48_000,
             ));
         }
-        session.arrangement.tracks[1].external_audio_source_track_ids = vec!["external".into()];
+        session.arrangement.tracks[1].external_audio_source_track_ids =
+            vec!["external".try_into().unwrap()];
         let mut work = WorkState::for_song(&session);
-        work.track_mut("muted").muted = true;
+        work.track_mut(&"muted".try_into().unwrap()).muted = true;
         session.arrangement.tracks[0].effects.push(
-            EffectDevice::new("fx:target".into(), "Target".into(), "missing.vst3".into()).unwrap(),
+            EffectDevice::new(
+                "fx:target".try_into().unwrap(),
+                "Target".into(),
+                "missing.vst3".into(),
+            )
+            .unwrap(),
         );
         session.arrangement.mixer.sidechain_sends = ["sidechain", "muted"]
             .into_iter()
             .map(|id| riffra_core::SidechainSend {
-                id: format!("send:{id}"),
-                source_track_id: id.into(),
-                target_device_id: "fx:target".into(),
+                id: format!("send:{id}").try_into().unwrap(),
+                source_track_id: id.try_into().unwrap(),
+                target_device_id: "fx:target".try_into().unwrap(),
                 level_db: 0.0,
                 position: riffra_core::SendPosition::PostFader,
                 enabled: true,
@@ -2335,7 +2411,7 @@ pub(super) mod tests {
             &work,
             1,
             &RenderOptions {
-                track_id: Some("target".into()),
+                track_id: Some("target".try_into().unwrap()),
                 ..RenderOptions::default()
             },
             None,
@@ -2370,6 +2446,41 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn stem_isolation_mutes_unrelated_tracks_and_keeps_sidechain_sources() {
+        // Arrange
+        let mut session = CreativeSession::new(1);
+        for id in ["target", "sidechain", "unrelated"] {
+            session
+                .arrangement
+                .tracks
+                .push(Track::audio(id.try_into().unwrap(), id.into()));
+        }
+        session
+            .arrangement
+            .mixer
+            .sidechain_sends
+            .push(riffra_core::SidechainSend {
+                id: "send:sidechain".try_into().unwrap(),
+                source_track_id: "sidechain".try_into().unwrap(),
+                target_device_id: "fx:target".try_into().unwrap(),
+                level_db: 0.0,
+                position: riffra_core::SendPosition::PostFader,
+                enabled: true,
+            });
+        let mut work = WorkState::for_song(&session);
+        work.track_mut(&"target".try_into().unwrap()).muted = true;
+
+        // Act
+        let isolated = stem_render_work(&session, &work, &["target".try_into().unwrap()]);
+
+        // Assert
+        assert!(!isolated.track(&"target".try_into().unwrap()).muted);
+        assert!(!isolated.track(&"sidechain".try_into().unwrap()).muted);
+        assert!(isolated.track(&"unrelated".try_into().unwrap()).muted);
+        assert!(work.track(&"target".try_into().unwrap()).muted);
+    }
+
+    #[test]
     fn stem_for_a_track_under_a_muted_group_bus_keeps_its_clips() {
         let root = std::env::temp_dir().join(format!(
             "riffra-muted-bus-stem-{}",
@@ -2377,13 +2488,13 @@ pub(super) mod tests {
         ));
         let source = register_source(&root, "target", 48_000, 48_000);
         let mut session = CreativeSession::new(1);
-        let mut track = Track::audio("target".into(), "Target".into());
+        let mut track = Track::audio("target".try_into().unwrap(), "Target".into());
         track.output_bus_id = Some("bus:group".into());
         session.arrangement.tracks.push(track);
         session.arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:target".into(),
+            "clip:target".try_into().unwrap(),
             "Target".into(),
-            "target".into(),
+            "target".try_into().unwrap(),
             source,
             TimelineTick(0),
             48_000,
@@ -2396,7 +2507,14 @@ pub(super) mod tests {
             gain_db: 0.0,
             pan: 0.0,
             pan_law: riffra_core::PanLaw::UnityCenterStereo,
-            effects: Vec::new(),
+            effects: vec![
+                EffectDevice::new(
+                    "fx:muted".try_into().unwrap(),
+                    "Muted".into(),
+                    "missing.vst3".into(),
+                )
+                .unwrap(),
+            ],
         });
         let mut work = WorkState::for_song(&session);
         work.bus_mut("bus:group").muted = true;
@@ -2418,6 +2536,7 @@ pub(super) mod tests {
             |request| {
                 assert_eq!(request.graph.tracks[0].audio_clips.len(), 1);
                 assert!(request.graph.mixer.buses[0].muted);
+                assert!(request.graph.mixer.buses[0].effects.is_empty());
                 for (_, path) in request.stem_outputs() {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
@@ -2439,31 +2558,50 @@ pub(super) mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("empty".into(), "Empty".into()));
-        session
-            .arrangement
-            .tracks
-            .push(Track::instrument("muted".into(), "Muted".into()));
+            .push(Track::audio("empty".try_into().unwrap(), "Empty".into()));
+        session.arrangement.tracks.push(Track::instrument(
+            "muted".try_into().unwrap(),
+            "Muted".into(),
+        ));
         let mut muted_clip = session.arrangement.midi_clips[0].clone();
-        muted_clip.id = "muted-clip".into();
-        muted_clip.track_id = "muted".into();
+        muted_clip.id = "muted-clip".try_into().unwrap();
+        muted_clip.track_id = "muted".try_into().unwrap();
         muted_clip.muted = true;
         session.arrangement.midi_clips.push(muted_clip);
 
         let all = select_stem_tracks(&session, true, &[]).unwrap();
-        assert_eq!(all.track_ids, ["instrument"]);
-        assert_eq!(all.skipped_track_ids, ["empty", "muted"]);
+        assert_eq!(
+            all.track_ids
+                .iter()
+                .map(TrackId::as_str)
+                .collect::<Vec<_>>(),
+            ["instrument"]
+        );
+        assert_eq!(
+            all.skipped_track_ids
+                .iter()
+                .map(TrackId::as_str)
+                .collect::<Vec<_>>(),
+            ["empty", "muted"]
+        );
         assert!(matches!(
-            select_stem_tracks(&session, false, &["empty".into(), "instrument".into()]),
+            select_stem_tracks(&session, false, &["empty".try_into().unwrap(), "instrument".try_into().unwrap()]),
             Err(error) if error == "Track has no renderable Clips: empty"
         ));
         assert!(
-            select_stem_tracks(&session, false, &["instrument".into(), "instrument".into()])
-                .is_err()
+            select_stem_tracks(
+                &session,
+                false,
+                &[
+                    "instrument".try_into().unwrap(),
+                    "instrument".try_into().unwrap()
+                ]
+            )
+            .is_err()
         );
-        assert!(select_stem_tracks(&session, false, &["unknown".into()]).is_err());
+        assert!(select_stem_tracks(&session, false, &["unknown".try_into().unwrap()]).is_err());
         assert!(select_stem_tracks(&session, false, &[]).is_err());
-        assert!(select_stem_tracks(&session, true, &["instrument".into()]).is_err());
+        assert!(select_stem_tracks(&session, true, &["instrument".try_into().unwrap()]).is_err());
     }
 
     #[test]
@@ -2474,39 +2612,39 @@ pub(super) mod tests {
         ));
         let mut session = CreativeSession::new(1);
         session.arrangement.tracks = vec![
-            Track::audio("muted".into(), "Muted".into()),
-            Track::audio("solo".into(), "Solo".into()),
-            Track::audio("other".into(), "Other".into()),
+            Track::audio("muted".try_into().unwrap(), "Muted".into()),
+            Track::audio("solo".try_into().unwrap(), "Solo".into()),
+            Track::audio("other".try_into().unwrap(), "Other".into()),
         ];
         let mut work = WorkState::for_song(&session);
-        work.track_mut("muted").muted = true;
-        work.track_mut("solo").solo = true;
+        work.track_mut(&"muted".try_into().unwrap()).muted = true;
+        work.track_mut(&"solo".try_into().unwrap()).solo = true;
         let muted_asset = register_source(&root, "muted", 22_050, 22_050);
         let solo_asset = register_source(&root, "solo", 44_100, 44_100);
         let other_asset = register_source(&root, "other", 96_000, 192_000);
         session.arrangement.audio_clips = vec![
             AudioClip::full_source(
-                "muted-clip".into(),
+                "muted-clip".try_into().unwrap(),
                 "Muted".into(),
-                "muted".into(),
+                "muted".try_into().unwrap(),
                 muted_asset,
                 TimelineTick(0),
                 22_050,
                 22_050,
             ),
             AudioClip::full_source(
-                "solo-clip".into(),
+                "solo-clip".try_into().unwrap(),
                 "Solo".into(),
-                "solo".into(),
+                "solo".try_into().unwrap(),
                 solo_asset,
                 TimelineTick(0),
                 44_100,
                 44_100,
             ),
             AudioClip::full_source(
-                "other-clip".into(),
+                "other-clip".try_into().unwrap(),
                 "Other".into(),
-                "other".into(),
+                "other".try_into().unwrap(),
                 other_asset,
                 TimelineTick(0),
                 96_000,
@@ -2516,7 +2654,11 @@ pub(super) mod tests {
         let selection = select_stem_tracks(
             &session,
             false,
-            &["other".into(), "solo".into(), "muted".into()],
+            &[
+                "other".try_into().unwrap(),
+                "solo".try_into().unwrap(),
+                "muted".try_into().unwrap(),
+            ],
         )
         .unwrap();
         let mut requests = Vec::new();
@@ -2641,7 +2783,7 @@ pub(super) mod tests {
         assert_eq!(sources.len(), 3);
         for (source, stem) in sources.iter().zip(&pending.result.stems) {
             assert_eq!(source.path, Path::new(&stem.path).canonicalize().unwrap());
-            assert_eq!(source.track_id.as_deref(), Some(stem.track_id.as_str()));
+            assert_eq!(source.track_id.as_ref(), Some(&stem.track_id));
             assert_eq!(source.track_name.as_deref(), Some(stem.track_name.as_str()));
         }
         let mut invalid_params = params.clone();
@@ -2688,10 +2830,10 @@ pub(super) mod tests {
             .expect("RIFFRA_BUILTIN_INSTRUMENTS_ROOT must point to built-in resources");
         let catalog = BuiltInInstrumentCatalog::load(instruments_root).unwrap();
         let preset = catalog.resolve("BASS-001").unwrap();
-        let mut instrument_track = Track::instrument("midi".into(), "MIDI".into());
+        let mut instrument_track = Track::instrument("midi".try_into().unwrap(), "MIDI".into());
         instrument_track.instrument = Some(
             riffra_core::TrackInstrument::built_in(
-                "midi-instrument".into(),
+                "midi-instrument".try_into().unwrap(),
                 preset.summary.name.clone(),
                 preset.summary.id.clone(),
                 preset.definition_json.clone(),
@@ -2701,13 +2843,13 @@ pub(super) mod tests {
         let mut session = CreativeSession::new(1);
         session.arrangement.tracks = vec![
             instrument_track,
-            Track::audio("audio".into(), "Audio".into()),
+            Track::audio("audio".try_into().unwrap(), "Audio".into()),
         ];
         session.arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "midi-clip".into(),
+            id: "midi-clip".try_into().unwrap(),
             name: "MIDI clip".into(),
-            track_id: "midi".into(),
+            track_id: "midi".try_into().unwrap(),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: 3_840,
@@ -2737,9 +2879,9 @@ pub(super) mod tests {
         )
         .unwrap();
         session.arrangement.audio_clips.push(AudioClip::full_source(
-            "audio-clip".into(),
+            "audio-clip".try_into().unwrap(),
             "Audio clip".into(),
-            "audio".into(),
+            "audio".try_into().unwrap(),
             audio_asset,
             TimelineTick(0),
             44_100,
@@ -2748,7 +2890,8 @@ pub(super) mod tests {
         let plugin_path = std::env::var("RIFFRA_TEST_EFFECT_PATH")
             .expect("RIFFRA_TEST_EFFECT_PATH must point to riffra-test-effect");
         let fx = |id: &str| {
-            riffra_core::EffectDevice::new(id.into(), id.into(), plugin_path.clone()).unwrap()
+            riffra_core::EffectDevice::new(id.try_into().unwrap(), id.into(), plugin_path.clone())
+                .unwrap()
         };
         session.arrangement.tracks[1].output_bus_id = Some("bus:group".into());
         session.arrangement.mixer.buses = vec![
@@ -2774,8 +2917,8 @@ pub(super) mod tests {
         session.arrangement.mixer.sends = ["audio", "midi"]
             .into_iter()
             .map(|id| riffra_core::Send {
-                id: format!("send:{id}"),
-                track_id: id.into(),
+                id: format!("send:{id}").try_into().unwrap(),
+                track_id: id.try_into().unwrap(),
                 return_bus_id: "bus:return".into(),
                 level_db: -6.0,
                 position: riffra_core::SendPosition::PostFader,
@@ -2789,7 +2932,7 @@ pub(super) mod tests {
                 .arrangement
                 .automation_lanes
                 .push(riffra_core::AutomationLane {
-                    id: id.into(),
+                    id: id.try_into().unwrap(),
                     target,
                     interpolation: riffra_core::AutomationInterpolation::Step,
                     points: vec![riffra_core::AutomationPoint {
@@ -2803,7 +2946,7 @@ pub(super) mod tests {
         lane(
             "volume",
             AutomationTarget::TrackMix {
-                track_id: "audio".into(),
+                track_id: "audio".try_into().unwrap(),
                 parameter: TrackMixParameter::Volume,
             },
             -6.0,
@@ -2811,7 +2954,7 @@ pub(super) mod tests {
         lane(
             "pan",
             AutomationTarget::TrackMix {
-                track_id: "audio".into(),
+                track_id: "audio".try_into().unwrap(),
                 parameter: TrackMixParameter::Pan,
             },
             0.0,
@@ -2837,7 +2980,9 @@ pub(super) mod tests {
         for id in ["send:audio", "send:midi"] {
             lane(
                 id,
-                AutomationTarget::SendLevel { send_id: id.into() },
+                AutomationTarget::SendLevel {
+                    send_id: id.try_into().unwrap(),
+                },
                 -12.0,
             );
         }
@@ -2851,7 +2996,7 @@ pub(super) mod tests {
             lane(
                 id,
                 AutomationTarget::DeviceParameter {
-                    device_id: id.into(),
+                    device_id: id.try_into().unwrap(),
                     parameter_id: "3165055".into(),
                 },
                 value,
@@ -2879,9 +3024,9 @@ pub(super) mod tests {
             .automation_lanes
             .retain(|lane| {
                 matches!(&lane.target,
-                AutomationTarget::TrackMix { track_id, .. } if track_id == "audio")
+                AutomationTarget::TrackMix { track_id, .. } if track_id.as_str() == "audio")
                     || matches!(&lane.target,
-                    AutomationTarget::DeviceParameter { device_id, .. } if device_id == "fx:audio")
+                    AutomationTarget::DeviceParameter { device_id, .. } if device_id.as_str() == "fx:audio")
             });
 
         let selection = select_stem_tracks(&session, true, &[]).unwrap();
@@ -2984,7 +3129,7 @@ pub(super) mod tests {
                 &WorkState::for_song(&reference_session),
                 3,
                 RenderOptions {
-                    track_id: Some("audio".into()),
+                    track_id: Some("audio".try_into().unwrap()),
                     ..Default::default()
                 },
             ),
@@ -2998,7 +3143,7 @@ pub(super) mod tests {
             .result
             .stems
             .iter()
-            .position(|stem| stem.track_id == "audio")
+            .position(|stem| stem.track_id.as_str() == "audio")
             .unwrap();
         let rms = |values: &[f64], start: usize, end: usize| {
             (values[start * 2..end * 2]
@@ -3037,7 +3182,9 @@ pub(super) mod tests {
                 created_at_ms: 4,
                 params: crate::api::params::RenderCaptureParams {
                     targets: vec![
-                        CaptureTarget::Track { id: "audio".into() },
+                        CaptureTarget::Track {
+                            id: "audio".try_into().unwrap(),
+                        },
                         CaptureTarget::Bus {
                             id: "bus:group".into(),
                         },
@@ -3107,10 +3254,10 @@ pub(super) mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::instrument("bass".into(), "Bass".into()));
+            .push(Track::instrument("bass".try_into().unwrap(), "Bass".into()));
         let mut second_clip = session.arrangement.midi_clips[0].clone();
-        second_clip.id = "bass-clip".into();
-        second_clip.track_id = "bass".into();
+        second_clip.id = "bass-clip".try_into().unwrap();
+        second_clip.track_id = "bass".try_into().unwrap();
         session.arrangement.midi_clips.push(second_clip);
         let selection = select_stem_tracks(&session, true, &[]).unwrap();
         let mut calls = 0;
@@ -3168,31 +3315,35 @@ pub(super) mod tests {
         let second_source_path = root.join("sources").join("second.wav");
         let mut session = CreativeSession::new(1);
         session.arrangement.tracks = vec![
-            Track::audio("first".into(), "First".into()),
-            Track::audio("second".into(), "Second".into()),
+            Track::audio("first".try_into().unwrap(), "First".into()),
+            Track::audio("second".try_into().unwrap(), "Second".into()),
         ];
         session.arrangement.audio_clips = vec![
             AudioClip::full_source(
-                "first-clip".into(),
+                "first-clip".try_into().unwrap(),
                 "First".into(),
-                "first".into(),
+                "first".try_into().unwrap(),
                 first_asset.clone(),
                 TimelineTick(0),
                 48_000,
                 48_000,
             ),
             AudioClip::full_source(
-                "second-clip".into(),
+                "second-clip".try_into().unwrap(),
                 "Second".into(),
-                "second".into(),
+                "second".try_into().unwrap(),
                 second_asset.clone(),
                 TimelineTick(0),
                 48_000,
                 48_000,
             ),
         ];
-        let selection =
-            select_stem_tracks(&session, false, &["first".into(), "second".into()]).unwrap();
+        let selection = select_stem_tracks(
+            &session,
+            false,
+            &["first".try_into().unwrap(), "second".try_into().unwrap()],
+        )
+        .unwrap();
 
         let result = render_stems_pending(
             StemRenderContext {
@@ -3301,7 +3452,7 @@ pub(super) mod tests {
         let mut session = session_with_clips();
         session
             .arrangement
-            .resize_midi_clip("clip", None, Some(TimelineTick(1_920)))
+            .resize_midi_clip(&"clip".try_into().unwrap(), None, Some(TimelineTick(1_920)))
             .unwrap();
 
         // Act
@@ -3571,15 +3722,19 @@ pub(super) mod tests {
         )
         .unwrap();
         let mut session = session_with_clips();
-        let mut vocal = Track::audio("vocal".into(), "Vocal".into());
+        let mut vocal = Track::audio("vocal".try_into().unwrap(), "Vocal".into());
         vocal.effects.push(
-            riffra_core::EffectDevice::new("vocal-synth".into(), "Vocal Synth".into(), vocal_synth)
-                .unwrap(),
+            riffra_core::EffectDevice::new(
+                "vocal-synth".try_into().unwrap(),
+                "Vocal Synth".into(),
+                vocal_synth,
+            )
+            .unwrap(),
         );
         session.arrangement.tracks.push(vocal);
         session.arrangement.midi_clips.push(MidiClip {
-            id: "vocal-clip".into(),
-            track_id: "vocal".into(),
+            id: "vocal-clip".try_into().unwrap(),
+            track_id: "vocal".try_into().unwrap(),
             ..session.arrangement.midi_clips[0].clone()
         });
         let plan = |options: RenderOptions| {
@@ -3597,7 +3752,7 @@ pub(super) mod tests {
         // Act
         let whole = plan(RenderOptions::default()).unwrap();
         let without_vocal = plan(RenderOptions {
-            track_id: Some("instrument".into()),
+            track_id: Some("instrument".try_into().unwrap()),
             ..Default::default()
         })
         .unwrap();
@@ -3639,10 +3794,11 @@ pub(super) mod tests {
         let plugin = root.join("effect.vst3");
         fs::write(&plugin, b"").unwrap();
         let effect = |id: &str| riffra_core::EffectDevice {
-            id: id.into(),
+            id: id.try_into().unwrap(),
             name: "Effect".into(),
             bypassed: false,
             source: riffra_core::EffectDeviceSource::Vst3(riffra_core::Vst3Plugin {
+                plugin_identifier: None,
                 path: plugin.to_string_lossy().into_owned(),
                 parameter_values: Vec::new(),
                 state_data: None,
@@ -3653,14 +3809,14 @@ pub(super) mod tests {
         session.arrangement.tracks[0]
             .effects
             .push(effect("selected-effect"));
-        let mut unrelated = Track::audio("unrelated".into(), "Unrelated".into());
+        let mut unrelated = Track::audio("unrelated".try_into().unwrap(), "Unrelated".into());
         unrelated.effects.push(effect("unrelated-effect"));
         session.arrangement.tracks.push(unrelated);
         session
             .arrangement
             .automation_lanes
             .push(riffra_core::AutomationLane {
-                id: "master-lane".into(),
+                id: "master-lane".try_into().unwrap(),
                 target: riffra_core::AutomationTarget::MasterGain,
                 interpolation: riffra_core::AutomationInterpolation::Step,
                 points: vec![riffra_core::AutomationPoint {
@@ -3677,7 +3833,7 @@ pub(super) mod tests {
             &WorkState::for_song(&session),
             1,
             &RenderOptions {
-                track_id: Some("instrument".into()),
+                track_id: Some("instrument".try_into().unwrap()),
                 ..Default::default()
             },
             None,
@@ -3686,11 +3842,11 @@ pub(super) mod tests {
 
         let tracks = &plan.graph.tracks;
         assert_eq!(tracks.len(), 2);
-        assert_eq!(tracks[0].id, "instrument");
+        assert_eq!(tracks[0].id.as_str(), "instrument");
         assert!(!tracks[0].muted);
         assert!(tracks[0].solo);
         assert_eq!(tracks[0].effects.len(), 1);
-        assert_eq!(tracks[1].id, "unrelated");
+        assert_eq!(tracks[1].id.as_str(), "unrelated");
         assert!(!tracks[1].solo);
         assert!(tracks[1].audio_clips.is_empty() && tracks[1].midi_clips.is_empty());
         assert!(tracks[1].effects.is_empty());
@@ -3953,13 +4109,13 @@ pub(super) mod tests {
 
         let mut multi = session.clone();
         multi.arrangement.tracks[0].name = "First vocal".into();
-        multi
-            .arrangement
-            .tracks
-            .push(Track::instrument("second".into(), "Second vocal".into()));
+        multi.arrangement.tracks.push(Track::instrument(
+            "second".try_into().unwrap(),
+            "Second vocal".into(),
+        ));
         let mut second_clip = multi.arrangement.midi_clips[0].clone();
-        second_clip.id = "second-clip".into();
-        second_clip.track_id = "second".into();
+        second_clip.id = "second-clip".try_into().unwrap();
+        second_clip.track_id = "second".try_into().unwrap();
         multi.arrangement.midi_clips.push(second_clip);
         let existing_stem = stem_directory.join("stem-002-Second vocal.wav");
         fs::write(&existing_stem, b"existing").unwrap();

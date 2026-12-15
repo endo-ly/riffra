@@ -1,5 +1,6 @@
 //! Params of recording commands.
 
+use riffra_core::RecordingSessionId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -8,7 +9,7 @@ use ts_rs::TS;
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct RecordStartParams {
-    pub recording_session_id: Option<String>,
+    pub recording_session_id: Option<RecordingSessionId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]

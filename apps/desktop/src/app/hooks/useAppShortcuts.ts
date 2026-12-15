@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { isEditableTypingTarget, isInteractiveControlTarget } from '@/shared/input';
+import { isEditableTypingTarget, isInteractiveControlTarget, isPrimaryMod } from '@/shared/input';
+import { hasOpenOverlay } from '@/shared/ui/overlayStack';
 import { useSessionStore } from '@/session/session-context';
 import { selectHostReady, selectWorkspaceWaiting } from '@/session/selectors';
 
@@ -15,12 +16,12 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
       // and they follow the physical key so an active IME cannot hide them.
       const plainKey =
         !event.defaultPrevented &&
-        !event.ctrlKey &&
-        !event.metaKey &&
+        !isPrimaryMod(event) &&
         !event.altKey &&
         !event.shiftKey &&
         !event.repeat &&
-        !typing;
+        !typing &&
+        !hasOpenOverlay();
       if (plainKey && event.code === 'KeyV') {
         state.workspace.toggleViewMode();
         return;
@@ -30,33 +31,33 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
         return;
       }
       if (!selectHostReady(state)) return;
-      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'm') {
+      if (isPrimaryMod(event) && event.shiftKey && event.key.toLowerCase() === 'm') {
         event.preventDefault();
         void audio.toggleMute();
         return;
       }
-      if (event.ctrlKey && event.key.toLowerCase() === 'k') {
+      if (isPrimaryMod(event) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setCommandOpen((open) => !open);
         return;
       }
       if (selectWorkspaceWaiting(state)) return;
-      if (event.ctrlKey && !event.shiftKey && !typing && event.key.toLowerCase() === 'b') {
+      if (isPrimaryMod(event) && !event.shiftKey && !typing && event.key.toLowerCase() === 'b') {
         event.preventDefault();
         state.workspace.toggleBrowser();
         return;
       }
-      if (event.ctrlKey && !event.shiftKey && !typing && event.key.toLowerCase() === 'i') {
+      if (isPrimaryMod(event) && !event.shiftKey && !typing && event.key.toLowerCase() === 'i') {
         event.preventDefault();
         state.workspace.toggleInspector();
         return;
       }
-      if (event.ctrlKey && !typing && event.key.toLowerCase() === 'z') {
+      if (isPrimaryMod(event) && !typing && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         void (event.shiftKey ? project.redo() : project.undo());
         return;
       }
-      if (event.ctrlKey && !typing && event.key.toLowerCase() === 'y') {
+      if (isPrimaryMod(event) && !typing && event.key.toLowerCase() === 'y') {
         event.preventDefault();
         void project.redo();
         return;
@@ -65,11 +66,11 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
         event.key === ' ' &&
         state.workspace.viewMode === 'showcase' &&
         !event.defaultPrevented &&
-        !event.ctrlKey &&
-        !event.metaKey &&
+        !isPrimaryMod(event) &&
         !event.altKey &&
         !event.repeat &&
         !typing &&
+        !hasOpenOverlay() &&
         !isInteractiveControlTarget(event.target)
       ) {
         event.preventDefault();

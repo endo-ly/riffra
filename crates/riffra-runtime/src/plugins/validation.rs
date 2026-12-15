@@ -1,6 +1,10 @@
 use crate::api::output::{
     DeviceSidechainCapability, PluginRole, PluginScanState, ScanIssue, ScanReport,
 };
+pub(crate) use crate::audio::wire::{
+    PluginParameterDescription as ParameterInfo,
+    PluginParameterDisplayConversion as DisplayConversion,
+};
 use crate::audio::wire::{PluginScanMessage, PluginScanMetadata};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
@@ -13,15 +17,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const SCANNER_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SidechainCapabilityProbe {
-    #[serde(rename = "type")]
-    kind: String,
-    path: String,
-    sidechain: DeviceSidechainCapability,
-}
 
 /// Probes a plugin's Mono and Stereo auxiliary layouts in the isolated scanner.
 pub(crate) fn probe_sidechain_capability(
@@ -36,12 +31,21 @@ pub(crate) fn probe_sidechain_capability(
         &[OsStr::new("--probe-sidechain"), plugin_path.as_os_str()],
         "sidechain capability probe",
     )?;
-    let probe: SidechainCapabilityProbe = serde_json::from_slice(&stdout)
+    let message: PluginScanMessage = serde_json::from_slice(&stdout)
         .map_err(|error| format!("invalid capability result: {error}"))?;
-    if probe.kind != "pluginSidechainCapability" || probe.path != expected_path {
+    let PluginScanMessage::SidechainCapability { path, sidechain } = message else {
+        return Err("isolated scanner returned a mismatched sidechain capability".into());
+    };
+    if path != expected_path {
         return Err("isolated scanner returned a mismatched sidechain capability".into());
     }
-    Ok(probe.sidechain)
+    Ok(DeviceSidechainCapability {
+        available: sidechain.available,
+        mono: sidechain.mono,
+        stereo: sidechain.stereo,
+        channels: sidechain.channels,
+        reason: sidechain.reason,
+    })
 }
 
 fn run_scanner(scanner: &Path, args: &[&OsStr], operation: &str) -> Result<Vec<u8>, String> {
@@ -115,46 +119,13 @@ pub(crate) struct DisplayRequest {
     pub(crate) display: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ParameterChoice {
-    pub(crate) value: f32,
-    pub(crate) display_value: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct ParameterInfo {
-    pub(crate) index: u32,
-    #[serde(default)]
-    pub(crate) parameter_id: Option<String>,
-    pub(crate) name: String,
-    #[serde(default)]
-    pub(crate) default_value: f32,
-    #[serde(default)]
-    pub(crate) automatable: bool,
-    #[serde(default)]
-    pub(crate) discrete: bool,
-    pub(crate) choices: Vec<ParameterChoice>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct DisplayConversion {
-    pub(crate) index: u32,
-    pub(crate) value: Option<f32>,
-    pub(crate) error: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ParameterDescription {
-    #[serde(rename = "type")]
-    kind: String,
-    path: String,
     pub(crate) parameters: Vec<ParameterInfo>,
     pub(crate) parameter_values: Vec<f32>,
     /// Plugin state after the requested values were applied and processed.
+    #[serde(default)]
     pub(crate) state_data: Option<String>,
     pub(crate) conversions: Vec<Vec<DisplayConversion>>,
 }
@@ -204,14 +175,27 @@ pub(crate) fn describe_parameters(
         ],
         "parameter probe",
     )?;
-    let description: ParameterDescription = serde_json::from_slice(&output)
+    let message: PluginScanMessage = serde_json::from_slice(&output)
         .map_err(|error| format!("invalid parameter probe result: {error}"))?;
-    if description.kind != "pluginParameters"
-        || description.path != plugin.path
-        || description.conversions.len() != displays.len()
-    {
+    let PluginScanMessage::Parameters {
+        path,
+        parameters,
+        parameter_values,
+        state_data,
+        conversions,
+    } = message
+    else {
+        return Err("isolated scanner returned a mismatched parameter result".into());
+    };
+    if path != plugin.path || conversions.len() != displays.len() {
         return Err("isolated scanner returned a mismatched parameter result".into());
     }
+    let description = ParameterDescription {
+        parameters,
+        parameter_values,
+        state_data,
+        conversions,
+    };
     let mut indices = std::collections::BTreeSet::new();
     if description
         .parameter_values

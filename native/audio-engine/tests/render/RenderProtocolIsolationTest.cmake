@@ -51,6 +51,7 @@ set(request_template [=[
               "type": "vst3",
               "id": "effect-isolation",
               "path": "__BUNDLE__",
+              "pluginIdentifier": null,
               "state": {"stateData": null, "parameterValues": [], "bypassed": false}
             }
           ],
@@ -67,7 +68,8 @@ set(request_template [=[
     "endTick": 960,
     "sampleRate": 48000,
     "blockSize": 512,
-    "normalize": false
+    "normalize": false,
+    "renderMode": "offline"
   }
 }
 ]=])

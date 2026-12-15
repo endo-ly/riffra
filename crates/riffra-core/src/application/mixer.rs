@@ -30,7 +30,11 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
             arrangement.revision = arrangement.revision.saturating_add(1);
             Ok(())
         })?;
-        Ok(ApplicationMutation::one(session, "buses", id))
+        Ok(ApplicationMutation::one(
+            session,
+            CreatedEntityKind::Buses,
+            id,
+        ))
     }
 
     /// Updates a mixing channel without changing its identity or input role.
@@ -89,14 +93,14 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
                 .tracks
                 .iter()
                 .filter(|track| track.output_bus_id.as_deref() == Some(id))
-                .map(|track| track.id.clone())
+                .map(|track| track.id.to_string())
                 .chain(
                     arrangement
                         .mixer
                         .sends
                         .iter()
                         .filter(|send| send.return_bus_id == id)
-                        .map(|send| send.id.clone()),
+                        .map(|send| send.id.to_string()),
                 )
                 .chain(
                     arrangement
@@ -109,7 +113,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
                                 .iter()
                                 .any(|effect| effect.id == send.target_device_id)
                         })
-                        .map(|send| send.id.clone()),
+                        .map(|send| send.id.to_string()),
                 )
                 .collect::<Vec<_>>();
             if !references.is_empty() {
@@ -140,15 +144,15 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     /// Returns an error for a missing Track, invalid destination, or save failure.
     pub fn set_track_output(
         &mut self,
-        track_id: &str,
+        track_id: &TrackId,
         bus_id: Option<String>,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let track = arrangement
                 .tracks
                 .iter_mut()
-                .find(|track| track.id == track_id)
-                .ok_or_else(|| crate::DomainError::UnknownTrack(track_id.into()))?;
+                .find(|track| track.id == *track_id)
+                .ok_or_else(|| crate::DomainError::UnknownTrack(track_id.to_string()))?;
             track.output_bus_id = bus_id;
             arrangement.revision = arrangement.revision.saturating_add(1);
             Ok(())
@@ -161,12 +165,12 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     /// Returns an error for invalid or duplicated routing, invalid level, or save failure.
     pub fn add_send_with_created_ids(
         &mut self,
-        track_id: String,
+        track_id: TrackId,
         return_bus_id: String,
         level_db: f64,
         position: SendPosition,
     ) -> Result<ApplicationMutation, ApplicationError> {
-        let id = next_id("send");
+        let id: SendId = next_typed_id("send");
         let session = self.commit_arrangement(|arrangement| {
             arrangement.mixer.sends.push(Send {
                 id: id.clone(),
@@ -179,7 +183,11 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
             arrangement.revision = arrangement.revision.saturating_add(1);
             Ok(())
         })?;
-        Ok(ApplicationMutation::one(session, "sends", id))
+        Ok(ApplicationMutation::one(
+            session,
+            CreatedEntityKind::Sends,
+            id.to_string(),
+        ))
     }
 
     /// Updates a Send's destination and controls.
@@ -188,7 +196,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     /// Returns an error for a missing Send, invalid route or controls, or save failure.
     pub fn update_send(
         &mut self,
-        id: &str,
+        id: &SendId,
         patch: SendPatch,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
@@ -196,7 +204,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
                 .mixer
                 .sends
                 .iter_mut()
-                .find(|send| send.id == id)
+                .find(|send| send.id == *id)
                 .ok_or_else(|| {
                     crate::DomainError::InvalidMixer(format!("send '{id}' does not exist"))
                 })?;
@@ -221,13 +229,13 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     ///
     /// # Errors
     /// Returns an error for a missing Send or save failure.
-    pub fn remove_send(&mut self, id: &str) -> Result<Arc<CreativeSession>, ApplicationError> {
+    pub fn remove_send(&mut self, id: &SendId) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let index = arrangement
                 .mixer
                 .sends
                 .iter()
-                .position(|send| send.id == id)
+                .position(|send| send.id == *id)
                 .ok_or_else(|| {
                     crate::DomainError::InvalidMixer(format!("send '{id}' does not exist"))
                 })?;
@@ -244,12 +252,12 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     /// Returns an error for invalid or duplicated routing, invalid level, or save failure.
     pub fn add_sidechain_send_with_created_ids(
         &mut self,
-        source_track_id: String,
-        target_device_id: String,
+        source_track_id: TrackId,
+        target_device_id: DeviceId,
         level_db: f64,
         position: SendPosition,
     ) -> Result<ApplicationMutation, ApplicationError> {
-        let id = next_id("sidechain-send");
+        let id: SidechainSendId = next_typed_id("sidechain-send");
         let session = self.commit_arrangement(|arrangement| {
             arrangement.mixer.sidechain_sends.push(SidechainSend {
                 id: id.clone(),
@@ -262,7 +270,11 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
             arrangement.revision = arrangement.revision.saturating_add(1);
             Ok(())
         })?;
-        Ok(ApplicationMutation::one(session, "sidechainSends", id))
+        Ok(ApplicationMutation::one(
+            session,
+            CreatedEntityKind::SidechainSends,
+            id.to_string(),
+        ))
     }
 
     /// Updates a Sidechain Send's destination and controls.
@@ -272,7 +284,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     /// or save failure.
     pub fn update_sidechain_send(
         &mut self,
-        id: &str,
+        id: &SidechainSendId,
         patch: SidechainSendPatch,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
@@ -280,7 +292,7 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
                 .mixer
                 .sidechain_sends
                 .iter_mut()
-                .find(|send| send.id == id)
+                .find(|send| send.id == *id)
                 .ok_or_else(|| {
                     crate::DomainError::InvalidMixer(format!(
                         "sidechain send '{id}' does not exist"
@@ -309,14 +321,14 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
     /// Returns an error for a missing Sidechain Send or save failure.
     pub fn remove_sidechain_send(
         &mut self,
-        id: &str,
+        id: &SidechainSendId,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let index = arrangement
                 .mixer
                 .sidechain_sends
                 .iter()
-                .position(|send| send.id == id)
+                .position(|send| send.id == *id)
                 .ok_or_else(|| {
                     crate::DomainError::InvalidMixer(format!(
                         "sidechain send '{id}' does not exist"
@@ -333,7 +345,10 @@ impl<S: ProjectStorage + ?Sized> Application<'_, S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{MemoryStorage, commit_source};
+    use crate::test_support::{
+        MemoryStorage, automation_lane_id, commit_source, device_id, send_id, sidechain_send_id,
+        track_id,
+    };
     use crate::{AppCore, EffectOwner};
 
     fn core() -> AppCore {
@@ -341,7 +356,7 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("track:source".into(), "Source".into()));
+            .push(Track::audio(track_id("track:source"), "Source".into()));
         crate::test_support::app_core(session)
     }
 
@@ -354,47 +369,50 @@ mod tests {
             .application(&storage, commit_source())
             .add_mix_bus_with_created_ids("Group".into(), MixBusKind::Group)
             .unwrap()
-            .created_entity_ids["buses"][0]
+            .created_entity_ids[&CreatedEntityKind::Buses][0]
             .clone();
         let return_id = core
             .application(&storage, commit_source())
             .add_mix_bus_with_created_ids("Reverb".into(), MixBusKind::Return)
             .unwrap()
-            .created_entity_ids["buses"][0]
+            .created_entity_ids[&CreatedEntityKind::Buses][0]
             .clone();
         core.application(&storage, commit_source())
-            .set_track_output("track:source", Some(group.clone()))
+            .set_track_output(&track_id("track:source"), Some(group.clone()))
             .unwrap();
         let send = core
             .application(&storage, commit_source())
             .add_send_with_created_ids(
-                "track:source".into(),
+                track_id("track:source"),
                 return_id.clone(),
                 -12.0,
                 SendPosition::PostFader,
             )
             .unwrap()
-            .created_entity_ids["sends"][0]
+            .created_entity_ids[&CreatedEntityKind::Sends][0]
             .clone();
         let owner = EffectOwner::Bus {
             id: return_id.clone(),
         };
-        let device = core
-            .application(&storage, commit_source())
-            .add_effect_with_created_ids(&owner, "Reverb".into(), "C:/Reverb.vst3".into())
-            .unwrap()
-            .created_entity_ids["devices"][0]
-            .clone();
-        let master = core
-            .application(&storage, commit_source())
-            .add_effect_with_created_ids(
-                &EffectOwner::Master,
-                "Master FX".into(),
-                "C:/Master.vst3".into(),
-            )
-            .unwrap()
-            .created_entity_ids["devices"][0]
-            .clone();
+        let device = device_id(
+            &core
+                .application(&storage, commit_source())
+                .add_effect_with_created_ids(&owner, "Reverb".into(), "C:/Reverb.vst3".into(), None)
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::Devices][0],
+        );
+        let master = device_id(
+            &core
+                .application(&storage, commit_source())
+                .add_effect_with_created_ids(
+                    &EffectOwner::Master,
+                    "Master FX".into(),
+                    "C:/Master.vst3".into(),
+                    None,
+                )
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::Devices][0],
+        );
         core.application(&storage, commit_source())
             .persist_plugin_state(
                 &EffectOwner::Master,
@@ -418,13 +436,13 @@ mod tests {
         assert_eq!(core.canonical_state(), snapshot);
         assert!(
             core.application(&storage, commit_source())
-                .set_track_output("track:source", Some(return_id.clone()))
+                .set_track_output(&track_id("track:source"), Some(return_id.clone()))
                 .is_err()
         );
         assert!(
             core.application(&storage, commit_source())
                 .add_send_with_created_ids(
-                    "track:source".into(),
+                    track_id("track:source"),
                     return_id,
                     0.0,
                     SendPosition::PreFader
@@ -477,7 +495,7 @@ mod tests {
         );
         core.application(&storage, commit_source())
             .update_send(
-                &send,
+                &send_id(&send),
                 SendPatch {
                     level_db: Some(-9.0),
                     position: Some(SendPosition::PreFader),
@@ -491,10 +509,10 @@ mod tests {
         assert_eq!(updated.position, SendPosition::PreFader);
         assert!(!updated.enabled);
         core.application(&storage, commit_source())
-            .remove_send(&send)
+            .remove_send(&send_id(&send))
             .unwrap();
         core.application(&storage, commit_source())
-            .set_track_output("track:source", None)
+            .set_track_output(&track_id("track:source"), None)
             .unwrap();
         let removed = core
             .application(&storage, commit_source())
@@ -514,20 +532,20 @@ mod tests {
             .application(&storage, commit_source())
             .add_mix_bus_with_created_ids("Group".into(), MixBusKind::Group)
             .unwrap()
-            .created_entity_ids["buses"][0]
+            .created_entity_ids[&CreatedEntityKind::Buses][0]
             .clone();
         let return_id = core
             .application(&storage, commit_source())
             .add_mix_bus_with_created_ids("Delay".into(), MixBusKind::Return)
             .unwrap()
-            .created_entity_ids["buses"][0]
+            .created_entity_ids[&CreatedEntityKind::Buses][0]
             .clone();
         core.application(&storage, commit_source())
-            .set_track_output("track:source", Some(group.clone()))
+            .set_track_output(&track_id("track:source"), Some(group.clone()))
             .unwrap();
         core.application(&storage, commit_source())
             .add_send_with_created_ids(
-                "track:source".into(),
+                track_id("track:source"),
                 return_id.clone(),
                 -6.0,
                 SendPosition::PreFader,
@@ -536,17 +554,18 @@ mod tests {
         core.application(&storage, commit_source())
             .add_effect_with_created_ids(
                 &EffectOwner::Track {
-                    id: "track:source".into(),
+                    id: track_id("track:source"),
                 },
                 "Delay".into(),
                 "C:/Delay.vst3".into(),
+                None,
             )
             .unwrap();
 
         let snapshot = core.canonical_state();
         let targets = [
             AutomationTarget::TrackMix {
-                track_id: "track:source".into(),
+                track_id: track_id("track:source"),
                 parameter: crate::TrackMixParameter::Volume,
             },
             AutomationTarget::SendLevel {
@@ -571,7 +590,9 @@ mod tests {
                     points.clone(),
                 )
                 .unwrap();
-            let id = first.created_entity_ids["automationLanes"][0].clone();
+            let id = automation_lane_id(
+                &first.created_entity_ids[&CreatedEntityKind::AutomationLanes][0],
+            );
             let updated = core
                 .application(&storage, commit_source())
                 .set_automation_with_created_ids(target, AutomationInterpolation::Step, points)
@@ -588,9 +609,9 @@ mod tests {
         // Act
         let duplicate = core
             .application(&storage, commit_source())
-            .duplicate_track_with_created_ids("track:source")
+            .duplicate_track_with_created_ids(&track_id("track:source"))
             .unwrap();
-        let duplicate_id = &duplicate.created_entity_ids["tracks"][0];
+        let duplicate_id = track_id(&duplicate.created_entity_ids[&CreatedEntityKind::Tracks][0]);
         let session = &duplicate.session;
 
         // Assert
@@ -602,7 +623,7 @@ mod tests {
             session.arrangement.tracks[0].effects[0].id,
             session.arrangement.tracks[1].effects[0].id
         );
-        assert_eq!(session.arrangement.mixer.sends[1].track_id, *duplicate_id);
+        assert_eq!(session.arrangement.mixer.sends[1].track_id, duplicate_id);
         assert_eq!(session.arrangement.mixer.sends[1].return_bus_id, return_id);
         assert_eq!(
             session.arrangement.mixer.sends[1].position,
@@ -629,16 +650,24 @@ mod tests {
         }
         let deleted = core
             .application(&storage, commit_source())
-            .remove_track(duplicate_id)
+            .remove_track(&duplicate_id)
             .unwrap();
         assert_eq!(deleted.arrangement.automation_lanes, original_lanes);
         assert_eq!(deleted.arrangement.mixer.sends.len(), 1);
-        assert_eq!(deleted.arrangement.mixer.sends[0].track_id, "track:source");
+        assert_eq!(
+            deleted.arrangement.mixer.sends[0].track_id,
+            track_id("track:source")
+        );
 
         let device_id = &deleted.arrangement.tracks[0].effects[0].id;
         let retained = core
             .application(&storage, commit_source())
-            .prepare_track_plugin_replacement(device_id, "Delay".into(), "C:/Delay.vst3".into())
+            .prepare_track_plugin_replacement(
+                device_id,
+                "Delay".into(),
+                "C:/Delay.vst3".into(),
+                None,
+            )
             .unwrap();
         assert_eq!(
             retained.session().arrangement.automation_lanes,
@@ -646,7 +675,12 @@ mod tests {
         );
         let replacement = core
             .application(&storage, commit_source())
-            .prepare_track_plugin_replacement(device_id, "Reverb".into(), "C:/Reverb.vst3".into())
+            .prepare_track_plugin_replacement(
+                device_id,
+                "Reverb".into(),
+                "C:/Reverb.vst3".into(),
+                None,
+            )
             .unwrap();
         let replaced = core
             .application(&storage, commit_source())
@@ -685,70 +719,87 @@ mod tests {
         // Arrange
         let storage = MemoryStorage::default();
         let mut core = core();
-        let target = core
-            .application(&storage, commit_source())
-            .add_track_with_created_ids("Target", crate::TrackKind::Audio)
-            .unwrap()
-            .created_entity_ids["tracks"][0]
-            .clone();
+        let target = track_id(
+            &core
+                .application(&storage, commit_source())
+                .add_track_with_created_ids("Target", crate::TrackKind::Audio)
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::Tracks][0],
+        );
         let target_owner = EffectOwner::Track { id: target.clone() };
-        let first = core
-            .application(&storage, commit_source())
-            .add_effect_with_created_ids(&target_owner, "Comp".into(), "C:/Comp.vst3".into())
-            .unwrap()
-            .created_entity_ids["devices"][0]
-            .clone();
-        let second = core
-            .application(&storage, commit_source())
-            .add_effect_with_created_ids(&target_owner, "Gate".into(), "C:/Gate.vst3".into())
-            .unwrap()
-            .created_entity_ids["devices"][0]
-            .clone();
-        let own_device = core
-            .application(&storage, commit_source())
-            .add_effect_with_created_ids(
-                &EffectOwner::Track {
-                    id: "track:source".into(),
-                },
-                "Own".into(),
-                "C:/Own.vst3".into(),
-            )
-            .unwrap()
-            .created_entity_ids["devices"][0]
-            .clone();
-        let send = core
-            .application(&storage, commit_source())
-            .add_sidechain_send_with_created_ids(
-                "track:source".into(),
-                first.clone(),
-                -6.0,
-                SendPosition::PostFader,
-            )
-            .unwrap()
-            .created_entity_ids["sidechainSends"][0]
-            .clone();
-        let lane = core
-            .application(&storage, commit_source())
-            .set_automation_with_created_ids(
-                AutomationTarget::SidechainSendLevel {
-                    sidechain_send_id: send.clone(),
-                },
-                AutomationInterpolation::Linear,
-                vec![AutomationPoint {
-                    id: next_id("point"),
-                    tick: TimelineTick(0),
-                    value: -6.0,
-                }],
-            )
-            .unwrap()
-            .created_entity_ids["automationLanes"][0]
-            .clone();
+        let first = device_id(
+            &core
+                .application(&storage, commit_source())
+                .add_effect_with_created_ids(
+                    &target_owner,
+                    "Comp".into(),
+                    "C:/Comp.vst3".into(),
+                    None,
+                )
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::Devices][0],
+        );
+        let second = device_id(
+            &core
+                .application(&storage, commit_source())
+                .add_effect_with_created_ids(
+                    &target_owner,
+                    "Gate".into(),
+                    "C:/Gate.vst3".into(),
+                    None,
+                )
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::Devices][0],
+        );
+        let own_device = device_id(
+            &core
+                .application(&storage, commit_source())
+                .add_effect_with_created_ids(
+                    &EffectOwner::Track {
+                        id: track_id("track:source"),
+                    },
+                    "Own".into(),
+                    "C:/Own.vst3".into(),
+                    None,
+                )
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::Devices][0],
+        );
+        let send = sidechain_send_id(
+            &core
+                .application(&storage, commit_source())
+                .add_sidechain_send_with_created_ids(
+                    track_id("track:source"),
+                    first.clone(),
+                    -6.0,
+                    SendPosition::PostFader,
+                )
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::SidechainSends][0],
+        );
+        let lane = automation_lane_id(
+            &core
+                .application(&storage, commit_source())
+                .set_automation_with_created_ids(
+                    AutomationTarget::SidechainSendLevel {
+                        sidechain_send_id: send.clone(),
+                    },
+                    AutomationInterpolation::Linear,
+                    vec![AutomationPoint {
+                        id: next_id("point"),
+                        tick: TimelineTick(0),
+                        value: -6.0,
+                    }],
+                )
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::AutomationLanes][0],
+        );
 
         // Act
         let duplicated_route = core
             .application(&storage, commit_source())
             .add_sidechain_send_with_created_ids(
-                "track:source".into(),
+                track_id("track:source"),
                 first.clone(),
                 0.0,
                 SendPosition::PreFader,
@@ -756,7 +807,7 @@ mod tests {
         let self_reference = core
             .application(&storage, commit_source())
             .add_sidechain_send_with_created_ids(
-                "track:source".into(),
+                track_id("track:source"),
                 own_device,
                 0.0,
                 SendPosition::PreFader,
@@ -785,11 +836,11 @@ mod tests {
         // Act
         let duplicate = core
             .application(&storage, commit_source())
-            .duplicate_track_with_created_ids("track:source")
+            .duplicate_track_with_created_ids(&track_id("track:source"))
             .unwrap();
 
         // Assert
-        let duplicate_id = duplicate.created_entity_ids["tracks"][0].clone();
+        let duplicate_id = track_id(&duplicate.created_entity_ids[&CreatedEntityKind::Tracks][0]);
         let duplicate_send = duplicate
             .session
             .arrangement
@@ -853,33 +904,40 @@ mod tests {
             .application(&storage, commit_source())
             .add_mix_bus_with_created_ids("Return".into(), MixBusKind::Return)
             .unwrap()
-            .created_entity_ids["buses"][0]
+            .created_entity_ids[&CreatedEntityKind::Buses][0]
             .clone();
         let bus_owner = EffectOwner::Bus { id: bus.clone() };
-        let bus_device = core
-            .application(&storage, commit_source())
-            .add_effect_with_created_ids(&bus_owner, "Reverb".into(), "C:/Reverb.vst3".into())
-            .unwrap()
-            .created_entity_ids["devices"][0]
-            .clone();
-        let bus_send = core
-            .application(&storage, commit_source())
-            .add_sidechain_send_with_created_ids(
-                "track:source".into(),
-                bus_device,
-                0.0,
-                SendPosition::PostFader,
-            )
-            .unwrap()
-            .created_entity_ids["sidechainSends"][0]
-            .clone();
+        let bus_device = device_id(
+            &core
+                .application(&storage, commit_source())
+                .add_effect_with_created_ids(
+                    &bus_owner,
+                    "Reverb".into(),
+                    "C:/Reverb.vst3".into(),
+                    None,
+                )
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::Devices][0],
+        );
+        let bus_send = sidechain_send_id(
+            &core
+                .application(&storage, commit_source())
+                .add_sidechain_send_with_created_ids(
+                    track_id("track:source"),
+                    bus_device,
+                    0.0,
+                    SendPosition::PostFader,
+                )
+                .unwrap()
+                .created_entity_ids[&CreatedEntityKind::SidechainSends][0],
+        );
         let rejected_bus = core
             .application(&storage, commit_source())
             .remove_mix_bus(&bus)
             .unwrap_err();
 
         // Assert
-        assert!(rejected_bus.to_string().contains(&bus_send));
+        assert!(rejected_bus.to_string().contains(&bus_send.to_string()));
         let saved = storage.head_session();
         let restored =
             serde_json::from_str::<CreativeSession>(&serde_json::to_string(&saved).unwrap())

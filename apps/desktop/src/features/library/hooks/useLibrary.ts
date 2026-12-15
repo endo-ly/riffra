@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LibraryAsset } from '@/model/generated';
 import { toAssetId } from '@/model/asset-id';
 import { useSession, useSessionContext, useSessionStore } from '@/session/session-context';
+import { useSessionRead } from '@/session/hooks/useSessionRead';
 import { openMidiFile } from '@/native/dialog';
 import { notify } from '@/shared/notify';
 
@@ -17,23 +18,47 @@ export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibr
   const { api } = useSessionContext();
   const store = useSessionStore();
   const setAudio = store.getState().audio.setStatus;
-  const hostGeneration = useSession((state) => state.host.connection.generation);
   const projectId = useSession((state) => state.project.boot?.projectState.activeProjectId ?? null);
   const { searchLibrary, updateLibraryAsset: updateAssetMetadata, previewAsset } = api;
-  const [libraryResults, setLibraryResults] = useState<LibraryAsset[]>([]);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [edited, setEdited] = useState<Record<string, LibraryAsset>>({});
   const query = requestedQuery.trim().toLowerCase();
 
   useEffect(() => {
-    setLibraryResults([]);
-  }, [hostGeneration, projectId]);
+    const timer = setTimeout(() => setDebouncedQuery(query), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    setEdited({});
+  }, [projectId, debouncedQuery]);
+
+  const request = useMemo(
+    () =>
+      debouncedQuery
+        ? {
+            key: 'library-search',
+            inputs: [projectId, debouncedQuery],
+            load: () => searchLibrary(debouncedQuery),
+          }
+        : null,
+    [debouncedQuery, projectId, searchLibrary],
+  );
+  const { data, error } = useSessionRead(request);
+  useEffect(() => {
+    if (error) notify.error('Search failed', { cause: error });
+  }, [error]);
+
+  const libraryResults = useMemo(
+    () => (data ?? []).map((asset) => edited[asset.id] ?? asset),
+    [data, edited],
+  );
 
   const updateLibraryAsset = useCallback(
     async (asset: LibraryAsset, tag: string | null, note: string | null) => {
       try {
         const updated = await updateAssetMetadata(asset.id, tag, note);
-        setLibraryResults((current) =>
-          current.map((asset) => (asset.id === updated.id ? updated : asset)),
-        );
+        setEdited((current) => ({ ...current, [updated.id]: updated }));
       } catch (error) {
         notify.error('Asset could not be updated', { cause: error });
       }
@@ -43,10 +68,6 @@ export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibr
 
   const previewLibraryAsset = useCallback(
     async (asset: LibraryAsset) => {
-      // The library mixes Canonical Assets (id `asset:…`, kind `audio`) with
-      // Read Model entries (recordings/plugins). Only a Canonical Audio Asset has
-      // an AssetId `previewAsset` can resolve; recordings are previewed from the
-      // Inbox, which carries their Canonical Asset ids directly.
       if (asset.kind !== 'audio') return;
       try {
         const next = await previewAsset(toAssetId(asset.id), {});
@@ -57,9 +78,6 @@ export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibr
     },
     [previewAsset, setAudio],
   );
-  // Imports an external Standard MIDI File as a canonical MIDI Asset through the
-  // native dialog, then drives the cross-asset search by the file stem so the
-  // freshly imported MIDI shows up in the results without a manual reload.
   const importMidi = useCallback(async () => {
     let selected: string | null;
     try {
@@ -81,24 +99,6 @@ export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibr
       notify.error('MIDI import failed', { cause: error });
     }
   }, [api, onSearchRequested]);
-  useEffect(() => {
-    if (!query) {
-      setLibraryResults([]);
-      return;
-    }
-    let active = true;
-    const timer = setTimeout(() => {
-      void searchLibrary(query)
-        .then((results) => {
-          if (active) setLibraryResults(results);
-        })
-        .catch((error: unknown) => notify.error('Search failed', { cause: error }));
-    }, SEARCH_DEBOUNCE_MS);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [hostGeneration, query, searchLibrary]);
 
   return {
     libraryResults,

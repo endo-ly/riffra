@@ -299,6 +299,9 @@ impl MixdownSettings {
 mod tests {
     use super::*;
     use crate::domain::timeline::TimelineTick;
+    use crate::test_support::{
+        automation_lane_id, clip_id, device_id, recording_session_id, track_id,
+    };
 
     fn linked_session() -> CreativeSession {
         let mut session = CreativeSession::new(1);
@@ -309,13 +312,13 @@ mod tests {
             bindings: Default::default(),
             production_inputs: Default::default(),
         });
-        let mut lead = Track::instrument("track:lead".into(), "Lead".into());
+        let mut lead = Track::instrument(track_id("track:lead"), "Lead".into());
         lead.score_instrument = Some("lead".into());
         session.arrangement.tracks.push(lead);
         session.arrangement.midi_clips.push(MidiClip {
-            id: "clip:lead".into(),
+            id: clip_id("clip:lead"),
             name: "lead".into(),
-            track_id: "track:lead".into(),
+            track_id: track_id("track:lead"),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: 480,
@@ -355,7 +358,7 @@ mod tests {
             .arrangement
             .recording_sessions
             .push(crate::RecordingSessionRecord {
-                id: "recording:1".into(),
+                id: recording_session_id("recording:1"),
                 start_tick: TimelineTick(0),
                 track_slots: Vec::new(),
                 pass_ids: Vec::new(),
@@ -377,14 +380,14 @@ mod tests {
         added_track
             .arrangement
             .tracks
-            .push(Track::audio("track:extra".into(), "Extra".into()));
+            .push(Track::audio(track_id("track:extra"), "Extra".into()));
         let mut gain = session.clone();
         gain.arrangement.tracks[0].gain_db = -6.0;
         let mut automated = session.clone();
         automated.arrangement.automation_lanes.push(AutomationLane {
-            id: "automation:cutoff".into(),
+            id: automation_lane_id("automation:cutoff"),
             target: AutomationTarget::DeviceParameter {
-                device_id: "device:lead".into(),
+                device_id: device_id("device:lead"),
                 parameter_id: "cutoff".into(),
             },
             interpolation: AutomationInterpolation::Step,

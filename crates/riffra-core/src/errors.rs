@@ -10,6 +10,9 @@ pub enum DomainError {
     /// An Asset identifier does not use the canonical UUIDv7 form.
     #[error("invalid asset id: {0}")]
     InvalidAssetId(String),
+    /// An entity identifier is empty or contains a control character.
+    #[error("invalid {kind} id: {reason}")]
+    InvalidId { kind: String, reason: String },
     /// Provenance does not describe a valid source relationship.
     #[error("invalid provenance: {0}")]
     InvalidProvenance(String),

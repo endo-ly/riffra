@@ -79,24 +79,17 @@ fn judge(link: Option<&ScoreLinkView>, file: Option<&str>, current: ScoreSyncSta
 #[derive(Default)]
 struct WatchedFile {
     path: String,
-    modified: Option<std::time::SystemTime>,
-    len: u64,
     content: Option<String>,
 }
 
 impl WatchedFile {
-    /// Returns the file's text, reading it only when its metadata changed.
+    /// Returns the file's text, comparing its contents so an edit that keeps
+    /// the size and modification-time granularity is not missed.
     fn read(&mut self, path: &str) -> Option<&str> {
-        let metadata = std::fs::metadata(path).ok();
-        let modified = metadata
-            .as_ref()
-            .and_then(|metadata| metadata.modified().ok());
-        let len = metadata.as_ref().map_or(0, |metadata| metadata.len());
-        if self.path != path || self.modified != modified || self.len != len {
+        let content = std::fs::read_to_string(path).ok();
+        if self.path != path || self.content != content {
             self.path = path.to_owned();
-            self.modified = modified;
-            self.len = len;
-            self.content = std::fs::read_to_string(path).ok();
+            self.content = content;
         }
         self.content.as_deref()
     }
@@ -173,7 +166,7 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
             failed = None;
             let target = status_of(&snapshot.canonical, link, &verdict, &current);
             if target != current
-                && let Some(_writer) = lock_if_unchanged(&state, file, &verdict)
+                && let Some(_writer) = lock_if_unchanged(&state, &snapshot, file, &verdict)
             {
                 state.set_score_sync(target);
             }
@@ -190,7 +183,7 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
             .as_ref()
             .is_some_and(|item| item.is(project_id, &link.path, yaml))
         {
-            let Some(_writer) = lock_if_unchanged(&state, file, &verdict) else {
+            let Some(_writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) else {
                 continue;
             };
             pending = Some(Pending {
@@ -220,7 +213,7 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
         {
             continue;
         }
-        let Some(mut writer) = lock_if_unchanged(&state, file, &verdict) else {
+        let Some(mut writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) else {
             continue;
         };
         let item = pending.take();
@@ -237,15 +230,23 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
 /// command is writing, so it is made again once the lock is held.
 fn lock_if_unchanged<'a>(
     state: &'a HostState,
+    expected: &super::open_project::ProjectSnapshot,
     file: Option<&str>,
     verdict: &Verdict,
 ) -> Option<ProjectWriter<'a>> {
     let writer = state
         .project
         .try_write(CommitSource::new(Origin::ScoreFile, "score.rebuild"))?;
-    let snapshot = state.project.read();
-    let current = state.score_sync_status().state;
-    (judge(snapshot.score_link.as_ref(), file, current) == *verdict).then_some(writer)
+    let current = state.project.read();
+    let same_project = current.canonical.project_id == expected.canonical.project_id;
+    let same_sequence = current.canonical.sequence == expected.canonical.sequence;
+    let same_path = current.score_link.as_ref().map(|link| link.path.as_str())
+        == expected.score_link.as_ref().map(|link| link.path.as_str());
+    if !same_project || !same_sequence || !same_path {
+        return None;
+    }
+    let current_state = state.score_sync_status().state;
+    (judge(current.score_link.as_ref(), file, current_state) == *verdict).then_some(writer)
 }
 
 /// Builds the status the verdict calls for.

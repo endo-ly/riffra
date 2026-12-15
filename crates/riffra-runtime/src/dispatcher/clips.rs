@@ -4,7 +4,7 @@ use super::{DispatchError, HostDispatcher, parse_asset_id};
 use crate::api::ControlOutput;
 use crate::api::params::ClipAddAssetParams;
 use riffra_core::application::{AudioAssetClipPlacement, MidiAssetClipPlacement};
-use riffra_core::{AssetKind, TimelineTick};
+use riffra_core::{AssetKind, ClipId, TimelineTick};
 
 impl HostDispatcher<'_> {
     pub(super) fn add_audio_clip<S: riffra_core::ProjectStorage + ?Sized>(
@@ -72,14 +72,14 @@ impl HostDispatcher<'_> {
     pub(super) fn audio_source_frames<S: riffra_core::ProjectStorage + ?Sized>(
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
-        clip_id: &str,
+        clip_id: &ClipId,
     ) -> Result<u64, DispatchError> {
         let session = application.get_session()?;
         let clip = session
             .arrangement
             .audio_clips
             .iter()
-            .find(|clip| clip.id == clip_id)
+            .find(|clip| clip.id == *clip_id)
             .ok_or_else(|| format!("Audio clip '{clip_id}' not found."))?;
         let asset = riffra_host::load(&self.data_root, &clip.asset_id)?
             .ok_or_else(|| format!("Audio Asset is not registered: {}", clip.asset_id))?;

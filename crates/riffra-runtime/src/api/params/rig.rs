@@ -1,5 +1,6 @@
 //! Params of rig commands. Rigs belong to the Host, not to a Project.
 
+use riffra_core::DeviceId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -47,7 +48,7 @@ pub struct RigEffectAddParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RigDeviceParams {
     pub rig_id: String,
-    pub device_id: String,
+    pub device_id: DeviceId,
 }
 
 /// Opens the native editor of one effect in the playing rig.
@@ -56,7 +57,7 @@ pub struct RigDeviceParams {
 #[ts(optional_fields = nullable)]
 pub struct RigEditorOpenParams {
     pub rig_id: String,
-    pub device_id: String,
+    pub device_id: DeviceId,
     #[serde(default)]
     pub window_anchor: Option<crate::api::params::EditorWindowAnchor>,
 }
@@ -66,7 +67,7 @@ pub struct RigEditorOpenParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RigEffectReorderParams {
     pub rig_id: String,
-    pub device_ids: Vec<String>,
+    pub device_ids: Vec<DeviceId>,
 }
 
 /// Changes one rig effect's bypass state.
@@ -74,7 +75,7 @@ pub struct RigEffectReorderParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct RigDeviceBypassParams {
     pub rig_id: String,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub bypassed: bool,
 }
 
@@ -84,7 +85,7 @@ pub struct RigDeviceBypassParams {
 #[ts(optional_fields = nullable)]
 pub struct RigEffectNativeSetParams {
     pub rig_id: String,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub effect_type: Option<riffra_core::InternalEffectType>,
     pub params: std::collections::BTreeMap<String, riffra_core::InternalParamValue>,
 }

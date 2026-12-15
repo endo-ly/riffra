@@ -20,5 +20,5 @@ pub use policy::{CanonicalAccess, CommandExecutor, CommandPolicy, CommandScope};
 pub use table::{
     CanonicalCommand, ControlCommand, ProjectCommand, RuntimeCommand, batchable_command_names,
     command_names, command_params_allow_omitted, command_params_schema, command_params_subschema,
-    typescript_result_map,
+    command_scope, typescript_result_map,
 };

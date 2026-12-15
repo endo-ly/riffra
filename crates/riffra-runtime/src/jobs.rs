@@ -134,10 +134,14 @@ pub fn to_background_status(status: JobStatus) -> Result<BackgroundJobStatus, St
     })
 }
 
+/// Number of finished jobs whose records are retained.
+const MAX_FINISHED_JOBS: usize = 64;
+
 struct JobRecord {
     source_render_id: Option<String>,
     status: Mutex<JobStatus>,
     cancelled: Arc<AtomicBool>,
+    finished_order: AtomicU64,
 }
 
 #[derive(Clone, Default)]
@@ -145,6 +149,7 @@ pub struct JobRegistry {
     records: Arc<Mutex<HashMap<String, Arc<JobRecord>>>>,
     workers: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
     sequence: Arc<AtomicU64>,
+    completion_sequence: Arc<AtomicU64>,
     render_access: Arc<Mutex<()>>,
 }
 
@@ -187,6 +192,7 @@ impl JobRegistry {
                 result: None,
             }),
             cancelled: Arc::new(AtomicBool::new(false)),
+            finished_order: AtomicU64::new(0),
         });
         self.records
             .lock()
@@ -268,6 +274,9 @@ impl JobRegistry {
             status.state = JobState::Cancelled;
             status.message = "Job cancelled; no partial result was promoted.".into();
             status.result = None;
+            self.mark_finished(&record, &status);
+            drop(status);
+            self.reclaim_finished();
             return false;
         }
         if matches!(
@@ -281,6 +290,9 @@ impl JobRegistry {
         status.progress = Some(1.0);
         status.message = message.into();
         status.result = Some(result);
+        self.mark_finished(&record, &status);
+        drop(status);
+        self.reclaim_finished();
         true
     }
 
@@ -425,6 +437,68 @@ impl JobRegistry {
             )
         {
             update(&mut status, &record);
+            if matches!(
+                status.state,
+                JobState::Completed | JobState::Failed | JobState::Cancelled
+            ) {
+                self.mark_finished(&record, &status);
+                drop(status);
+                self.reclaim_finished();
+            }
+        }
+    }
+
+    fn mark_finished(&self, record: &JobRecord, status: &JobStatus) {
+        if !matches!(
+            status.state,
+            JobState::Completed | JobState::Failed | JobState::Cancelled
+        ) || record.finished_order.load(Ordering::Acquire) != 0
+        {
+            return;
+        }
+        let order = self.completion_sequence.fetch_add(1, Ordering::AcqRel) + 1;
+        record.finished_order.store(order, Ordering::Release);
+    }
+
+    /// Retains the latest finished records and joins workers that have exited.
+    fn reclaim_finished(&self) {
+        let removed = {
+            let Ok(mut records) = self.records.lock() else {
+                return;
+            };
+            let mut finished = records
+                .iter()
+                .filter_map(|(id, record)| {
+                    let order = record.finished_order.load(Ordering::Acquire);
+                    (order != 0).then(|| (order, id.clone()))
+                })
+                .collect::<Vec<_>>();
+            let excess = finished.len().saturating_sub(MAX_FINISHED_JOBS);
+            if excess == 0 {
+                return;
+            }
+            finished.sort_by_key(|(order, _)| *order);
+            let removed = finished
+                .into_iter()
+                .take(excess)
+                .map(|(_, id)| id)
+                .collect::<Vec<_>>();
+            for id in &removed {
+                records.remove(id);
+            }
+            removed
+        };
+        let finished_workers = {
+            let Ok(mut workers) = self.workers.lock() else {
+                return;
+            };
+            workers
+                .extract_if(|id, worker| removed.contains(id) || worker.is_finished())
+                .map(|(_, worker)| worker)
+                .collect::<Vec<_>>()
+        };
+        for worker in finished_workers {
+            let _ = worker.join();
         }
     }
 }
@@ -579,6 +653,25 @@ mod tests {
         registry.set_progress(&id, 0.5, "late progress");
         registry.fail(&id, "late failure");
         assert_eq!(registry.status(&id).unwrap().state, JobState::Completed);
+    }
+
+    #[test]
+    fn finished_jobs_retain_only_the_latest_records() {
+        // Arrange
+        let registry = JobRegistry::default();
+        let mut ids = Vec::new();
+
+        // Act
+        for _ in 0..MAX_FINISHED_JOBS + 2 {
+            let (id, _) = registry.start(JobKind::Scan);
+            registry.complete(&id, serde_json::json!({}), "done");
+            ids.push(id);
+        }
+
+        // Assert
+        assert!(registry.status(&ids[0]).is_none());
+        assert!(registry.status(ids.last().unwrap()).is_some());
+        assert_eq!(registry.records.lock().unwrap().len(), MAX_FINISHED_JOBS);
     }
 
     #[test]

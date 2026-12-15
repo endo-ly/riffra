@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import styles from './ContextMenu.module.css';
+import { pushOverlay } from './overlayStack';
 
 export interface ContextMenuItem {
   label?: string;
@@ -36,14 +37,11 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     const onDown = (event: MouseEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node)) onClose();
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
+    const removeOverlay = pushOverlay({ close: onClose, closeDisabled: () => false });
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
     return () => {
+      removeOverlay();
       window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
     };
   }, [onClose]);
 

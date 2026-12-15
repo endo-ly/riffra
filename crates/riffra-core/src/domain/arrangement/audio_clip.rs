@@ -1,4 +1,5 @@
 use crate::domain::asset::AssetId;
+use crate::domain::ids::{ClipId, TakeId, TrackId};
 use crate::domain::recording::AudioTakeVariant;
 use crate::domain::timeline::{FrameDuration, FrameRange, TimelineTick};
 use serde::{Deserialize, Serialize};
@@ -21,8 +22,8 @@ pub enum FadeShape {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AudioClip {
-    pub id: String,
-    pub track_id: String,
+    pub id: ClipId,
+    pub track_id: TrackId,
     pub asset_id: AssetId,
     #[ts(type = "number")]
     pub start_tick: TimelineTick,
@@ -39,16 +40,23 @@ pub struct AudioClip {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub recording_take_id: Option<String>,
+    pub recording_take_id: Option<TakeId>,
     pub take_variant: AudioTakeVariant,
 }
 
 impl AudioClip {
+    /// Copies the clip without the recording Take it was placed from.
+    pub(crate) fn clone_detached(&self) -> Self {
+        let mut copy = self.clone();
+        copy.recording_take_id = None;
+        copy
+    }
+
     /// Creates a clip that references an entire source at its native rate.
     pub fn full_source(
-        id: String,
+        id: ClipId,
         name: String,
-        track_id: String,
+        track_id: TrackId,
         asset_id: AssetId,
         start_tick: TimelineTick,
         sample_rate: u32,
@@ -108,13 +116,17 @@ impl AudioClip {
 
     /// Validates and normalizes the rules owned by one audio clip.
     pub(crate) fn validate_and_normalize(&mut self) -> Result<(), String> {
-        if self.id.trim().is_empty()
+        if self.id.as_str().trim().is_empty()
             || self.name.trim().is_empty()
-            || self.track_id.trim().is_empty()
+            || self.track_id.as_str().trim().is_empty()
             || self.asset_id.as_str().trim().is_empty()
         {
             return Err("Audio clips require ids, names, tracks and asset ids.".into());
         }
+        self.id.validate().map_err(|error| error.to_string())?;
+        self.track_id
+            .validate()
+            .map_err(|error| error.to_string())?;
         if !self.gain_db.is_finite() {
             return Err(format!("Audio clip '{}' has an invalid gain.", self.id));
         }
@@ -139,7 +151,7 @@ pub struct AudioClipPatch {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub start_tick: Option<TimelineTick>,
@@ -175,10 +187,10 @@ pub struct AudioClipPatch {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AudioClipMove {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     #[ts(type = "number")]
     pub start_tick: TimelineTick,
-    pub track_id: String,
+    pub track_id: TrackId,
 }
 #[cfg(test)]
 mod tests {
@@ -187,12 +199,13 @@ mod tests {
     use crate::domain::arrangement::{Arrangement, MidiClip, Track};
     use crate::domain::asset::{AssetId, mint_asset_id};
     use crate::domain::timeline::{FrameDuration, FrameRange, ProjectTimebase, TimelineTick};
+    use crate::test_support::{clip_id, track_id};
 
-    fn clip(track_id: &str, asset_id: AssetId) -> AudioClip {
+    fn clip(track_id: &TrackId, asset_id: AssetId) -> AudioClip {
         AudioClip::full_source(
-            "clip:1".into(),
+            clip_id("clip:1"),
             "clip".into(),
-            track_id.into(),
+            track_id.clone(),
             asset_id,
             TimelineTick(0),
             1_000,
@@ -206,9 +219,9 @@ mod tests {
             revision: 0,
             timebase: ProjectTimebase::default(),
             tracks: vec![
-                Track::audio("main".into(), "Main".into()),
+                Track::audio(track_id("main"), "Main".into()),
                 Track {
-                    ..Track::audio("extra".into(), "Extra".into())
+                    ..Track::audio(track_id("extra"), "Extra".into())
                 },
             ],
             audio_clips: Vec::new(),
@@ -220,8 +233,8 @@ mod tests {
             recording_passes: Vec::new(),
             takes: Vec::new(),
         };
-        let mut clip = clip("main", asset);
-        clip.id = "clip:1".into();
+        let mut clip = clip(&track_id("main"), asset);
+        clip.id = clip_id("clip:1");
         clip.start_tick = TimelineTick(1_920);
         arrangement
             .add_audio_clip(clip, |_| true)
@@ -233,7 +246,7 @@ mod tests {
     fn arrangement_cannot_add_a_clip_to_an_unknown_track() {
         let mut arrangement = Arrangement::default();
         let asset = mint_asset_id();
-        let clip = clip("missing", asset);
+        let clip = clip(&track_id("missing"), asset);
         let error = arrangement.add_audio_clip(clip, |_| true).unwrap_err();
         assert!(matches!(error, DomainError::UnknownTrack(_)));
     }
@@ -242,10 +255,10 @@ mod tests {
     fn arrangement_cannot_add_an_audio_clip_to_an_instrument_track() {
         let mut arrangement = Arrangement::default();
         arrangement.tracks.push(Track {
-            ..Track::instrument("instrument".into(), "Instrument".into())
+            ..Track::instrument(track_id("instrument"), "Instrument".into())
         });
         let error = arrangement
-            .add_audio_clip(clip("instrument", mint_asset_id()), |_| true)
+            .add_audio_clip(clip(&track_id("instrument"), mint_asset_id()), |_| true)
             .unwrap_err();
         assert!(matches!(error, DomainError::InvalidClip(_)));
     }
@@ -255,9 +268,9 @@ mod tests {
         let mut arrangement = Arrangement::default();
         arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(track_id("main"), "Main".into()));
         let asset = mint_asset_id();
-        let mut clip = clip("main", asset);
+        let mut clip = clip(&track_id("main"), asset);
         clip.source_range = FrameRange {
             start: 800,
             end: 500,
@@ -271,9 +284,9 @@ mod tests {
         let mut arrangement = Arrangement::default();
         arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(track_id("main"), "Main".into()));
         let asset = mint_asset_id();
-        let clip = clip("main", asset);
+        let clip = clip(&track_id("main"), asset);
         let error = arrangement.add_audio_clip(clip, |_| false).unwrap_err();
         assert!(matches!(error, DomainError::InvalidClip(_)));
     }
@@ -283,9 +296,9 @@ mod tests {
         let mut arrangement = Arrangement::default();
         arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(track_id("main"), "Main".into()));
         let asset = mint_asset_id();
-        let clip = clip("main", asset.clone());
+        let clip = clip(&track_id("main"), asset.clone());
         arrangement
             .add_audio_clip(clip.clone(), |id| id == &asset)
             .unwrap();
@@ -298,7 +311,7 @@ mod tests {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
         arrangement
             .update_audio_clip(
-                "clip:1",
+                &clip_id("clip:1"),
                 AudioClipPatch {
                     gain_db: Some(999.0),
                     pan: Some(-5.0),
@@ -313,7 +326,7 @@ mod tests {
         let updated = arrangement
             .audio_clips
             .iter()
-            .find(|clip| clip.id == "clip:1")
+            .find(|clip| clip.id == clip_id("clip:1"))
             .expect("clip remains");
         assert_eq!(updated.gain_db, 24.0);
         assert_eq!(updated.pan, -1.0);
@@ -327,35 +340,36 @@ mod tests {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
         let error = arrangement
             .update_audio_clip(
-                "clip:1",
+                &clip_id("clip:1"),
                 AudioClipPatch {
-                    track_id: Some("ghost".into()),
+                    track_id: Some(track_id("ghost")),
                     ..Default::default()
                 },
             )
             .unwrap_err();
         assert!(matches!(error, DomainError::UnknownTrack(_)));
         // The clip stays on its original track.
-        assert_eq!(arrangement.audio_clips[0].track_id, "main");
+        assert_eq!(arrangement.audio_clips[0].track_id, track_id("main"));
     }
 
     #[test]
     fn moving_audio_clip_to_an_instrument_track_is_rejected() {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
-        arrangement
-            .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
+        arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
 
         let error = arrangement
             .move_audio_clips(vec![AudioClipMove {
-                clip_id: "clip:1".into(),
+                clip_id: clip_id("clip:1"),
                 start_tick: TimelineTick(0),
-                track_id: "instrument".into(),
+                track_id: track_id("instrument"),
             }])
             .unwrap_err();
 
         assert!(matches!(error, DomainError::InvalidClip(_)));
-        assert_eq!(arrangement.audio_clips[0].track_id, "main");
+        assert_eq!(arrangement.audio_clips[0].track_id, track_id("main"));
     }
 
     #[test]
@@ -363,7 +377,7 @@ mod tests {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
         let error = arrangement
             .update_audio_clip(
-                "clip:1",
+                &clip_id("clip:1"),
                 AudioClipPatch {
                     source_range: Some(FrameRange {
                         start: 800,
@@ -381,7 +395,7 @@ mod tests {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
         let error = arrangement
             .update_audio_clip(
-                "missing",
+                &clip_id("missing"),
                 AudioClipPatch {
                     muted: Some(true),
                     ..Default::default()
@@ -397,7 +411,7 @@ mod tests {
         let previous_revision = arrangement.revision;
 
         arrangement
-            .remove_timeline_clips(&["clip:1".into()], &[])
+            .remove_timeline_clips(&[clip_id("clip:1")], &[])
             .unwrap();
 
         assert!(arrangement.audio_clips.is_empty());
@@ -409,7 +423,7 @@ mod tests {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
         assert!(matches!(
             arrangement
-                .remove_timeline_clips(&["missing".into()], &[])
+                .remove_timeline_clips(&[clip_id("missing")], &[])
                 .unwrap_err(),
             DomainError::InvalidClip(_)
         ));
@@ -419,7 +433,11 @@ mod tests {
     fn split_preserves_the_asset_and_partitions_the_source_range() {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
         arrangement
-            .split_audio_clip("clip:1", TimelineTick(2_880), "clip:right".into())
+            .split_audio_clip(
+                &clip_id("clip:1"),
+                TimelineTick(2_880),
+                clip_id("clip:right"),
+            )
             .unwrap();
 
         assert_eq!(arrangement.audio_clips.len(), 2);
@@ -446,7 +464,7 @@ mod tests {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
         arrangement
             .trim_audio_clip(
-                "clip:1",
+                &clip_id("clip:1"),
                 TimelineTick(2_400),
                 FrameRange {
                     start: 250,
@@ -456,7 +474,7 @@ mod tests {
             )
             .unwrap();
         arrangement
-            .duplicate_audio_clip("clip:1", "clip:copy".into())
+            .duplicate_audio_clip(&clip_id("clip:1"), clip_id("clip:copy"))
             .unwrap();
 
         assert_eq!(
@@ -467,7 +485,7 @@ mod tests {
             }
         );
         assert_eq!(arrangement.audio_clips[0].timeline_duration.frames, 500);
-        assert_eq!(arrangement.audio_clips[1].id, "clip:copy");
+        assert_eq!(arrangement.audio_clips[1].id, clip_id("clip:copy"));
         assert_eq!(arrangement.audio_clips[1].start_tick, TimelineTick(3_360));
     }
 
@@ -475,20 +493,20 @@ mod tests {
     fn moving_multiple_clips_preserves_one_edit_revision() {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
         arrangement
-            .duplicate_audio_clip("clip:1", "clip:2".into())
+            .duplicate_audio_clip(&clip_id("clip:1"), clip_id("clip:2"))
             .unwrap();
         let revision = arrangement.revision;
         arrangement
             .move_audio_clips(vec![
                 AudioClipMove {
-                    clip_id: "clip:1".into(),
+                    clip_id: clip_id("clip:1"),
                     start_tick: TimelineTick(0),
-                    track_id: "extra".into(),
+                    track_id: track_id("extra"),
                 },
                 AudioClipMove {
-                    clip_id: "clip:2".into(),
+                    clip_id: clip_id("clip:2"),
                     start_tick: TimelineTick(1_920),
-                    track_id: "extra".into(),
+                    track_id: track_id("extra"),
                 },
             ])
             .unwrap();
@@ -498,7 +516,7 @@ mod tests {
             arrangement
                 .audio_clips
                 .iter()
-                .all(|clip| clip.track_id == "extra")
+                .all(|clip| clip.track_id == track_id("extra"))
         );
         assert_eq!(
             arrangement.audio_clips[1].start_tick.0 - arrangement.audio_clips[0].start_tick.0,
@@ -511,13 +529,13 @@ mod tests {
         let asset = mint_asset_id();
         let mut arrangement = arrangement_with_clip(asset.clone());
         arrangement
-            .duplicate_audio_clip("clip:1", "clip:2".into())
+            .duplicate_audio_clip(&clip_id("clip:1"), clip_id("clip:2"))
             .unwrap();
         arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "midi:1".into(),
+            id: clip_id("midi:1"),
             name: "MIDI".into(),
-            track_id: "main".into(),
+            track_id: track_id("main"),
             asset_id: None,
             start_tick: TimelineTick(5_760),
             duration_ticks: 960,
@@ -529,10 +547,10 @@ mod tests {
         });
         arrangement
             .paste_timeline_clips(
-                &["clip:1".into(), "clip:2".into()],
-                &["midi:1".into()],
-                &["clip:3".into(), "clip:4".into()],
-                &["midi:2".into()],
+                &[clip_id("clip:1"), clip_id("clip:2")],
+                &[clip_id("midi:1")],
+                &[clip_id("clip:3"), clip_id("clip:4")],
+                &[clip_id("midi:2")],
                 TimelineTick(9_600),
             )
             .unwrap();
@@ -551,12 +569,12 @@ mod tests {
     fn explicit_crossfade_uses_the_overlap_on_both_clips() {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
         arrangement
-            .duplicate_audio_clip("clip:1", "clip:2".into())
+            .duplicate_audio_clip(&clip_id("clip:1"), clip_id("clip:2"))
             .unwrap();
         arrangement.audio_clips[1].start_tick = TimelineTick(2_880);
 
         arrangement
-            .crossfade_audio_clips("clip:1", "clip:2")
+            .crossfade_audio_clips(&clip_id("clip:1"), &clip_id("clip:2"))
             .unwrap();
 
         assert_eq!(arrangement.audio_clips[0].fade_out.frames, 500);

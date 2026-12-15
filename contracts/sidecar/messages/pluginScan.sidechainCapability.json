@@ -1,0 +1,11 @@
+{
+  "type": "pluginSidechainCapability",
+  "path": "plugins/test.vst3",
+  "sidechain": {
+    "available": true,
+    "mono": false,
+    "stereo": true,
+    "channels": 2,
+    "reason": null
+  }
+}

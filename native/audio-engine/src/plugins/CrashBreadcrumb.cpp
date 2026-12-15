@@ -1,5 +1,6 @@
 #include "CrashBreadcrumb.h"
 
+#include <algorithm>
 #include <cstring>
 #include <thread>
 
@@ -37,7 +38,7 @@ std::string encodeCrashBreadcrumb(const CrashBreadcrumbInfo& info) {
 CrashBreadcrumb::~CrashBreadcrumb() { uninstall(); }
 
 bool CrashBreadcrumb::install(const juce::String& path) {
-    uninstall();
+    releaseMapping();
     if (path.isEmpty()) return false;
     const juce::File file(path);
     file.getParentDirectory().createDirectory();
@@ -84,16 +85,14 @@ bool CrashBreadcrumb::install(const juce::String& path) {
     fileDescriptor = descriptor;
     buffer = static_cast<std::byte*>(view);
 #endif
-    std::memset(buffer, 0, kBufferBytes);
-    lastWrittenLength = 0;
+    copying.store(false, std::memory_order_relaxed);
     owner.store(0, std::memory_order_relaxed);
+    clear();
     return true;
 }
 
-void CrashBreadcrumb::uninstall() noexcept {
+void CrashBreadcrumb::releaseMapping() noexcept {
     if (buffer == nullptr) return;
-    std::memset(buffer, 0, kBufferBytes);
-    lastWrittenLength = 0;
 #if JUCE_WINDOWS
     UnmapViewOfFile(buffer);
     if (mappingHandle != nullptr) CloseHandle(static_cast<HANDLE>(mappingHandle));
@@ -106,58 +105,81 @@ void CrashBreadcrumb::uninstall() noexcept {
     fileDescriptor = -1;
 #endif
     buffer = nullptr;
+    recordLength = 0;
+    owner.store(0, std::memory_order_relaxed);
+}
+
+void CrashBreadcrumb::clear() noexcept {
+    if (buffer == nullptr) return;
+    if (copying.exchange(true, std::memory_order_acquire)) return;
+    std::memset(buffer, 0, kBufferBytes);
+    recordLength = 0;
+    owner.store(0, std::memory_order_relaxed);
+    copying.store(false, std::memory_order_release);
+}
+
+void CrashBreadcrumb::uninstall() noexcept {
+    if (buffer == nullptr) return;
+    clear();
+    releaseMapping();
+}
+
+CrashBreadcrumb::Slot& CrashBreadcrumb::slotForThisThread() noexcept {
+    static thread_local Slot slot;
+    return slot;
+}
+
+bool CrashBreadcrumb::publish(const std::uintptr_t token, const Slot& slot,
+                              const bool exclusive) noexcept {
+    if (buffer == nullptr) return false;
+    auto acquired = !copying.exchange(true, std::memory_order_acquire);
+    for (int attempt = 1; exclusive && !acquired && attempt < kExclusiveClaimAttempts; ++attempt) {
+        std::this_thread::yield();
+        acquired = !copying.exchange(true, std::memory_order_acquire);
+    }
+    if (!acquired) return false;
+    owner.store(token, std::memory_order_relaxed);
+    writeRecord(slot);
+    copying.store(false, std::memory_order_release);
+    return true;
 }
 
 bool CrashBreadcrumb::begin(const std::string_view payload, const std::uintptr_t token,
                             const bool exclusive) noexcept {
     if (buffer == nullptr) return false;
-    auto acquired = !writer.test_and_set(std::memory_order_acquire);
-    for (int attempt = 1; exclusive && !acquired && attempt < kExclusiveClaimAttempts; ++attempt) {
-        std::this_thread::yield();
-        acquired = !writer.test_and_set(std::memory_order_acquire);
-    }
-    if (!acquired) return false;
-    owner.store(token, std::memory_order_relaxed);
-    writeLocked(payload);
-    if (!exclusive) writer.clear(std::memory_order_release);
-    return true;
+    auto& slot = slotForThisThread();
+    slot.length = payload.size() < kBufferBytes ? payload.size() : 0;
+    if (slot.length > 0) std::memcpy(slot.payload.data(), payload.data(), slot.length);
+    return publish(token, slot, exclusive);
 }
 
 void CrashBreadcrumb::update(const std::uintptr_t token, const std::string_view payload) noexcept {
     if (buffer == nullptr || owner.load(std::memory_order_relaxed) != token) return;
-    writeLocked(payload);
+    auto& slot = slotForThisThread();
+    slot.length = payload.size() < kBufferBytes ? payload.size() : 0;
+    if (slot.length > 0) std::memcpy(slot.payload.data(), payload.data(), slot.length);
+    (void)publish(token, slot, true);
 }
 
 void CrashBreadcrumb::end(const std::uintptr_t token, const bool exclusive) noexcept {
     if (buffer == nullptr) return;
-    if (!exclusive) {
-        if (writer.test_and_set(std::memory_order_acquire)) return;
-        if (owner.load(std::memory_order_relaxed) == token) {
-            std::memset(buffer, 0, lastWrittenLength);
-            lastWrittenLength = 0;
-            owner.store(0, std::memory_order_relaxed);
-        }
-        writer.clear(std::memory_order_release);
-        return;
-    }
+    auto& slot = slotForThisThread();
+    slot.length = 0;
+    if (owner.load(std::memory_order_relaxed) != token) return;
+    if (copying.exchange(true, std::memory_order_acquire)) return;
     if (owner.load(std::memory_order_relaxed) == token) {
-        std::memset(buffer, 0, lastWrittenLength);
-        lastWrittenLength = 0;
+        std::memset(buffer, 0, recordLength);
+        recordLength = 0;
         owner.store(0, std::memory_order_relaxed);
     }
-    writer.clear(std::memory_order_release);
+    copying.store(false, std::memory_order_release);
 }
 
-void CrashBreadcrumb::writeLocked(const std::string_view payload) noexcept {
-    if (payload.size() >= kBufferBytes) {
-        std::memset(buffer, 0, kBufferBytes);
-        lastWrittenLength = 0;
-        return;
-    }
-    std::memcpy(buffer, payload.data(), payload.size());
-    if (payload.size() < lastWrittenLength)
-        std::memset(buffer + payload.size(), 0, lastWrittenLength - payload.size());
-    lastWrittenLength = payload.size();
+void CrashBreadcrumb::writeRecord(const Slot& slot) noexcept {
+    const auto length = std::min(slot.length, kBufferBytes);
+    std::memcpy(buffer, slot.payload.data(), length);
+    if (recordLength > length) std::memset(buffer + length, 0, recordLength - length);
+    recordLength = length;
 }
 
 CrashBreadcrumb* activeCrashBreadcrumb() noexcept {
@@ -175,7 +197,7 @@ bool installCrashBreadcrumb(const juce::String& path) {
 
 void shutdownCrashBreadcrumb() noexcept {
     installedBreadcrumb.store(nullptr, std::memory_order_release);
-    processBreadcrumb.uninstall();
+    processBreadcrumb.clear();
 }
 
 ScopedCrashBreadcrumb::ScopedCrashBreadcrumb(const std::string_view payload,

@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const DERIVED_FROM: &str = "derived-from";
 
@@ -42,6 +43,9 @@ fn open(data_root: &Path) -> Result<Connection, String> {
         .map_err(|error| format!("Library directory could not be created: {error}"))?;
     let connection = Connection::open(database_path(data_root))
         .map_err(|error| format!("Library database could not be opened: {error}"))?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|error| format!("Library database busy timeout could not be set: {error}"))?;
     ensure_schema(&connection)?;
     Ok(connection)
 }
@@ -584,22 +588,15 @@ pub fn relocate_content_location(
     let connection = open(data_root)?;
     let old_prefix = old_prefix.trim_end_matches(['\\', '/']);
     let new_prefix = new_prefix.trim_end_matches(['\\', '/']);
-    let pattern = format!("{old_prefix}\\\\%");
-    let slash_pattern = format!("{old_prefix}/%");
     connection
         .execute(
             "UPDATE assets
-             SET content_location = replace(content_location, ?1, ?2),
+             SET content_location = ?2 || substr(content_location, length(?1) + 1),
                  updated_at_ms = ?3
-             WHERE content_location = ?4 OR content_location LIKE ?5 OR content_location LIKE ?6",
-            params![
-                old_prefix,
-                new_prefix,
-                now_ms() as i64,
-                old_prefix,
-                pattern,
-                slash_pattern
-            ],
+             WHERE content_location = ?1
+                OR (substr(content_location, 1, length(?1)) = ?1
+                    AND substr(content_location, length(?1) + 1, 1) IN ('/', '\\'))",
+            params![old_prefix, new_prefix, now_ms() as i64],
         )
         .map_err(|error| format!("Asset locations could not be relocated: {error}"))?;
     Ok(())
@@ -785,11 +782,11 @@ pub(crate) fn validate_new_references(
 ) -> Result<(), String> {
     let known = asset_references(previous)
         .into_iter()
-        .map(|(_, _, asset_id)| asset_id)
+        .map(|(_, _, asset_id, _)| asset_id)
         .collect::<std::collections::HashSet<_>>();
     let references = asset_references(candidate)
         .into_iter()
-        .filter(|(_, _, asset_id)| !known.contains(asset_id))
+        .filter(|(_, _, asset_id, _)| !known.contains(asset_id))
         .collect::<Vec<_>>();
     if references.is_empty() {
         return Ok(());
@@ -800,11 +797,17 @@ pub(crate) fn validate_new_references(
     let mut lookup = connection
         .prepare("SELECT id, kind, name, content_location FROM assets WHERE id = ?1")
         .map_err(|error| format!("Session Asset validation could not prepare a lookup: {error}"))?;
-    let mut checked = std::collections::HashSet::new();
-    for (reference_kind, reference_id, asset_id) in references {
-        if !checked.insert(asset_id) {
+    let mut checked = std::collections::HashMap::new();
+    for (reference_kind, reference_id, asset_id, expected_kind) in references {
+        if let Some(previous_kind) = checked.get(&asset_id) {
+            if *previous_kind != expected_kind {
+                return Err(format!(
+                    "Session references AssetId {asset_id} as both {previous_kind:?} and {expected_kind:?}."
+                ));
+            }
             continue;
         }
+        checked.insert(asset_id.clone(), expected_kind);
         let record = lookup
             .query_row(params![asset_id.as_str()], |row| {
                 Ok((
@@ -818,36 +821,50 @@ pub(crate) fn validate_new_references(
             .map_err(|error| {
                 format!("Session Asset validation could not read '{asset_id}': {error}")
             })?;
-        let is_canonical = record.is_some_and(|(id, kind, name, content_location)| {
-            id.and_then(|value| AssetId::from_normalized(value).ok())
-                .is_some()
-                && kind.as_deref().and_then(kind_from_db).is_some()
-                && name.is_some()
-                && content_location.is_some()
-        });
+        let Some((id, kind, name, content_location)) = record else {
+            return Err(format!(
+                "Session references unknown AssetId {asset_id} ({reference_kind} '{reference_id}')."
+            ));
+        };
+        let actual_kind = kind.as_deref().and_then(kind_from_db);
+        let is_canonical = id
+            .and_then(|value| AssetId::from_normalized(value).ok())
+            .is_some()
+            && actual_kind.is_some()
+            && name.is_some()
+            && content_location.is_some();
         if !is_canonical {
             return Err(format!(
                 "Session references unknown AssetId {asset_id} ({reference_kind} '{reference_id}')."
+            ));
+        }
+        if actual_kind != Some(expected_kind) {
+            return Err(format!(
+                "Session {reference_kind} '{reference_id}' references AssetId {asset_id} of a different kind."
             ));
         }
     }
     Ok(())
 }
 
-/// Lists the Asset references of a session's clips with a description of
-/// where each one is made.
-fn asset_references(session: &CreativeSession) -> Vec<(&'static str, &str, &AssetId)> {
-    let mut references = session
+/// Lists every Asset reference of a session with the expected Asset kind and
+/// a description of where the reference is made.
+fn asset_references(session: &CreativeSession) -> Vec<(&'static str, String, AssetId, AssetKind)> {
+    let mut references = Vec::new();
+    session
         .arrangement
-        .audio_clips
-        .iter()
-        .map(|clip| ("arrangement audio clip", clip.id.as_str(), &clip.asset_id))
-        .collect::<Vec<_>>();
-    references.extend(session.arrangement.midi_clips.iter().filter_map(|clip| {
-        clip.asset_id
-            .as_ref()
-            .map(|asset_id| ("arrangement MIDI clip", clip.id.as_str(), asset_id))
-    }));
+        .visit_asset_references(|owner, asset_id, kind| {
+            let (label, reference_id) = match owner {
+                riffra_core::AssetReferenceOwner::AudioClip(id) => {
+                    ("arrangement audio clip", id.as_str())
+                }
+                riffra_core::AssetReferenceOwner::MidiClip(id) => {
+                    ("arrangement MIDI clip", id.as_str())
+                }
+                riffra_core::AssetReferenceOwner::Take(id) => ("recording take", id.as_str()),
+            };
+            references.push((label, reference_id.to_owned(), asset_id.clone(), kind));
+        });
     references
 }
 
@@ -983,15 +1000,21 @@ pub fn import_midi_bytes(data_root: &Path, name: &str, bytes: &[u8]) -> Result<A
     }
     crate::midi_file::parse_smf(bytes, None)?;
     let destination = unique_import_destination_with_ext(data_root, name, "mid")?;
-    fs::write(&destination, bytes)
+    crate::atomic_io::write_atomic(&destination, bytes)
         .map_err(|error| format!("MIDI file could not be imported: {error}"))?;
-    register(
+    match register(
         data_root,
         AssetKind::Midi,
         name,
         &destination.to_string_lossy(),
         Some(Provenance::imported()),
-    )
+    ) {
+        Ok(id) => Ok(id),
+        Err(error) => {
+            let _ = fs::remove_file(&destination);
+            Err(error)
+        }
+    }
 }
 
 /// Loads a full canonical [`Asset`] by id, including its provenance source ids.
@@ -1134,6 +1157,7 @@ pub(crate) fn safe_name(value: &str, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{clip_id, track_id};
     use riffra_core::{AudioClip, MidiClip, TimelineTick, Track};
     use riffra_core::{ProvenanceOperation, mint_asset_id};
 
@@ -1313,11 +1337,11 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(track_id("main"), "Main".into()));
         session.arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:unknown".into(),
+            clip_id("clip:unknown"),
             "unknown".into(),
-            "main".into(),
+            track_id("main"),
             asset_id,
             TimelineTick(0),
             48_000,
@@ -1334,15 +1358,15 @@ mod tests {
         let root = root("validate-midi-clip");
         let asset_id = mint_asset_id();
         let mut session = CreativeSession::new(1_000);
-        session
-            .arrangement
-            .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
+        session.arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
         session.arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "midi-clip:unknown".into(),
+            id: clip_id("midi-clip:unknown"),
             name: "unknown".into(),
-            track_id: "instrument".into(),
+            track_id: track_id("instrument"),
             asset_id: Some(asset_id),
             start_tick: TimelineTick(0),
             duration_ticks: 960,
@@ -1359,6 +1383,94 @@ mod tests {
     }
 
     #[test]
+    fn reference_validation_rejects_an_asset_of_the_wrong_kind() {
+        // Arrange
+        let root = root("validate-kind");
+        std::fs::create_dir_all(&root).unwrap();
+        let wav = root.join("audio.wav");
+        std::fs::write(&wav, b"audio").unwrap();
+        let audio = register(
+            &root,
+            AssetKind::Audio,
+            "audio",
+            &wav.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let mut session = CreativeSession::new(1_000);
+        session.arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
+        session.arrangement.midi_clips.push(MidiClip {
+            instrument_control_events: Vec::new(),
+            id: clip_id("midi-clip:wrong-kind"),
+            name: "wrong".into(),
+            track_id: track_id("instrument"),
+            asset_id: Some(audio),
+            start_tick: TimelineTick(0),
+            duration_ticks: 960,
+            notes: Vec::new(),
+            events: Vec::new(),
+            muted: false,
+            loop_enabled: false,
+            recording_take_id: None,
+        });
+
+        // Act
+        let error = validate_new_references(&root, &CreativeSession::new(0), &session).unwrap_err();
+
+        // Assert
+        assert!(error.contains("different kind"), "{error}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn relocating_content_locations_matches_only_a_complete_path_prefix() {
+        // Arrange
+        let root = root("relocate-prefix");
+        let old = root.join("a_b");
+        let sibling_root = root.join("axb");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&sibling_root).unwrap();
+        let inside = old.join("a.wav");
+        let sibling = sibling_root.join("b.wav");
+        std::fs::write(&inside, b"inside").unwrap();
+        std::fs::write(&sibling, b"sibling").unwrap();
+        let inside_id = register(
+            &root,
+            AssetKind::Audio,
+            "inside",
+            &inside.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let sibling_id = register(
+            &root,
+            AssetKind::Audio,
+            "sibling",
+            &sibling.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let new = root.join("new");
+
+        // Act
+        relocate_content_location(&root, &old.to_string_lossy(), &new.to_string_lossy()).unwrap();
+
+        // Assert
+        assert_eq!(
+            load(&root, &inside_id).unwrap().unwrap().content_location,
+            new.join("a.wav").to_string_lossy()
+        );
+        assert_eq!(
+            load(&root, &sibling_id).unwrap().unwrap().content_location,
+            sibling.to_string_lossy()
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn reference_validation_skips_the_database_without_new_references() {
         // Arrange
         let root = root("validate-no-new");
@@ -1366,14 +1478,14 @@ mod tests {
         previous
             .arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(track_id("main"), "Main".into()));
         previous
             .arrangement
             .audio_clips
             .push(AudioClip::full_source(
-                "clip:kept".into(),
+                clip_id("clip:kept"),
                 "kept".into(),
-                "main".into(),
+                track_id("main"),
                 mint_asset_id(),
                 TimelineTick(0),
                 48_000,
@@ -1423,6 +1535,85 @@ mod tests {
                 .unwrap_err()
                 .contains("must not be empty")
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn reference_validation_rejects_unknown_take_asset() {
+        let root = root("validate-take");
+        let asset_id = mint_asset_id();
+        let mut session = CreativeSession::new(1_000);
+        let track_id = track_id("main");
+        session
+            .arrangement
+            .tracks
+            .push(Track::audio(track_id.clone(), "Main".into()));
+        let take_id: riffra_core::TakeId = "take:1".try_into().unwrap();
+        let recording_id: riffra_core::RecordingSessionId = "recording:1".try_into().unwrap();
+        let clip = riffra_core::AudioClip {
+            recording_take_id: Some(take_id.clone()),
+            ..riffra_core::AudioClip::full_source(
+                clip_id("clip:take"),
+                "Take".into(),
+                track_id.clone(),
+                mint_asset_id(),
+                TimelineTick(0),
+                48_000,
+                4_800,
+            )
+        };
+        session.arrangement.audio_clips.push(clip.clone());
+        let previous = session.clone();
+        session
+            .arrangement
+            .recording_sessions
+            .push(riffra_core::RecordingSessionRecord {
+                id: recording_id.clone(),
+                start_tick: TimelineTick(0),
+                track_slots: vec![riffra_core::RecordingSessionTrackSlot {
+                    track_id: track_id.clone(),
+                    active_take_id: take_id.clone(),
+                    timeline_clip_id: clip.id,
+                }],
+                pass_ids: vec!["pass:1".into()],
+            });
+        session
+            .arrangement
+            .recording_passes
+            .push(riffra_core::RecordingPassRecord {
+                id: "pass:1".into(),
+                session_id: recording_id.clone(),
+                ordinal: 1,
+                start_tick: TimelineTick(0),
+                duration_ticks: 960,
+                partial_start: false,
+                partial_end: false,
+                track_take_ids: vec![take_id.clone()],
+            });
+        session
+            .arrangement
+            .takes
+            .push(riffra_core::RecordingTakeRecord {
+                id: take_id,
+                session_id: recording_id,
+                pass_id: "pass:1".into(),
+                track_id,
+                start_tick: TimelineTick(0),
+                duration_ticks: 960,
+                source_start_sample: 0,
+                source_end_sample: 4_800,
+                raw_audio: Some(riffra_core::TakeAudioSource {
+                    asset_id,
+                    source_start_sample: 0,
+                    source_end_sample: 4_800,
+                    tail_end_sample: 4_800,
+                    sample_rate: 48_000,
+                }),
+                processed_audio: None,
+                midi_asset_id: None,
+            });
+
+        let error = validate_new_references(&root, &previous, &session).unwrap_err();
+        assert!(error.contains("recording take 'take:1'"), "{error}");
         let _ = std::fs::remove_dir_all(root);
     }
 }

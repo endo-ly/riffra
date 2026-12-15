@@ -1,0 +1,47 @@
+{
+  "type": "pluginParameters",
+  "path": "plugins/test.vst3",
+  "parameters": [
+    {
+      "index": 0,
+      "parameterId": "stable-gain",
+      "name": "Gain",
+      "defaultValue": 0.25,
+      "automatable": true,
+      "discrete": false,
+      "choices": []
+    },
+    {
+      "index": 1,
+      "parameterId": null,
+      "name": "Mode",
+      "defaultValue": 0.0,
+      "automatable": true,
+      "discrete": true,
+      "choices": [
+        {
+          "value": 0.0,
+          "displayValue": "Clean"
+        },
+        {
+          "value": 1.0,
+          "displayValue": "Warm"
+        }
+      ]
+    }
+  ],
+  "parameterValues": [
+    0.5,
+    0.0
+  ],
+  "stateData": "opaque-state",
+  "conversions": [
+    [
+      {
+        "index": 0,
+        "value": 0.5,
+        "error": null
+      }
+    ]
+  ]
+}

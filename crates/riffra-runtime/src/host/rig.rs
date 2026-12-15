@@ -13,7 +13,7 @@ use crate::api::params::{
     RigEffectAddParams, RigEffectReorderParams, RigUpdateParams,
 };
 use crate::execution::{RigProjection, project_rig};
-use riffra_core::{Rig, RigPatch};
+use riffra_core::{DeviceId, Rig, RigPatch};
 use riffra_host::RigStore;
 use serde::Deserialize;
 use std::path::Path;
@@ -141,12 +141,40 @@ fn projected_effects(projection: &RigProjection) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Copies the plugin state persisted by pending editor snapshots onto the
+/// desired rig without changing its structure or bypass flags.
+fn merge_stored_runtime_state(rig: &mut Rig, host: &RigHost) {
+    let Ok(stored) = host.store.load(&rig.id) else {
+        return;
+    };
+    for device in &mut rig.effects {
+        let Some(stored_device) = stored
+            .effects
+            .iter()
+            .find(|candidate| candidate.id == device.id)
+        else {
+            continue;
+        };
+        let (Some(plugin), Some(stored_plugin)) = (device.as_vst3_mut(), stored_device.as_vst3())
+        else {
+            continue;
+        };
+        if plugin.path != stored_plugin.path {
+            continue;
+        }
+        plugin
+            .parameter_values
+            .clone_from(&stored_plugin.parameter_values);
+        plugin.state_data.clone_from(&stored_plugin.state_data);
+    }
+}
+
 /// A plugin state event captured by a rig's native editor.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RigPluginStateEvent {
     pub(super) rig_id: String,
-    pub(super) device_id: String,
+    pub(super) device_id: DeviceId,
     pub(super) parameter_values: Vec<f32>,
     pub(super) state_data: Option<String>,
     pub(super) revision: u64,
@@ -181,16 +209,17 @@ impl HostState {
     /// before the revision moves: they carry the revision the sidecar has, and
     /// the next revision would discard them as stale. The returned projection
     /// carries every stored snapshot.
-    fn apply_rig_projection(&self, host: &mut RigHost, rig: &Rig) -> Result<(), ProtocolError> {
+    fn apply_rig_projection(&self, host: &mut RigHost, rig: Rig) -> Result<Rig, ProtocolError> {
         let revision = host.revision.saturating_add(1);
         self.take_pending_rig_changes(host)?;
-        let mut rig = load_rig(host, &rig.id)?;
+        let mut rig = rig;
+        merge_stored_runtime_state(&mut rig, host);
         let mut projection: RigProjection = project_rig(&rig, revision);
         if host.active.as_ref().is_some_and(|active| {
             active.id != rig.id || active.effects != projected_effects(&projection)
         }) {
             self.settle_rig_editor(host)?;
-            rig = load_rig(host, &rig.id)?;
+            merge_stored_runtime_state(&mut rig, host);
             projection = project_rig(&rig, revision);
         }
         self.audio.open_rig(&projection).map_err(audio_error)?;
@@ -200,7 +229,7 @@ impl HostState {
             revision,
             effects: projected_effects(&projection),
         });
-        Ok(())
+        Ok(rig)
     }
 
     /// Closes the rig editor and stores its closing snapshot.
@@ -238,19 +267,18 @@ impl HostState {
         let mut host = self.lock_rig()?;
         let mut rig = load_rig(&host, rig_id)?;
         edit(&mut rig)?;
-        save_rig(&host.store, &rig)?;
-        let projection = if host
+        let rig = if host
             .active
             .as_ref()
             .is_some_and(|active| active.id == rig.id)
         {
-            self.apply_rig_projection(&mut host, &rig)
+            self.apply_rig_projection(&mut host, rig)?
         } else {
-            Ok(())
+            rig
         };
+        save_rig(&host.store, &rig)?;
         let state = host.state()?;
         self.emit_rig_state(&state);
-        projection?;
         Ok(ControlOutput::RigState(state))
     }
 
@@ -350,17 +378,35 @@ impl HostState {
                 Ok(())
             });
         }
-        let path = crate::plugins::selected_plugin_path(
-            &self.data_root,
-            plugin_path.as_deref(),
-            plugin_id.as_deref(),
-            crate::api::output::PluginRole::Effect,
-        )
-        .map_err(command_error)?;
-        let name = crate::plugins::display_name(&path);
+        let (name, path, plugin_identifier) = if plugin_id.is_some() {
+            crate::plugins::selected_plugin(
+                &self.data_root,
+                plugin_path.as_deref(),
+                plugin_id.as_deref(),
+                crate::api::output::PluginRole::Effect,
+            )
+            .map_err(command_error)?
+        } else {
+            let path = crate::plugins::selected_plugin_path(
+                &self.data_root,
+                plugin_path.as_deref(),
+                None,
+                crate::api::output::PluginRole::Effect,
+            )
+            .map_err(command_error)?;
+            let identifier = crate::plugins::catalog::plugin_identifier_if_unique(
+                &self.data_root,
+                &path.to_string_lossy(),
+            );
+            (crate::plugins::display_name(&path), path, identifier)
+        };
         self.edit_rig(&rig_id, |rig| {
-            rig.add_effect(name, path.to_string_lossy().into_owned())
-                .map_err(invalid_rig_request)?;
+            rig.add_effect_with_identifier(
+                name,
+                path.to_string_lossy().into_owned(),
+                plugin_identifier,
+            )
+            .map_err(invalid_rig_request)?;
             Ok(())
         })
     }
@@ -442,7 +488,7 @@ impl HostState {
         }
         let mut host = self.lock_rig()?;
         let rig = load_rig(&host, &params.rig_id)?;
-        self.apply_rig_projection(&mut host, &rig)?;
+        let rig = self.apply_rig_projection(&mut host, rig)?;
         // The rig already plays; losing the record only loses the bar's next suggestion.
         if let Err(error) = host.store.record_played(&rig.id) {
             tracing::warn!(rig_id = %rig.id, %error, "the rig played last could not be recorded");
@@ -527,7 +573,7 @@ impl HostState {
                 return Ok(());
             }
         };
-        if let Err(error) = self.apply_rig_projection(&mut host, &rig) {
+        if let Err(error) = self.apply_rig_projection(&mut host, rig) {
             host.active = None;
             tracing::warn!(rig_id = %active_id, error = %error.message, "playing rig could not be restored");
             if let Ok(state) = host.state() {

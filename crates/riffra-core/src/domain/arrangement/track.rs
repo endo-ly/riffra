@@ -1,3 +1,4 @@
+use crate::domain::ids::TrackId;
 use crate::domain::instrument::{self, TrackInstrument};
 use crate::domain::plugin::{self, EffectDevice};
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,7 @@ pub struct MidiInputRoute {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Track {
-    pub id: String,
+    pub id: TrackId,
     pub name: String,
     pub kind: TrackKind,
     pub gain_db: f64,
@@ -49,7 +50,7 @@ pub struct Track {
     #[serde(default)]
     pub pan_law: PanLaw,
     #[serde(default)]
-    pub external_audio_source_track_ids: Vec<String>,
+    pub external_audio_source_track_ids: Vec<TrackId>,
     /// Score instrument that owns this Track when the Project is linked to a Score.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -61,7 +62,7 @@ pub struct Track {
 #[serde(rename_all = "camelCase")]
 pub struct TrackPatch {
     pub pan_law: Option<PanLaw>,
-    pub external_audio_source_track_ids: Option<Vec<String>>,
+    pub external_audio_source_track_ids: Option<Vec<TrackId>>,
     pub name: Option<String>,
     pub gain_db: Option<f64>,
     pub pan: Option<f64>,
@@ -89,7 +90,7 @@ pub enum MonitoringState {
 
 impl Track {
     /// Creates a neutral audio track.
-    pub fn audio(id: String, name: String) -> Self {
+    pub fn audio(id: TrackId, name: String) -> Self {
         Self {
             pan_law: PanLaw::default(),
             external_audio_source_track_ids: Vec::new(),
@@ -106,7 +107,7 @@ impl Track {
     }
 
     /// Creates a neutral Instrument Track with no assigned instrument.
-    pub fn instrument(id: String, name: String) -> Self {
+    pub fn instrument(id: TrackId, name: String) -> Self {
         Self {
             kind: TrackKind::Instrument,
             ..Self::audio(id, name)
@@ -115,9 +116,10 @@ impl Track {
 
     /// Validates and normalizes the rules owned by one timeline track.
     pub(crate) fn validate_and_normalize(&mut self) -> Result<(), String> {
-        if self.id.trim().is_empty() || self.name.trim().is_empty() {
+        if self.name.trim().is_empty() || self.id.as_str().trim().is_empty() {
             return Err("Tracks require non-empty ids and names.".into());
         }
+        self.id.validate().map_err(|error| error.to_string())?;
         if self
             .score_instrument
             .as_deref()
@@ -157,12 +159,13 @@ mod tests {
     use crate::domain::arrangement::{Arrangement, AudioClip, Track};
     use crate::domain::asset::{AssetId, mint_asset_id};
     use crate::domain::timeline::{ProjectTimebase, TimelineTick};
+    use crate::test_support::{clip_id, device_id, track_id as id};
 
-    fn clip(track_id: &str, asset_id: AssetId) -> AudioClip {
+    fn clip(track_id: &TrackId, asset_id: AssetId) -> AudioClip {
         AudioClip::full_source(
-            "clip:1".into(),
+            clip_id("clip:1"),
             "clip".into(),
-            track_id.into(),
+            track_id.clone(),
             asset_id,
             TimelineTick(0),
             1_000,
@@ -176,9 +179,9 @@ mod tests {
             revision: 0,
             timebase: ProjectTimebase::default(),
             tracks: vec![
-                Track::audio("main".into(), "Main".into()),
+                Track::audio(id("main"), "Main".into()),
                 Track {
-                    ..Track::audio("extra".into(), "Extra".into())
+                    ..Track::audio(id("extra"), "Extra".into())
                 },
             ],
             audio_clips: Vec::new(),
@@ -190,8 +193,8 @@ mod tests {
             recording_passes: Vec::new(),
             takes: Vec::new(),
         };
-        let mut clip = clip("main", asset);
-        clip.id = "clip:1".into();
+        let mut clip = clip(&id("main"), asset);
+        clip.id = clip_id("clip:1");
         clip.start_tick = TimelineTick(1_920);
         arrangement
             .add_audio_clip(clip, |_| true)
@@ -201,10 +204,10 @@ mod tests {
 
     #[test]
     fn instrument_track_accepts_a_built_in_instrument() {
-        let mut track = Track::instrument("track:keys".into(), "Keys".into());
+        let mut track = Track::instrument(id("track:keys"), "Keys".into());
         track.instrument = Some(
             TrackInstrument::built_in(
-                "device:instrument".into(),
+                device_id("device:instrument"),
                 "Clean Sub Bass".into(),
                 "01-clean-sub-bass".into(),
                 r#"{"schemaVersion":1}"#.into(),
@@ -217,10 +220,10 @@ mod tests {
 
     #[test]
     fn audio_track_rejects_a_built_in_instrument() {
-        let mut track = Track::audio("track:audio".into(), "Audio".into());
+        let mut track = Track::audio(id("track:audio"), "Audio".into());
         track.instrument = Some(
             TrackInstrument::built_in(
-                "device:instrument".into(),
+                device_id("device:instrument"),
                 "Clean Sub Bass".into(),
                 "01-clean-sub-bass".into(),
                 r#"{"schemaVersion":1}"#.into(),
@@ -237,11 +240,11 @@ mod tests {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
 
         // Act
-        arrangement.remove_track("main").unwrap();
+        arrangement.remove_track(&id("main")).unwrap();
 
         // Assert
         assert_eq!(arrangement.tracks.len(), 1);
-        assert_eq!(arrangement.tracks[0].id, "extra");
+        assert_eq!(arrangement.tracks[0].id, id("extra"));
         assert!(arrangement.audio_clips.is_empty());
         assert_eq!(arrangement.revision, 2);
     }
@@ -252,12 +255,12 @@ mod tests {
         let mut arrangement = arrangement_with_clip(mint_asset_id());
 
         // Act
-        arrangement.reorder_track("extra", 0).unwrap();
+        arrangement.reorder_track(&id("extra"), 0).unwrap();
 
         // Assert
-        assert_eq!(arrangement.tracks[0].id, "extra");
-        assert_eq!(arrangement.tracks[1].id, "main");
-        assert_eq!(arrangement.audio_clips[0].track_id, "main");
+        assert_eq!(arrangement.tracks[0].id, id("extra"));
+        assert_eq!(arrangement.tracks[1].id, id("main"));
+        assert_eq!(arrangement.audio_clips[0].track_id, id("main"));
         assert_eq!(arrangement.revision, 2);
     }
 }

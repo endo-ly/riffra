@@ -1,8 +1,16 @@
 use super::{Track, TrackKind};
 use crate::domain::asset::AssetId;
+use crate::domain::ids::{ClipId, TakeId, TrackId};
 use crate::domain::timeline::TimelineTick;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use ts_rs::TS;
+
+/// Lowest MIDI note velocity accepted by Riffra.
+pub const MIDI_VELOCITY_MIN: u8 = 1;
+
+/// Highest value of one MIDI data byte.
+pub const MIDI_DATA_MAX: u8 = 127;
 
 /// A single MIDI note inside a [`MidiClip`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -113,9 +121,9 @@ pub enum KeySwitchMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MidiClip {
-    pub id: String,
+    pub id: ClipId,
     pub name: String,
-    pub track_id: String,
+    pub track_id: TrackId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub asset_id: Option<AssetId>,
@@ -130,19 +138,30 @@ pub struct MidiClip {
     pub loop_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub recording_take_id: Option<String>,
+    pub recording_take_id: Option<TakeId>,
 }
 
 impl MidiClip {
+    /// Copies the clip without the recording Take it was placed from.
+    pub(crate) fn clone_detached(&self) -> Self {
+        let mut copy = self.clone();
+        copy.recording_take_id = None;
+        copy
+    }
+
     /// Validates the rules owned by one MIDI clip and its track relationship.
     pub(crate) fn validate_and_normalize(&self, track: Option<&Track>) -> Result<(), String> {
-        if self.id.trim().is_empty()
+        if self.id.as_str().trim().is_empty()
             || self.name.trim().is_empty()
-            || self.track_id.trim().is_empty()
+            || self.track_id.as_str().trim().is_empty()
             || track.is_none()
         {
             return Err("MIDI clips require non-empty ids and names.".into());
         }
+        self.id.validate().map_err(|error| error.to_string())?;
+        self.track_id
+            .validate()
+            .map_err(|error| error.to_string())?;
         if self.duration_ticks == 0 {
             return Err(format!("MIDI clip '{}' must have a duration.", self.name));
         }
@@ -158,31 +177,40 @@ impl MidiClip {
                 self.name
             ));
         }
-        if track.expect("track existence was checked above").kind != TrackKind::Instrument {
+        if track
+            .ok_or_else(|| format!("MIDI clip '{}' requires an Instrument Track.", self.name))?
+            .kind
+            != TrackKind::Instrument
+        {
             return Err(format!(
                 "MIDI clip '{}' requires an Instrument Track.",
                 self.name
             ));
         }
+        let mut note_ids = HashSet::new();
         for (index, note) in self.notes.iter().enumerate() {
             self.validate_note(index, note)?;
-        }
-        for event in &self.events {
-            if event.id.trim().is_empty()
-                || event.tick.0 >= self.duration_ticks
-                || event.channel == 0
-                || event.channel > 16
-            {
+            if !note_ids.insert(note.id.as_str()) {
                 return Err(format!(
-                    "MIDI clip '{}' contains an invalid event.",
-                    self.name
+                    "MIDI clip '{}' contains duplicate note id '{}'.",
+                    self.name, note.id
+                ));
+            }
+        }
+        let mut event_ids = HashSet::new();
+        for event in &self.events {
+            self.validate_event(event)?;
+            if !event_ids.insert(event.id.as_str()) {
+                return Err(format!(
+                    "MIDI clip '{}' contains duplicate event id '{}'.",
+                    self.name, event.id
                 ));
             }
         }
         if self.instrument_control_events.len() > 200_000 {
             return Err("too many instrument control events".into());
         }
-        let mut ids = std::collections::HashSet::new();
+        let mut ids = HashSet::new();
         for event in &self.instrument_control_events {
             let valid = match &event.kind {
                 InstrumentControlEventKind::SustainPedal { .. } => true,
@@ -238,12 +266,14 @@ impl MidiClip {
         Ok(())
     }
 
-    pub(super) fn validate_note(&self, index: usize, note: &MidiNote) -> Result<(), String> {
+    fn validate_note(&self, index: usize, note: &MidiNote) -> Result<(), String> {
         let reason = if note.id.trim().is_empty() {
             Some("note id is empty")
-        } else if note.note > 127 {
+        } else if note.note > MIDI_DATA_MAX {
             Some("pitch exceeds 127")
-        } else if note.velocity > 127 {
+        } else if note.velocity < MIDI_VELOCITY_MIN {
+            Some("velocity must be at least 1")
+        } else if note.velocity > MIDI_DATA_MAX {
             Some("velocity exceeds 127")
         } else if !(1..=16).contains(&note.channel) {
             Some("channel must be between 1 and 16")
@@ -266,15 +296,30 @@ impl MidiClip {
         }
         Ok(())
     }
+
+    fn validate_event(&self, event: &MidiEvent) -> Result<(), String> {
+        if event.id.trim().is_empty()
+            || event.tick.0 >= self.duration_ticks
+            || !(1..=16).contains(&event.channel)
+            || event.data1 > MIDI_DATA_MAX
+            || event.data2 > MIDI_DATA_MAX
+        {
+            return Err(format!(
+                "MIDI clip '{}' contains an invalid event.",
+                self.name
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MidiClipMove {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     #[ts(type = "number")]
     pub start_tick: TimelineTick,
-    pub track_id: String,
+    pub track_id: TrackId,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -288,7 +333,7 @@ pub struct MidiClipPatch {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub start_tick: Option<TimelineTick>,
@@ -314,13 +359,14 @@ mod tests {
     use crate::DomainError;
     use crate::domain::arrangement::{Arrangement, Track};
     use crate::domain::timeline::TimelineTick;
+    use crate::test_support::{clip_id, track_id};
 
-    fn midi_clip(track_id: &str) -> MidiClip {
+    fn midi_clip(track: &TrackId) -> MidiClip {
         MidiClip {
             instrument_control_events: Vec::new(),
-            id: "midi-clip:1".into(),
+            id: clip_id("midi-clip:1"),
             name: "MIDI".into(),
-            track_id: track_id.into(),
+            track_id: track.clone(),
             asset_id: None,
             start_tick: TimelineTick(960),
             duration_ticks: 1_920,
@@ -349,7 +395,7 @@ mod tests {
 
     #[test]
     fn note_validation_reports_clip_note_and_specific_cause() {
-        let clip = midi_clip("instrument");
+        let clip = midi_clip(&track_id("instrument"));
         let note = clip.notes[0].clone();
         let mut cases = Vec::new();
         let mut candidate = note.clone();
@@ -358,6 +404,9 @@ mod tests {
         let mut candidate = note.clone();
         candidate.note = 128;
         cases.push((candidate, "pitch exceeds 127"));
+        let mut candidate = note.clone();
+        candidate.velocity = 0;
+        cases.push((candidate, "velocity must be at least 1"));
         let mut candidate = note.clone();
         candidate.velocity = 128;
         cases.push((candidate, "velocity exceeds 127"));
@@ -394,9 +443,24 @@ mod tests {
     }
 
     #[test]
+    fn validation_rejects_duplicate_note_and_event_ids() {
+        let track = Track::instrument(track_id("instrument"), "Instrument".into());
+        let mut clip = midi_clip(&track_id("instrument"));
+        let mut duplicate_note = clip.notes[0].clone();
+        duplicate_note.start_tick = TimelineTick(0);
+        clip.notes.push(duplicate_note);
+        assert!(clip.validate_and_normalize(Some(&track)).is_err());
+
+        clip.notes.pop();
+        let duplicate_event = clip.events[0].clone();
+        clip.events.push(duplicate_event);
+        assert!(clip.validate_and_normalize(Some(&track)).is_err());
+    }
+
+    #[test]
     fn vst3_keyswitch_and_cc_controls_validate_their_ranges() {
-        let track = Track::instrument("instrument".into(), "Instrument".into());
-        let mut clip = midi_clip("instrument");
+        let track = Track::instrument(track_id("instrument"), "Instrument".into());
+        let mut clip = midi_clip(&track_id("instrument"));
         clip.instrument_control_events = vec![InstrumentControlEvent {
             id: "control".into(),
             tick: TimelineTick(0),
@@ -453,10 +517,13 @@ mod tests {
     #[test]
     fn midi_clip_requires_an_instrument_track_and_preserves_non_note_events() {
         let mut arrangement = Arrangement::default();
+        arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
         arrangement
-            .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
-        arrangement.add_midi_clip(midi_clip("instrument")).unwrap();
+            .add_midi_clip(midi_clip(&track_id("instrument")))
+            .unwrap();
 
         assert_eq!(
             arrangement.midi_clips[0].events[0].kind,
@@ -494,22 +561,27 @@ mod tests {
         let mut audio_arrangement = Arrangement::default();
         audio_arrangement
             .tracks
-            .push(Track::audio("audio".into(), "Audio".into()));
-        assert!(audio_arrangement.add_midi_clip(midi_clip("audio")).is_err());
+            .push(Track::audio(track_id("audio"), "Audio".into()));
+        assert!(
+            audio_arrangement
+                .add_midi_clip(midi_clip(&track_id("audio")))
+                .is_err()
+        );
     }
 
     #[test]
     fn trimming_midi_clip_rebases_notes_and_events_to_the_new_start() {
         let mut arrangement = Arrangement::default();
-        arrangement
-            .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
-        let mut clip = midi_clip("instrument");
+        arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
+        let mut clip = midi_clip(&track_id("instrument"));
         clip.notes[0].lyric = Some("き".into());
         arrangement.add_midi_clip(clip).unwrap();
 
         arrangement
-            .trim_midi_clip("midi-clip:1", TimelineTick(1_200), 960)
+            .trim_midi_clip(&clip_id("midi-clip:1"), TimelineTick(1_200), 960)
             .unwrap();
 
         let clip = &arrangement.midi_clips[0];
@@ -523,48 +595,54 @@ mod tests {
     #[test]
     fn moving_midi_clip_to_an_audio_track_is_rejected() {
         let mut arrangement = Arrangement::default();
+        arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
         arrangement
             .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
+            .push(Track::audio(track_id("audio"), "Audio".into()));
         arrangement
-            .tracks
-            .push(Track::audio("audio".into(), "Audio".into()));
-        arrangement.add_midi_clip(midi_clip("instrument")).unwrap();
+            .add_midi_clip(midi_clip(&track_id("instrument")))
+            .unwrap();
 
         let error = arrangement
             .move_midi_clips(vec![MidiClipMove {
-                clip_id: "midi-clip:1".into(),
+                clip_id: clip_id("midi-clip:1"),
                 start_tick: TimelineTick(0),
-                track_id: "audio".into(),
+                track_id: track_id("audio"),
             }])
             .unwrap_err();
 
         assert!(matches!(error, DomainError::InvalidClip(_)));
-        assert_eq!(arrangement.midi_clips[0].track_id, "instrument");
+        assert_eq!(arrangement.midi_clips[0].track_id, track_id("instrument"));
     }
 
     #[test]
     fn updating_midi_clip_to_an_audio_track_is_rejected() {
         let mut arrangement = Arrangement::default();
+        arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
         arrangement
             .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
+            .push(Track::audio(track_id("audio"), "Audio".into()));
         arrangement
-            .tracks
-            .push(Track::audio("audio".into(), "Audio".into()));
-        arrangement.add_midi_clip(midi_clip("instrument")).unwrap();
+            .add_midi_clip(midi_clip(&track_id("instrument")))
+            .unwrap();
 
         let error = arrangement
             .update_midi_clip(
-                "midi-clip:1",
+                &clip_id("midi-clip:1"),
                 MidiClipPatch {
-                    track_id: Some("audio".into()),
+                    track_id: Some(track_id("audio")),
                     ..Default::default()
                 },
             )
             .unwrap_err();
 
         assert!(matches!(error, DomainError::InvalidClip(_)));
-        assert_eq!(arrangement.midi_clips[0].track_id, "instrument");
+        assert_eq!(arrangement.midi_clips[0].track_id, track_id("instrument"));
     }
 }

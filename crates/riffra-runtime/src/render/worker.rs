@@ -7,6 +7,7 @@ use crate::execution::{
 };
 use crate::render::{OfflineRenderRequest, OfflineRenderTarget};
 use std::{
+    collections::VecDeque,
     io::{Read, Write},
     path::PathBuf,
     process::{Child, ChildStdin, Output, Stdio},
@@ -22,6 +23,65 @@ const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// killed. A worker inside third-party plugin code cannot observe the request at all, and
 /// cancellation must still complete.
 const CANCEL_GRACE: Duration = Duration::from_millis(500);
+/// Largest standard output retained from one worker. A response is one JSON
+/// message, so anything beyond this cannot be valid.
+const MAX_STDOUT_BYTES: usize = 4 * 1024 * 1024;
+/// Tail of standard error retained for diagnostics.
+const MAX_STDERR_TAIL_BYTES: usize = 64 * 1024;
+
+/// Kills and waits for the worker when the guard is dropped.
+struct ChildGuard(Option<Child>);
+
+impl ChildGuard {
+    fn new(child: Child) -> Self {
+        Self(Some(child))
+    }
+
+    fn child(&mut self) -> Option<&mut Child> {
+        self.0.as_mut()
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn read_stdout(mut stdout: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0_u8; 8 * 1024];
+    loop {
+        let read = stdout.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(bytes);
+        }
+        if bytes.len() < MAX_STDOUT_BYTES {
+            let remaining = MAX_STDOUT_BYTES - bytes.len();
+            bytes.extend_from_slice(&buffer[..read.min(remaining)]);
+        }
+    }
+}
+
+fn read_stderr_tail(mut stderr: impl Read) -> std::io::Result<Vec<u8>> {
+    let mut tail = VecDeque::with_capacity(MAX_STDERR_TAIL_BYTES);
+    let mut buffer = [0_u8; 8 * 1024];
+    loop {
+        let read = stderr.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(tail.into());
+        }
+        for byte in &buffer[..read] {
+            if tail.len() == MAX_STDERR_TAIL_BYTES {
+                tail.pop_front();
+            }
+            tail.push_back(*byte);
+        }
+    }
+}
 
 /// Failure reported while invoking the offline render worker.
 #[derive(Debug, Error)]
@@ -105,7 +165,7 @@ impl RenderWorker {
                         outputs: outputs
                             .into_iter()
                             .map(|(track_id, destination)| OfflineStemOutput {
-                                track_id,
+                                track_id: track_id.clone(),
                                 destination: destination.to_string_lossy().into_owned(),
                             })
                             .collect(),
@@ -130,13 +190,18 @@ impl RenderWorker {
         };
         let encoded = serde_json::to_vec(&payload).map_err(RenderWorkerError::Encode)?;
         tracing::info!("starting offline render worker");
-        let mut child = crate::process::sidecar_command(&self.executable)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(RenderWorkerError::Spawn)?;
-        let mut request_pipe = child.stdin.take().ok_or_else(|| {
+        let mut child = ChildGuard::new(
+            crate::process::sidecar_command(&self.executable)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(RenderWorkerError::Spawn)?,
+        );
+        let process = child.child().ok_or_else(|| {
+            RenderWorkerError::Wait(std::io::Error::other("render worker is unavailable"))
+        })?;
+        let mut request_pipe = process.stdin.take().ok_or_else(|| {
             RenderWorkerError::Write(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 "render worker standard input is unavailable",
@@ -146,24 +211,18 @@ impl RenderWorker {
             .write_all(&encoded)
             .and_then(|()| request_pipe.write_all(b"\n"))
             .map_err(RenderWorkerError::Write)?;
-        let mut stdout = child.stdout.take().ok_or_else(|| {
+        let stdout = process.stdout.take().ok_or_else(|| {
             RenderWorkerError::Wait(std::io::Error::other(
                 "render worker standard output is unavailable",
             ))
         })?;
-        let mut stderr = child.stderr.take().ok_or_else(|| {
+        let stderr = process.stderr.take().ok_or_else(|| {
             RenderWorkerError::Wait(std::io::Error::other(
                 "render worker standard error is unavailable",
             ))
         })?;
-        let stdout_reader = thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stdout.read_to_end(&mut bytes).map(|_| bytes)
-        });
-        let stderr_reader = thread::spawn(move || {
-            let mut bytes = Vec::new();
-            stderr.read_to_end(&mut bytes).map(|_| bytes)
-        });
+        let stdout_reader = thread::spawn(move || read_stdout(stdout));
+        let stderr_reader = thread::spawn(move || read_stderr_tail(stderr));
         let status = loop {
             if cancelled.load(Ordering::Acquire) {
                 Self::stop_child(&mut child, request_pipe);
@@ -171,7 +230,10 @@ impl RenderWorker {
                 let _ = stderr_reader.join();
                 return Err(RenderWorkerError::Cancelled);
             }
-            match child.try_wait().map_err(RenderWorkerError::Wait)? {
+            let process = child.child().ok_or_else(|| {
+                RenderWorkerError::Wait(std::io::Error::other("render worker is unavailable"))
+            })?;
+            match process.try_wait().map_err(RenderWorkerError::Wait)? {
                 Some(status) => break status,
                 None => thread::sleep(WORKER_POLL_INTERVAL),
             }
@@ -193,18 +255,23 @@ impl RenderWorker {
 
     /// Asks the worker to stop by closing its request pipe, then kills it when it does not
     /// exit within the grace period.
-    fn stop_child(child: &mut Child, request_pipe: ChildStdin) {
+    fn stop_child(child: &mut ChildGuard, request_pipe: ChildStdin) {
         drop(request_pipe);
         let deadline = Instant::now() + CANCEL_GRACE;
         while Instant::now() < deadline {
-            match child.try_wait() {
+            let Some(process) = child.child() else {
+                return;
+            };
+            match process.try_wait() {
                 Ok(Some(_)) => return,
                 Ok(None) => thread::sleep(WORKER_POLL_INTERVAL),
                 Err(_) => break,
             }
         }
-        let _ = child.kill();
-        let _ = child.wait();
+        if let Some(process) = child.child() {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
     }
 
     fn handle_output(&self, output: Output) -> Result<Vec<String>, RenderWorkerError> {
@@ -309,6 +376,26 @@ mod tests {
 
         // Assert
         assert_eq!(worker.executable, path);
+    }
+
+    #[test]
+    fn worker_output_is_bounded() {
+        // Arrange
+        let stdout = vec![b'o'; MAX_STDOUT_BYTES + 1_024];
+        let stderr = (0..MAX_STDERR_TAIL_BYTES + 16)
+            .map(|index| (index % 251) as u8)
+            .collect::<Vec<_>>();
+
+        // Act
+        let captured_stdout = read_stdout(std::io::Cursor::new(stdout)).unwrap();
+        let captured_stderr = read_stderr_tail(std::io::Cursor::new(stderr.clone())).unwrap();
+
+        // Assert
+        assert_eq!(captured_stdout.len(), MAX_STDOUT_BYTES);
+        assert_eq!(
+            captured_stderr,
+            stderr[stderr.len() - MAX_STDERR_TAIL_BYTES..]
+        );
     }
 
     #[test]

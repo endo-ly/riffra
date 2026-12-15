@@ -2,8 +2,8 @@
 
 use riffra_core::application::{HarmonyEventInput, MusicalMidiNoteInput};
 use riffra_core::{
-    MusicalDuration, MusicalNoteName, MusicalPitch, MusicalPosition, MusicalTimeDelta,
-    PhrasePattern, PhrasePlacement, RhythmPattern,
+    ClipId, MusicalDuration, MusicalNoteName, MusicalPitch, MusicalPosition, MusicalTimeDelta,
+    PhrasePattern, PhrasePlacement, RhythmPattern, TrackId,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -12,7 +12,7 @@ use ts_rs::TS;
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct MusicalMidiClipCreateParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub start: MusicalPosition,
     pub end: MusicalPosition,
     pub name: Option<String>,
@@ -22,7 +22,7 @@ pub struct MusicalMidiClipCreateParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct MusicalMidiClipResizeParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub start: Option<MusicalPosition>,
     pub end: Option<MusicalPosition>,
 }
@@ -30,7 +30,7 @@ pub struct MusicalMidiClipResizeParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MusicalNoteInsertParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub notes: Vec<MusicalMidiNoteInput>,
     #[serde(default)]
     #[ts(as = "Option<bool>", optional)]
@@ -42,8 +42,8 @@ pub struct MusicalNoteInsertParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct MusicalNoteListParams {
-    pub clip_id: Option<String>,
-    pub track_id: Option<String>,
+    pub clip_id: Option<ClipId>,
+    pub track_id: Option<TrackId>,
     pub start: Option<MusicalPosition>,
     pub end: Option<MusicalPosition>,
     #[serde(default)]
@@ -65,7 +65,7 @@ pub struct MusicalNoteUpdateParams {
     )]
     #[ts(optional, type = "string | null")]
     pub lyric: Option<Option<String>>,
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub note_id: String,
     pub pitch: Option<MusicalPitch>,
     pub position: Option<MusicalPosition>,
@@ -79,8 +79,8 @@ pub struct MusicalNoteUpdateParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct MusicalNoteTransformParams {
-    pub clip_id: Option<String>,
-    pub track_id: Option<String>,
+    pub clip_id: Option<ClipId>,
+    pub track_id: Option<TrackId>,
     pub start: Option<MusicalPosition>,
     pub end: Option<MusicalPosition>,
     pub pitch: Option<MusicalPitch>,
@@ -130,7 +130,7 @@ pub struct HarmonyRemoveParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct HarmonyRealizeParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub start: Option<MusicalPosition>,
     pub end: Option<MusicalPosition>,
     /// Lowest octave of the voicing; defaults to 3.
@@ -144,7 +144,7 @@ pub struct HarmonyRealizeParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct PhraseInsertParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub pattern: PhrasePattern,
     pub placements: Vec<PhrasePlacement>,
     pub channel: Option<u8>,
@@ -154,7 +154,7 @@ pub struct PhraseInsertParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct PhrasePreviewParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub pattern: PhrasePattern,
     pub placements: Vec<PhrasePlacement>,
     pub channel: Option<u8>,
@@ -191,7 +191,7 @@ pub struct RegionIdParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct MidiExportParams {
-    pub clip_id: Option<String>,
-    pub track_id: Option<String>,
+    pub clip_id: Option<ClipId>,
+    pub track_id: Option<TrackId>,
     pub output: std::path::PathBuf,
 }

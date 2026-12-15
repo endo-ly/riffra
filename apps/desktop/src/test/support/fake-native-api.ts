@@ -958,6 +958,9 @@ class FakeNativeControls {
         if (typeof revision !== 'number') {
           return Promise.reject(new Error('fake startAudition expects a resolved revision number'));
         }
+        if (!('startTick' in range)) {
+          return Promise.reject(new Error('fake startAudition expects a tick range'));
+        }
         this.audition = { state: 'live', revision, range };
         return Promise.resolve(this.audition);
       }
@@ -1049,7 +1052,7 @@ export function createFakeNativeApi(options: FakeNativeApiOptions = {}): FakeNat
 
 const arrangementMutationMethodNames = new Set<keyof NativeApi>([
   'setMasterGainDb',
-  'setMixdown',
+  'setRenderSettings',
   'relinkMissingDependency',
   'undoSession',
   'redoSession',

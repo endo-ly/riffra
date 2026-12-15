@@ -295,7 +295,7 @@ impl AppCore {
         let mut candidate = candidate
             .validate_and_normalize()
             .map_err(ApplicationError::InvalidSession)?;
-        let work = self.work_at(candidate.arrangement.timebase.ppq)?;
+        let work = self.reconcile_work(&candidate)?;
         storage
             .check_new_references(&self.snapshot.session, &candidate)
             .map_err(application_error_from_port)?;
@@ -320,6 +320,11 @@ impl AppCore {
         &mut self,
         storage: &S,
     ) -> Result<(), ApplicationError> {
+        if !is_linked(&self.snapshot.session) {
+            return Err(ApplicationError::InvalidCommand(
+                "an unlinked Project has no score base".into(),
+            ));
+        }
         let is_score_base = self
             .history
             .index()
@@ -383,7 +388,7 @@ impl AppCore {
         if self.is_unchanged(&mut candidate) {
             return Ok(Arc::clone(&self.snapshot.session));
         }
-        let work = self.work_at(candidate.arrangement.timebase.ppq)?;
+        let work = self.reconcile_work(&candidate)?;
         self.push_revision(storage, source, candidate, work, false)
     }
 
@@ -420,7 +425,7 @@ impl AppCore {
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         let number = self.history.index().entries[cursor].number;
         let session = self.revision(storage, number)?;
-        let work = self.work_at(session.arrangement.timebase.ppq)?;
+        let work = self.reconcile_work(&session)?;
         let index = self.history.moved(cursor);
         if work != *self.snapshot.work {
             storage
@@ -475,12 +480,13 @@ impl AppCore {
         Ok(session)
     }
 
-    /// Returns the current work state expressed in `ppq`.
-    fn work_at(&self, ppq: u32) -> Result<WorkState, ApplicationError> {
+    /// Returns the current work state expressed in the session's PPQ and
+    /// normalized against the song.
+    fn reconcile_work(&self, session: &CreativeSession) -> Result<WorkState, ApplicationError> {
         let mut work = (*self.snapshot.work).clone();
-        work.rescale_to(ppq)
-            .map_err(|error| ApplicationError::InvalidSession(error.to_string()))?;
-        Ok(work)
+        work.rescale_nearest(session.arrangement.timebase.ppq);
+        work.validate_and_normalize(session)
+            .map_err(ApplicationError::InvalidSession)
     }
 
     /// Whether the candidate holds the same content as the current Session.
@@ -520,8 +526,7 @@ fn validate_pair(
     let session = session
         .validate_and_normalize()
         .map_err(ApplicationError::InvalidSession)?;
-    work.rescale_to(session.arrangement.timebase.ppq)
-        .map_err(|error| ApplicationError::InvalidSession(error.to_string()))?;
+    work.rescale_nearest(session.arrangement.timebase.ppq);
     let work = work
         .validate_and_normalize(&session)
         .map_err(ApplicationError::InvalidSession)?;
@@ -550,7 +555,9 @@ mod tests {
         AudioClip, AudioClipMove, FrameRange, MidiClip, MidiNote, TimelineTick, Track,
         TrackInstrument, TrackKind,
     };
-    use crate::test_support::{MemoryStorage, app_core, commit_source};
+    use crate::test_support::{
+        MemoryStorage, app_core, clip_id, commit_source, device_id, track_id,
+    };
 
     #[test]
     fn commit_persists_and_records_history_with_the_same_revision() {
@@ -595,10 +602,10 @@ mod tests {
             bindings: Default::default(),
             production_inputs: Default::default(),
         });
-        let mut track = Track::instrument("score:track:1".into(), "lead".into());
+        let mut track = Track::instrument(track_id("score:track:1"), "lead".into());
         track.instrument = Some(
             TrackInstrument::built_in(
-                "score:device:1".into(),
+                device_id("score:device:1"),
                 "Lead".into(),
                 "TEST-001".into(),
                 "{}".into(),
@@ -608,9 +615,9 @@ mod tests {
         track.score_instrument = Some("lead".into());
         session.arrangement.tracks.push(track);
         session.arrangement.midi_clips.push(MidiClip {
-            id: "score:clip:1".into(),
+            id: clip_id("score:clip:1"),
             name: "lead".into(),
-            track_id: "score:track:1".into(),
+            track_id: track_id("score:track:1"),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: 1_920,
@@ -776,7 +783,7 @@ mod tests {
         // Act
         let result = core.commit(&storage, &commit_source(), |session, work| {
             session.arrangement.revision += 1;
-            work.track_mut("track:unknown");
+            work.track_mut(&track_id("track:unknown"));
             Ok(())
         });
 
@@ -818,12 +825,13 @@ mod tests {
         // Arrange
         let storage = MemoryStorage::default();
         let mut core = app_core(CreativeSession::new(1));
-        let track_id = core
-            .application(&storage, commit_source())
-            .add_track_with_created_ids("Main", TrackKind::Audio)
-            .unwrap()
-            .created_entity_ids["tracks"][0]
-            .clone();
+        let track_id = track_id(
+            &core
+                .application(&storage, commit_source())
+                .add_track_with_created_ids("Main", TrackKind::Audio)
+                .unwrap()
+                .created_entity_ids[&crate::application::CreatedEntityKind::Tracks][0],
+        );
         core.application(&storage, commit_source())
             .update_track(
                 &track_id,
@@ -969,7 +977,7 @@ mod tests {
             .unwrap();
         let clip = &committed.session.arrangement.midi_clips[0];
 
-        assert!(clip.id.starts_with("midi-clip:"));
+        assert!(clip.id.as_str().starts_with("midi-clip:"));
         assert_eq!(clip.name, "Lead");
         assert_eq!(clip.track_id, instrument_id);
         assert_eq!(clip.start_tick, TimelineTick(480));
@@ -996,7 +1004,7 @@ mod tests {
         let inserted = core
             .application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
-                "midi-clip:missing",
+                &clip_id("midi-clip:missing"),
                 vec![crate::application::MidiNoteInput {
                     lyric: None,
                     pitch: 60,
@@ -1180,7 +1188,7 @@ mod tests {
             .prepare_track_instrument(
                 &track_id,
                 TrackInstrument::vst3(
-                    "device:instrument".into(),
+                    device_id("device:instrument"),
                     "Synth".into(),
                     "Synth.vst3".into(),
                 )
@@ -1208,7 +1216,7 @@ mod tests {
         let track_id = with_track.session.arrangement.tracks[0].id.clone();
         let asset_id = mint_asset_id();
         let clip = AudioClip::full_source(
-            "clip:1".into(),
+            clip_id("clip:1"),
             "Take".into(),
             track_id.clone(),
             asset_id,
@@ -1222,7 +1230,7 @@ mod tests {
             .unwrap();
         core.application(&storage, commit_source())
             .move_audio_clips(vec![AudioClipMove {
-                clip_id: "clip:1".into(),
+                clip_id: clip_id("clip:1"),
                 start_tick: TimelineTick(960),
                 track_id: track_id.clone(),
             }])
@@ -1230,7 +1238,7 @@ mod tests {
 
         core.application(&storage, commit_source())
             .trim_audio_clip(
-                "clip:1",
+                &clip_id("clip:1"),
                 TimelineTick(960),
                 FrameRange {
                     start: 0,
@@ -1240,7 +1248,7 @@ mod tests {
             )
             .unwrap();
         core.application(&storage, commit_source())
-            .split_audio_clip_with_created_ids("clip:1", TimelineTick(1_440))
+            .split_audio_clip_with_created_ids(&clip_id("clip:1"), TimelineTick(1_440))
             .unwrap();
 
         let with_midi_track = core
@@ -1251,7 +1259,7 @@ mod tests {
         core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
-                id: "midi:1".into(),
+                id: clip_id("midi:1"),
                 name: "Pattern".into(),
                 track_id: midi_track_id,
                 asset_id: None,
@@ -1272,6 +1280,7 @@ mod tests {
                 },
                 "Gain".into(),
                 "builtin:gain".into(),
+                None,
             )
             .unwrap();
 
@@ -1297,7 +1306,10 @@ mod tests {
             .add_marker_with_created_ids(TimelineTick(1_920), "  Chorus  ".into())
             .unwrap();
         assert_eq!(core.canonical_state().work.markers[0].name, "Chorus");
-        assert_eq!(marked.created_entity_ids["markers"].len(), 1);
+        assert_eq!(
+            marked.created_entity_ids[&crate::application::CreatedEntityKind::Markers].len(),
+            1
+        );
 
         let settings = core
             .application(&storage, commit_source())
@@ -1331,6 +1343,76 @@ mod tests {
     }
 
     #[test]
+    fn session_settings_write_loop_and_render_to_the_work_state_only() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(CreativeSession::new(1));
+        core.application(&storage, commit_source())
+            .update_loop_range(true, TimelineTick(0), TimelineTick(960))
+            .unwrap();
+
+        // Act
+        let committed = core
+            .application(&storage, commit_source())
+            .update_session_settings(crate::application::SessionSettingsPatch {
+                loop_enabled: Some(false),
+                mixdown: Some(crate::application::MixdownSettingsPatch {
+                    fade_out_seconds: Some(1.5),
+                    ..Default::default()
+                }),
+                render: Some(crate::application::RenderConditionsPatch {
+                    tail_seconds: Some(2.0),
+                    sample_rate: Some(Some(44_100)),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .unwrap();
+
+        // Assert
+        assert_eq!(committed.settings.mixdown.fade_out_seconds, 1.5);
+        let work = core.canonical_state().work;
+        assert!(!work.loop_range.enabled);
+        assert_eq!(work.render.tail_seconds, 2.0);
+        assert_eq!(work.render.sample_rate, Some(44_100));
+    }
+
+    #[test]
+    fn an_unlinked_project_cannot_adopt_a_score_base() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(CreativeSession::new(1));
+
+        // Act
+        let error = core.adopt_head_as_score_base(&storage).unwrap_err();
+
+        // Assert
+        assert!(matches!(error, ApplicationError::InvalidCommand(_)));
+        assert_eq!(core.canonical_state().history.score_base, None);
+    }
+
+    #[test]
+    fn score_commit_scales_work_ticks_to_the_nearest_ppq_position() {
+        // Arrange
+        let storage = MemoryStorage::default();
+        let mut core = app_core(CreativeSession::new(1));
+        core.application(&storage, commit_source())
+            .add_marker_with_created_ids(TimelineTick(100), "Marker".into())
+            .unwrap();
+        let mut candidate = core.canonical_state().session;
+        candidate.arrangement.timebase.ppq = 7;
+
+        // Act
+        core.commit_score(&storage, candidate, "score.rebuild")
+            .unwrap();
+
+        // Assert
+        let work = core.canonical_state().work;
+        assert_eq!(work.ppq, 7);
+        assert_eq!(work.markers[0].tick, 1);
+    }
+
+    #[test]
     fn application_facade_owns_midi_note_edits() {
         let storage = MemoryStorage::default();
         let mut core = app_core(CreativeSession::new(1));
@@ -1342,7 +1424,7 @@ mod tests {
         core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
-                id: "midi:1".into(),
+                id: clip_id("midi:1"),
                 name: "Pattern".into(),
                 track_id,
                 asset_id: None,
@@ -1359,7 +1441,7 @@ mod tests {
         let with_note = core
             .application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
-                "midi:1",
+                &clip_id("midi:1"),
                 vec![crate::application::MidiNoteInput {
                     start_tick: TimelineTick(0),
                     pitch: 60,
@@ -1376,7 +1458,7 @@ mod tests {
         let updated = core
             .application(&storage, commit_source())
             .update_midi_notes(
-                "midi:1",
+                &clip_id("midi:1"),
                 vec![crate::application::MidiNoteUpdate {
                     note_id: note_id.clone(),
                     patch: crate::application::MidiNotePatch {
@@ -1390,12 +1472,12 @@ mod tests {
 
         let duplicated = core
             .application(&storage, commit_source())
-            .duplicate_midi_notes_with_created_ids("midi:1", vec![note_id.clone()], 480)
+            .duplicate_midi_notes_with_created_ids(&clip_id("midi:1"), vec![note_id.clone()], 480)
             .unwrap();
         assert_eq!(duplicated.session.arrangement.midi_clips[0].notes.len(), 2);
         let removed = core
             .application(&storage, commit_source())
-            .remove_midi_note("midi:1", &note_id)
+            .remove_midi_note(&clip_id("midi:1"), &note_id)
             .unwrap();
         assert_eq!(removed.arrangement.midi_clips[0].notes.len(), 1);
     }
@@ -1410,9 +1492,12 @@ mod tests {
             .add_track_with_created_ids("Synth", TrackKind::Instrument)
             .unwrap();
         let track_id = track.session.arrangement.tracks[0].id.clone();
-        let instrument =
-            TrackInstrument::vst3("device:synth".into(), "Synth".into(), "Synth.vst3".into())
-                .unwrap();
+        let instrument = TrackInstrument::vst3(
+            device_id("device:synth"),
+            "Synth".into(),
+            "Synth.vst3".into(),
+        )
+        .unwrap();
         core.application(&storage, commit_source())
             .set_track_instrument(&track_id, Some(instrument))
             .unwrap();
@@ -1422,7 +1507,7 @@ mod tests {
                 &crate::EffectOwner::Track {
                     id: (track_id).to_owned(),
                 },
-                "device:synth",
+                &device_id("device:synth"),
                 vec![0.25],
                 Some("state".into()),
                 true,
@@ -1438,7 +1523,7 @@ mod tests {
         assert!(instrument.bypassed);
         let disabled = core
             .application(&storage, commit_source())
-            .disable_missing_plugin("device:synth")
+            .disable_missing_plugin(&device_id("device:synth"))
             .unwrap();
         assert!(
             disabled.arrangement.tracks[0]
@@ -1450,12 +1535,15 @@ mod tests {
                 .disabled_placeholder
         );
 
-        let replacement =
-            TrackInstrument::vst3("device:synth".into(), "Other".into(), "Other.vst3".into())
-                .unwrap();
+        let replacement = TrackInstrument::vst3(
+            device_id("device:synth"),
+            "Other".into(),
+            "Other.vst3".into(),
+        )
+        .unwrap();
         let replaced = core
             .application(&storage, commit_source())
-            .replace_track_instrument("device:synth", replacement)
+            .replace_track_instrument(&device_id("device:synth"), replacement)
             .unwrap();
         assert_eq!(
             replaced.arrangement.tracks[0]
@@ -1478,7 +1566,7 @@ mod tests {
                 &built_in_track_id,
                 Some(
                     TrackInstrument::built_in(
-                        "device:built-in".into(),
+                        device_id("device:built-in"),
                         "Clean Sub Bass".into(),
                         "01-clean-sub-bass".into(),
                         r#"{"schemaVersion":1}"#.into(),
@@ -1489,15 +1577,15 @@ mod tests {
             .unwrap();
         assert!(
             core.application(&storage, commit_source())
-                .disable_missing_plugin("device:built-in")
+                .disable_missing_plugin(&device_id("device:built-in"))
                 .is_err()
         );
         assert!(
             core.application(&storage, commit_source())
                 .replace_track_instrument(
-                    "device:built-in",
+                    &device_id("device:built-in"),
                     TrackInstrument::vst3(
-                        "device:built-in".into(),
+                        device_id("device:built-in"),
                         "Other".into(),
                         "Other.vst3".into(),
                     )
@@ -1567,7 +1655,7 @@ mod tests {
             .prepare_track_instrument(
                 &track_id,
                 TrackInstrument::vst3(
-                    "device:instrument".into(),
+                    device_id("device:instrument"),
                     "Synth".into(),
                     "Synth.vst3".into(),
                 )
@@ -1627,7 +1715,7 @@ mod tests {
         core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
-                id: "midi:1".into(),
+                id: clip_id("midi:1"),
                 name: "Pattern".into(),
                 track_id,
                 asset_id: None,
@@ -1642,7 +1730,7 @@ mod tests {
             .unwrap();
         core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
-                "midi:1",
+                &clip_id("midi:1"),
                 vec![crate::application::MidiNoteInput {
                     start_tick: TimelineTick(0),
                     pitch: 60,
@@ -1656,7 +1744,7 @@ mod tests {
         let with_second = core
             .application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
-                "midi:1",
+                &clip_id("midi:1"),
                 vec![crate::application::MidiNoteInput {
                     start_tick: TimelineTick(480),
                     pitch: 64,
@@ -1675,7 +1763,7 @@ mod tests {
 
         let transformed = core
             .application(&storage, commit_source())
-            .transform_midi_notes("midi:1", vec![ids[0].clone()], 2, -10)
+            .transform_midi_notes(&clip_id("midi:1"), vec![ids[0].clone()], 2, -10)
             .unwrap();
 
         let notes = &transformed.arrangement.midi_clips[0].notes;
@@ -1703,7 +1791,7 @@ mod tests {
         core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
-                id: "midi:1".into(),
+                id: clip_id("midi:1"),
                 name: "Pattern".into(),
                 track_id,
                 asset_id: None,
@@ -1718,7 +1806,7 @@ mod tests {
             .unwrap();
         core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
-                "midi:1",
+                &clip_id("midi:1"),
                 vec![crate::application::MidiNoteInput {
                     start_tick: TimelineTick(0),
                     pitch: 60,
@@ -1731,7 +1819,7 @@ mod tests {
             .unwrap();
         core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
-                "midi:1",
+                &clip_id("midi:1"),
                 vec![crate::application::MidiNoteInput {
                     start_tick: TimelineTick(480),
                     pitch: 64,
@@ -1745,7 +1833,7 @@ mod tests {
 
         let transformed = core
             .application(&storage, commit_source())
-            .transform_midi_notes("midi:1", Vec::new(), -3, 5)
+            .transform_midi_notes(&clip_id("midi:1"), Vec::new(), -3, 5)
             .unwrap();
 
         let notes = &transformed.arrangement.midi_clips[0].notes;
@@ -1765,7 +1853,7 @@ mod tests {
         core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
-                id: "midi:1".into(),
+                id: clip_id("midi:1"),
                 name: "Pattern".into(),
                 track_id,
                 asset_id: None,
@@ -1780,7 +1868,7 @@ mod tests {
             .unwrap();
         core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
-                "midi:1",
+                &clip_id("midi:1"),
                 vec![crate::application::MidiNoteInput {
                     start_tick: TimelineTick(0),
                     pitch: 120,
@@ -1794,12 +1882,12 @@ mod tests {
 
         let transformed = core
             .application(&storage, commit_source())
-            .transform_midi_notes("midi:1", Vec::new(), 30, -200)
+            .transform_midi_notes(&clip_id("midi:1"), Vec::new(), 30, -200)
             .unwrap();
 
         let notes = &transformed.arrangement.midi_clips[0].notes;
         assert_eq!(notes[0].note, 127);
-        assert_eq!(notes[0].velocity, 0);
+        assert_eq!(notes[0].velocity, 1);
     }
 
     #[test]
@@ -1814,7 +1902,7 @@ mod tests {
         core.application(&storage, commit_source())
             .add_midi_clip(MidiClip {
                 instrument_control_events: Vec::new(),
-                id: "midi:1".into(),
+                id: clip_id("midi:1"),
                 name: "Pattern".into(),
                 track_id,
                 asset_id: None,
@@ -1829,7 +1917,7 @@ mod tests {
             .unwrap();
         core.application(&storage, commit_source())
             .insert_midi_notes_with_created_ids(
-                "midi:1",
+                &clip_id("midi:1"),
                 vec![crate::application::MidiNoteInput {
                     start_tick: TimelineTick(0),
                     pitch: 60,
@@ -1843,7 +1931,7 @@ mod tests {
 
         let error = core
             .application(&storage, commit_source())
-            .transform_midi_notes("midi:1", vec!["midi-note:missing".into()], 1, 0)
+            .transform_midi_notes(&clip_id("midi:1"), vec!["midi-note:missing".into()], 1, 0)
             .unwrap_err();
 
         assert_eq!(

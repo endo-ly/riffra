@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <memory>
+#include <vector>
 
 #include "contract/ExecutionGraph.h"
 #include "plugins/PluginChain.h"
@@ -18,7 +19,7 @@ namespace riffra {
 class RigEngine final {
 public:
     RigEngine() = default;
-    ~RigEngine() = default;
+    ~RigEngine();
 
     RigEngine(const RigEngine&) = delete;
     RigEngine& operator=(const RigEngine&) = delete;
@@ -30,7 +31,7 @@ public:
     [[nodiscard]] bool keepsPreparedChain(const RigProjectionSpec& projection, double sampleRate,
                                           int blockSize) const;
     /// Publishes the playing projection. A projection that keeps the prepared
-    /// chain applies only bypass: plugin state changes through the device's
+    /// chain adopts its instances; plugin state changes through the device's
     /// editor, which edits the prepared instance directly.
     [[nodiscard]] bool install(const RigProjectionSpec& projection, double sampleRate,
                                int blockSize, juce::String& error);
@@ -57,7 +58,8 @@ public:
 private:
     struct Installed final {
         RigProjectionSpec projection;
-        /// Prepared chain shared with the next projection that keeps it.
+        /// Prepared chain of this projection; instances are shared with the
+        /// previous projection that kept them.
         std::shared_ptr<PluginChain> chain;
         juce::AudioBuffer<float> renderBuffer;
         double sampleRate = 0.0;
@@ -65,10 +67,13 @@ private:
         std::int64_t sampleCounter = 0;
         std::atomic<bool> stopping{false};
         std::atomic<bool> faded{false};
+        /// Realtime users of this instance. A replaced instance receives no new
+        /// users, so waiting for this count to reach zero is bounded.
+        std::atomic<int> users{0};
     };
 
-    /// Counts realtime users of the published instance so replacement and
-    /// teardown can wait until none of them still reads it.
+    /// Pins one lookup of the published instance and announces that lookup so
+    /// replacement never destroys an instance a reader is about to enter.
     class Use final {
     public:
         explicit Use(const RigEngine& owner) noexcept;
@@ -80,9 +85,13 @@ private:
         Installed* current;
     };
 
+    void reclaimRetired() noexcept;
+
     std::unique_ptr<Installed> owned;
+    std::vector<std::unique_ptr<Installed>> retired;
     std::atomic<Installed*> active{nullptr};
-    mutable std::atomic<int> users{0};
+    /// Readers between loading `active` and pinning the instance they loaded.
+    mutable std::atomic<int> lookups{0};
 };
 
 }  // namespace riffra

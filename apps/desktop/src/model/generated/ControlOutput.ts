@@ -70,7 +70,7 @@ import type { SessionView } from "./SessionView";
 import type { SidechainSend } from "./SidechainSend";
 import type { TrackSummary } from "./TrackSummary";
 import type { VisualExport } from "./VisualExport";
-import type { VisualSnapshot } from "./VisualSnapshot";
+import type { VisualSnapshot } from "@riffra/visual-renderer";
 
 /**
  * The result of one Control Command.

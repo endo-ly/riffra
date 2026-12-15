@@ -2,7 +2,7 @@
 
 use riffra_core::{
     AutomationInterpolation, AutomationTarget, EffectOwner, MonitoringState, MusicalPosition,
-    TrackKind,
+    TrackId, TrackKind,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -19,7 +19,7 @@ pub struct TrackAddParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct TrackUpdateParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub name: Option<String>,
     pub gain_db: Option<f64>,
     pub pan: Option<f64>,
@@ -35,14 +35,14 @@ pub struct TrackUpdateParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackReorderParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub target_index: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AudioInputParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub channel_index: u32,
 }
 
@@ -50,7 +50,7 @@ pub struct AudioInputParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct MidiInputParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub device_id: Option<String>,
     pub channel: Option<u8>,
 }

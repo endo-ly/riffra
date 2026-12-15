@@ -8,17 +8,20 @@ mod commands;
 #[cfg(test)]
 mod fixtures;
 mod messages;
+pub(crate) mod schema;
 
 pub(crate) use commands::{
     ExpectedResponse, OfflineRenderEnvelope, SidecarCommand, TakeComparisonVariant,
 };
+#[cfg(test)]
+pub(crate) use messages::PluginParameterChoice;
 pub(crate) use messages::{
-    PluginScanMessage, PluginScanMetadata, ProbeMessage, RenderMessage, SidecarError, SidecarEvent,
-    SidecarMessage, SidecarResponse, WireAudioChannel, WireAudioMeters, WireAudioState,
-    WireAudioStatus, WireInstrumentFault, WireMidiDevice, WirePluginParameterChanged,
-    WirePluginState, WirePluginStateChanged, WireRecordingComplete, WireRecordingPhase,
-    WireRecoveryStatus, WireRigPluginStateChanged, WireRigPluginStateFinal, WireTransportState,
-    WireTransportStatus,
+    PluginParameterDescription, PluginParameterDisplayConversion, PluginScanMessage,
+    PluginScanMetadata, ProbeMessage, RenderMessage, SidecarError, SidecarEvent, SidecarMessage,
+    SidecarResponse, WireAudioChannel, WireAudioMeters, WireAudioState, WireAudioStatus,
+    WireInstrumentFault, WireMidiDevice, WirePluginParameterChanged, WirePluginState,
+    WirePluginStateChanged, WireRecordingComplete, WireRecordingPhase, WireRecoveryStatus,
+    WireRigPluginStateChanged, WireRigPluginStateFinal, WireTransportState, WireTransportStatus,
 };
 
 use serde::{Deserialize, Deserializer, Serialize};

@@ -174,6 +174,26 @@ TEST(RigEngineTest, RejectsDuplicateDeviceIds) {
     EXPECT_EQ(engine.findRack("effect:1"), nullptr);
 }
 
+TEST(RigEngineTest, ReplacesRigWithoutWaitingForAnAudioCallback) {
+    RigEngine engine;
+    juce::String error;
+    ASSERT_TRUE(engine.install(projection({effect("effect:1")}), kSampleRate, kBlockSize, error))
+        << error;
+    const auto first = engine.findRack("effect:1");
+    ASSERT_NE(first, nullptr);
+
+    auto next = projection({effect("effect:1")});
+    next.rigId = "rig-2";
+    ASSERT_TRUE(engine.install(next, kSampleRate, kBlockSize, error)) << error;
+
+    EXPECT_EQ(engine.rigId(), juce::String("rig-2"));
+    const auto replaced = engine.findRack("effect:1");
+    ASSERT_NE(replaced, nullptr);
+    EXPECT_NE(replaced.get(), first.get());
+    engine.uninstall();
+    EXPECT_EQ(engine.findRack("effect:1"), nullptr);
+}
+
 TEST(RigEngineTest, FadesTheLastBlockToSilenceWhenUninstalledDuringPlayback) {
     // Arrange
     RigEngine engine;

@@ -4,7 +4,8 @@ use super::{
     ResolvedMidiNoteInput, available_midi_note_capacity, insert_resolved_midi_notes_in_arrangement,
     push_resolved_midi_note, repeated_offset_to_ticks,
 };
-use crate::application::Application;
+use crate::application::{Application, CreatedEntityKind};
+use crate::domain::ids::ClipId;
 use crate::domain::{Arrangement, CreativeSession, PhrasePattern, PhrasePlacement, TimelineTick};
 use crate::errors::ApplicationError;
 use crate::ports::ProjectStorage;
@@ -50,7 +51,7 @@ where
     /// pitch is invalid, or when the canonical commit cannot be persisted.
     pub fn insert_phrase_pattern_with_created_ids(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         pattern: PhrasePattern,
         placements: Vec<PhrasePlacement>,
         channel: Option<u8>,
@@ -79,7 +80,7 @@ where
             let ids =
                 insert_resolved_midi_notes_in_arrangement(arrangement, clip_id, false, notes)?;
             for id in ids {
-                super::record_created(&mut created_entity_ids, "midiNotes", id);
+                super::record_created(&mut created_entity_ids, CreatedEntityKind::MidiNotes, id);
             }
             Ok(())
         })?;
@@ -93,7 +94,7 @@ where
     /// Clip capacity is invalid.
     pub fn resolve_phrase_pattern(
         &self,
-        clip_id: &str,
+        clip_id: &ClipId,
         pattern: PhrasePattern,
         placements: Vec<PhrasePlacement>,
         channel: Option<u8>,
@@ -111,7 +112,7 @@ where
 /// Clip capacity is invalid.
 pub fn resolve_phrase_pattern(
     session: &CreativeSession,
-    clip_id: &str,
+    clip_id: &ClipId,
     pattern: PhrasePattern,
     placements: Vec<PhrasePlacement>,
     channel: Option<u8>,
@@ -127,7 +128,7 @@ pub fn resolve_phrase_pattern(
 
 fn resolve_phrase_pattern_in_arrangement(
     arrangement: &Arrangement,
-    clip_id: &str,
+    clip_id: &ClipId,
     mut pattern: PhrasePattern,
     placements: Vec<PhrasePlacement>,
     channel: Option<u8>,
@@ -151,7 +152,7 @@ fn resolve_phrase_pattern_in_arrangement(
     let clip = arrangement
         .midi_clips
         .iter()
-        .find(|clip| clip.id == clip_id)
+        .find(|clip| clip.id == *clip_id)
         .ok_or_else(|| {
             crate::DomainError::InvalidClip(format!("midi clip '{clip_id}' is not registered"))
         })?;

@@ -82,7 +82,9 @@ where
                     .validate()
                     .map_err(ApplicationError::InvalidCommand)?;
                 session.settings.mixdown = settings;
-                let render = mixdown.applied_to_render(&work.render);
+            }
+            if let Some(render) = patch.render {
+                let render = render.applied_to(&work.render);
                 render
                     .validate()
                     .map_err(ApplicationError::InvalidCommand)?;
@@ -98,7 +100,7 @@ where
                     .map_err(ApplicationError::InvalidCommand)?;
             }
             if let Some(loop_enabled) = patch.loop_enabled {
-                work.loop_enabled = loop_enabled;
+                work.loop_range.enabled = loop_enabled;
             }
             if let Some(count_in_beats) = patch.count_in_beats {
                 work.count_in_beats = count_in_beats.min(8);

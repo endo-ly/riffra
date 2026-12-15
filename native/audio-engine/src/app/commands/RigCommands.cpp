@@ -125,44 +125,52 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                 releaseRigEditor();
             }
             rigEditorRack = rack;
+            const std::weak_ptr<PluginRack> weakRack = rack;
             rigEditor = std::make_shared<PluginEditorHost>(
-                *rack,
-                [this, rigId, deviceId = command.deviceId, rack] {
+                std::move(rack),
+                [this, rigId, deviceId = command.deviceId, weakRack] {
                     const auto stateKey = "rig-state:" + (rigId + ":" + deviceId).toStdString();
                     // State events are best-effort latest-value updates. Capacity
                     // drops and shutdown must never become unbounded control errors.
                     (void)context.runtimeLifecycle.submitState(
                         stateKey,
-                        [this, rigId, deviceId, rack] {
+                        [this, rigId, deviceId, weakRack] {
+                            const auto rack = weakRack.lock();
                             auto& engine = context.pipeline.rig();
-                            if (engine.rigId() != rigId || engine.findRack(deviceId) != rack)
+                            if (rack == nullptr || engine.rigId() != rigId ||
+                                engine.findRack(deviceId) != rack)
                                 return;
                             const auto revision = engine.revision();
                             juce::String error;
                             const auto state = capturePersistedState(*rack, error);
                             if (!state.has_value()) {
-                                writeEvent(FaultSpec{{"rig", error, "rig.editor.capture", {}}});
+                                context.protocolOutput.writeEvent(
+                                    FaultSpec{{"rig", error, "rig.editor.capture", {}}});
                                 return;
                             }
-                            writeEvent(
+                            context.protocolOutput.writeEvent(
                                 RigPluginStateChangedSpec{rigId, deviceId, *state, revision});
                         },
                         kRigEditorWatchdogTimeout, RuntimeLifecycleExecutor::TaskThread::control);
                 },
-                [this, rigId, deviceId = command.deviceId, rack, sourcePluginPath](
+                [this, rigId, deviceId = command.deviceId, weakRack, sourcePluginPath](
                     const std::optional<PluginStateSpec>& state, const juce::String& error) {
+                    const auto rack = weakRack.lock();
                     auto& engine = context.pipeline.rig();
-                    if (engine.rigId() != rigId || engine.findRack(deviceId) != rack) return;
+                    if (rack == nullptr || engine.rigId() != rigId ||
+                        engine.findRack(deviceId) != rack)
+                        return;
                     // The closing state bypasses the best-effort state lane: once the editor is
                     // gone, a dropped or skipped update would never be captured again.
                     if (!state.has_value()) {
-                        writeEvent(FaultSpec{{"rig", error, "rig.editor.capture", {}}});
+                        context.protocolOutput.writeEvent(
+                            FaultSpec{{"rig", error, "rig.editor.capture", {}}});
                         return;
                     }
-                    writeClosingRigPluginState(RigPluginStateChangedSpec{
+                    context.protocolOutput.writeClosingRigPluginState(RigPluginStateChangedSpec{
                         rigId, deviceId, *state, engine.revision(), false, sourcePluginPath});
                 },
-                PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{}, rack);
+                PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{});
             rigEditorOpen.store(true, std::memory_order_release);
             juce::String editorError;
             bool opened = false;

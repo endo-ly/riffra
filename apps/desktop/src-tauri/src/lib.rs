@@ -31,7 +31,19 @@ use tauri::{AppHandle, Manager, RunEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 struct AppState {
-    pub(crate) host_connection: Arc<HostConnectionManager>,
+    pub(crate) host_connection: Option<Arc<HostConnectionManager>>,
+}
+
+impl AppState {
+    pub(crate) fn host_connection(
+        &self,
+    ) -> Result<&Arc<HostConnectionManager>, NativeCommandError> {
+        self.host_connection.as_ref().ok_or_else(|| {
+            NativeCommandError::host_unavailable(
+                "The Host is unavailable because Desktop startup did not complete.",
+            )
+        })
+    }
 }
 
 fn safe_mode_from_args<I, S>(args: I) -> bool
@@ -55,27 +67,37 @@ fn safe_mode_requested() -> bool {
             .unwrap_or(false)
 }
 
-fn monitor_shutdown_request(app: AppHandle) {
-    let _ = std::thread::Builder::new()
+fn monitor_shutdown_request(app: AppHandle) -> Result<(), String> {
+    std::thread::Builder::new()
         .name("riffra-desktop-shutdown".into())
         .spawn(move || {
             loop {
-                let requested = app
-                    .try_state::<AppState>()
-                    .is_some_and(|state| state.host_connection.shutdown_requested());
+                let requested = app.try_state::<AppState>().is_some_and(|state| {
+                    state
+                        .host_connection
+                        .as_ref()
+                        .is_some_and(|host| host.shutdown_requested())
+                });
                 if requested {
-                    if let Some(state) = app.try_state::<AppState>() {
-                        state.host_connection.shutdown();
+                    if let Some(state) = app.try_state::<AppState>()
+                        && let Some(host) = state.host_connection.as_ref()
+                    {
+                        host.shutdown();
                     }
                     app.exit(0);
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-        });
+        })
+        .map(|_| ())
+        .map_err(|error| {
+            tracing::error!(%error, "Desktop shutdown monitor thread could not start");
+            format!("Desktop shutdown monitor thread could not start: {error}")
+        })
 }
 
-fn initialize(app: &mut tauri::App) -> Result<(), String> {
+fn open_host_connection(app: &tauri::App) -> Result<Arc<HostConnectionManager>, String> {
     let safe_mode = safe_mode_requested();
     let data_root = app
         .path()
@@ -90,7 +112,7 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
     let built_in_instruments_root = resources_root.join("instruments").join("builtin");
     let showcase_resources_root = resources_root.join("showcase");
     let binaries = RuntimeBinaries::beside_current_executable()?;
-    let host_connection = HostConnectionManager::open(
+    HostConnectionManager::open(
         app.handle().clone(),
         EmbeddedHostSettings {
             data_root,
@@ -99,10 +121,22 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
             safe_mode,
             binaries,
         },
-    )?;
+    )
+}
+
+fn initialize(app: &mut tauri::App) -> Result<(), String> {
+    let opened = open_host_connection(app);
+    let host_connection = match opened {
+        Ok(manager) => Some(manager),
+        Err(error) => {
+            app.manage(AppState {
+                host_connection: None,
+            });
+            return Err(error);
+        }
+    };
     app.manage(AppState { host_connection });
-    monitor_shutdown_request(app.handle().clone());
-    Ok(())
+    monitor_shutdown_request(app.handle().clone())
 }
 
 /// Reports a startup failure to the user and exits with a non-zero status
@@ -140,12 +174,13 @@ pub fn run() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed)
                 && let Some(state) = window.try_state::<AppState>()
+                && let Some(host) = state.host_connection.as_ref()
             {
                 // The window is actually gone. The Host-owned persistence
                 // coordinator has already received its shutdown opportunity;
                 // attached Hosts remain alive because the manager only closes
                 // the Desktop-side event connection.
-                state.host_connection.shutdown();
+                host.shutdown();
             }
         })
         .setup(|app| {
@@ -178,10 +213,11 @@ pub fn run() {
     app.run(|app, event| {
         if matches!(event, RunEvent::Exit)
             && let Some(state) = app.try_state::<AppState>()
+            && let Some(host) = state.host_connection.as_ref()
         {
             // Covers exits that never destroy a window, such as a Host-requested
             // shutdown or an application update restart.
-            state.host_connection.shutdown();
+            host.shutdown();
         }
     });
 }

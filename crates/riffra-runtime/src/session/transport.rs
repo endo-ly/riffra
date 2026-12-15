@@ -79,10 +79,10 @@ mod tests {
     #[test]
     fn missing_track_plugin_is_projected_as_a_runtime_placeholder() {
         let mut session = CreativeSession::new(1);
-        let mut track = Track::instrument("track:synth".into(), "Synth".into());
+        let mut track = Track::instrument("track:synth".try_into().unwrap(), "Synth".into());
         track.instrument = Some(
             TrackInstrument::vst3(
-                "device:missing".into(),
+                "device:missing".try_into().unwrap(),
                 "Missing Synth".into(),
                 r"C:\missing\Synth.vst3".into(),
             )
@@ -104,7 +104,12 @@ mod tests {
             project_session(&resource_root, &catalog, "project", &session, &work, &[]).unwrap();
 
         assert_eq!(
-            projection.diagnostics.missing_device_ids,
+            projection
+                .diagnostics
+                .missing_device_ids
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
             ["device:missing"]
         );
         assert!(projection.snapshot.graph.tracks[0].instrument.is_none());

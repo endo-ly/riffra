@@ -6,6 +6,10 @@
 //! a boundary type and keep the generated files synchronized with the Rust
 //! definitions.
 
+use crate::host_connection::{
+    HostConnectionBootstrap, HostConnectionChangedEvent, HostConnectionState, HostTarget,
+    LocalHostInfo, NativeCommandError,
+};
 use crate::model::BootstrapState;
 use riffra_core::{
     Arrangement, AssetId, AudioClip, AudioClipMove, AudioClipPatch, AudioInputRoute,
@@ -155,6 +159,12 @@ fn export_types() {
     PluginPresetInfo::export_all(&cfg).expect("PluginPresetInfo bindings");
     PluginStateSnapshot::export_all(&cfg).expect("PluginStateSnapshot bindings");
     BootstrapState::export_all(&cfg).expect("BootstrapState bindings");
+    HostConnectionState::export_all(&cfg).expect("HostConnectionState bindings");
+    HostConnectionBootstrap::export_all(&cfg).expect("HostConnectionBootstrap bindings");
+    HostConnectionChangedEvent::export_all(&cfg).expect("HostConnectionChangedEvent bindings");
+    HostTarget::export_all(&cfg).expect("HostTarget bindings");
+    LocalHostInfo::export_all(&cfg).expect("LocalHostInfo bindings");
+    NativeCommandError::export_all(&cfg).expect("NativeCommandError bindings");
     ProjectState::export_all(&cfg).expect("ProjectState bindings");
     ProjectActivationResult::export_all(&cfg).expect("ProjectActivationResult bindings");
     ScoreSyncStatus::export_all(&cfg).expect("ScoreSyncStatus bindings");

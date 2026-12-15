@@ -1355,7 +1355,7 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("track:a".into(), "a".into()));
+            .push(Track::audio("track:a".try_into().unwrap(), "a".into()));
         let graph = project_session_for_test(&session);
         active(&mut machine, Arc::clone(&graph), key(1, 0), now);
         session.arrangement.tracks[0].name = "renamed".into();
@@ -1873,7 +1873,7 @@ mod tests {
         changed
             .diagnostics
             .missing_device_ids
-            .push("device:missing".into());
+            .push(riffra_core::DeviceId::new("device:missing").unwrap());
         let (_, effects) = submit(&mut machine, Arc::new(changed), key(2, 10), true, now);
         assert!(matches!(
             response(&effects),

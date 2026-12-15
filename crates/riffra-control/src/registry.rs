@@ -312,6 +312,9 @@ fn verify_host_status(
 
 /// Returns whether the operating system still has a live process for `pid`.
 fn process_exists(pid: u32) -> bool {
+    if pid == 0 || pid > i32::MAX as u32 {
+        return false;
+    }
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
@@ -439,6 +442,8 @@ mod tests {
         drop(child);
 
         assert!(!process_exists(pid));
+        assert!(!process_exists(0));
+        assert!(!process_exists(u32::MAX));
 
         let descriptor = EndpointDescriptor::new(new_instance_id(), pid);
         let registration = LocalHostRegistration::from_descriptor(&root, &descriptor, 1);

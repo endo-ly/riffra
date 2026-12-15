@@ -2,6 +2,7 @@
 
 use crate::api::output::HistoryDiff;
 use crate::score_yaml::locate::ScorePosition;
+use riffra_core::{DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -199,7 +200,7 @@ pub struct ScoreTrackInspection {
     pub id: String,
     /// `instrument`, `kit`, or `audio`.
     pub kind: String,
-    pub track_id: String,
+    pub track_id: TrackId,
     pub name: String,
     pub gain_db: f64,
     pub pan: f64,
@@ -209,7 +210,7 @@ pub struct ScoreTrackInspection {
     pub output: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub device_id: Option<String>,
+    pub device_id: Option<DeviceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plugin_name: Option<String>,
@@ -225,8 +226,8 @@ pub struct ScoreTrackInspection {
 #[serde(rename_all = "camelCase")]
 pub struct ScoreKitInspection {
     pub id: String,
-    pub track_id: String,
-    pub device_id: String,
+    pub track_id: TrackId,
+    pub device_id: DeviceId,
     pub plugin_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

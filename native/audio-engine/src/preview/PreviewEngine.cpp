@@ -490,41 +490,49 @@ void PreviewEngine::mixInstrumentPreview(float* const* outputChannelData,
                                          const double sampleRate) noexcept {
     auto* session = audioInstrumentSession;
     auto* buffer = audioInstrumentBuffer;
-    if (session == nullptr || buffer == nullptr || numSamples <= 0 ||
-        numSamples > buffer->getNumSamples())
+    if (session == nullptr || buffer == nullptr || numSamples <= 0 || buffer->getNumSamples() <= 0)
         return;
-    buffer->clear(0, numSamples);
-    session->process(buffer->getArrayOfWritePointers(), buffer->getNumChannels(), numSamples,
-                     sampleRate);
-    const auto naturalFinish =
-        session->isFinished() && instrumentState != InstrumentState::fadingOut;
     const auto fadingOut = instrumentState == InstrumentState::fadingOut;
     const auto direction = instrumentState == InstrumentState::fadingIn    ? instrumentFadeStep
                            : instrumentState == InstrumentState::fadingOut ? -instrumentFadeStep
                                                                            : 0.0f;
     const auto endpointFrames = std::min(numSamples, fadeFrames(sampleRate));
-    for (int sample = 0; sample < numSamples; ++sample) {
-        auto gain = juce::jlimit(0.0f, 1.0f, instrumentGain + direction * sample);
-        if (naturalFinish && sample >= numSamples - endpointFrames) {
-            const auto progress = static_cast<float>(sample - (numSamples - endpointFrames)) /
-                                  static_cast<float>(std::max(1, endpointFrames));
-            gain *= 1.0f - progress;
-        }
-        for (int channel = 0; channel < numOutputChannels; ++channel) {
-            auto* output = outputChannelData[channel];
-            if (output == nullptr) continue;
-            const auto sourceChannel = juce::jmin(channel, 1);
-            auto source = buffer->getSample(sourceChannel, sample);
-            if (fadingOut) {
-                const auto progress = juce::jlimit(
-                    0.0f, 1.0f,
-                    static_cast<float>(sample) / static_cast<float>(fadeFrames(sampleRate)));
-                source =
-                    instrumentFadeAnchor[sourceChannel] * (1.0f - progress) + source * progress;
+    const auto endpointStart = numSamples - endpointFrames;
+    auto naturalFinish = false;
+    const auto chunkSize = buffer->getNumSamples();
+    int processed = 0;
+    while (processed < numSamples) {
+        const auto count = std::min(chunkSize, numSamples - processed);
+        buffer->clear(0, count);
+        std::array<float*, 2> rendered{buffer->getWritePointer(0, 0),
+                                       buffer->getWritePointer(1, 0)};
+        session->process(rendered.data(), buffer->getNumChannels(), count, sampleRate);
+        naturalFinish = session->isFinished() && instrumentState != InstrumentState::fadingOut;
+        for (int sample = 0; sample < count; ++sample) {
+            const auto position = processed + sample;
+            auto gain = juce::jlimit(0.0f, 1.0f, instrumentGain + direction * position);
+            if (naturalFinish && position >= endpointStart) {
+                const auto progress = static_cast<float>(position - endpointStart) /
+                                      static_cast<float>(std::max(1, endpointFrames));
+                gain *= 1.0f - progress;
             }
-            output[sample] += source * gain;
-            instrumentLastOutput[sourceChannel] = source * gain;
+            for (int channel = 0; channel < numOutputChannels; ++channel) {
+                auto* output = outputChannelData[channel];
+                if (output == nullptr) continue;
+                const auto sourceChannel = juce::jmin(channel, 1);
+                auto source = buffer->getSample(sourceChannel, sample);
+                if (fadingOut) {
+                    const auto progress = juce::jlimit(
+                        0.0f, 1.0f,
+                        static_cast<float>(position) / static_cast<float>(fadeFrames(sampleRate)));
+                    source =
+                        instrumentFadeAnchor[sourceChannel] * (1.0f - progress) + source * progress;
+                }
+                output[position] += source * gain;
+                instrumentLastOutput[sourceChannel] = source * gain;
+            }
         }
+        processed += count;
     }
     instrumentGain = juce::jlimit(0.0f, 1.0f, instrumentGain + direction * numSamples);
     if (naturalFinish ||

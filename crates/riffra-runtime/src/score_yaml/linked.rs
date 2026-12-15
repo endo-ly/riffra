@@ -23,12 +23,21 @@ pub(crate) struct LinkedScore {
     plan: score::ScorePlan,
 }
 
+/// Why a linked Score document could not be compiled.
+pub(crate) type CompileError = score::Error;
+
 impl LinkedScore {
     /// Compiles the Score document the Session is linked to, reusing the
     /// cached compilation when the Score YAML text is unchanged.
-    pub(crate) fn load(session: &CreativeSession) -> Option<Arc<Self>> {
-        let yaml = &session.score_source.as_ref()?.yaml;
-        load_yaml(yaml)
+    ///
+    /// # Errors
+    ///
+    /// Returns the syntax or validation error of the linked Score YAML.
+    pub(crate) fn load(session: &CreativeSession) -> Result<Option<Arc<Self>>, CompileError> {
+        let Some(source) = session.score_source.as_ref() else {
+            return Ok(None);
+        };
+        load_yaml(&source.yaml).map(Some)
     }
 
     /// Returns the Score form occurrence matching one section start.
@@ -62,20 +71,20 @@ impl LinkedScore {
     }
 }
 
-fn load_yaml(yaml: &str) -> Option<Arc<LinkedScore>> {
+fn load_yaml(yaml: &str) -> Result<Arc<LinkedScore>, CompileError> {
     if let Ok(mut guard) = cache().lock()
         && let Some(index) = guard.iter().position(|(text, _)| &**text == yaml)
     {
         let cached = guard.remove(index);
         let linked = Arc::clone(&cached.1);
         guard.insert(0, cached);
-        return Some(linked);
+        return Ok(linked);
     }
-    let (document, plan) = score::compile_with_document(yaml).ok()?;
+    let (document, plan) = score::compile_with_document(yaml)?;
     let linked = Arc::new(LinkedScore { document, plan });
     if let Ok(mut guard) = cache().lock() {
         guard.insert(0, (Arc::from(yaml), Arc::clone(&linked)));
         guard.truncate(CACHED_SCORES);
     }
-    Some(linked)
+    Ok(linked)
 }

@@ -13,7 +13,7 @@ namespace {
 constexpr double kSampleRate = 48'000.0;
 constexpr int kBlockSize = 256;
 
-std::unique_ptr<PluginRack> instrumentRack(InstrumentTrace& trace) {
+std::shared_ptr<PluginRack> instrumentRack(InstrumentTrace& trace) {
     juce::String error;
     auto rack = PluginRackTestPeer::installInstrument(
         std::make_unique<TestInstrumentProcessor>(trace), kSampleRate, kBlockSize, error);
@@ -22,7 +22,7 @@ std::unique_ptr<PluginRack> instrumentRack(InstrumentTrace& trace) {
 }
 
 /// An effect that doubles its input.
-std::unique_ptr<PluginRack> effectRack(ProcessorTrace& trace) {
+std::shared_ptr<PluginRack> effectRack(ProcessorTrace& trace) {
     juce::String error;
     auto rack = PluginRackTestPeer::install(std::make_unique<TestProcessor>(trace), kSampleRate,
                                             kBlockSize, error);

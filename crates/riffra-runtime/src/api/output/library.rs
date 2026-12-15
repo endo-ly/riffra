@@ -65,7 +65,9 @@ pub struct InstrumentRecommendedRange {
 }
 
 /// The deterministic MIDI pattern used for an instrument preview.
-#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize, ts_rs::TS)]
+#[derive(
+    Clone, Debug, Deserialize, PartialEq, serde::Serialize, ts_rs::TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstrumentPreviewDefinition {
     pub tempo_bpm: f64,
@@ -76,7 +78,9 @@ pub struct InstrumentPreviewDefinition {
 }
 
 /// The meter used by an instrument preview.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, serde::Serialize, ts_rs::TS)]
+#[derive(
+    Clone, Debug, Deserialize, Eq, PartialEq, serde::Serialize, ts_rs::TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstrumentPreviewTimeSignature {
     pub numerator: u8,
@@ -84,7 +88,9 @@ pub struct InstrumentPreviewTimeSignature {
 }
 
 /// One MIDI note in an instrument preview.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, serde::Serialize, ts_rs::TS)]
+#[derive(
+    Clone, Debug, Deserialize, Eq, PartialEq, serde::Serialize, ts_rs::TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstrumentPreviewNote {
     pub tick: u64,

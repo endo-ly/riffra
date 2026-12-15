@@ -199,7 +199,7 @@ describe('Showcase integration', () => {
     expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument();
   });
 
-  it('clears the previous snapshot while a newer one is loading', async () => {
+  it('keeps the previous snapshot while a newer one is loading', async () => {
     // Arrange
     const first = visualSnapshot();
     let resolveSecond!: (snapshot: VisualSnapshot | null) => void;
@@ -229,12 +229,10 @@ describe('Showcase integration', () => {
       sequence: api.bootstrapState.canonical.sequence + 1,
     });
 
-    // Assert
-    await waitFor(() =>
-      expect(document.querySelector('[data-theme="studio-console"]')).not.toBeInTheDocument(),
-    );
-    expect(screen.getByText('Preparing Showcase…')).toBeInTheDocument();
+    // Assert: the previous snapshot stays visible while the newer one loads.
     await waitFor(() => expect(calls).toBe(2));
+    expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument();
+    expect(screen.queryByText('Preparing Showcase…')).not.toBeInTheDocument();
     resolveSecond(first);
     await waitFor(() =>
       expect(document.querySelector('[data-theme="studio-console"]')).toBeInTheDocument(),

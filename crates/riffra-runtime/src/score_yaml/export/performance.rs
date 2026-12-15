@@ -10,7 +10,7 @@ use crate::score::{scale, syntax};
 use num_rational::BigRational;
 use riffra_core::{
     AudioClip, FadeShape, HarmonyEvent, InstrumentControlEventKind, InternalInstrumentResource,
-    KeySwitchMode, TrackInstrumentSource,
+    KeySwitchMode, TrackId, TrackInstrumentSource,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -367,8 +367,8 @@ fn drum_phrase(content: &Content) -> Map<String, Value> {
 
 /// The material every section of the song is rendered from.
 struct Performance {
-    voices: BTreeMap<String, Vec<Vec<ChordEvent>>>,
-    hits: BTreeMap<String, Vec<Hit>>,
+    voices: BTreeMap<TrackId, Vec<Vec<ChordEvent>>>,
+    hits: BTreeMap<TrackId, Vec<Hit>>,
     /// Parsed instrument definitions by Score track ID.
     definitions: BTreeMap<String, Value>,
 }
@@ -747,7 +747,7 @@ fn crossing_name(instrument: &str, section: &SongSection, event: &ChordEvent) ->
 fn section_velocity(
     tracks: &[ExportTrack<'_>],
     section: &SongSection,
-    voices: &BTreeMap<String, Vec<Vec<ChordEvent>>>,
+    voices: &BTreeMap<TrackId, Vec<Vec<ChordEvent>>>,
 ) -> Option<u8> {
     let mut counts = BTreeMap::new();
     for track in tracks {

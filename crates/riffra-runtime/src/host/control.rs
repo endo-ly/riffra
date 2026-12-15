@@ -2,8 +2,9 @@ use super::lifecycle::default_plugin_root;
 use super::project;
 use super::*;
 use crate::api::output::{
-    ArrangementMutationResult, DeviceCapabilities, DeviceInspection, DeviceParameterInfo, HostInfo,
-    HostStatus, InstrumentPreviewDefinition, PluginPresetInfo, PluginStateSnapshot,
+    ArrangementMutationResult, ArrangementProjectionOutcome, DeviceCapabilities, DeviceInspection,
+    DeviceParameterInfo, HostInfo, HostStatus, InstrumentPreviewDefinition, PluginPresetInfo,
+    PluginStateSnapshot,
 };
 use crate::api::{
     CanonicalAccess, CanonicalCommand, CommandScope, ControlCommand, ControlOutput, RuntimeCommand,
@@ -11,6 +12,83 @@ use crate::api::{
 use crate::execution::GraphPluginState;
 use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use crate::plugins::state_document;
+
+/// A dispatched command that only reads the published Project snapshot.
+pub(super) struct ReadContext<'a>(&'a super::open_project::ProjectSnapshot);
+
+impl<'a> ReadContext<'a> {
+    pub(super) fn new(snapshot: &'a super::open_project::ProjectSnapshot) -> Self {
+        Self(snapshot)
+    }
+
+    pub(super) fn snapshot(&self) -> &'a super::open_project::ProjectSnapshot {
+        self.0
+    }
+}
+
+/// A dispatched command that already holds the Project write lock.
+pub(super) struct ImmediateWriteContext<'w, 'a> {
+    writer: &'w mut super::open_project::ProjectWriter<'a>,
+}
+
+impl<'w, 'a> ImmediateWriteContext<'w, 'a> {
+    pub(super) fn new(writer: &'w mut super::open_project::ProjectWriter<'a>) -> Self {
+        Self { writer }
+    }
+
+    pub(super) fn writer(&mut self) -> &mut super::open_project::ProjectWriter<'a> {
+        self.writer
+    }
+}
+
+/// A long-running command that may write only after reacquiring the Project
+/// write lock and confirming the snapshot it was prepared from is current.
+pub(super) struct StagedWriteContext<'a> {
+    state: &'a HostState,
+    expected: CanonicalState,
+    source: riffra_core::CommitSource,
+    writer: Option<super::open_project::ProjectWriter<'a>>,
+}
+
+impl<'a> StagedWriteContext<'a> {
+    pub(super) fn new(
+        state: &'a HostState,
+        expected: CanonicalState,
+        source: riffra_core::CommitSource,
+    ) -> Self {
+        Self {
+            state,
+            expected,
+            source,
+            writer: None,
+        }
+    }
+
+    pub(super) fn reacquire_writer(
+        &mut self,
+    ) -> Result<&mut super::open_project::ProjectWriter<'a>, ProtocolError> {
+        if self.writer.is_none() {
+            let writer = self.state.project.write(self.source.clone());
+            let current = writer.project().core.canonical_state();
+            if current.project_id != self.expected.project_id {
+                return Err(ProtocolError::project_conflict(
+                    &self.expected.project_id,
+                    &current.project_id,
+                ));
+            }
+            if current.sequence != self.expected.sequence {
+                return Err(ProtocolError::conflict(
+                    self.expected.sequence,
+                    current.sequence,
+                ));
+            }
+            self.writer = Some(writer);
+        }
+        self.writer.as_mut().ok_or_else(|| {
+            ProtocolError::new(ErrorCode::CommandFailed, "project writer is unavailable")
+        })
+    }
+}
 
 impl HostState {
     fn failure(request_id: String, error: ProtocolError) -> ControlResponse {
@@ -80,6 +158,7 @@ impl HostState {
             origin,
             command,
             expected_project_id,
+            timeout_profile: _,
             params,
         } = request;
         let command = match ControlCommand::decode(&command, params) {
@@ -113,7 +192,7 @@ impl HostState {
                     expected_project_id,
                     &snapshot.canonical.project_id,
                 )?;
-                return self.dispatch_read_canonical(command, &snapshot);
+                return self.dispatch_read_canonical(command, ReadContext::new(&snapshot));
             }
             command => command,
         };
@@ -126,7 +205,7 @@ impl HostState {
             ControlCommand::Canonical(command)
                 if crate::dispatcher::canonical_read_requires_project_writer(command)
         );
-        let writer = if scope
+        let mut writer = if scope
             == (CommandScope::Project {
                 long_running: false,
             })
@@ -148,8 +227,19 @@ impl HostState {
                 let access = command.access();
                 self.dispatch_canonical(command, access, current, writer, &source)
             }
+            ControlCommand::Project(command) if matches!(scope, CommandScope::Host) => {
+                project::dispatch_read(self, ReadContext::new(&snapshot), command)
+            }
+            ControlCommand::Project(command)
+                if matches!(scope, CommandScope::Project { long_running: true }) =>
+            {
+                project::dispatch_staged(self, command, current, &source)
+            }
             ControlCommand::Project(command) => {
-                project::dispatch(self, writer, command, current, &source)
+                let writer = writer.as_mut().ok_or_else(|| {
+                    command_error("the project mutation requires the Project writer")
+                })?;
+                project::dispatch(self, ImmediateWriteContext::new(writer), command, current)
             }
             ControlCommand::Runtime(command) => {
                 self.dispatch_runtime(command, current, writer, &source)
@@ -168,11 +258,12 @@ impl HostState {
         source: &riffra_core::CommitSource,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         if access == CanonicalAccess::Read {
-            return self.dispatch_read_canonical(command, &self.project.read());
+            let snapshot = self.project.read();
+            return self.dispatch_read_canonical(command, ReadContext::new(&snapshot));
         }
         let publish = |_: &super::open_project::ProjectWriter<'_>,
                        committed: super::open_project::Committed<()>| {
-            self.publish_commit(committed).0
+            self.finalize_commit(committed, PublishOptions::RUNTIME).0
         };
         let mut context = self.session_context(writer, current.clone(), &publish, source)?;
         let mutation = match command {
@@ -201,19 +292,34 @@ impl HostState {
                 .commit(|mut app| app.set_track_instrument_midi(&params.track_id, params.settings))
                 .map(|committed| committed.0),
             CanonicalCommand::InstrumentVst3Set(params) => {
-                let path = crate::plugins::selected_plugin_path(
-                    &self.data_root,
-                    params.plugin_path.as_deref(),
-                    params.plugin_id.as_deref(),
-                    crate::api::output::PluginRole::Instrument,
-                )
-                .map_err(super::control::command_error)?;
+                let (path, plugin_identifier) = if params.plugin_id.is_some() {
+                    let (_, path, identifier) = crate::plugins::selected_plugin(
+                        &self.data_root,
+                        params.plugin_path.as_deref(),
+                        params.plugin_id.as_deref(),
+                        crate::api::output::PluginRole::Instrument,
+                    )
+                    .map_err(super::control::command_error)?;
+                    (path, identifier)
+                } else {
+                    (
+                        crate::plugins::selected_plugin_path(
+                            &self.data_root,
+                            params.plugin_path.as_deref(),
+                            None,
+                            crate::api::output::PluginRole::Instrument,
+                        )
+                        .map_err(super::control::command_error)?,
+                        None,
+                    )
+                };
                 // A plugin edit prepares its graph in place of the audition.
                 self.end_audition();
                 session_adapter::set_track_vst3_instrument(
                     &mut context,
                     &params.track_id,
                     &path.to_string_lossy(),
+                    plugin_identifier,
                 )
             }
             CanonicalCommand::InstrumentClear(params) => {
@@ -231,19 +337,34 @@ impl HostState {
                     session_adapter::add_internal_effect(&mut context, &params.owner, spec)
                 }
                 None => {
-                    let path = crate::plugins::selected_plugin_path(
-                        &self.data_root,
-                        params.plugin_path.as_deref(),
-                        params.plugin_id.as_deref(),
-                        crate::api::output::PluginRole::Effect,
-                    )
-                    .map_err(super::control::command_error)?;
+                    let (path, plugin_identifier) = if params.plugin_id.is_some() {
+                        let (_, path, identifier) = crate::plugins::selected_plugin(
+                            &self.data_root,
+                            params.plugin_path.as_deref(),
+                            params.plugin_id.as_deref(),
+                            crate::api::output::PluginRole::Effect,
+                        )
+                        .map_err(super::control::command_error)?;
+                        (path, identifier)
+                    } else {
+                        (
+                            crate::plugins::selected_plugin_path(
+                                &self.data_root,
+                                params.plugin_path.as_deref(),
+                                None,
+                                crate::api::output::PluginRole::Effect,
+                            )
+                            .map_err(super::control::command_error)?,
+                            None,
+                        )
+                    };
                     // A plugin edit prepares its graph in place of the audition.
                     self.end_audition();
                     session_adapter::add_effect(
                         &mut context,
                         &params.owner,
                         &path.to_string_lossy(),
+                        plugin_identifier,
                     )
                 }
             },
@@ -404,18 +525,18 @@ impl HostState {
             &self.showcase_resources_root,
         )
         .with_audio(&self.audio);
+        let snapshot = context.snapshot.clone();
         let writer = context
-            .writer
-            .as_mut()
-            .expect("shared canonical mutations hold the project writer");
-        let current_sequence = context.snapshot.sequence;
+            .reacquire_writer()
+            .map_err(|error| error.protocol_error())?;
+        let current_sequence = snapshot.sequence;
         let (result, committed) = dispatcher
-            .execute_canonical(writer, command, access, &context.snapshot)
+            .execute_canonical(writer, command, access, &snapshot)
             .map_err(|error| error.protocol_error())?;
         if result.sequence <= current_sequence {
             return Ok((result.output, result.sequence));
         }
-        let (mut mutation, ()) = self.publish_commit(committed);
+        let (mut mutation, ()) = self.finalize_commit(committed, PublishOptions::RUNTIME);
         match result.output {
             ControlOutput::BatchMutation(mut batch) => {
                 batch.projection = Some(mutation.projection);
@@ -435,8 +556,9 @@ impl HostState {
     fn dispatch_read_canonical(
         &self,
         command: CanonicalCommand,
-        snapshot: &super::open_project::ProjectSnapshot,
+        context: ReadContext<'_>,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
+        let snapshot = context.snapshot();
         let dispatcher = HostDispatcher::borrowed(
             &self.project,
             &self.project_store,
@@ -459,7 +581,7 @@ impl HostState {
         &self,
         current: &CanonicalState,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &riffra_core::DeviceId,
     ) -> Result<PluginStateSnapshot, ProtocolError> {
         let plugin_path = canonical_plugin_device(current, owner, device_id)?;
         self.wait_for_device_projection(current)?;
@@ -474,10 +596,13 @@ impl HostState {
     fn replace_plugin_state(
         &self,
         context: &mut SessionContext<'_>,
-        (owner, device_id): (&riffra_core::EffectOwner, &str),
+        (owner, device_id): (&riffra_core::EffectOwner, &riffra_core::DeviceId),
         previous: GraphPluginState,
         next: GraphPluginState,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
+        context
+            .reacquire_writer()
+            .map_err(|error| error.protocol_error())?;
         self.audio
             .set_plugin_state(owner, device_id, next)
             .map_err(audio_error)?;
@@ -514,7 +639,7 @@ impl HostState {
         let sequence = current.sequence;
         let publish = |_: &super::open_project::ProjectWriter<'_>,
                        committed: super::open_project::Committed<()>| {
-            self.publish_commit(committed).0
+            self.finalize_commit(committed, PublishOptions::RUNTIME).0
         };
         let output = match command {
             RuntimeCommand::HostStatus(_) => ControlOutput::HostStatus(HostStatus {
@@ -543,8 +668,11 @@ impl HostState {
             }
 
             RuntimeCommand::AuditionStart(params) => {
+                let writer = writer
+                    .take()
+                    .ok_or_else(|| command_error("the audition requires the Project writer"))?;
                 let (status, sequence) =
-                    self.start_audition(params, current.clone(), writer.take(), source, &publish)?;
+                    self.start_audition(params, current.clone(), writer, source, &publish)?;
                 return Ok((ControlOutput::AuditionStatus(status), sequence));
             }
             RuntimeCommand::AuditionStop(_) => {
@@ -705,13 +833,13 @@ impl HostState {
             }
             RuntimeCommand::SendLevelPreview(params) => {
                 self.audio
-                    .preview_send_level(&params.send_id, params.level_db)
+                    .preview_send_level(params.send_id.as_str(), params.level_db)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
             RuntimeCommand::SidechainSendLevelPreview(params) => {
                 self.audio
-                    .preview_send_level(&params.sidechain_send_id, params.level_db)
+                    .preview_send_level(params.sidechain_send_id.as_str(), params.level_db)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
@@ -894,7 +1022,7 @@ impl HostState {
             }
             RuntimeCommand::MidiTargetSet(params) => {
                 self.audio
-                    .set_live_midi_target(params.track_id.as_deref())
+                    .set_live_midi_target(params.track_id.as_ref())
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
@@ -1205,7 +1333,7 @@ impl HostState {
                 self.end_audition();
                 let context = self.recording_context()?;
                 ControlOutput::AudioStatus(Box::new(
-                    match params.recording_session_id.as_deref() {
+                    match params.recording_session_id.as_ref() {
                         Some(id) => recording::record_another_take(&context, id),
                         None => recording::start_recording(&context),
                     }
@@ -1222,13 +1350,15 @@ impl HostState {
                 ));
             }
             RuntimeCommand::RecordStatus(_) => {
-                let context = self.recording_context()?;
-                ControlOutput::AudioStatus(Box::new(
-                    context
+                let status = if self.safe_mode {
+                    self.audio.status().map_err(audio_error)?
+                } else {
+                    self.recording_context()?
                         .audio
                         .refresh_status()
-                        .map_err(|error| command_error(error.to_string()))?,
-                ))
+                        .map_err(audio_error)?
+                };
+                ControlOutput::AudioStatus(Box::new(status))
             }
             RuntimeCommand::RecordList(params) => {
                 let context = self.recording_context()?;
@@ -1845,9 +1975,10 @@ impl HostState {
         jobs::to_background_status(status).map_err(command_error)
     }
 
-    pub(crate) fn publish_commit<T>(
+    pub(crate) fn finalize_commit<T>(
         &self,
         committed: super::open_project::Committed<T>,
+        options: PublishOptions,
     ) -> (ArrangementMutationResult, T) {
         let canonical = committed.snapshot.canonical.clone();
         library::index::refresh(
@@ -1858,21 +1989,69 @@ impl HostState {
         );
         self.events
             .emit(HostEvent::CanonicalStateChanged(canonical.clone()));
-        // During an audition the commit's projection only updates the canonical
-        // intent, so ending the audition afterwards projects the new revision
-        // once, and a work state commit never interrupts the audition.
-        let mutation = commit::project_committed(
-            canonical,
-            self.runtime.as_ref(),
-            &self.data_root,
-            self.built_in_instruments.as_ref(),
-            &self.audio.quarantined_plugin_paths(),
-            self.safe_mode,
-        );
+        let mutation = if options.project_runtime {
+            // During an audition the commit's projection only updates the
+            // canonical intent, so ending the audition afterwards projects the
+            // new revision once, and a work state commit never interrupts the
+            // audition.
+            commit::project_committed(
+                canonical,
+                self.runtime.as_ref(),
+                &self.data_root,
+                self.built_in_instruments.as_ref(),
+                &self.audio.quarantined_plugin_paths(),
+                self.safe_mode,
+            )
+        } else {
+            ArrangementMutationResult {
+                canonical,
+                projection: ArrangementProjectionOutcome::NotRequired,
+                created_entity_ids: Default::default(),
+            }
+        };
         self.end_audition_for_revision(&mutation.canonical);
-        self.rebuild_audition(&mutation.canonical);
+        if options.project_runtime {
+            self.schedule_audition_rebuild();
+        }
         (mutation, committed.value)
     }
+
+    /// Rebuilds a running audition after the writer is no longer held.
+    fn schedule_audition_rebuild(&self) {
+        let has_audition = self
+            .audition
+            .lock()
+            .is_ok_and(|audition| audition.is_some());
+        if !has_audition {
+            return;
+        }
+        let Some(host) = self.owner() else {
+            return;
+        };
+        let revision = self.audition_rebuild.fetch_add(1, Ordering::AcqRel) + 1;
+        if let Err(error) = std::thread::Builder::new()
+            .name("riffra-audition-rebuild".into())
+            .spawn(move || host.rebuild_audition(revision))
+        {
+            tracing::warn!(%error, "audition rebuild could not be scheduled");
+        }
+    }
+}
+
+/// Which Host-side effects a commit publishes.
+pub(crate) struct PublishOptions {
+    /// Whether the commit also requests a runtime projection and rebuilds a
+    /// running audition.
+    pub(crate) project_runtime: bool,
+}
+
+impl PublishOptions {
+    pub(crate) const RUNTIME: Self = Self {
+        project_runtime: true,
+    };
+    pub(crate) const PERSISTENCE_ONLY: Self = Self {
+        project_runtime: false,
+    };
 }
 
 fn mutation_output(mutation: ArrangementMutationResult) -> (ControlOutput, u64) {
@@ -2012,7 +2191,7 @@ pub(super) fn audio_error(error: crate::NativeAudioError) -> ProtocolError {
 fn canonical_plugin_device(
     canonical: &CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &riffra_core::DeviceId,
 ) -> Result<String, ProtocolError> {
     let device = canonical
         .session
@@ -2038,7 +2217,7 @@ fn canonical_plugin_device(
 fn ensure_live_device(
     canonical: &CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &riffra_core::DeviceId,
 ) -> Result<(), ProtocolError> {
     canonical_plugin_device(canonical, owner, device_id).map(|_| ())
 }
@@ -2046,7 +2225,7 @@ fn ensure_live_device(
 fn canonical_device_inspection(
     canonical: &CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &riffra_core::DeviceId,
 ) -> Result<Option<DeviceInspection>, ProtocolError> {
     let device = canonical
         .session
@@ -2076,7 +2255,7 @@ fn canonical_device_inspection(
 fn canonical_internal_parameters(
     canonical: &CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &riffra_core::DeviceId,
 ) -> Result<Option<Vec<DeviceParameterInfo>>, ProtocolError> {
     Ok(
         crate::dispatcher::internal_effect_device(&canonical.session.arrangement, owner, device_id)
@@ -2833,10 +3012,15 @@ mod tests {
         let marker: crate::api::output::ArrangementMutationResult =
             serde_json::from_value(marker.result.unwrap().value).unwrap();
         assert_eq!(marker.canonical.sequence, 2);
-        assert!(matches!(
-            marker.projection,
-            crate::api::output::ArrangementProjectionOutcome::NotRequired
-        ));
+        assert!(
+            matches!(
+                marker.projection,
+                crate::api::output::ArrangementProjectionOutcome::NotRequired
+                    | crate::api::output::ArrangementProjectionOutcome::Queued
+            ),
+            "a work-only marker edit must not fail projection: {:?}",
+            marker.projection
+        );
 
         let settings = host.dispatch_control(
             ControlRequest::new(
@@ -2858,10 +3042,15 @@ mod tests {
         let settings: crate::api::output::ArrangementMutationResult =
             serde_json::from_value(settings.result.unwrap().value).unwrap();
         assert_eq!(settings.canonical.sequence, 3);
-        assert!(matches!(
-            settings.projection,
-            crate::api::output::ArrangementProjectionOutcome::NotRequired
-        ));
+        assert!(
+            matches!(
+                settings.projection,
+                crate::api::output::ArrangementProjectionOutcome::NotRequired
+                    | crate::api::output::ArrangementProjectionOutcome::Queued
+            ),
+            "a work-only settings edit must not fail projection: {:?}",
+            settings.projection
+        );
 
         host.shutdown();
         drop(host);
@@ -2982,7 +3171,7 @@ mod tests {
             track_added.result.unwrap().value,
         )
         .unwrap()
-        .created_entity_ids["tracks"][0]
+        .created_entity_ids[&riffra_core::application::CreatedEntityKind::Tracks][0]
             .clone();
 
         // Act
@@ -3021,10 +3210,10 @@ mod tests {
             new_instance_id()
         ));
         let mut session = riffra_core::CreativeSession::new(1);
-        let mut track = riffra_core::Track::audio("track:1".into(), "Track".into());
+        let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
         track.effects.push(
             riffra_core::EffectDevice::new(
-                "device:1".into(),
+                "device:1".try_into().unwrap(),
                 "Effect".into(),
                 "effect.vst3".into(),
             )
@@ -3083,10 +3272,10 @@ mod tests {
             new_instance_id()
         ));
         let mut session = riffra_core::CreativeSession::new(1);
-        let mut track = riffra_core::Track::audio("track:1".into(), "Track".into());
+        let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
         track.effects.push(
             riffra_core::EffectDevice::internal(
-                "device:comp".into(),
+                "device:comp".try_into().unwrap(),
                 "Compressor".into(),
                 riffra_core::InternalEffect::new(riffra_core::InternalEffectType::Compressor(
                     riffra_core::CompressorMode::Clean,

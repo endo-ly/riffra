@@ -50,8 +50,10 @@ impl RhythmPattern {
             step.offset = MusicalOffset::new(step.offset.numerator, step.offset.denominator)?;
             step.duration =
                 MusicalDuration::new(step.duration.numerator, step.duration.denominator)?;
-            if step.velocity.is_some_and(|velocity| velocity > 127) {
-                return Err(invalid_pattern("rhythm velocity must be between 0 and 127"));
+            if step.velocity.is_some_and(|velocity| {
+                !(crate::MIDI_VELOCITY_MIN..=crate::MIDI_DATA_MAX).contains(&velocity)
+            }) {
+                return Err(invalid_pattern("rhythm velocity must be between 1 and 127"));
             }
             if !fraction_less(step.offset, length) {
                 return Err(invalid_pattern(format!(
@@ -120,8 +122,10 @@ impl PhrasePattern {
             note.offset = MusicalOffset::new(note.offset.numerator, note.offset.denominator)?;
             note.duration =
                 MusicalDuration::new(note.duration.numerator, note.duration.denominator)?;
-            if note.velocity.is_some_and(|velocity| velocity > 127) {
-                return Err(invalid_pattern("phrase velocity must be between 0 and 127"));
+            if note.velocity.is_some_and(|velocity| {
+                !(crate::MIDI_VELOCITY_MIN..=crate::MIDI_DATA_MAX).contains(&velocity)
+            }) {
+                return Err(invalid_pattern("phrase velocity must be between 1 and 127"));
             }
             if !fraction_less(note.offset, length) {
                 return Err(invalid_pattern(format!(

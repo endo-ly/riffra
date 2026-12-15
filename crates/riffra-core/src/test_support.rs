@@ -1,11 +1,47 @@
 //! Scaffolding for the unit tests of this crate.
 
 use crate::app::AppCore;
+use crate::domain::ids::{
+    AutomationLaneId, ClipId, DeviceId, RecordingSessionId, SendId, SidechainSendId, TakeId,
+    TrackId,
+};
 use crate::domain::revision::{CommitSource, HistoryIndex, Origin, RevisionMeta, RevisionNumber};
 use crate::domain::{CreativeSession, WorkState};
 use crate::ports::{PortError, ProjectStorage};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+
+pub(crate) fn track_id(value: &str) -> TrackId {
+    TrackId::new(value).unwrap()
+}
+
+pub(crate) fn clip_id(value: &str) -> ClipId {
+    ClipId::new(value).unwrap()
+}
+
+pub(crate) fn device_id(value: &str) -> DeviceId {
+    DeviceId::new(value).unwrap()
+}
+
+pub(crate) fn send_id(value: &str) -> SendId {
+    SendId::new(value).unwrap()
+}
+
+pub(crate) fn sidechain_send_id(value: &str) -> SidechainSendId {
+    SidechainSendId::new(value).unwrap()
+}
+
+pub(crate) fn take_id(value: &str) -> TakeId {
+    TakeId::new(value).unwrap()
+}
+
+pub(crate) fn recording_session_id(value: &str) -> RecordingSessionId {
+    RecordingSessionId::new(value).unwrap()
+}
+
+pub(crate) fn automation_lane_id(value: &str) -> AutomationLaneId {
+    AutomationLaneId::new(value).unwrap()
+}
 
 /// Returns the commit source of an edit a test applies.
 pub(crate) fn commit_source() -> CommitSource {

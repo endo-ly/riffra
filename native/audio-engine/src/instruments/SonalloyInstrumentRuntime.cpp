@@ -518,8 +518,8 @@ void SonalloyInstrumentRuntime::process(float* const* outputChannels, const int 
                                         const InstrumentProcessContext& context) noexcept {
     clearOutputs(outputChannels, outputChannelCount, numSamples);
     if (!isLoaded() || numSamples <= 0) return;
-    if (numSamples > blockSize || outputChannelCount != 2 || outputChannels == nullptr ||
-        outputChannels[0] == nullptr || outputChannels[1] == nullptr) {
+    if (outputChannelCount != 2 || outputChannels == nullptr || outputChannels[0] == nullptr ||
+        outputChannels[1] == nullptr) {
         failBlock(SONALLOY_INVALID_ARGUMENT, outputChannels, outputChannelCount, numSamples);
         return;
     }
@@ -527,51 +527,70 @@ void SonalloyInstrumentRuntime::process(float* const* outputChannels, const int 
         failBlock(SONALLOY_INVALID_STATE, outputChannels, outputChannelCount, numSamples);
         return;
     }
-
-    ++processBlockSerial;
-    std::uint32_t eventCount = 0;
-    PendingMidi pending;
-    const auto midiGenerationForBlock = midiGeneration.load(std::memory_order_acquire);
-    while (pendingMidi.tryPop(pending)) {
-        if (pending.generation < midiGenerationForBlock) continue;
-        if (!appendPendingMidi(pending, eventCount)) {
-            failBlock(SONALLOY_INTERNAL_PANIC, outputChannels, outputChannelCount, numSamples);
-            return;
-        }
-    }
-    const auto liveEventCount = eventCount;
-    if (midi != nullptr) {
-        for (const auto metadata : *midi) {
-            if (metadata.data == nullptr || metadata.numBytes <= 0 || metadata.samplePosition < 0 ||
-                metadata.samplePosition >= numSamples ||
-                !appendMidiBytes(metadata.data, static_cast<std::size_t>(metadata.numBytes),
-                                 static_cast<std::uint32_t>(metadata.samplePosition), eventCount)) {
-                failBlock(SONALLOY_INTERNAL_PANIC, outputChannels, outputChannelCount, numSamples);
-                return;
-            }
-            if (eventCount - liveEventCount > kMaximumTimelineEventsPerBlock) {
-                failBlock(SONALLOY_INTERNAL_PANIC, outputChannels, outputChannelCount, numSamples);
-                return;
-            }
-        }
-    }
-
     if (context.timelineEventCount > kMaximumTimelineEventsPerBlock ||
         (context.timelineEventCount > 0 && context.timelineEvents == nullptr)) {
         failBlock(SONALLOY_INVALID_ARGUMENT, outputChannels, outputChannelCount, numSamples);
         return;
     }
+
+    ++processBlockSerial;
+    const auto midiGenerationForBlock = midiGeneration.load(std::memory_order_acquire);
+    const auto chunkSize = std::max(1, blockSize);
+    std::size_t timelineEventsUsed = 0;
+    int processed = 0;
+    while (processed < numSamples) {
+        const auto count = std::min(chunkSize, numSamples - processed);
+        if (!processChunk(outputChannels, outputChannelCount, processed, count, midi, context,
+                          midiGenerationForBlock, timelineEventsUsed)) {
+            failBlock(SONALLOY_INTERNAL_PANIC, outputChannels, outputChannelCount, numSamples);
+            return;
+        }
+        processed += count;
+    }
+    if (bypassed.load(std::memory_order_acquire))
+        clearOutputs(outputChannels, outputChannelCount, numSamples);
+}
+
+bool SonalloyInstrumentRuntime::processChunk(float* const* outputChannels,
+                                             const int outputChannelCount, const int chunkOffset,
+                                             const int numSamples,
+                                             const juce::MidiBuffer* const midi,
+                                             const InstrumentProcessContext& context,
+                                             const std::uint64_t midiGenerationForBlock,
+                                             std::size_t& timelineEventsUsed) noexcept {
+    std::uint32_t eventCount = 0;
+    PendingMidi pending;
+    if (chunkOffset == 0) {
+        while (pendingMidi.tryPop(pending)) {
+            if (pending.generation < midiGenerationForBlock) continue;
+            if (!appendPendingMidi(pending, eventCount)) return false;
+        }
+    }
+    const auto liveEventCount = eventCount;
+    if (midi != nullptr) {
+        for (const auto metadata : *midi) {
+            if (metadata.samplePosition < chunkOffset ||
+                metadata.samplePosition >= chunkOffset + numSamples)
+                continue;
+            if (metadata.data == nullptr || metadata.numBytes <= 0 || metadata.samplePosition < 0 ||
+                !appendMidiBytes(metadata.data, static_cast<std::size_t>(metadata.numBytes),
+                                 static_cast<std::uint32_t>(metadata.samplePosition - chunkOffset),
+                                 eventCount))
+                return false;
+            if (eventCount - liveEventCount > kMaximumTimelineEventsPerBlock) return false;
+        }
+    }
     for (std::size_t index = 0; index < context.timelineEventCount; ++index) {
         const auto& event = context.timelineEvents[index];
-        if (event.sample_offset >= static_cast<std::uint32_t>(numSamples) ||
-            eventCount >= kMaximumEventsPerBlock ||
+        const auto offset = static_cast<int>(event.sample_offset);
+        if (offset < chunkOffset || offset >= chunkOffset + numSamples) continue;
+        if (eventCount >= kMaximumEventsPerBlock ||
+            ++timelineEventsUsed > kMaximumTimelineEventsPerBlock ||
             ((event.event_type == SONALLOY_EVENT_PARAMETER_CHANGE ||
               event.event_type == SONALLOY_EVENT_PARAMETER_RAMP) &&
              event.parameter_catalog_revision !=
-                 sonalloy_compiled_parameter_catalog_revision(compiled.get()))) {
-            failBlock(SONALLOY_INVALID_ARGUMENT, outputChannels, outputChannelCount, numSamples);
-            return;
-        }
+                 sonalloy_compiled_parameter_catalog_revision(compiled.get())))
+            return false;
         // Timeline events arrive in scheduler order (tick before same-tick
         // category), so preserve that sequence verbatim at each sample.
         auto position = eventCount++;
@@ -580,25 +599,21 @@ void SonalloyInstrumentRuntime::process(float* const* outputChannels, const int 
             --position;
         }
         events[position] = event;
-    }
-    if (eventCount - liveEventCount > kMaximumTimelineEventsPerBlock) {
-        failBlock(SONALLOY_INVALID_ARGUMENT, outputChannels, outputChannelCount, numSamples);
-        return;
+        events[position].sample_offset = static_cast<std::uint32_t>(offset - chunkOffset);
     }
     const auto inputChannels = requiredInputChannels();
     if (inputChannels > 0) {
-        if (context.externalInput == nullptr || context.externalInputChannelCount != 2) {
-            failBlock(SONALLOY_INVALID_ARGUMENT, outputChannels, outputChannelCount, numSamples);
-            return;
-        }
+        if (context.externalInput == nullptr || context.externalInputChannelCount != 2)
+            return false;
         for (int sample = 0; sample < numSamples; ++sample) {
-            inputBuffer.setSample(
-                0, sample,
-                inputChannels == 1
-                    ? (context.externalInput[0][sample] + context.externalInput[1][sample]) * 0.5f
-                    : context.externalInput[0][sample]);
+            inputBuffer.setSample(0, sample,
+                                  inputChannels == 1
+                                      ? (context.externalInput[0][chunkOffset + sample] +
+                                         context.externalInput[1][chunkOffset + sample]) *
+                                            0.5f
+                                      : context.externalInput[0][chunkOffset + sample]);
             if (inputChannels == 2)
-                inputBuffer.setSample(1, sample, context.externalInput[1][sample]);
+                inputBuffer.setSample(1, sample, context.externalInput[1][chunkOffset + sample]);
         }
     }
     SonalloyProcessContext processContext{
@@ -610,20 +625,15 @@ void SonalloyInstrumentRuntime::process(float* const* outputChannels, const int 
         context.timeSignatureDenominator,
         context.playing ? SONALLOY_TRANSPORT_PLAYING : SONALLOY_TRANSPORT_STOPPED,
     };
+    float* chunkOutputs[2] = {outputChannels[0] + chunkOffset, outputChannels[1] + chunkOffset};
     const auto result = sonalloy_runtime_process(
         runtime.get(), &processContext, events.data(), eventCount,
         inputChannels == 0 ? nullptr : inputBuffer.getArrayOfReadPointers(), inputChannels,
-        outputChannels, 2, static_cast<std::uint32_t>(numSamples));
-    if (result != SONALLOY_OK) {
-        failBlock(static_cast<std::uint32_t>(result), outputChannels, outputChannelCount,
-                  numSamples);
-        return;
-    }
+        chunkOutputs, 2, static_cast<std::uint32_t>(numSamples));
+    if (result != SONALLOY_OK) return false;
     absoluteFrame += static_cast<std::uint64_t>(numSamples);
-    if (bypassed.load(std::memory_order_acquire))
-        clearOutputs(outputChannels, outputChannelCount, numSamples);
+    return true;
 }
-
 std::uint32_t SonalloyInstrumentRuntime::faultCode() const noexcept {
     return lastFaultCode.load(std::memory_order_acquire);
 }

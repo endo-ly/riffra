@@ -5,10 +5,12 @@
 //! change is heard in. The comparison is pure: it reads no file and never
 //! matches notes by their ids.
 
+use crate::DomainError;
 use crate::domain::arrangement::{
     AudioClip, AutomationLane, AutomationTarget, EffectOwner, InstrumentControlEventKind, MidiClip,
     MidiEventKind, MixBus, TimelineRegion, Track,
 };
+use crate::domain::ids::{AutomationLaneId, ClipId, DeviceId, SendId, SidechainSendId, TrackId};
 use crate::domain::instrument::{
     InternalInstrumentResource, TrackInstrument, TrackInstrumentSource,
 };
@@ -92,45 +94,48 @@ pub enum ChangeSubject {
     /// A harmony event, identified by its start.
     Harmony { start_tick: u64 },
     /// A timeline track.
-    Track { track_id: String, name: String },
+    Track { track_id: TrackId, name: String },
     /// An instrument or effect of a track, bus, or master.
     Device {
         owner: DeviceOwner,
-        device_id: String,
+        device_id: DeviceId,
         name: String,
     },
     /// A group or return bus.
     Bus { bus_id: String, name: String },
     /// A send to a return bus.
-    Send { send_id: String },
+    Send { send_id: SendId },
     /// A sidechain send to an effect.
-    Sidechain { send_id: String },
+    Sidechain { send_id: SidechainSendId },
     /// A MIDI clip, without its notes.
     MidiClip {
-        track_id: String,
-        clip_id: String,
+        track_id: TrackId,
+        clip_id: ClipId,
         name: String,
     },
     /// A note; `before` is `None` when added and `after` is `None` when removed.
     Note {
-        track_id: String,
+        track_id: TrackId,
         before: Option<NoteValue>,
         after: Option<NoteValue>,
     },
     /// A MIDI or instrument control event; `event` is its kind name, such as `controlChange`.
     MidiEvent {
-        track_id: String,
+        track_id: TrackId,
         tick: u64,
         event: String,
     },
     /// An audio clip.
     AudioClip {
-        track_id: String,
-        clip_id: String,
+        track_id: TrackId,
+        clip_id: ClipId,
         name: String,
     },
     /// An automation lane; `target` reads like `trackMix/<track id>/volume`.
-    Automation { lane_id: String, target: String },
+    Automation {
+        lane_id: AutomationLaneId,
+        target: String,
+    },
 }
 
 /// The channel that hosts a device.
@@ -143,7 +148,7 @@ pub enum ChangeSubject {
 #[ts(rename_all_fields = "camelCase")]
 pub enum DeviceOwner {
     /// A timeline track.
-    Track { track_id: String },
+    Track { track_id: TrackId },
     /// A group or return bus.
     Bus { bus_id: String },
     /// The master channel.
@@ -188,7 +193,7 @@ pub struct NoteValue {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeGroup {
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     pub range: TickRange,
     /// Indices into `SongDiff::changes`.
     pub changes: Vec<usize>,
@@ -201,7 +206,12 @@ pub struct ChangeGroup {
 ///
 /// Ticks of `from` are converted to the PPQ of `to`. Only the song is
 /// compared; recording records and work state are not.
-pub fn diff_songs(from: &CreativeSession, to: &CreativeSession) -> SongDiff {
+///
+/// # Errors
+///
+/// Returns an error when the timebase of `to` cannot express a musical
+/// position of the diff.
+pub fn diff_songs(from: &CreativeSession, to: &CreativeSession) -> Result<SongDiff, DomainError> {
     let ppq = to.arrangement.timebase.ppq;
     let from_ppq = from.arrangement.timebase.ppq;
     let from = if from_ppq == ppq {
@@ -210,22 +220,22 @@ pub fn diff_songs(from: &CreativeSession, to: &CreativeSession) -> SongDiff {
         Cow::Owned(rescaled(from, ppq))
     };
     let mut differ = Differ::new(&from, from_ppq, to);
-    differ.project();
-    differ.timebase();
-    differ.regions();
-    differ.harmony();
-    differ.tracks();
-    differ.devices();
-    differ.buses();
-    differ.sends();
-    differ.midi_clips();
-    differ.audio_clips();
-    differ.automation();
-    SongDiff {
+    differ.project()?;
+    differ.timebase()?;
+    differ.regions()?;
+    differ.harmony()?;
+    differ.tracks()?;
+    differ.devices()?;
+    differ.buses()?;
+    differ.sends()?;
+    differ.midi_clips()?;
+    differ.audio_clips()?;
+    differ.automation()?;
+    Ok(SongDiff {
         ppq,
-        groups: differ.groups(),
+        groups: differ.groups()?,
         changes: differ.changes,
-    }
+    })
 }
 
 /// Returns the tick where the Entire Arrangement ends.
@@ -460,7 +470,7 @@ fn modified_fields<T: Serialize>(from: &T, to: &T, skip: &[&str]) -> Vec<FieldCh
 /// An instrument or effect seen through the fields the diff compares.
 #[derive(Clone, Copy)]
 struct DeviceView<'a> {
-    id: &'a str,
+    id: &'a DeviceId,
     name: &'a str,
     bypassed: bool,
     kind: &'static str,
@@ -632,7 +642,7 @@ fn describe_target(target: &AutomationTarget) -> String {
     }
 }
 
-fn subject_track(subject: &ChangeSubject) -> Option<&str> {
+fn subject_track(subject: &ChangeSubject) -> Option<&TrackId> {
     match subject {
         ChangeSubject::Track { track_id, .. }
         | ChangeSubject::Device {
@@ -648,22 +658,18 @@ fn subject_track(subject: &ChangeSubject) -> Option<&str> {
 }
 
 /// Returns the start of the bar holding `tick`, or of the next bar.
-fn bar_boundary(timebase: &ProjectTimebase, tick: u64, next: bool) -> u64 {
+fn bar_boundary(timebase: &ProjectTimebase, tick: u64, next: bool) -> Result<u64, DomainError> {
     let bar = timebase
-        .tick_to_musical_position(TimelineTick(tick))
+        .tick_to_musical_position(TimelineTick(tick))?
         .bar
         .saturating_add(u32::from(next));
-    let position = MusicalPosition::new(bar, 1, MusicalFraction::default())
-        .expect("the first beat of a bar is a valid position");
-    timebase
-        .musical_position_to_tick(position)
-        .expect("a bar start of a validated timebase is representable")
-        .0
+    let position = MusicalPosition::new(bar, 1, MusicalFraction::default())?;
+    Ok(timebase.musical_position_to_tick(position)?.0)
 }
 
 /// MIDI clips of one track whose notes and events are matched together.
 struct Collection<'a> {
-    track_id: &'a str,
+    track_id: &'a TrackId,
     from: Vec<&'a MidiClip>,
     to: Vec<&'a MidiClip>,
     /// Whether positions are measured from the clip start, which holds for
@@ -825,7 +831,7 @@ fn note_changes(collection: &Collection, ppq: u32) -> Vec<Found> {
         let values = || before.into_iter().chain(after).map(|note| note.value);
         Found {
             subject: ChangeSubject::Note {
-                track_id: collection.track_id.to_owned(),
+                track_id: (*collection.track_id).clone(),
                 before: before.map(|note| note.value),
                 after: after.map(|note| note.value),
             },
@@ -947,7 +953,7 @@ fn event_changes(collection: &Collection) -> Vec<Found> {
     added.sort_by_key(|event| event.absolute);
     let found = |event: TimedEvent, kind| Found {
         subject: ChangeSubject::MidiEvent {
-            track_id: collection.track_id.to_owned(),
+            track_id: (*collection.track_id).clone(),
             tick: event.absolute,
             event: event.name.to_owned(),
         },
@@ -975,16 +981,16 @@ struct Differ<'a> {
     tracks: Pairing<'a, Track>,
     buses: Pairing<'a, MixBus>,
     /// Id of each `from` track that has a counterpart, mapped to the counterpart's id.
-    track_ids: HashMap<&'a str, &'a str>,
-    from_extents: HashMap<&'a str, Span>,
-    to_extents: HashMap<&'a str, Span>,
+    track_ids: HashMap<&'a TrackId, &'a TrackId>,
+    from_extents: HashMap<&'a TrackId, Span>,
+    to_extents: HashMap<&'a TrackId, Span>,
     changes: Vec<Change>,
 }
 
 impl<'a> Differ<'a> {
     fn new(from: &'a CreativeSession, from_ppq: u32, to: &'a CreativeSession) -> Self {
         let tracks = Pairing::new(&from.arrangement.tracks, &to.arrangement.tracks)
-            .by(|track| track.id.as_str())
+            .by(|track| &track.id)
             .by_unique(|track| (track.name.as_str(), track.kind as u8));
         let buses = Pairing::new(&from.arrangement.mixer.buses, &to.arrangement.mixer.buses)
             .by(|bus| bus.id.as_str())
@@ -992,7 +998,7 @@ impl<'a> Differ<'a> {
         let track_ids = tracks
             .pairs
             .iter()
-            .map(|(from, to)| (from.id.as_str(), to.id.as_str()))
+            .map(|(from, to)| (&from.id, &to.id))
             .collect();
         Self {
             from,
@@ -1013,7 +1019,7 @@ impl<'a> Differ<'a> {
     }
 
     /// Id that identifies the track of a `from` item in the changes.
-    fn track_id(&self, from_track_id: &'a str) -> &'a str {
+    fn track_id(&self, from_track_id: &'a TrackId) -> &'a TrackId {
         self.track_ids
             .get(from_track_id)
             .copied()
@@ -1023,7 +1029,7 @@ impl<'a> Differ<'a> {
     /// Aligns a span to bars of the `to` timebase.
     ///
     /// The end is cut at the song end unless the span starts at or after it.
-    fn align(&self, (start, end): Span) -> TickRange {
+    fn align(&self, (start, end): Span) -> Result<TickRange, DomainError> {
         let timebase = &self.to.arrangement.timebase;
         let end = if start < self.song_end {
             end.min(self.song_end)
@@ -1031,13 +1037,13 @@ impl<'a> Differ<'a> {
             end
         };
         let last_tick = end.max(start.saturating_add(1)) - 1;
-        TickRange {
-            start_tick: bar_boundary(timebase, start, false),
-            end_tick: bar_boundary(timebase, last_tick, true),
-        }
+        Ok(TickRange {
+            start_tick: bar_boundary(timebase, start, false)?,
+            end_tick: bar_boundary(timebase, last_tick, true)?,
+        })
     }
 
-    fn record(&mut self, found: impl IntoIterator<Item = Found>) {
+    fn record(&mut self, found: impl IntoIterator<Item = Found>) -> Result<(), DomainError> {
         for Found {
             subject,
             kind,
@@ -1045,7 +1051,7 @@ impl<'a> Differ<'a> {
             span,
         } in found
         {
-            let range = self.align(span);
+            let range = self.align(span)?;
             self.changes.push(Change {
                 subject,
                 kind,
@@ -1053,9 +1059,10 @@ impl<'a> Differ<'a> {
                 range,
             });
         }
+        Ok(())
     }
 
-    fn project(&mut self) {
+    fn project(&mut self) -> Result<(), DomainError> {
         let (from, to) = (self.from, self.to);
         let mut fields = Vec::new();
         push_field(
@@ -1095,11 +1102,12 @@ impl<'a> Differ<'a> {
                 kind: ChangeKind::Modified,
                 fields,
                 span: self.whole(),
-            }]);
+            }])?;
         }
+        Ok(())
     }
 
-    fn timebase(&mut self) {
+    fn timebase(&mut self) -> Result<(), DomainError> {
         let before = &self.from.arrangement.timebase;
         let after = &self.to.arrangement.timebase;
         let mut fields = Vec::new();
@@ -1117,7 +1125,7 @@ impl<'a> Differ<'a> {
             &after.time_signature_changes,
         );
         if fields.is_empty() {
-            return;
+            return Ok(());
         }
         let span_for = |changed: &[u64], after_ticks: Vec<u64>| -> Option<Span> {
             let (&first, &last) = (changed.iter().min()?, changed.iter().max()?);
@@ -1159,10 +1167,10 @@ impl<'a> Differ<'a> {
             kind: ChangeKind::Modified,
             fields,
             span,
-        }]);
+        }])
     }
 
-    fn regions(&mut self) {
+    fn regions(&mut self) -> Result<(), DomainError> {
         let (from, to) = (&self.from.arrangement, &self.to.arrangement);
         let pairing = Pairing::new(&from.regions, &to.regions)
             .by(|region| region.id.as_str())
@@ -1176,10 +1184,10 @@ impl<'a> Differ<'a> {
             |from, to| modified_fields(from, to, &["id"]),
             span_of(|region: &TimelineRegion| (region.start_tick.0, region.end_tick.0)),
         );
-        self.record(found);
+        self.record(found)
     }
 
-    fn harmony(&mut self) {
+    fn harmony(&mut self) -> Result<(), DomainError> {
         let (from, to) = (&self.from.arrangement, &self.to.arrangement);
         let pairing =
             Pairing::new(&from.harmony_events, &to.harmony_events).by(|event| event.start_tick.0);
@@ -1191,13 +1199,13 @@ impl<'a> Differ<'a> {
             |from, to| modified_fields(from, to, &["id"]),
             span_of(|event: &HarmonyEvent| (event.start_tick.0, event.end_tick.0)),
         );
-        self.record(found);
+        self.record(found)
     }
 
     /// Span of the clips of a track in either revision, or the whole song when it has none.
     fn track_span(&self, from: Option<&Track>, to: Option<&Track>) -> Span {
-        let extent = |track: Option<&Track>, extents: &HashMap<&str, Span>| {
-            track.and_then(|track| extents.get(track.id.as_str()).copied())
+        let extent = |track: Option<&Track>, extents: &HashMap<&TrackId, Span>| {
+            track.and_then(|track| extents.get(&track.id).copied())
         };
         cover(
             [
@@ -1210,7 +1218,7 @@ impl<'a> Differ<'a> {
         .unwrap_or_else(|| self.whole())
     }
 
-    fn tracks(&mut self) {
+    fn tracks(&mut self) -> Result<(), DomainError> {
         let found = classify(
             &self.tracks,
             |track| ChangeSubject::Track {
@@ -1220,10 +1228,10 @@ impl<'a> Differ<'a> {
             |from, to| modified_fields(from, to, &["id", "instrument", "effects"]),
             |from, to| self.track_span(from, to),
         );
-        self.record(found);
+        self.record(found)
     }
 
-    fn devices(&mut self) {
+    fn devices(&mut self) -> Result<(), DomainError> {
         let mut found = Vec::new();
         let (from, to) = (&self.from.arrangement, &self.to.arrangement);
         let mut chains = Vec::new();
@@ -1262,17 +1270,17 @@ impl<'a> Differ<'a> {
                 &pairing,
                 |device| ChangeSubject::Device {
                     owner: owner.clone(),
-                    device_id: device.id.to_owned(),
+                    device_id: (*device.id).clone(),
                     name: device.name.to_owned(),
                 },
                 device_fields,
                 |_, _| *span,
             ));
         }
-        self.record(found);
+        self.record(found)
     }
 
-    fn buses(&mut self) {
+    fn buses(&mut self) -> Result<(), DomainError> {
         let whole = self.whole();
         let found = classify(
             &self.buses,
@@ -1283,12 +1291,12 @@ impl<'a> Differ<'a> {
             |from, to| modified_fields(from, to, &["id", "effects"]),
             |_, _| whole,
         );
-        self.record(found);
+        self.record(found)
     }
 
-    fn sends(&mut self) {
+    fn sends(&mut self) -> Result<(), DomainError> {
         let (from, to) = (&self.from.arrangement.mixer, &self.to.arrangement.mixer);
-        let sends = Pairing::new(&from.sends, &to.sends).by(|send| send.id.as_str());
+        let sends = Pairing::new(&from.sends, &to.sends).by(|send| &send.id);
         let whole = self.whole();
         let mut found = classify(
             &sends,
@@ -1299,7 +1307,7 @@ impl<'a> Differ<'a> {
             |_, _| whole,
         );
         let sidechains =
-            Pairing::new(&from.sidechain_sends, &to.sidechain_sends).by(|send| send.id.as_str());
+            Pairing::new(&from.sidechain_sends, &to.sidechain_sends).by(|send| &send.id);
         found.extend(classify(
             &sidechains,
             |send| ChangeSubject::Sidechain {
@@ -1308,16 +1316,16 @@ impl<'a> Differ<'a> {
             |from, to| modified_fields(from, to, &["id"]),
             |_, _| whole,
         ));
-        self.record(found);
+        self.record(found)
     }
 
-    fn midi_clips(&mut self) {
+    fn midi_clips(&mut self) -> Result<(), DomainError> {
         let (from, to) = (&self.from.arrangement, &self.to.arrangement);
-        let clips = Pairing::new(&from.midi_clips, &to.midi_clips).by(|clip| clip.id.as_str());
+        let clips = Pairing::new(&from.midi_clips, &to.midi_clips).by(|clip| &clip.id);
         let mut found = classify(
             &clips,
             |clip| ChangeSubject::MidiClip {
-                track_id: self.track_id(&clip.track_id).to_owned(),
+                track_id: self.track_id(&clip.track_id).clone(),
                 clip_id: clip.id.clone(),
                 name: clip.name.clone(),
             },
@@ -1331,7 +1339,10 @@ impl<'a> Differ<'a> {
                     "recordingTakeId",
                 ];
                 let mut before = fields_of(from, &skip);
-                before.insert("trackId".to_owned(), self.track_id(&from.track_id).into());
+                before.insert(
+                    "trackId".to_owned(),
+                    Value::String(self.track_id(&from.track_id).to_string()),
+                );
                 changed_fields(&before, &fields_of(to, &skip))
             },
             span_of(|clip: &MidiClip| {
@@ -1342,7 +1353,7 @@ impl<'a> Differ<'a> {
             }),
         );
 
-        let mut unmatched: BTreeMap<&str, (Vec<&MidiClip>, Vec<&MidiClip>)> = BTreeMap::new();
+        let mut unmatched: BTreeMap<&TrackId, (Vec<&MidiClip>, Vec<&MidiClip>)> = BTreeMap::new();
         for &clip in &clips.removed {
             unmatched
                 .entry(self.track_id(&clip.track_id))
@@ -1351,14 +1362,10 @@ impl<'a> Differ<'a> {
                 .push(clip);
         }
         for &clip in &clips.added {
-            unmatched
-                .entry(clip.track_id.as_str())
-                .or_default()
-                .1
-                .push(clip);
+            unmatched.entry(&clip.track_id).or_default().1.push(clip);
         }
         let paired = clips.pairs.iter().map(|&(from, to)| Collection {
-            track_id: to.track_id.as_str(),
+            track_id: &to.track_id,
             from: vec![from],
             to: vec![to],
             relative: true,
@@ -1376,12 +1383,12 @@ impl<'a> Differ<'a> {
             found.extend(note_changes(&collection, ppq));
             found.extend(event_changes(&collection));
         }
-        self.record(found);
+        self.record(found)
     }
 
-    fn audio_clips(&mut self) {
+    fn audio_clips(&mut self) -> Result<(), DomainError> {
         let (from, to) = (&self.from.arrangement, &self.to.arrangement);
-        let clips = Pairing::new(&from.audio_clips, &to.audio_clips).by(|clip| clip.id.as_str());
+        let clips = Pairing::new(&from.audio_clips, &to.audio_clips).by(|clip| &clip.id);
         let span = |clip: &AudioClip, timebase: &ProjectTimebase| {
             let start = clip.start_tick.0;
             (start, audio_clip_end_tick(timebase, clip).max(start))
@@ -1389,13 +1396,16 @@ impl<'a> Differ<'a> {
         let found = classify(
             &clips,
             |clip| ChangeSubject::AudioClip {
-                track_id: self.track_id(&clip.track_id).to_owned(),
+                track_id: self.track_id(&clip.track_id).clone(),
                 clip_id: clip.id.clone(),
                 name: clip.name.clone(),
             },
             |from, to| {
                 let mut before = fields_of(from, &["id"]);
-                before.insert("trackId".to_owned(), self.track_id(&from.track_id).into());
+                before.insert(
+                    "trackId".to_owned(),
+                    Value::String(self.track_id(&from.track_id).to_string()),
+                );
                 changed_fields(&before, &fields_of(to, &["id"]))
             },
             |before, after| {
@@ -1408,13 +1418,12 @@ impl<'a> Differ<'a> {
                 .expect("a change has an item on at least one side")
             },
         );
-        self.record(found);
+        self.record(found)
     }
 
-    fn automation(&mut self) {
+    fn automation(&mut self) -> Result<(), DomainError> {
         let (from, to) = (&self.from.arrangement, &self.to.arrangement);
-        let lanes =
-            Pairing::new(&from.automation_lanes, &to.automation_lanes).by(|lane| lane.id.as_str());
+        let lanes = Pairing::new(&from.automation_lanes, &to.automation_lanes).by(|lane| &lane.id);
         let found = classify(
             &lanes,
             |lane| ChangeSubject::Automation {
@@ -1424,14 +1433,14 @@ impl<'a> Differ<'a> {
             |from, to| changed_fields(&lane_fields(from), &lane_fields(to)),
             |from, to| lane_span(from, to).unwrap_or_else(|| self.whole()),
         );
-        self.record(found);
+        self.record(found)
     }
 
     /// Arranges the changes into rows: nearby note, event, and clip changes of
     /// one track share a row, every other change has its own.
-    fn groups(&self) -> Vec<ChangeGroup> {
+    fn groups(&self) -> Result<Vec<ChangeGroup>, DomainError> {
         let timebase = &self.to.arrangement.timebase;
-        let mut by_track: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        let mut by_track: BTreeMap<&TrackId, Vec<usize>> = BTreeMap::new();
         let mut groups = Vec::new();
         for (index, change) in self.changes.iter().enumerate() {
             match (&change.subject, subject_track(&change.subject)) {
@@ -1451,7 +1460,7 @@ impl<'a> Differ<'a> {
             for index in indices {
                 let range = self.changes[index].range;
                 if !cluster.is_empty()
-                    && range.start_tick > bar_boundary(timebase, cluster_end, true)
+                    && range.start_tick > bar_boundary(timebase, cluster_end, true)?
                 {
                     groups.push(self.group(std::mem::take(&mut cluster)));
                 }
@@ -1466,23 +1475,23 @@ impl<'a> Differ<'a> {
                 groups.push(self.group(cluster));
             }
         }
-        let order: HashMap<&str, usize> = self
+        let order: HashMap<&TrackId, usize> = self
             .to
             .arrangement
             .tracks
             .iter()
             .chain(self.tracks.removed.iter().copied())
             .enumerate()
-            .map(|(order, track)| (track.id.as_str(), order))
+            .map(|(order, track)| (&track.id, order))
             .collect();
         groups.sort_by_key(|group| {
             let rank = group
                 .track_id
-                .as_deref()
+                .as_ref()
                 .map_or(0, |id| order.get(id).map_or(usize::MAX, |&order| order + 1));
             (group.range.start_tick, rank, group.changes[0])
         });
-        groups
+        Ok(groups)
     }
 
     fn group(&self, mut indices: Vec<usize>) -> ChangeGroup {
@@ -1497,7 +1506,7 @@ impl<'a> Differ<'a> {
                 .count()
         };
         ChangeGroup {
-            track_id: subject_track(&changes[0].subject).map(str::to_owned),
+            track_id: subject_track(&changes[0].subject).cloned(),
             range: TickRange {
                 start_tick: changes
                     .iter()
@@ -1515,21 +1524,21 @@ impl<'a> Differ<'a> {
 }
 
 /// Union of the spans of the MIDI and audio clips of each track.
-fn clip_extents(session: &CreativeSession) -> HashMap<&str, Span> {
+fn clip_extents(session: &CreativeSession) -> HashMap<&TrackId, Span> {
     let arrangement = &session.arrangement;
     let midi = arrangement.midi_clips.iter().map(|clip| {
         let start = clip.start_tick.0;
         (
-            clip.track_id.as_str(),
+            &clip.track_id,
             (start, start.saturating_add(clip.duration_ticks)),
         )
     });
     let audio = arrangement.audio_clips.iter().map(|clip| {
         let start = clip.start_tick.0;
         let end = audio_clip_end_tick(&arrangement.timebase, clip).max(start);
-        (clip.track_id.as_str(), (start, end))
+        (&clip.track_id, (start, end))
     });
-    let mut extents: HashMap<&str, Span> = HashMap::new();
+    let mut extents: HashMap<&TrackId, Span> = HashMap::new();
     for (track_id, span) in midi.chain(audio) {
         let extent = extents.entry(track_id).or_insert(span);
         *extent = cover([*extent, span]).expect("two spans have a cover");
@@ -1545,9 +1554,14 @@ mod tests {
         MixBusKind, PanLaw, TrackMixParameter,
     };
     use crate::domain::timeline::TempoChange;
+    use crate::test_support::{automation_lane_id, clip_id, device_id, track_id};
 
     const BAR: u64 = 3840;
     const LEAD: &str = "track:lead";
+
+    fn diff_songs(from: &CreativeSession, to: &CreativeSession) -> SongDiff {
+        super::diff_songs(from, to).unwrap()
+    }
 
     fn note(pitch: u8, start: u64, duration: u64, velocity: u8) -> MidiNote {
         MidiNote {
@@ -1563,9 +1577,9 @@ mod tests {
 
     fn clip(id: &str, track: &str, start: u64, duration: u64, notes: Vec<MidiNote>) -> MidiClip {
         MidiClip {
-            id: id.into(),
+            id: clip_id(id),
             name: id.into(),
-            track_id: track.into(),
+            track_id: track_id(track),
             asset_id: None,
             start_tick: TimelineTick(start),
             duration_ticks: duration,
@@ -1584,7 +1598,7 @@ mod tests {
         let arrangement = &mut session.arrangement;
         arrangement
             .tracks
-            .push(Track::instrument(LEAD.into(), "Lead".into()));
+            .push(Track::instrument(track_id(LEAD), "Lead".into()));
         arrangement
             .midi_clips
             .push(clip("clip:lead", LEAD, 0, 4 * BAR, Vec::new()));
@@ -1661,7 +1675,7 @@ mod tests {
         song.project_name = Some("Song".into());
         song.arrangement.mixer.buses.push(bus("bus:reverb", -6.0));
         song.arrangement.automation_lanes.push(AutomationLane {
-            id: "lane:gain".into(),
+            id: automation_lane_id("lane:gain"),
             target: AutomationTarget::MasterGain,
             interpolation: AutomationInterpolation::Linear,
             points: vec![AutomationPoint {
@@ -1794,8 +1808,8 @@ mod tests {
         assert_eq!(
             diff.changes[0].subject,
             ChangeSubject::MidiClip {
-                track_id: LEAD.into(),
-                clip_id: "clip:lead".into(),
+                track_id: track_id(LEAD),
+                clip_id: clip_id("clip:lead"),
                 name: "clip:lead".into(),
             }
         );
@@ -1846,7 +1860,7 @@ mod tests {
         assert_eq!(
             notes[0].subject,
             ChangeSubject::Note {
-                track_id: LEAD.into(),
+                track_id: track_id(LEAD),
                 before: Some(value),
                 after: Some(NoteValue {
                     velocity: 90,
@@ -1889,7 +1903,7 @@ mod tests {
             .map(|change| (change.kind, &change.subject))
             .collect();
         let event = |tick, name: &str| ChangeSubject::MidiEvent {
-            track_id: LEAD.into(),
+            track_id: track_id(LEAD),
             tick,
             event: name.into(),
         };
@@ -1946,9 +1960,9 @@ mod tests {
         // Arrange
         let from = with_notes(vec![note(60, 0, 480, 100)]);
         let mut to = from.clone();
-        to.arrangement.tracks[0].id = "track:renamed".into();
+        to.arrangement.tracks[0].id = track_id("track:renamed");
         to.arrangement.tracks[0].gain_db = -6.0;
-        to.arrangement.midi_clips[0].track_id = "track:renamed".into();
+        to.arrangement.midi_clips[0].track_id = track_id("track:renamed");
 
         // Act
         let diff = diff_songs(&from, &to);
@@ -1958,7 +1972,7 @@ mod tests {
         assert_eq!(
             diff.changes[0].subject,
             ChangeSubject::Track {
-                track_id: "track:renamed".into(),
+                track_id: track_id("track:renamed"),
                 name: "Lead".into(),
             }
         );
@@ -1971,7 +1985,7 @@ mod tests {
         // Arrange
         let effect = |id: &str, state: Option<&str>| {
             let mut effect =
-                EffectDevice::new(id.into(), "Delay".into(), "C:/Delay.vst3".into()).unwrap();
+                EffectDevice::new(device_id(id), "Delay".into(), "C:/Delay.vst3".into()).unwrap();
             effect.as_vst3_mut().unwrap().state_data = state.map(Into::into);
             effect
         };
@@ -1990,9 +2004,9 @@ mod tests {
             change.subject,
             ChangeSubject::Device {
                 owner: DeviceOwner::Track {
-                    track_id: LEAD.into()
+                    track_id: track_id(LEAD)
                 },
-                device_id: "device:new".into(),
+                device_id: device_id("device:new"),
                 name: "Delay".into(),
             }
         );
@@ -2007,7 +2021,7 @@ mod tests {
 
         let utility = |gain_db: f64| {
             let mut effect = EffectDevice::internal(
-                "device:util".into(),
+                device_id("device:util"),
                 "Utility".into(),
                 crate::InternalEffect::new(crate::InternalEffectType::Utility),
             )
@@ -2150,9 +2164,9 @@ mod tests {
             value,
         };
         let lane = |middle: f64| AutomationLane {
-            id: "lane:volume".into(),
+            id: automation_lane_id("lane:volume"),
             target: AutomationTarget::TrackMix {
-                track_id: LEAD.into(),
+                track_id: track_id(LEAD),
                 parameter: TrackMixParameter::Volume,
             },
             interpolation: AutomationInterpolation::Linear,
@@ -2171,7 +2185,7 @@ mod tests {
         assert_eq!(
             diff.changes[0].subject,
             ChangeSubject::Automation {
-                lane_id: "lane:volume".into(),
+                lane_id: automation_lane_id("lane:volume"),
                 target: format!("trackMix/{LEAD}/volume"),
             }
         );
@@ -2193,7 +2207,7 @@ mod tests {
         to.arrangement.mixer.buses.push(bus("bus:reverb", -6.0));
         to.arrangement
             .tracks
-            .push(Track::instrument("track:bass".into(), "Bass".into()));
+            .push(Track::instrument(track_id("track:bass"), "Bass".into()));
         to.arrangement.midi_clips.push(clip(
             "clip:bass",
             "track:bass",
@@ -2243,7 +2257,7 @@ mod tests {
             .iter()
             .map(|group| {
                 (
-                    group.track_id.as_deref(),
+                    group.track_id.as_ref().map(TrackId::as_str),
                     (group.range.start_tick, group.range.end_tick),
                     (group.notes_added, group.notes_removed, group.notes_modified),
                     group.changes.len(),

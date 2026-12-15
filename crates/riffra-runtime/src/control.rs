@@ -99,14 +99,18 @@ impl ControlServer {
         })
     }
 
-    pub(crate) fn shutdown(mut self) {
+    /// Stops the listener and registry entry. Returns whether the listener
+    /// thread stopped before its shutdown deadline.
+    pub(crate) fn shutdown(mut self) -> bool {
         self.stop.store(true, Ordering::Release);
         let _ = transport::connect(&self.endpoint);
+        let mut stopped = true;
         if let Some(thread) = self.thread.take() {
             let deadline = Instant::now() + THREAD_SHUTDOWN_TIMEOUT;
             while !thread.is_finished() {
                 if Instant::now() >= deadline {
                     tracing::warn!("local Host control listener did not stop before shutdown");
+                    stopped = false;
                     break;
                 }
                 thread::sleep(Duration::from_millis(10));
@@ -117,6 +121,7 @@ impl ControlServer {
         }
         let _ = remove_endpoint_if_matches(&self.data_root, &self.instance_id);
         let _ = self.registry.unregister(&self.instance_id);
+        stopped
     }
 }
 
@@ -265,10 +270,18 @@ fn handle_event_client(
     stream: &mut Box<dyn transport::ReadWrite>,
 ) {
     while let Ok(frame) = subscription.recv() {
-        if let Err(error) = transport::write_frame(&mut **stream, &frame) {
-            if matches!(error, transport::TransportError::FrameTooLarge { .. }) {
-                tracing::warn!(event = %frame.event, error = %error, "Host event could not be delivered");
-            }
+        let Err(error) = transport::write_frame(&mut **stream, &frame) else {
+            continue;
+        };
+        if !matches!(error, transport::TransportError::FrameTooLarge { .. }) {
+            return;
+        }
+        tracing::warn!(event = %frame.event, error = %error, "Host event could not be delivered");
+        let resync = riffra_control::HostEventFrame::new(
+            "state-resync-required",
+            serde_json::json!({"reason": "eventTooLarge", "event": frame.event}),
+        );
+        if transport::write_frame(&mut **stream, &resync).is_err() {
             return;
         }
     }

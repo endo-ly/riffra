@@ -1,0 +1,6179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RiffraContracts",
+  "x-riffra-roots": [
+    {
+      "name": "SidecarCommandEnvelope",
+      "group": "sidecar"
+    },
+    {
+      "name": "SidecarCommand",
+      "group": "sidecar"
+    },
+    {
+      "name": "SidecarMessage",
+      "group": "sidecar"
+    },
+    {
+      "name": "RenderMessage",
+      "group": "sidecar"
+    },
+    {
+      "name": "OfflineRenderEnvelope",
+      "group": "sidecar"
+    },
+    {
+      "name": "ProbeMessage",
+      "group": "sidecar"
+    },
+    {
+      "name": "PluginScanMessage",
+      "group": "sidecar"
+    },
+    {
+      "name": "TimelineSnapshot",
+      "group": "execution"
+    },
+    {
+      "name": "ExecutionGraph",
+      "group": "execution"
+    },
+    {
+      "name": "OfflineRenderRequest",
+      "group": "execution"
+    },
+    {
+      "name": "GraphPluginState",
+      "group": "execution"
+    },
+    {
+      "name": "RigProjection",
+      "group": "execution"
+    }
+  ],
+  "$defs": {
+    "AudioAccessMode": {
+      "type": "string",
+      "enum": [
+        "shared",
+        "exclusive",
+        "driverManaged"
+      ],
+      "description": "Access mode exposed by a native audio driver."
+    },
+    "AudioCallbackWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "durationMs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "callbackCount": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "overruns": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "averageCallbackDurationUs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "maximumCallbackDurationUs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "durationMs",
+        "callbackCount",
+        "overruns",
+        "averageCallbackDurationUs",
+        "maximumCallbackDurationUs"
+      ],
+      "description": "Callback timings from the most recently completed audio-clock window."
+    },
+    "AudioChannelInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "name"
+      ],
+      "description": "A channel exposed by an audio device probe."
+    },
+    "AudioDeviceInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AudioChannelInfo"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "channels"
+      ],
+      "description": "An audio device and the channels exposed by its probe."
+    },
+    "AudioDevicePairing": {
+      "type": "string",
+      "enum": [
+        "independent",
+        "sameDevice"
+      ],
+      "description": "Whether input and output devices are selected independently or as a pair."
+    },
+    "AudioDiagnosticsRealtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "callbackCount": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "callbackOverruns": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "window": {
+          "$ref": "#/$defs/AudioCallbackWindow"
+        }
+      },
+      "required": [
+        "callbackCount",
+        "callbackOverruns",
+        "window"
+      ],
+      "description": "Realtime callback values included in a stable audio diagnostic snapshot."
+    },
+    "AudioDriverInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "accessMode": {
+          "$ref": "#/$defs/AudioAccessMode"
+        },
+        "devicePairing": {
+          "$ref": "#/$defs/AudioDevicePairing"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AudioDeviceInfo"
+          }
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AudioDeviceInfo"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "accessMode",
+        "devicePairing",
+        "inputs",
+        "outputs"
+      ],
+      "description": "A native audio driver and its available devices."
+    },
+    "AudioTrackLoad": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trackId": {
+          "$ref": "#/$defs/TrackId"
+        },
+        "averageProcessingUs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "maximumProcessingUs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "trackId",
+        "averageProcessingUs",
+        "maximumProcessingUs"
+      ],
+      "description": "Processing timings of one track in the most recently completed window."
+    },
+    "AutomationInterpolation": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "linear",
+            "step"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "linearAmplitude": {
+              "type": "object",
+              "properties": {
+                "durationSeconds": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "durationSeconds"
+              ]
+            }
+          },
+          "required": [
+            "linearAmplitude"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Evaluation between adjacent points in musical time."
+    },
+    "AutomationTarget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trackId": {
+              "$ref": "#/$defs/TrackId"
+            },
+            "parameter": {
+              "$ref": "#/$defs/TrackMixParameter"
+            },
+            "kind": {
+              "type": "string",
+              "const": "trackMix"
+            }
+          },
+          "required": [
+            "kind",
+            "trackId",
+            "parameter"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "busId": {
+              "type": "string"
+            },
+            "parameter": {
+              "$ref": "#/$defs/BusMixParameter"
+            },
+            "kind": {
+              "type": "string",
+              "const": "busMix"
+            }
+          },
+          "required": [
+            "kind",
+            "busId",
+            "parameter"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "masterGain"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sendId": {
+              "$ref": "#/$defs/SendId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "sendLevel"
+            }
+          },
+          "required": [
+            "kind",
+            "sendId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sidechainSendId": {
+              "$ref": "#/$defs/SidechainSendId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "sidechainSendLevel"
+            }
+          },
+          "required": [
+            "kind",
+            "sidechainSendId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "parameterId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "deviceParameter"
+            }
+          },
+          "required": [
+            "kind",
+            "deviceId",
+            "parameterId"
+          ]
+        }
+      ],
+      "description": "Stable identity of a parameter controlled by a timeline lane."
+    },
+    "BusAudioMeter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "busId": {
+          "type": "string"
+        },
+        "peakLeft": {
+          "type": "number",
+          "format": "double"
+        },
+        "peakRight": {
+          "type": "number",
+          "format": "double"
+        },
+        "rmsLeft": {
+          "type": "number",
+          "format": "double"
+        },
+        "rmsRight": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "busId",
+        "peakLeft",
+        "peakRight",
+        "rmsLeft",
+        "rmsRight"
+      ],
+      "description": "Post-effect and post-fader stereo meter of a Group or Return."
+    },
+    "BusMixParameter": {
+      "type": "string",
+      "enum": [
+        "gain",
+        "pan"
+      ],
+      "description": "A Bus fader parameter controlled on the Arrangement timeline."
+    },
+    "CaptureTarget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/TrackId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "track"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "type": "string",
+              "const": "bus"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "master"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "A post-processing output observed during an offline render."
+    },
+    "ClipId": {
+      "type": "string",
+      "description": "Stable identifier of an Audio Clip or MIDI Clip."
+    },
+    "CompressorMode": {
+      "type": "string",
+      "enum": [
+        "clean",
+        "character"
+      ],
+      "description": "Detection and gain law of the native compressor."
+    },
+    "DeviceId": {
+      "type": "string",
+      "description": "Stable identifier of an effect device or instrument device."
+    },
+    "EditorWindowAnchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "y": {
+          "type": "integer",
+          "format": "int32"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "description": "Screen point in physical pixels that a native plugin editor window centers on."
+    },
+    "EffectOwner": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/TrackId"
+            },
+            "kind": {
+              "type": "string",
+              "const": "track"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "bus"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "master"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Canonical owner of an ordered effect chain."
+    },
+    "ExecutionGraph": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mixdown": {
+          "$ref": "#/$defs/GraphMixdown"
+        },
+        "timebase": {
+          "$ref": "#/$defs/ProjectTimebase"
+        },
+        "loopRange": {
+          "$ref": "#/$defs/GraphLoopRange"
+        },
+        "punchRange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GraphTickRange"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "metronomeEnabled": {
+          "type": "boolean"
+        },
+        "metronomeSound": {
+          "$ref": "#/$defs/MetronomeSound"
+        },
+        "masterGainDb": {
+          "type": "number",
+          "format": "double"
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphTrack"
+          }
+        },
+        "mixer": {
+          "$ref": "#/$defs/GraphMixer"
+        },
+        "automation": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphAutomationLane"
+          }
+        }
+      },
+      "required": [
+        "mixdown",
+        "timebase",
+        "loopRange",
+        "punchRange",
+        "metronomeEnabled",
+        "metronomeSound",
+        "masterGainDb",
+        "tracks",
+        "mixer",
+        "automation"
+      ],
+      "description": "Executable timeline state shared by live playback and offline rendering."
+    },
+    "GraphAudioClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ClipId"
+        },
+        "path": {
+          "type": "string"
+        },
+        "sourceSampleRate": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sourceStartFrame": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sourceEndFrame": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "durationFrames": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "durationSampleRate": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "startTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fadeInFrames": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fadeOutFrames": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fadeShape": {
+          "$ref": "#/$defs/GraphFadeShape"
+        },
+        "gainDb": {
+          "type": "number",
+          "format": "double"
+        },
+        "pan": {
+          "type": "number",
+          "format": "double"
+        },
+        "takeVariant": {
+          "$ref": "#/$defs/GraphTakeVariant"
+        },
+        "loopEnabled": {
+          "type": "boolean"
+        },
+        "muted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "sourceSampleRate",
+        "sourceStartFrame",
+        "sourceEndFrame",
+        "durationFrames",
+        "durationSampleRate",
+        "startTick",
+        "fadeInFrames",
+        "fadeOutFrames",
+        "fadeShape",
+        "gainDb",
+        "pan",
+        "takeVariant",
+        "loopEnabled",
+        "muted"
+      ]
+    },
+    "GraphAudioInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "channelIndex": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "channelIndex"
+      ]
+    },
+    "GraphAutomationLane": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/AutomationTarget"
+        },
+        "interpolation": {
+          "$ref": "#/$defs/AutomationInterpolation"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphAutomationPoint"
+          }
+        }
+      },
+      "required": [
+        "target",
+        "interpolation",
+        "points"
+      ]
+    },
+    "GraphAutomationPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "value": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "tick",
+        "value"
+      ]
+    },
+    "GraphEffectDevice": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "path": {
+              "type": "string"
+            },
+            "pluginIdentifier": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/GraphPluginState"
+            },
+            "type": {
+              "type": "string",
+              "const": "vst3"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "path",
+            "pluginIdentifier",
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "effectType": {
+              "$ref": "#/$defs/InternalEffectType"
+            },
+            "bypassed": {
+              "type": "boolean"
+            },
+            "parameterValues": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "description": "Physical values in catalog index order."
+            },
+            "type": {
+              "type": "string",
+              "const": "internal"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "effectType",
+            "bypassed",
+            "parameterValues"
+          ],
+          "description": "A native effect. It is projected even while bypassed so that restoring\nit never reloads the VST3 plugins beside it."
+        }
+      ],
+      "description": "One effect device of a channel chain in execution order."
+    },
+    "GraphFadeShape": {
+      "type": "string",
+      "enum": [
+        "linear",
+        "equalPower",
+        "smooth"
+      ]
+    },
+    "GraphInstrument": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "path": {
+              "type": "string"
+            },
+            "pluginIdentifier": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "$ref": "#/$defs/GraphPluginState"
+            },
+            "midi": {
+              "$ref": "#/$defs/InstrumentMidiSettings"
+            },
+            "playsOwnScore": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "vst3"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "path",
+            "pluginIdentifier",
+            "state",
+            "midi",
+            "playsOwnScore"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "definitionJson": {
+              "type": "string"
+            },
+            "definitionBaseDir": {
+              "type": "string"
+            },
+            "midi": {
+              "$ref": "#/$defs/InstrumentMidiSettings"
+            },
+            "type": {
+              "type": "string",
+              "const": "internal"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "definitionJson",
+            "definitionBaseDir",
+            "midi"
+          ]
+        }
+      ]
+    },
+    "GraphLoopRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "startTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "endTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "enabled",
+        "startTick",
+        "endTick"
+      ],
+      "description": "Disabled loop ranges retain their endpoints for recording status."
+    },
+    "GraphMidiClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ClipId"
+        },
+        "startTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "durationTicks": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "loopEnabled": {
+          "type": "boolean"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphMidiNote"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphMidiEvent"
+          }
+        },
+        "instrumentControlEvents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InstrumentControlEvent"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "startTick",
+        "durationTicks",
+        "loopEnabled",
+        "muted",
+        "notes",
+        "events",
+        "instrumentControlEvents"
+      ]
+    },
+    "GraphMidiEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/GraphMidiEventKind"
+        },
+        "tick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "channel": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "data1": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "data2": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "kind",
+        "tick",
+        "channel",
+        "data1",
+        "data2"
+      ]
+    },
+    "GraphMidiEventKind": {
+      "type": "string",
+      "enum": [
+        "controlChange",
+        "pitchBend",
+        "channelPressure"
+      ]
+    },
+    "GraphMidiInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deviceId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channel": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "deviceId",
+        "channel"
+      ]
+    },
+    "GraphMidiNote": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "durationTicks": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "note": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "velocity": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "channel": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "startTick",
+        "durationTicks",
+        "note",
+        "velocity",
+        "channel"
+      ]
+    },
+    "GraphMixBus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/MixBusKind"
+        },
+        "gainDb": {
+          "type": "number",
+          "format": "double"
+        },
+        "pan": {
+          "type": "number",
+          "format": "double"
+        },
+        "panLaw": {
+          "$ref": "#/$defs/PanLaw"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "solo": {
+          "type": "boolean"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphEffectDevice"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "gainDb",
+        "pan",
+        "panLaw",
+        "muted",
+        "solo",
+        "effects"
+      ]
+    },
+    "GraphMixdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "musicalEndTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "tailSeconds": {
+          "type": "number",
+          "format": "double"
+        },
+        "fadeOutSeconds": {
+          "type": "number",
+          "format": "double"
+        },
+        "pluginWarmUpSeconds": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "musicalEndTick",
+        "tailSeconds",
+        "fadeOutSeconds",
+        "pluginWarmUpSeconds"
+      ]
+    },
+    "GraphMixer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "masterEffects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphEffectDevice"
+          }
+        },
+        "buses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphMixBus"
+          }
+        },
+        "sends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Send"
+          }
+        },
+        "sidechainSends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SidechainSend"
+          }
+        }
+      },
+      "required": [
+        "masterEffects",
+        "buses",
+        "sends",
+        "sidechainSends"
+      ]
+    },
+    "GraphPluginState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stateData": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parameterValues": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "bypassed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stateData",
+        "parameterValues",
+        "bypassed"
+      ]
+    },
+    "GraphTakeVariant": {
+      "type": "string",
+      "enum": [
+        "raw",
+        "processed"
+      ]
+    },
+    "GraphTickRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "startTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "endTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "startTick",
+        "endTick"
+      ]
+    },
+    "GraphTrack": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/TrackId"
+        },
+        "kind": {
+          "$ref": "#/$defs/GraphTrackKind"
+        },
+        "gainDb": {
+          "type": "number",
+          "format": "double"
+        },
+        "pan": {
+          "type": "number",
+          "format": "double"
+        },
+        "panLaw": {
+          "$ref": "#/$defs/PanLaw"
+        },
+        "externalAudioSourceTrackIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TrackId"
+          }
+        },
+        "outputBusId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "solo": {
+          "type": "boolean"
+        },
+        "armed": {
+          "type": "boolean"
+        },
+        "monitorInput": {
+          "type": "boolean",
+          "description": "Whether the physical audio input is monitored through the Track."
+        },
+        "audioInput": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GraphAudioInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "midiInput": {
+          "$ref": "#/$defs/GraphMidiInput"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphEffectDevice"
+          }
+        },
+        "instrument": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GraphInstrument"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "audioClips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphAudioClip"
+          }
+        },
+        "midiClips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphMidiClip"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "gainDb",
+        "pan",
+        "panLaw",
+        "externalAudioSourceTrackIds",
+        "outputBusId",
+        "muted",
+        "solo",
+        "armed",
+        "monitorInput",
+        "audioInput",
+        "midiInput",
+        "effects",
+        "instrument",
+        "audioClips",
+        "midiClips"
+      ]
+    },
+    "GraphTrackKind": {
+      "type": "string",
+      "enum": [
+        "audio",
+        "instrument"
+      ]
+    },
+    "InstrumentControlEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "tick": {
+          "$ref": "#/$defs/TimelineTick"
+        },
+        "sourceOrder": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/InstrumentControlEventKind"
+        }
+      },
+      "required": [
+        "id",
+        "tick",
+        "sourceOrder",
+        "kind"
+      ],
+      "description": "A lossless instrument performance control at a clip-relative tick."
+    },
+    "InstrumentControlEventKind": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "down": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "sustainPedal"
+            }
+          },
+          "required": [
+            "type",
+            "down"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "float"
+            },
+            "type": {
+              "type": "string",
+              "const": "pitchBend"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "float"
+            },
+            "type": {
+              "type": "string",
+              "const": "modWheel"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "number",
+              "format": "float"
+            },
+            "type": {
+              "type": "string",
+              "const": "aftertouch"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "parameter": {
+              "type": "string"
+            },
+            "nativeValue": {
+              "type": "number",
+              "format": "float"
+            },
+            "type": {
+              "type": "string",
+              "const": "parameterChange"
+            }
+          },
+          "required": [
+            "type",
+            "parameter",
+            "nativeValue"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "parameter": {
+              "type": "string"
+            },
+            "fromValue": {
+              "type": "number",
+              "format": "float"
+            },
+            "toValue": {
+              "type": "number",
+              "format": "float"
+            },
+            "durationTicks": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "parameterRamp"
+            }
+          },
+          "required": [
+            "type",
+            "parameter",
+            "fromValue",
+            "toValue",
+            "durationTicks"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "note": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "mode": {
+              "$ref": "#/$defs/KeySwitchMode"
+            },
+            "down": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "keySwitch"
+            }
+          },
+          "required": [
+            "type",
+            "note",
+            "mode",
+            "down"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "number": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "value": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "type": {
+              "type": "string",
+              "const": "controlChange"
+            }
+          },
+          "required": [
+            "type",
+            "number",
+            "value"
+          ]
+        }
+      ],
+      "description": "Native precision values used by the Instrument, independent of MIDI encoding."
+    },
+    "InstrumentKeyswitch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "note",
+        "name"
+      ],
+      "description": "A MIDI note reserved for a named Instrument articulation."
+    },
+    "InstrumentMidiSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "transposeSemitones": {
+          "type": "integer",
+          "format": "int16",
+          "minimum": -32768,
+          "maximum": 32767
+        },
+        "playableNotes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlayableNotes"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "keyswitches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InstrumentKeyswitch"
+          }
+        }
+      },
+      "required": [
+        "transposeSemitones",
+        "playableNotes",
+        "keyswitches"
+      ]
+    },
+    "InstrumentPreviewDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tempoBpm": {
+          "type": "number",
+          "format": "double"
+        },
+        "ticksPerBeat": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "timeSignature": {
+          "$ref": "#/$defs/InstrumentPreviewTimeSignature"
+        },
+        "lengthTicks": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InstrumentPreviewNote"
+          }
+        }
+      },
+      "required": [
+        "tempoBpm",
+        "ticksPerBeat",
+        "timeSignature",
+        "lengthTicks",
+        "notes"
+      ],
+      "description": "The deterministic MIDI pattern used for an instrument preview."
+    },
+    "InstrumentPreviewNote": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "durationTicks": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "note": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "velocity": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "tick",
+        "durationTicks",
+        "note",
+        "velocity"
+      ],
+      "description": "One MIDI note in an instrument preview."
+    },
+    "InstrumentPreviewTimeSignature": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "numerator": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "denominator": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "numerator",
+        "denominator"
+      ],
+      "description": "The meter used by an instrument preview."
+    },
+    "InternalEffectType": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "eq"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "compressor"
+            },
+            "mode": {
+              "$ref": "#/$defs/CompressorMode"
+            }
+          },
+          "required": [
+            "kind",
+            "mode"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "utility"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "transient_shaper"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "filter"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "delay"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "phaser"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "flanger"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "clipper"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "saturator"
+            },
+            "mode": {
+              "$ref": "#/$defs/SaturatorMode"
+            }
+          },
+          "required": [
+            "kind",
+            "mode"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bitcrusher"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "reverb"
+            },
+            "mode": {
+              "$ref": "#/$defs/ReverbMode"
+            }
+          },
+          "required": [
+            "kind",
+            "mode"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "chorus"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "description": "Catalog identity of a native effect.\n\nA mode identifies a catalog whose parameter set differs from its siblings,\nso changing it replaces the runtime processor and resets the parameters to\nthe defaults of the new catalog."
+    },
+    "KeySwitchMode": {
+      "type": "string",
+      "enum": [
+        "hold",
+        "latch"
+      ],
+      "description": "Lifetime of one VST3 key switch selection."
+    },
+    "MetronomeSound": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "beep",
+          "description": "Short electronic tone."
+        },
+        {
+          "type": "string",
+          "const": "wood",
+          "description": "Struck woodblock."
+        }
+      ],
+      "description": "Click sound played by the metronome and the count-in."
+    },
+    "MixBusKind": {
+      "type": "string",
+      "enum": [
+        "group",
+        "return"
+      ],
+      "description": "Input role of a stereo mixing channel whose output is always Master."
+    },
+    "OfflineCaptureOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/CaptureTarget"
+        },
+        "destination": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "destination"
+      ]
+    },
+    "OfflineRenderEnvelope": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "protocolVersion": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "request": {
+              "$ref": "#/$defs/OfflineRenderRequest"
+            },
+            "type": {
+              "type": "string",
+              "const": "renderTimelineOffline"
+            }
+          },
+          "required": [
+            "type",
+            "protocolVersion",
+            "request"
+          ]
+        }
+      ],
+      "description": "The one request line accepted by `riffra-render`."
+    },
+    "OfflineRenderOutput": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "destination": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "mixdown"
+            }
+          },
+          "required": [
+            "kind",
+            "destination"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "outputs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OfflineStemOutput"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "stems"
+            }
+          },
+          "required": [
+            "kind",
+            "outputs"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "outputs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OfflineCaptureOutput"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "capture"
+            }
+          },
+          "required": [
+            "kind",
+            "outputs"
+          ]
+        }
+      ]
+    },
+    "OfflineRenderRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "includeEndEvents": {
+          "type": "boolean"
+        },
+        "tailSeconds": {
+          "type": "number",
+          "format": "double"
+        },
+        "graph": {
+          "$ref": "#/$defs/ExecutionGraph"
+        },
+        "output": {
+          "$ref": "#/$defs/OfflineRenderOutput"
+        },
+        "startTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "endTick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sampleRate": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "blockSize": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "normalize": {
+          "type": "boolean"
+        },
+        "renderMode": {
+          "$ref": "#/$defs/RenderMode"
+        }
+      },
+      "required": [
+        "includeEndEvents",
+        "tailSeconds",
+        "graph",
+        "output",
+        "startTick",
+        "endTick",
+        "sampleRate",
+        "blockSize",
+        "normalize",
+        "renderMode"
+      ],
+      "description": "A request sent to the offline `riffra-render` process."
+    },
+    "OfflineStemOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trackId": {
+          "$ref": "#/$defs/TrackId"
+        },
+        "destination": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "trackId",
+        "destination"
+      ]
+    },
+    "PanLaw": {
+      "type": "string",
+      "enum": [
+        "equalPower",
+        "unityCenterStereo",
+        "linearBalance"
+      ],
+      "description": "Stereo panning gain convention for a Track's output."
+    },
+    "PlayableNotes": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "start": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "end": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "type": {
+              "type": "string",
+              "const": "range"
+            }
+          },
+          "required": [
+            "type",
+            "start",
+            "end"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 255
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "set"
+            }
+          },
+          "required": [
+            "type",
+            "notes"
+          ]
+        }
+      ],
+      "description": "Notes an Instrument can play, either as an inclusive range or an explicit set."
+    },
+    "PluginParameterChoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": "number",
+          "format": "float"
+        },
+        "displayValue": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "displayValue"
+      ]
+    },
+    "PluginParameterDescription": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "parameterId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "defaultValue": {
+          "type": "number",
+          "format": "float"
+        },
+        "automatable": {
+          "type": "boolean"
+        },
+        "discrete": {
+          "type": "boolean"
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PluginParameterChoice"
+          }
+        }
+      },
+      "required": [
+        "index",
+        "parameterId",
+        "name",
+        "defaultValue",
+        "automatable",
+        "discrete",
+        "choices"
+      ]
+    },
+    "PluginParameterDisplayConversion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "float"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "index",
+        "value",
+        "error"
+      ]
+    },
+    "PluginScanErrorDetails": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "PluginScanMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "plugins": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PluginScanMetadata"
+              }
+            },
+            "loadTested": {
+              "type": "boolean"
+            },
+            "loadTestMessage": {
+              "type": "string"
+            },
+            "loadTestDurationMs": {
+              "type": "number",
+              "format": "double"
+            },
+            "scanDurationMs": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "pluginScanResult"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "plugins",
+            "loadTested",
+            "loadTestMessage",
+            "loadTestDurationMs",
+            "scanDurationMs"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "details": {
+              "$ref": "#/$defs/PluginScanErrorDetails"
+            },
+            "type": {
+              "type": "string",
+              "const": "pluginScanError"
+            }
+          },
+          "required": [
+            "type",
+            "kind",
+            "path",
+            "message",
+            "operation",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "success": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            },
+            "durationMs": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "pluginLoadTestResult"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "success",
+            "message",
+            "durationMs"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "sidechain": {
+              "$ref": "#/$defs/WireDeviceSidechainCapability"
+            },
+            "type": {
+              "type": "string",
+              "const": "pluginSidechainCapability"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "sidechain"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "parameters": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PluginParameterDescription"
+              }
+            },
+            "parameterValues": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "float"
+              }
+            },
+            "stateData": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "conversions": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/PluginParameterDisplayConversion"
+                }
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "pluginParameters"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "parameters",
+            "parameterValues",
+            "stateData",
+            "conversions"
+          ]
+        }
+      ],
+      "description": "Standalone scanner responses, decoded independently of plugin output."
+    },
+    "PluginScanMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "descriptiveName": {
+          "type": "string"
+        },
+        "vendor": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "uniqueId": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "deprecatedUid": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "numInputs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "numOutputs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "isInstrument": {
+          "type": "boolean"
+        },
+        "hasSharedContainer": {
+          "type": "boolean"
+        },
+        "lastFileModifiedMs": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "lastInfoUpdatedMs": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "name",
+        "descriptiveName",
+        "vendor",
+        "version",
+        "category",
+        "format",
+        "path",
+        "identifier",
+        "uniqueId",
+        "deprecatedUid",
+        "numInputs",
+        "numOutputs",
+        "isInstrument",
+        "hasSharedContainer",
+        "lastFileModifiedMs",
+        "lastInfoUpdatedMs"
+      ]
+    },
+    "ProbeMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "drivers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AudioDriverInfo"
+              }
+            },
+            "refreshedAtMs": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "message": {
+              "type": "string"
+            },
+            "muteReasons": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "limiterCeiling": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "audioDeviceProbe"
+            }
+          },
+          "required": [
+            "type",
+            "drivers",
+            "refreshedAtMs",
+            "message",
+            "muteReasons",
+            "limiterCeiling"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "driver": {
+              "type": "string"
+            },
+            "inputDevice": {
+              "type": "string"
+            },
+            "inputChannels": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AudioChannelInfo"
+              }
+            },
+            "outputDevice": {
+              "type": "string"
+            },
+            "outputChannels": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AudioChannelInfo"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "deviceChannels"
+            }
+          },
+          "required": [
+            "type",
+            "driver",
+            "inputDevice",
+            "inputChannels",
+            "outputDevice",
+            "outputChannels"
+          ],
+          "description": "Channel names resolved for a selected device."
+        }
+      ],
+      "description": "Standalone audio device discovery responses."
+    },
+    "ProjectTimebase": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ppq": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "tempoChanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TempoChange"
+          }
+        },
+        "timeSignatureChanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TimeSignatureChange"
+          }
+        }
+      },
+      "required": [
+        "ppq",
+        "tempoChanges",
+        "timeSignatureChanges"
+      ]
+    },
+    "RenderMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "frames": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sampleRate": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "automationWarnings": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "offlineRenderComplete"
+            }
+          },
+          "required": [
+            "type",
+            "frames",
+            "sampleRate",
+            "automationWarnings"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "details": {
+              "description": "Kind-specific diagnostic values."
+            },
+            "type": {
+              "type": "string",
+              "const": "error"
+            }
+          },
+          "required": [
+            "type",
+            "kind",
+            "message",
+            "operation",
+            "details"
+          ],
+          "description": "A structured sidecar failure."
+        }
+      ],
+      "description": "The one line written by `riffra-render`."
+    },
+    "RenderMode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "offline",
+          "description": "Processes the requested range as fast as the machine allows. Default."
+        },
+        {
+          "type": "string",
+          "const": "realtime",
+          "description": "Processes the requested range at wall-clock speed so asynchronous synthesizers keep\ntheir background pipeline fed."
+        }
+      ],
+      "description": "Pace at which the offline renderer executes its execution graph."
+    },
+    "ReverbMode": {
+      "type": "string",
+      "enum": [
+        "plate",
+        "ambient"
+      ],
+      "description": "Room law of the native reverb."
+    },
+    "RigProjection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rigId": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Projection revision assigned by the Host for editor state correlation."
+        },
+        "audioInputChannel": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "gainDb": {
+          "type": "number",
+          "format": "double"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GraphEffectDevice"
+          }
+        }
+      },
+      "required": [
+        "rigId",
+        "revision",
+        "audioInputChannel",
+        "gainDb",
+        "effects"
+      ],
+      "description": "One rig sent to the realtime sidecar."
+    },
+    "RuntimeLoadPhase": {
+      "type": "string",
+      "enum": [
+        "dispatching",
+        "queued",
+        "creating",
+        "restoring",
+        "preparing",
+        "deviceReady",
+        "routing",
+        "prepared"
+      ]
+    },
+    "RuntimeLoadStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "phase": {
+          "$ref": "#/$defs/RuntimeLoadPhase"
+        },
+        "ownerId": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "pluginPath": {
+          "type": "string"
+        },
+        "completedDevices": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "totalDevices": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "phase",
+        "ownerId",
+        "deviceId",
+        "pluginPath",
+        "completedDevices",
+        "totalDevices"
+      ],
+      "description": "Last completed native load boundary; repeated transport heartbeats are not progress."
+    },
+    "SaturatorMode": {
+      "type": "string",
+      "enum": [
+        "tape",
+        "drive",
+        "wavefold"
+      ],
+      "description": "Saturation law of the native saturator."
+    },
+    "Send": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SendId"
+        },
+        "trackId": {
+          "$ref": "#/$defs/TrackId"
+        },
+        "returnBusId": {
+          "type": "string"
+        },
+        "levelDb": {
+          "type": "number",
+          "format": "double"
+        },
+        "position": {
+          "$ref": "#/$defs/SendPosition"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "trackId",
+        "returnBusId",
+        "levelDb",
+        "position",
+        "enabled"
+      ]
+    },
+    "SendId": {
+      "type": "string",
+      "description": "Stable identifier of a parallel Send."
+    },
+    "SendPosition": {
+      "type": "string",
+      "enum": [
+        "preFader",
+        "postFader"
+      ],
+      "description": "The Track signal position used by a Send."
+    },
+    "SidecarCommand": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "status"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "muted": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "setEmergencyMute"
+            }
+          },
+          "required": [
+            "type",
+            "muted"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "setFeedbackProtection"
+            }
+          },
+          "required": [
+            "type",
+            "active"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "active": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "setEngineTransitionMute"
+            }
+          },
+          "required": [
+            "type",
+            "active"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "gainDb": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "previewMasterGainDb"
+            }
+          },
+          "required": [
+            "type",
+            "gainDb"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "snapshot": {
+              "$ref": "#/$defs/TimelineSnapshot"
+            },
+            "type": {
+              "type": "string",
+              "const": "prepareTimelineSnapshot"
+            }
+          },
+          "required": [
+            "type",
+            "snapshot"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "commitTimelineSnapshot"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "discardTimelineSnapshot"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "timeoutMs": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "waitForTimelineIdle"
+            }
+          },
+          "required": [
+            "type",
+            "timeoutMs"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "playTimeline"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "pauseTimeline"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "setTransportStarting"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stopTimeline"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tick": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "seekTimeline"
+            }
+          },
+          "required": [
+            "type",
+            "tick"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "enableMidiListening"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "disableMidiListening"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trackId": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TrackId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "setLiveMidiTarget"
+            }
+          },
+          "required": [
+            "type",
+            "trackId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trackId": {
+              "$ref": "#/$defs/TrackId"
+            },
+            "bytes": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 255
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "sendTrackMidi"
+            }
+          },
+          "required": [
+            "type",
+            "trackId",
+            "bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "trackId": {
+              "$ref": "#/$defs/TrackId"
+            },
+            "type": {
+              "type": "string",
+              "const": "panicTrackMidi"
+            }
+          },
+          "required": [
+            "type",
+            "trackId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "gainDb": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "pan": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "setChannelMix"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "gainDb",
+            "pan"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sendId": {
+              "type": "string"
+            },
+            "levelDb": {
+              "type": "number",
+              "format": "double"
+            },
+            "type": {
+              "type": "string",
+              "const": "setSendLevel"
+            }
+          },
+          "required": [
+            "type",
+            "sendId",
+            "levelDb"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/AutomationTarget"
+            },
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "previewToken": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "previewAutomationValue"
+            }
+          },
+          "required": [
+            "type",
+            "target",
+            "value",
+            "previewToken"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "bypassed": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "setDeviceBypassed"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId",
+            "bypassed"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "parameterValues": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "setInternalEffectPreviewParams"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId",
+            "parameterValues"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "parameterIndex": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "float"
+            },
+            "display": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "nearest": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "setDeviceParameter"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId",
+            "parameterIndex",
+            "value",
+            "display",
+            "nearest"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "type": {
+              "type": "string",
+              "const": "getDeviceStatus"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "type": {
+              "type": "string",
+              "const": "getDeviceParameters"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "parameterId": {
+              "type": "string"
+            },
+            "display": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "getDeviceParameterValueForText"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId",
+            "parameterId",
+            "display"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "parameterIndex": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "value": {
+              "type": "number",
+              "format": "float"
+            },
+            "type": {
+              "type": "string",
+              "const": "getDeviceParameterDisplayValue"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId",
+            "parameterIndex",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "type": {
+              "type": "string",
+              "const": "getDevicePrograms"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "type": {
+              "type": "string",
+              "const": "getPluginState"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "state": {
+              "$ref": "#/$defs/GraphPluginState"
+            },
+            "type": {
+              "type": "string",
+              "const": "setPluginState"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId",
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "programIndex": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "setDeviceProgram"
+            }
+          },
+          "required": [
+            "type",
+            "owner",
+            "deviceId",
+            "programIndex"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "type": "string"
+            },
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "windowAnchor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EditorWindowAnchor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "openPluginEditor"
+            }
+          },
+          "required": [
+            "type",
+            "projectId",
+            "owner",
+            "deviceId",
+            "windowAnchor"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "timeoutMs": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "closePluginEditor"
+            }
+          },
+          "required": [
+            "type",
+            "timeoutMs"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "startMs": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "endMs": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "gain": {
+              "type": "number",
+              "format": "float"
+            },
+            "loop": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "string",
+              "const": "previewSample"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "startMs",
+            "endMs",
+            "gain",
+            "loop"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "definitionJson": {
+              "type": "string"
+            },
+            "definitionBaseDir": {
+              "type": "string"
+            },
+            "preview": {
+              "$ref": "#/$defs/InstrumentPreviewDefinition"
+            },
+            "type": {
+              "type": "string",
+              "const": "previewInstrument"
+            }
+          },
+          "required": [
+            "type",
+            "definitionJson",
+            "definitionBaseDir",
+            "preview"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stopPreview"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stopInstrumentPreview"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "windowAnchor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EditorWindowAnchor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "openPluginAudition"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "windowAnchor"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "projection": {
+              "$ref": "#/$defs/RigProjection"
+            },
+            "type": {
+              "type": "string",
+              "const": "openRig"
+            }
+          },
+          "required": [
+            "type",
+            "projection"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "closeRig"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "windowAnchor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/EditorWindowAnchor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "openRigEditor"
+            }
+          },
+          "required": [
+            "type",
+            "deviceId",
+            "windowAnchor"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "timeoutMs": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "closeRigEditor"
+            }
+          },
+          "required": [
+            "type",
+            "timeoutMs"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rawPath": {
+              "type": "string"
+            },
+            "processedPath": {
+              "type": "string"
+            },
+            "rawStartFrame": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "rawEndFrame": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "processedStartFrame": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "processedEndFrame": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "startTakeComparison"
+            }
+          },
+          "required": [
+            "type",
+            "rawPath",
+            "processedPath",
+            "rawStartFrame",
+            "rawEndFrame",
+            "processedStartFrame",
+            "processedEndFrame"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "variant": {
+              "$ref": "#/$defs/TakeComparisonVariant"
+            },
+            "type": {
+              "type": "string",
+              "const": "switchTakeComparisonVariant"
+            }
+          },
+          "required": [
+            "type",
+            "variant"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stopTakeComparison"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "recoverAudioDevice"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "driver": {
+              "type": "string"
+            },
+            "inputDevice": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputChannel": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "outputDevice": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sampleRate": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "bufferSize": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "setAudioDriver"
+            }
+          },
+          "required": [
+            "type",
+            "driver",
+            "inputDevice",
+            "inputChannel",
+            "outputDevice",
+            "sampleRate",
+            "bufferSize"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "directory": {
+              "type": "string"
+            },
+            "countInBeats": {
+              "type": "integer",
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "type": {
+              "type": "string",
+              "const": "startArrangeRecording"
+            }
+          },
+          "required": [
+            "type",
+            "directory",
+            "countInBeats"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stopArrangeRecording"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "One command accepted by the realtime sidecar.\n\n`Option` fields serialize as `null`; the sidecar requires every key."
+    },
+    "SidecarCommandEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requestId": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "command": {
+          "$ref": "#/$defs/SidecarCommand"
+        }
+      },
+      "required": [
+        "requestId",
+        "command"
+      ]
+    },
+    "SidecarError": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string"
+        },
+        "details": {
+          "description": "Kind-specific diagnostic values."
+        }
+      },
+      "required": [
+        "kind",
+        "message",
+        "operation",
+        "details"
+      ],
+      "description": "A structured sidecar failure."
+    },
+    "SidecarEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "progress": {
+              "$ref": "#/$defs/RuntimeLoadStep"
+            },
+            "type": {
+              "type": "string",
+              "const": "timelineLoadProgress"
+            }
+          },
+          "required": [
+            "type",
+            "requestId",
+            "progress"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "protocolVersion": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "status": {
+              "$ref": "#/$defs/WireAudioStatus"
+            },
+            "type": {
+              "type": "string",
+              "const": "ready"
+            }
+          },
+          "required": [
+            "type",
+            "protocolVersion",
+            "status"
+          ],
+          "description": "The first message of a sidecar generation."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "$ref": "#/$defs/WireAudioState"
+            },
+            "message": {
+              "type": "string"
+            },
+            "driver": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputDevice": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputChannel": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "inputChannels": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireAudioChannel"
+              }
+            },
+            "activeInputChannels": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "outputDevice": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outputChannels": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireAudioChannel"
+              }
+            },
+            "activeOutputChannels": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "sampleRate": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "bufferSize": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "roundTripMs": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "timelineTick": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0,
+              "description": "Transport position of the active graph; `null` when no graph could be read."
+            },
+            "recording": {
+              "$ref": "#/$defs/WireRecordingStatus"
+            },
+            "midiInputs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireMidiDevice"
+              }
+            },
+            "midiOutputs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireMidiDevice"
+              }
+            },
+            "midiInputActive": {
+              "type": "boolean"
+            },
+            "midiMessages": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "lastMidiNote": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "inputPeak": {
+              "type": "number",
+              "format": "double"
+            },
+            "outputPeak": {
+              "type": "number",
+              "format": "double"
+            },
+            "invalidSamples": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "feedbackSuspected": {
+              "type": "boolean"
+            },
+            "previewing": {
+              "type": "boolean"
+            },
+            "instrumentPreviewing": {
+              "type": "boolean"
+            },
+            "muteReasons": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "internalEffectMeters": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireInternalEffectMeter"
+              }
+            },
+            "diagnostics": {
+              "$ref": "#/$defs/WireAudioDiagnostics"
+            },
+            "type": {
+              "type": "string",
+              "const": "audioStatus"
+            }
+          },
+          "required": [
+            "type",
+            "state",
+            "message",
+            "driver",
+            "inputDevice",
+            "inputChannel",
+            "inputChannels",
+            "activeInputChannels",
+            "outputDevice",
+            "outputChannels",
+            "activeOutputChannels",
+            "sampleRate",
+            "bufferSize",
+            "roundTripMs",
+            "timelineTick",
+            "recording",
+            "midiInputs",
+            "midiOutputs",
+            "midiInputActive",
+            "midiMessages",
+            "lastMidiNote",
+            "inputPeak",
+            "outputPeak",
+            "invalidSamples",
+            "feedbackSuspected",
+            "previewing",
+            "instrumentPreviewing",
+            "muteReasons",
+            "internalEffectMeters",
+            "diagnostics"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Project that owns the metered graph; `null` before a graph exists."
+            },
+            "inputPeak": {
+              "type": "number",
+              "format": "double"
+            },
+            "outputPeak": {
+              "type": "number",
+              "format": "double"
+            },
+            "outputPeakLeft": {
+              "type": "number",
+              "format": "double"
+            },
+            "outputPeakRight": {
+              "type": "number",
+              "format": "double"
+            },
+            "invalidSamples": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "preLimiterPeak": {
+              "type": "number",
+              "format": "double"
+            },
+            "limiterGainReductionDb": {
+              "type": "number",
+              "format": "double"
+            },
+            "hardClipSamples": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "muteReasons": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "feedbackSuspected": {
+              "type": "boolean"
+            },
+            "previewing": {
+              "type": "boolean"
+            },
+            "instrumentPreviewing": {
+              "type": "boolean"
+            },
+            "trackMeters": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireTrackMeter"
+              }
+            },
+            "busMeters": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/BusAudioMeter"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "audioMeters"
+            }
+          },
+          "required": [
+            "type",
+            "projectId",
+            "inputPeak",
+            "outputPeak",
+            "outputPeakLeft",
+            "outputPeakRight",
+            "invalidSamples",
+            "preLimiterPeak",
+            "limiterGainReductionDb",
+            "hardClipSamples",
+            "muteReasons",
+            "feedbackSuspected",
+            "previewing",
+            "instrumentPreviewing",
+            "trackMeters",
+            "busMeters"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "$ref": "#/$defs/WireTransportState"
+            },
+            "revision": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0,
+              "description": "Revision of the active graph; `null` when no graph could be read."
+            },
+            "timelineTick": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "timelineSample": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "audioClockSample": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sampleRate": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "description": "Output sample rate of the active graph; `null` when no graph could be read."
+            },
+            "appliedCommandSequence": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "recordingPhase": {
+              "$ref": "#/$defs/WireRecordingPhase"
+            },
+            "recordingStartTick": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "recordingPassOrdinal": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "armedTrackIds": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TrackId"
+              }
+            },
+            "instrumentFaults": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireInstrumentFault"
+              }
+            },
+            "clockGeneration": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "discontinuity": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "transportStatus"
+            }
+          },
+          "required": [
+            "type",
+            "state",
+            "revision",
+            "timelineTick",
+            "timelineSample",
+            "audioClockSample",
+            "sampleRate",
+            "appliedCommandSequence",
+            "recordingPhase",
+            "recordingStartTick",
+            "recordingPassOrdinal",
+            "armedTrackIds",
+            "instrumentFaults",
+            "clockGeneration",
+            "discontinuity"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "directory": {
+              "type": "string"
+            },
+            "success": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "recordingComplete"
+            }
+          },
+          "required": [
+            "type",
+            "directory",
+            "success",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "type": "string"
+            },
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "state": {
+              "$ref": "#/$defs/WirePluginState"
+            },
+            "arrangementRevision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sourcePluginPath": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "pluginStateChanged"
+            }
+          },
+          "required": [
+            "type",
+            "projectId",
+            "owner",
+            "deviceId",
+            "state",
+            "arrangementRevision"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "type": "string"
+            },
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "state": {
+              "$ref": "#/$defs/WirePluginState"
+            },
+            "arrangementRevision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sourcePluginPath": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "pluginStateFinal"
+            }
+          },
+          "required": [
+            "type",
+            "projectId",
+            "owner",
+            "deviceId",
+            "state",
+            "arrangementRevision"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "type": "string"
+            },
+            "owner": {
+              "$ref": "#/$defs/EffectOwner"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "parameterIndex": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "value": {
+              "type": "number",
+              "format": "float"
+            },
+            "type": {
+              "type": "string",
+              "const": "pluginParameterChanged"
+            }
+          },
+          "required": [
+            "type",
+            "projectId",
+            "owner",
+            "deviceId",
+            "parameterIndex",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rigId": {
+              "type": "string"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "state": {
+              "$ref": "#/$defs/WirePluginState"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "rigPluginStateChanged"
+            }
+          },
+          "required": [
+            "type",
+            "rigId",
+            "deviceId",
+            "state",
+            "revision"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rigId": {
+              "type": "string"
+            },
+            "deviceId": {
+              "$ref": "#/$defs/DeviceId"
+            },
+            "state": {
+              "$ref": "#/$defs/WirePluginState"
+            },
+            "revision": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sourcePluginPath": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "rigPluginStateFinal"
+            }
+          },
+          "required": [
+            "type",
+            "rigId",
+            "deviceId",
+            "state",
+            "revision",
+            "sourcePluginPath"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "details": {
+              "description": "Kind-specific diagnostic values."
+            },
+            "type": {
+              "type": "string",
+              "const": "fault"
+            }
+          },
+          "required": [
+            "type",
+            "kind",
+            "message",
+            "operation",
+            "details"
+          ],
+          "description": "A failure that is not tied to a request, such as a lost device."
+        }
+      ],
+      "description": "A notification written independently of any request."
+    },
+    "SidecarMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "response": {
+              "$ref": "#/$defs/SidecarResponse"
+            },
+            "kind": {
+              "type": "string",
+              "const": "response"
+            }
+          },
+          "required": [
+            "kind",
+            "requestId",
+            "response"
+          ],
+          "description": "The successful completion of one request."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "error": {
+              "$ref": "#/$defs/SidecarError"
+            },
+            "kind": {
+              "type": "string",
+              "const": "error"
+            }
+          },
+          "required": [
+            "kind",
+            "requestId",
+            "error"
+          ],
+          "description": "The failed completion of one request."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "$ref": "#/$defs/SidecarEvent"
+            },
+            "kind": {
+              "type": "string",
+              "const": "event"
+            }
+          },
+          "required": [
+            "kind",
+            "event"
+          ],
+          "description": "A notification that belongs to no request."
+        }
+      ],
+      "description": "One line written by the realtime sidecar."
+    },
+    "SidecarResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "$ref": "#/$defs/WireAudioState"
+            },
+            "message": {
+              "type": "string"
+            },
+            "driver": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputDevice": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputChannel": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "inputChannels": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireAudioChannel"
+              }
+            },
+            "activeInputChannels": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "outputDevice": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "outputChannels": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireAudioChannel"
+              }
+            },
+            "activeOutputChannels": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "sampleRate": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "bufferSize": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "roundTripMs": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "timelineTick": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0,
+              "description": "Transport position of the active graph; `null` when no graph could be read."
+            },
+            "recording": {
+              "$ref": "#/$defs/WireRecordingStatus"
+            },
+            "midiInputs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireMidiDevice"
+              }
+            },
+            "midiOutputs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireMidiDevice"
+              }
+            },
+            "midiInputActive": {
+              "type": "boolean"
+            },
+            "midiMessages": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "lastMidiNote": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint8",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "inputPeak": {
+              "type": "number",
+              "format": "double"
+            },
+            "outputPeak": {
+              "type": "number",
+              "format": "double"
+            },
+            "invalidSamples": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "feedbackSuspected": {
+              "type": "boolean"
+            },
+            "previewing": {
+              "type": "boolean"
+            },
+            "instrumentPreviewing": {
+              "type": "boolean"
+            },
+            "muteReasons": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "internalEffectMeters": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireInternalEffectMeter"
+              }
+            },
+            "diagnostics": {
+              "$ref": "#/$defs/WireAudioDiagnostics"
+            },
+            "type": {
+              "type": "string",
+              "const": "audioStatus"
+            }
+          },
+          "required": [
+            "type",
+            "state",
+            "message",
+            "driver",
+            "inputDevice",
+            "inputChannel",
+            "inputChannels",
+            "activeInputChannels",
+            "outputDevice",
+            "outputChannels",
+            "activeOutputChannels",
+            "sampleRate",
+            "bufferSize",
+            "roundTripMs",
+            "timelineTick",
+            "recording",
+            "midiInputs",
+            "midiOutputs",
+            "midiInputActive",
+            "midiMessages",
+            "lastMidiNote",
+            "inputPeak",
+            "outputPeak",
+            "invalidSamples",
+            "feedbackSuspected",
+            "previewing",
+            "instrumentPreviewing",
+            "muteReasons",
+            "internalEffectMeters",
+            "diagnostics"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "commandSequence": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "transportAccepted"
+            }
+          },
+          "required": [
+            "type",
+            "commandSequence"
+          ],
+          "description": "The command entered the realtime queue and will be reported as applied in a later status."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "timelineAck"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "timelineIdleAck"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "midiAck"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "mixAck"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "deviceAck"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "rigAck"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "bypassed": {
+              "type": "boolean"
+            },
+            "parameterCount": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "capabilities": {
+              "$ref": "#/$defs/WireDeviceCapabilities"
+            },
+            "type": {
+              "type": "string",
+              "const": "deviceStatus"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "bypassed",
+            "parameterCount",
+            "capabilities"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "parameters": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireDeviceParameter"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "deviceParameters"
+            }
+          },
+          "required": [
+            "type",
+            "parameters"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "currentIndex": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "description": "Selected program; `null` when the plugin reports none."
+            },
+            "programs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/WireDeviceProgram"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "devicePrograms"
+            }
+          },
+          "required": [
+            "type",
+            "currentIndex",
+            "programs"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "$ref": "#/$defs/WirePluginState"
+            },
+            "type": {
+              "type": "string",
+              "const": "pluginState"
+            }
+          },
+          "required": [
+            "type",
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "$ref": "#/$defs/WirePluginState"
+            },
+            "type": {
+              "type": "string",
+              "const": "deviceProgramChanged"
+            }
+          },
+          "required": [
+            "type",
+            "state"
+          ],
+          "description": "State of a device after it loaded the requested program."
+        }
+      ],
+      "description": "Successful completion payload of one request."
+    },
+    "SidechainSend": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SidechainSendId"
+        },
+        "sourceTrackId": {
+          "$ref": "#/$defs/TrackId"
+        },
+        "targetDeviceId": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "levelDb": {
+          "type": "number",
+          "format": "double"
+        },
+        "position": {
+          "$ref": "#/$defs/SendPosition"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "sourceTrackId",
+        "targetDeviceId",
+        "levelDb",
+        "position",
+        "enabled"
+      ]
+    },
+    "SidechainSendId": {
+      "type": "string",
+      "description": "Stable identifier of a Sidechain Send."
+    },
+    "TakeComparisonVariant": {
+      "type": "string",
+      "enum": [
+        "raw",
+        "processed"
+      ],
+      "description": "Audition source selected during take comparison."
+    },
+    "TempoChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bpm": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "tick",
+        "bpm"
+      ],
+      "description": "A tempo effective from an absolute timeline tick."
+    },
+    "TimeSignatureChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tick": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "numerator": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "denominator": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        }
+      },
+      "required": [
+        "tick",
+        "numerator",
+        "denominator"
+      ],
+      "description": "A time signature effective from an absolute timeline tick."
+    },
+    "TimelineSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Arrangement revision used for diagnostics and transport display."
+        },
+        "graph": {
+          "$ref": "#/$defs/ExecutionGraph"
+        }
+      },
+      "required": [
+        "projectId",
+        "revision",
+        "graph"
+      ],
+      "description": "A complete versioned timeline snapshot sent to the native audio engine."
+    },
+    "TimelineTick": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0,
+      "description": "An exact position in musical time."
+    },
+    "TrackId": {
+      "type": "string",
+      "description": "Stable identifier of a timeline Track."
+    },
+    "TrackMixParameter": {
+      "type": "string",
+      "enum": [
+        "volume",
+        "pan"
+      ],
+      "description": "A Track mix parameter controlled on the Arrangement timeline."
+    },
+    "WireAudioChannel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "name"
+      ]
+    },
+    "WireAudioDiagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "realtime": {
+          "$ref": "#/$defs/AudioDiagnosticsRealtime"
+        },
+        "trackLoads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AudioTrackLoad"
+          }
+        },
+        "preLimiterPeak": {
+          "type": "number",
+          "format": "double"
+        },
+        "limiterGainReductionDb": {
+          "type": "number",
+          "format": "double"
+        },
+        "hardClipSamples": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "liveMidiDrops": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "graphRevision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "graphPublishCount": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "trackCount": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "instrumentRuntimeCount": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "pluginCount": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "maximumLatencySamples": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "automationWarnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "instrumentFaults": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WireInstrumentFault"
+          }
+        }
+      },
+      "required": [
+        "realtime",
+        "trackLoads",
+        "preLimiterPeak",
+        "limiterGainReductionDb",
+        "hardClipSamples",
+        "liveMidiDrops",
+        "graphRevision",
+        "graphPublishCount",
+        "trackCount",
+        "instrumentRuntimeCount",
+        "pluginCount",
+        "maximumLatencySamples",
+        "automationWarnings",
+        "instrumentFaults"
+      ]
+    },
+    "WireAudioState": {
+      "type": "string",
+      "enum": [
+        "ready",
+        "muted",
+        "faulted"
+      ],
+      "description": "Output state computed by the native safety chain."
+    },
+    "WireAudioStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/WireAudioState"
+        },
+        "message": {
+          "type": "string"
+        },
+        "driver": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputDevice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputChannel": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "inputChannels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WireAudioChannel"
+          }
+        },
+        "activeInputChannels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "outputDevice": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outputChannels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WireAudioChannel"
+          }
+        },
+        "activeOutputChannels": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "sampleRate": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "bufferSize": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "roundTripMs": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "timelineTick": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Transport position of the active graph; `null` when no graph could be read."
+        },
+        "recording": {
+          "$ref": "#/$defs/WireRecordingStatus"
+        },
+        "midiInputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WireMidiDevice"
+          }
+        },
+        "midiOutputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WireMidiDevice"
+          }
+        },
+        "midiInputActive": {
+          "type": "boolean"
+        },
+        "midiMessages": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "lastMidiNote": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "inputPeak": {
+          "type": "number",
+          "format": "double"
+        },
+        "outputPeak": {
+          "type": "number",
+          "format": "double"
+        },
+        "invalidSamples": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "feedbackSuspected": {
+          "type": "boolean"
+        },
+        "previewing": {
+          "type": "boolean"
+        },
+        "instrumentPreviewing": {
+          "type": "boolean"
+        },
+        "muteReasons": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "internalEffectMeters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WireInternalEffectMeter"
+          }
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/WireAudioDiagnostics"
+        }
+      },
+      "required": [
+        "state",
+        "message",
+        "driver",
+        "inputDevice",
+        "inputChannel",
+        "inputChannels",
+        "activeInputChannels",
+        "outputDevice",
+        "outputChannels",
+        "activeOutputChannels",
+        "sampleRate",
+        "bufferSize",
+        "roundTripMs",
+        "timelineTick",
+        "recording",
+        "midiInputs",
+        "midiOutputs",
+        "midiInputActive",
+        "midiMessages",
+        "lastMidiNote",
+        "inputPeak",
+        "outputPeak",
+        "invalidSamples",
+        "feedbackSuspected",
+        "previewing",
+        "instrumentPreviewing",
+        "muteReasons",
+        "internalEffectMeters",
+        "diagnostics"
+      ]
+    },
+    "WireDeviceCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "boolean"
+        },
+        "presets": {
+          "type": "boolean"
+        },
+        "editor": {
+          "type": "boolean"
+        },
+        "sidechain": {
+          "$ref": "#/$defs/WireDeviceSidechainCapability"
+        }
+      },
+      "required": [
+        "parameters",
+        "state",
+        "presets",
+        "editor",
+        "sidechain"
+      ]
+    },
+    "WireDeviceParameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parameterId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number",
+          "format": "float"
+        },
+        "defaultValue": {
+          "type": "number",
+          "format": "float"
+        },
+        "automatable": {
+          "type": "boolean"
+        },
+        "displayValue": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "discrete": {
+          "type": "boolean"
+        },
+        "stepCount": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WireDeviceParameterChoice"
+          }
+        }
+      },
+      "required": [
+        "parameterId",
+        "index",
+        "name",
+        "value",
+        "defaultValue",
+        "automatable",
+        "displayValue",
+        "label",
+        "discrete",
+        "stepCount",
+        "choices"
+      ]
+    },
+    "WireDeviceParameterChoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": "number",
+          "format": "float"
+        },
+        "displayValue": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "displayValue"
+      ]
+    },
+    "WireDeviceProgram": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "name"
+      ]
+    },
+    "WireDeviceSidechainCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "mono": {
+          "type": "boolean"
+        },
+        "stereo": {
+          "type": "boolean"
+        },
+        "channels": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "available",
+        "mono",
+        "stereo",
+        "channels",
+        "reason"
+      ]
+    },
+    "WireInstrumentFault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trackId": {
+          "$ref": "#/$defs/TrackId"
+        },
+        "instrumentType": {
+          "type": "string"
+        },
+        "faultCode": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "droppedMidiEvents": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "trackId",
+        "instrumentType",
+        "faultCode",
+        "droppedMidiEvents"
+      ]
+    },
+    "WireInternalEffectMeter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deviceId": {
+          "$ref": "#/$defs/DeviceId"
+        },
+        "grDbPeak": {
+          "type": "number",
+          "format": "double"
+        },
+        "grDbAvg": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "deviceId",
+        "grDbPeak",
+        "grDbAvg"
+      ],
+      "description": "Gain reduction of one native compressor in the active graph."
+    },
+    "WireMidiDevice": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "WirePluginState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parameterValues": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "stateData": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bypassed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "parameterValues",
+        "stateData",
+        "bypassed"
+      ]
+    },
+    "WireRecordingPhase": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "countingIn",
+        "recording",
+        "stopping"
+      ]
+    },
+    "WireRecordingStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "processing": {
+          "type": "boolean"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "directory": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sampleRate": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "samplesWritten": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "droppedMidiEvents": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "droppedBlocks": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "missingSamples": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rawAttemptedSamples": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "processedAttemptedSamples": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rawDroppedBlocks": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "processedDroppedBlocks": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rawMissingSamples": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "processedMissingSamples": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rawDropoutStartSample": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rawDropoutEndSample": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "processedDropoutStartSample": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "processedDropoutEndSample": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "recoveryStatus": {
+          "$ref": "#/$defs/WireRecoveryStatus"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "active",
+        "processing",
+        "cancelled",
+        "directory",
+        "sampleRate",
+        "samplesWritten",
+        "droppedMidiEvents",
+        "droppedBlocks",
+        "missingSamples",
+        "rawAttemptedSamples",
+        "processedAttemptedSamples",
+        "rawDroppedBlocks",
+        "processedDroppedBlocks",
+        "rawMissingSamples",
+        "processedMissingSamples",
+        "rawDropoutStartSample",
+        "rawDropoutEndSample",
+        "processedDropoutStartSample",
+        "processedDropoutEndSample",
+        "recoveryStatus",
+        "error"
+      ]
+    },
+    "WireRecoveryStatus": {
+      "type": "string",
+      "enum": [
+        "clean",
+        "partial"
+      ],
+      "description": "Whether a capture lost any audio block or MIDI event."
+    },
+    "WireTrackMeter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trackId": {
+          "$ref": "#/$defs/TrackId"
+        },
+        "peakLeft": {
+          "type": "number",
+          "format": "double"
+        },
+        "peakRight": {
+          "type": "number",
+          "format": "double"
+        },
+        "rmsLeft": {
+          "type": "number",
+          "format": "double"
+        },
+        "rmsRight": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "trackId",
+        "peakLeft",
+        "peakRight",
+        "rmsLeft",
+        "rmsRight"
+      ]
+    },
+    "WireTransportState": {
+      "type": "string",
+      "enum": [
+        "stopped",
+        "starting",
+        "playing",
+        "paused",
+        "faulted"
+      ]
+    }
+  }
+}

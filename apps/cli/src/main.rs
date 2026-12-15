@@ -12,22 +12,18 @@ use clap::Parser;
 use interactive::with_input_line;
 use output::write_audio_diagnostics;
 use riffra_control::{
-    CommandResult, ControlRequest, ControlResponse, ErrorCode, LocalHostDiscovery,
-    LocalHostRegistry, RequestOrigin, new_instance_id,
+    CommandResult, ControlRequest, ControlResponse, ErrorCode, ProtocolError, RequestOrigin,
 };
-use riffra_core::{MusicalPosition, TickRange};
 use riffra_runtime::Dispatcher;
-use riffra_runtime::api::output::{BackgroundJobStatus, ControlOutput};
+use riffra_runtime::api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
+use riffra_runtime::api::output::ControlOutput;
 use riffra_runtime::api::params::{
-    AuditionStartParams, EmptyParams, RenderOptions, RenderRange, RenderStartParams,
+    AuditionRange, AuditionStartParams, MusicalAuditionRange, RenderOptions, RenderRange,
+    RenderStartParams,
 };
-use riffra_runtime::api::{
-    CanonicalCommand, ControlCommand, RuntimeCommand, compact_agent_response,
-};
+use riffra_runtime::api::{ControlCommand, RuntimeCommand, compact_agent_response};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::Duration;
 
 /// One-shot run outcome: a Riffra command failure is emitted as structured JSON on stdout,
 /// while a local CLI failure stays on stderr as plain text.
@@ -46,6 +42,12 @@ impl From<String> for RunFailure {
 impl From<&str> for RunFailure {
     fn from(message: &str) -> Self {
         Self::Local(message.to_owned())
+    }
+}
+
+impl From<ProtocolError> for RunFailure {
+    fn from(error: ProtocolError) -> Self {
+        Self::Local(format!("{}: {}", error.code, error.message))
     }
 }
 
@@ -211,7 +213,10 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         if data_root.is_some() {
             return Err("job wait cannot be combined with --data-root".into());
         }
-        let attached = AttachedBackend::from_discovery(select_host(host_id.as_deref())?);
+        let attached = AttachedBackend::from_client(HostSessionClient::connect(
+            host_id.as_deref(),
+            HostDiscoveryRetryPolicy::CLI,
+        )?);
         return wait_and_write_job(&attached, &job_id, timeout_ms);
     }
     if let Some(CliCommand::Audition {
@@ -224,7 +229,10 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         if data_root.is_some() {
             return Err("--data-root cannot be combined with --attach".into());
         }
-        let attached = AttachedBackend::from_discovery(select_host(host_id.as_deref())?);
+        let attached = AttachedBackend::from_client(HostSessionClient::connect(
+            host_id.as_deref(),
+            HostDiscoveryRetryPolicy::CLI,
+        )?);
         return start_audition(&attached, args);
     }
     let command = if interactive {
@@ -236,7 +244,10 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         if data_root.is_some() {
             return Err("--data-root cannot be combined with --attach".into());
         }
-        let attached = AttachedBackend::from_discovery(select_host(host_id.as_deref())?);
+        let attached = AttachedBackend::from_client(HostSessionClient::connect(
+            host_id.as_deref(),
+            HostDiscoveryRetryPolicy::CLI,
+        )?);
         if interactive {
             return attached.run_interactive().map_err(RunFailure::Local);
         }
@@ -308,33 +319,17 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
     write_response(&compact_agent_response(response)).map_err(RunFailure::Local)
 }
 
-/// Starts an audition from musical positions, resolved to ticks by the
-/// timebase of the running Host's active Project.
+/// Starts an audition from musical positions, resolved atomically by the Host.
 fn start_audition(
     attached: &AttachedBackend,
     args: &args::AuditionStartArgs,
 ) -> Result<(), RunFailure> {
-    let timebase = attached.request(
-        format!("audition-timebase-{}", new_instance_id()),
-        ControlCommand::Canonical(CanonicalCommand::TimebaseGetMap(EmptyParams::default())),
-        None,
-    )?;
-    let timebase = match timebase.result.map(ControlOutput::try_from) {
-        Some(Ok(ControlOutput::Timebase(timebase))) => timebase,
-        _ => return Err("the Host did not return the active Project timebase".into()),
-    };
-    let tick = |position: MusicalPosition| {
-        timebase
-            .musical_position_to_tick(position)
-            .map(|tick| tick.0)
-            .map_err(|error| RunFailure::Local(error.to_string()))
-    };
     let command = ControlCommand::Runtime(RuntimeCommand::AuditionStart(AuditionStartParams {
         revision: args.revision.clone(),
-        range: TickRange {
-            start_tick: tick(args.start)?,
-            end_tick: tick(args.end)?,
-        },
+        range: AuditionRange::Musical(MusicalAuditionRange {
+            start: args.start.to_string(),
+            end: args.end.to_string(),
+        }),
     }));
     let response =
         compact_agent_response(attached.request(ONE_SHOT_REQUEST_ID.into(), command, None)?);
@@ -344,19 +339,13 @@ fn start_audition(
         Err(RunFailure::Protocol(Box::new(response)))
     }
 }
-
 fn extract_job_id(response: &ControlResponse) -> Result<String, RunFailure> {
     match response
         .result
         .clone()
         .and_then(|result| ControlOutput::try_from(result).ok())
     {
-        Some(ControlOutput::Job(Some(
-            BackgroundJobStatus::Render { id, .. }
-            | BackgroundJobStatus::RenderStems { id, .. }
-            | BackgroundJobStatus::RenderCapture { id, .. }
-            | BackgroundJobStatus::AnalysisLevels { id, .. },
-        ))) => Ok(id),
+        Some(ControlOutput::Job(Some(job))) => Ok(job.id().to_owned()),
         _ => Err("response did not contain the expected job".into()),
     }
 }
@@ -506,63 +495,9 @@ fn save_plugin_state_read(
     Ok(response)
 }
 
-fn select_host(instance_id: Option<&str>) -> Result<LocalHostDiscovery, String> {
-    const MAX_ATTEMPTS: usize = 3;
-    let registry = LocalHostRegistry::current_user();
-    for attempt in 0..MAX_ATTEMPTS {
-        let discovered = match registry.discover(|registration| {
-            ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default())).into_request(
-                format!("discovery-{}", registration.instance_id),
-                RequestOrigin::Agent,
-            )
-        }) {
-            Ok(discovered) => discovered,
-            Err(error) if attempt + 1 < MAX_ATTEMPTS => {
-                thread::sleep(Duration::from_millis(100));
-                let _ = error;
-                continue;
-            }
-            Err(error) => return Err(format!("Host discovery failed: {error}")),
-        };
-        if discovered.len() > 1 && instance_id.is_none() {
-            let candidates = discovered
-                .iter()
-                .map(|host| host.registration.instance_id.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(format!(
-                "multiple Riffra Hosts are running; choose one with --host (candidates: {candidates})"
-            ));
-        }
-        let candidate = if let Some(instance_id) = instance_id {
-            discovered
-                .into_iter()
-                .find(|host| host.registration.instance_id == instance_id)
-        } else {
-            discovered.into_iter().next()
-        };
-        if let Some(host) = candidate {
-            return Ok(host);
-        }
-        if attempt + 1 < MAX_ATTEMPTS {
-            thread::sleep(Duration::from_millis(100));
-        }
-    }
-    match instance_id {
-        Some(instance_id) => Err(format!("Riffra Host was not found: {instance_id}")),
-        None => Err("no running Riffra Host was discovered".into()),
-    }
-}
-
 fn list_hosts() -> Result<(), String> {
-    let hosts = LocalHostRegistry::current_user()
-        .discover(|registration| {
-            ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default())).into_request(
-                format!("discovery-{}", registration.instance_id),
-                RequestOrigin::Agent,
-            )
-        })
-        .map_err(|error| format!("Host discovery failed: {error}"))?;
+    let hosts = client::discover_hosts(HostDiscoveryRetryPolicy::CLI)
+        .map_err(|error| format!("Host discovery failed: {}", error.message))?;
     let entries = hosts
         .iter()
         .map(|host| {

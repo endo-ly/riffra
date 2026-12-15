@@ -12,6 +12,7 @@ pub use internal::{
     ParameterUnit, ReverbMode, SaturatorMode,
 };
 
+use crate::domain::ids::DeviceId;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -25,6 +26,11 @@ const MAX_CHANNEL_EFFECTS: usize = 256;
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Vst3Plugin {
     pub path: String,
+    /// Stable VST3 component identifier inside the bundle, when the catalog
+    /// selected one. `None` is a single-component or uncatalogued plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plugin_identifier: Option<String>,
     pub parameter_values: Vec<f32>,
     /// Opaque plugin state. Shared so that a Session clone does not copy
     /// the state of every device; a sampler's state is megabytes.
@@ -39,7 +45,7 @@ pub struct Vst3Plugin {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct EffectDevice {
-    pub id: String,
+    pub id: DeviceId,
     pub name: String,
     pub bypassed: bool,
     pub source: EffectDeviceSource,
@@ -101,6 +107,7 @@ impl Vst3Plugin {
     pub fn new(path: String) -> Self {
         Self {
             path,
+            plugin_identifier: None,
             parameter_values: Vec::new(),
             state_data: None,
             disabled_placeholder: false,
@@ -117,6 +124,11 @@ impl Vst3Plugin {
             return Err("VST3 plugin path must not be empty".into());
         }
         self.path = self.path.trim().to_owned();
+        self.plugin_identifier = self
+            .plugin_identifier
+            .take()
+            .map(|identifier| identifier.trim().to_owned())
+            .filter(|identifier| !identifier.is_empty());
         for value in &mut self.parameter_values {
             *value = if value.is_finite() {
                 value.clamp(0.0, 1.0)
@@ -134,12 +146,28 @@ impl EffectDevice {
     /// # Errors
     ///
     /// Returns a description when the id, name, or plugin path is empty.
-    pub fn new(id: String, name: String, path: String) -> Result<Self, String> {
+    pub fn new(id: DeviceId, name: String, path: String) -> Result<Self, String> {
+        Self::new_with_identifier(id, name, path, None)
+    }
+
+    /// Creates an enabled effect for one VST3 component of a plugin bundle.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description when the id, name, or plugin path is empty.
+    pub fn new_with_identifier(
+        id: DeviceId,
+        name: String,
+        path: String,
+        plugin_identifier: Option<String>,
+    ) -> Result<Self, String> {
+        let mut plugin = Vst3Plugin::new(path);
+        plugin.plugin_identifier = plugin_identifier;
         let mut device = Self {
             id,
             name,
             bypassed: false,
-            source: EffectDeviceSource::Vst3(Vst3Plugin::new(path)),
+            source: EffectDeviceSource::Vst3(plugin),
         };
         device.validate_and_normalize()?;
         Ok(device)
@@ -151,7 +179,7 @@ impl EffectDevice {
     ///
     /// Returns a description when the id or name is empty, or when a parameter
     /// does not belong to the effect catalog.
-    pub fn internal(id: String, name: String, effect: InternalEffect) -> Result<Self, String> {
+    pub fn internal(id: DeviceId, name: String, effect: InternalEffect) -> Result<Self, String> {
         let mut device = Self {
             id,
             name,
@@ -195,9 +223,10 @@ impl EffectDevice {
     }
 
     fn validate_and_normalize(&mut self) -> Result<(), String> {
-        if self.id.trim().is_empty() || self.name.trim().is_empty() {
+        if self.id.as_str().trim().is_empty() || self.name.trim().is_empty() {
             return Err("Effect devices require non-empty ids and names.".into());
         }
+        self.id.validate().map_err(|error| error.to_string())?;
         self.name = self.name.trim().to_owned();
         match &mut self.source {
             EffectDeviceSource::Vst3(plugin) => plugin.validate_and_normalize(),
@@ -241,7 +270,7 @@ pub(crate) fn apply_plugin_state(
 /// non-finite parameter.
 pub(crate) fn apply_effect_state(
     effects: &mut [EffectDevice],
-    device_id: &str,
+    device_id: &DeviceId,
     parameter_values: Vec<f32>,
     state_data: Option<String>,
     bypassed: bool,
@@ -258,7 +287,7 @@ pub(crate) fn apply_effect_state(
 /// Applies parameter and mode updates to one native effect in a channel chain.
 pub(crate) fn update_internal_effect(
     effects: &mut [EffectDevice],
-    device_id: &str,
+    device_id: &DeviceId,
     effect_type: Option<InternalEffectType>,
     params: std::collections::BTreeMap<String, InternalParamValue>,
 ) -> Result<(), String> {
@@ -281,11 +310,11 @@ pub(crate) fn update_internal_effect(
 /// Returns one effect of a channel chain.
 pub(crate) fn find_effect_mut<'a>(
     effects: &'a mut [EffectDevice],
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> Result<&'a mut EffectDevice, String> {
     effects
         .iter_mut()
-        .find(|device| device.id == device_id)
+        .find(|device| device.id == *device_id)
         .ok_or_else(|| "channel effect is not registered".to_owned())
 }
 
@@ -309,10 +338,10 @@ pub(crate) fn push_effect(
 /// Removes one effect from a channel chain.
 pub(crate) fn remove_effect(
     effects: &mut Vec<EffectDevice>,
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> Result<(), String> {
     let before = effects.len();
-    effects.retain(|device| device.id != device_id);
+    effects.retain(|device| device.id != *device_id);
     if before == effects.len() {
         return Err("channel effect is not registered".into());
     }
@@ -322,7 +351,7 @@ pub(crate) fn remove_effect(
 /// Replaces a channel effect order with every current effect exactly once.
 pub(crate) fn reorder_effects(
     effects: &mut Vec<EffectDevice>,
-    ordered_device_ids: &[String],
+    ordered_device_ids: &[DeviceId],
 ) -> Result<(), String> {
     let unique_ids = ordered_device_ids.iter().collect::<HashSet<_>>();
     if ordered_device_ids.len() != effects.len()
@@ -348,7 +377,7 @@ pub(crate) fn reorder_effects(
 /// Sets one channel effect's bypass state.
 pub(crate) fn set_effect_bypassed(
     effects: &mut [EffectDevice],
-    device_id: &str,
+    device_id: &DeviceId,
     bypassed: bool,
 ) -> Result<(), String> {
     find_effect_mut(effects, device_id)?.set_bypassed(bypassed);
@@ -375,9 +404,10 @@ pub(crate) fn validate_and_normalize_effects(effects: &mut [EffectDevice]) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::device_id;
 
     fn effect(id: &str) -> EffectDevice {
-        EffectDevice::new(id.into(), "Delay".into(), "C:/Delay.vst3".into()).unwrap()
+        EffectDevice::new(device_id(id), "Delay".into(), "C:/Delay.vst3".into()).unwrap()
     }
 
     #[test]
@@ -397,13 +427,9 @@ mod tests {
     }
 
     #[test]
-    fn effects_reject_missing_identity_path_and_duplicates() {
+    fn effects_reject_missing_path_and_duplicates() {
         // Arrange
         let cases = [
-            vec![EffectDevice {
-                id: String::new(),
-                ..effect("device:1")
-            }],
             vec![EffectDevice {
                 source: EffectDeviceSource::Vst3(Vst3Plugin::new(" ".into())),
                 ..effect("device:1")
@@ -425,7 +451,7 @@ mod tests {
         // Arrange
         let vst3 = effect("device:vst3");
         let mut native = EffectDevice::internal(
-            "device:eq".into(),
+            device_id("device:eq"),
             "EQ".into(),
             InternalEffect::new(InternalEffectType::Eq),
         )
@@ -470,7 +496,7 @@ mod tests {
 
         // Act
         let accepted = EffectDevice::internal(
-            "device:comp".into(),
+            device_id("device:comp"),
             "Compressor".into(),
             InternalEffect {
                 effect_type: InternalEffectType::Compressor(CompressorMode::Clean),
@@ -478,7 +504,7 @@ mod tests {
             },
         );
         let rejected = EffectDevice::internal(
-            "device:util".into(),
+            device_id("device:util"),
             "Utility".into(),
             InternalEffect {
                 effect_type: InternalEffectType::Utility,

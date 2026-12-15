@@ -17,8 +17,8 @@ pub use category::TrackCategory;
 pub use harmony::{ChordRole, VisualChord};
 use riffra_core::{
     CreativeSession, InstrumentControlEventKind, MidiClip, MidiEventKind, MusicalFraction,
-    MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackKind, WorkState,
-    entire_arrangement_end_tick,
+    MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackId, TrackKind,
+    WorkState, entire_arrangement_end_tick,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -57,6 +57,7 @@ pub(crate) fn export(
         ));
     }
     let snapshot = snapshot_optional(session, work)
+        .map_err(|error| error.to_string())?
         .ok_or_else(|| "visual export requires a positive-duration clip".to_owned())?;
     if !showcase_resources_root.join(RENDERER_FILE).is_file() {
         return Err(format!(
@@ -175,13 +176,13 @@ impl Drop for StagingExport {
 pub(crate) fn snapshot_optional(
     session: &CreativeSession,
     work: &WorkState,
-) -> Option<VisualSnapshot> {
+) -> Result<Option<VisualSnapshot>, String> {
     let end_tick = entire_arrangement_end_tick(session);
     if end_tick == 0 {
-        return None;
+        return Ok(None);
     }
     let timebase = &session.arrangement.timebase;
-    let linked = LinkedScore::load(session);
+    let linked = LinkedScore::load(session).map_err(|error| error.to_string())?;
     let sections = sections(session, linked.as_deref(), timebase);
     let chords = harmony::chords(session, &sections, timebase);
     let mut tracks = tracks(session, work, end_tick, timebase, linked.as_deref());
@@ -193,8 +194,8 @@ pub(crate) fn snapshot_optional(
         }
         harmony::mark_top(&mut track.notes);
     }
-    let drum_lanes = drums::lanes(&tracks, linked.as_deref(), timebase);
-    Some(VisualSnapshot {
+    let drum_lanes = drums::lanes(&tracks, linked.as_deref(), timebase)?;
+    Ok(Some(VisualSnapshot {
         schema_version: SCHEMA_VERSION,
         title: session.project_name.clone().unwrap_or_default(),
         duration_sec: timebase.ticks_to_seconds(end_tick),
@@ -209,15 +210,18 @@ pub(crate) fn snapshot_optional(
         meters: timebase
             .time_signature_changes
             .iter()
-            .map(|change| VisualMeter {
-                t: timebase.ticks_to_seconds(change.tick),
-                bar: timebase
-                    .tick_to_musical_position(TimelineTick(change.tick))
-                    .bar,
-                numerator: change.numerator,
-                denominator: change.denominator,
+            .map(|change| {
+                Ok(VisualMeter {
+                    t: timebase.ticks_to_seconds(change.tick),
+                    bar: timebase
+                        .tick_to_musical_position(TimelineTick(change.tick))
+                        .map_err(|error| error.to_string())?
+                        .bar,
+                    numerator: change.numerator,
+                    denominator: change.denominator,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, String>>()?,
         beats: beats(timebase, end_tick),
         sections,
         chords,
@@ -226,7 +230,7 @@ pub(crate) fn snapshot_optional(
             .map(|track| track.into_visual(timebase))
             .collect(),
         drum_lanes,
-    })
+    }))
 }
 
 /// A time-expanded view of the active Project that a renderer draws.
@@ -311,7 +315,7 @@ pub struct VisualKey {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualTrack {
-    pub id: String,
+    pub id: TrackId,
     pub name: String,
     pub category: TrackCategory,
     pub notes: Vec<VisualNote>,
@@ -362,7 +366,7 @@ pub struct VisualNote {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualDrumLane {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub pitch: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -665,7 +669,7 @@ mod tests {
         keyswitches: Vec<InstrumentKeyswitch>,
     ) -> TrackInstrument {
         let mut instrument = TrackInstrument::built_in(
-            "device:instrument".into(),
+            "device:instrument".try_into().unwrap(),
             "Keys".into(),
             "01-keys".into(),
             "{}".into(),
@@ -680,16 +684,16 @@ mod tests {
     }
 
     fn track(id: &str, instrument: TrackInstrument) -> Track {
-        let mut track = Track::instrument(id.into(), id.into());
+        let mut track = Track::instrument(id.try_into().unwrap(), id.into());
         track.instrument = Some(instrument);
         track
     }
 
     fn clip(id: &str, track_id: &str, start_tick: u64, duration_ticks: u64) -> MidiClip {
         MidiClip {
-            id: id.into(),
+            id: id.try_into().unwrap(),
             name: id.into(),
-            track_id: track_id.into(),
+            track_id: track_id.try_into().unwrap(),
             asset_id: None,
             start_tick: TimelineTick(start_tick),
             duration_ticks,
@@ -766,7 +770,9 @@ mod tests {
         session.arrangement.midi_clips = vec![clip];
 
         // Act
-        let snapshot = snapshot_optional(&session, &WorkState::for_song(&session)).unwrap();
+        let snapshot = snapshot_optional(&session, &WorkState::for_song(&session))
+            .unwrap()
+            .unwrap();
 
         // Assert
         assert_eq!(
@@ -856,9 +862,13 @@ mod tests {
         });
 
         // Act
-        let linked = snapshot_optional(&session, &WorkState::for_song(&session)).unwrap();
+        let linked = snapshot_optional(&session, &WorkState::for_song(&session))
+            .unwrap()
+            .unwrap();
         session.score_source = None;
-        let unlinked = snapshot_optional(&session, &WorkState::for_song(&session)).unwrap();
+        let unlinked = snapshot_optional(&session, &WorkState::for_song(&session))
+            .unwrap()
+            .unwrap();
 
         // Assert
         assert_eq!(
@@ -927,6 +937,7 @@ mod tests {
         });
         snapshot_optional(&session, &WorkState::for_song(&session))
             .unwrap()
+            .unwrap()
             .sections
     }
 
@@ -994,7 +1005,7 @@ mod tests {
             ),
             muted,
             bypassed,
-            Track::audio("audio".into(), "Audio".into()),
+            Track::audio("audio".try_into().unwrap(), "Audio".into()),
         ];
         let mut looping = clip("clip:loop", "keys", 0, 960);
         looping.loop_enabled = true;
@@ -1011,10 +1022,10 @@ mod tests {
         session.arrangement.midi_clips = vec![looping, silent, bypassed_clip];
 
         let mut work = WorkState::for_song(&session);
-        work.track_mut("muted").muted = true;
+        work.track_mut(&"muted".try_into().unwrap()).muted = true;
 
         // Act
-        let snapshot = snapshot_optional(&session, &work).unwrap();
+        let snapshot = snapshot_optional(&session, &work).unwrap().unwrap();
 
         // Assert
         assert_eq!(
@@ -1054,7 +1065,9 @@ mod tests {
         session.arrangement.midi_clips = vec![first, second];
 
         // Act
-        let snapshot = snapshot_optional(&session, &WorkState::for_song(&session)).unwrap();
+        let snapshot = snapshot_optional(&session, &WorkState::for_song(&session))
+            .unwrap()
+            .unwrap();
 
         // Assert
         assert_eq!(
@@ -1116,7 +1129,9 @@ mod tests {
         assert_eq!(
             std::fs::read(folder.join("visual.json")).unwrap(),
             serde_json::to_vec_pretty(
-                &snapshot_optional(&session, &WorkState::for_song(&session)).unwrap()
+                &snapshot_optional(&session, &WorkState::for_song(&session))
+                    .unwrap()
+                    .unwrap()
             )
             .unwrap()
         );

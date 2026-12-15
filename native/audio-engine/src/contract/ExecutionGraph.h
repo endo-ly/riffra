@@ -106,6 +106,8 @@ struct Vst3EffectSpec final {
     juce::String id;
     juce::String path;
     PluginStateSpec state;
+    /// Catalog component identifier for one class of a multi-component bundle.
+    juce::String pluginIdentifier;
     bool operator==(const Vst3EffectSpec&) const = default;
 };
 
@@ -233,7 +235,9 @@ inline bool sameEffectTopology(const std::vector<EffectDeviceSpec>& left,
         const auto* vst3 = std::get_if<Vst3EffectSpec>(&current);
         const auto* otherVst3 = std::get_if<Vst3EffectSpec>(&other);
         if (vst3 != nullptr && otherVst3 != nullptr) {
-            if (vst3->path != otherVst3->path) return false;
+            if (vst3->path != otherVst3->path ||
+                vst3->pluginIdentifier != otherVst3->pluginIdentifier)
+                return false;
             continue;
         }
         const auto* native = std::get_if<NativeEffectSpec>(&current);
@@ -287,6 +291,7 @@ struct Vst3InstrumentSpec final {
     PluginStateSpec state;
     InstrumentMidiSpec midi;
     bool playsOwnScore = false;
+    juce::String pluginIdentifier;
     bool operator==(const Vst3InstrumentSpec&) const = default;
 };
 

@@ -108,6 +108,9 @@ impl History {
         let excess = index.entries.len().saturating_sub(HISTORY_LIMIT);
         index.entries.drain(..excess);
         index.cursor = index.entries.len() - 1;
+        if linked && !score_base && index.score_base.is_none() {
+            index.score_base = HistoryIndex::derive_score_base(&index.entries, true);
+        }
         index
     }
 

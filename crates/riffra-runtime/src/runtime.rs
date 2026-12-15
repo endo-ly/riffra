@@ -254,8 +254,9 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
     pub fn submit_audition(
         &self,
         projection: Arc<ProjectedTimeline>,
+        expected_epoch: u64,
     ) -> Result<RuntimeProjectionStatus, RuntimeError> {
-        self.projection.submit_audition(projection)
+        self.projection.submit_audition(projection, expected_epoch)
     }
 
     /// Projects the canonical graph again, replacing an active audition.
@@ -584,7 +585,7 @@ mod tests {
         wait_until(|| reconciler.status().state == RuntimeProjectionState::Active);
 
         // Act
-        let audition = reconciler.submit_audition(snapshot(7)).unwrap();
+        let audition = reconciler.submit_audition(snapshot(7), 1).unwrap();
 
         // Assert: the audition graph is active on the canonical key.
         assert!(audition.audition);

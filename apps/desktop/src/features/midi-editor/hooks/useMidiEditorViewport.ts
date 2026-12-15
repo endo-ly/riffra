@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import type { MidiClip } from '@/model/generated';
 import { LANE_LABEL_WIDTH, PITCH_HIGH } from '@/features/midi-editor/model/pitch-grid';
 import { scrollWheelVertically } from '@/shared/input';
+import { applyProgrammaticScroll } from '@/shared/dom/scroll';
 
 const ZOOM_STEP = 1.25;
 // The minimum fits a few minutes of clip on one screen.
@@ -58,8 +59,12 @@ export function useMidiEditorViewport(
       const tick = Math.max(0, (viewport.scrollLeft + cursor - LANE_LABEL_WIDTH) / pixelsPerTick);
       setPixelsPerTick(bounded);
       requestAnimationFrame(() => {
-        programmaticScrollRef.current = true;
-        viewport.scrollLeft = Math.max(0, LANE_LABEL_WIDTH + tick * bounded - cursor);
+        applyProgrammaticScroll(
+          viewport,
+          'scrollLeft',
+          LANE_LABEL_WIDTH + tick * bounded - cursor,
+          programmaticScrollRef,
+        );
       });
     },
     [pixelsPerTick],
@@ -77,10 +82,11 @@ export function useMidiEditorViewport(
         PITCH_HIGH - 1 - (viewport.scrollTop + viewport.clientHeight / 2) / rowHeight;
       setRowHeight(bounded);
       requestAnimationFrame(() => {
-        programmaticScrollRef.current = true;
-        viewport.scrollTop = Math.max(
-          0,
+        applyProgrammaticScroll(
+          viewport,
+          'scrollTop',
           (PITCH_HIGH - 1 - centerPitch) * bounded - viewport.clientHeight / 2,
+          programmaticScrollRef,
         );
       });
     },
@@ -200,8 +206,10 @@ export function useMidiEditorViewport(
       let scrollLeft = left;
       if (inClip && !followPausedRef.current && (headX < left || headX >= left + followOffset)) {
         scrollLeft = Math.max(0, headX - followOffset);
-        programmaticScrollRef.current = true;
-        viewport.scrollLeft = scrollLeft;
+        if (Math.round(scrollLeft) !== Math.round(left)) {
+          applyProgrammaticScroll(viewport, 'scrollLeft', scrollLeft, programmaticScrollRef);
+          scrollLeft = viewport.scrollLeft;
+        }
       }
       syncScrollContent(scrollLeft);
       frame = requestAnimationFrame(follow);
@@ -238,9 +246,13 @@ export function useMidiEditorViewport(
     const headX = LANE_LABEL_WIDTH + playheadTickInClip * pixelsPerTick;
     const left = viewport.scrollLeft;
     if (headX < left || headX > left + viewport.clientWidth) {
-      programmaticScrollRef.current = true;
       followPausedRef.current = false;
-      viewport.scrollLeft = Math.max(0, headX - viewport.clientWidth * 0.32);
+      applyProgrammaticScroll(
+        viewport,
+        'scrollLeft',
+        headX - viewport.clientWidth * 0.32,
+        programmaticScrollRef,
+      );
     }
   }, [clipStartTick, pixelsPerTick, playheadTickInClip, playing, visibleTicks]);
 
@@ -256,15 +268,16 @@ export function useMidiEditorViewport(
     const viewport = laneViewportRef.current;
     if (!viewport) return;
     const usableWidth = viewport.clientWidth - LANE_LABEL_WIDTH - FIT_MARGIN;
-    programmaticScrollRef.current = true;
     if (usableWidth > 0) {
       const fitTicks = Math.min(visibleTicks, barTicks * FIT_MAX_BARS);
       setPixelsPerTick(boundPixelsPerTick(usableWidth / fitTicks));
-      viewport.scrollLeft = 0;
+      applyProgrammaticScroll(viewport, 'scrollLeft', 0, programmaticScrollRef);
     }
-    viewport.scrollTop = Math.max(
-      0,
+    applyProgrammaticScroll(
+      viewport,
+      'scrollTop',
       (PITCH_HIGH - 1 - clipNoteCenter) * rowHeight - viewport.clientHeight / 2,
+      programmaticScrollRef,
     );
   }, [barTicks, clipId, clipNoteCenter, hasClip, rowHeight, visibleTicks]);
 

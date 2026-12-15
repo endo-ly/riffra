@@ -1,41 +1,77 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AudioAnalysis, AudioClip, AssetId } from '@/model/generated';
 import { useSession, useSessionContext } from '@/session/session-context';
+import { useSessionRead } from '@/session/hooks/useSessionRead';
+
+interface AnalysisCache {
+  projectId: string;
+  entries: Partial<Record<AssetId, AudioAnalysis>>;
+}
 
 export function useWaveformAnalyses(clips: AudioClip[]) {
   const { api } = useSessionContext();
-  const hostGeneration = useSession((state) => state.host.connection.generation);
-  const [analyses, setAnalyses] = useState<Record<string, AudioAnalysis | null>>({});
-  const requestsRef = useRef(new Map<AssetId, Promise<AudioAnalysis | null>>());
+  const projectId = useSession((state) => state.project.boot?.projectState.activeProjectId ?? '');
+  const assetKey = Array.from(new Set(clips.map((clip) => clip.assetId)))
+    .sort()
+    .join('\u0000');
+  const assetIds = useMemo(
+    () => (assetKey ? (assetKey.split('\u0000') as AssetId[]) : []),
+    [assetKey],
+  );
+  const cache = useRef<AnalysisCache>({ projectId, entries: {} });
+  if (cache.current.projectId !== projectId) cache.current = { projectId, entries: {} };
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    requestsRef.current = new Map();
-    setAnalyses({});
-    return () => {
-      requestsRef.current.clear();
-    };
-  }, [api, hostGeneration]);
+    setAttempt(0);
+  }, [assetKey, projectId]);
+
+  const request = useMemo(
+    () =>
+      assetKey
+        ? {
+            key: 'waveform-analyses',
+            inputs: [projectId, assetIds, attempt],
+            load: async () => {
+              const cached = cache.current.projectId === projectId ? cache.current.entries : {};
+              const next: Partial<Record<AssetId, AudioAnalysis>> = {};
+              await Promise.all(
+                assetIds.map(async (assetId) => {
+                  next[assetId] = cached[assetId] ?? (await api.analyzeAsset(assetId));
+                }),
+              );
+              return next as Record<AssetId, AudioAnalysis>;
+            },
+          }
+        : null,
+    [api, assetIds, assetKey, attempt, projectId],
+  );
+  const { data, error } = useSessionRead(request);
+  useEffect(() => {
+    if (!error || attempt >= 3) return;
+    const timer = window.setTimeout(() => setAttempt((value) => value + 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [attempt, error]);
 
   useEffect(() => {
-    const requests = requestsRef.current;
-    const present = new Set(clips.map((clip) => clip.assetId));
-    for (const id of requests.keys()) {
-      if (!present.has(id)) requests.delete(id);
-    }
-    setAnalyses((current) => {
-      const entries = Object.entries(current).filter(([id]) => present.has(id as AssetId));
-      return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
-    });
+    if (data) cache.current = { projectId, entries: data };
+  }, [data, projectId]);
 
-    for (const assetId of present) {
-      if (requests.has(assetId)) continue;
-      const request = api.analyzeAsset(assetId).catch(() => null);
-      requests.set(assetId, request);
-      void request.then((analysis) => {
-        if (requestsRef.current.get(assetId) !== request) return;
-        setAnalyses((current) => ({ ...current, [assetId]: analysis }));
-      });
+  useEffect(() => {
+    const current = cache.current;
+    if (current.projectId !== projectId) return;
+    const present = new Set(assetIds);
+    for (const assetId of Object.keys(current.entries) as AssetId[]) {
+      if (!present.has(assetId)) delete current.entries[assetId];
     }
-  }, [api, clips, hostGeneration]);
+  }, [assetIds, projectId]);
 
-  return analyses;
+  return useMemo(() => {
+    const source = data ?? (cache.current.projectId === projectId ? cache.current.entries : {});
+    const visible: Record<string, AudioAnalysis> = {};
+    for (const assetId of assetIds) {
+      const analysis = source[assetId];
+      if (analysis) visible[assetId] = analysis;
+    }
+    return visible;
+  }, [assetIds, data, projectId]);
 }

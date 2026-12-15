@@ -2,5 +2,6 @@
 import type { InstrumentControlEvent } from "./InstrumentControlEvent";
 import type { MidiEvent } from "./MidiEvent";
 import type { MidiNote } from "./MidiNote";
+import type { TrackId } from "./TrackId";
 
-export type MidiClipPatch = { instrumentControlEvents?: Array<InstrumentControlEvent>, name?: string, trackId?: string, startTick?: number, durationTicks?: number, notes?: Array<MidiNote>, events?: Array<MidiEvent>, muted?: boolean, loopEnabled?: boolean, };
+export type MidiClipPatch = { instrumentControlEvents?: Array<InstrumentControlEvent>, name?: string, trackId?: TrackId, startTick?: number, durationTicks?: number, notes?: Array<MidiNote>, events?: Array<MidiEvent>, muted?: boolean, loopEnabled?: boolean, };

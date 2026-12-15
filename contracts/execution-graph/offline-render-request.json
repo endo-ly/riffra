@@ -197,6 +197,7 @@
             "type": "vst3",
             "id": "fx-1",
             "path": "plugins/fx.vst3",
+            "pluginIdentifier": "VST3-FX-1",
             "state": {
               "stateData": "opaque-state",
               "parameterValues": [
@@ -474,6 +475,7 @@
           "type": "vst3",
           "id": "instrument-vst",
           "path": "plugins/instrument.vst3",
+          "pluginIdentifier": "VST3-Instrument-1",
           "state": {
             "stateData": null,
             "parameterValues": [
@@ -555,6 +557,7 @@
           "type": "vst3",
           "id": "device:master",
           "path": "fx.vst3",
+          "pluginIdentifier": null,
           "state": {
             "stateData": "master-state",
             "parameterValues": [
@@ -589,6 +592,7 @@
               "type": "vst3",
               "id": "device:return",
               "path": "fx.vst3",
+              "pluginIdentifier": null,
               "state": {
                 "stateData": null,
                 "parameterValues": [

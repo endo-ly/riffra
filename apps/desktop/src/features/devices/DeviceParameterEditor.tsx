@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type {
   Arrangement,
   ArrangementMutationResult,
@@ -16,6 +16,8 @@ import { automationValueAt } from '@/model/automation';
 import { useAutomationValueDisplay } from '@/shared/hooks/useAutomationValueDisplay';
 import styles from './Devices.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
+import { ValueSlider } from '@/shared/ui/ValueSlider';
+import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
 
 interface DeviceParameterEditorProps {
   owner: EffectOwner;
@@ -65,7 +67,7 @@ function ParameterControl({
       )
     : undefined;
 
-  const [draft, setDraft] = useState(parameter.value);
+  const sessionId = useSession((state) => state.project.boot?.canonical.session.sessionId ?? '');
   const ownerKind = owner.kind;
   const ownerId = 'id' in owner ? owner.id : null;
   const formatterOwner = useMemo<EffectOwner>(() => {
@@ -78,24 +80,20 @@ function ParameterControl({
     [api, formatterOwner, deviceId, parameter.index],
   );
   const automationDisplay = useAutomationValueDisplay(automationValue, formatAutomationValue);
-  const submitted = useRef(parameter.value);
-  useEffect(() => {
-    setDraft(parameter.value);
-    submitted.current = parameter.value;
-  }, [parameter]);
-  const commit = async (value: number) => {
-    if (disabled || value === submitted.current) return;
-    submitted.current = value;
-    const success = await onCommit(value);
-    if (!success) {
-      setDraft(canonicalValue);
-      submitted.current = canonicalValue;
-    }
-  };
+  const control = usePreviewedValue({
+    value: canonicalValue,
+    sessionId,
+    target: `deviceParameter:${deviceId}:${parameter.index}`,
+    disabled,
+    commitValue: onCommit,
+    onError: () => undefined,
+  });
   const name = parameter.name || `Parameter ${parameter.index}`;
   const choiceIndex = parameter.choices.reduce(
     (closest, choice, index, choices) =>
-      Math.abs(choice.value - draft) < Math.abs(choices[closest].value - draft) ? index : closest,
+      Math.abs(choice.value - control.value) < Math.abs(choices[closest].value - control.value)
+        ? index
+        : closest,
     0,
   );
   return (
@@ -111,8 +109,9 @@ function ParameterControl({
           value={choiceIndex}
           onChange={(event) => {
             const value = parameter.choices[Number(event.currentTarget.value)].value;
-            setDraft(value);
-            void commit(value);
+            control.begin();
+            control.change(value);
+            void control.commit(value);
           }}
         >
           {parameter.choices.map((choice, index) => (
@@ -122,41 +121,21 @@ function ParameterControl({
           ))}
         </select>
       ) : (
-        <input
-          className={controls.fillSlider}
-          style={{ '--fill-start': '0%', '--fill-end': `${draft * 100}%` } as CSSProperties}
+        <ValueSlider
+          control={control}
           id={`parameter-${parameter.index}`}
-          type="range"
-          min={0}
-          max={1}
-          step={
-            parameter.discrete && parameter.stepCount >= 2 ? 1 / (parameter.stepCount - 1) : 0.001
-          }
-          value={draft}
+          ariaLabel={name}
+          range={{
+            min: 0,
+            max: 1,
+            step:
+              parameter.discrete && parameter.stepCount >= 2
+                ? 1 / (parameter.stepCount - 1)
+                : 0.001,
+            defaultValue: parameter.defaultValue,
+          }}
+          fillOrigin={0}
           disabled={disabled}
-          onChange={(event) => setDraft(Number(event.currentTarget.value))}
-          onPointerUp={(event) => {
-            void commit(Number(event.currentTarget.value));
-          }}
-          onPointerCancel={() => setDraft(canonicalValue)}
-          onKeyUp={(event) => {
-            if (
-              [
-                'ArrowLeft',
-                'ArrowRight',
-                'ArrowUp',
-                'ArrowDown',
-                'Home',
-                'End',
-                'PageUp',
-                'PageDown',
-              ].includes(event.key)
-            )
-              void commit(Number(event.currentTarget.value));
-          }}
-          onBlur={(event) => {
-            void commit(Number(event.currentTarget.value));
-          }}
         />
       )}
       <span className={styles.parameterValue}>
@@ -191,7 +170,9 @@ function ParameterControl({
           aria-label={`Reset ${name}`}
           title="Reset to default"
           onClick={() => {
-            void commit(parameter.defaultValue);
+            control.begin();
+            control.change(parameter.defaultValue);
+            void control.commit(parameter.defaultValue);
           }}
         >
           <Icon name="undo" />

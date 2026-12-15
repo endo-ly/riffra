@@ -1,11 +1,11 @@
 import type {
   ArrangementMutationResult,
   BackgroundJobStatus,
-  MixdownSettingsPatch,
   RenderDeleteResult,
   RenderExportResult,
   RenderHistoryEntry,
   RenderOptions,
+  RenderSettingsPatch,
   RenderStemsParams,
 } from '@/model/generated';
 import { dispatchControl } from '@/native/invoke';
@@ -14,7 +14,7 @@ export interface RenderApi {
   listRenders(): Promise<RenderHistoryEntry[]>;
   exportRender(renderId: string, outputPath: string): Promise<RenderExportResult>;
   cleanRender(renderId: string): Promise<RenderDeleteResult>;
-  setMixdown(settings: MixdownSettingsPatch): Promise<ArrangementMutationResult>;
+  setRenderSettings(settings: RenderSettingsPatch): Promise<ArrangementMutationResult>;
   startRenderJob(options: RenderOptions): Promise<BackgroundJobStatus>;
   startStemRenderJob(params: RenderStemsParams): Promise<BackgroundJobStatus>;
 }
@@ -31,7 +31,7 @@ async function cleanRender(renderId: string) {
   return dispatchControl({ command: 'render.delete', params: { renderId } });
 }
 
-function setMixdown(settings: MixdownSettingsPatch) {
+function setRenderSettings(settings: RenderSettingsPatch) {
   return dispatchControl({ command: 'render.settings.set', params: settings });
 }
 
@@ -51,7 +51,7 @@ export const renderApi: RenderApi = {
   listRenders,
   exportRender,
   cleanRender,
-  setMixdown,
+  setRenderSettings,
   startRenderJob,
   startStemRenderJob,
 };

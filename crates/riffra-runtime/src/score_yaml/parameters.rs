@@ -219,7 +219,7 @@ pub(super) fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plugins::validation::ParameterChoice;
+    use crate::audio::wire::PluginParameterChoice as ParameterChoice;
 
     fn parameter(index: u32, name: &str, choices: &[(f32, &str)]) -> ParameterInfo {
         ParameterInfo {
@@ -313,24 +313,27 @@ mod tests {
     #[test]
     fn values_that_reconfigure_the_plugin_settle_before_its_new_controls_resolve() {
         // Arrange
-        let description = |names: [&str; 3],
-                           values: [f32; 3],
-                           state: &str|
-         -> ParameterDescription {
-            serde_json::from_value(serde_json::json!({
-                "type": "pluginParameters",
-                "path": "effect.vst3",
-                "parameters": names
-                    .iter()
-                    .enumerate()
-                    .map(|(index, name)| serde_json::json!({"index": index, "name": name, "choices": []}))
-                    .collect::<Vec<_>>(),
-                "parameterValues": values,
-                "stateData": state,
-                "conversions": []
-            }))
-            .unwrap()
-        };
+        let description =
+            |names: [&str; 3], values: [f32; 3], state: &str| -> ParameterDescription {
+                ParameterDescription {
+                    parameters: names
+                        .iter()
+                        .enumerate()
+                        .map(|(index, name)| ParameterInfo {
+                            index: index as u32,
+                            parameter_id: None,
+                            name: (*name).into(),
+                            default_value: 0.0,
+                            automatable: false,
+                            discrete: false,
+                            choices: Vec::new(),
+                        })
+                        .collect(),
+                    parameter_values: values.to_vec(),
+                    state_data: Some(state.into()),
+                    conversions: Vec::new(),
+                }
+            };
         let delay = description(
             ["Delay Time", "Output Mix", "FX Type"],
             [0.4, 0.5, 0.0],

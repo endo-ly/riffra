@@ -24,6 +24,14 @@ pub fn rescale_tick(tick: u64, from_ppq: u32, to_ppq: u32) -> Result<u64, crate:
         .map_err(|_| crate::DomainError::InvalidClip("rescaled timeline tick overflows".into()))
 }
 
+/// Converts `tick` from `from_ppq` to `to_ppq`, rounding to the nearest
+/// representable position.
+pub fn rescale_tick_nearest(tick: u64, from_ppq: u32, to_ppq: u32) -> u64 {
+    let from = u128::from(from_ppq.max(1));
+    let to = u128::from(to_ppq);
+    u64::try_from((u128::from(tick) * to + from / 2) / from).unwrap_or(u64::MAX)
+}
+
 /// An exact position in musical time.
 #[derive(
     Clone,
@@ -199,9 +207,14 @@ impl ProjectTimebase {
         .saturating_sub(start.0)
     }
 
-    /// Converts absolute ticks to sample frames, rounding once after integration.
-    pub fn ticks_to_frames(&self, ticks: u64, sample_rate: u32) -> u64 {
-        (self.ticks_to_seconds(ticks) * f64::from(sample_rate)).round() as u64
+    /// Converts the elapsed time between two ticks to sample frames, rounding
+    /// once after integrating the tempo changes the interval crosses.
+    pub fn ticks_to_frames_between(&self, start_tick: u64, end_tick: u64, sample_rate: u32) -> u64 {
+        if end_tick <= start_tick {
+            return 0;
+        }
+        let delta_sec = self.ticks_to_seconds(end_tick) - self.ticks_to_seconds(start_tick);
+        (delta_sec.max(0.0) * f64::from(sample_rate)).round() as u64
     }
 }
 
@@ -247,11 +260,13 @@ mod tests {
             .is_err()
         );
 
-        assert_eq!(map.ticks_to_frames(1920, 48000), 48000);
-        assert_eq!(map.ticks_to_frames(3360, 48000), 96000);
+        assert_eq!(map.ticks_to_frames_between(0, 1920, 48000), 48000);
+        assert_eq!(map.ticks_to_frames_between(1920, 3360, 48000), 48000);
         assert_eq!(map.frames_to_ticks(96000, 48000), TimelineTick(3360));
         assert_eq!(
-            map.tick_to_musical_position(TimelineTick(1920)).to_string(),
+            map.tick_to_musical_position(TimelineTick(1920))
+                .unwrap()
+                .to_string(),
             "2:1"
         );
         assert_eq!(

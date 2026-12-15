@@ -40,6 +40,50 @@ private:
 
 }  // namespace
 
+TEST(PluginRackTest, SelectsTheRequestedComponentOfAMultiComponentBundle) {
+    juce::OwnedArray<juce::PluginDescription> descriptions;
+    auto* first = descriptions.add(new juce::PluginDescription());
+    first->name = "First";
+    first->pluginFormatName = "VST3";
+    first->uniqueId = 0x1111;
+    first->fileOrIdentifier = "C:/Bundle.vst3";
+    auto* second = descriptions.add(new juce::PluginDescription());
+    second->name = "Second";
+    second->pluginFormatName = "VST3";
+    second->uniqueId = 0x2222;
+    second->fileOrIdentifier = "C:/Bundle.vst3";
+
+    const auto selectedFirst = selectPluginComponent(descriptions, first->createIdentifierString());
+    const auto selectedSecond =
+        selectPluginComponent(descriptions, second->createIdentifierString());
+    ASSERT_TRUE(selectedFirst.has_value());
+    ASSERT_TRUE(selectedSecond.has_value());
+    EXPECT_EQ(selectedFirst->name, "First");
+    EXPECT_EQ(selectedSecond->name, "Second");
+    EXPECT_EQ(selectPluginComponent(descriptions, {})->name, "First");
+    EXPECT_FALSE(selectPluginComponent(descriptions, "VST3-Missing-3333").has_value());
+}
+
+TEST(PluginRackTest, LoadsOnlyTheRequestedComponentIdentifier) {
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::VST3PluginFormat format;
+    juce::OwnedArray<juce::PluginDescription> descriptions;
+    format.findAllTypesForFile(descriptions, RIFFRA_TEST_EFFECT_BUNDLE_PATH);
+    ASSERT_FALSE(descriptions.isEmpty());
+    const auto identifier = descriptions[0]->createIdentifierString();
+
+    PluginRack rack;
+    const auto loaded = rack.load(RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}, kSampleRate, kBlockSize,
+                                  PluginProcessingMode::offline, false, identifier);
+    ASSERT_FALSE(loaded.has_value()) << loaded->scope << ": " << loaded->message;
+
+    PluginRack missing;
+    const auto failed = missing.load(RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}, kSampleRate, kBlockSize,
+                                     PluginProcessingMode::offline, false, "VST3-Missing-0");
+    ASSERT_TRUE(failed.has_value());
+    EXPECT_EQ(failed->scope, "pluginDescription");
+}
+
 TEST(PluginRackTest, ProcessesMonoInputToStereoOutput) {
     ProcessorTrace trace;
     juce::String error;
@@ -130,7 +174,7 @@ TEST(PluginRackTest, ChangesAndReportsPluginPrograms) {
     EXPECT_FALSE(rack->setProgram(2, error));
 }
 
-TEST(PluginRackTest, RejectsParametersBeyondThePreparedChangeQueue) {
+TEST(PluginRackTest, GrowsTheParameterChangeQueueWhenThePluginAddsParameters) {
     ProcessorTrace trace;
     juce::String error;
     auto rack = makeRack(trace, error);
@@ -140,12 +184,11 @@ TEST(PluginRackTest, RejectsParametersBeyondThePreparedChangeQueue) {
         *rack, new juce::AudioParameterFloat("added", "Added", 0.0f, 1.0f, 0.5f));
     ASSERT_EQ(rack->parameterCount(), 1u);
 
-    EXPECT_FALSE(rack->setParameter(0, 0.75f, error));
-    EXPECT_EQ(error, "Plugin parameter change queue cannot handle this index.");
+    EXPECT_TRUE(rack->setParameter(0, 0.75f, error)) << error;
     const auto state = rack->persistedState(error);
     ASSERT_TRUE(state.has_value()) << error;
     ASSERT_EQ(state->parameterValues.size(), 1u);
-    EXPECT_FLOAT_EQ(state->parameterValues[0], 0.5f);
+    EXPECT_FLOAT_EQ(state->parameterValues[0], 0.75f);
 }
 
 TEST(PluginRackTest, AppliesLatestQueuedValuesAcrossDirtyWordBoundary) {
@@ -532,7 +575,7 @@ TEST(PluginRackTest, BindsStableParameterIdsAndAppliesAutomationBeforeRealVstPro
     PluginRack rack;
     juce::String error;
     ASSERT_FALSE(rack.load(RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}, kSampleRate, kBlockSize,
-                           PluginProcessingMode::offline, false)
+                           PluginProcessingMode::offline, false, {})
                      .has_value());
     const auto parameters = rack.parameters();
     ASSERT_FALSE(parameters.empty());
