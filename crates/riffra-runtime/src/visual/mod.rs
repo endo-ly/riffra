@@ -10,9 +10,8 @@ mod harmony;
 
 use crate::api::output::VisualExport;
 use crate::api::params::ProjectExportVisualParams;
-use crate::fs_atomic;
-use crate::score::scale;
-use crate::score_yaml::linked::LinkedScore;
+use crate::score::syntax;
+use crate::score_yaml::locate::LinkedScore;
 pub use category::TrackCategory;
 pub use harmony::{ChordRole, VisualChord};
 use riffra_core::{
@@ -149,7 +148,7 @@ impl StagingExport {
     }
 
     fn publish(mut self, destination: &Path) -> std::io::Result<()> {
-        fs_atomic::rename_without_replace(&self.path, destination)?;
+        riffra_host::rename_without_replace(&self.path, destination)?;
         self.published = true;
         Ok(())
     }
@@ -499,7 +498,7 @@ fn visual_key(occurrence: &crate::score::Occurrence) -> VisualKey {
 
 /// Returns the semitone offsets of a built-in Score scale.
 fn scale_offsets(scale: &str) -> Vec<i32> {
-    scale::degrees(scale).map_or_else(Vec::new, |degrees| scale::offsets(degrees.iter().copied()))
+    syntax::degrees(scale).map_or_else(Vec::new, |degrees| syntax::offsets(degrees.iter().copied()))
 }
 
 /// Places semitone offsets onto the circle of pitch classes.

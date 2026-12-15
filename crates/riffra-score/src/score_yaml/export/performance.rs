@@ -4,10 +4,10 @@ use super::{
     Export, ExportError, ExportFile, ExportTrack, SongSection, TrackRole, add_file, clips_for,
     file_identifier, fraction, instrument_of, omit, rational, to_quarters,
 };
-use crate::api::output::ScoreExportOmission;
-use crate::instrument::BuiltInInstrumentCatalog;
-use crate::score::{scale, syntax};
+use crate::output::ScoreExportOmission;
+use crate::score::syntax;
 use num_rational::BigRational;
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     AudioClip, FadeShape, HarmonyEvent, InstrumentControlEventKind, InternalInstrumentResource,
     KeySwitchMode, TrackId, TrackInstrumentSource,
@@ -846,7 +846,7 @@ fn degree(section: &SongSection, midi: u8) -> String {
     let spelling = section
         .scale
         .as_deref()
-        .and_then(scale::degrees)
+        .and_then(syntax::degrees)
         .and_then(|scale| {
             scale.iter().find_map(|name| {
                 (syntax::degree(name).ok()?.rem_euclid(12) == pitch).then(|| (*name).to_owned())
@@ -1217,7 +1217,7 @@ fn audio_file(export: &mut Export<'_>, clip: &AudioClip) -> Result<String, Expor
     if let Some(file) = export.audio_files.get(&clip.asset_id) {
         return Ok(file.clone());
     }
-    let Some(asset) = crate::asset::load(export.data_root, &clip.asset_id)
+    let Some(asset) = riffra_host::load(export.data_root, &clip.asset_id)
         .map_err(|error| ExportError::new(format!("asset could not be read: {error}")))?
     else {
         return Err(ExportError::new(format!(
@@ -1225,9 +1225,8 @@ fn audio_file(export: &mut Export<'_>, clip: &AudioClip) -> Result<String, Expor
             clip.name
         )));
     };
-    let Some(location) =
-        crate::asset::resolve_content_location(export.data_root, &clip.asset_id)
-            .map_err(|error| ExportError::new(format!("asset could not be read: {error}")))?
+    let Some(location) = riffra_host::resolve_content_location(export.data_root, &clip.asset_id)
+        .map_err(|error| ExportError::new(format!("asset could not be read: {error}")))?
     else {
         return Err(ExportError::new(format!(
             "clip \"{}\" references a missing file",

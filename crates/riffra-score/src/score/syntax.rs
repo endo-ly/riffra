@@ -135,7 +135,7 @@ pub(super) fn note(token: &str) -> Result<NoteToken<'_>> {
     })
 }
 
-pub(crate) fn degree(token: &str) -> Result<i32> {
+pub fn degree(token: &str) -> Result<i32> {
     degree_parts(token).map(|(semitone, _)| semitone)
 }
 
@@ -174,7 +174,7 @@ fn degree_parts(token: &str) -> Result<(i32, u8)> {
     Ok((semitone + accidental + 12 * octaves, *n - b'0'))
 }
 
-pub(crate) fn tonic(token: &str) -> Result<i32> {
+pub fn tonic(token: &str) -> Result<i32> {
     let mut chars = token.chars();
     let base: i32 = match chars.next() {
         Some('C') => 0,
@@ -199,19 +199,19 @@ pub(crate) fn tonic(token: &str) -> Result<i32> {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Chord {
+pub struct Chord {
     pub(super) spelling: String,
-    pub(crate) root: i32,
-    pub(crate) bass: i32,
-    pub(crate) root_step: u8,
-    pub(crate) bass_step: u8,
-    pub(crate) slash_bass: bool,
+    pub root: i32,
+    pub bass: i32,
+    pub root_step: u8,
+    pub bass_step: u8,
+    pub slash_bass: bool,
     tones: Vec<ChordTone>,
 }
 
 impl Chord {
     /// Returns the normalized chord tones as their degree and semitone offset.
-    pub(crate) fn tones(&self) -> impl Iterator<Item = (u8, i32)> {
+    pub fn tones(&self) -> impl Iterator<Item = (u8, i32)> {
         self.tones.iter().map(|tone| (tone.degree, tone.semitones))
     }
 }
@@ -360,7 +360,7 @@ fn normalize_tones(mut tones: Vec<ChordTone>) -> Result<Vec<ChordTone>> {
     Ok(tones)
 }
 
-pub(crate) fn chord(text: &str) -> Result<Option<Chord>> {
+pub fn chord(text: &str) -> Result<Option<Chord>> {
     if text == "NC" {
         return Ok(None);
     }
@@ -1061,6 +1061,39 @@ pub(super) fn spans_with_source(cells: Vec<PhraseCell>) -> Result<Vec<Span>> {
         }
     }
     Ok(result)
+}
+
+/// Degree spellings of every built-in scale.
+const KNOWN: &[(&str, &[&str])] = &[
+    ("ionian", &["1", "2", "3", "4", "5", "6", "7"]),
+    ("dorian", &["1", "2", "b3", "4", "5", "6", "b7"]),
+    ("phrygian", &["1", "b2", "b3", "4", "5", "b6", "b7"]),
+    ("lydian", &["1", "2", "3", "#4", "5", "6", "7"]),
+    ("mixolydian", &["1", "2", "3", "4", "5", "6", "b7"]),
+    ("aeolian", &["1", "2", "b3", "4", "5", "b6", "b7"]),
+    ("locrian", &["1", "b2", "b3", "4", "b5", "b6", "b7"]),
+    ("harmonic_minor", &["1", "2", "b3", "4", "5", "b6", "7"]),
+    ("melodic_minor", &["1", "2", "b3", "4", "5", "6", "7"]),
+    ("major_pentatonic", &["1", "2", "3", "5", "6"]),
+    ("minor_pentatonic", &["1", "b3", "4", "5", "b7"]),
+    ("whole_tone", &["1", "2", "3", "#4", "#5", "b7"]),
+];
+
+/// Returns the degree spellings of a built-in scale.
+pub fn degrees(name: &str) -> Option<&'static [&'static str]> {
+    KNOWN
+        .iter()
+        .find(|(scale, _)| *scale == name)
+        .map(|(_, degrees)| *degrees)
+}
+
+/// Resolves scale degrees to their semitone offsets from the tonic, skipping
+/// unparseable entries.
+pub fn offsets<'a>(degrees: impl IntoIterator<Item = &'a str>) -> Vec<i32> {
+    degrees
+        .into_iter()
+        .filter_map(|entry| degree(entry).ok())
+        .collect()
 }
 
 #[cfg(test)]

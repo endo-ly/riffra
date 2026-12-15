@@ -1,5 +1,5 @@
-use crate::api::output::{ScoreSpec, ScoreSpecTopicSummary};
-use crate::api::params::ScoreSpecTopic;
+use crate::output::{ScoreSpec, ScoreSpecTopicSummary};
+use crate::params::ScoreSpecTopic;
 
 const SCORE_YAML_DOC: &str = include_str!("../../../../docs/score-yaml.md");
 

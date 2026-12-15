@@ -1,7 +1,7 @@
-use crate::plugins::validation::{
+use crate::score::production::ParameterValue;
+use riffra_catalog::plugins::validation::{
     DisplayConversion, DisplayRequest, ParameterDescription, ParameterInfo,
 };
-use crate::score::production::ParameterValue;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn selector(value: &str) -> Result<(&str, Option<u32>), String> {
@@ -219,7 +219,7 @@ pub(super) fn settle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::wire::PluginParameterChoice as ParameterChoice;
+    use riffra_catalog::scan_protocol::PluginParameterChoice as ParameterChoice;
 
     fn parameter(index: u32, name: &str, choices: &[(f32, &str)]) -> ParameterInfo {
         ParameterInfo {

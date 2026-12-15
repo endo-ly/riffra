@@ -1,10 +1,11 @@
 //! Score places of the changes between two revisions.
 
-use crate::score::{self, ScorePlan, events::MusicalEvent};
+use crate::score::{self, MusicalEvent, ScorePlan};
 use crate::score_yaml::export::{ticks, to_quarters};
-use crate::score_yaml::linked::{CompileError, LinkedScore};
 use riffra_core::{Change, ChangeKind, ChangeSubject, CreativeSession, Origin, SongDiff, Track};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::{Arc, Mutex, OnceLock};
 use ts_rs::TS;
 
 /// Where a note was written in the Score.
@@ -38,7 +39,7 @@ type LocatedChange = (Option<ScorePosition>, Option<ScoreLocation>);
 /// `from_origin` is the origin of the `from` revision; a location is known only
 /// for notes of a revision built from the linked Score file. The result holds
 /// one entry per change, in the order of [`SongDiff::changes`].
-pub(crate) fn locate_changes(
+pub fn locate_changes(
     from: &CreativeSession,
     from_origin: Origin,
     to: &CreativeSession,
@@ -66,7 +67,7 @@ pub(crate) fn locate_changes(
 }
 
 /// Returns where a tick of `session` falls in its Score form.
-pub(crate) fn position_of_tick(
+pub fn position_of_tick(
     session: &CreativeSession,
     tick: u64,
 ) -> Result<Option<ScorePosition>, CompileError> {
@@ -181,6 +182,84 @@ fn from_track<'a>(
         .filter(|track| track.name == paired.name && track.kind == paired.kind);
     let track = candidates.next()?;
     candidates.next().is_none().then_some(track)
+}
+
+/// Number of compiled Score bodies kept for reuse, one per revision of a diff.
+const CACHED_SCORES: usize = 2;
+
+type LinkedCache = Mutex<Vec<(Arc<str>, Arc<LinkedScore>)>>;
+
+static LINKED_CACHE: OnceLock<LinkedCache> = OnceLock::new();
+
+fn cache() -> &'static LinkedCache {
+    LINKED_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Original Score declarations the Session cannot reconstruct.
+pub struct LinkedScore {
+    document: Value,
+    plan: score::ScorePlan,
+}
+
+/// Why a linked Score document could not be compiled.
+pub type CompileError = score::Error;
+
+impl LinkedScore {
+    /// Compiles the Score document the Session is linked to, reusing the
+    /// cached compilation when the Score YAML text is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns the syntax or validation error of the linked Score YAML.
+    pub fn load(session: &CreativeSession) -> Result<Option<Arc<Self>>, CompileError> {
+        let Some(source) = session.score_source.as_ref() else {
+            return Ok(None);
+        };
+        load_yaml(&source.yaml).map(Some)
+    }
+
+    /// Returns the Score form occurrence matching one section start.
+    pub fn occurrence(&self, name: &str, start_tick: u64, ppq: u32) -> Option<&score::Occurrence> {
+        self.plan.sections.iter().find(|occurrence| {
+            occurrence.section == name
+                && ticks(
+                    &to_quarters(occurrence.start_tick, u32::from(self.plan.ticks_per_beat)),
+                    ppq,
+                ) == Some(start_tick)
+        })
+    }
+
+    /// Returns a raw Score field, following no inheritance.
+    pub fn field(&self, path: &[&str]) -> Option<&Value> {
+        let mut value = &self.document;
+        for key in path {
+            value = value.get(key)?;
+        }
+        Some(value)
+    }
+
+    /// Returns the compiled Score plan.
+    pub fn plan(&self) -> &score::ScorePlan {
+        &self.plan
+    }
+}
+
+fn load_yaml(yaml: &str) -> Result<Arc<LinkedScore>, CompileError> {
+    if let Ok(mut guard) = cache().lock()
+        && let Some(index) = guard.iter().position(|(text, _)| &**text == yaml)
+    {
+        let cached = guard.remove(index);
+        let linked = Arc::clone(&cached.1);
+        guard.insert(0, cached);
+        return Ok(linked);
+    }
+    let (document, plan) = score::compile_with_document(yaml)?;
+    let linked = Arc::new(LinkedScore { document, plan });
+    if let Ok(mut guard) = cache().lock() {
+        guard.insert(0, (Arc::from(yaml), Arc::clone(&linked)));
+        guard.truncate(CACHED_SCORES);
+    }
+    Ok(linked)
 }
 
 #[cfg(test)]

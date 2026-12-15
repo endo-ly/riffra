@@ -1,13 +1,11 @@
-pub(crate) mod emit;
-pub(crate) mod events;
+pub mod emit;
 mod lower;
 mod parse;
-pub(super) mod production;
+pub mod production;
 mod resolve;
-pub(crate) mod scale;
-pub(crate) mod spec;
-pub(super) mod syntax;
-pub(crate) mod time;
+pub mod spec;
+pub mod syntax;
+pub mod time;
 
 use std::collections::BTreeMap;
 
@@ -16,14 +14,79 @@ use riffra_core::KeySwitchMode;
 use serde::Serialize;
 use serde_json::Value;
 
-use events::{MeterChange, MusicalEvent, PerformanceEvents, TempoChange};
 use time::q;
+
+/// Musical events and tempo/meter changes on a tick timeline.
+#[derive(Debug, Clone, Serialize)]
+pub struct PerformanceEvents {
+    pub name: Option<String>,
+    pub ticks_per_beat: u16,
+    pub length_ticks: u64,
+    pub tempo_changes: Vec<TempoChange>,
+    pub time_signature_changes: Vec<MeterChange>,
+    pub events: Vec<MusicalEvent>,
+}
+
+/// Tempo beginning at a musical tick.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct TempoChange {
+    pub tick: u64,
+    pub bpm: f64,
+}
+
+/// Time signature beginning at a musical tick.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct MeterChange {
+    pub tick: u64,
+    pub numerator: u8,
+    pub denominator: u8,
+}
+
+/// A note or performance control expressed in musical ticks.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MusicalEvent {
+    Note {
+        tick: u64,
+        duration_ticks: u64,
+        note: u8,
+        velocity: u8,
+    },
+    SustainPedal {
+        tick: u64,
+        down: bool,
+    },
+    PitchBend {
+        tick: u64,
+        value: f32,
+    },
+    ModWheel {
+        tick: u64,
+        value: f32,
+    },
+    Aftertouch {
+        tick: u64,
+        value: f32,
+    },
+    ParameterChange {
+        tick: u64,
+        parameter: String,
+        native_value: f32,
+    },
+    ParameterRamp {
+        tick: u64,
+        duration_ticks: u64,
+        parameter: String,
+        from_value: f32,
+        to_value: f32,
+    },
+}
 
 type Result<T> = std::result::Result<T, Error>;
 
 /// A known Score extension that Riffra does not execute yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Extension {
+pub enum Extension {
     Lyrics,
     PartLyrics,
     Breath,
@@ -66,10 +129,10 @@ struct ErrorContext {
 /// A score parsing or expansion error with its resolved source details.
 #[derive(Debug, thiserror::Error)]
 #[error("{path}: {message}")]
-pub(crate) struct Error {
-    pub(crate) path: String,
-    pub(crate) message: String,
-    pub(crate) detail: Box<Value>,
+pub struct Error {
+    pub path: String,
+    pub message: String,
+    pub detail: Box<Value>,
     line: usize,
     column: usize,
     actual: Option<Box<Value>>,
@@ -274,61 +337,61 @@ impl Source {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct Occurrence {
-    pub(crate) section: String,
-    pub(crate) bars: usize,
-    pub(crate) tonic: String,
+pub struct Occurrence {
+    pub section: String,
+    pub bars: usize,
+    pub tonic: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) scale: Option<String>,
-    pub(crate) start_tick: u64,
-    pub(crate) end_tick: u64,
-    pub(crate) bpm: f64,
-    pub(crate) meter: String,
-    pub(crate) chords: Vec<ChordChange>,
-    pub(crate) bar_start_ticks: Vec<u64>,
-    pub(crate) bar_end_ticks: Vec<u64>,
+    pub scale: Option<String>,
+    pub start_tick: u64,
+    pub end_tick: u64,
+    pub bpm: f64,
+    pub meter: String,
+    pub chords: Vec<ChordChange>,
+    pub bar_start_ticks: Vec<u64>,
+    pub bar_end_ticks: Vec<u64>,
 }
 
 /// A non-fatal Score diagnostic (for example a velocity clamped to 1..127).
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct ScoreWarning {
-    pub(crate) path: String,
-    pub(crate) message: String,
+pub struct ScoreWarning {
+    pub path: String,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct ChordChange {
-    pub(crate) tick: u64,
-    pub(crate) chord: String,
+pub struct ChordChange {
+    pub tick: u64,
+    pub chord: String,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ScoreLane {
-    pub(crate) id: String,
-    pub(crate) gain_db: f64,
-    pub(crate) pattern: PerformanceEvents,
-    pub(crate) sources: Vec<EventSource>,
+pub struct ScoreLane {
+    pub id: String,
+    pub gain_db: f64,
+    pub pattern: PerformanceEvents,
+    pub sources: Vec<EventSource>,
 }
 
 /// A logical VST3 performance control expanded to an absolute musical tick.
 #[derive(Debug, Clone)]
-pub(crate) struct PerformanceControl {
-    pub(crate) source: String,
-    pub(crate) tick: u64,
-    pub(crate) at_quarters: String,
-    pub(crate) kind: PerformanceControlKind,
-    pub(crate) sort_order: u8,
-    pub(crate) path: String,
-    pub(crate) section: String,
-    pub(crate) occurrence: usize,
-    pub(crate) bar: usize,
-    pub(crate) step: String,
-    pub(crate) line: usize,
-    pub(crate) column: usize,
+pub struct PerformanceControl {
+    pub source: String,
+    pub tick: u64,
+    pub at_quarters: String,
+    pub kind: PerformanceControlKind,
+    pub sort_order: u8,
+    pub path: String,
+    pub section: String,
+    pub occurrence: usize,
+    pub bar: usize,
+    pub step: String,
+    pub line: usize,
+    pub column: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PerformanceControlKind {
+pub enum PerformanceControlKind {
     KeySwitch {
         note: u8,
         mode: KeySwitchMode,
@@ -341,60 +404,56 @@ pub(crate) enum PerformanceControlKind {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct EventSource {
-    pub(crate) path: String,
+pub struct EventSource {
+    pub path: String,
     #[serde(skip_serializing)]
-    pub(crate) trigger: bool,
-    pub(crate) spelling: Option<String>,
+    pub trigger: bool,
+    pub spelling: Option<String>,
     #[serde(skip_serializing)]
-    pub(crate) token_offset: Option<usize>,
+    pub token_offset: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) source_bar: Option<usize>,
-    pub(crate) tick: u64,
-    pub(crate) at_quarters: String,
-    pub(crate) duration_quarters: String,
-    pub(crate) line: usize,
-    pub(crate) column: usize,
-    pub(crate) section: String,
-    pub(crate) bar: usize,
-    pub(crate) step: String,
-    pub(crate) occurrence: usize,
+    pub source_bar: Option<usize>,
+    pub tick: u64,
+    pub at_quarters: String,
+    pub duration_quarters: String,
+    pub line: usize,
+    pub column: usize,
+    pub section: String,
+    pub bar: usize,
+    pub step: String,
+    pub occurrence: usize,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ScorePlan {
+pub struct ScorePlan {
     source: Source,
-    pub(crate) title: String,
-    pub(crate) instruments: serde_json::Map<String, Value>,
-    pub(crate) production_sources: BTreeMap<String, production::SourceSpec>,
-    pub(crate) production_effects: BTreeMap<String, Vec<production::EffectSpec>>,
-    pub(crate) kits: BTreeMap<String, production::KitSpec>,
-    pub(crate) kit_members: BTreeMap<String, String>,
-    pub(crate) audio_instruments: std::collections::BTreeSet<String>,
-    pub(crate) audio_clips: BTreeMap<String, Vec<production::AudioClipSpec>>,
-    pub(crate) mix: Option<production::mix::Mix>,
-    pub(crate) lanes: Vec<ScoreLane>,
-    pub(crate) performance_controls: Vec<PerformanceControl>,
-    pub(crate) sections: Vec<Occurrence>,
-    pub(crate) length_ticks: u64,
-    pub(crate) ticks_per_beat: u16,
-    pub(crate) master: Option<Value>,
-    pub(crate) fade_out_seconds: f64,
-    pub(crate) timeline: PerformanceEvents,
-    pub(crate) warnings: Vec<ScoreWarning>,
+    pub title: String,
+    pub instruments: serde_json::Map<String, Value>,
+    pub production_sources: BTreeMap<String, production::SourceSpec>,
+    pub production_effects: BTreeMap<String, Vec<production::EffectSpec>>,
+    pub kits: BTreeMap<String, production::KitSpec>,
+    pub kit_members: BTreeMap<String, String>,
+    pub audio_instruments: std::collections::BTreeSet<String>,
+    pub audio_clips: BTreeMap<String, Vec<production::AudioClipSpec>>,
+    pub mix: Option<production::mix::Mix>,
+    pub lanes: Vec<ScoreLane>,
+    pub performance_controls: Vec<PerformanceControl>,
+    pub sections: Vec<Occurrence>,
+    pub length_ticks: u64,
+    pub ticks_per_beat: u16,
+    pub master: Option<Value>,
+    pub fade_out_seconds: f64,
+    pub timeline: PerformanceEvents,
+    pub warnings: Vec<ScoreWarning>,
 }
 
 impl ScorePlan {
     /// Resolve source metadata for a diagnostic at a score field path.
-    pub(crate) fn source_detail(&self, path: &str, message: &str) -> Value {
+    pub fn source_detail(&self, path: &str, message: &str) -> Value {
         *Error::new(path, message).locate(&self.source).detail
     }
 
-    pub(crate) fn position_tick(
-        &self,
-        section: &Occurrence,
-        position: &production::Position,
-    ) -> u64 {
+    pub fn position_tick(&self, section: &Occurrence, position: &production::Position) -> u64 {
         let bar = match position.bar {
             production::Bar::Number(n) => n,
             production::Bar::Last => section.bars,
@@ -406,7 +465,7 @@ impl ScorePlan {
 
 /// Parses a Score document into its YAML value without compiling it.
 #[cfg(test)]
-pub(crate) fn parse_document(text: &str) -> Result<Value> {
+pub fn parse_document(text: &str) -> Result<Value> {
     parse::parse(text, &mut Source::default())
 }
 
@@ -414,7 +473,7 @@ pub(crate) fn parse_document(text: &str) -> Result<Value> {
 ///
 /// # Errors
 /// Returns a source-located error for invalid syntax, structure, or musical content.
-pub(crate) fn compile(text: &str) -> Result<ScorePlan> {
+pub fn compile(text: &str) -> Result<ScorePlan> {
     compile_with_document(text).map(|(_, plan)| plan)
 }
 
@@ -423,7 +482,7 @@ pub(crate) fn compile(text: &str) -> Result<ScorePlan> {
 ///
 /// # Errors
 /// Returns a source-located error for invalid syntax, structure, or musical content.
-pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
+pub fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
     let mut source = Source::default();
     let result = parse::parse(text, &mut source).and_then(|document| {
         reject_extensions(&document)?;
@@ -692,7 +751,7 @@ pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
 }
 
 /// Returns the form section, occurrence, bar, and step of a tick.
-pub(crate) fn tick_position(
+pub fn tick_position(
     tick: u64,
     sections: &[Occurrence],
     ticks_per_beat: u16,
@@ -828,7 +887,7 @@ pub(super) fn cc_number(control: &str) -> Option<u8> {
 }
 
 /// Convert finite decibels to a finite linear gain, returning `None` on overflow.
-pub(crate) fn gain_linear(gain_db: f64) -> Option<f64> {
+pub fn gain_linear(gain_db: f64) -> Option<f64> {
     if !gain_db.is_finite() {
         return None;
     }
@@ -847,7 +906,7 @@ pub(super) fn validate_gain_db(value: f64, path: &str) -> Result<f64> {
 ///
 /// The Score importer expands ramps and the exporter decides whether a run is
 /// still one ramp with this arithmetic, so both stay on the same curve.
-pub(crate) fn ramp_value(from: f32, to: f32, ratio: f64) -> f32 {
+pub fn ramp_value(from: f32, to: f32, ratio: f64) -> f32 {
     (f64::from(from) + (f64::from(to) - f64::from(from)) * ratio) as f32
 }
 

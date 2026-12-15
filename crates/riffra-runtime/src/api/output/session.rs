@@ -1,14 +1,14 @@
 //! Canonical session results.
 
-use crate::score_yaml::locate::{ScoreLocation, ScorePosition};
 use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{
-    AudioInputRoute, BusWork, CanonicalState, Change, ChangeGroup, CreativeSession, DeviceId,
-    EffectDevice, InstrumentMidiSettings, InstrumentMidiWarning, LoudnessMastering, MidiInputRoute,
-    MixBus, MixBusKind, MixdownSettings, Mixer, MonitoringState, MusicalDuration, MusicalPitch,
-    MusicalPosition, PanLaw, RenderConditions, RevisionMeta, Send, SidechainSend, Track, TrackId,
+    AudioInputRoute, BusWork, CanonicalState, CreativeSession, DeviceId, EffectDevice,
+    InstrumentMidiSettings, InstrumentMidiWarning, LoudnessMastering, MidiInputRoute, MixBus,
+    MixBusKind, MixdownSettings, Mixer, MonitoringState, MusicalDuration, MusicalPitch,
+    MusicalPosition, PanLaw, RenderConditions, Send, SidechainSend, Track, TrackId,
     TrackInstrument, TrackInstrumentSource, TrackKind, TrackWork, WorkState,
 };
+pub use riffra_score::output::{HistoryDiff, LocatedChange};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -23,92 +23,6 @@ pub struct HistoryList {
     pub head: riffra_core::RevisionNumber,
     /// Revision whose Score body matches the linked Score file.
     pub score_base: Option<riffra_core::RevisionMeta>,
-}
-
-/// The changes between two revisions, as `history.diff` returns them.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct HistoryDiff {
-    /// Revision compared from.
-    pub from: RevisionMeta,
-    /// Revision compared to.
-    pub to: RevisionMeta,
-    /// PPQ of every tick in this diff; it is the PPQ of the `to` revision.
-    pub ppq: u32,
-    /// Every change, with where it was written in the Score.
-    pub changes: Vec<LocatedChange>,
-    /// The changes arranged into the rows a list shows.
-    pub groups: Vec<ChangeGroup>,
-}
-
-impl HistoryDiff {
-    /// Compares two revisions of one Project and places every change in the
-    /// Score of the `to` revision.
-    pub(crate) fn between(
-        from: RevisionMeta,
-        from_session: &CreativeSession,
-        to: RevisionMeta,
-        to_session: &CreativeSession,
-    ) -> Result<Self, String> {
-        let diff =
-            riffra_core::diff_songs(from_session, to_session).map_err(|error| error.to_string())?;
-        let changes = crate::score_yaml::locate::locate_changes(
-            from_session,
-            from.origin,
-            to_session,
-            &diff,
-        )?
-        .into_iter()
-        .zip(diff.changes)
-        .map(|((position, location), change)| LocatedChange {
-            change,
-            position,
-            location,
-        })
-        .collect();
-        Ok(Self {
-            from,
-            to,
-            ppq: diff.ppq,
-            changes,
-            groups: diff.groups,
-        })
-    }
-
-    /// Compares a Score rebuild of `previous` with the revision it produced,
-    /// when `previous` held changes the Score file did not have.
-    pub(crate) fn residual(
-        previous: &CanonicalState,
-        rebuilt: &CanonicalState,
-    ) -> Result<Option<Self>, String> {
-        if !previous.history.unreflected {
-            return Ok(None);
-        }
-        Self::between(
-            previous.history.head.clone(),
-            &previous.session,
-            rebuilt.history.head.clone(),
-            &rebuilt.session,
-        )
-        .map(Some)
-    }
-}
-
-/// One change of `history.diff`, placed in the Score.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
-pub struct LocatedChange {
-    /// What changed and in which range.
-    #[serde(flatten)]
-    pub change: Change,
-    /// Position of the change in the Score form of the `to` revision.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub position: Option<ScorePosition>,
-    /// Token of the `from` revision's Score body that wrote the removed or
-    /// modified note.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub location: Option<ScoreLocation>,
 }
 
 /// The song and the work state of a Project, as `session.get` returns them.

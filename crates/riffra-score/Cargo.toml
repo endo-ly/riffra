@@ -1,0 +1,25 @@
+[package]
+name = "riffra-score"
+version = "0.1.0"
+description = "Riffra Score language compiler and Score YAML interchange"
+authors = ["Riffra contributors"]
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+riffra-catalog = { path = "../riffra-catalog" }
+riffra-core = { path = "../riffra-core" }
+riffra-host = { path = "../riffra-host" }
+base64 = "0.22"
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.10"
+thiserror = "2"
+tracing = "0.1"
+ts-rs = "12"
+uuid = { version = "1.23", features = ["v7"] }
+yaml-rust2 = "0.10"

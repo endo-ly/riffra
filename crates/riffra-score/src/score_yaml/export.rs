@@ -10,11 +10,11 @@ mod production;
 
 pub(super) use production::{PluginStateWriteError, write_plugin_state_file};
 
-use crate::api::output::ScoreExportOmission;
-use crate::instrument::BuiltInInstrumentCatalog;
+use crate::output::ScoreExportOmission;
 use crate::score::{self, emit};
-use crate::score_yaml::linked::LinkedScore;
+use crate::score_yaml::locate::LinkedScore;
 use num_rational::BigRational;
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     CreativeSession, DeviceId, MidiClip, PanLaw, Track, TrackId, TrackInstrument, TrackKind,
 };
@@ -24,9 +24,9 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
-pub(crate) struct ExportError {
-    pub(crate) message: String,
-    pub(crate) details: Value,
+pub struct ExportError {
+    pub message: String,
+    pub details: Value,
 }
 
 impl ExportError {
@@ -201,9 +201,9 @@ pub(super) struct PluginParameter {
 }
 
 /// A planned song folder and its file list.
-pub(crate) struct ExportPlan {
-    pub(crate) path: PathBuf,
-    pub(crate) omissions: Vec<ScoreExportOmission>,
+pub struct ExportPlan {
+    pub path: PathBuf,
+    pub omissions: Vec<ScoreExportOmission>,
     /// Score instrument ID written for each canonical Track.
     score_instruments: BTreeMap<TrackId, String>,
     files: BTreeMap<String, ExportFile>,
@@ -215,7 +215,7 @@ impl ExportPlan {
     ///
     /// # Errors
     /// Returns an error when the destination appears or a file cannot be written.
-    pub(crate) fn write(&self) -> Result<PathBuf, ExportError> {
+    pub fn write(&self) -> Result<PathBuf, ExportError> {
         if self.path.exists() {
             return Err(ExportError::new(format!(
                 "the destination already exists: {}",
@@ -227,7 +227,7 @@ impl ExportPlan {
     }
 
     /// Returns the Session with the Score instrument IDs this plan wrote.
-    pub(crate) fn linked_session(&self, session: &CreativeSession) -> CreativeSession {
+    pub fn linked_session(&self, session: &CreativeSession) -> CreativeSession {
         let mut linked = session.clone();
         for track in &mut linked.arrangement.tracks {
             if let Some(id) = self.score_instruments.get(&track.id) {
@@ -243,7 +243,7 @@ impl ExportPlan {
 /// # Errors
 /// Returns an error when the destination exists or a source cannot be
 /// expressed concretely, such as a plugin missing from the catalog.
-pub(crate) fn plan(
+pub fn plan(
     session: &CreativeSession,
     path: &Path,
     data_root: &Path,
@@ -848,10 +848,7 @@ fn stage(
     std::fs::create_dir_all(parent).map_err(|error| {
         ExportError::new(format!("could not create {}: {error}", parent.display()))
     })?;
-    let staging = parent.join(format!(
-        ".riffra-export-{}",
-        riffra_control::new_instance_id()
-    ));
+    let staging = parent.join(format!(".riffra-export-{}", crate::new_id()));
     std::fs::create_dir(&staging).map_err(|error| {
         ExportError::new(format!("could not create {}: {error}", staging.display()))
     })?;
@@ -972,7 +969,9 @@ pub(super) fn instrument_of(track: &Track) -> Option<&TrackInstrument> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
+    use riffra_catalog::output::{
+        PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
+    };
     use riffra_core::{
         CreativeSession, InstrumentControlEventKind, MidiClip, MidiNote, MixBusKind, TimelineTick,
     };
@@ -1043,10 +1042,8 @@ mod tests {
     }
 
     fn root(name: &str) -> TempRoot {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-score-export-{name}-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("riffra-score-export-{name}-{}", crate::new_id()));
         std::fs::create_dir_all(&root).unwrap();
         TempRoot(root)
     }
@@ -1079,7 +1076,7 @@ mod tests {
             }
         })
         .collect();
-        crate::plugins::catalog::save(
+        riffra_catalog::plugins::catalog::save(
             root,
             &ScanReport {
                 root: root.to_string_lossy().into_owned(),
@@ -2798,7 +2795,7 @@ mix:
             crate::score_yaml::import::session_from_score(AUDIO_SCORE, &source, &root, catalog);
         let destination = root.join("song");
         let plan = plan(&session, &destination, &root, catalog, Path::new("unused")).expect("plan");
-        let location = crate::asset::resolve_content_location(
+        let location = riffra_host::resolve_content_location(
             &root,
             &session.arrangement.audio_clips[0].asset_id,
         )

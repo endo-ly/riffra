@@ -4,7 +4,7 @@ use super::{
     Export, ExportError, ExportFile, PanLaw, SongSection, TrackRole, add_file, copy_package,
     instrument_of, omit, pan_law, rational, track_score_id, unique_id,
 };
-use crate::api::output::{PluginRole, PluginStateSnapshot};
+use riffra_catalog::output::{PluginRole, PluginStateSnapshot};
 use riffra_core::{
     AutomationInterpolation, AutomationLaneId, AutomationTarget, BusMixParameter, DeviceId,
     EffectDevice, EffectDeviceSource, InternalParameterSpec, MixBusKind, SendPosition,
@@ -467,14 +467,15 @@ fn plugin_entry(
     plugin: &riffra_core::Vst3Plugin,
     role: PluginRole,
     subject: &str,
-) -> Result<crate::api::output::PluginEntry, ExportError> {
+) -> Result<riffra_catalog::output::PluginEntry, ExportError> {
     if plugin.disabled_placeholder {
         return Err(ExportError::new(format!(
             "the device on \"{subject}\" is a disabled missing plugin"
         )));
     }
-    let entry = crate::plugins::catalog::validated_entry_at_path(export.data_root, &plugin.path)
-        .map_err(|error| ExportError::new(format!("{subject}: {error}")))?;
+    let entry =
+        riffra_catalog::plugins::catalog::validated_entry_at_path(export.data_root, &plugin.path)
+            .map_err(|error| ExportError::new(format!("{subject}: {error}")))?;
     if entry.role != Some(role) {
         return Err(ExportError::new(format!(
             "plugin \"{}\" is not validated as {role:?}",
@@ -489,7 +490,7 @@ fn state_file(
     export: &mut Export<'_>,
     scope: &str,
     device: &str,
-    entry: &crate::api::output::PluginEntry,
+    entry: &riffra_catalog::output::PluginEntry,
     plugin: &riffra_core::Vst3Plugin,
 ) -> Result<Option<String>, ExportError> {
     let Some(identifier) = entry.identifier.clone() else {
@@ -512,9 +513,9 @@ fn state_file(
 /// # Errors
 /// Returns an error when the catalog entry has no stable identifier, the state
 /// cannot be encoded, or the file cannot be written.
-pub(crate) fn write_plugin_state_file(
+pub fn write_plugin_state_file(
     plugin: &riffra_core::Vst3Plugin,
-    entry: &crate::api::output::PluginEntry,
+    entry: &riffra_catalog::output::PluginEntry,
     path: &std::path::Path,
 ) -> Result<(), PluginStateWriteError> {
     let identifier = entry
@@ -533,7 +534,7 @@ pub(crate) fn write_plugin_state_file(
 fn plugin_state_bytes(
     plugin: &riffra_core::Vst3Plugin,
     identifier: &str,
-    entry: &crate::api::output::PluginEntry,
+    entry: &riffra_catalog::output::PluginEntry,
 ) -> Result<Vec<u8>, serde_json::Error> {
     serde_json::to_vec_pretty(&PluginStateSnapshot {
         schema_version: 2,
@@ -546,7 +547,7 @@ fn plugin_state_bytes(
 
 /// Why a plugin state file could not be written into a song folder.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum PluginStateWriteError {
+pub enum PluginStateWriteError {
     /// The catalog cannot name the plugin in a state file.
     #[error(
         "the plugin \"{0}\" has no stable identifier in the catalog, so its state cannot be stored"
@@ -1289,7 +1290,7 @@ fn parameter_name(
             .collect::<Vec<_>>()
     } else {
         let described =
-            crate::plugins::validation::describe_parameters(export.scanner, plugin, &[])
+            riffra_catalog::plugins::validation::describe_parameters(export.scanner, plugin, &[])
                 .map_err(|error| format!("plugin parameters could not be read: {error}"))?;
         let parameters = described
             .parameters

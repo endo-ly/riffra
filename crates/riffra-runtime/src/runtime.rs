@@ -1,14 +1,13 @@
 //! Shared projection reconciliation and transport ordering.
 
-pub(crate) mod ports;
 mod projection_coordinator;
 mod projection_machine;
 mod transport;
 mod transport_executor;
 
-pub(crate) use self::ports::{ProjectionDriver, RuntimeDriver, TransportDriver};
 pub(crate) use self::projection_coordinator::{ProjectionStatusHook, ProjectionWait};
 
+use crate::execution::TimelineSnapshot;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
@@ -75,6 +74,37 @@ use crate::execution::ProjectedTimeline;
 use riffra_core::ProjectionKey;
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
+
+/// Port used by the projection coordinator. It contains no Transport
+/// operations, so a projection cannot accidentally acquire Transport state.
+pub(crate) trait ProjectionDriver: Send + Sync + 'static {
+    fn prepare_timeline_snapshot(
+        &self,
+        snapshot: &TimelineSnapshot,
+        progress: &dyn Fn(crate::api::output::RuntimeLoadStep),
+    ) -> Result<(), RuntimeError>;
+    fn commit_timeline_snapshot(&self, timeout: Duration) -> Result<(), RuntimeError>;
+    fn discard_timeline_snapshot(&self, timeout: Duration) -> Result<(), RuntimeError>;
+    fn wait_for_timeline_idle(&self, _timeout: Duration) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+    fn runtime_generation(&self) -> u64;
+    fn force_shutdown(&self) {}
+}
+
+/// Port used by the Transport executor. It contains no projection operations.
+pub(crate) trait TransportDriver: Send + Sync + 'static {
+    fn set_transport_starting(&self) -> Result<(), RuntimeError>;
+    fn play_timeline(&self) -> Result<(), RuntimeError>;
+    fn pause_timeline(&self) -> Result<(), RuntimeError>;
+    fn stop_timeline(&self) -> Result<(), RuntimeError>;
+}
+
+/// Combined runtime bound for a driver used by both projection and transport.
+/// The implementation remains split at the coordinator/executor boundary.
+pub(crate) trait RuntimeDriver: ProjectionDriver + TransportDriver {}
+
+impl<T> RuntimeDriver for T where T: ProjectionDriver + TransportDriver {}
 
 pub(crate) struct RuntimeReconciler<D: RuntimeDriver> {
     projection: ProjectionCoordinator<D>,
@@ -354,7 +384,7 @@ mod tests {
     use super::RuntimeError;
     use super::*;
     use crate::api::output::RuntimeProjectionState;
-    use crate::runtime::ports::{ProjectionDriver, TransportDriver};
+    use crate::runtime::{ProjectionDriver, TransportDriver};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;

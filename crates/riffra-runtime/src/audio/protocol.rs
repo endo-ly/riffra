@@ -22,16 +22,7 @@ use crate::model::{
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-pub(crate) fn normalize_sample_rate(rate: f64) -> Option<u32> {
-    if !rate.is_finite() || rate <= 0.0 || rate > f64::from(u32::MAX) {
-        return None;
-    }
-    let rounded = rate.round();
-    if !(1.0..=f64::from(u32::MAX)).contains(&rounded) {
-        return None;
-    }
-    Some(rounded as u32)
-}
+pub(crate) use riffra_host::recording::normalize_sample_rate;
 
 /// Derives the Host output state: a fault wins, otherwise any mute owner
 /// keeps the output muted.

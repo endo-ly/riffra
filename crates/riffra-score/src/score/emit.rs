@@ -11,7 +11,7 @@ use serde_json::Value;
 const INLINE_LIMIT: usize = 96;
 
 /// Renders one Score document as YAML text.
-pub(crate) fn yaml(document: &Value) -> String {
+pub fn yaml(document: &Value) -> String {
     let Value::Object(fields) = document else {
         return format!("{}\n", scalar(document));
     };

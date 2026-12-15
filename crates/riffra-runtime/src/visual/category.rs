@@ -1,7 +1,7 @@
 //! Deterministic visual categories derived from the notes a Track actually plays.
 
 use super::VisualNote;
-use crate::score_yaml::linked::LinkedScore;
+use crate::score_yaml::locate::LinkedScore;
 use riffra_core::Track;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

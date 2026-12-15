@@ -716,7 +716,7 @@ mod tests {
         }
     }
 
-    impl crate::runtime::ports::ProjectionDriver for CandidateRuntimeDriver {
+    impl crate::runtime::ProjectionDriver for CandidateRuntimeDriver {
         fn prepare_timeline_snapshot(
             &self,
             snapshot: &crate::execution::TimelineSnapshot,
@@ -754,7 +754,7 @@ mod tests {
         }
     }
 
-    impl crate::runtime::ports::TransportDriver for CandidateRuntimeDriver {
+    impl crate::runtime::TransportDriver for CandidateRuntimeDriver {
         fn set_transport_starting(&self) -> Result<(), crate::RuntimeError> {
             Ok(())
         }

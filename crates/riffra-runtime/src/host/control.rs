@@ -715,7 +715,7 @@ impl HostState {
                     // Nothing in flight can produce the requested key anymore;
                     // only a canonical resubmission returns the runtime to a
                     // playable graph.
-                    commit::project_committed(
+                    context::project_committed(
                         current.clone(),
                         self.runtime.as_ref(),
                         &self.data_root,
@@ -1994,7 +1994,7 @@ impl HostState {
             // canonical intent, so ending the audition afterwards projects the
             // new revision once, and a work state commit never interrupts the
             // audition.
-            commit::project_committed(
+            context::project_committed(
                 canonical,
                 self.runtime.as_ref(),
                 &self.data_root,
@@ -2060,7 +2060,7 @@ fn mutation_output(mutation: ArrangementMutationResult) -> (ControlOutput, u64) 
 }
 
 fn adapter_mutation(
-    mutation: Result<ArrangementMutationResult, crate::session::error::AdapterError>,
+    mutation: Result<ArrangementMutationResult, crate::session::adapter::AdapterError>,
 ) -> Result<(ControlOutput, u64), ProtocolError> {
     mutation
         .map(mutation_output)

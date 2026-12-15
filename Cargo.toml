@@ -1,9 +1,11 @@
 [workspace]
 members = [
   "crates/riffra-core",
+  "crates/riffra-catalog",
   "crates/riffra-control",
   "crates/riffra-host",
   "crates/riffra-runtime",
+  "crates/riffra-score",
   "apps/cli",
   "apps/mcp",
   "apps/desktop/src-tauri",

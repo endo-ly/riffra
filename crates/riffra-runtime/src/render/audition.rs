@@ -145,7 +145,7 @@ impl StagingAudition {
     /// A cache file already there belongs to another audition of the same
     /// revision, range, and work state, so it holds the same audio and stays.
     fn publish(mut self, destination: &Path) -> Result<(), String> {
-        match crate::fs_atomic::rename_without_replace(&self.path, destination) {
+        match riffra_host::rename_without_replace(&self.path, destination) {
             Ok(()) => {
                 self.published = true;
                 Ok(())

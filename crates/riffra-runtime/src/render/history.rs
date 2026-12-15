@@ -3,7 +3,6 @@ use crate::api::output::{
     RenderHistoryEntry, RenderKind,
 };
 use crate::asset;
-use crate::fs_atomic;
 use riffra_core::{AssetId, CreativeSession, TrackId};
 use std::{
     collections::BTreeSet,
@@ -1384,7 +1383,7 @@ impl TemporaryRenderExport {
 
     fn publish(mut self, destination: &Path) -> io::Result<()> {
         drop(self.file.take());
-        fs_atomic::rename_without_replace(&self.path, destination)?;
+        riffra_host::rename_without_replace(&self.path, destination)?;
         self.published = true;
         Ok(())
     }

@@ -7,30 +7,30 @@ use riffra_core::{
 use serde_json::{Map, Value};
 
 use super::{Error, Result, array, fields, integer, number, object, string};
-use crate::api::params::PluginStatePatchOperation;
+use riffra_catalog::output::PluginStatePatchOperation;
 
-pub(crate) mod mix;
+pub mod mix;
 
 #[derive(Debug, Clone)]
-pub(crate) struct SourceSpec {
-    pub(crate) vst3: Vst3Spec,
-    pub(crate) velocity: Option<Vec<(u8, u8)>>,
-    pub(crate) articulations: BTreeMap<String, ArticulationControl>,
+pub struct SourceSpec {
+    pub vst3: Vst3Spec,
+    pub velocity: Option<Vec<(u8, u8)>>,
+    pub articulations: BTreeMap<String, ArticulationControl>,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ArticulationControl {
+pub enum ArticulationControl {
     KeySwitch { note: u8, mode: KeySwitchMode },
     Controller { number: u8, value: u8, reset: u8 },
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Vst3Spec {
-    pub(crate) plugin: String,
-    pub(crate) identifier: Option<String>,
-    pub(crate) state: Option<String>,
-    pub(crate) patch: Vec<PluginStatePatchOperation>,
-    pub(crate) params: BTreeMap<String, ParameterValue>,
+pub struct Vst3Spec {
+    pub plugin: String,
+    pub identifier: Option<String>,
+    pub state: Option<String>,
+    pub patch: Vec<PluginStatePatchOperation>,
+    pub params: BTreeMap<String, ParameterValue>,
 }
 
 /// A Score parameter or automation value before its target decides its type.
@@ -38,7 +38,7 @@ pub(crate) struct Vst3Spec {
 /// A VST3 target reads `Number` as a normalized value and `Text` as display
 /// text. A native effect reads all three as physical values.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ParameterValue {
+pub enum ParameterValue {
     Number(f64),
     Text(String),
     Bool(bool),
@@ -46,55 +46,55 @@ pub(crate) enum ParameterValue {
 
 /// The declaration of one channel effect: an external VST3 or a native effect.
 #[derive(Debug, Clone)]
-pub(crate) enum EffectSource {
+pub enum EffectSource {
     Vst3(Vst3Spec),
     Native(NativeSpec),
 }
 
 /// A native effect declared by its catalog identity and physical parameters.
 #[derive(Debug, Clone)]
-pub(crate) struct NativeSpec {
-    pub(crate) effect_type: InternalEffectType,
-    pub(crate) params: BTreeMap<String, InternalParamValue>,
+pub struct NativeSpec {
+    pub effect_type: InternalEffectType,
+    pub params: BTreeMap<String, InternalParamValue>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct EffectSpec {
-    pub(crate) id: String,
-    pub(crate) source: EffectSource,
-    pub(crate) bypassed: Option<bool>,
+pub struct EffectSpec {
+    pub id: String,
+    pub source: EffectSource,
+    pub bypassed: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct KitSpec {
-    pub(crate) source: SourceSpec,
-    pub(crate) effects: Vec<EffectSpec>,
+pub struct KitSpec {
+    pub source: SourceSpec,
+    pub effects: Vec<EffectSpec>,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Bar {
+pub enum Bar {
     Number(usize),
     Last,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Position {
-    pub(crate) bar: Bar,
-    pub(crate) offset: num_rational::BigRational,
+pub struct Position {
+    pub bar: Bar,
+    pub offset: num_rational::BigRational,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct AudioClipSpec {
-    pub(crate) id: String,
-    pub(crate) instrument: String,
-    pub(crate) file: String,
-    pub(crate) at: Position,
-    pub(crate) offset_seconds: f64,
-    pub(crate) duration_seconds: Option<f64>,
-    pub(crate) gain_db: f64,
-    pub(crate) pan: f64,
-    pub(crate) fade_in_seconds: f64,
-    pub(crate) fade_out_seconds: f64,
+pub struct AudioClipSpec {
+    pub id: String,
+    pub instrument: String,
+    pub file: String,
+    pub at: Position,
+    pub offset_seconds: f64,
+    pub duration_seconds: Option<f64>,
+    pub gain_db: f64,
+    pub pan: f64,
+    pub fade_in_seconds: f64,
+    pub fade_out_seconds: f64,
 }
 
 fn position(value: &Value, path: &str) -> Result<Position> {
@@ -368,7 +368,7 @@ fn parse_native(value: &Value, path: &str) -> Result<NativeSpec> {
 
 /// Formats a YAML number as the label a discrete parameter registers, so that
 /// `hpf_slope: 24` names the `"24"` choice instead of an index.
-pub(crate) fn discrete_label(number: f64) -> String {
+pub fn discrete_label(number: f64) -> String {
     if number.fract() == 0.0 {
         format!("{number:.0}")
     } else {
@@ -377,7 +377,7 @@ pub(crate) fn discrete_label(number: f64) -> String {
 }
 
 /// Renders one persisted physical value as Score YAML.
-pub(crate) fn param_value_json(value: &InternalParamValue) -> Value {
+pub fn param_value_json(value: &InternalParamValue) -> Value {
     match value {
         InternalParamValue::Number(number) => Value::from(*number),
         InternalParamValue::Bool(value) => Value::Bool(*value),
@@ -387,7 +387,7 @@ pub(crate) fn param_value_json(value: &InternalParamValue) -> Value {
 
 /// Renders a native effect declaration as Score YAML, omitting the parameters
 /// that keep their catalog default.
-pub(crate) fn native_spec_json(
+pub fn native_spec_json(
     effect_type: InternalEffectType,
     params: &BTreeMap<String, InternalParamValue>,
 ) -> Value {

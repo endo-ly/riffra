@@ -5,8 +5,8 @@
 //! writes put such a file beside the linked Score document and report the
 //! values the Score has to store for it.
 
-use crate::api::output::{ScoreAudioWritten, ScoreFileWritten};
-use crate::api::params::{ScoreWriteAudioParams, ScoreWritePluginStateParams};
+use crate::output::{ScoreAudioWritten, ScoreFileWritten};
+use crate::params::{ScoreWriteAudioParams, ScoreWritePluginStateParams};
 use crate::score_yaml::export::{PluginStateWriteError, write_plugin_state_file};
 use riffra_core::CreativeSession;
 use std::ffi::OsStr;
@@ -27,7 +27,7 @@ const AUDIO_EXTENSION: &str = "wav";
 /// Returns an error when the Project is not linked to a Score, the path leaves
 /// the song folder or has the wrong extension, the device hosts no plugin with
 /// a catalog identifier, or the file cannot be written.
-pub(crate) fn write_plugin_state(
+pub fn write_plugin_state(
     session: &CreativeSession,
     data_root: &Path,
     params: &ScoreWritePluginStateParams,
@@ -39,7 +39,7 @@ pub(crate) fn write_plugin_state(
     let plugin = device.plugin().ok_or_else(|| SongFileError::NoPlugin {
         device_id: params.device_id.to_string(),
     })?;
-    let entry = crate::plugins::validated_entry_at_path(data_root, &plugin.path)
+    let entry = riffra_catalog::plugins::validated_entry_at_path(data_root, &plugin.path)
         .map_err(SongFileError::Catalog)?;
     write_plugin_state_file(plugin, &entry, &file.path).map_err(plugin_state_error)?;
     Ok(ScoreFileWritten {
@@ -56,7 +56,7 @@ pub(crate) fn write_plugin_state(
 /// Returns an error when the Project is not linked to a Score, the path leaves
 /// the song folder or has the wrong extension, the clip or its material is
 /// missing, or the file cannot be written.
-pub(crate) fn write_audio(
+pub fn write_audio(
     session: &CreativeSession,
     data_root: &Path,
     params: &ScoreWriteAudioParams,
@@ -70,7 +70,7 @@ pub(crate) fn write_audio(
         .ok_or_else(|| SongFileError::Clip {
             clip_id: params.clip_id.to_string(),
         })?;
-    let source = crate::asset::resolve_content_location(data_root, &clip.asset_id)
+    let source = riffra_host::resolve_content_location(data_root, &clip.asset_id)
         .map_err(|error| {
             SongFileError::Read(format!(
                 "the clip \"{}\" could not be resolved: {error}",
@@ -111,7 +111,7 @@ pub(crate) fn write_audio(
 
 /// Why a file could not be written into the song folder of a linked Score.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum SongFileError {
+pub enum SongFileError {
     /// The Project is not linked to a Score, so it has no song folder.
     #[error("the active Project is not linked to a Score file")]
     Unlinked,
@@ -151,12 +151,12 @@ pub(crate) enum SongFileError {
 impl SongFileError {
     /// Returns whether the write was refused before anything was read or
     /// written.
-    pub(crate) fn is_refusal(&self) -> bool {
+    pub fn is_refusal(&self) -> bool {
         !matches!(self, Self::Read(_) | Self::Write(_))
     }
 
     /// Returns the refusal kind reported under `details.kind`.
-    pub(crate) fn kind(&self) -> Option<&'static str> {
+    pub fn kind(&self) -> Option<&'static str> {
         match self {
             Self::Unlinked => Some("scoreUnlinked"),
             Self::InvalidPath { .. } => Some("invalidScorePath"),

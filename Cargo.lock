@@ -3108,6 +3108,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "riffra-catalog"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "riffra-control",
+ "riffra-core",
+ "riffra-host",
+ "roxmltree",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tracing",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
 name = "riffra-cli"
 version = "2026.12.15"
 dependencies = [
@@ -3177,12 +3195,14 @@ dependencies = [
  "libc",
  "riffra-core",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "serde_path_to_error",
  "sha2 0.10.9",
  "thiserror 2.0.18",
  "tracing",
+ "ts-rs",
  "uuid",
  "windows-sys 0.61.2",
  "zip",
@@ -3216,9 +3236,11 @@ dependencies = [
  "num-bigint",
  "num-rational",
  "num-traits",
+ "riffra-catalog",
  "riffra-control",
  "riffra-core",
  "riffra-host",
+ "riffra-score",
  "roxmltree",
  "rusqlite",
  "rustix",
@@ -3232,6 +3254,28 @@ dependencies = [
  "ts-rs",
  "uuid",
  "windows-sys 0.61.2",
+ "yaml-rust2",
+]
+
+[[package]]
+name = "riffra-score"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
+ "riffra-catalog",
+ "riffra-core",
+ "riffra-host",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
+ "tracing",
+ "ts-rs",
+ "uuid",
  "yaml-rust2",
 ]
 

@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use crate::api::output::{PluginEntry, PluginRole, PluginStateSnapshot};
 use crate::score::production::Vst3Spec;
 use base64::Engine as _;
+use riffra_catalog::output::{PluginEntry, PluginRole, PluginStateSnapshot};
 use riffra_core::Vst3Plugin;
 
 pub(super) struct ResolvedPlugin {
@@ -33,7 +33,7 @@ pub(super) fn resolve_plugin(
     dependencies: &mut super::import::Dependencies,
 ) -> Result<ResolvedPlugin, ResolveError> {
     let name = &vst3.plugin;
-    let entry = crate::plugins::catalog::selected_named_plugin(
+    let entry = riffra_catalog::plugins::catalog::selected_named_plugin(
         data_root,
         name,
         vst3.identifier.as_deref(),
@@ -59,7 +59,7 @@ pub(super) fn resolve_plugin(
                 format!("invalid plugin state {}: {error}", path.display()),
             )
         })?;
-        crate::plugins::validate_plugin_state(&snapshot, &entry)
+        riffra_catalog::plugins::validate_plugin_state(&snapshot, &entry)
             .map_err(|error| ResolveError::new("state", error))?;
         if let Some(data) = &snapshot.state_data {
             base64::engine::general_purpose::STANDARD
@@ -73,9 +73,12 @@ pub(super) fn resolve_plugin(
     }
     if !vst3.patch.is_empty() {
         plugin.state_data = Some(
-            crate::plugins::state_document::patch(plugin.state_data.as_deref(), &vst3.patch)
-                .map_err(|error| ResolveError::new("patch", error))?
-                .into(),
+            riffra_catalog::plugins::state_document::patch(
+                plugin.state_data.as_deref(),
+                &vst3.patch,
+            )
+            .map_err(|error| ResolveError::new("patch", error))?
+            .into(),
         );
     }
     Ok(ResolvedPlugin { entry, plugin })
@@ -88,7 +91,7 @@ mod tests {
 
     #[test]
     fn plugin_state_uses_the_current_catalog_path_and_rejects_invalid_state() {
-        use crate::api::output::{PluginFormat, PluginScanState, ScanReport};
+        use riffra_catalog::output::{PluginFormat, PluginScanState, ScanReport};
         let root =
             std::env::temp_dir().join(format!("riffra-plugin-state-{}", uuid::Uuid::now_v7()));
         let plugin_path = root.join("Synth.vst3");
@@ -109,7 +112,7 @@ mod tests {
             realtime_warm_up_seconds: None,
             plays_own_score: false,
         };
-        crate::plugins::catalog::save(
+        riffra_catalog::plugins::catalog::save(
             &root,
             &ScanReport {
                 root: root.to_string_lossy().into_owned(),
@@ -182,9 +185,9 @@ mod tests {
         );
 
         let mut patched = spec.clone();
-        patched.patch = vec![crate::api::params::PluginStatePatchOperation::Set {
+        patched.patch = vec![riffra_catalog::output::PluginStatePatchOperation::Set {
             path: "Plugin/Mode".into(),
-            value: crate::api::output::PluginStateValue::Text("Warm".into()),
+            value: riffra_catalog::output::PluginStateValue::Text("Warm".into()),
         }];
         assert!(
             resolve_plugin(

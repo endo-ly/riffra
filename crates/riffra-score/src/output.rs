@@ -1,8 +1,10 @@
 //! Score document results.
 
-use crate::api::output::HistoryDiff;
-use crate::score_yaml::locate::ScorePosition;
-use riffra_core::{DeviceId, TrackId};
+use crate::score_yaml::locate::{ScoreLocation, ScorePosition};
+
+use riffra_core::{
+    CanonicalState, Change, ChangeGroup, CreativeSession, DeviceId, RevisionMeta, TrackId,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -442,4 +444,90 @@ pub struct ScoreSpec {
     pub topic: String,
     pub available_topics: Vec<ScoreSpecTopicSummary>,
     pub content: String,
+}
+
+/// The changes between two revisions, as `history.diff` returns them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryDiff {
+    /// Revision compared from.
+    pub from: RevisionMeta,
+    /// Revision compared to.
+    pub to: RevisionMeta,
+    /// PPQ of every tick in this diff; it is the PPQ of the `to` revision.
+    pub ppq: u32,
+    /// Every change, with where it was written in the Score.
+    pub changes: Vec<LocatedChange>,
+    /// The changes arranged into the rows a list shows.
+    pub groups: Vec<ChangeGroup>,
+}
+
+impl HistoryDiff {
+    /// Compares two revisions of one Project and places every change in the
+    /// Score of the `to` revision.
+    pub fn between(
+        from: RevisionMeta,
+        from_session: &CreativeSession,
+        to: RevisionMeta,
+        to_session: &CreativeSession,
+    ) -> Result<Self, String> {
+        let diff =
+            riffra_core::diff_songs(from_session, to_session).map_err(|error| error.to_string())?;
+        let changes = crate::score_yaml::locate::locate_changes(
+            from_session,
+            from.origin,
+            to_session,
+            &diff,
+        )?
+        .into_iter()
+        .zip(diff.changes)
+        .map(|((position, location), change)| LocatedChange {
+            change,
+            position,
+            location,
+        })
+        .collect();
+        Ok(Self {
+            from,
+            to,
+            ppq: diff.ppq,
+            changes,
+            groups: diff.groups,
+        })
+    }
+
+    /// Compares a Score rebuild of `previous` with the revision it produced,
+    /// when `previous` held changes the Score file did not have.
+    pub fn residual(
+        previous: &CanonicalState,
+        rebuilt: &CanonicalState,
+    ) -> Result<Option<Self>, String> {
+        if !previous.history.unreflected {
+            return Ok(None);
+        }
+        Self::between(
+            previous.history.head.clone(),
+            &previous.session,
+            rebuilt.history.head.clone(),
+            &rebuilt.session,
+        )
+        .map(Some)
+    }
+}
+
+/// One change of `history.diff`, placed in the Score.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+pub struct LocatedChange {
+    /// What changed and in which range.
+    #[serde(flatten)]
+    pub change: Change,
+    /// Position of the change in the Score form of the `to` revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub position: Option<ScorePosition>,
+    /// Token of the `from` revision's Score body that wrote the removed or
+    /// modified note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub location: Option<ScoreLocation>,
 }
