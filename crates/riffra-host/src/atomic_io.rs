@@ -49,41 +49,15 @@ pub fn write_atomic(path: &Path, payload: &[u8]) -> io::Result<()> {
     replace_file(&temporary, path)
 }
 
-/// Replaces a file without deleting the old file first. Windows does not let
-/// `std::fs::rename` overwrite an existing destination, so use the native
-/// replace primitive there; the fallback platforms already provide an atomic
-/// same-filesystem rename.
+/// Replaces a file without deleting the old file first. `std::fs::rename`
+/// overwrites an existing file on every supported platform and applies the
+/// Windows long-path conversion, so deep DataRoots keep working.
 ///
 /// # Errors
 ///
 /// Returns the operating system error when the replacement fails.
 pub fn replace_file(temporary: &Path, destination: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-        };
-        let mut source = temporary.as_os_str().encode_wide().collect::<Vec<_>>();
-        source.push(0);
-        let mut target = destination.as_os_str().encode_wide().collect::<Vec<_>>();
-        target.push(0);
-        let success = unsafe {
-            MoveFileExW(
-                source.as_ptr(),
-                target.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        };
-        if success == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        fs::rename(temporary, destination)
-    }
+    fs::rename(temporary, destination)
 }
 
 /// Returns the current Unix timestamp in milliseconds.
