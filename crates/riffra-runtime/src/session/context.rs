@@ -67,7 +67,7 @@ pub(crate) struct SessionContext<'a, D: RuntimeDriver = AudioSupervisor> {
     pub(crate) publish: &'a dyn Fn(&ProjectWriter<'_>, Committed<()>) -> ArrangementMutationResult,
 }
 
-impl<D: RuntimeDriver> SessionContext<'_, D> {
+impl<'a, D: RuntimeDriver> SessionContext<'a, D> {
     pub(crate) fn prepare_core(&self) -> AppCore {
         let canonical = &self.snapshot;
         AppCore::detached(
@@ -109,14 +109,15 @@ impl<D: RuntimeDriver> SessionContext<'_, D> {
     /// device projection wait. Holding the lock from here through `commit`
     /// serializes the native change, its recorded state, and the canonical
     /// commit against concurrent canonical writers.
-    pub(crate) fn reacquire_writer(&mut self) -> Result<(), AdapterError> {
+    pub(crate) fn reacquire_writer(&mut self) -> Result<&mut ProjectWriter<'a>, AdapterError> {
         if self.writer.is_none() {
-            let project = self.project;
-            let owned = project.write(self.source.clone());
+            let owned = self.project.write(self.source.clone());
             self.validate_snapshot(&owned.project().core.canonical_state())?;
             self.writer = Some(owned);
         }
-        Ok(())
+        self.writer
+            .as_mut()
+            .ok_or_else(|| AdapterError::command("project writer is unavailable"))
     }
 
     fn validate_snapshot(&self, current: &riffra_core::CanonicalState) -> Result<(), AdapterError> {

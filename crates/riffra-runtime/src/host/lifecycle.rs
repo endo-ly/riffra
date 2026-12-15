@@ -141,6 +141,8 @@ impl DawHost {
             plugin_persistence_commands: Mutex::new(None),
             rig: Mutex::new(super::rig::RigHost::new(&config.data_root)),
             audition: Mutex::new(None),
+            audition_epoch: std::sync::atomic::AtomicU64::new(0),
+            audition_rebuild: std::sync::atomic::AtomicU64::new(0),
         });
         if let Err(error) = audio.set_restart_preferences(preferences) {
             audio.force_shutdown();
@@ -184,7 +186,7 @@ impl DawHost {
         let control = match ControlServer::start(Arc::clone(&state), identity.clone()) {
             Ok(control) => control,
             Err(error) => {
-                plugin_persistence.shutdown();
+                plugin_persistence.shutdown(false);
                 audio.force_shutdown();
                 return Err(HostError::Control(error));
             }
@@ -206,12 +208,14 @@ impl DawHost {
         self.state.lifecycle.request_shutdown();
         self.state.audio.cancel_waits_for_shutdown();
         self.state.jobs.cancel_all();
+        let mut completed = true;
         if let Ok(mut watch) = self.score_watch.lock()
             && let Some(watch) = watch.take()
         {
-            run_bounded("score-watch", move || watch.shutdown());
+            completed &= run_bounded("score-watch", move || watch.shutdown());
         }
         if !self.state.lifecycle.close() {
+            completed = false;
             tracing::warn!("Host shutdown continued while an accepted operation was still running");
         }
         if !self.state.safe_mode && self.state.audio.sidecar_is_ready() {
@@ -231,30 +235,34 @@ impl DawHost {
                 tracing::warn!(%error, "rig state could not be captured before shutdown");
             }
         }
-        self.state.audio.force_shutdown();
         if let Ok(mut persistence) = self.plugin_persistence.lock()
             && let Some(persistence) = persistence.take()
         {
-            persistence.shutdown();
+            persistence.shutdown(false);
         }
+        self.state.audio.force_shutdown();
         self.state.event_hub.close();
         let jobs = self.state.jobs.clone();
-        run_bounded("background-jobs", move || jobs.cancel_all_and_wait());
+        completed &= run_bounded("background-jobs", move || jobs.cancel_all_and_wait());
         if let Ok(mut startup) = self.startup.lock()
             && let Some(startup) = startup.take()
         {
-            join_bounded(startup, "runtime-startup");
+            completed &= join_bounded(startup, "runtime-startup");
         }
         if let Ok(mut control) = self.control.lock()
             && let Some(control) = control.take()
         {
-            control.shutdown();
+            completed &= control.shutdown();
         }
-        self.state.release_data_root_lease();
+        if completed {
+            self.state.release_data_root_lease();
+        } else {
+            tracing::warn!("Data Root lease was retained because a shutdown stage timed out");
+        }
     }
 }
 
-fn run_bounded(label: &'static str, task: impl FnOnce() + Send + 'static) {
+fn run_bounded(label: &'static str, task: impl FnOnce() + Send + 'static) -> bool {
     let (sender, receiver) = std::sync::mpsc::channel();
     match std::thread::Builder::new()
         .name(format!("riffra-host-{label}-shutdown"))
@@ -264,22 +272,27 @@ fn run_bounded(label: &'static str, task: impl FnOnce() + Send + 'static) {
         }) {
         Ok(_) if receiver.recv_timeout(SHUTDOWN_STEP_TIMEOUT).is_err() => {
             tracing::warn!(stage = label, "shutdown stage timed out");
+            false
         }
-        Ok(_) => {}
-        Err(error) => tracing::warn!(stage = label, %error, "shutdown stage could not start"),
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(stage = label, %error, "shutdown stage could not start");
+            false
+        }
     }
 }
 
-fn join_bounded(handle: std::thread::JoinHandle<()>, label: &'static str) {
+fn join_bounded(handle: std::thread::JoinHandle<()>, label: &'static str) -> bool {
     let deadline = Instant::now() + SHUTDOWN_STEP_TIMEOUT;
     while !handle.is_finished() {
         if Instant::now() >= deadline {
             tracing::warn!(stage = label, "shutdown thread timed out");
-            return;
+            return false;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     let _ = handle.join();
+    true
 }
 
 fn queue_runtime_startup(

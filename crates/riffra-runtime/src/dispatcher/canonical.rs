@@ -103,12 +103,10 @@ impl HostDispatcher<'_> {
                 let (from, to) = resolve_revisions(history, &params)?;
                 let from_session = self.revision_session(canonical, &from)?;
                 let to_session = self.revision_session(canonical, &to)?;
-                Ok(ControlOutput::HistoryDiff(HistoryDiff::between(
-                    from,
-                    &from_session,
-                    to,
-                    &to_session,
-                )))
+                Ok(ControlOutput::HistoryDiff(
+                    HistoryDiff::between(from, &from_session, to, &to_session)
+                        .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
+                ))
             }
             CanonicalCommand::TrackList(_) => Ok(ControlOutput::Tracks(
                 session

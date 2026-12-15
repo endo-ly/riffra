@@ -12,9 +12,25 @@ use riffra_host::now_ms;
 use std::path::Path;
 
 impl HostDispatcher<'_> {
+    pub(super) fn execute_project_read(
+        &self,
+        command: ProjectCommand,
+        canonical: &riffra_core::CanonicalState,
+    ) -> Result<DispatchResult, DispatchError> {
+        match command {
+            ProjectCommand::ProjectList(_) => Ok(DispatchResult {
+                output: ControlOutput::ProjectState(self.project_state(&canonical.project_id)?),
+                sequence: canonical.sequence,
+            }),
+            _ => Err(DispatchError::CommandFailed(
+                "project command requires the Project writer".into(),
+            )),
+        }
+    }
+
     pub(super) fn execute_project(
         &self,
-        writer: Option<&mut ProjectWriter<'_>>,
+        writer: &mut ProjectWriter<'_>,
         command: ProjectCommand,
         canonical: &riffra_core::CanonicalState,
     ) -> Result<DispatchResult, DispatchError> {
@@ -24,7 +40,6 @@ impl HostDispatcher<'_> {
                 ControlOutput::ProjectState(self.project_state(&canonical.project_id)?)
             }
             ProjectCommand::ProjectCreate(params) => {
-                let writer = writer.expect("project mutation holds the writer");
                 let summary = self
                     .project_store
                     .as_ref()
@@ -33,7 +48,6 @@ impl HostDispatcher<'_> {
                 return self.activate_project(writer, &summary.project_id);
             }
             ProjectCommand::ProjectOpen(params) => {
-                let writer = writer.expect("project mutation holds the writer");
                 return self.activate_project(writer, &params.project_id);
             }
             ProjectCommand::ProjectDelete(params) => {
@@ -44,7 +58,6 @@ impl HostDispatcher<'_> {
                 ControlOutput::ProjectState(self.project_state(&canonical.project_id)?)
             }
             ProjectCommand::ProjectRename(params) => {
-                let writer = writer.expect("project mutation holds the writer");
                 let committed = writer.commit(|mut app| {
                     app.update_session_settings(SessionSettingsPatch {
                         project_name: Some(Some(params.name)),
@@ -59,7 +72,6 @@ impl HostDispatcher<'_> {
                 });
             }
             ProjectCommand::ProjectImportScore(params) => {
-                let writer = writer.expect("project mutation holds the writer");
                 let mut imported = crate::score_yaml::import::import(
                     &params,
                     &self.data_root,
@@ -104,7 +116,6 @@ impl HostDispatcher<'_> {
                 return result;
             }
             ProjectCommand::ProjectRebuildScore(params) => {
-                let writer = writer.expect("project mutation holds the writer");
                 let current = writer.project().core.canonical_state();
                 let rebuilt = crate::score_yaml::import::rebuild(
                     &current.session,
@@ -121,7 +132,6 @@ impl HostDispatcher<'_> {
                 return self.accept_score_rebuild(writer, current, rebuilt, "score.rebuild");
             }
             ProjectCommand::ProjectRestoreScore(_) => {
-                let writer = writer.expect("project mutation holds the writer");
                 let committed = restore_score(
                     writer,
                     &self.data_root,
@@ -141,7 +151,6 @@ impl HostDispatcher<'_> {
                 });
             }
             ProjectCommand::ProjectExportScore(params) => {
-                let writer = writer.expect("project mutation holds the writer");
                 let current = writer.project().core.canonical_state();
                 if params.link && already_linked(&current.session) {
                     return Err(already_linked_error());
@@ -194,7 +203,6 @@ impl HostDispatcher<'_> {
                 return Ok(result);
             }
             ProjectCommand::ProjectImport(params) => {
-                let writer = writer.expect("project mutation holds the writer");
                 let (session, work) = crate::projects::import(&self.data_root, &params.path)?;
                 let summary = self
                     .project_store
@@ -233,7 +241,8 @@ impl HostDispatcher<'_> {
                 )?)
             }
             ProjectCommand::ProjectVisualSnapshot(_) => ControlOutput::VisualSnapshot(
-                crate::visual::snapshot_optional(&canonical.session, &canonical.work),
+                crate::visual::snapshot_optional(&canonical.session, &canonical.work)
+                    .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
             ),
             ProjectCommand::ProjectExport(params) => {
                 ControlOutput::ProjectExport(crate::projects::export(
@@ -284,7 +293,8 @@ impl HostDispatcher<'_> {
             }
             let committed = writer.commit(|mut app| app.adopt_head_as_score_base())?;
             let sequence = committed.snapshot.canonical.sequence;
-            let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical);
+            let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical)
+                .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
             let output = ControlOutput::ScoreRebuild(result(sequence, residual));
             self.publish_standalone(committed);
             return Ok(DispatchResult { output, sequence });
@@ -306,7 +316,8 @@ impl HostDispatcher<'_> {
             rebuilt.retain();
         }
         let sequence = committed.snapshot.canonical.sequence;
-        let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical);
+        let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical)
+            .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
         let output = ControlOutput::ScoreRebuild(result(sequence, residual));
         self.publish_standalone(committed);
         Ok(DispatchResult { output, sequence })

@@ -48,38 +48,47 @@ impl HistoryDiff {
         from_session: &CreativeSession,
         to: RevisionMeta,
         to_session: &CreativeSession,
-    ) -> Self {
+    ) -> Result<Self, crate::score_yaml::linked::CompileError> {
         let diff = riffra_core::diff_songs(from_session, to_session);
-        let changes =
-            crate::score_yaml::locate::locate_changes(from_session, from.origin, to_session, &diff)
-                .into_iter()
-                .zip(diff.changes)
-                .map(|((position, location), change)| LocatedChange {
-                    change,
-                    position,
-                    location,
-                })
-                .collect();
-        Self {
+        let changes = crate::score_yaml::locate::locate_changes(
+            from_session,
+            from.origin,
+            to_session,
+            &diff,
+        )?
+        .into_iter()
+        .zip(diff.changes)
+        .map(|((position, location), change)| LocatedChange {
+            change,
+            position,
+            location,
+        })
+        .collect();
+        Ok(Self {
             from,
             to,
             ppq: diff.ppq,
             changes,
             groups: diff.groups,
-        }
+        })
     }
 
     /// Compares a Score rebuild of `previous` with the revision it produced,
     /// when `previous` held changes the Score file did not have.
-    pub(crate) fn residual(previous: &CanonicalState, rebuilt: &CanonicalState) -> Option<Self> {
-        previous.history.unreflected.then(|| {
-            Self::between(
-                previous.history.head.clone(),
-                &previous.session,
-                rebuilt.history.head.clone(),
-                &rebuilt.session,
-            )
-        })
+    pub(crate) fn residual(
+        previous: &CanonicalState,
+        rebuilt: &CanonicalState,
+    ) -> Result<Option<Self>, crate::score_yaml::linked::CompileError> {
+        if !previous.history.unreflected {
+            return Ok(None);
+        }
+        Self::between(
+            previous.history.head.clone(),
+            &previous.session,
+            rebuilt.history.head.clone(),
+            &rebuilt.session,
+        )
+        .map(Some)
     }
 }
 

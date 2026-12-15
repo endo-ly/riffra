@@ -16,6 +16,7 @@ use riffra_core::{
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 /// One audition; a Host runs at most one at a time.
 #[derive(Clone)]
@@ -30,6 +31,8 @@ pub(super) struct Audition {
     /// projection.
     session: Arc<CreativeSession>,
     mode: AuditionMode,
+    /// Monotonic identity of this audition.
+    epoch: u64,
     /// Render job while a rendered audition is prepared.
     job_id: Option<String>,
 }
@@ -76,7 +79,7 @@ impl HostState {
         self: &Arc<Self>,
         params: AuditionStartParams,
         current: CanonicalState,
-        writer: Option<ProjectWriter<'_>>,
+        writer: ProjectWriter<'_>,
         source: &CommitSource,
         publish: &dyn Fn(&ProjectWriter<'_>, Committed<()>) -> ArrangementMutationResult,
     ) -> Result<(AuditionStatus, u64), ProtocolError> {
@@ -90,10 +93,7 @@ impl HostState {
             ));
         }
         let (revision, session) = {
-            let project = writer
-                .as_ref()
-                .ok_or_else(|| command_error("the audition requires the Project writer"))?
-                .project();
+            let project = writer.project();
             let meta =
                 crate::dispatcher::revision_meta(project.core.history_index(), &params.revision)
                     .map_err(|error| error.protocol_error())?;
@@ -154,7 +154,7 @@ impl HostState {
             // live audition replaces it directly instead.
             self.runtime.end_audition();
         }
-        let mut context = self.session_context(writer, current.clone(), publish, source)?;
+        let mut context = self.session_context(Some(writer), current.clone(), publish, source)?;
         let committed = context.commit(|mut app| {
             app.update_loop_range(
                 true,
@@ -184,6 +184,7 @@ impl HostState {
             head: current.history.head.number,
             session: Arc::clone(&session),
             mode,
+            epoch: self.next_audition_epoch(),
             job_id: None,
         };
         let started = match mode {
@@ -199,7 +200,7 @@ impl HostState {
             .map_err(command_error)
             .and_then(|projection| {
                 self.runtime
-                    .submit_audition(projection)
+                    .submit_audition(projection, audition.epoch)
                     .map_err(runtime_error)
             })
             .map(|_| self.install_audition(Some(audition))),
@@ -243,10 +244,14 @@ impl HostState {
         }
     }
 
-    /// Rebuilds the audition over the work state a commit changed. The
-    /// auditioned revision stays the same, so the head revision cannot have
-    /// moved here.
-    pub(super) fn rebuild_audition(&self, canonical: &CanonicalState) {
+    /// Rebuilds the audition over the work state a commit changed, unless a
+    /// newer rebuild made this request stale. The caller runs this outside the
+    /// Project writer so a slow native preparation cannot stall canonical
+    /// writers.
+    pub(super) fn rebuild_audition(&self, revision: u64) {
+        if self.audition_rebuild.load(Ordering::Acquire) != revision {
+            return;
+        }
         let Some(audition) = self
             .audition
             .lock()
@@ -255,6 +260,7 @@ impl HostState {
         else {
             return;
         };
+        let canonical = self.project.read().canonical.clone();
         let work = audition_work(&canonical.work, audition.session.arrangement.timebase.ppq);
         let Ok(work) = work else {
             tracing::warn!("audition work state cannot be expressed at the auditioned revision");
@@ -271,18 +277,28 @@ impl HostState {
                     &work,
                     &self.audio.quarantined_plugin_paths(),
                 );
+                if self.audition_rebuild.load(Ordering::Acquire) != revision {
+                    return;
+                }
                 let result = projection.map(Arc::new).and_then(|projection| {
                     self.runtime
-                        .submit_audition(projection)
+                        .submit_audition(projection, audition.epoch)
                         .map(|_| ())
                         .map_err(|error| error.to_string())
                 });
                 if let Err(error) = result {
                     tracing::warn!(%error, "audition projection could not be rebuilt");
                     self.end_audition();
+                    return;
+                }
+                if !self.audition_epoch_matches(audition.epoch) {
+                    self.runtime.end_audition();
                 }
             }
             AuditionMode::Rendered => {
+                if self.audition_rebuild.load(Ordering::Acquire) != revision {
+                    return;
+                }
                 let Some(host) = self.owner() else {
                     return;
                 };
@@ -295,6 +311,27 @@ impl HostState {
         }
     }
 
+    fn next_audition_epoch(&self) -> u64 {
+        self.audition_epoch.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn audition_epoch_matches(&self, epoch: u64) -> bool {
+        self.audition
+            .lock()
+            .expect("audition lock was poisoned")
+            .as_ref()
+            .is_some_and(|audition| audition.epoch == epoch)
+    }
+
+    fn audition_matches(&self, job_id: &str, epoch: u64) -> bool {
+        self.audition
+            .lock()
+            .expect("audition lock was poisoned")
+            .as_ref()
+            .is_some_and(|audition| {
+                audition.job_id.as_deref() == Some(job_id) && audition.epoch == epoch
+            })
+    }
     /// Renders `work` to the audition cache and plays it once the job is done.
     /// A file already in the cache plays at once, without a job.
     fn start_audition_render(
@@ -325,7 +362,7 @@ impl HostState {
             )
             .map_err(command_error)?;
             self.runtime
-                .submit_audition(Arc::new(projection))
+                .submit_audition(Arc::new(projection), audition.epoch)
                 .map_err(runtime_error)?;
             self.install_audition(Some(audition));
             return Ok(());
@@ -402,7 +439,7 @@ impl HostState {
         project_id: &str,
         output: &Path,
     ) -> Result<bool, String> {
-        let (session, range) = {
+        let (session, range, epoch) = {
             let auditions = self.audition.lock().expect("audition lock was poisoned");
             let Some(audition) = auditions
                 .as_ref()
@@ -410,7 +447,11 @@ impl HostState {
             else {
                 return Ok(false);
             };
-            (Arc::clone(&audition.session), audition.range)
+            (
+                Arc::clone(&audition.session),
+                audition.range,
+                audition.epoch,
+            )
         };
         let canonical = self.project.read();
         let work = audition_work(&canonical.canonical.work, session.arrangement.timebase.ppq)
@@ -423,25 +464,21 @@ impl HostState {
             range,
             output,
         )?;
-        if self
-            .audition
-            .lock()
-            .expect("audition lock was poisoned")
-            .as_ref()
-            .and_then(|audition| audition.job_id.as_deref())
-            != Some(job_id)
-        {
+        if !self.audition_matches(job_id, epoch) {
             return Ok(false);
         }
-        self.runtime
-            .submit_audition(Arc::new(projection))
-            .map_err(|error| error.to_string())?;
+        match self.runtime.submit_audition(Arc::new(projection), epoch) {
+            Ok(_) => {}
+            Err(crate::RuntimeError::Superseded { .. }) => return Ok(false),
+            Err(error) => return Err(error.to_string()),
+        }
         let mut auditions = self.audition.lock().expect("audition lock was poisoned");
-        let Some(audition) = auditions
-            .as_mut()
-            .filter(|audition| audition.job_id.as_deref() == Some(job_id))
-        else {
-            return Ok(true);
+        let Some(audition) = auditions.as_mut().filter(|audition| {
+            audition.job_id.as_deref() == Some(job_id) && audition.epoch == epoch
+        }) else {
+            drop(auditions);
+            self.runtime.end_audition();
+            return Ok(false);
         };
         audition.job_id = None;
         let status = audition.status();
@@ -610,6 +647,7 @@ mod tests {
             head,
             session: Arc::new(CreativeSession::new(1)),
             mode: AuditionMode::Live,
+            epoch: 1,
             job_id: None,
         }
     }

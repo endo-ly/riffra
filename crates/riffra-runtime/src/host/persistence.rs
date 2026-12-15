@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 pub(super) struct PluginStatePersistenceCoordinator {
     stop: Arc<AtomicBool>,
+    project_runtime_on_shutdown: Arc<AtomicBool>,
     pub(super) commands: mpsc::Sender<PluginPersistenceCommand>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -161,7 +162,9 @@ impl PluginStatePersistenceCoordinator {
         subscription: Option<HostEventSubscription>,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let project_runtime_on_shutdown = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
+        let worker_project_runtime = Arc::clone(&project_runtime_on_shutdown);
         let (commands, command_receiver) = mpsc::channel();
         let worker = subscription.and_then(|subscription| {
             std::thread::Builder::new()
@@ -188,7 +191,12 @@ impl PluginStatePersistenceCoordinator {
                             while let Ok(frame) = subscription.try_recv() {
                                 collect_plugin_change(&mut pending, frame, &mut next_order);
                             }
-                            let _ = flush_plugin_changes(&state, &mut pending, true);
+                            let _ = flush_plugin_changes(
+                                &state,
+                                &mut pending,
+                                true,
+                                worker_project_runtime.load(Ordering::Acquire),
+                            );
                             break;
                         }
                         match subscription.recv_timeout(std::time::Duration::from_millis(24)) {
@@ -196,14 +204,19 @@ impl PluginStatePersistenceCoordinator {
                                 let final_state = frame.event == "plugin-state-final";
                                 collect_plugin_change(&mut pending, frame, &mut next_order);
                                 if final_state {
-                                    let _ = flush_plugin_changes(&state, &mut pending, false);
+                                    let _ = flush_plugin_changes(&state, &mut pending, false, true);
                                 }
                             }
                             Err(mpsc::RecvTimeoutError::Timeout) => {
-                                let _ = flush_plugin_changes(&state, &mut pending, false);
+                                let _ = flush_plugin_changes(&state, &mut pending, false, true);
                             }
                             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                                let _ = flush_plugin_changes(&state, &mut pending, true);
+                                let _ = flush_plugin_changes(
+                                    &state,
+                                    &mut pending,
+                                    true,
+                                    worker_project_runtime.load(Ordering::Acquire),
+                                );
                                 break;
                             }
                         }
@@ -213,12 +226,15 @@ impl PluginStatePersistenceCoordinator {
         });
         Self {
             stop,
+            project_runtime_on_shutdown,
             commands,
             worker: Mutex::new(worker),
         }
     }
 
-    pub(super) fn shutdown(self) {
+    pub(super) fn shutdown(self, project_runtime: bool) {
+        self.project_runtime_on_shutdown
+            .store(project_runtime, Ordering::Release);
         self.stop.store(true, Ordering::Release);
         if let Ok(mut worker) = self.worker.lock()
             && let Some(worker) = worker.take()
@@ -530,13 +546,12 @@ impl HostState {
                 )
             })
             .map_err(|error| error.to_string())?;
-        if project_runtime {
-            self.publish_commit(committed);
+        let options = if project_runtime {
+            super::control::PublishOptions::RUNTIME
         } else {
-            self.events.emit(crate::HostEvent::CanonicalStateChanged(
-                committed.snapshot.canonical.clone(),
-            ));
-        }
+            super::control::PublishOptions::PERSISTENCE_ONLY
+        };
+        self.finalize_commit(committed, options);
         self.confirm_final_plugin_state(queued);
         Ok(())
     }
@@ -619,6 +634,7 @@ fn flush_plugin_changes(
     state: &std::sync::Weak<HostState>,
     pending: &mut PendingPluginChanges,
     final_flush: bool,
+    project_runtime: bool,
 ) -> Result<(), String> {
     let Some(state) = state.upgrade() else {
         *pending = PendingPluginChanges::default();
@@ -684,7 +700,7 @@ fn flush_plugin_changes(
             pending.project.insert(key, change);
             continue;
         }
-        if let Err(error) = state.apply_plugin_change(&mut writer, &change, true) {
+        if let Err(error) = state.apply_plugin_change(&mut writer, &change, project_runtime) {
             // This value can never be committed; the next edit will.
             tracing::warn!(%error, "Host plugin state persistence failed");
             failed_targets.insert(target);
@@ -846,7 +862,7 @@ mod tests {
             frame.payload["sourcePluginPath"] = serde_json::json!(path);
             collect_plugin_change(&mut pending, frame, &mut order);
         }
-        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).unwrap();
+        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true, true).unwrap();
         assert!(pending.project.is_empty());
         let canonical = state.project.read().canonical.clone();
         assert_eq!(canonical.sequence, 0);
@@ -874,11 +890,11 @@ mod tests {
         let writer = state.project.write(commit_source());
         let storage = writer.project().storage.clone();
 
-        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, false).unwrap();
+        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, false, true).unwrap();
         assert_eq!(pending.project.len(), 1);
         assert!(events.try_recv().is_err());
         drop(writer);
-        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).unwrap();
+        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true, true).unwrap();
 
         assert!(pending.project.is_empty());
         let saved = storage.load().unwrap();
@@ -929,7 +945,7 @@ mod tests {
 
         // The change belongs to a Project that is not open: it stays queued
         // for that Project instead of failing on every flush.
-        assert!(flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).is_ok());
+        assert!(flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true, true).is_ok());
         assert_eq!(pending.project.len(), 1);
         assert!(events.try_recv().is_err());
         drop(state);
@@ -951,7 +967,7 @@ mod tests {
         collect_plugin_change(&mut pending, final_state, &mut order);
 
         assert_eq!(pending.project.len(), 1);
-        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).unwrap();
+        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true, true).unwrap();
         assert!(pending.project.is_empty());
         assert_eq!(state.project.read().canonical.sequence, 1);
         assert!(
@@ -1021,16 +1037,16 @@ mod tests {
         let periodic = std::thread::spawn(move || {
             let mut pending = PendingPluginChanges::default();
             collect_plugin_change(&mut pending, frame, &mut 0);
-            flush_plugin_changes(&weak, &mut pending, false).unwrap();
+            flush_plugin_changes(&weak, &mut pending, false, true).unwrap();
             pending
         });
 
         let mut pending = periodic.join().unwrap();
-        let (result, _) = state.publish_commit(committed);
+        let (result, _) = state.finalize_commit(committed, crate::host::PublishOptions::RUNTIME);
         assert_eq!(pending.project.len(), 1);
         assert_eq!(result.canonical, own_snapshot.canonical);
         drop(writer);
-        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).unwrap();
+        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true, true).unwrap();
 
         assert!(pending.project.is_empty());
         assert_eq!(result.canonical.sequence, 1);
@@ -1079,7 +1095,7 @@ mod tests {
         collect_plugin_change(&mut pending, stale, &mut order);
 
         // Act
-        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true).unwrap();
+        flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true, true).unwrap();
 
         // Assert
         assert!(pending.project.is_empty());
@@ -1103,7 +1119,7 @@ mod tests {
             state.event_hub.subscribe_plugin_persistence(),
         );
         *state.plugin_persistence_commands.lock().unwrap() = Some(worker.commands.clone());
-        let writer = state.project.write(commit_source());
+        let mut writer = state.project.write(commit_source());
         let previous = writer.project().core.canonical_state();
         let storage = writer.project().storage.clone();
         state.events.emit(crate::HostEvent::PluginStateChanged(
@@ -1123,14 +1139,14 @@ mod tests {
 
         let result = super::super::project::dispatch(
             &state,
-            Some(writer),
+            super::super::control::ImmediateWriteContext::new(&mut writer),
             crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
                 project_id: next.project_id.clone(),
             }),
             &previous,
-            &commit_source(),
         )
         .unwrap();
+        drop(writer);
 
         assert!(matches!(
             result.0,
@@ -1154,7 +1170,7 @@ mod tests {
                 .tracks
                 .is_empty()
         );
-        worker.shutdown();
+        worker.shutdown(true);
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1215,7 +1231,7 @@ mod tests {
             stored.effects[0].as_vst3().unwrap().state_data.as_deref(),
             Some("preset")
         );
-        worker.shutdown();
+        worker.shutdown(true);
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1273,22 +1289,23 @@ mod tests {
             );
         }
         drop(writer);
+        let mut writer = state.project.write(commit_source());
         let failed = super::super::project::dispatch(
             &state,
-            Some(state.project.write(commit_source())),
+            super::super::control::ImmediateWriteContext::new(&mut writer),
             crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
                 project_id: next.project_id,
             }),
             &previous,
-            &commit_source(),
         );
+        drop(writer);
         // Assert
         assert!(failed.is_err());
         assert_eq!(
             state.project.read().canonical.project_id,
             previous.project_id
         );
-        worker.shutdown();
+        worker.shutdown(true);
         // Final flush still applies the healthy change after retaining the failure.
         assert_eq!(
             state.project.read().canonical.session.arrangement.tracks[0].effects[0]

@@ -254,7 +254,8 @@ pub(crate) fn plan(
             path.display()
         )));
     }
-    let original = LinkedScore::load(session);
+    let original =
+        LinkedScore::load(session).map_err(|error| ExportError::new(error.to_string()))?;
     let clock = Clock::new(&session.arrangement.timebase);
     let song_end = song_end(session, &clock);
     let mut omissions = Vec::new();

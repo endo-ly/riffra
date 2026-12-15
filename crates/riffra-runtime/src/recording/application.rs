@@ -1204,7 +1204,10 @@ fn commit_recording_session(
     let committed = writer
         .commit(|mut app| app.commit_recording(base, candidate))
         .map_err(|error| error.to_string())?;
-    Ok(context.host.publish_commit(committed).0)
+    Ok(context
+        .host
+        .finalize_commit(committed, crate::host::PublishOptions::RUNTIME)
+        .0)
 }
 
 fn next_recording_pass_ordinal(

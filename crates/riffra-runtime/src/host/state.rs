@@ -13,7 +13,7 @@ use riffra_control::HostIdentity;
 use riffra_core::CanonicalState;
 use riffra_host::{DataRootLease, ProjectStore};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, Weak};
 
 pub(crate) struct HostState {
@@ -41,6 +41,8 @@ pub(crate) struct HostState {
         Mutex<Option<std::sync::mpsc::Sender<super::persistence::PluginPersistenceCommand>>>,
     pub(super) rig: Mutex<super::rig::RigHost>,
     pub(super) audition: Mutex<Option<super::audition::Audition>>,
+    pub(super) audition_epoch: AtomicU64,
+    pub(super) audition_rebuild: AtomicU64,
     /// The Arc that owns this state, taken weakly so background work can report
     /// back without keeping the Host alive.
     pub(super) owner_weak: Weak<HostState>,
@@ -218,6 +220,8 @@ impl HostState {
             plugin_persistence_commands: Mutex::new(None),
             rig: Mutex::new(super::rig::RigHost::new(data_root)),
             audition: Mutex::new(None),
+            audition_epoch: AtomicU64::new(0),
+            audition_rebuild: AtomicU64::new(0),
         })
     }
 }

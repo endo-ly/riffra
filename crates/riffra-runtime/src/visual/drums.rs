@@ -112,7 +112,9 @@ mod tests {
             bindings: Default::default(),
             production_inputs: Default::default(),
         });
-        LinkedScore::load(&session).expect("the Score compiles")
+        LinkedScore::load(&session)
+            .expect("the Score compiles")
+            .expect("the Score is linked")
     }
 
     fn track(score_instrument: &str) -> Track {

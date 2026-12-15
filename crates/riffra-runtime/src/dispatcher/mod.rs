@@ -411,8 +411,16 @@ impl<'a> HostDispatcher<'a> {
                 self.publish_standalone(committed);
                 Ok(result)
             }
+            ControlCommand::Project(command) if policy.scope == CommandScope::Host => {
+                self.execute_project_read(command, canonical)
+            }
             ControlCommand::Project(command) => {
-                self.execute_project(writer.as_mut(), command, canonical)
+                let writer = writer.as_mut().ok_or_else(|| {
+                    DispatchError::CommandFailed(
+                        "the project mutation requires the Project writer".into(),
+                    )
+                })?;
+                self.execute_project(writer, command, canonical)
             }
             ControlCommand::Runtime(_) => Err(DispatchError::requires_live_host()),
         }

@@ -4,6 +4,7 @@ use super::{PROJECTION_IDLE_POLL_INTERVAL, RuntimeError, is_retryable_native_kin
 use crate::api::output::RuntimeProjectionStatus;
 use crate::execution::ProjectedTimeline;
 use riffra_core::ProjectionKey;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -32,6 +33,7 @@ pub(crate) struct ProjectionCoordinator<D: ProjectionDriver> {
     state: Arc<ProjectionCoordinatorSync>,
     worker: Mutex<Option<JoinHandle<()>>>,
     status_hook: ProjectionStatusHook,
+    audition_epoch: AtomicU64,
 }
 
 impl<D: ProjectionDriver> ProjectionCoordinator<D> {
@@ -67,6 +69,7 @@ impl<D: ProjectionDriver> ProjectionCoordinator<D> {
             state,
             worker: Mutex::new(Some(worker)),
             status_hook,
+            audition_epoch: AtomicU64::new(0),
         })
     }
 
@@ -135,7 +138,16 @@ impl<D: ProjectionDriver> ProjectionCoordinator<D> {
     pub(crate) fn submit_audition(
         &self,
         projection: Arc<ProjectedTimeline>,
+        expected_epoch: u64,
     ) -> Result<RuntimeProjectionStatus, RuntimeError> {
+        let observed = self
+            .audition_epoch
+            .fetch_max(expected_epoch, Ordering::AcqRel);
+        if expected_epoch < observed {
+            return Err(RuntimeError::Superseded {
+                message: "a newer audition replaced this audition".into(),
+            });
+        }
         let submitted = self.submit(true, |waiter| Input::SubmitAudition { projection, waiter })?;
         match submitted {
             CanonicalSubmit::Deferred(operation) | CanonicalSubmit::Queued(operation) => {
@@ -681,6 +693,23 @@ mod tests {
             thread::sleep(Duration::from_millis(5));
         }
         assert!(predicate());
+    }
+
+    #[test]
+    fn a_stale_audition_epoch_is_rejected() {
+        // Arrange: no canonical projection exists, so the first submission
+        // only records its epoch.
+        let coordinator = ProjectionCoordinator::new(Arc::new(FakeProjectionDriver::new(
+            Duration::from_millis(1),
+        )))
+        .unwrap();
+        let _ = coordinator.submit_audition(snapshot(1), 5);
+
+        // Act
+        let stale = coordinator.submit_audition(snapshot(1), 4);
+
+        // Assert
+        assert!(matches!(stale, Err(RuntimeError::Superseded { .. })));
     }
 
     #[test]

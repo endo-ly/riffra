@@ -99,7 +99,8 @@ pub(crate) fn write_audio(
     let seconds = |frames: u64| frames as f64 / rate;
     Ok(ScoreAudioWritten {
         path: file.score_path,
-        at: crate::score_yaml::locate::position_of_tick(session, clip.start_tick.0),
+        at: crate::score_yaml::locate::position_of_tick(session, clip.start_tick.0)
+            .map_err(|error| SongFileError::Read(error.to_string()))?,
         offset_seconds: seconds(clip.source_range.start),
         duration_seconds: seconds(clip.timeline_duration.frames),
         gain_db: clip.gain_db,

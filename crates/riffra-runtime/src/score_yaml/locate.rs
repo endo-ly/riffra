@@ -2,7 +2,7 @@
 
 use crate::score::{self, ScorePlan, events::MusicalEvent};
 use crate::score_yaml::export::{ticks, to_quarters};
-use crate::score_yaml::linked::LinkedScore;
+use crate::score_yaml::linked::{CompileError, LinkedScore};
 use riffra_core::{Change, ChangeKind, ChangeSubject, CreativeSession, Origin, SongDiff, Track};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -31,6 +31,8 @@ pub struct ScorePosition {
     pub step: String,
 }
 
+type LocatedChange = (Option<ScorePosition>, Option<ScoreLocation>);
+
 /// Locates every change of `diff` in the Score.
 ///
 /// `from_origin` is the origin of the `from` revision; a location is known only
@@ -41,12 +43,15 @@ pub(crate) fn locate_changes(
     from_origin: Origin,
     to: &CreativeSession,
     diff: &SongDiff,
-) -> Vec<(Option<ScorePosition>, Option<ScoreLocation>)> {
-    let to_score = LinkedScore::load(to);
-    let from_score = (from_origin == Origin::ScoreFile)
-        .then(|| LinkedScore::load(from))
-        .flatten();
-    diff.changes
+) -> Result<Vec<LocatedChange>, CompileError> {
+    let to_score = LinkedScore::load(to)?;
+    let from_score = if from_origin == Origin::ScoreFile {
+        LinkedScore::load(from)?
+    } else {
+        None
+    };
+    Ok(diff
+        .changes
         .iter()
         .map(|change| {
             let position = to_score
@@ -57,13 +62,22 @@ pub(crate) fn locate_changes(
                 .and_then(|score| location_of(score.plan(), from, to, change, diff.ppq));
             (position, location)
         })
-        .collect()
+        .collect())
 }
 
 /// Returns where a tick of `session` falls in its Score form.
-pub(crate) fn position_of_tick(session: &CreativeSession, tick: u64) -> Option<ScorePosition> {
-    let score = LinkedScore::load(session)?;
-    position_of(score.plan(), tick, session.arrangement.timebase.ppq)
+pub(crate) fn position_of_tick(
+    session: &CreativeSession,
+    tick: u64,
+) -> Result<Option<ScorePosition>, CompileError> {
+    let Some(score) = LinkedScore::load(session)? else {
+        return Ok(None);
+    };
+    Ok(position_of(
+        score.plan(),
+        tick,
+        session.arrangement.timebase.ppq,
+    ))
 }
 
 /// Returns where a tick of the diff falls in a compiled Score.
@@ -282,7 +296,8 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[3].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located =
+            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
 
         assert_eq!(
             located,
@@ -317,7 +332,8 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[0].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located =
+            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
 
         assert_eq!(
             located,
@@ -350,7 +366,8 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[2].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located =
+            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
 
         assert_eq!(
             located[0].1,
@@ -373,7 +390,8 @@ instruments:
         to.arrangement.midi_clips[0].track_id = "track:lead".into();
         to.arrangement.midi_clips[0].notes[3].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located =
+            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
 
         assert_eq!(
             located[0].1,
@@ -400,7 +418,8 @@ instruments:
         let mut to = from.clone();
         to.arrangement.midi_clips[0].notes[1].velocity = 90;
 
-        let located = locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to));
+        let located =
+            locate_changes(&from, Origin::ScoreFile, &to, &diff_songs(&from, &to)).unwrap();
 
         assert_eq!(
             located[0].0,
@@ -429,9 +448,10 @@ instruments:
             Origin::Person,
             &modified,
             &diff_songs(&from, &modified),
-        );
+        )
+        .unwrap();
         let added_note =
-            locate_changes(&from, Origin::ScoreFile, &added, &diff_songs(&from, &added));
+            locate_changes(&from, Origin::ScoreFile, &added, &diff_songs(&from, &added)).unwrap();
 
         assert!(not_from_score[0].0.is_some());
         assert_eq!(not_from_score[0].1, None);
@@ -448,7 +468,8 @@ instruments:
             .notes
             .push(note(72, 12 * u64::from(plan.ticks_per_beat)));
 
-        let located = locate_changes(&from, Origin::ScoreFile, &added, &diff_songs(&from, &added));
+        let located =
+            locate_changes(&from, Origin::ScoreFile, &added, &diff_songs(&from, &added)).unwrap();
 
         assert_eq!(located[0].0, None);
     }
