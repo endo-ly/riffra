@@ -503,6 +503,7 @@ export type { TrackAudioMeter } from './TrackAudioMeter';
 export type { TrackEffectSummary } from './TrackEffectSummary';
 export type { TrackEffectSummarySource } from './TrackEffectSummarySource';
 export type { TrackExternalAudioInputSetParams } from './TrackExternalAudioInputSetParams';
+export type { TrackId } from './TrackId';
 export type { TrackIdParams } from './TrackIdParams';
 export type { TrackInspection } from './TrackInspection';
 export type { TrackInstrument } from './TrackInstrument';

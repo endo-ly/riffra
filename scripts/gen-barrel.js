@@ -10,9 +10,12 @@ const visualTypes = new Set(
     .filter((file) => file.endsWith('.ts') && file !== 'index.ts')
     .map((file) => file.slice(0, -3)),
 );
+const isVisualOwned = (name) =>
+  name.startsWith('Visual') || name === 'ChordRole' || name === 'TrackCategory';
 for (const file of readdirSync(desktopDir)) {
   if (!file.endsWith('.ts') || file === 'index.ts') continue;
-  if (visualTypes.has(file.slice(0, -3))) {
+  const name = file.slice(0, -3);
+  if (visualTypes.has(name) && isVisualOwned(name)) {
     rmSync(join(desktopDir, file));
     continue;
   }
@@ -20,8 +23,10 @@ for (const file of readdirSync(desktopDir)) {
   const source = readFileSync(path, 'utf8');
   const rewritten = source.replace(
     /import type \{ (Visual[A-Za-z]+) \} from "\.\/Visual[A-Za-z]+";/g,
-    (match, name) =>
-      visualTypes.has(name) ? `import type { ${name} } from "@riffra/visual-renderer";` : match,
+    (match, typeName) =>
+      visualTypes.has(typeName) && isVisualOwned(typeName)
+        ? `import type { ${typeName} } from "@riffra/visual-renderer";`
+        : match,
   );
   if (rewritten !== source) writeFileSync(path, rewritten);
 }
