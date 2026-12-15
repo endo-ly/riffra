@@ -21,6 +21,14 @@ enum class BusMixParameter {
     pan
 };
 
+using DeviceId = juce::String;
+
+using SendId = juce::String;
+
+using SidechainSendId = juce::String;
+
+using TrackId = juce::String;
+
 enum class TrackMixParameter {
     volume,
     pan

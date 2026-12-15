@@ -236,7 +236,7 @@
           "additionalProperties": false,
           "properties": {
             "trackId": {
-              "type": "string"
+              "$ref": "#/$defs/TrackId"
             },
             "parameter": {
               "$ref": "#/$defs/TrackMixParameter"
@@ -291,7 +291,7 @@
           "additionalProperties": false,
           "properties": {
             "sendId": {
-              "type": "string"
+              "$ref": "#/$defs/SendId"
             },
             "kind": {
               "type": "string",
@@ -308,7 +308,7 @@
           "additionalProperties": false,
           "properties": {
             "sidechainSendId": {
-              "type": "string"
+              "$ref": "#/$defs/SidechainSendId"
             },
             "kind": {
               "type": "string",
@@ -325,7 +325,7 @@
           "additionalProperties": false,
           "properties": {
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "parameterId": {
               "type": "string"
@@ -392,8 +392,7 @@
           "additionalProperties": false,
           "properties": {
             "id": {
-              "type": "string",
-              "minLength": 1
+              "$ref": "#/$defs/TrackId"
             },
             "kind": {
               "type": "string",
@@ -447,6 +446,10 @@
       ],
       "description": "Detection and gain law of the native compressor."
     },
+    "DeviceId": {
+      "type": "string",
+      "description": "Stable identifier of an effect device or instrument device."
+    },
     "EditorWindowAnchor": {
       "type": "object",
       "additionalProperties": false,
@@ -473,7 +476,7 @@
           "additionalProperties": false,
           "properties": {
             "id": {
-              "type": "string"
+              "$ref": "#/$defs/TrackId"
             },
             "kind": {
               "type": "string",
@@ -2844,6 +2847,10 @@
         "position",
         "enabled"
       ]
+    },
+    "SendId": {
+      "type": "string",
+      "description": "Stable identifier of a parallel Send."
     },
     "SendPosition": {
       "type": "string",
@@ -5238,6 +5245,10 @@
         "enabled"
       ]
     },
+    "SidechainSendId": {
+      "type": "string",
+      "description": "Stable identifier of a Sidechain Send."
+    },
     "TakeComparisonVariant": {
       "type": "string",
       "enum": [
@@ -5324,6 +5335,10 @@
       "format": "uint64",
       "minimum": 0,
       "description": "An exact position in musical time."
+    },
+    "TrackId": {
+      "type": "string",
+      "description": "Stable identifier of a timeline Track."
     },
     "TrackMixParameter": {
       "type": "string",

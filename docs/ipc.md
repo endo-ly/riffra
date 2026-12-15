@@ -136,7 +136,7 @@ Desktopのイベントゲートは現在の接続世代のイベントだけをW
 
 - 起動: `riffra-audio --serve`。Hostが起動ごとに世代番号を採番し、`ready` イベント(§4.3)を `SIDECAR_READY_TIMEOUT` まで待つ
 - 送受信: JSON Lines(1命令 = stdin 1行、1メッセージ = stdout 1行)。stderrは診断ログ専用である
-- 型の真実源: Rustは `crates/riffra-runtime/src/audio/wire/`、C++は `SidecarCommands` / `SidecarMessages`。両者は `contracts/sidecar/` の契約フィクスチャで固定する(test-strategy.md「契約の検証」)
+- 型の真実源: Rustの `crates/riffra-runtime/src/audio/wire/` と `crates/riffra-runtime/src/execution/contract.rs`。ここから `contracts/schema/contracts.schema.json` と C++の wire 構造体・厳密JSONコーデック（`native/audio-engine/src/contract/generated/`）を `npm run gen:contracts` で生成する。両者は `contracts/sidecar/` と `contracts/execution-graph/` の契約フィクスチャで固定する(test-strategy.md「契約の検証」)
 - 厳格性: 両方向とも契約どおりのデータだけを受け入れる。必須キーの欠落、未知のキー、型の不一致、範囲外の値はすべて契約違反として扱う。値が欠けうるフィールドは常にキーを持ち、欠けていることを `null` で表す
 
 ### 4.2 封筒
@@ -285,8 +285,8 @@ Hostが範囲・保存先・Asset登録・Manifestを管理し、Native worker�
 
 - 直列化: 共有RuntimeのProbe Coordinator経由。待機と実行の双方にタイムアウトを適用する
 - 失敗時: 「デバイス状態は変更されていない」ことを明示して失敗する。プローブ専用起動であり、実行中の `--serve` セッションとは独立する
-- デバイスプローブの失敗は終了コードとstderrのメッセージで返す。スキャナは結果 `pluginScanResult`、ロード検証 `pluginLoadTestResult`、失敗 `pluginScanError` を型付きJSONで返す。エラーの `details.path` はパスまたは `null` を必ず持つ
-- 出力はC++の契約エンコーダから生成し、`contracts/sidecar/messages/probe.*.json` と `pluginScan.*.json` で固定する。Rustは未知・欠落キーを拒否する型でデコードし、nullableのキーも省略を許さない
+- デバイスプローブの失敗は終了コードとstderrのメッセージで返す。スキャナは結果 `pluginScanResult`、ロード検証 `pluginLoadTestResult`、パラメータ記述 `pluginParameters`、サイドチェイン能力 `pluginSidechainCapability`、失敗 `pluginScanError` を型付きJSONで返す。エラーの `details.path` はパスまたは `null` を必ず持つ
+- 出力はスキーマから生成したC++コーデックでエンコードし、`contracts/sidecar/messages/probe.*.json` と `pluginScan.*.json` で固定する。Rustは未知・欠落キーを拒否する型でデコードし、nullableのキーも省略を許さない
 - 厳格性: スキャン結果はstdout全体を1件のJSONとしてパースし、単一に収まらない出力は候補を隔離して失敗とする。失敗メッセージにはstdout / stderrの抜粋を含める
 
 ---
