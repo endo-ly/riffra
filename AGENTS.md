@@ -5,12 +5,23 @@
 
 ## Project
 
-- セッション開始時に、プロジェクトルートの`README.md`を参照する。基本的なPJ概要と開発ルールを記載している。
+- **概要**: AI と人間が同一セッション・正準状態・履歴を共有するローカル完結型の AI ファースト DAW（Desktop GUI / `riffra` CLI / `riffra-mcp` が共通 Host を操作）
+- **Score YAML**: 相対度数・音楽座標で記述する宣言的楽譜言語で、厳格な検証と DAW プロジェクトとの双方向同期に対応
+- **制作・音声基盤**: 専用音声エンジン（C++/JUCE）、60 種の内蔵音源・13 種の内蔵エフェクト・VST3、Group/Return/Sidechain、非破壊 Raw+Processed 録音・Rig を備える
+- **Visual 拡張**: Showcase モード（`Fit`/`16:9`/`9:16`）と `VisualSnapshot`/`VisualTheme` 契約による拡張、`visual.json`＋`master.wav` の映像向け書き出しに対応
 
-### 検証
+### 開発・検証コマンド
 
 検証対象が明確な場合は、対象ファイルまたは対象crateを指定して範囲を絞る。
 
+- Desktop / Runtime
+  - `npm run dev:tauri`（不足・古いruntimeを準備してTauriを起動）
+  - `npm run ensure:desktop-runtime`（Desktop用sidecarとresourceを準備）
+  - `npm run gen:types` / `npm run check:contracts`（Rust定義からTS型・契約を生成・検証。フィクスチャ更新は `RIFFRA_UPDATE_CONTRACT_FIXTURES=1`、内蔵エフェクトカタログ更新は `RIFFRA_UPDATE_INTERNAL_EFFECT_CATALOG=1`）
+- CLI / MCP
+  - `cargo run -p riffra-cli -- --data-root ./riffra-data serve`
+  - `cargo run -p riffra-mcp -- --host <instance-id>`
+  - リポジトリからCLI・Headless Hostを起動する場合、resourceには `RIFFRA_BUILTIN_INSTRUMENTS_ROOT` / `RIFFRA_SHOWCASE_RESOURCES_ROOT` を指定する
 - TypeScript / Frontend
   - 個別テスト: `npm run test -- src/<test-file>`（パスは`apps/desktop`基準）
   - `npm run typecheck --workspace @riffra/desktop`
@@ -69,7 +80,7 @@ but those changes must flow back to Rust if they are to become part of the Proje
 - **局所最適・過剰設計はNG**。シンプルさと全体最適を意識する。不必要なフォールバック、念のためだけで意味のない保守的なコードなどは不要。
 - 場当たり的な対応は禁止（バグフォールバック、ビルド/テスト通過のためだけの本質的でない修正）。目の前の問題を解決できても負債を残したら意味がないどころかマイナス。
 - 「後方互換」は負債。既存利用維持のための互換分岐や旧仕様フォールバックは追加しない。新仕様へ一直線に置き換える。例として、「機能を消したこと」に対するテストは絶対に不要。
-- ゴミコードの完全排除: デッドコード（関数、変数、型）、本質的な意味を持たないテストは絶対に排除する。`#[allow(dead_code)]`などで隠すことは最も最悪。LINTで出ないゴミコード（テストからしか呼ばれていないものなど）も排除。
+- ゴミコードの完全排除: デッドコード（関数、変数、型）、本質的な意味を持たないテストは絶対に排除する。`#[allow(dead_code)]`などで隠すことは最も最悪。LINTで出ないゴミコード（テストからしか呼ばれていないものなど）も排除。LINTワーニングを隠すためだけの`#[cfg(test)]`は悪。
 - 公開範囲は最小化する。新規APIは`private`から始め、必要に応じて `pub(crate)` / `pub(super)` を選択する。
 - Test:
   - AAA パターンで読みやすく

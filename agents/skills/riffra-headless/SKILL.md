@@ -61,7 +61,7 @@ MCPを使う場合もHostは同じで、`riffra-mcp` がstdio経由でControl Co
 
 ツールは操作対象ごとにまとまり、`action` と `params` でControl Commandを選ぶ。状況把握には `session_read.inspect`、複数変更の原子的な適用には `session_edit.apply`、書き出しや測定の完了確認には `job.wait` を使う。位置・音価・音高はCLIと同じく音楽座標を優先し、制作の手順もCLIと同じである。
 
-MCPクライアントの設定とツールの一覧は [docs/mcp.md](../../../docs/mcp.md) を参照する。
+MCPクライアントの設定例は [README.md](../../../README.md) を参照する。
 
 ### Safe Mode の範囲
 

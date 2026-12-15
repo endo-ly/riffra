@@ -1,129 +1,143 @@
 # Riffra
 
-**AIと人間が同じセッションで曲を作る**DAW。楽器や声の録音から素材を育て、時間軸上で音楽として組み立てる。楽曲・素材・制作の文脈はすべて手元のディスクに留まり、クラウドには出ない。
+**AI と人間が同じセッションで音楽を作る、ローカル完結型の AI ファースト DAW。**
 
-実現しているのは、制作の操作と状態をGUIの奥に閉じない設計である。正準状態・命令契約・イベント同期を外部に開き、Desktop GUIとCLIが同一の正準状態を共有する。GUIで作りかけた曲をエージェントがCLI経由で組み続き、逆にCLIで組んだ楽曲をGUIで開いて仕上げる、といった分担がそのまま動く。ヘッドレスでの楽曲制作・再生・レンダリングまで可能。
+デスクトップ GUI、ヘッドレス CLI、MCP サーバー、独自楽譜言語 Score YAML が単一の制作状態を共有します。演奏や録音から、AI による作曲・編曲・ミキシング・オフラインレンダリング・映像向け可視化までを、クラウドに頼らず手元の環境で完結できます。
 
-- **AIと共同できるセッション** — 正準状態と命令契約を共有するGUIとCLI。エージェントはヘッドレスでセッションを編集・再生・レンダリングできる
-- **文脈が失われない素材** — 録音は機器・ラック・録音条件・由来とセットで残る。「あの音、どう作ったっけ」を人間に残すと同時に、AIが素材を理解して作業するための機械可読な文脈になる
-- **手元で完結するデータ** — セッション・素材・ライブラリはすべてローカルディスクに保存され、ネットワーク非依存。AIが作品に触れても中身は外に出ない
+## 目次
 
-詳細な製品構想は [docs/CONCEPT.md](docs/CONCEPT.md) を参照。
+- [なぜ Riffra なのか](#なぜ-riffra-なのか)
+- [Score YAML — AI 親和性の高い楽譜言語](#score-yaml--ai-親和性の高い楽譜言語)
+- [MCP / CLI によるヘッドレス操作](#mcp--cli-によるヘッドレス操作)
+- [内蔵音源・内蔵エフェクト・VST3](#内蔵音源内蔵エフェクトvst3)
+- [録音・演奏・音声エンジン](#録音演奏音声エンジン)
+- [Visual 拡張性](#visual-拡張性)
+- [利用の入り口](#利用の入り口)
+- [ドキュメント](#ドキュメント)
 
-## 全体像
+## なぜ Riffra なのか
+
+従来の DAW で AI と協調するには、MIDI の書き出しと取り込みを繰り返すか、GUI を外から自動操作するしかありませんでした。Riffra は最初から **人と AI が同じ Host とセッションを共有する構造** として設計されています。
 
 ```text
-┌───────────────────────────────────────────────┐
-│  Desktop Tauri シェル（1プロセス）              │
-│  React フロントエンド ── Tauri IPC ── Rust      │
-│  HostConnectionManager ── Embedded / Attached   │
-└──────┬──────────────────────┬─────────────────┘
-       │ JSON Lines (stdin/stdout)
-┌──────▼──────────┐   ┌───────▼─────────┐  ┌─────────────────┐
-│ riffra-audio    │   │ riffra-plugin-  │  │ riffra-render   │
-│ リアルタイム音声 │   │ scan            │  │ オフライン      │
-│ (C++ / JUCE)    │   │ VST3 スキャン    │  │ レンダリング    │
-└─────────────────┘   └─────────────────┘  └─────────────────┘
+Desktop GUI ──┐
+MCP Server  ──┼──▶ Riffra Host ──▶ Audio Engine / Offline Render
+Headless CLI ─┘     └─ 正準状態・履歴・保存
 ```
 
-GUIを使わない場合は `riffra serve` が `riffra-runtime::DawHost` を起動する。
-DesktopとHeadless Hostは同じ正準状態・投影・ローカル制御契約を共有し、起動中のHostは
-`<data_root>/control/host.json` に接続情報を公開し、current-user Local Host Registryへ
-instanceごとのentryを登録する。
-DesktopはHostConnectionManagerを介して自身のEmbedded Hostまたは別プロセスのAttached Hostへ接続する。
+- **双方向の共同制作**: GUI で作りかけた曲の続きを AI が MCP や CLI 経由で編曲し、AI が組んだ構成を GUI で開いて演奏・仕上げられます。AI 側の変更は起動中の GUI へ即座に反映されます
+- **版の履歴と試聴**: 人間・AI・Score ファイルの変更はすべて単一の履歴に記録されます。Undo / Redo に加え、任意の版同士の差分確認や、再生位置を保ったまま過去の版を聴き比べる試聴も行えます
+- **ローカル完結**: プロジェクト、録音、素材、履歴、プラグイン状態はすべて手元のディスクに保存され、制作にネットワーク接続を必要としません
 
-- リアルタイム音声は常に **riffra-audio サイドカー**（C++ / JUCE）が担当し、Tauri プロセスは音声コールバックやプラグインコードを実行しない
-- セッション・素材・由来の正準状態は **riffra-core**（Rust）が保持し、WebView と サイドカーは契約された型と命令のみで接続される
-- データはすべてローカルディスクに保存される（ネットワーク非依存）
+## Score YAML — AI 親和性の高い楽譜言語
 
-## リポジトリ構成
+`score.yaml` は、LLM が曖昧さなく読み書きできるように設計された宣言的な音楽記述言語です。1 つの YAML ファイルに、曲の構成、コード進行、各パートの演奏、ドラム、音源・エフェクト・ミックスまでを記述できます。
 
-| パス                         | 内容                                                                             |
-| ---------------------------- | -------------------------------------------------------------------------------- |
-| `apps/desktop/`              | Tauri デスクトップアプリ（React フロントエンド + `src-tauri` Rust バックエンド） |
-| `apps/cli/`                  | Standalone編集、`riffra serve`、Hostへの`--attach`を提供するCLI                  |
-| `apps/mcp/`                  | 稼働中のHostをMCP(stdio)から操作するサーバー                                     |
-| `crates/riffra-core/`        | Application / Domain / Ports（Session / Asset / Rack / 履歴）                    |
-| `crates/riffra-control/`     | Local Host間通信の契約（endpoint / registry / transport / client）               |
-| `crates/riffra-host/`        | 版の履歴・作業状態の保存、Asset、Project、制作ファイル解析、DataRoot所有         |
-| `crates/riffra-runtime/`     | Desktop と Headless Host が共有するRuntime型・投影・ローカル制御の基盤           |
-| `native/audio-engine/`       | リアルタイム音声エンジンのサイドカー（C++ / JUCE）                               |
-| `packages/visual-renderer/`  | `VisualSnapshot` の時刻クエリと描画テーマを提供する独立パッケージ                |
-| `contracts/execution-graph/` | Rust が生成し C++ が検証する実行グラフ契約フィクスチャ                           |
-| `scripts/`                   | 型生成（`gen-barrel.js`）などの開発スクリプト                                    |
-| `docs/`                      | 設計・調整ドキュメント                                                           |
-| `agents/skills/`             | AI エージェントが参照するスキル（CLI ヘッドレス操作）                            |
-
-依存関係は npm workspace（`@riffra/desktop` / `@riffra/visual-renderer`）と Cargo workspace（`riffra-core` / `riffra-control` / `riffra-host` / `riffra-runtime` / `riffra-cli` / `riffra-mcp` / デスクトップバイナリ）で管理する。
-
-## 技術スタック
-
-| 層               | 技術                                                                  |
-| ---------------- | --------------------------------------------------------------------- |
-| シェル           | Tauri 2                                                               |
-| フロントエンド   | React 19 + TypeScript + Vite                                          |
-| バックエンド     | Rust（edition 2024）                                                  |
-| リアルタイム音声 | C++ / JUCE サイドカー                                                 |
-| 永続化           | SQLite（ライブラリ索引）、JSON（版の履歴と作業状態）、WAV（録音素材） |
-
-## 開発
-
-### 前提条件
-
-- Node.js と npm
-- Rust toolchain（`Cargo.toml` の `rust-version` を確認）
-- ネイティブ音声エンジンをビルドできるCMakeと対応するC++ toolchain（`native/audio-engine/` 参照）
-- アップデータ用の署名鍵ペア `.tauri/riffra-updater.key`（Git管理外。`npm run build:tauri` / `npm run release:tauri` に必須）。配布済みアプリの更新検証はこの鍵ペアの公開鍵に固定されるため、紛失時はバックアップから復元する。新しい鍵の生成は初回セットアップ時のみ行う
-- CLIまたはHeadless Hostを起動するには、同梱Built-in instrument resourceが必要。`./native/audio-engine/build.sh Debug` またはWindowsの `./native/audio-engine/build.ps1 -Configuration Debug` がサイドカーとresourceを配置する。別の場所へstagingしたresourceを使う場合は `RIFFRA_BUILTIN_INSTRUMENTS_ROOT` に `instruments/builtin` のパスを指定する
-- `project export-visual` には、Showcaseのレンダラーとフォントのライセンスを置いた `riffra-resources/showcase` が必要。インストール済みデスクトップには同梱される。リポジトリから動かすときは `npm run ensure:desktop-runtime` が `apps/desktop/src-tauri/resources/showcase` に用意するので、`RIFFRA_SHOWCASE_RESOURCES_ROOT` にそのパスを指定する
-
-Linux ではトラックワーカーをリアルタイム優先度で起動できる `RLIMIT_RTPRIO`（99）の設定が必要である。音声サイドカーとオフラインレンダラーはこの権限を持つプロセスから起動する。
-
-### コマンド
-
-```powershell
-npm install            # npm workspace の依存関係を導入
-npm run dev            # Vite のみでフロントエンド開発（ブラウザ）
-npm run dev:tauri      # 起動前に不足・古いruntimeだけを準備してTauriを起動
-npm run build:tauri    # サイドカー・リソース・署名鍵を準備してNSISインストーラと更新成果物をビルド
-npm run release:tauri  # バージョン（v年.月.日）を印字してビルドし、GitHub Releaseとして公開
-npm run ensure:desktop-runtime # Desktop用sidecarとresourceの状態を確認・準備
-npm run test            # フロントエンドの全テスト
-
-npm run gen:types      # Rust 定義から TS 型を再生成（ts-rs + gen-barrel.js）
-npm run check          # 型チェック + ビルド + テスト
-
-npm run lint           # ESLint + Stylelint
-npm run lint:css       # Stylelint（z-index は tokens.css のレイヤートークンを使用）
-npm run typecheck      # tsc
-
-cargo run -p riffra-cli -- --data-root ./riffra-data session get
-cargo run -p riffra-cli -- --data-root ./riffra-data --interactive
-cargo run -p riffra-cli -- --data-root ./riffra-data serve --safe-mode
-cargo run -p riffra-cli -- --attach session get
-cargo run -p riffra-mcp -- --host <instance-id>
-
-# Native audio engineを使うLive Host
-./native/audio-engine/build.sh Debug
-cargo run -p riffra-cli -- --data-root ./riffra-data serve
+```yaml
+meta: { title: Night Sketch, bpm: 120, meter: 4/4 }
+form:
+  - { section: verse, bars: 2, tonic: C, scale: ionian }
+  - { section: verse, bars: 2, tonic: F, scale: ionian }
+sections:
+  verse:
+    chords: ['1:maj7 4:maj7', '5:7 1:maj7']
+    parts:
+      lead:
+        instrument: lead
+        phrase: ["(3 5 7)^!@96 . 1' . 3 . 2 . 1 - . . . . . . || 2' - . . 5 - . . 7 - . . 1' - - -"]
+      keys:
+        instrument: piano
+        pedal: ['p--- ---- p--- ----', 'p--- ---- ---- ----']
+        phrase: ['(c1 c3 c5 c7):8 (c1 c3 c5 c7):8 || (c1 c3 c5 c7):8~ (c1 c3 c5 c7):8']
+      bass: { instrument: bass, relative_to: chord_bass, phrase: ['1:4 . 1:2 . | 1:4 . 5:3'] }
+    drums: { kick: 'X... .... | X... ....', hat: 'xoxx xoxx | xoxx xoxX' }
+    events:
+      - { kind: mod_wheel, instrument: lead, value: 0.6, at: { bar: 1, step: 1 } }
+instruments:
+  lead:
+    preset: LEAD/001-analog-saw-lead
+    effects: [{ id: sat, native: { type: saturator, mode: tape, params: { drive_db: 2.5 } } }]
+  piano: { source: { vst3: { plugin: Example Piano } } }
+  bass:
+    preset: BASS/001-clean-sub-bass
+    register: bass
+    effects:
+      - id: duck
+        native: { type: compressor, mode: clean, params: { threshold_db: -18, ratio: 4 } }
+  kick: { preset: DRUM/001-hard-punch-kick, trigger_note_midi: 36 }
+  hat: { preset: DRUM/002-closed-hat, trigger_note_midi: 42 }
+mix:
+  tracks: { lead: { sends: { room: -14 } } }
+  buses:
+    room:
+      kind: return
+      effects:
+        - id: rev
+          native: { type: reverb, mode: plate, params: { decay: 65, hp_hz: 120 } }
+  sidechain: [{ from: kick, to: { instrument: bass, effect: duck }, level_db: 0, position: post }]
 ```
 
-`serve` はフォアグラウンドでHostを保持し、起動診断を標準エラーへ出力する。
-`--attach` は既存Hostへ接続し、DataRootを直接開かない。
-インストール済みデスクトップでは、CLIが実行ファイルと同じディレクトリ(既定 `%LOCALAPPDATA%\Riffra`)へ `riffra.exe` として同梱され、アプリの更新に合わせて更新される。
-ヘッドレス操作のコマンドカタログと運用手順は `agents/skills/riffra-headless/` を参照。
-MCPサーバーの起動、クライアント設定、ツールの呼び方は [docs/mcp.md](docs/mcp.md) を参照。
+- **相対度数と音楽座標**: 音高は絶対 MIDI 番号ではなく調に対する相対度数 `1`〜`7` やコード構成音 `c1`〜`c13`、時間は小節・拍・16 分音符ステップで表現するため、転調やフレーズの再利用が容易です
+- **厳格な検証**: 未定義の参照や小節長との不整合は読み込み時にエラーとして検出され、曖昧な推測で演奏を変えません
+- **DAW との双方向同期**: `score.yaml` からプロジェクトを再構築できるほか、GUI で手直しした箇所を `history diff` で Score 上の位置つき差分として取得し、`score.yaml` へ書き戻す運用が可能です
+
+## MCP / CLI によるヘッドレス操作
+
+MCP サーバー `riffra-mcp` と CLI `riffra` は、Desktop GUI と同じ Control Command を呼び出します。
+
+- **セッションの把握と一括編集**: `session_read` で現在のトラック・クリップ・範囲を軽量に把握し、`session_edit` のバッチ適用で複数の変更を 1 回のトランザクションとして確定できます
+- **制作操作の網羅**: トラック追加、MIDI やオーディオのクリップ編集、和声・フレーズ操作、音源・エフェクト・VST3 設定、ミキサーのバス・Send・Sidechain、オートメーション、録音、音声解析、トランスポート制御まで一貫して扱えます
+- **非同期ジョブと Safe Mode**: Master・Stem・MIDI のオフライン書き出しや解析はジョブとして完了待機・キャンセルができます。音声ハードウェアが不要な環境では `--safe-mode` で Host を起動し、編集とオフラインレンダリングを実行できます
+
+## 内蔵音源・内蔵エフェクト・VST3
+
+外部プラグインを用意しなくても、内蔵のシンセサイザーとエフェクト群だけで作曲から音作り・ミックスまで完結できます。
+
+- **60 種の内蔵音源**: Bass、Lead、Pad、Keys、Pluck、Mallet、Drum、Sequence、FX まで幅広く網羅しており、アナログ系・FM・ウェーブテーブル・グラニュラー・加算合成などの音色をそのまま使えます
+- **13 種の内蔵エフェクト**: EQ、Compressor、Utility、Transient Shaper、Filter、Delay、Phaser、Flanger、Clipper、Saturator、Bitcrusher、Reverb、Chorus を搭載しています。Compressor は Clean / Character、Saturator は Tape / Drive / Wavefold、Reverb は Plate / Ambient のモードを備え、パラメータを Hz・dB・ms・% などの物理単位で扱えるため AI からも直感的に調整できます
+- **VST3 とルーティング**: 外部 VST3 音源・エフェクトのスキャン、プラグイン画面の表示、状態保存に対応します。ミキサーは Group バス、Return バスへの並列 Send、任意のエフェクトへの Sidechain ルーティングを備えています
+
+## 録音・演奏・音声エンジン
+
+- **途切れない音声処理**: リアルタイム音声と VST3 プラグインは専用の音声エンジンプロセスで実行するため、編集やグラフ更新のあいだも再生が途切れず、プラグインの異常で制作状態が壊れません
+- **原音と加工音の保存**: 録音は原音と加工音を同時に非破壊で保存し、使用した機器・ラック構成・録音条件などの由来を素材と結びつけて残します
+- **演奏しやすい作業面**: タイムラインや MIDI エディターを開いたまま PC キーボードや画面パッドの Play Surface で演奏でき、プロジェクトから独立して入力・エフェクトを鳴らせる Rig も備えています
+
+## Visual 拡張性
+
+Riffra には編集画面とは別に、楽曲を観賞・録画向けに全幅表示する **Showcase モード**があります。
+
+- **配信・動画向けレイアウト**: 作業領域に合わせる `Fit` に加え、`16:9` と `9:16` の縦横比レイアウト、上部バーや通知を隠すクリーン表示を備えています
+- **データと描画の分離**: 描画用の時刻同期データ `VisualSnapshot` と描画インターフェース `VisualTheme` が分離されています。既定の `Studio Console` テーマではピアノロール、コードレーン、五度圏、ドラムレーンが再生位置に追従して描画され、同じ契約に沿って独自のビジュアライザテーマを拡張できます
+- **汎用的な可視化データ `visual.json`**: `Export for Video` または `project export-visual` を実行すると、レンダラー本体や完成音声 `master.wav` とともに `visual.json` を書き出します。`visual.json` はテンポや拍子をすべて曲頭からの秒数へ展開済みの JSON で、曲長・テンポ・拍子・拍位置・セクション・コード進行・各トラックのノートやサステイン・ドラムレーンを含みます。外部側で楽譜やテンポマップを再計算せずにそのまま描画へ使えるため、同梱レンダラーでの動画化だけでなく、Hyperframe などの外部映像制作ツールや独自の WebGL・Canvas 演出の入力データとしても活用できます
+
+## 利用の入り口
+
+| 入り口           | 用途                                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **Desktop GUI**  | 演奏、低遅延監視、録音、タイムライン編集、音作り、Showcase 表示を行うメインアプリケーション                                  |
+| **MCP サーバー** | Claude や Codex などの MCP クライアントへ `riffra-mcp` を登録し、stdio 経由で起動中の Host を操作                            |
+| **CLI**          | `riffra` によるワンショット操作、`--interactive` の JSON Lines 対話、ヘッドレス Host 常駐 `serve`、既存 Host 接続 `--attach` |
+
+MCP クライアントからはインストール済みの `riffra-mcp.exe` を指定して stdio 経由で接続します。`riffra-mcp` は Host を自動起動しないため、先に Desktop アプリまたは `riffra serve` を起動しておく必要があります。起動中の Host が複数ある場合は、`riffra host list` で確認した ID を `args` に `["--host", "<instance-id>"]` として指定します。
+
+```json
+{
+  "mcpServers": {
+    "riffra": {
+      "command": "C:\\Users\\<user>\\AppData\\Local\\Riffra\\riffra-mcp.exe"
+    }
+  }
+}
+```
 
 ## ドキュメント
 
-| ドキュメント                                   | 内容                                                                       |
-| ---------------------------------------------- | -------------------------------------------------------------------------- |
-| [docs/CONCEPT.md](docs/CONCEPT.md)             | 製品構想（価値、二つの制作領域、利用の形）                                 |
-| [docs/architecture.md](docs/architecture.md)   | システム構造と共通の仕組み（原則、プロセス、状態モデル、コミット、永続化） |
-| [docs/audio-engine.md](docs/audio-engine.md)   | 音声実行の設計（投影、経路、録音、音源とプラグイン、安全機構）             |
-| [docs/data-model.md](docs/data-model.md)       | 正準モデルのカタログと規則                                                 |
-| [docs/ipc.md](docs/ipc.md)                     | IPC 境界の契約（Tauri 命令 / イベント / サイドカープロトコル）             |
-| [docs/mcp.md](docs/mcp.md)                     | MCPサーバーの接続、ツール呼び出し、応答、配布                              |
-| [docs/ui-design.md](docs/ui-design.md)         | UI設計（画面の骨格、各領域の操作、ショートカット）                         |
-| [docs/score-yaml.md](docs/score-yaml.md)       | Score YAMLの読み込み、演奏内容の対応、音源の保存                           |
-| [docs/test-strategy.md](docs/test-strategy.md) | テスト戦略                                                                 |
+| ドキュメント                                 | 内容                                                        |
+| -------------------------------------------- | ----------------------------------------------------------- |
+| [docs/score-yaml.md](docs/score-yaml.md)     | Score YAML 言語仕様：文法、音高・時間・奏法、音源・ミックス |
+| [docs/architecture.md](docs/architecture.md) | システム構造と共通の仕組み：プロセス、状態モデル、永続化    |
+| [docs/audio-engine.md](docs/audio-engine.md) | 音声実行の設計：投影、経路、録音、音源とプラグイン          |
+| [docs/data-model.md](docs/data-model.md)     | 正準モデルのカタログと規則                                  |
+| [docs/ipc.md](docs/ipc.md)                   | IPC 境界の契約                                              |
+| [docs/ui-ux.md](docs/ui-ux.md)               | UI / UX 仕様：画面骨格、各領域・コンポーネントの操作        |
