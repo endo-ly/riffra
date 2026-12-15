@@ -2418,54 +2418,6 @@ fn read_with_probe(
     })
 }
 
-/// Builds a Session from a Score file for tests that do not probe plugins.
-#[cfg(test)]
-pub(super) fn session_from_score(
-    yaml: &str,
-    directory: &Path,
-    data_root: &Path,
-    catalog: &BuiltInInstrumentCatalog,
-) -> CreativeSession {
-    std::fs::create_dir_all(directory).unwrap();
-    let path = directory.join("score.yaml");
-    std::fs::write(&path, yaml).unwrap();
-    let bindings = BTreeMap::new();
-    let explicit = BTreeSet::new();
-    let mut document = read_with_probe(
-        ReadInput {
-            path: &path,
-            bindings: &bindings,
-            explicit: &explicit,
-            data_root,
-            catalog,
-            scanner: Path::new("unused"),
-            sonalloy: Path::new("unused"),
-            previous: None,
-        },
-        None,
-        &|_, _, displays| {
-            assert!(displays.is_empty());
-            Ok(ParameterDescription {
-                parameters: Vec::new(),
-                parameter_values: Vec::new(),
-                state_data: None,
-                conversions: Vec::new(),
-            })
-        },
-        &|definition| {
-            std::fs::read_to_string(definition)
-                .map_err(|error| error.to_string())
-                .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
-        },
-    )
-    .unwrap();
-    let store = UserInstrumentStore::new(data_root, Path::new("unused"));
-    let mut staged = StagedResources::new(data_root);
-    let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage).unwrap();
-    staged.clear();
-    session
-}
-
 /// How a Score build treats resources that outlive the candidate Session.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BuildMode {
@@ -2494,11 +2446,6 @@ impl StagedResources {
     fn clear(&mut self) {
         self.snapshots.clear();
         self.assets.clear();
-    }
-
-    #[cfg(test)]
-    fn is_empty(&self) -> bool {
-        self.snapshots.is_empty() && self.assets.is_empty()
     }
 }
 
@@ -4657,8 +4604,55 @@ pub(super) fn validate_parameter(report: &Value, id: &str, values: &[f32]) -> Re
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Builds a Session from a Score file for tests that do not probe plugins.
+    pub(crate) fn session_from_score(
+        yaml: &str,
+        directory: &Path,
+        data_root: &Path,
+        catalog: &BuiltInInstrumentCatalog,
+    ) -> CreativeSession {
+        std::fs::create_dir_all(directory).unwrap();
+        let path = directory.join("score.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        let bindings = BTreeMap::new();
+        let explicit = BTreeSet::new();
+        let mut document = read_with_probe(
+            ReadInput {
+                path: &path,
+                bindings: &bindings,
+                explicit: &explicit,
+                data_root,
+                catalog,
+                scanner: Path::new("unused"),
+                sonalloy: Path::new("unused"),
+                previous: None,
+            },
+            None,
+            &|_, _, displays| {
+                assert!(displays.is_empty());
+                Ok(ParameterDescription {
+                    parameters: Vec::new(),
+                    parameter_values: Vec::new(),
+                    state_data: None,
+                    conversions: Vec::new(),
+                })
+            },
+            &|definition| {
+                std::fs::read_to_string(definition)
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| serde_json::from_str(&text).map_err(|error| error.to_string()))
+            },
+        )
+        .unwrap();
+        let store = UserInstrumentStore::new(data_root, Path::new("unused"));
+        let mut staged = StagedResources::new(data_root);
+        let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage).unwrap();
+        staged.clear();
+        session
+    }
 
     const SCORE: &str = r#"{
         "meta":{"title":"Rebuild","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
@@ -5967,7 +5961,7 @@ mod tests {
             mixer.sidechain_sends[0].target_device_id.as_str(),
             "score:device:instrument:bass:effect:duck"
         );
-        assert!(staged.is_empty());
+        assert!(staged.snapshots.is_empty() && staged.assets.is_empty());
 
         let mut again = production_document(PRODUCTION);
         let rebuilt = build(
@@ -7275,7 +7269,10 @@ mod tests {
         assert_eq!(notes(&rebuilt)[1].1, 65);
         assert_ne!(notes(&session)[1].1, 65);
         assert_eq!(&*rebuilt.score_source.as_ref().unwrap().yaml, changed);
-        assert!(staged.is_empty(), "built-in sources stage no snapshot");
+        assert!(
+            staged.snapshots.is_empty() && staged.assets.is_empty(),
+            "built-in sources stage no snapshot"
+        );
         assert!(session.score_owned_difference(&rebuilt).is_some());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -7452,7 +7449,10 @@ mod tests {
         )
         .expect("a matching snapshot is reused");
 
-        assert!(staged.is_empty(), "no new snapshot is staged");
+        assert!(
+            staged.snapshots.is_empty() && staged.assets.is_empty(),
+            "no new snapshot is staged"
+        );
         assert_eq!(
             rebuilt.arrangement.tracks[0]
                 .instrument

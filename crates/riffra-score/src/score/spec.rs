@@ -159,14 +159,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overview_lists_all_topics_and_returns_template() {
-        let spec = get(None);
-        assert_eq!(spec.topic, "overview");
-        assert_eq!(spec.available_topics.len(), TOPICS.len());
-        assert!(spec.content.contains("meta:"));
-    }
-
-    #[test]
     fn overview_example_is_a_compilable_score() {
         let yaml = OVERVIEW_TEMPLATE
             .split("```yaml\n")

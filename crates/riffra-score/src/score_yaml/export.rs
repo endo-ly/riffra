@@ -1316,7 +1316,7 @@ mod tests {
         let root = root("roundtrip");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let session = crate::score_yaml::import::session_from_score(
+        let session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
             &root.join("source"),
             &root,
@@ -1332,7 +1332,9 @@ mod tests {
         );
         let text = std::fs::read_to_string(first.path.join("score.yaml")).unwrap();
         crate::score::compile(&text).expect("the exported Score compiles");
-        let document = crate::score::parse_document(&text).expect("the document parses");
+        let document = crate::score::compile_with_document(&text)
+            .expect("the document parses")
+            .0;
         let kit_send = document["mix"]["automation"]
             .as_array()
             .expect("automation")
@@ -1358,7 +1360,7 @@ mod tests {
             json!({"send":{"instrument":"lead","bus":"room"}})
         );
 
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &text,
             &root.join("song"),
             &root,
@@ -1490,7 +1492,7 @@ mix:
         let root = root("native-effects");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let session = crate::score_yaml::import::session_from_score(
+        let session = crate::score_yaml::import::tests::session_from_score(
             NATIVE_EFFECT_SCORE,
             &root.join("source"),
             &root,
@@ -1559,7 +1561,9 @@ mix:
         // Act
         let first = exported(&session, &root, catalog);
         let text = std::fs::read_to_string(first.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&text).expect("the document parses");
+        let document = crate::score::compile_with_document(&text)
+            .expect("the document parses")
+            .0;
         let declarations = document["instruments"]["lead"]["effects"]
             .as_array()
             .expect("the chain is exported");
@@ -1652,7 +1656,7 @@ mix:
 
         // Assert: importing the exported Score restores the same targets and
         // normalized automation values
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &text,
             &root.join("song"),
             &root,
@@ -1868,7 +1872,7 @@ mix:
         let root = root("articulations");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             ARTICULATION_SCORE,
             &root.join("source"),
             &root,
@@ -1900,7 +1904,9 @@ mix:
         let first = exported(&session, &root, catalog);
         let text = std::fs::read_to_string(first.path.join("score.yaml")).unwrap();
         crate::score::compile(&text).expect("the exported Score compiles");
-        let document = crate::score::parse_document(&text).expect("the document parses");
+        let document = crate::score::compile_with_document(&text)
+            .expect("the document parses")
+            .0;
         for id in ["part", "part_2"] {
             let instrument = &document["instruments"][id];
             assert_eq!(instrument["role"], "Lead role", "{instrument}");
@@ -1911,7 +1917,7 @@ mix:
             assert!(declarations["open"].is_object(), "{declarations}");
             assert!(declarations.get("unused").is_none(), "{declarations}");
         }
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &text,
             &root.join("song"),
             &root,
@@ -1925,7 +1931,7 @@ mix:
         let root = root("articulations-hold");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let session = crate::score_yaml::import::session_from_score(
+        let session = crate::score_yaml::import::tests::session_from_score(
             HOLD_ARTICULATION_SCORE,
             &root.join("source"),
             &root,
@@ -1933,7 +1939,9 @@ mix:
         );
         let exported = exported(&session, &root, catalog);
         let text = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&text).expect("the document parses");
+        let document = crate::score::compile_with_document(&text)
+            .expect("the document parses")
+            .0;
         let declarations = document["instruments"]["part"]["source"]["articulations"]
             .as_object()
             .expect("the used declaration is kept");
@@ -1943,7 +1951,7 @@ mix:
             "{declarations:?}"
         );
 
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &text,
             &root.join("song"),
             &root,
@@ -1957,7 +1965,7 @@ mix:
         let root = root("articulations-none");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             HOLD_ARTICULATION_SCORE,
             &root.join("source"),
             &root,
@@ -1968,7 +1976,9 @@ mix:
         }
         let exported = exported(&session, &root, catalog);
         let text = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&text).expect("the document parses");
+        let document = crate::score::compile_with_document(&text)
+            .expect("the document parses")
+            .0;
         assert!(
             document["instruments"]["part"]["source"]
                 .get("articulations")
@@ -2000,7 +2010,7 @@ mix:
         let root = root("waltz");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let session = crate::score_yaml::import::session_from_score(
+        let session = crate::score_yaml::import::tests::session_from_score(
             WALTZ,
             &root.join("source"),
             &root,
@@ -2008,7 +2018,9 @@ mix:
         );
         let exported = exported(&session, &root, catalog);
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
         let grid = &document["sections"]["grid"];
         assert!(grid["drums"].is_string(), "{grid}");
         let hits = &document["sections"]["hits"];
@@ -2019,7 +2031,7 @@ mix:
                 .is_some_and(|events| events.iter().all(|event| event["kind"] == "hit")),
             "{hits}"
         );
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -2044,7 +2056,7 @@ mix:
         let root = root("cc");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let session = crate::score_yaml::import::session_from_score(
+        let session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
             &root.join("source"),
             &root,
@@ -2064,7 +2076,9 @@ mix:
 
         let exported = exported(&session, &root, catalog);
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
         let events = document["sections"]["verse"]["events"]
             .as_array()
             .expect("section events");
@@ -2078,7 +2092,7 @@ mix:
             "{events:?}"
         );
 
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -2094,7 +2108,7 @@ mix:
         let root = root("multi-kit");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             WALTZ,
             &root.join("source"),
             &root,
@@ -2182,7 +2196,9 @@ mix:
             "kit:drums_2"
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
         assert!(document["kits"]["drums"].is_object(), "{document}");
         assert!(document["kits"]["drums_2"].is_object(), "{document}");
         assert_eq!(
@@ -2225,7 +2241,7 @@ mix:
                 .contains_key("states/kits/drums/instrument.json")
         );
 
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -2295,7 +2311,7 @@ mix:
         let root = root("end-control");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
             &root.join("source"),
             &root,
@@ -2317,7 +2333,7 @@ mix:
 
         let exported = exported(&session, &root, catalog);
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -2348,7 +2364,7 @@ mix:
         let root = root("end-configured");
         catalog(&root);
         let catalog = built_in_catalog(&root, r#"{"layers":[],"parameters":[]}"#);
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
             &root.join("source"),
             &root,
@@ -2379,7 +2395,7 @@ mix:
 
         let exported = exported(&session, &root, &catalog);
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -2417,7 +2433,7 @@ mix:
         let root = root("raw-cc-vst3");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
             &root.join("source"),
             &root,
@@ -2459,7 +2475,7 @@ mix:
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
         assert!(yaml.contains("number: 7"), "{yaml}");
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -2493,7 +2509,7 @@ mix:
             &root,
             r#"{"layers":[{"id":"main","trigger":{"event":"note_on","key_min":60,"key_max":60,"velocity_min":1,"velocity_max":127}}]}"#,
         );
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
             &root.join("source"),
             &root,
@@ -2533,7 +2549,7 @@ mix:
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
         assert!(!yaml.contains("cc:7"), "{yaml}");
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -2575,7 +2591,7 @@ mix:
         let root = root("channels");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
             &root.join("source"),
             &root,
@@ -2607,7 +2623,7 @@ mix:
             exported.omissions
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -2629,7 +2645,7 @@ mix:
             &root,
             r#"{"layers":[{"id":"main","trigger":{"event":"note_on","key_min":60,"key_max":60,"velocity_min":1,"velocity_max":127}}]}"#,
         );
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
             &root.join("source"),
             &root,
@@ -2653,7 +2669,7 @@ mix:
             exported.omissions
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -2683,7 +2699,7 @@ mix:
         let package = root.join("project-instruments").join(snapshot);
         std::fs::create_dir_all(&package).unwrap();
         std::fs::write(package.join("definition.json"), "not a definition").unwrap();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
             &root.join("source"),
             &root,
@@ -2734,7 +2750,7 @@ mix:
             b"hit payload",
         )
         .unwrap();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             CC_SCORE,
             &root.join("source"),
             &root,
@@ -2760,7 +2776,9 @@ mix:
             exported.omissions
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
         assert_eq!(
             document["instruments"]["user"]["definition"],
             "sounds/user/definition.json"
@@ -2793,8 +2811,12 @@ mix:
         std::fs::create_dir_all(source.join("audio")).unwrap();
         let wav = source.join("audio/rain.wav");
         std::fs::write(&wav, one_sample_wav()).unwrap();
-        let session =
-            crate::score_yaml::import::session_from_score(AUDIO_SCORE, &source, &root, catalog);
+        let session = crate::score_yaml::import::tests::session_from_score(
+            AUDIO_SCORE,
+            &source,
+            &root,
+            catalog,
+        );
         let destination = root.join("song");
         let plan = plan(&session, &destination, &root, catalog, Path::new("unused")).expect("plan");
         let location = riffra_host::resolve_content_location(
@@ -2830,7 +2852,7 @@ mix:
         let root = root("unassigned-kit");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
             &root.join("source"),
             &root,
@@ -2863,11 +2885,17 @@ mix:
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
         crate::score::compile(&yaml).expect("the exported Score compiles");
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
         assert!(document.get("drums").is_none(), "{document}");
         assert!(document["instruments"].get("lead").is_some(), "{document}");
-        let imported =
-            crate::score_yaml::import::session_from_score(&yaml, &exported.path, &root, catalog);
+        let imported = crate::score_yaml::import::tests::session_from_score(
+            &yaml,
+            &exported.path,
+            &root,
+            catalog,
+        );
         let lead = imported
             .arrangement
             .tracks
@@ -2890,7 +2918,7 @@ mix:
         let root = root("harmony-gaps");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
             &root.join("source"),
             &root,
@@ -2921,7 +2949,9 @@ mix:
 
         let exported = exported(&session, &root, catalog);
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
         let chords = document["sections"]["verse"]["chords"]
             .as_array()
             .expect("the verse has chords bars");
@@ -2933,7 +2963,7 @@ mix:
             ["1:maj:4 NC:12", "6:m7:8 NC:8"]
         );
 
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -3008,8 +3038,12 @@ mix:
         let source = root.join("source");
         std::fs::create_dir_all(source.join("audio")).unwrap();
         std::fs::write(source.join("audio/rain.wav"), one_sample_wav()).unwrap();
-        let session =
-            crate::score_yaml::import::session_from_score(AUDIO_SCORE, &source, &root, catalog);
+        let session = crate::score_yaml::import::tests::session_from_score(
+            AUDIO_SCORE,
+            &source,
+            &root,
+            catalog,
+        );
         assert_eq!(session.arrangement.audio_clips.len(), 2);
         let exported = exported(&session, &root, catalog);
         assert!(
@@ -3021,7 +3055,9 @@ mix:
             exported.omissions
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
         let mut ids = BTreeSet::new();
         for section in document["sections"].as_object().expect("sections") {
             if let Some(clips) = section.1.get("audio_clips").and_then(Value::as_array) {
@@ -3045,7 +3081,7 @@ mix:
             document["sections"]["loud"]["parts"]["lead"]["phrase"],
             "quiet_lead"
         );
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -3118,8 +3154,12 @@ mix:
         let source = root.join("source");
         std::fs::create_dir_all(source.join("audio")).unwrap();
         std::fs::write(source.join("audio/rain.wav"), one_sample_wav()).unwrap();
-        let mut session =
-            crate::score_yaml::import::session_from_score(AUDIO_SCORE, &source, &root, catalog);
+        let mut session = crate::score_yaml::import::tests::session_from_score(
+            AUDIO_SCORE,
+            &source,
+            &root,
+            catalog,
+        );
         let clip = session
             .arrangement
             .audio_clips
@@ -3149,7 +3189,9 @@ mix:
             exported.omissions
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
         let clips = document["sections"]
             .as_object()
             .expect("sections")
@@ -3197,7 +3239,7 @@ mix:
         let root = root("states");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let session = crate::score_yaml::import::session_from_score(
+        let session = crate::score_yaml::import::tests::session_from_score(
             STATE_SCORE,
             &root.join("source"),
             &root,
@@ -3228,7 +3270,7 @@ mix:
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
         crate::score::compile(&yaml).expect("the exported Score compiles");
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -3305,7 +3347,9 @@ mix:
         .expect("routed export");
         routed_plan.write().expect("write");
         let yaml = std::fs::read_to_string(root.join("routed/score.yaml")).unwrap();
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
         let route = &document["mix"]["sidechain"][0];
         assert_eq!(route["from"], "bass");
         assert_eq!(route["to"]["bus"], "drum_bus", "{route}");
@@ -3402,7 +3446,7 @@ mix:
         plan.write().expect("write");
         let yaml = std::fs::read_to_string(root.join("song/score.yaml")).unwrap();
         crate::score::compile(&yaml).expect("the exported Score compiles");
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -3429,7 +3473,7 @@ mix:
         let root = root("existing");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let session = crate::score_yaml::import::session_from_score(
+        let session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
             &root.join("source"),
             &root,
@@ -3453,7 +3497,7 @@ mix:
         let root = root("omissions");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
             &root.join("source"),
             &root,
@@ -3489,7 +3533,7 @@ mix:
         let root = root("regions");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let mut session = crate::score_yaml::import::session_from_score(
+        let mut session = crate::score_yaml::import::tests::session_from_score(
             SCORE,
             &root.join("source"),
             &root,
@@ -3538,7 +3582,7 @@ mix:
         let root = root("round-trip");
         catalog(&root);
         let catalog = crate::test_support::empty_built_in_catalog();
-        let session = crate::score_yaml::import::session_from_score(
+        let session = crate::score_yaml::import::tests::session_from_score(
             ROUND_TRIP,
             &root.join("source"),
             &root,
@@ -3547,7 +3591,9 @@ mix:
         let exported = exported(&session, &root, catalog);
         assert!(exported.omissions.is_empty(), "{:?}", exported.omissions);
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let document = crate::score::parse_document(&yaml).expect("the document parses");
+        let document = crate::score::compile_with_document(&yaml)
+            .expect("the document parses")
+            .0;
 
         // New-schema shape: no tuning, flat drums, time-grammar chords,
         // musical time_changes, inline single-use phrase, pedal on the part.
@@ -3570,7 +3616,7 @@ mix:
         assert_eq!(time_changes[0]["at"], json!({"bar": 2, "step": 9}));
         assert_eq!(time_changes[0]["bpm"], json!(90.0));
 
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,
@@ -3663,7 +3709,7 @@ mix:
             "phrases":{"whole":["1:16"],"long":["3:12"]},
             "instruments":{"lead":{"source":{"vst3":{"plugin":"Synth"}}}}
         }"#;
-        let session = crate::score_yaml::import::session_from_score(
+        let session = crate::score_yaml::import::tests::session_from_score(
             source,
             &root.join("source"),
             &root,
@@ -3672,7 +3718,7 @@ mix:
         let exported = exported(&session, &root, catalog);
         assert!(exported.omissions.is_empty(), "{:?}", exported.omissions);
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
-        let imported = crate::score_yaml::import::session_from_score(
+        let imported = crate::score_yaml::import::tests::session_from_score(
             &yaml,
             &root.join("song"),
             &root,

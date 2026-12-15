@@ -467,12 +467,6 @@ impl ScorePlan {
     }
 }
 
-/// Parses a Score document into its YAML value without compiling it.
-#[cfg(test)]
-pub(crate) fn parse_document(text: &str) -> Result<Value> {
-    parse::parse(text, &mut Source::default())
-}
-
 /// Parse, validate, and expand Score YAML into a musical plan.
 ///
 /// # Errors
