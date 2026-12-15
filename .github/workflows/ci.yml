@@ -54,6 +54,7 @@ jobs:
               - 'crates/**'
               - 'apps/cli/**'
               - 'apps/mcp/**'
+              - 'scripts/check-crate-deps.mjs'
               - '.github/workflows/ci.yml'
             tauri:
               - 'Cargo.toml'
@@ -133,6 +134,7 @@ jobs:
             ${{ runner.os }}-cargo-host-
 
       - run: cargo fmt --manifest-path Cargo.toml --all --check
+      - run: node scripts/check-crate-deps.mjs
       - run: cargo clippy --manifest-path Cargo.toml --workspace --exclude riffra-desktop --all-targets -- -D warnings
       - run: cargo test --manifest-path Cargo.toml --workspace --exclude riffra-desktop
 
