@@ -9,17 +9,17 @@ use serde_json::{Map, Value};
 use super::{Error, Result, array, fields, integer, number, object, string};
 use riffra_catalog::output::PluginStatePatchOperation;
 
-pub mod mix;
+pub(crate) mod mix;
 
 #[derive(Debug, Clone)]
 pub struct SourceSpec {
     pub vst3: Vst3Spec,
-    pub velocity: Option<Vec<(u8, u8)>>,
-    pub articulations: BTreeMap<String, ArticulationControl>,
+    pub(crate) velocity: Option<Vec<(u8, u8)>>,
+    pub(crate) articulations: BTreeMap<String, ArticulationControl>,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum ArticulationControl {
+pub(crate) enum ArticulationControl {
     KeySwitch { note: u8, mode: KeySwitchMode },
     Controller { number: u8, value: u8, reset: u8 },
 }
@@ -27,10 +27,10 @@ pub enum ArticulationControl {
 #[derive(Debug, Clone)]
 pub struct Vst3Spec {
     pub plugin: String,
-    pub identifier: Option<String>,
-    pub state: Option<String>,
-    pub patch: Vec<PluginStatePatchOperation>,
-    pub params: BTreeMap<String, ParameterValue>,
+    pub(crate) identifier: Option<String>,
+    pub(crate) state: Option<String>,
+    pub(crate) patch: Vec<PluginStatePatchOperation>,
+    pub(crate) params: BTreeMap<String, ParameterValue>,
 }
 
 /// A Score parameter or automation value before its target decides its type.
@@ -38,7 +38,7 @@ pub struct Vst3Spec {
 /// A VST3 target reads `Number` as a normalized value and `Text` as display
 /// text. A native effect reads all three as physical values.
 #[derive(Debug, Clone, PartialEq)]
-pub enum ParameterValue {
+pub(crate) enum ParameterValue {
     Number(f64),
     Text(String),
     Bool(bool),
@@ -55,46 +55,46 @@ pub enum EffectSource {
 #[derive(Debug, Clone)]
 pub struct NativeSpec {
     pub effect_type: InternalEffectType,
-    pub params: BTreeMap<String, InternalParamValue>,
+    pub(crate) params: BTreeMap<String, InternalParamValue>,
 }
 
 #[derive(Debug, Clone)]
 pub struct EffectSpec {
-    pub id: String,
+    pub(crate) id: String,
     pub source: EffectSource,
-    pub bypassed: Option<bool>,
+    pub(crate) bypassed: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
 pub struct KitSpec {
-    pub source: SourceSpec,
-    pub effects: Vec<EffectSpec>,
+    pub(crate) source: SourceSpec,
+    pub(crate) effects: Vec<EffectSpec>,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum Bar {
+pub(crate) enum Bar {
     Number(usize),
     Last,
 }
 
 #[derive(Debug, Clone)]
-pub struct Position {
-    pub bar: Bar,
-    pub offset: num_rational::BigRational,
+pub(crate) struct Position {
+    pub(crate) bar: Bar,
+    pub(crate) offset: num_rational::BigRational,
 }
 
 #[derive(Debug, Clone)]
 pub struct AudioClipSpec {
     pub id: String,
-    pub instrument: String,
-    pub file: String,
-    pub at: Position,
-    pub offset_seconds: f64,
-    pub duration_seconds: Option<f64>,
-    pub gain_db: f64,
-    pub pan: f64,
-    pub fade_in_seconds: f64,
-    pub fade_out_seconds: f64,
+    pub(crate) instrument: String,
+    pub(crate) file: String,
+    pub(crate) at: Position,
+    pub(crate) offset_seconds: f64,
+    pub(crate) duration_seconds: Option<f64>,
+    pub(crate) gain_db: f64,
+    pub(crate) pan: f64,
+    pub(crate) fade_in_seconds: f64,
+    pub(crate) fade_out_seconds: f64,
 }
 
 fn position(value: &Value, path: &str) -> Result<Position> {
@@ -368,7 +368,7 @@ fn parse_native(value: &Value, path: &str) -> Result<NativeSpec> {
 
 /// Formats a YAML number as the label a discrete parameter registers, so that
 /// `hpf_slope: 24` names the `"24"` choice instead of an index.
-pub fn discrete_label(number: f64) -> String {
+pub(crate) fn discrete_label(number: f64) -> String {
     if number.fract() == 0.0 {
         format!("{number:.0}")
     } else {

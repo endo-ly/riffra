@@ -1,11 +1,11 @@
-pub mod emit;
+pub(crate) mod emit;
 mod lower;
 mod parse;
-pub mod production;
+pub(crate) mod production;
 mod resolve;
 pub mod spec;
 pub mod syntax;
-pub mod time;
+pub(crate) mod time;
 
 use std::collections::BTreeMap;
 
@@ -19,33 +19,33 @@ use time::q;
 /// Musical events and tempo/meter changes on a tick timeline.
 #[derive(Debug, Clone, Serialize)]
 pub struct PerformanceEvents {
-    pub name: Option<String>,
+    pub(crate) name: Option<String>,
     pub ticks_per_beat: u16,
     pub length_ticks: u64,
-    pub tempo_changes: Vec<TempoChange>,
-    pub time_signature_changes: Vec<MeterChange>,
-    pub events: Vec<MusicalEvent>,
+    pub(crate) tempo_changes: Vec<TempoChange>,
+    pub(crate) time_signature_changes: Vec<MeterChange>,
+    pub(crate) events: Vec<MusicalEvent>,
 }
 
 /// Tempo beginning at a musical tick.
 #[derive(Debug, Clone, Copy, Serialize)]
-pub struct TempoChange {
-    pub tick: u64,
-    pub bpm: f64,
+pub(crate) struct TempoChange {
+    pub(crate) tick: u64,
+    pub(crate) bpm: f64,
 }
 
 /// Time signature beginning at a musical tick.
 #[derive(Debug, Clone, Copy, Serialize)]
-pub struct MeterChange {
-    pub tick: u64,
-    pub numerator: u8,
-    pub denominator: u8,
+pub(crate) struct MeterChange {
+    pub(crate) tick: u64,
+    pub(crate) numerator: u8,
+    pub(crate) denominator: u8,
 }
 
 /// A note or performance control expressed in musical ticks.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum MusicalEvent {
+pub(crate) enum MusicalEvent {
     Note {
         tick: u64,
         duration_ticks: u64,
@@ -86,7 +86,7 @@ type Result<T> = std::result::Result<T, Error>;
 
 /// A known Score extension that Riffra does not execute yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Extension {
+pub(crate) enum Extension {
     Lyrics,
     PartLyrics,
     Breath,
@@ -130,9 +130,9 @@ struct ErrorContext {
 #[derive(Debug, thiserror::Error)]
 #[error("{path}: {message}")]
 pub struct Error {
-    pub path: String,
-    pub message: String,
-    pub detail: Box<Value>,
+    pub(crate) path: String,
+    pub(crate) message: String,
+    pub(crate) detail: Box<Value>,
     line: usize,
     column: usize,
     actual: Option<Box<Value>>,
@@ -338,60 +338,60 @@ impl Source {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Occurrence {
-    pub section: String,
-    pub bars: usize,
+    pub(crate) section: String,
+    pub(crate) bars: usize,
     pub tonic: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<String>,
-    pub start_tick: u64,
-    pub end_tick: u64,
-    pub bpm: f64,
-    pub meter: String,
-    pub chords: Vec<ChordChange>,
-    pub bar_start_ticks: Vec<u64>,
-    pub bar_end_ticks: Vec<u64>,
+    pub(crate) start_tick: u64,
+    pub(crate) end_tick: u64,
+    pub(crate) bpm: f64,
+    pub(crate) meter: String,
+    pub(crate) chords: Vec<ChordChange>,
+    pub(crate) bar_start_ticks: Vec<u64>,
+    pub(crate) bar_end_ticks: Vec<u64>,
 }
 
 /// A non-fatal Score diagnostic (for example a velocity clamped to 1..127).
 #[derive(Debug, Clone, Serialize)]
 pub struct ScoreWarning {
-    pub path: String,
-    pub message: String,
+    pub(crate) path: String,
+    pub(crate) message: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct ChordChange {
-    pub tick: u64,
-    pub chord: String,
+pub(crate) struct ChordChange {
+    pub(crate) tick: u64,
+    pub(crate) chord: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct ScoreLane {
     pub id: String,
-    pub gain_db: f64,
-    pub pattern: PerformanceEvents,
+    pub(crate) gain_db: f64,
+    pub(crate) pattern: PerformanceEvents,
     pub sources: Vec<EventSource>,
 }
 
 /// A logical VST3 performance control expanded to an absolute musical tick.
 #[derive(Debug, Clone)]
 pub struct PerformanceControl {
-    pub source: String,
-    pub tick: u64,
+    pub(crate) source: String,
+    pub(crate) tick: u64,
     pub at_quarters: String,
-    pub kind: PerformanceControlKind,
-    pub sort_order: u8,
-    pub path: String,
-    pub section: String,
-    pub occurrence: usize,
-    pub bar: usize,
-    pub step: String,
-    pub line: usize,
-    pub column: usize,
+    pub(crate) kind: PerformanceControlKind,
+    pub(crate) sort_order: u8,
+    pub(crate) path: String,
+    pub(crate) section: String,
+    pub(crate) occurrence: usize,
+    pub(crate) bar: usize,
+    pub(crate) step: String,
+    pub(crate) line: usize,
+    pub(crate) column: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PerformanceControlKind {
+pub(crate) enum PerformanceControlKind {
     KeySwitch {
         note: u8,
         mode: KeySwitchMode,
@@ -405,23 +405,23 @@ pub enum PerformanceControlKind {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EventSource {
-    pub path: String,
+    pub(crate) path: String,
     #[serde(skip_serializing)]
     pub trigger: bool,
-    pub spelling: Option<String>,
+    pub(crate) spelling: Option<String>,
     #[serde(skip_serializing)]
-    pub token_offset: Option<usize>,
+    pub(crate) token_offset: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_bar: Option<usize>,
-    pub tick: u64,
-    pub at_quarters: String,
-    pub duration_quarters: String,
-    pub line: usize,
-    pub column: usize,
-    pub section: String,
-    pub bar: usize,
-    pub step: String,
-    pub occurrence: usize,
+    pub(crate) source_bar: Option<usize>,
+    pub(crate) tick: u64,
+    pub(crate) at_quarters: String,
+    pub(crate) duration_quarters: String,
+    pub(crate) line: usize,
+    pub(crate) column: usize,
+    pub(crate) section: String,
+    pub(crate) bar: usize,
+    pub(crate) step: String,
+    pub(crate) occurrence: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -453,7 +453,11 @@ impl ScorePlan {
         *Error::new(path, message).locate(&self.source).detail
     }
 
-    pub fn position_tick(&self, section: &Occurrence, position: &production::Position) -> u64 {
+    pub(crate) fn position_tick(
+        &self,
+        section: &Occurrence,
+        position: &production::Position,
+    ) -> u64 {
         let bar = match position.bar {
             production::Bar::Number(n) => n,
             production::Bar::Last => section.bars,
@@ -465,7 +469,7 @@ impl ScorePlan {
 
 /// Parses a Score document into its YAML value without compiling it.
 #[cfg(test)]
-pub fn parse_document(text: &str) -> Result<Value> {
+pub(crate) fn parse_document(text: &str) -> Result<Value> {
     parse::parse(text, &mut Source::default())
 }
 
@@ -482,7 +486,7 @@ pub fn compile(text: &str) -> Result<ScorePlan> {
 ///
 /// # Errors
 /// Returns a source-located error for invalid syntax, structure, or musical content.
-pub fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
+pub(crate) fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
     let mut source = Source::default();
     let result = parse::parse(text, &mut source).and_then(|document| {
         reject_extensions(&document)?;
@@ -751,7 +755,7 @@ pub fn compile_with_document(text: &str) -> Result<(Value, ScorePlan)> {
 }
 
 /// Returns the form section, occurrence, bar, and step of a tick.
-pub fn tick_position(
+pub(crate) fn tick_position(
     tick: u64,
     sections: &[Occurrence],
     ticks_per_beat: u16,
@@ -887,7 +891,7 @@ pub(super) fn cc_number(control: &str) -> Option<u8> {
 }
 
 /// Convert finite decibels to a finite linear gain, returning `None` on overflow.
-pub fn gain_linear(gain_db: f64) -> Option<f64> {
+pub(crate) fn gain_linear(gain_db: f64) -> Option<f64> {
     if !gain_db.is_finite() {
         return None;
     }
@@ -906,7 +910,7 @@ pub(super) fn validate_gain_db(value: f64, path: &str) -> Result<f64> {
 ///
 /// The Score importer expands ramps and the exporter decides whether a run is
 /// still one ramp with this arithmetic, so both stay on the same curve.
-pub fn ramp_value(from: f32, to: f32, ratio: f64) -> f32 {
+pub(crate) fn ramp_value(from: f32, to: f32, ratio: f64) -> f32 {
     (f64::from(from) + (f64::from(to) - f64::from(from)) * ratio) as f32
 }
 

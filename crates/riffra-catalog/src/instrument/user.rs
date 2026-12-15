@@ -350,7 +350,7 @@ impl UserInstrumentStore {
     }
 
     /// Returns the User Instrument root used by Project archive integration.
-    pub fn project_instruments_root(&self) -> PathBuf {
+    pub(crate) fn project_instruments_root(&self) -> PathBuf {
         self.data_root.join(PROJECT_INSTRUMENTS_DIRECTORY)
     }
 

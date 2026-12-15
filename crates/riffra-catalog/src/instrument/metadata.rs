@@ -22,13 +22,13 @@ const MAX_TAG_CHARS: usize = 32;
 /// Display metadata projected from a Sonalloy instrument definition.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InstrumentMetadata {
-    pub name: String,
-    pub author: Option<String>,
-    pub description: Option<String>,
-    pub category: Option<String>,
-    pub tags: Vec<String>,
-    pub recommended_range: Option<InstrumentRecommendedRange>,
-    pub preview: Option<InstrumentPreviewDefinition>,
+    pub(crate) name: String,
+    pub(crate) author: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) category: Option<String>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) recommended_range: Option<InstrumentRecommendedRange>,
+    pub(crate) preview: Option<InstrumentPreviewDefinition>,
 }
 
 #[derive(Debug, Deserialize)]

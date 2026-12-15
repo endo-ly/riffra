@@ -135,7 +135,7 @@ pub(super) fn note(token: &str) -> Result<NoteToken<'_>> {
     })
 }
 
-pub fn degree(token: &str) -> Result<i32> {
+pub(crate) fn degree(token: &str) -> Result<i32> {
     degree_parts(token).map(|(semitone, _)| semitone)
 }
 
@@ -174,7 +174,7 @@ fn degree_parts(token: &str) -> Result<(i32, u8)> {
     Ok((semitone + accidental + 12 * octaves, *n - b'0'))
 }
 
-pub fn tonic(token: &str) -> Result<i32> {
+pub(crate) fn tonic(token: &str) -> Result<i32> {
     let mut chars = token.chars();
     let base: i32 = match chars.next() {
         Some('C') => 0,
@@ -205,7 +205,7 @@ pub struct Chord {
     pub bass: i32,
     pub root_step: u8,
     pub bass_step: u8,
-    pub slash_bass: bool,
+    pub(crate) slash_bass: bool,
     tones: Vec<ChordTone>,
 }
 

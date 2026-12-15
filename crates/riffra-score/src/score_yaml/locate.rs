@@ -39,7 +39,7 @@ type LocatedChange = (Option<ScorePosition>, Option<ScoreLocation>);
 /// `from_origin` is the origin of the `from` revision; a location is known only
 /// for notes of a revision built from the linked Score file. The result holds
 /// one entry per change, in the order of [`SongDiff::changes`].
-pub fn locate_changes(
+pub(crate) fn locate_changes(
     from: &CreativeSession,
     from_origin: Origin,
     to: &CreativeSession,
@@ -202,7 +202,7 @@ pub struct LinkedScore {
 }
 
 /// Why a linked Score document could not be compiled.
-pub type CompileError = score::Error;
+pub(crate) type CompileError = score::Error;
 
 impl LinkedScore {
     /// Compiles the Score document the Session is linked to, reusing the
@@ -230,7 +230,7 @@ impl LinkedScore {
     }
 
     /// Returns a raw Score field, following no inheritance.
-    pub fn field(&self, path: &[&str]) -> Option<&Value> {
+    pub(crate) fn field(&self, path: &[&str]) -> Option<&Value> {
         let mut value = &self.document;
         for key in path {
             value = value.get(key)?;

@@ -15,12 +15,12 @@ use super::{
 use super::{resolve, syntax};
 
 /// Articulation definitions and kit relationships needed by performance controls.
-pub struct ControlSources {
-    pub articulations: BTreeMap<String, BTreeMap<String, ArticulationControl>>,
-    pub articulation_paths: BTreeMap<String, String>,
-    pub kits: BTreeSet<String>,
-    pub members: BTreeMap<String, String>,
-    pub audio: BTreeSet<String>,
+pub(crate) struct ControlSources {
+    pub(crate) articulations: BTreeMap<String, BTreeMap<String, ArticulationControl>>,
+    pub(crate) articulation_paths: BTreeMap<String, String>,
+    pub(crate) kits: BTreeSet<String>,
+    pub(crate) members: BTreeMap<String, String>,
+    pub(crate) audio: BTreeSet<String>,
 }
 
 #[derive(Clone)]

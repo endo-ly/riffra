@@ -202,7 +202,7 @@ pub(super) struct PluginParameter {
 
 /// A planned song folder and its file list.
 pub struct ExportPlan {
-    pub path: PathBuf,
+    pub(crate) path: PathBuf,
     pub omissions: Vec<ScoreExportOmission>,
     /// Score instrument ID written for each canonical Track.
     score_instruments: BTreeMap<TrackId, String>,

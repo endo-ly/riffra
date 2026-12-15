@@ -11,42 +11,42 @@ use crate::score::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BusKind {
+pub(crate) enum BusKind {
     Group,
     Return,
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum SendPosition {
+pub(crate) enum SendPosition {
     Pre,
     Post,
 }
 
 #[derive(Debug, Clone)]
-pub struct SendSpec {
+pub(crate) struct SendSpec {
     pub level_db: f64,
-    pub position: SendPosition,
-    pub enabled: bool,
+    pub(crate) position: SendPosition,
+    pub(crate) enabled: bool,
 }
 
 #[derive(Debug, Clone)]
-pub struct TrackMix {
-    pub gain_db: Option<f64>,
-    pub pan: Option<f64>,
-    pub output: Option<String>,
-    pub sends: BTreeMap<String, SendSpec>,
+pub(crate) struct TrackMix {
+    pub(crate) gain_db: Option<f64>,
+    pub(crate) pan: Option<f64>,
+    pub(crate) output: Option<String>,
+    pub(crate) sends: BTreeMap<String, SendSpec>,
 }
 
 #[derive(Debug, Clone)]
-pub struct Bus {
-    pub kind: BusKind,
+pub(crate) struct Bus {
+    pub(crate) kind: BusKind,
     pub gain_db: f64,
-    pub pan: f64,
-    pub effects: Vec<EffectSpec>,
+    pub(crate) pan: f64,
+    pub(crate) effects: Vec<EffectSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Owner {
+pub(crate) enum Owner {
     Instrument(String),
     Kit(String),
     Bus(String),
@@ -54,20 +54,20 @@ pub enum Owner {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct EffectRef {
-    pub owner: Owner,
-    pub id: String,
+pub(crate) struct EffectRef {
+    pub(crate) owner: Owner,
+    pub(crate) id: String,
 }
 
 #[derive(Debug, Clone)]
-pub struct Sidechain {
-    pub from: String,
-    pub to: EffectRef,
+pub(crate) struct Sidechain {
+    pub(crate) from: String,
+    pub(crate) to: EffectRef,
     pub send: SendSpec,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum AutomationTarget {
+pub(crate) enum AutomationTarget {
     Track {
         owner: Owner,
         parameter: String,
@@ -96,24 +96,24 @@ pub enum AutomationTarget {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Interpolation {
+pub(crate) enum Interpolation {
     Linear,
     Step,
 }
 
 #[derive(Debug, Clone)]
-pub struct Point {
-    pub at: Position,
-    pub value: ParameterValue,
+pub(crate) struct Point {
+    pub(crate) at: Position,
+    pub(crate) value: ParameterValue,
 }
 
 #[derive(Debug, Clone)]
-pub struct Automation {
-    pub target: AutomationTarget,
-    pub section: String,
-    pub occurrence: Option<usize>,
-    pub interpolation: Interpolation,
-    pub points: Vec<Point>,
+pub(crate) struct Automation {
+    pub(crate) target: AutomationTarget,
+    pub(crate) section: String,
+    pub(crate) occurrence: Option<usize>,
+    pub(crate) interpolation: Interpolation,
+    pub(crate) points: Vec<Point>,
 }
 
 /// A Track volume dip at every note of a trigger instrument, recovering linearly.
@@ -129,13 +129,13 @@ pub(in crate::score) struct Ducking {
 
 #[derive(Debug, Clone, Default)]
 pub struct Mix {
-    pub tracks: BTreeMap<String, TrackMix>,
-    pub buses: BTreeMap<String, Bus>,
-    pub sidechain: Vec<Sidechain>,
-    pub automation: Vec<Automation>,
+    pub(crate) tracks: BTreeMap<String, TrackMix>,
+    pub(crate) buses: BTreeMap<String, Bus>,
+    pub(crate) sidechain: Vec<Sidechain>,
+    pub(crate) automation: Vec<Automation>,
     pub(in crate::score) ducking: Vec<Ducking>,
-    pub master_gain_db: f64,
-    pub master_effects: Vec<EffectSpec>,
+    pub(crate) master_gain_db: f64,
+    pub(crate) master_effects: Vec<EffectSpec>,
 }
 
 fn text(value: &Value, key: &str, path: &str) -> Result<String> {
