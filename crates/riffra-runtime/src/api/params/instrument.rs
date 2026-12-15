@@ -1,5 +1,6 @@
 //! Params of instrument assignment and instrument library commands.
 
+use riffra_core::TrackId;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ts_rs::TS;
@@ -25,7 +26,7 @@ pub struct InstrumentExportParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InstrumentApplyParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub instrument_id: String,
 }
 
@@ -33,7 +34,7 @@ pub struct InstrumentApplyParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InstrumentMidiSetParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub settings: riffra_core::InstrumentMidiSettings,
 }
 

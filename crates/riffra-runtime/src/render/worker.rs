@@ -165,7 +165,7 @@ impl RenderWorker {
                         outputs: outputs
                             .into_iter()
                             .map(|(track_id, destination)| OfflineStemOutput {
-                                track_id,
+                                track_id: track_id.to_string(),
                                 destination: destination.to_string_lossy().into_owned(),
                             })
                             .collect(),

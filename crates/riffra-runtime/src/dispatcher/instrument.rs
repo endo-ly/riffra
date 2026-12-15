@@ -6,11 +6,13 @@ use crate::api::output::InstrumentExport;
 use crate::api::params::{InstrumentApplyParams, InstrumentExportParams, InstrumentSaveParams};
 use crate::instrument::UserInstrumentStore;
 use crate::library;
+use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
+use riffra_core::{DeviceId, TrackId};
 use std::path::PathBuf;
 
 pub(super) struct PreparedInstrumentAssignment {
-    pub track_id: String,
-    pub device_id: String,
+    pub track_id: TrackId,
+    pub device_id: DeviceId,
     pub instrument: riffra_core::TrackInstrument,
     pub creates_device: bool,
     pub snapshot: Option<OwnedProjectInstrumentSnapshot>,
@@ -20,7 +22,7 @@ pub(super) struct PreparedInstrumentAssignment {
 pub(super) struct OwnedProjectInstrumentSnapshot {
     pub snapshot_id: String,
     pub package_root: PathBuf,
-    pub track_id: String,
+    pub track_id: TrackId,
     pub instrument_id: String,
 }
 
@@ -122,7 +124,10 @@ impl HostDispatcher<'_> {
 
         self.arrangement_mutation(
             if prepared.creates_device {
-                [("devices".to_owned(), vec![prepared.device_id])].into()
+                CreatedEntityIds::from([(
+                    CreatedEntityKind::Devices,
+                    vec![prepared.device_id.to_string()],
+                )])
             } else {
                 Default::default()
             },
@@ -142,11 +147,11 @@ impl HostDispatcher<'_> {
             .iter()
             .find(|track| track.id == params.track_id)
             .ok_or_else(|| format!("track is not registered: {}", params.track_id))?;
-        let device_id = track
-            .instrument
-            .as_ref()
-            .map(|instrument| instrument.id.clone())
-            .unwrap_or_else(|| format!("device:instrument:{}", params.track_id));
+        let device_id = match track.instrument.as_ref() {
+            Some(instrument) => instrument.id.clone(),
+            None => DeviceId::new(format!("device:instrument:{}", params.track_id))
+                .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
+        };
         let creates_device = track.instrument.is_none();
 
         let (instrument, snapshot) =

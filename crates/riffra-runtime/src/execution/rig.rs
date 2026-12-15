@@ -38,7 +38,8 @@ mod tests {
     use riffra_core::EffectDevice;
 
     fn plugin_device(id: &str, path: &str, bypassed: bool) -> EffectDevice {
-        let mut device = EffectDevice::new(id.into(), "Effect".into(), path.into()).unwrap();
+        let mut device =
+            EffectDevice::new(id.try_into().unwrap(), "Effect".into(), path.into()).unwrap();
         device.bypassed = bypassed;
         device
     }

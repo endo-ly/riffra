@@ -6,8 +6,9 @@ use super::{
 };
 use crate::api::output::{PluginRole, PluginStateSnapshot};
 use riffra_core::{
-    AutomationInterpolation, AutomationTarget, BusMixParameter, EffectDevice, EffectDeviceSource,
-    InternalParameterSpec, MixBusKind, SendPosition, TrackInstrumentSource, TrackMixParameter,
+    AutomationInterpolation, AutomationLaneId, AutomationTarget, BusMixParameter, DeviceId,
+    EffectDevice, EffectDeviceSource, InternalParameterSpec, MixBusKind, SendPosition,
+    TrackInstrumentSource, TrackMixParameter,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -564,7 +565,7 @@ pub(crate) enum PluginStateWriteError {
 }
 
 /// Assigns the Score ID of every effect in one chain, in order.
-fn chain_ids(chain: &[EffectDevice]) -> Vec<(String, String)> {
+fn chain_ids(chain: &[EffectDevice]) -> Vec<(DeviceId, String)> {
     let mut used = BTreeSet::new();
     chain
         .iter()
@@ -620,7 +621,7 @@ fn effects(
 /// The Score IDs of the mixer and the owners of every effect device.
 struct MixIds {
     buses: BTreeMap<String, String>,
-    effects: BTreeMap<String, (ReferenceOwner, String)>,
+    effects: BTreeMap<DeviceId, (ReferenceOwner, String)>,
 }
 
 impl MixIds {
@@ -1014,7 +1015,7 @@ fn automation_offset(export: &Export<'_>, target: &AutomationTarget) -> (f64, bo
 fn automation_target(
     export: &mut Export<'_>,
     ids: &MixIds,
-    lane_id: &str,
+    lane_id: &AutomationLaneId,
     target: &AutomationTarget,
 ) -> Option<Value> {
     let target = match target {
@@ -1210,7 +1211,7 @@ fn automation_target(
 /// Resolves a native effect parameter from the catalog.
 fn internal_parameter(
     export: &Export<'_>,
-    device_id: &str,
+    device_id: &DeviceId,
     parameter_id: &str,
 ) -> Option<&'static InternalParameterSpec> {
     let internal = export
@@ -1224,7 +1225,7 @@ fn internal_parameter(
 /// Resolves a stable plugin parameter ID to its Score selector.
 fn parameter_name(
     export: &mut Export<'_>,
-    device_id: &str,
+    device_id: &DeviceId,
     parameter_id: &str,
 ) -> Result<Option<String>, String> {
     let plugin = export
@@ -1302,7 +1303,7 @@ fn parameter_name(
             })
             .collect::<Vec<_>>();
         export.parameters.insert(
-            device_id.to_owned(),
+            device_id.clone(),
             described
                 .parameters
                 .iter()
@@ -1363,10 +1364,10 @@ mod tests {
     #[test]
     fn plugin_automation_targets_the_source_or_the_effect() {
         let mut session = CreativeSession::new(1);
-        let mut track = Track::instrument("track:1".into(), "Lead".into());
+        let mut track = Track::instrument("track:1".try_into().unwrap(), "Lead".into());
         track.instrument = Some(
             TrackInstrument::vst3(
-                "device:instrument".into(),
+                "device:instrument".try_into().unwrap(),
                 "Synth".into(),
                 "C:/plugins/synth.vst3".into(),
             )
@@ -1374,7 +1375,7 @@ mod tests {
         );
         track.effects.push(
             EffectDevice::new(
-                "device:effect".into(),
+                "device:effect".try_into().unwrap(),
                 "Drive".into(),
                 "C:/plugins/drive.vst3".into(),
             )
@@ -1401,7 +1402,7 @@ mod tests {
         }];
         let mut export = export(&session, vec![section], tracks);
         export.parameters.insert(
-            "device:instrument".into(),
+            "device:instrument".try_into().unwrap(),
             vec![super::super::PluginParameter {
                 id: Some("cutoff".into()),
                 name: "Cutoff".into(),
@@ -1409,7 +1410,7 @@ mod tests {
             }],
         );
         export.parameters.insert(
-            "device:effect".into(),
+            "device:effect".try_into().unwrap(),
             vec![super::super::PluginParameter {
                 id: Some("drive".into()),
                 name: "Drive".into(),
@@ -1421,9 +1422,9 @@ mod tests {
             automation_target(
                 &mut export,
                 &ids,
-                "lane",
+                &"lane".try_into().unwrap(),
                 &AutomationTarget::DeviceParameter {
-                    device_id: "device:instrument".into(),
+                    device_id: "device:instrument".try_into().unwrap(),
                     parameter_id: "cutoff".into(),
                 },
             ),
@@ -1433,9 +1434,9 @@ mod tests {
             automation_target(
                 &mut export,
                 &ids,
-                "lane",
+                &"lane".try_into().unwrap(),
                 &AutomationTarget::DeviceParameter {
-                    device_id: "device:effect".into(),
+                    device_id: "device:effect".try_into().unwrap(),
                     parameter_id: "drive".into(),
                 },
             ),

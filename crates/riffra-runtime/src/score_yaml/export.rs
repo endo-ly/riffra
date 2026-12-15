@@ -15,7 +15,9 @@ use crate::instrument::BuiltInInstrumentCatalog;
 use crate::score::{self, emit};
 use crate::score_yaml::linked::LinkedScore;
 use num_rational::BigRational;
-use riffra_core::{CreativeSession, MidiClip, PanLaw, Track, TrackInstrument, TrackKind};
+use riffra_core::{
+    CreativeSession, DeviceId, MidiClip, PanLaw, Track, TrackId, TrackInstrument, TrackKind,
+};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -186,7 +188,7 @@ pub(super) struct Export<'a> {
     /// WAV files written for each shared audio asset.
     pub(super) audio_files: BTreeMap<riffra_core::AssetId, String>,
     /// Cached plugin parameter names by device id.
-    pub(super) parameters: BTreeMap<String, Vec<PluginParameter>>,
+    pub(super) parameters: BTreeMap<DeviceId, Vec<PluginParameter>>,
     /// Articulation declarations the exported events use, by Score instrument.
     pub(super) written_articulations: BTreeMap<String, BTreeSet<String>>,
 }
@@ -203,7 +205,7 @@ pub(crate) struct ExportPlan {
     pub(crate) path: PathBuf,
     pub(crate) omissions: Vec<ScoreExportOmission>,
     /// Score instrument ID written for each canonical Track.
-    score_instruments: BTreeMap<String, String>,
+    score_instruments: BTreeMap<TrackId, String>,
     files: BTreeMap<String, ExportFile>,
     score: String,
 }
@@ -739,9 +741,9 @@ fn resolve_tracks<'a>(
     (tracks, used)
 }
 
-fn has_performance(session: &CreativeSession, track_id: &str) -> bool {
+fn has_performance(session: &CreativeSession, track_id: &TrackId) -> bool {
     session.arrangement.midi_clips.iter().any(|clip| {
-        clip.track_id == track_id
+        clip.track_id == *track_id
             && !clip.muted
             && (!clip.notes.is_empty()
                 || !clip.events.is_empty()
@@ -824,13 +826,13 @@ pub(super) fn pan_law(law: PanLaw, gain_db: f64, pan: f64) -> (f64, f64) {
 /// Returns the unmuted MIDI clips of one Track.
 pub(super) fn clips_for<'a>(
     session: &'a CreativeSession,
-    track_id: &'a str,
+    track_id: &'a TrackId,
 ) -> impl Iterator<Item = &'a MidiClip> {
     session
         .arrangement
         .midi_clips
         .iter()
-        .filter(move |clip| clip.track_id == track_id)
+        .filter(move |clip| clip.track_id == *track_id)
 }
 
 /// Writes the staged song folder and renames it into place.
@@ -942,20 +944,20 @@ pub(super) fn add_file(
 }
 
 /// Returns the Score ID of the Track that owns a canonical Track.
-pub(super) fn track_score_id(export: &Export, track_id: &str) -> Option<String> {
+pub(super) fn track_score_id(export: &Export, track_id: &TrackId) -> Option<String> {
     export
         .tracks
         .iter()
-        .find(|track| track.track.id == track_id)
+        .find(|track| track.track.id == *track_id)
         .map(|track| track.id.clone())
 }
 
 /// Returns the Score instrument ID of a kit used by a canonical Track.
-pub(super) fn kit_of(export: &Export, track_id: &str) -> Option<String> {
+pub(super) fn kit_of(export: &Export, track_id: &TrackId) -> Option<String> {
     export
         .tracks
         .iter()
-        .find(|track| track.track.id == track_id)
+        .find(|track| track.track.id == *track_id)
         .and_then(|track| match &track.role {
             TrackRole::Kit(kit) => Some(kit.clone()),
             _ => None,
@@ -1107,11 +1109,11 @@ mod tests {
         plan
     }
 
-    fn midi_clip(id: &str, track_id: &str) -> MidiClip {
+    fn midi_clip(id: &str, track_id: &TrackId) -> MidiClip {
         MidiClip {
-            id: id.into(),
+            id: id.try_into().unwrap(),
             name: id.into(),
-            track_id: track_id.into(),
+            track_id: track_id.clone(),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: 3840,
@@ -1149,9 +1151,9 @@ mod tests {
         name: &str,
         instrument: TrackInstrument,
         notes: &[u8],
-    ) -> String {
+    ) -> TrackId {
         let mut track = session.arrangement.tracks[0].clone();
-        track.id = format!("track:{name}");
+        track.id = format!("track:{name}").try_into().unwrap();
         track.name = name.into();
         track.kind = TrackKind::Instrument;
         track.score_instrument = None;
@@ -1231,8 +1233,8 @@ mod tests {
             .arrangement
             .audio_clips
             .push(riffra_core::AudioClip {
-                id: "clip".into(),
-                track_id: "track".into(),
+                id: "clip".try_into().unwrap(),
+                track_id: "track".try_into().unwrap(),
                 asset_id: riffra_core::mint_asset_id(),
                 start_tick: TimelineTick(0),
                 source_range: FrameRange {
@@ -1875,13 +1877,13 @@ mix:
         );
         let source_track_id = session.arrangement.tracks[0].id.clone();
         let mut second = session.arrangement.tracks[0].clone();
-        second.id = "track:part-2".into();
+        second.id = "track:part-2".try_into().unwrap();
         second.name = "Part 2".into();
         second
             .instrument
             .as_mut()
             .expect("the source track has an instrument")
-            .id = "device:part-2".into();
+            .id = "device:part-2".try_into().unwrap();
         session.arrangement.tracks.push(second);
         let clips = session
             .arrangement
@@ -1891,8 +1893,8 @@ mix:
             .cloned()
             .collect::<Vec<_>>();
         for (index, mut clip) in clips.into_iter().enumerate() {
-            clip.id = format!("clip:part-2:{index}");
-            clip.track_id = "track:part-2".into();
+            clip.id = format!("clip:part-2:{index}").try_into().unwrap();
+            clip.track_id = "track:part-2".try_into().unwrap();
             session.arrangement.midi_clips.push(clip);
         }
 
@@ -2101,12 +2103,12 @@ mix:
         );
         let ppq = u64::from(session.arrangement.timebase.ppq);
         let mut second = session.arrangement.tracks[0].clone();
-        second.id = "track:second-kit".into();
+        second.id = "track:second-kit".try_into().unwrap();
         second.name = "Second Kit".into();
         second.gain_db = -6.0;
         second.pan = 0.4;
         let mut instrument = second.instrument.clone().unwrap();
-        instrument.id = "device:second-kit".into();
+        instrument.id = "device:second-kit".try_into().unwrap();
         if let riffra_core::TrackInstrumentSource::Vst3(plugin) = &mut instrument.source {
             plugin.state_data = Some("c2Vjb25k".into());
             plugin.parameter_values = vec![0.5];
@@ -2115,15 +2117,18 @@ mix:
         session.arrangement.tracks.push(second);
 
         let mut third = session.arrangement.tracks[0].clone();
-        third.id = "track:clashing-instrument".into();
+        third.id = "track:clashing-instrument".try_into().unwrap();
         third.name = "snare".into();
         third.kind = TrackKind::Instrument;
         third.score_instrument = None;
         let mut instrument = third.instrument.clone().unwrap();
-        instrument.id = "device:clashing-instrument".into();
+        instrument.id = "device:clashing-instrument".try_into().unwrap();
         third.instrument = Some(instrument);
         session.arrangement.tracks.push(third);
-        let mut clash_clip = midi_clip("clip:clashing-instrument", "track:clashing-instrument");
+        let mut clash_clip = midi_clip(
+            "clip:clashing-instrument",
+            &"track:clashing-instrument".try_into().unwrap(),
+        );
         clash_clip.notes.push(MidiNote {
             id: "note:clashing-instrument".into(),
             lyric: None,
@@ -2135,9 +2140,9 @@ mix:
         });
         session.arrangement.midi_clips.push(clash_clip);
         session.arrangement.midi_clips.push(MidiClip {
-            id: "clip:second-kit".into(),
+            id: "clip:second-kit".try_into().unwrap(),
             name: "Second Kit".into(),
-            track_id: "track:second-kit".into(),
+            track_id: "track:second-kit".try_into().unwrap(),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: ppq * 4,
@@ -2174,7 +2179,7 @@ mix:
             "kit:drums"
         );
         assert_eq!(
-            exported.score_instruments["track:second-kit"],
+            exported.score_instruments[&"track:second-kit".try_into().unwrap()],
             "kit:drums_2"
         );
         let yaml = std::fs::read_to_string(exported.path.join("score.yaml")).unwrap();
@@ -2354,7 +2359,7 @@ mix:
         session.arrangement.regions.clear();
         session.settings.mixdown.musical_end_tick = 3840;
         let instrument = TrackInstrument::built_in(
-            "device:end".into(),
+            "device:end".try_into().unwrap(),
             "End".into(),
             "TEST-001".into(),
             r#"{"layers":[],"parameters":[]}"#.into(),
@@ -2496,7 +2501,7 @@ mix:
             crate::test_support::empty_built_in_catalog(),
         );
         let instrument = TrackInstrument::built_in(
-            "device:test".into(),
+            "device:test".try_into().unwrap(),
             "Test".into(),
             "TEST-001".into(),
             r#"{"layers":[{"id":"main","trigger":{"event":"note_on","key_min":60,"key_max":60,"velocity_min":1,"velocity_max":127}}]}"#.into(),
@@ -2632,7 +2637,7 @@ mix:
             crate::test_support::empty_built_in_catalog(),
         );
         let instrument = TrackInstrument::built_in(
-            "device:test".into(),
+            "device:test".try_into().unwrap(),
             "Test".into(),
             "TEST-001".into(),
             r#"{"layers":[{"id":"main","trigger":{"event":"note_on","key_min":48,"key_max":72,"velocity_min":1,"velocity_max":127}}]}"#.into(),
@@ -2686,7 +2691,7 @@ mix:
             crate::test_support::empty_built_in_catalog(),
         );
         let instrument = TrackInstrument::user_snapshot(
-            "device:broken".into(),
+            "device:broken".try_into().unwrap(),
             "Broken".into(),
             format!("user:{snapshot}"),
             snapshot.into(),
@@ -2737,7 +2742,7 @@ mix:
             crate::test_support::empty_built_in_catalog(),
         );
         let instrument = TrackInstrument::user_snapshot(
-            "device:user".into(),
+            "device:user".try_into().unwrap(),
             "User".into(),
             format!("user:{snapshot}"),
             snapshot.into(),
@@ -3284,7 +3289,7 @@ mix:
             .mixer
             .sidechain_sends
             .push(riffra_core::SidechainSend {
-                id: "score:sidechain:test".into(),
+                id: "score:sidechain:test".try_into().unwrap(),
                 source_track_id: bass.id.clone(),
                 target_device_id: bus_effect.id.clone(),
                 level_db: -3.0,
@@ -3325,10 +3330,10 @@ mix:
         let definition = r#"{"metadata":{"name":"Range"},"layers":[{"id":"main","trigger":{"event":"note_on","key_min":60,"key_max":72,"velocity_min":1,"velocity_max":100}}]}"#;
         let catalog = built_in_catalog(&root, definition);
         let mut session = CreativeSession::new(1);
-        let mut track = Track::instrument("track:lead".into(), "Lead".into());
+        let mut track = Track::instrument("track:lead".try_into().unwrap(), "Lead".into());
         track.instrument = Some(
             TrackInstrument::built_in(
-                "device:lead".into(),
+                "device:lead".try_into().unwrap(),
                 "Range".into(),
                 "TEST-001".into(),
                 definition.into(),
@@ -3338,7 +3343,7 @@ mix:
         let track_id = track.id.clone();
         session.arrangement.tracks.push(track);
         session.arrangement.midi_clips.push(MidiClip {
-            id: "clip:lead".into(),
+            id: "clip:lead".try_into().unwrap(),
             name: "Lead".into(),
             track_id,
             asset_id: None,

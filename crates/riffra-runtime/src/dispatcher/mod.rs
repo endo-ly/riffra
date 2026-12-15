@@ -6,7 +6,7 @@ use crate::api::{
 };
 use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
-use riffra_core::application::ApplicationMutation;
+use riffra_core::application::{ApplicationMutation, CreatedEntityIds};
 use riffra_core::ports::ProjectStorage;
 use riffra_core::{ApplicationError, AssetId, CommitSource, CreativeSession, Origin};
 use riffra_host::{DataRootLease, ProjectStore};
@@ -531,7 +531,7 @@ impl<'a> HostDispatcher<'a> {
 
     fn arrangement_mutation<S: ProjectStorage + ?Sized>(
         &self,
-        created_entity_ids: BTreeMap<String, Vec<String>>,
+        created_entity_ids: CreatedEntityIds,
         application: &riffra_core::application::Application<'_, S>,
     ) -> Result<ControlOutput, DispatchError> {
         Ok(ControlOutput::ArrangementMutation(

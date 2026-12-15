@@ -41,6 +41,12 @@ impl From<String> for ImportError {
     }
 }
 
+impl From<DomainError> for ImportError {
+    fn from(error: DomainError) -> Self {
+        Self::from(error.to_string())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Fingerprint {
     bytes: u64,
@@ -346,7 +352,7 @@ fn previous_source_plugin<'a>(
 
 fn previous_effect_plugin<'a>(
     session: &'a CreativeSession,
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> Option<&'a Vst3Plugin> {
     session
         .arrangement
@@ -650,6 +656,10 @@ fn resolve_production(
                     .source_detail(&format!("{path}.vst3.{}", error.field), &error.message),
                 message: error.message,
             })?;
+            let device_id = effect_device_id(owner, &effect.id)?;
+            let previous_plugin = previous
+                .and_then(|session| previous_effect_plugin(session, &device_id))
+                .cloned();
             uses.insert(
                 path.clone(),
                 PendingUse {
@@ -662,11 +672,7 @@ fn resolve_production(
                     })?,
                     needs_probe: !vst3.params.is_empty(),
                     has_automation: false,
-                    previous_plugin: previous
-                        .and_then(|session| {
-                            previous_effect_plugin(session, &effect_device_id(owner, &effect.id))
-                        })
-                        .cloned(),
+                    previous_plugin,
                     spec: vst3.clone(),
                 },
             );
@@ -805,7 +811,7 @@ fn resolve_production(
                     message: "sidechain target is not an effect".to_owned(),
                 });
             };
-            let target_device = effect_device_id_for(&route.to);
+            let target_device = effect_device_id_for(&route.to)?;
             let previous_capability = previous
                 .and_then(|session| previous_effect_plugin(session, &target_device))
                 .is_some_and(|prior| {
@@ -1663,7 +1669,7 @@ pub(crate) fn inspect(
             .entry(plugin.plugin.path.clone())
             .or_insert(&plugin.entry);
     }
-    let yaml_effect_ids = score_effect_identifiers(plan);
+    let yaml_effect_ids = score_effect_identifiers(plan)?;
     let track_inspections = session
         .arrangement
         .tracks
@@ -1711,7 +1717,7 @@ pub(crate) fn inspect(
                         yaml_effect_ids
                             .get(&effect.id)
                             .cloned()
-                            .unwrap_or_else(|| effect.id.clone())
+                            .unwrap_or_else(|| effect.id.to_string())
                     })
                     .collect(),
                 note_count: notes_on_track(&session, &track.id),
@@ -1758,7 +1764,7 @@ pub(crate) fn inspect(
                     id: yaml_effect_ids
                         .get(&effect.id)
                         .cloned()
-                        .unwrap_or_else(|| effect.id.clone()),
+                        .unwrap_or_else(|| effect.id.to_string()),
                     plugin_name: effect.name.clone(),
                     plugin_identifier: effect
                         .as_vst3()
@@ -1968,12 +1974,12 @@ fn score_track_identity(plan: &ScorePlan, track: &Track) -> Option<(String, &'st
     }
 }
 
-fn score_effect_identifiers(plan: &ScorePlan) -> BTreeMap<String, String> {
+fn score_effect_identifiers(plan: &ScorePlan) -> Result<BTreeMap<DeviceId, String>, ImportError> {
     let mut identifiers = BTreeMap::new();
     for (id, effects) in &plan.production_effects {
         for effect in effects {
             identifiers.insert(
-                effect_device_id(&owner_instrument(id), &effect.id),
+                effect_device_id(&owner_instrument(id), &effect.id)?,
                 effect.id.clone(),
             );
         }
@@ -1981,7 +1987,7 @@ fn score_effect_identifiers(plan: &ScorePlan) -> BTreeMap<String, String> {
     for (id, kit) in &plan.kits {
         for effect in &kit.effects {
             identifiers.insert(
-                effect_device_id(&owner_kit(id), &effect.id),
+                effect_device_id(&owner_kit(id), &effect.id)?,
                 effect.id.clone(),
             );
         }
@@ -1990,24 +1996,24 @@ fn score_effect_identifiers(plan: &ScorePlan) -> BTreeMap<String, String> {
         for (id, bus) in &mix.buses {
             for effect in &bus.effects {
                 identifiers.insert(
-                    effect_device_id(&owner_bus(id), &effect.id),
+                    effect_device_id(&owner_bus(id), &effect.id)?,
                     effect.id.clone(),
                 );
             }
         }
         for effect in &mix.master_effects {
-            identifiers.insert(effect_device_id("master", &effect.id), effect.id.clone());
+            identifiers.insert(effect_device_id("master", &effect.id)?, effect.id.clone());
         }
     }
-    identifiers
+    Ok(identifiers)
 }
 
-fn notes_on_track(session: &CreativeSession, track_id: &str) -> usize {
+fn notes_on_track(session: &CreativeSession, track_id: &TrackId) -> usize {
     session
         .arrangement
         .midi_clips
         .iter()
-        .filter(|clip| clip.track_id == track_id)
+        .filter(|clip| clip.track_id == *track_id)
         .map(|clip| clip.notes.len())
         .sum()
 }
@@ -2017,12 +2023,12 @@ fn automation_target_label(
     session: &CreativeSession,
     target: &AutomationTarget,
 ) -> String {
-    let track_label = |track_id: &str| {
+    let track_label = |track_id: &TrackId| {
         session
             .arrangement
             .tracks
             .iter()
-            .find(|track| track.id == track_id)
+            .find(|track| track.id == *track_id)
             .and_then(|track| score_track_identity(plan, track))
             .map_or_else(
                 || format!("track:{track_id}"),
@@ -2574,8 +2580,8 @@ fn build(
         plan.lanes.len() + plan.kits.len() + plan.audio_instruments.len() + previous_tracks.len(),
     );
     let mut clips = Vec::with_capacity(plan.lanes.len() + plan.kits.len());
-    let mut instrument_tracks = BTreeMap::<String, Vec<String>>::new();
-    let mut kit_tracks = BTreeMap::<String, String>::new();
+    let mut instrument_tracks = BTreeMap::<String, Vec<TrackId>>::new();
+    let mut kit_tracks = BTreeMap::<String, TrackId>::new();
     for (index, lane) in plan.lanes.iter().enumerate() {
         if plan.kit_members.contains_key(&lane.id)
             || plan.audio_instruments.contains(&lane.id)
@@ -2586,7 +2592,10 @@ fn build(
         let spec = &plan.instruments[&lane.id];
         let claimed = claims.get(&index).copied();
         // A new lane reserves both ids first so its track and device share a number.
-        let lane_ids = claimed.is_none().then(|| score_ids.lane(&lane.id));
+        let lane_ids = claimed
+            .is_none()
+            .then(|| score_ids.lane(&lane.id))
+            .transpose()?;
         let resolved = production.get(&format!("instruments.{}.source", lane.id));
         let velocity = resolved.and_then(ResolvedProduction::velocity);
         let (mut instrument, reused) =
@@ -2612,7 +2621,7 @@ fn build(
                 None => score_ids.replace_source(
                     claimed.and_then(|track| track.instrument.as_ref()),
                     &lane.id,
-                ),
+                )?,
             };
         }
         let mut track = match claimed {
@@ -2681,11 +2690,11 @@ fn build(
         let (mut instrument, reused) = vst3_instrument(plugin, claimed)?;
         instrument.name = plugin.entry.name.clone();
         if !reused {
-            instrument.id = score_source_id(kit_id, 1);
+            instrument.id = score_source_id(kit_id, 1)?;
         }
         let mut track = match claimed {
             Some(previous) => previous.clone(),
-            None => Track::instrument(score_track_id(kit_id, 1), kit_id.clone()),
+            None => Track::instrument(score_track_id(kit_id, 1)?, kit_id.clone()),
         };
         if claimed.is_none() {
             track.name = kit_id.clone();
@@ -2767,10 +2776,10 @@ fn build(
         let claimed = claim_track(&previous_tracks, &mut claimed_tracks, |track| {
             track.kind == TrackKind::Audio && track.score_instrument.as_deref() == Some(id.as_str())
         });
-        let mut track = claimed.map_or_else(
-            || Track::audio(score_track_id(id, 1), id.clone()),
-            |track| track.clone(),
-        );
+        let mut track = match claimed {
+            Some(track) => track.clone(),
+            None => Track::audio(score_track_id(id, 1)?, id.clone()),
+        };
         if claimed.is_none() {
             track.name = id.clone();
         }
@@ -2931,7 +2940,7 @@ fn build(
     });
     let previous_track_ids = previous_tracks
         .iter()
-        .map(|track| track.id.as_str())
+        .map(|track| track.id.clone())
         .collect::<BTreeSet<_>>();
     let mut retained_tracks = Vec::new();
     if let Some(previous) = previous {
@@ -2943,7 +2952,7 @@ fn build(
     }
     let retained_track_ids = retained_tracks
         .iter()
-        .map(|track| track.id.as_str())
+        .map(|track| track.id.clone())
         .collect::<BTreeSet<_>>();
     let (retained_clips, retained_audio_clips) = previous.map_or_else(
         || (Vec::new(), Vec::new()),
@@ -2953,14 +2962,14 @@ fn build(
                     .arrangement
                     .midi_clips
                     .iter()
-                    .filter(|clip| retained_track_ids.contains(clip.track_id.as_str()))
+                    .filter(|clip| retained_track_ids.contains(&clip.track_id))
                     .cloned()
                     .collect::<Vec<_>>(),
                 previous
                     .arrangement
                     .audio_clips
                     .iter()
-                    .filter(|clip| retained_track_ids.contains(clip.track_id.as_str()))
+                    .filter(|clip| retained_track_ids.contains(&clip.track_id))
                     .cloned()
                     .collect::<Vec<_>>(),
             )
@@ -2998,40 +3007,40 @@ fn build(
     if let Some(previous) = previous {
         let track_ids = tracks
             .iter()
-            .map(|track| track.id.as_str())
+            .map(|track| track.id.clone())
             .collect::<BTreeSet<_>>();
         let bus_ids = mixer
             .buses
             .iter()
-            .map(|bus| bus.id.as_str())
+            .map(|bus| bus.id.clone())
             .collect::<BTreeSet<_>>();
         let send_ids = mixer
             .sends
             .iter()
-            .map(|send| send.id.as_str())
+            .map(|send| send.id.clone())
             .collect::<BTreeSet<_>>();
         let sidechain_ids = mixer
             .sidechain_sends
             .iter()
-            .map(|send| send.id.as_str())
+            .map(|send| send.id.clone())
             .collect::<BTreeSet<_>>();
         let mut device_ids = tracks
             .iter()
-            .flat_map(|track| track.effects.iter().map(|effect| effect.id.as_str()))
+            .flat_map(|track| track.effects.iter().map(|effect| effect.id.clone()))
             .collect::<BTreeSet<_>>();
         device_ids.extend(
             tracks
                 .iter()
                 .filter_map(|track| track.instrument.as_ref())
-                .map(|instrument| instrument.id.as_str()),
+                .map(|instrument| instrument.id.clone()),
         );
         device_ids.extend(
             mixer
                 .buses
                 .iter()
-                .flat_map(|bus| bus.effects.iter().map(|effect| effect.id.as_str())),
+                .flat_map(|bus| bus.effects.iter().map(|effect| effect.id.clone())),
         );
-        device_ids.extend(mixer.master_effects.iter().map(|effect| effect.id.as_str()));
+        device_ids.extend(mixer.master_effects.iter().map(|effect| effect.id.clone()));
         automation.extend(
             previous
                 .arrangement
@@ -3042,24 +3051,23 @@ fn build(
                     !score_owned
                         && match &lane.target {
                             AutomationTarget::TrackMix { track_id, .. } => {
-                                track_ids.contains(track_id.as_str())
+                                track_ids.contains(track_id)
                             }
                             AutomationTarget::BusMix { bus_id, .. } => {
-                                !bus_id.starts_with("score:bus:")
-                                    && bus_ids.contains(bus_id.as_str())
+                                !bus_id.starts_with("score:bus:") && bus_ids.contains(bus_id)
                             }
                             AutomationTarget::MasterGain => false,
                             AutomationTarget::SendLevel { send_id } => {
-                                !send_id.starts_with("score:send:")
-                                    && send_ids.contains(send_id.as_str())
+                                !send_id.as_str().starts_with("score:send:")
+                                    && send_ids.contains(send_id)
                             }
                             AutomationTarget::SidechainSendLevel { sidechain_send_id } => {
-                                !sidechain_send_id.starts_with("score:sidechain:")
-                                    && sidechain_ids.contains(sidechain_send_id.as_str())
+                                !sidechain_send_id.as_str().starts_with("score:sidechain:")
+                                    && sidechain_ids.contains(sidechain_send_id)
                             }
                             AutomationTarget::DeviceParameter { device_id, .. } => {
-                                !device_id.starts_with("score:")
-                                    && device_ids.contains(device_id.as_str())
+                                !device_id.as_str().starts_with("score:")
+                                    && device_ids.contains(device_id)
                             }
                         }
                 })
@@ -3084,7 +3092,7 @@ fn build_audio_clips(
     previous: Option<&CreativeSession>,
     staged: &mut StagedResources,
     mode: BuildMode,
-    instrument_tracks: &BTreeMap<String, Vec<String>>,
+    instrument_tracks: &BTreeMap<String, Vec<TrackId>>,
     dependencies: &Dependencies,
 ) -> Result<Vec<AudioClip>, ImportError> {
     use num_traits::ToPrimitive;
@@ -3168,12 +3176,12 @@ fn build_audio_clips(
                     if spec.instrument != *instrument {
                         continue;
                     }
-                    let id = format!(
+                    let id = ClipId::new(format!(
                         "score:audio:{}:{}:{occurrence_number}:{}",
                         score_id_component(instrument),
                         score_id_component(section),
                         score_id_component(&spec.id)
-                    );
+                    ))?;
                     let file = local_input_path(base, &spec.file)?;
                     let (rate, total) = riffra_host::read_wav_metadata(&file)
                         .map_err(|error| format!("{}: {error}", file.display()))?;
@@ -3270,8 +3278,8 @@ fn automation_key(target: &AutomationTarget) -> String {
 struct AutomationStructure<'a> {
     plan: &'a ScorePlan,
     resolved: &'a ScoreAutomationResolutionMap,
-    instrument_tracks: &'a BTreeMap<String, Vec<String>>,
-    kit_tracks: &'a BTreeMap<String, String>,
+    instrument_tracks: &'a BTreeMap<String, Vec<TrackId>>,
+    kit_tracks: &'a BTreeMap<String, TrackId>,
     tracks: &'a [Track],
     mixer: &'a Mixer,
 }
@@ -3294,7 +3302,7 @@ fn automation_targets(
         details: plan.source_detail(&path, &message),
         message,
     };
-    let track_ids = |owner: &score::production::mix::Owner| -> Option<Vec<String>> {
+    let track_ids = |owner: &score::production::mix::Owner| -> Option<Vec<TrackId>> {
         match owner {
             score::production::mix::Owner::Instrument(id) => instrument_tracks.get(id).cloned(),
             score::production::mix::Owner::Kit(id) => {
@@ -3380,7 +3388,7 @@ fn automation_targets(
                     .ok_or_else(|| fail("automation sidechain source is not defined".to_owned()))?
                     .clone()
             };
-            let target = effect_device_id_for(to);
+            let target = effect_device_id_for(to)?;
             ids.iter()
                 .filter_map(|track_id| {
                     mixer.sidechain_sends.iter().find(|send| {
@@ -3396,7 +3404,7 @@ fn automation_targets(
             let parameter_id = parameter_id(lane_index)
                 .ok_or_else(|| fail("plugin parameter was not resolved".to_owned()))?;
             vec![AutomationTarget::DeviceParameter {
-                device_id: effect_device_id_for(effect),
+                device_id: effect_device_id_for(effect)?,
                 parameter_id,
             }]
         }
@@ -3423,7 +3431,9 @@ fn automation_targets(
     Ok(targets)
 }
 
-fn effect_device_id_for(effect: &score::production::mix::EffectRef) -> String {
+fn effect_device_id_for(
+    effect: &score::production::mix::EffectRef,
+) -> Result<DeviceId, ImportError> {
     match &effect.owner {
         score::production::mix::Owner::Instrument(id) => {
             effect_device_id(&owner_instrument(id), &effect.id)
@@ -3535,8 +3545,10 @@ fn build_automation(
                 .iter()
                 .find(|lane| lane.target == accumulator.target)
         });
-        let lane_id =
-            previous_lane.map_or_else(|| format!("score:automation:{key}"), |lane| lane.id.clone());
+        let lane_id = match previous_lane {
+            Some(lane) => lane.id.clone(),
+            None => AutomationLaneId::new(format!("score:automation:{key}"))?,
+        };
         let points = accumulator
             .points
             .into_iter()
@@ -3558,14 +3570,16 @@ fn build_automation(
     Ok(result)
 }
 
-fn targets_track(target: &AutomationTarget, track_ids: &BTreeSet<&str>) -> bool {
+fn targets_track(target: &AutomationTarget, track_ids: &BTreeSet<TrackId>) -> bool {
     match target {
-        AutomationTarget::TrackMix { track_id, .. } => track_ids.contains(track_id.as_str()),
-        AutomationTarget::DeviceParameter { device_id, .. } => device_id.starts_with("score:"),
+        AutomationTarget::TrackMix { track_id, .. } => track_ids.contains(track_id),
+        AutomationTarget::DeviceParameter { device_id, .. } => {
+            device_id.as_str().starts_with("score:")
+        }
         AutomationTarget::BusMix { bus_id, .. } => bus_id.starts_with("score:bus:"),
-        AutomationTarget::SendLevel { send_id } => send_id.starts_with("score:send:"),
+        AutomationTarget::SendLevel { send_id } => send_id.as_str().starts_with("score:send:"),
         AutomationTarget::SidechainSendLevel { sidechain_send_id } => {
-            sidechain_send_id.starts_with("score:sidechain:")
+            sidechain_send_id.as_str().starts_with("score:sidechain:")
         }
         AutomationTarget::MasterGain => true,
     }
@@ -3574,7 +3588,7 @@ fn targets_track(target: &AutomationTarget, track_ids: &BTreeSet<&str>) -> bool 
 /// Claims one previous Score track matching a semantic key.
 fn claim_track<'a>(
     previous: &[&'a Track],
-    claimed: &mut BTreeSet<String>,
+    claimed: &mut BTreeSet<TrackId>,
     predicate: impl Fn(&Track) -> bool,
 ) -> Option<&'a Track> {
     previous
@@ -3602,7 +3616,7 @@ fn vst3_instrument(
             .expect("a reused instrument exists")
     } else {
         TrackInstrument::vst3(
-            "score:instrument".into(),
+            DeviceId::new("score:instrument")?,
             plugin.entry.name.clone(),
             plugin.plugin.path.clone(),
         )?
@@ -3620,15 +3634,16 @@ fn vst3_instrument(
 fn midi_clip(
     previous: Option<&MidiClip>,
     name: &str,
-    track_id: &str,
+    track_id: &TrackId,
     duration_ticks: u64,
     events: &[MusicalEvent],
     velocity_map: Option<&[(u8, u8)]>,
 ) -> Result<MidiClip, ImportError> {
+    let clip_id = ClipId::new(format!("score:clip:{}", riffra_control::new_instance_id()))?;
     let mut clip = previous.cloned().unwrap_or_else(|| MidiClip {
-        id: format!("score:clip:{}", riffra_control::new_instance_id()),
+        id: clip_id,
         name: name.to_owned(),
-        track_id: track_id.to_owned(),
+        track_id: track_id.clone(),
         asset_id: None,
         start_tick: TimelineTick(0),
         duration_ticks,
@@ -3640,7 +3655,7 @@ fn midi_clip(
         recording_take_id: None,
     });
     clip.name = name.to_owned();
-    clip.track_id = track_id.to_owned();
+    clip.track_id = track_id.clone();
     clip.start_tick = TimelineTick(0);
     clip.duration_ticks = duration_ticks;
     clip.notes.clear();
@@ -3720,7 +3735,7 @@ fn midi_clip(
 
 /// Converts logical Score performance controls into clip-relative MIDI controls.
 fn performance_control_events<'a>(
-    clip_id: &str,
+    clip_id: &ClipId,
     controls: impl Iterator<Item = &'a score::PerformanceControl>,
     order_base: usize,
 ) -> Result<Vec<InstrumentControlEvent>, ImportError> {
@@ -3782,26 +3797,29 @@ fn score_lane_id(kind: &str, id: &str, lane: u32) -> String {
 }
 
 /// Builds the track id of one Score lane.
-fn score_track_id(id: &str, lane: u32) -> String {
-    score_lane_id("track", id, lane)
+fn score_track_id(id: &str, lane: u32) -> Result<TrackId, ImportError> {
+    Ok(TrackId::new(score_lane_id("track", id, lane))?)
 }
 
 /// Builds the source device id of one Score lane.
-fn score_source_id(id: &str, lane: u32) -> String {
-    format!("{}:source", score_lane_id("device", id, lane))
+fn score_source_id(id: &str, lane: u32) -> Result<DeviceId, ImportError> {
+    Ok(DeviceId::new(format!(
+        "{}:source",
+        score_lane_id("device", id, lane)
+    ))?)
 }
 
 /// The ids reserved for one new Score lane.
 struct LaneIds {
-    track: String,
-    source: String,
+    track: TrackId,
+    source: DeviceId,
 }
 
 /// Reserves the ids the Score import creates, keeping the ids the previous
 /// revision already holds.
 struct ScoreIds {
-    tracks: BTreeSet<String>,
-    devices: BTreeSet<String>,
+    tracks: BTreeSet<TrackId>,
+    devices: BTreeSet<DeviceId>,
 }
 
 impl ScoreIds {
@@ -3823,15 +3841,15 @@ impl ScoreIds {
 
     /// Reserves the track and source device ids of one new lane, numbered up
     /// while either id stays in use.
-    fn lane(&mut self, instrument: &str) -> LaneIds {
+    fn lane(&mut self, instrument: &str) -> Result<LaneIds, ImportError> {
         let mut number = 1;
         loop {
-            let track = score_track_id(instrument, number);
-            let source = score_source_id(instrument, number);
+            let track = score_track_id(instrument, number)?;
+            let source = score_source_id(instrument, number)?;
             if !self.tracks.contains(&track) && !self.devices.contains(&source) {
                 self.tracks.insert(track.clone());
                 self.devices.insert(source.clone());
-                return LaneIds { track, source };
+                return Ok(LaneIds { track, source });
             }
             number += 1;
         }
@@ -3839,16 +3857,20 @@ impl ScoreIds {
 
     /// Reserves the source device id of one lane that keeps its track but
     /// replaces its device, whose id becomes free again.
-    fn replace_source(&mut self, replaced: Option<&TrackInstrument>, instrument: &str) -> String {
+    fn replace_source(
+        &mut self,
+        replaced: Option<&TrackInstrument>,
+        instrument: &str,
+    ) -> Result<DeviceId, ImportError> {
         if let Some(replaced) = replaced {
             self.devices.remove(&replaced.id);
         }
         let mut number = 1;
         loop {
-            let source = score_source_id(instrument, number);
+            let source = score_source_id(instrument, number)?;
             if !self.devices.contains(&source) {
                 self.devices.insert(source.clone());
-                return source;
+                return Ok(source);
             }
             number += 1;
         }
@@ -3878,8 +3900,11 @@ fn owner_bus(id: &str) -> String {
     format!("bus:{}", score_id_component(id))
 }
 
-fn effect_device_id(owner: &str, id: &str) -> String {
-    format!("score:device:{owner}:effect:{}", score_id_component(id))
+fn effect_device_id(owner: &str, id: &str) -> Result<DeviceId, ImportError> {
+    Ok(DeviceId::new(format!(
+        "score:device:{owner}:effect:{}",
+        score_id_component(id)
+    ))?)
 }
 
 /// Builds one ordered effect chain from resolved production effects.
@@ -3894,9 +3919,10 @@ fn effect_chain(
     for (index, effect) in effects.iter().enumerate() {
         let key = format!("{field}[{index}]");
         let bypassed = effect.bypassed.unwrap_or(false);
+        let device_id = effect_device_id(owner, &effect.id)?;
         let device = match production.get(&key) {
             Some(ResolvedProduction::Vst3Effect { plugin, bypassed }) => EffectDevice {
-                id: effect_device_id(owner, &effect.id),
+                id: device_id,
                 name: plugin.entry.name.clone(),
                 bypassed: *bypassed,
                 source: riffra_core::EffectDeviceSource::Vst3(plugin.plugin.clone()),
@@ -3907,7 +3933,7 @@ fn effect_chain(
                 ..
             }) => {
                 let mut device = EffectDevice::internal(
-                    effect_device_id(owner, &effect.id),
+                    device_id,
                     InternalEffectCatalog::display_name(*effect_type).into(),
                     InternalEffect {
                         effect_type: *effect_type,
@@ -3939,8 +3965,8 @@ fn attach_track_effects(
     plan: &ScorePlan,
     production: &ResolvedProductionMap,
     tracks: &mut [Track],
-    instrument_tracks: &BTreeMap<String, Vec<String>>,
-    kit_tracks: &BTreeMap<String, String>,
+    instrument_tracks: &BTreeMap<String, Vec<TrackId>>,
+    kit_tracks: &BTreeMap<String, TrackId>,
 ) -> Result<(), ImportError> {
     for (id, effects) in &plan.production_effects {
         let (owner, field, track_ids) = if let Some(track_ids) = instrument_tracks.get(id) {
@@ -3995,8 +4021,8 @@ fn build_mixer(
     production: &ResolvedProductionMap,
     previous: Option<&CreativeSession>,
     tracks: &mut [Track],
-    instrument_tracks: &BTreeMap<String, Vec<String>>,
-    kit_tracks: &BTreeMap<String, String>,
+    instrument_tracks: &BTreeMap<String, Vec<TrackId>>,
+    kit_tracks: &BTreeMap<String, TrackId>,
 ) -> Result<Mixer, ImportError> {
     let empty = score::production::mix::Mix::default();
     let mix = plan.mix.as_ref().unwrap_or(&empty);
@@ -4062,7 +4088,7 @@ fn build_mixer(
                 continue;
             };
             sends.push(Send {
-                id: format!("score:send:{}:{return_bus_id}", track.id),
+                id: SendId::new(format!("score:send:{}:{return_bus_id}", track.id))?,
                 track_id: track.id.clone(),
                 return_bus_id: return_bus_id.clone(),
                 level_db: send.level_db,
@@ -4088,20 +4114,20 @@ fn build_mixer(
                 .tracks
                 .iter()
                 .filter(|track| track.score_instrument.is_some())
-                .map(|track| track.id.as_str())
+                .map(|track| track.id.clone())
                 .collect::<BTreeSet<_>>()
         })
         .unwrap_or_default();
     let mut all_track_ids = tracks
         .iter()
-        .map(|track| track.id.as_str())
+        .map(|track| track.id.clone())
         .collect::<BTreeSet<_>>();
     let mut all_effect_ids = tracks
         .iter()
         .flat_map(|track| &track.effects)
         .chain(buses.values().flat_map(|bus| &bus.effects))
         .chain(&master_effects)
-        .map(|effect| effect.id.as_str())
+        .map(|effect| effect.id.clone())
         .collect::<BTreeSet<_>>();
     if let Some(previous) = previous {
         all_track_ids.extend(
@@ -4110,7 +4136,7 @@ fn build_mixer(
                 .tracks
                 .iter()
                 .filter(|track| track.score_instrument.is_none())
-                .map(|track| track.id.as_str()),
+                .map(|track| track.id.clone()),
         );
         all_effect_ids.extend(
             previous
@@ -4119,13 +4145,13 @@ fn build_mixer(
                 .iter()
                 .filter(|track| track.score_instrument.is_none())
                 .flat_map(|track| &track.effects)
-                .map(|effect| effect.id.as_str()),
+                .map(|effect| effect.id.clone()),
         );
         let bus_ids = buses.keys().cloned().collect::<BTreeSet<_>>();
         for send in &previous.arrangement.mixer.sends {
-            if send.id.starts_with("score:send:")
-                || previous_score_tracks.contains(send.track_id.as_str())
-                || !all_track_ids.contains(send.track_id.as_str())
+            if send.id.as_str().starts_with("score:send:")
+                || previous_score_tracks.contains(&send.track_id)
+                || !all_track_ids.contains(&send.track_id)
                 || !bus_ids.contains(&send.return_bus_id)
             {
                 continue;
@@ -4148,19 +4174,19 @@ fn build_mixer(
         };
         let target = match &route.to.owner {
             score::production::mix::Owner::Instrument(id) => {
-                effect_device_id(&owner_instrument(id), &route.to.id)
+                effect_device_id(&owner_instrument(id), &route.to.id)?
             }
             score::production::mix::Owner::Kit(id) => {
-                effect_device_id(&owner_kit(id), &route.to.id)
+                effect_device_id(&owner_kit(id), &route.to.id)?
             }
             score::production::mix::Owner::Bus(id) => {
-                effect_device_id(&owner_bus(id), &route.to.id)
+                effect_device_id(&owner_bus(id), &route.to.id)?
             }
-            score::production::mix::Owner::Master => effect_device_id("master", &route.to.id),
+            score::production::mix::Owner::Master => effect_device_id("master", &route.to.id)?,
         };
         for source in source_tracks {
             sidechain_sends.push(SidechainSend {
-                id: format!("score:sidechain:{source}:{target}"),
+                id: SidechainSendId::new(format!("score:sidechain:{source}:{target}"))?,
                 source_track_id: source,
                 target_device_id: target.clone(),
                 level_db: route.send.level_db,
@@ -4174,10 +4200,10 @@ fn build_mixer(
     }
     if let Some(previous) = previous {
         for send in &previous.arrangement.mixer.sidechain_sends {
-            if send.id.starts_with("score:sidechain:")
-                || previous_score_tracks.contains(send.source_track_id.as_str())
-                || !all_track_ids.contains(send.source_track_id.as_str())
-                || !all_effect_ids.contains(send.target_device_id.as_str())
+            if send.id.as_str().starts_with("score:sidechain:")
+                || previous_score_tracks.contains(&send.source_track_id)
+                || !all_track_ids.contains(&send.source_track_id)
+                || !all_effect_ids.contains(&send.target_device_id)
             {
                 continue;
             }
@@ -4270,9 +4296,10 @@ fn assigned(
     if let Some(instrument) = assignments.get(&source.definition) {
         return Ok(instrument.clone());
     }
+    let instance_id = DeviceId::new("score:instrument")?;
     let instrument = if let Some(built_in) = &source.built_in {
         TrackInstrument::built_in(
-            "score:instrument".into(),
+            instance_id,
             source.name.clone(),
             built_in.preset_id.clone(),
             built_in.definition_json.clone(),
@@ -4281,7 +4308,7 @@ fn assigned(
         let definition_json = std::fs::read_to_string(&source.definition)
             .map_err(|error| format!("instrument definition could not be read: {error}"))?;
         TrackInstrument::user_snapshot(
-            "score:instrument".into(),
+            instance_id,
             source.name.clone(),
             format!("user:{}", riffra_control::new_instance_id()),
             riffra_control::new_instance_id(),
@@ -4291,7 +4318,7 @@ fn assigned(
         let snapshot = store.snapshot_definition(&source.definition)?;
         staged.snapshots.insert(snapshot.package_root.clone());
         TrackInstrument::user_snapshot(
-            "score:instrument".into(),
+            instance_id,
             source.name.clone(),
             format!("user:{}", riffra_control::new_instance_id()),
             snapshot.snapshot_id,
@@ -5874,12 +5901,12 @@ mod tests {
         assert_eq!(session.arrangement.tracks.len(), 3);
         let bass = &session.arrangement.tracks[0];
         assert_eq!(bass.score_instrument.as_deref(), Some("bass"));
-        assert_eq!(bass.id, "score:track:bass");
+        assert_eq!(bass.id.as_str(), "score:track:bass");
         let bass_device = bass.instrument.as_ref().expect("bass device");
         assert!(matches!(bass_device.source, TrackInstrumentSource::Vst3(_)));
-        assert_eq!(bass_device.id, "score:device:bass:source");
+        assert_eq!(bass_device.id.as_str(), "score:device:bass:source");
         assert_eq!(
-            bass.effects[0].id,
+            bass.effects[0].id.as_str(),
             "score:device:instrument:bass:effect:duck"
         );
         assert_eq!(session.arrangement.midi_clips[0].notes.len(), 4);
@@ -5892,13 +5919,16 @@ mod tests {
 
         let drums = &session.arrangement.tracks[1];
         assert_eq!(drums.score_instrument.as_deref(), Some("kit:drums"));
-        assert_eq!(drums.id, "score:track:drums");
+        assert_eq!(drums.id.as_str(), "score:track:drums");
         assert_eq!(
-            drums.instrument.as_ref().expect("kit device").id,
+            drums.instrument.as_ref().expect("kit device").id.as_str(),
             "score:device:drums:source"
         );
         assert_eq!(drums.gain_db, -2.0);
-        assert_eq!(drums.effects[0].id, "score:device:kit:drums:effect:kit-eq");
+        assert_eq!(
+            drums.effects[0].id.as_str(),
+            "score:device:kit:drums:effect:kit-eq"
+        );
         let kit_clip = &session.arrangement.midi_clips[1];
         assert_eq!(kit_clip.notes.len(), 2);
         assert!(kit_clip.notes.iter().all(|note| note.velocity == 40));
@@ -5914,7 +5944,7 @@ mod tests {
         let ambience = &session.arrangement.tracks[2];
         assert_eq!(ambience.kind, TrackKind::Audio);
         assert_eq!(ambience.score_instrument.as_deref(), Some("ambience"));
-        assert_eq!(ambience.id, "score:track:ambience");
+        assert_eq!(ambience.id.as_str(), "score:track:ambience");
         assert_eq!(ambience.gain_db, -5.0);
 
         let mixer = &session.arrangement.mixer;
@@ -5928,7 +5958,7 @@ mod tests {
             Some("score:bus:group:rhythm")
         );
         assert_eq!(
-            mixer.sidechain_sends[0].target_device_id,
+            mixer.sidechain_sends[0].target_device_id.as_str(),
             "score:device:instrument:bass:effect:duck"
         );
         assert!(staged.is_empty());
@@ -6013,14 +6043,14 @@ mod tests {
         assert_eq!(lead.gain_db, 0.0);
         assert_eq!(drums.gain_db, -2.0);
 
-        let send = |track_id: &str, level_db: f64| {
+        let send = |track_id: &TrackId, level_db: f64| {
             session
                 .arrangement
                 .mixer
                 .sends
                 .iter()
                 .find(|send| {
-                    send.track_id == track_id
+                    send.track_id == *track_id
                         && send.return_bus_id == "score:bus:return:room"
                         && send.level_db == level_db
                 })
@@ -6599,9 +6629,9 @@ mod tests {
             ],
         };
         let mut previous = CreativeSession::new(1);
-        let mut track = Track::instrument("score:track:1".into(), "bass".into());
+        let mut track = Track::instrument("score:track:1".try_into().unwrap(), "bass".into());
         let mut instrument = TrackInstrument::vst3(
-            "score:device:1".into(),
+            "score:device:1".try_into().unwrap(),
             "Bass".into(),
             plugin_path.to_string_lossy().into_owned(),
         )
@@ -6611,9 +6641,9 @@ mod tests {
         track.score_instrument = Some("bass".into());
         previous.arrangement.tracks.push(track);
         previous.arrangement.automation_lanes.push(AutomationLane {
-            id: "score:automation:test".into(),
+            id: "score:automation:test".try_into().unwrap(),
             target: AutomationTarget::DeviceParameter {
-                device_id: "score:device:1".into(),
+                device_id: "score:device:1".try_into().unwrap(),
                 parameter_id: "cutoff-id".into(),
             },
             interpolation: AutomationInterpolation::Linear,
@@ -7118,8 +7148,8 @@ mod tests {
             ]"#,
         );
         let document = production_document(&yaml);
-        let mut instrument_tracks = BTreeMap::<String, Vec<String>>::new();
-        let mut kit_tracks = BTreeMap::<String, String>::new();
+        let mut instrument_tracks = BTreeMap::<String, Vec<TrackId>>::new();
+        let mut kit_tracks = BTreeMap::<String, TrackId>::new();
         for track in &session.arrangement.tracks {
             let Some(id) = track.score_instrument.as_deref() else {
                 continue;
@@ -7183,7 +7213,9 @@ mod tests {
         assert!(lanes.iter().any(|lane| {
             lane.target
                 == AutomationTarget::DeviceParameter {
-                    device_id: "score:device:instrument:bass:effect:duck".into(),
+                    device_id: "score:device:instrument:bass:effect:duck"
+                        .try_into()
+                        .unwrap(),
                     parameter_id: "duck-mix".into(),
                 }
                 && lane
@@ -7331,10 +7363,10 @@ mod tests {
     #[test]
     fn score_ids_number_new_lanes_around_kept_ids_and_reuse_replaced_ones() {
         // Arrange
-        let mut kept = Track::instrument("score:track:lead".into(), "lead".into());
+        let mut kept = Track::instrument("score:track:lead".try_into().unwrap(), "lead".into());
         kept.instrument = Some(
             TrackInstrument::vst3(
-                "score:device:lead:source".into(),
+                "score:device:lead:source".try_into().unwrap(),
                 "Lead".into(),
                 "/plugins/Lead.vst3".into(),
             )
@@ -7345,8 +7377,10 @@ mod tests {
         let mut ids = ScoreIds::kept(&claims);
 
         // Act
-        let lane = ids.lane("lead");
-        let replacement = ids.replace_source(kept.instrument.as_ref(), "lead");
+        let lane = ids.lane("lead").unwrap();
+        let replacement = ids
+            .replace_source(kept.instrument.as_ref(), "lead")
+            .unwrap();
 
         // Assert: a new lane numbers around the kept ids, and a replaced device
         // frees its id for the rule.
@@ -7354,7 +7388,7 @@ mod tests {
             (lane.track.as_str(), lane.source.as_str()),
             ("score:track:lead:2", "score:device:lead:2:source")
         );
-        assert_eq!(replacement, "score:device:lead:source");
+        assert_eq!(replacement.as_str(), "score:device:lead:source");
     }
 
     #[test]
@@ -7378,7 +7412,7 @@ mod tests {
         let snapshot_name = snapshot_id.clone();
         session.arrangement.tracks[0].instrument = Some(
             TrackInstrument::user_snapshot(
-                "score:instrument".into(),
+                "score:instrument".try_into().unwrap(),
                 "Lead".into(),
                 format!("user:{}", riffra_control::new_instance_id()),
                 snapshot_id.clone(),

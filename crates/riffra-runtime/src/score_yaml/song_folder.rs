@@ -37,7 +37,7 @@ pub(crate) fn write_plugin_state(
         .arrangement
         .device(&params.owner.effect_owner(), &params.device_id)?;
     let plugin = device.plugin().ok_or_else(|| SongFileError::NoPlugin {
-        device_id: params.device_id.clone(),
+        device_id: params.device_id.to_string(),
     })?;
     let entry = crate::plugins::validated_entry_at_path(data_root, &plugin.path)
         .map_err(SongFileError::Catalog)?;
@@ -68,7 +68,7 @@ pub(crate) fn write_audio(
         .iter()
         .find(|clip| clip.id == params.clip_id)
         .ok_or_else(|| SongFileError::Clip {
-            clip_id: params.clip_id.clone(),
+            clip_id: params.clip_id.to_string(),
         })?;
     let source = crate::asset::resolve_content_location(data_root, &clip.asset_id)
         .map_err(|error| {

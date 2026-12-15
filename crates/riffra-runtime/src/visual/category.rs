@@ -137,7 +137,7 @@ mod tests {
     }"#;
 
     fn track(score_instrument: Option<&str>) -> Track {
-        let mut track = Track::instrument("track".into(), "Track".into());
+        let mut track = Track::instrument("track".try_into().unwrap(), "Track".into());
         track.score_instrument = score_instrument.map(str::to_owned);
         track
     }

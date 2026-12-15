@@ -570,7 +570,9 @@ fn plays_live(head: &CreativeSession, selected: &CreativeSession) -> bool {
 }
 
 /// Maps every VST3 device of the song by its owner and device ID.
-fn vst3_devices(session: &CreativeSession) -> BTreeMap<(EffectOwner, String), &Vst3Plugin> {
+fn vst3_devices(
+    session: &CreativeSession,
+) -> BTreeMap<(EffectOwner, riffra_core::DeviceId), &Vst3Plugin> {
     let arrangement = &session.arrangement;
     let mut devices = BTreeMap::new();
     for track in &arrangement.tracks {
@@ -654,10 +656,10 @@ mod tests {
 
     fn session_with_built_in(preset: &str) -> CreativeSession {
         let mut session = CreativeSession::new(1);
-        let mut track = Track::instrument("track:1".into(), "Lead".into());
+        let mut track = Track::instrument("track:1".try_into().unwrap(), "Lead".into());
         track.instrument = Some(
             TrackInstrument::built_in(
-                "device:1".into(),
+                "device:1".try_into().unwrap(),
                 "Built In".into(),
                 preset.into(),
                 "{}".into(),
@@ -670,9 +672,13 @@ mod tests {
 
     fn session_with_effect(parameter: f32) -> CreativeSession {
         let mut session = CreativeSession::new(1);
-        let mut track = Track::audio("track:1".into(), "Audio".into());
-        let mut effect =
-            EffectDevice::new("device:1".into(), "Effect".into(), "effect.vst3".into()).unwrap();
+        let mut track = Track::audio("track:1".try_into().unwrap(), "Audio".into());
+        let mut effect = EffectDevice::new(
+            "device:1".try_into().unwrap(),
+            "Effect".into(),
+            "effect.vst3".into(),
+        )
+        .unwrap();
         effect.as_vst3_mut().unwrap().parameter_values = vec![parameter];
         track.effects.push(effect);
         session.arrangement.tracks.push(track);
@@ -681,9 +687,9 @@ mod tests {
 
     fn session_with_internal_effect(threshold_db: f64, bypassed: bool) -> CreativeSession {
         let mut session = CreativeSession::new(1);
-        let mut track = Track::audio("track:1".into(), "Audio".into());
+        let mut track = Track::audio("track:1".try_into().unwrap(), "Audio".into());
         let mut effect = EffectDevice::internal(
-            "device:1".into(),
+            "device:1".try_into().unwrap(),
             "Compressor".into(),
             riffra_core::InternalEffect {
                 effect_type: riffra_core::InternalEffectType::Compressor(

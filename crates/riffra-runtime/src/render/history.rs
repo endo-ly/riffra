@@ -4,7 +4,7 @@ use crate::api::output::{
 };
 use crate::asset;
 use crate::fs_atomic;
-use riffra_core::{AssetId, CreativeSession};
+use riffra_core::{AssetId, CreativeSession, TrackId};
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -66,7 +66,7 @@ struct StoredTimeline {
     project_id: Option<String>,
     #[serde(default)]
     created_at_ms: Option<u64>,
-    track_id: Option<String>,
+    track_id: Option<TrackId>,
     sample_rate: u32,
     duration_ms: u64,
     #[serde(default)]
@@ -105,7 +105,7 @@ struct StoredStems {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct StoredStem {
-    track_id: String,
+    track_id: TrackId,
     track_name: String,
     asset_id: AssetId,
     path: String,
@@ -282,7 +282,7 @@ pub(crate) struct RemixSource {
 }
 
 pub(crate) struct RemixStem {
-    pub(crate) track_id: String,
+    pub(crate) track_id: TrackId,
     pub(crate) asset_id: AssetId,
     pub(crate) output_bus_id: Option<String>,
 }
@@ -400,10 +400,11 @@ pub(crate) fn resolve_levels_render(
     let mut identities = std::collections::HashSet::new();
     if sources.iter().any(|(source, _)| {
         let invalid = match source {
-            LevelSource::Track { id } | LevelSource::Bus { id } => id.trim().is_empty(),
+            LevelSource::Track { id } => id.as_str().trim().is_empty(),
+            LevelSource::Bus { id } => id.trim().is_empty(),
             LevelSource::Mixdown { rendered_track_id } => rendered_track_id
                 .as_ref()
-                .is_some_and(|id| id.trim().is_empty()),
+                .is_some_and(|id| id.as_str().trim().is_empty()),
             LevelSource::Master => false,
         };
         invalid || !identities.insert(source)
@@ -1548,14 +1549,17 @@ mod tests {
         referenced
             .arrangement
             .tracks
-            .push(riffra_core::Track::audio("audio".into(), "Audio".into()));
+            .push(riffra_core::Track::audio(
+                "audio".try_into().unwrap(),
+                "Audio".into(),
+            ));
         referenced
             .arrangement
             .audio_clips
             .push(riffra_core::AudioClip::full_source(
-                "clip:audio".into(),
+                "clip:audio".try_into().unwrap(),
                 "Audio Clip".into(),
-                "audio".into(),
+                "audio".try_into().unwrap(),
                 render.asset_id.clone(),
                 riffra_core::TimelineTick(0),
                 48_000,

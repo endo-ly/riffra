@@ -1,7 +1,7 @@
 //! Background job results.
 
 use super::ScanReport;
-use riffra_core::AssetId;
+use riffra_core::{AssetId, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -188,7 +188,7 @@ pub struct RenderResult {
     pub range_start_ms: u64,
     pub range_end_ms: u64,
     pub normalized: bool,
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Score section name for a section render.
     #[serde(default)]
     pub section_name: Option<String>,
@@ -244,7 +244,7 @@ pub struct RenderStemsResult {
     /// Stems in canonical Track order.
     pub stems: Vec<RenderStem>,
     /// Tracks skipped by an all-Tracks request because they had no unmuted Clips.
-    pub skipped_track_ids: Vec<String>,
+    pub skipped_track_ids: Vec<TrackId>,
     /// Score section name for a section render.
     #[serde(default)]
     pub section_name: Option<String>,
@@ -356,7 +356,7 @@ pub struct RenderStem {
     pub measurements: AudioMeasurements,
     pub warnings: Vec<String>,
     /// Canonical Track ID.
-    pub track_id: String,
+    pub track_id: TrackId,
     /// Track name at render time.
     pub track_name: String,
     /// Asset registered for this WAV.
@@ -531,7 +531,7 @@ pub struct AnalysisSectionMeasurement {
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisMeasuredSource {
     pub path: String,
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     pub track_name: Option<String>,
     pub sample_rate: u32,
     pub duration_seconds: f64,

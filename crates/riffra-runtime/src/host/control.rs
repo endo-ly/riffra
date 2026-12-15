@@ -158,6 +158,7 @@ impl HostState {
             origin,
             command,
             expected_project_id,
+            timeout_profile: _,
             params,
         } = request;
         let command = match ControlCommand::decode(&command, params) {
@@ -550,7 +551,7 @@ impl HostState {
         &self,
         current: &CanonicalState,
         owner: &riffra_core::EffectOwner,
-        device_id: &str,
+        device_id: &riffra_core::DeviceId,
     ) -> Result<PluginStateSnapshot, ProtocolError> {
         let plugin_path = canonical_plugin_device(current, owner, device_id)?;
         self.wait_for_device_projection(current)?;
@@ -565,7 +566,7 @@ impl HostState {
     fn replace_plugin_state(
         &self,
         context: &mut SessionContext<'_>,
-        (owner, device_id): (&riffra_core::EffectOwner, &str),
+        (owner, device_id): (&riffra_core::EffectOwner, &riffra_core::DeviceId),
         previous: GraphPluginState,
         next: GraphPluginState,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
@@ -802,13 +803,13 @@ impl HostState {
             }
             RuntimeCommand::SendLevelPreview(params) => {
                 self.audio
-                    .preview_send_level(&params.send_id, params.level_db)
+                    .preview_send_level(params.send_id.as_str(), params.level_db)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
             RuntimeCommand::SidechainSendLevelPreview(params) => {
                 self.audio
-                    .preview_send_level(&params.sidechain_send_id, params.level_db)
+                    .preview_send_level(params.sidechain_send_id.as_str(), params.level_db)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
@@ -991,7 +992,7 @@ impl HostState {
             }
             RuntimeCommand::MidiTargetSet(params) => {
                 self.audio
-                    .set_live_midi_target(params.track_id.as_deref())
+                    .set_live_midi_target(params.track_id.as_ref())
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
@@ -1302,7 +1303,7 @@ impl HostState {
                 self.end_audition();
                 let context = self.recording_context()?;
                 ControlOutput::AudioStatus(Box::new(
-                    match params.recording_session_id.as_deref() {
+                    match params.recording_session_id.as_ref() {
                         Some(id) => recording::record_another_take(&context, id),
                         None => recording::start_recording(&context),
                     }
@@ -2160,7 +2161,7 @@ pub(super) fn audio_error(error: crate::NativeAudioError) -> ProtocolError {
 fn canonical_plugin_device(
     canonical: &CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &riffra_core::DeviceId,
 ) -> Result<String, ProtocolError> {
     let device = canonical
         .session
@@ -2186,7 +2187,7 @@ fn canonical_plugin_device(
 fn ensure_live_device(
     canonical: &CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &riffra_core::DeviceId,
 ) -> Result<(), ProtocolError> {
     canonical_plugin_device(canonical, owner, device_id).map(|_| ())
 }
@@ -2194,7 +2195,7 @@ fn ensure_live_device(
 fn canonical_device_inspection(
     canonical: &CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &riffra_core::DeviceId,
 ) -> Result<Option<DeviceInspection>, ProtocolError> {
     let device = canonical
         .session
@@ -2224,7 +2225,7 @@ fn canonical_device_inspection(
 fn canonical_internal_parameters(
     canonical: &CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &riffra_core::DeviceId,
 ) -> Result<Option<Vec<DeviceParameterInfo>>, ProtocolError> {
     Ok(
         crate::dispatcher::internal_effect_device(&canonical.session.arrangement, owner, device_id)
@@ -3130,7 +3131,7 @@ mod tests {
             track_added.result.unwrap().value,
         )
         .unwrap()
-        .created_entity_ids["tracks"][0]
+        .created_entity_ids[&riffra_core::application::CreatedEntityKind::Tracks][0]
             .clone();
 
         // Act
@@ -3169,10 +3170,10 @@ mod tests {
             new_instance_id()
         ));
         let mut session = riffra_core::CreativeSession::new(1);
-        let mut track = riffra_core::Track::audio("track:1".into(), "Track".into());
+        let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
         track.effects.push(
             riffra_core::EffectDevice::new(
-                "device:1".into(),
+                "device:1".try_into().unwrap(),
                 "Effect".into(),
                 "effect.vst3".into(),
             )
@@ -3231,10 +3232,10 @@ mod tests {
             new_instance_id()
         ));
         let mut session = riffra_core::CreativeSession::new(1);
-        let mut track = riffra_core::Track::audio("track:1".into(), "Track".into());
+        let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
         track.effects.push(
             riffra_core::EffectDevice::internal(
-                "device:comp".into(),
+                "device:comp".try_into().unwrap(),
                 "Compressor".into(),
                 riffra_core::InternalEffect::new(riffra_core::InternalEffectType::Compressor(
                     riffra_core::CompressorMode::Clean,

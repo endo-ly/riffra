@@ -1,10 +1,11 @@
 //! Recording and take runtime adapters.
 
 use super::*;
+use riffra_core::{ClipId, RecordingSessionId, TakeId};
 
 pub fn set_audio_clip_take_variant(
     context: &mut SessionContext<'_>,
-    clip_id: &str,
+    clip_id: &ClipId,
     variant: AudioTakeVariant,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.set_audio_clip_take_variant(clip_id, variant))?;
@@ -12,14 +13,14 @@ pub fn set_audio_clip_take_variant(
 }
 pub fn start_take_comparison(
     context: &mut SessionContext<'_>,
-    take_id: &str,
+    take_id: &TakeId,
 ) -> Result<AudioStatus, AdapterError> {
     let session = current_session(context)?;
     let take = session
         .arrangement
         .takes
         .iter()
-        .find(|take| take.id == take_id)
+        .find(|take| take.id == *take_id)
         .ok_or_else(|| format!("Recording Take is not registered: {take_id}"))?;
     let raw_source = take
         .raw_audio
@@ -70,17 +71,19 @@ pub fn stop_take_comparison(context: &mut SessionContext<'_>) -> Result<AudioSta
 
 pub fn activate_take(
     context: &mut SessionContext<'_>,
-    session_id: &str,
-    take_id: &str,
+    session_id: &RecordingSessionId,
+    take_id: &TakeId,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let session = current_session(context)?;
     let target_take = session
         .arrangement
         .takes
         .iter()
-        .find(|take| take.session_id == session_id && take.id == take_id)
+        .find(|take| take.session_id == *session_id && take.id == *take_id)
         .cloned()
         .ok_or_else(|| format!("Recording Take is not registered: {take_id}"))?;
+    let pending_clip_id = ClipId::new(format!("clip:recording-take:{take_id}"))
+        .map_err(|error| AdapterError::command(error.to_string()))?;
     let midi_clip = target_take
         .midi_asset_id
         .is_some()
@@ -89,7 +92,7 @@ pub fn activate_take(
                 context.data_root,
                 &target_take,
                 &session.arrangement.timebase,
-                String::new(),
+                pending_clip_id,
             )
         })
         .transpose()?;
@@ -99,16 +102,18 @@ pub fn activate_take(
 
 pub fn place_take_as_separate_clip(
     context: &mut SessionContext<'_>,
-    take_id: &str,
+    take_id: &TakeId,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let session = current_session(context)?;
     let take = session
         .arrangement
         .takes
         .iter()
-        .find(|take| take.id == take_id)
+        .find(|take| take.id == *take_id)
         .cloned()
         .ok_or_else(|| format!("Recording Take is not registered: {take_id}"))?;
+    let pending_clip_id = ClipId::new(format!("clip:recording-take:{take_id}"))
+        .map_err(|error| AdapterError::command(error.to_string()))?;
     let midi_clip = take
         .midi_asset_id
         .is_some()
@@ -117,7 +122,7 @@ pub fn place_take_as_separate_clip(
                 context.data_root,
                 &take,
                 &session.arrangement.timebase,
-                String::new(),
+                pending_clip_id,
             )
         })
         .transpose()?;
@@ -140,15 +145,15 @@ mod tests {
         let raw_id = riffra_core::mint_asset_id();
         let processed_id = riffra_core::mint_asset_id();
         let mut session = CreativeSession::new(1);
-        session
-            .arrangement
-            .tracks
-            .push(Track::audio("track:audio".into(), "Audio".into()));
+        session.arrangement.tracks.push(Track::audio(
+            "track:audio".try_into().unwrap(),
+            "Audio".into(),
+        ));
         session.arrangement.takes.push(RecordingTakeRecord {
-            id: "take:1".into(),
-            session_id: "recording:1".into(),
+            id: "take:1".try_into().unwrap(),
+            session_id: "recording:1".try_into().unwrap(),
             pass_id: "pass:1".into(),
-            track_id: "track:audio".into(),
+            track_id: "track:audio".try_into().unwrap(),
             start_tick: TimelineTick(0),
             duration_ticks: 960,
             source_start_sample: 0,
@@ -171,15 +176,15 @@ mod tests {
         });
         for id in ["clip:a", "clip:b"] {
             let mut clip = AudioClip::full_source(
+                id.try_into().unwrap(),
                 id.into(),
-                id.into(),
-                "track:audio".into(),
+                "track:audio".try_into().unwrap(),
                 raw_id.clone(),
                 TimelineTick(0),
                 48_000,
                 1_000,
             );
-            clip.recording_take_id = Some("take:1".into());
+            clip.recording_take_id = Some("take:1".try_into().unwrap());
             session.arrangement.audio_clips.push(clip);
         }
         session
@@ -187,24 +192,24 @@ mod tests {
             .recording_passes
             .push(RecordingPassRecord {
                 id: "pass:1".into(),
-                session_id: "recording:1".into(),
+                session_id: "recording:1".try_into().unwrap(),
                 ordinal: 1,
                 start_tick: TimelineTick(0),
                 duration_ticks: 960,
                 partial_start: false,
                 partial_end: false,
-                track_take_ids: vec!["take:1".into()],
+                track_take_ids: vec!["take:1".try_into().unwrap()],
             });
         session
             .arrangement
             .recording_sessions
             .push(riffra_core::RecordingSessionRecord {
-                id: "recording:1".into(),
+                id: "recording:1".try_into().unwrap(),
                 start_tick: TimelineTick(0),
                 track_slots: vec![riffra_core::RecordingSessionTrackSlot {
-                    track_id: "track:audio".into(),
-                    active_take_id: "take:1".into(),
-                    timeline_clip_id: "clip:a".into(),
+                    track_id: "track:audio".try_into().unwrap(),
+                    active_take_id: "take:1".try_into().unwrap(),
+                    timeline_clip_id: "clip:a".try_into().unwrap(),
                 }],
                 pass_ids: vec!["pass:1".into()],
             });
@@ -214,7 +219,7 @@ mod tests {
         let store = crate::session::context::ScratchStorage;
         let changed = core
             .application(&store, crate::test_support::commit_source())
-            .set_audio_clip_take_variant("clip:a", AudioTakeVariant::Processed)
+            .set_audio_clip_take_variant(&"clip:a".try_into().unwrap(), AudioTakeVariant::Processed)
             .unwrap();
 
         let selected = &changed.arrangement.audio_clips[0];
@@ -233,7 +238,7 @@ mod tests {
 
         let placed = core
             .application(&store, crate::test_support::commit_source())
-            .place_take_as_separate_clip_with_created_ids("take:1", None)
+            .place_take_as_separate_clip_with_created_ids(&"take:1".try_into().unwrap(), None)
             .unwrap();
         let placed_copy = placed.session.arrangement.audio_clips.last().unwrap();
         assert!(placed_copy.muted);

@@ -40,7 +40,7 @@ pub fn collect_missing(
             // An unresolvable asset id is itself a missing dependency.
             missing.push(MissingDependency {
                 kind: "file".into(),
-                id: clip.id.clone(),
+                id: clip.id.to_string(),
                 name: clip.name.clone(),
                 path: clip.asset_id.to_string(),
                 asset_id: Some(clip.asset_id.clone()),
@@ -51,7 +51,7 @@ pub fn collect_missing(
         if !Path::new(&location).is_file() {
             missing.push(MissingDependency {
                 kind: "file".into(),
-                id: clip.id.clone(),
+                id: clip.id.to_string(),
                 name: clip.name.clone(),
                 path: location,
                 asset_id: Some(clip.asset_id.clone()),
@@ -66,7 +66,7 @@ pub fn collect_missing(
         {
             collect_missing_plugin(
                 &mut missing,
-                (&instrument.id, &instrument.name),
+                (instrument.id.as_str(), instrument.name.as_str()),
                 plugin,
                 format!("track:{}:instrument", track.id),
             );
@@ -77,7 +77,7 @@ pub fn collect_missing(
             };
             collect_missing_plugin(
                 &mut missing,
-                (&device.id, &device.name),
+                (device.id.as_str(), device.name.as_str()),
                 plugin,
                 format!("track:{}:effect:{}", track.id, device.id),
             );
@@ -101,7 +101,7 @@ pub fn collect_missing(
             };
             collect_missing_plugin(
                 &mut missing,
-                (&device.id, &device.name),
+                (device.id.as_str(), device.name.as_str()),
                 plugin,
                 format!("{owner}:effect:{}", device.id),
             );
@@ -129,10 +129,10 @@ mod tests {
     fn session_with_missing_asset(data_root: &Path) -> (CreativeSession, AssetId) {
         let asset_id = riffra_core::mint_asset_id();
         let mut session = CreativeSession::new(now_ms());
-        let mut track = Track::audio("main".into(), "Main".into());
+        let mut track = Track::audio("main".try_into().unwrap(), "Main".into());
         track.effects.push(
             EffectDevice::new(
-                "plugin:gone".into(),
+                "plugin:gone".try_into().unwrap(),
                 "Lost".into(),
                 "C:\\gone\\Lost.vst3".into(),
             )
@@ -140,9 +140,9 @@ mod tests {
         );
         session.arrangement.tracks.push(track);
         session.arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:missing".into(),
+            "clip:missing".try_into().unwrap(),
             "lost".into(),
-            "main".into(),
+            "main".try_into().unwrap(),
             asset_id.clone(),
             TimelineTick(0),
             48_000,
@@ -180,7 +180,7 @@ mod tests {
         session.arrangement.tracks[0]
             .effects
             .iter_mut()
-            .find(|device| device.id == "plugin:gone")
+            .find(|device| device.id.as_str() == "plugin:gone")
             .unwrap()
             .as_vst3_mut()
             .unwrap()
@@ -194,13 +194,18 @@ mod tests {
     fn channel_devices_remain_in_place_as_actionable_placeholders() {
         let data_root = root();
         let mut session = CreativeSession::new(now_ms());
-        let mut track = Track::instrument("synth".into(), "Synth".into());
+        let mut track = Track::instrument("synth".try_into().unwrap(), "Synth".into());
         let missing_device = |id: &str, name: &str| {
-            EffectDevice::new(id.into(), name.into(), format!("C:\\gone\\{name}.vst3")).unwrap()
+            EffectDevice::new(
+                id.try_into().unwrap(),
+                name.into(),
+                format!("C:\\gone\\{name}.vst3"),
+            )
+            .unwrap()
         };
         track.instrument = Some(
             riffra_core::TrackInstrument::vst3(
-                "instrument:gone".into(),
+                "instrument:gone".try_into().unwrap(),
                 "Lost Synth".into(),
                 r"C:\gone\Lost Synth.vst3".into(),
             )

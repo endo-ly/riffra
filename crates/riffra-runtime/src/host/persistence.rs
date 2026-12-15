@@ -2,7 +2,7 @@ use super::HostState;
 use super::events::HostEventSubscription;
 use super::rig::{RigChangeError, RigHost, RigPluginStateEvent};
 use crate::execution::GraphPluginState;
-use riffra_core::{CommitSource, Origin};
+use riffra_core::{CommitSource, DeviceId, Origin};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,7 +49,7 @@ pub(super) struct TakenChanges {
 struct PluginStateEvent {
     project_id: String,
     owner: riffra_core::EffectOwner,
-    device_id: String,
+    device_id: DeviceId,
     parameter_values: Vec<f32>,
     state_data: Option<String>,
     bypassed: bool,
@@ -63,7 +63,7 @@ struct PluginStateEvent {
 struct PluginParameterEvent {
     project_id: String,
     owner: riffra_core::EffectOwner,
-    device_id: String,
+    device_id: DeviceId,
     parameter_index: i32,
     value: f32,
 }
@@ -93,7 +93,7 @@ pub(super) struct QueuedRigChange {
 #[derive(Default)]
 struct PendingPluginChanges {
     /// Rig editor snapshots, coalesced per device.
-    rig: HashMap<(String, String), QueuedRigChange>,
+    rig: HashMap<(String, DeviceId), QueuedRigChange>,
     /// Project device changes, coalesced per device, parameter, or snapshot.
     project: HashMap<PluginChangeKey, QueuedProjectChange>,
 }
@@ -127,15 +127,15 @@ impl PendingPluginChanges {
 
 #[derive(Hash, Eq, PartialEq)]
 enum PluginChangeKey {
-    State(String, riffra_core::EffectOwner, String),
-    Parameter(String, riffra_core::EffectOwner, String, i32),
+    State(String, riffra_core::EffectOwner, DeviceId),
+    Parameter(String, riffra_core::EffectOwner, DeviceId, i32),
     Final(u64),
 }
 
 #[derive(Clone, Hash, Eq, PartialEq)]
 enum PluginChangeTarget {
-    Project(String, riffra_core::EffectOwner, String),
-    Rig(String, String),
+    Project(String, riffra_core::EffectOwner, DeviceId),
+    Rig(String, DeviceId),
 }
 
 impl QueuedProjectChange {
@@ -562,7 +562,7 @@ impl HostState {
                 crate::PluginStateChanged {
                     project_id: change.project_id.clone(),
                     owner: change.owner.clone(),
-                    device_id: change.device_id.clone(),
+                    device_id: change.device_id.to_string(),
                     parameter_values: change.parameter_values.clone(),
                     state_data: change.state_data.clone(),
                     bypassed: change.bypassed,
@@ -581,7 +581,7 @@ impl HostState {
 fn accepts_runtime_state(
     canonical: &riffra_core::CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> bool {
     canonical
         .session
@@ -593,7 +593,7 @@ fn accepts_runtime_state(
 fn canonical_plugin_state_matches(
     canonical: &riffra_core::CanonicalState,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &DeviceId,
     state: &GraphPluginState,
 ) -> bool {
     let Ok(device) = canonical.session.arrangement.device(owner, device_id) else {
@@ -617,7 +617,7 @@ fn canonical_plugin_state_matches(
 
 /// Returns the source of the revision that stores one device's plugin state.
 /// Successive states of the same device merge into one revision.
-fn plugin_state_source(owner: &riffra_core::EffectOwner, device_id: &str) -> CommitSource {
+fn plugin_state_source(owner: &riffra_core::EffectOwner, device_id: &DeviceId) -> CommitSource {
     let owner = match owner {
         riffra_core::EffectOwner::Track { id } => format!("track:{id}"),
         riffra_core::EffectOwner::Bus { id } => format!("bus:{id}"),
@@ -755,17 +755,17 @@ mod tests {
         assert!(pending.project.contains_key(&PluginChangeKey::Parameter(
             "project:a".into(),
             riffra_core::EffectOwner::Track {
-                id: "track:1".into()
+                id: "track:1".try_into().unwrap()
             },
-            "device:1".into(),
+            "device:1".try_into().unwrap(),
             1,
         )));
         assert!(pending.project.contains_key(&PluginChangeKey::Parameter(
             "project:b".into(),
             riffra_core::EffectOwner::Track {
-                id: "track:1".into()
+                id: "track:1".try_into().unwrap()
             },
-            "device:1".into(),
+            "device:1".try_into().unwrap(),
             1,
         )));
     }
@@ -805,9 +805,9 @@ mod tests {
             riffra_control::new_instance_id()
         ));
         let mut session = riffra_core::CreativeSession::new(1);
-        let mut track = riffra_core::Track::audio("track:1".into(), "Track".into());
+        let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
         let mut effect = riffra_core::EffectDevice::new(
-            "device:1".into(),
+            "device:1".try_into().unwrap(),
             "Effect".into(),
             "effect.vst3".into(),
         )
@@ -1080,9 +1080,9 @@ mod tests {
                 .commit(|mut app| {
                     app.set_device_bypassed(
                         &riffra_core::EffectOwner::Track {
-                            id: "track:1".into(),
+                            id: "track:1".try_into().unwrap(),
                         },
-                        "device:1",
+                        &"device:1".try_into().unwrap(),
                         true,
                     )
                 })
@@ -1128,7 +1128,7 @@ mod tests {
                 source_plugin_path: None,
                 project_id: previous.project_id.clone(),
                 owner: riffra_core::EffectOwner::Track {
-                    id: "track:1".into(),
+                    id: "track:1".try_into().unwrap(),
                 },
                 device_id: "device:1".into(),
                 parameter_values: vec![0.5],
@@ -1202,7 +1202,7 @@ mod tests {
         state.events.emit(crate::HostEvent::RigPluginStateFinal(
             crate::model::RigPluginStateChanged {
                 rig_id: rig.id.clone(),
-                device_id: device_id.clone(),
+                device_id: device_id.to_string(),
                 parameter_values: vec![0.5],
                 state_data: Some("preset".into()),
                 revision,
@@ -1258,7 +1258,7 @@ mod tests {
                     source_plugin_path: None,
                     project_id: previous.project_id.clone(),
                     owner: riffra_core::EffectOwner::Track {
-                        id: "track:1".into(),
+                        id: "track:1".try_into().unwrap(),
                     },
                     device_id: device_id.into(),
                     parameter_values: vec![value],

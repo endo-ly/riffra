@@ -13,7 +13,7 @@ use crate::api::params::{
     RigEffectAddParams, RigEffectReorderParams, RigUpdateParams,
 };
 use crate::execution::{RigProjection, project_rig};
-use riffra_core::{Rig, RigPatch};
+use riffra_core::{DeviceId, Rig, RigPatch};
 use riffra_host::RigStore;
 use serde::Deserialize;
 use std::path::Path;
@@ -174,7 +174,7 @@ fn merge_stored_runtime_state(rig: &mut Rig, host: &RigHost) {
 #[serde(rename_all = "camelCase")]
 pub(super) struct RigPluginStateEvent {
     pub(super) rig_id: String,
-    pub(super) device_id: String,
+    pub(super) device_id: DeviceId,
     pub(super) parameter_values: Vec<f32>,
     pub(super) state_data: Option<String>,
     pub(super) revision: u64,

@@ -1,6 +1,6 @@
 //! Canonical instrument control editing parameters.
 
-use riffra_core::{InstrumentControlEvent, InstrumentControlEventKind};
+use riffra_core::{ClipId, InstrumentControlEvent, InstrumentControlEventKind, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -8,14 +8,14 @@ use ts_rs::TS;
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InstrumentEventClipParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
 }
 
 /// Adds a native precision control at a clip-relative tick.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InstrumentEventAddParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub tick: u64,
     pub kind: InstrumentControlEventKind,
 }
@@ -24,7 +24,7 @@ pub struct InstrumentEventAddParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InstrumentEventUpdateParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub event: InstrumentControlEvent,
 }
 
@@ -32,7 +32,7 @@ pub struct InstrumentEventUpdateParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InstrumentEventSetParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub events: Vec<InstrumentControlEvent>,
 }
 
@@ -40,7 +40,7 @@ pub struct InstrumentEventSetParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InstrumentEventRemoveParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub event_id: String,
 }
 
@@ -48,6 +48,6 @@ pub struct InstrumentEventRemoveParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackExternalAudioInputSetParams {
-    pub track_id: String,
-    pub source_track_ids: Vec<String>,
+    pub track_id: TrackId,
+    pub source_track_ids: Vec<TrackId>,
 }

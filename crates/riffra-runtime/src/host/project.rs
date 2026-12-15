@@ -793,10 +793,10 @@ mod tests {
     fn reopening_current_project_loads_the_final_state_saved_before_preparation() {
         let root = std::env::temp_dir().join(format!("riffra-reopen-{}", new_instance_id()));
         let mut session = riffra_core::CreativeSession::new(1);
-        let mut track = riffra_core::Track::audio("track:1".into(), "Track".into());
+        let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
         track.effects.push(
             riffra_core::EffectDevice::new(
-                "device:1".into(),
+                "device:1".try_into().unwrap(),
                 "Effect".into(),
                 "effect.vst3".into(),
             )
@@ -820,7 +820,7 @@ mod tests {
             crate::PluginStateChanged {
                 project_id: project_id.clone(),
                 owner: riffra_core::EffectOwner::Track {
-                    id: "track:1".into(),
+                    id: "track:1".try_into().unwrap(),
                 },
                 device_id: "device:1".into(),
                 parameter_values: vec![0.5],
@@ -1170,14 +1170,14 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         // The link path must decide from the omission without copying the source.
         std::fs::remove_file(&wav).unwrap();
         let mut session = CreativeSession::new(1);
-        session
-            .arrangement
-            .tracks
-            .push(Track::audio("track:audio".into(), "Audio".into()));
+        session.arrangement.tracks.push(Track::audio(
+            "track:audio".try_into().unwrap(),
+            "Audio".into(),
+        ));
         let mut clip = AudioClip::full_source(
-            "clip:rain".into(),
+            "clip:rain".try_into().unwrap(),
             "Rain".into(),
-            "track:audio".into(),
+            "track:audio".try_into().unwrap(),
             asset,
             TimelineTick(0),
             48_000,

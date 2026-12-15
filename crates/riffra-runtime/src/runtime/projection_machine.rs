@@ -1355,7 +1355,7 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("track:a".into(), "a".into()));
+            .push(Track::audio("track:a".try_into().unwrap(), "a".into()));
         let graph = project_session_for_test(&session);
         active(&mut machine, Arc::clone(&graph), key(1, 0), now);
         session.arrangement.tracks[0].name = "renamed".into();

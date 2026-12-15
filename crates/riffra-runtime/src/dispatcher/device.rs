@@ -11,8 +11,9 @@ use crate::api::params::{
     NativeEffectAddSpec, PluginPathParams, PluginStateImportParams,
 };
 use crate::plugins;
+use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{
-    Arrangement, AssetKind, DeviceRef, EffectDevice, EffectOwner, InternalEffect,
+    Arrangement, AssetKind, DeviceId, DeviceRef, EffectDevice, EffectOwner, InternalEffect,
     InternalEffectCatalog, InternalParamValue, InternalParameterSpec, ParameterUnit,
 };
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use std::path::{Path, PathBuf};
 pub(crate) fn internal_effect_device<'a>(
     arrangement: &'a Arrangement,
     owner: &EffectOwner,
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> Result<Option<(&'a EffectDevice, &'a InternalEffect)>, String> {
     match arrangement
         .device(owner, device_id)
@@ -223,7 +224,7 @@ impl HostDispatcher<'_> {
     ) -> Result<ControlOutput, DispatchError> {
         let canonical = application.canonical_state();
         let arrangement = &canonical.session.arrangement;
-        let device_id = match params.device_id.as_deref() {
+        let device_id = match params.device_id.as_ref() {
             Some(id) => id,
             None => {
                 let riffra_core::EffectOwner::Track { id } = &params.owner else {
@@ -296,11 +297,11 @@ impl HostDispatcher<'_> {
             .iter()
             .find(|track| track.id == params.track_id)
             .ok_or_else(|| format!("track is not registered: {}", params.track_id))?;
-        let id = track
-            .instrument
-            .as_ref()
-            .map(|instrument| instrument.id.clone())
-            .unwrap_or_else(|| format!("device:instrument:{}", params.track_id));
+        let id = match track.instrument.as_ref() {
+            Some(instrument) => instrument.id.clone(),
+            None => DeviceId::new(format!("device:instrument:{}", params.track_id))
+                .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
+        };
         let creates_device = track.instrument.is_none();
         let instrument = riffra_core::TrackInstrument::vst3(
             id.clone(),
@@ -311,7 +312,7 @@ impl HostDispatcher<'_> {
         application.set_track_instrument(&track.id, Some(instrument))?;
         self.arrangement_mutation(
             if creates_device {
-                [("devices".to_owned(), vec![id])].into()
+                CreatedEntityIds::from([(CreatedEntityKind::Devices, vec![id.to_string()])])
             } else {
                 Default::default()
             },

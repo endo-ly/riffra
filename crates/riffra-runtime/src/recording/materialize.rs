@@ -7,8 +7,8 @@ use std::path::Path;
 
 use crate::asset;
 use riffra_core::{
-    AssetId, MidiClip, MidiEvent, MidiEventKind, MidiNote, ProjectTimebase, RecordingTakeRecord,
-    TimelineLoopRange, TimelineTick,
+    AssetId, ClipId, MidiClip, MidiEvent, MidiEventKind, MidiNote, ProjectTimebase,
+    RecordingTakeRecord, TimelineLoopRange, TimelineTick, TrackId,
 };
 
 #[derive(Debug, serde::Deserialize)]
@@ -48,22 +48,20 @@ pub(super) fn wav_metadata(path: &Path) -> Result<(u32, u64), String> {
 
 pub(super) fn parse_recorded_midi(
     path: &Path,
-    track_id: &str,
+    track_id: &TrackId,
     start_tick: TimelineTick,
     timebase: &ProjectTimebase,
 ) -> Result<MidiClip, String> {
     let file = load_recorded_midi(path)?;
-    Ok(midi_clip_from_recorded_file(
-        &file, track_id, start_tick, timebase,
-    ))
+    midi_clip_from_recorded_file(&file, track_id, start_tick, timebase)
 }
 
 fn midi_clip_from_recorded_file(
     file: &RecordedMidiFile,
-    track_id: &str,
+    track_id: &TrackId,
     start_tick: TimelineTick,
     timebase: &ProjectTimebase,
-) -> MidiClip {
+) -> Result<MidiClip, String> {
     let mut notes = Vec::new();
     let mut events = Vec::new();
     let mut open_notes = std::collections::HashMap::<(u8, u8), (u64, u8)>::new();
@@ -150,11 +148,13 @@ fn midi_clip_from_recorded_file(
         .max()
         .unwrap_or(1)
         .max(1);
-    MidiClip {
+    let clip_id = ClipId::new(format!("midi-clip:recorded:{}", riffra_host::now_ms()))
+        .map_err(|error| error.to_string())?;
+    Ok(MidiClip {
         instrument_control_events: Vec::new(),
-        id: format!("midi-clip:recorded:{}", riffra_host::now_ms()),
+        id: clip_id,
         name: "Recorded MIDI".into(),
-        track_id: track_id.into(),
+        track_id: track_id.clone(),
         asset_id: None,
         start_tick,
         duration_ticks,
@@ -163,7 +163,7 @@ fn midi_clip_from_recorded_file(
         muted: false,
         loop_enabled: false,
         recording_take_id: None,
-    }
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -212,10 +212,10 @@ pub(super) fn recording_segments(
 
 pub(super) fn slice_recorded_midi(
     source: &MidiClip,
-    track_id: &str,
+    track_id: &TrackId,
     segment: RecordingSegment,
     asset_id: Option<AssetId>,
-    clip_id: String,
+    clip_id: ClipId,
 ) -> MidiClip {
     let notes = source
         .notes
@@ -255,7 +255,7 @@ pub(super) fn slice_recorded_midi(
         instrument_control_events: Vec::new(),
         id: clip_id,
         name: source.name.clone(),
-        track_id: track_id.into(),
+        track_id: track_id.clone(),
         asset_id,
         start_tick: segment.start_tick,
         duration_ticks: segment.duration_ticks,
@@ -271,7 +271,7 @@ pub fn midi_clip_for_take(
     data_root: &Path,
     take: &RecordingTakeRecord,
     timebase: &ProjectTimebase,
-    clip_id: String,
+    clip_id: ClipId,
 ) -> Result<MidiClip, String> {
     let asset_id = take
         .midi_asset_id
@@ -294,7 +294,7 @@ pub fn midi_clip_for_take(
             .0
             .saturating_sub(origin_tick.0)
     };
-    let source = midi_clip_from_recorded_file(&file, &take.track_id, origin_tick, timebase);
+    let source = midi_clip_from_recorded_file(&file, &take.track_id, origin_tick, timebase)?;
     let relative_start_tick = sample_to_ticks(take.source_start_sample);
     let relative_end_tick =
         sample_to_ticks(take.source_end_sample).max(relative_start_tick.saturating_add(1));

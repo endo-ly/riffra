@@ -11,7 +11,7 @@ use std::{
 
 pub(crate) struct MeasurementSource {
     pub(crate) path: std::path::PathBuf,
-    pub(crate) track_id: Option<String>,
+    pub(crate) track_id: Option<riffra_core::TrackId>,
     pub(crate) track_name: Option<String>,
 }
 

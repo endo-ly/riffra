@@ -165,17 +165,17 @@ fn plan_tick(tick: u64, diff_ppq: u32, plan: &ScorePlan) -> Option<u64> {
 fn from_track<'a>(
     from: &'a CreativeSession,
     to: &CreativeSession,
-    track_id: &str,
+    track_id: &riffra_core::TrackId,
 ) -> Option<&'a Track> {
     let tracks = &from.arrangement.tracks;
-    if let Some(track) = tracks.iter().find(|track| track.id == track_id) {
+    if let Some(track) = tracks.iter().find(|track| track.id == *track_id) {
         return Some(track);
     }
     let paired = to
         .arrangement
         .tracks
         .iter()
-        .find(|track| track.id == track_id)?;
+        .find(|track| track.id == *track_id)?;
     let mut candidates = tracks
         .iter()
         .filter(|track| track.name == paired.name && track.kind == paired.kind);
@@ -258,13 +258,13 @@ instruments:
             bindings: BTreeMap::new(),
             production_inputs: BTreeMap::new(),
         });
-        let mut track = Track::instrument("score:track:1".into(), "Lead".into());
+        let mut track = Track::instrument("score:track:1".try_into().unwrap(), "Lead".into());
         track.score_instrument = Some(score_instrument.into());
         session.arrangement.tracks.push(track);
         session.arrangement.midi_clips.push(MidiClip {
-            id: "clip:1".into(),
+            id: "clip:1".try_into().unwrap(),
             name: "Lead".into(),
-            track_id: "score:track:1".into(),
+            track_id: "score:track:1".try_into().unwrap(),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: 16 * u64::from(plan.ticks_per_beat),
@@ -401,8 +401,8 @@ instruments:
         let plan = score::compile(SHARED).expect("score compiles");
         let from = session(SHARED, "lead", shared_notes(plan.ticks_per_beat));
         let mut to = from.clone();
-        to.arrangement.tracks[0].id = "track:lead".into();
-        to.arrangement.midi_clips[0].track_id = "track:lead".into();
+        to.arrangement.tracks[0].id = "track:lead".try_into().unwrap();
+        to.arrangement.midi_clips[0].track_id = "track:lead".try_into().unwrap();
         to.arrangement.midi_clips[0].notes[3].velocity = 90;
 
         let located = locate_changes(

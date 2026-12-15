@@ -740,17 +740,17 @@ mod tests {
                 },
             ],
             sends: vec![riffra_core::Send {
-                id: "send:audio".into(),
-                track_id: audio.id.clone(),
+                id: "send:audio".try_into().unwrap(),
+                track_id: audio.id.clone().try_into().unwrap(),
                 return_bus_id: "bus:return".into(),
                 level_db: -9.0,
                 position: riffra_core::SendPosition::PreFader,
                 enabled: true,
             }],
             sidechain_sends: vec![riffra_core::SidechainSend {
-                id: "sidechain:return".into(),
-                source_track_id: audio.id.clone(),
-                target_device_id: "device:return".into(),
+                id: "sidechain:return".try_into().unwrap(),
+                source_track_id: audio.id.clone().try_into().unwrap(),
+                target_device_id: "device:return".try_into().unwrap(),
                 level_db: -12.0,
                 position: riffra_core::SendPosition::PostFader,
                 enabled: true,
@@ -763,7 +763,7 @@ mod tests {
                 automation: vec![
                     GraphAutomationLane {
                         target: riffra_core::AutomationTarget::TrackMix {
-                            track_id: audio.id.clone(),
+                            track_id: audio.id.clone().try_into().unwrap(),
                             parameter: riffra_core::TrackMixParameter::Volume,
                         },
                         interpolation: riffra_core::AutomationInterpolation::Linear,
@@ -774,7 +774,7 @@ mod tests {
                     },
                     GraphAutomationLane {
                         target: riffra_core::AutomationTarget::TrackMix {
-                            track_id: audio.id.clone(),
+                            track_id: audio.id.clone().try_into().unwrap(),
                             parameter: riffra_core::TrackMixParameter::Pan,
                         },
                         interpolation: riffra_core::AutomationInterpolation::Step,
@@ -785,7 +785,7 @@ mod tests {
                     },
                     GraphAutomationLane {
                         target: riffra_core::AutomationTarget::SidechainSendLevel {
-                            sidechain_send_id: "sidechain:return".into(),
+                            sidechain_send_id: "sidechain:return".try_into().unwrap(),
                         },
                         interpolation: riffra_core::AutomationInterpolation::Linear,
                         points: vec![GraphAutomationPoint {
@@ -900,7 +900,7 @@ mod tests {
                         outputs: vec![
                             OfflineCaptureOutput {
                                 target: crate::api::params::CaptureTarget::Track {
-                                    id: "track-audio".into(),
+                                    id: "track-audio".try_into().unwrap(),
                                 },
                                 destination: "renders/track.wav".into(),
                             },

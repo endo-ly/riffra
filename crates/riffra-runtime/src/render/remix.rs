@@ -12,8 +12,8 @@ use super::{
 use crate::api::params::{RenderOptions, RenderRange, RenderRemixParams};
 use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
-    AudioClip, AutomationTarget, CreativeSession, MonitoringState, PanLaw, TimelineTick, TrackKind,
-    WorkState,
+    AudioClip, AutomationTarget, ClipId, CreativeSession, MonitoringState, PanLaw, TimelineTick,
+    TrackKind, WorkState,
 };
 use std::{collections::BTreeSet, path::Path, sync::atomic::AtomicBool};
 
@@ -43,7 +43,7 @@ pub(crate) fn prepare_remix(
     let source = history::resolve_remix_source(data_root, &params.render_id)?;
     let mut changed = BTreeSet::new();
     for change in &params.tracks {
-        if !changed.insert(change.track_id.as_str()) {
+        if !changed.insert(change.track_id.clone()) {
             return Err(format!("duplicate Track in tracks: {}", change.track_id));
         }
         if !source
@@ -125,8 +125,10 @@ pub(crate) fn prepare_remix(
         // The stem already holds the pan law's center gain, so a centered Track must not apply
         // it again.
         track.pan_law = PanLaw::UnityCenterStereo;
+        let clip_id = ClipId::new(format!("remix:{}", stem.track_id))
+            .map_err(|error| format!("remix clip id is invalid: {error}"))?;
         let mut clip = AudioClip::full_source(
-            format!("remix:{}", stem.track_id),
+            clip_id,
             track.name.clone(),
             stem.track_id.clone(),
             stem.asset_id.clone(),
@@ -278,7 +280,7 @@ mod tests {
         let params = |track_id: &str| RenderRemixParams {
             render_id: render_id.clone(),
             tracks: vec![RemixTrackChange {
-                track_id: track_id.into(),
+                track_id: track_id.try_into().unwrap(),
                 gain_db: 2.5,
                 pan: None,
             }],

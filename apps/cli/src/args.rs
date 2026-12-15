@@ -1,8 +1,9 @@
 use clap::{Args, Parser, Subcommand};
 use riffra_core::application::{SessionInspectionQuery, SessionSettingsPatch};
 use riffra_core::{
-    AudioClipPatch, FrameRange, MidiClipPatch, MusicalPosition, PhrasePattern, PhrasePlacement,
-    RenderMode, TimelineTick,
+    AudioClipPatch, ClipId, DeviceId, FrameRange, MidiClipPatch, MusicalPosition, PhrasePattern,
+    PhrasePlacement, RecordingSessionId, RenderMode, SendId, SidechainSendId, TimelineTick,
+    TrackId,
 };
 use riffra_runtime::api::client;
 use riffra_runtime::api::output::PluginStateValue;
@@ -303,7 +304,7 @@ pub struct SessionInspectArgs {
     pub end: Option<String>,
     /// Optional Track id; when set, only that Track is summarized.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -413,7 +414,7 @@ pub struct TrackAddArgs {
 pub struct TrackUpdateArgs {
     /// Id of the Track to update.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// New display name.
     #[arg(long)]
     pub name: Option<String>,
@@ -447,7 +448,7 @@ pub struct TrackUpdateArgs {
 pub struct ReorderTrackArgs {
     /// Id of the Track to move.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// Zero-based destination index in the Track list.
     #[arg(long)]
     pub target_index: usize,
@@ -459,10 +460,10 @@ pub enum ExternalAudioInputCommand {
     Set {
         /// Consumer Instrument Track ID.
         #[arg(long)]
-        track_id: String,
+        track_id: TrackId,
         /// Source Track ID whose processed audio supplies the input.
         #[arg(long, required = true, value_delimiter = ',')]
-        source_track_ids: Vec<String>,
+        source_track_ids: Vec<TrackId>,
     },
     /// Disconnect the instrument input; missing required input is diagnosed.
     Clear(IdArg),
@@ -503,7 +504,7 @@ pub enum MixerOutputCommand {
     Set {
         /// Track ID whose output or Send is edited.
         #[arg(long)]
-        track_id: String,
+        track_id: TrackId,
         /// Group or Return channel ID.
         #[arg(long)]
         bus_id: Option<String>,
@@ -548,7 +549,7 @@ pub enum SendCommand {
     Add {
         /// Track ID whose output or Send is edited.
         #[arg(long)]
-        track_id: String,
+        track_id: TrackId,
         /// Destination Return channel ID.
         #[arg(long)]
         return_bus_id: String,
@@ -563,7 +564,7 @@ pub enum SendCommand {
     Update {
         /// Send route ID.
         #[arg(long)]
-        send_id: String,
+        send_id: SendId,
         /// Partial controls as a JSON object or @file.
         #[arg(long)]
         patch_json: String,
@@ -572,7 +573,7 @@ pub enum SendCommand {
     Remove {
         /// Send route ID.
         #[arg(long)]
-        send_id: String,
+        send_id: SendId,
     },
 }
 
@@ -584,10 +585,10 @@ pub enum SidechainCommand {
     Add {
         /// Track ID whose signal feeds the target device.
         #[arg(long)]
-        source_track_id: String,
+        source_track_id: TrackId,
         /// Target effect device ID.
         #[arg(long)]
-        target_device_id: String,
+        target_device_id: DeviceId,
         /// Sidechain level in dB, clamped to -90..=24.
         #[arg(long, value_parser = finite_f64, allow_hyphen_values = true, default_value = "0")]
         level_db: f64,
@@ -599,7 +600,7 @@ pub enum SidechainCommand {
     Update {
         /// Sidechain route ID.
         #[arg(long)]
-        sidechain_send_id: String,
+        sidechain_send_id: SidechainSendId,
         /// Partial controls as a JSON object or @file.
         #[arg(long)]
         patch_json: String,
@@ -608,7 +609,7 @@ pub enum SidechainCommand {
     Remove {
         /// Sidechain route ID.
         #[arg(long)]
-        sidechain_send_id: String,
+        sidechain_send_id: SidechainSendId,
     },
 }
 
@@ -630,13 +631,13 @@ pub enum InstrumentEventCommand {
     List {
         /// MIDI Clip ID containing the controls.
         #[arg(long)]
-        clip_id: String,
+        clip_id: ClipId,
     },
     /// Add a control from a tagged JSON kind object or @file.
     Add {
         /// MIDI Clip ID containing the controls.
         #[arg(long)]
-        clip_id: String,
+        clip_id: ClipId,
         /// Clip-relative tick, including the Clip endpoint.
         #[arg(long)]
         tick: u64,
@@ -648,7 +649,7 @@ pub enum InstrumentEventCommand {
     Set {
         /// MIDI Clip ID containing the controls.
         #[arg(long)]
-        clip_id: String,
+        clip_id: ClipId,
         /// Complete control event array, inline JSON or @file.
         #[arg(long)]
         events_json: String,
@@ -657,7 +658,7 @@ pub enum InstrumentEventCommand {
     Update {
         /// MIDI Clip ID containing the controls.
         #[arg(long)]
-        clip_id: String,
+        clip_id: ClipId,
         /// Complete control event with its existing ID, inline JSON or @file.
         #[arg(long)]
         event_json: String,
@@ -666,7 +667,7 @@ pub enum InstrumentEventCommand {
     Remove {
         /// MIDI Clip ID containing the controls.
         #[arg(long)]
-        clip_id: String,
+        clip_id: ClipId,
         /// ID of the control event to remove.
         #[arg(long)]
         event_id: String,
@@ -685,7 +686,7 @@ pub enum AudioInputCommand {
 pub struct AudioInputSetArgs {
     /// Id of the audio Track to route.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// Zero-based physical input channel index on the audio device.
     #[arg(long)]
     pub channel_index: u32,
@@ -703,7 +704,7 @@ pub enum MidiInputCommand {
 pub struct MidiInputSetArgs {
     /// Id of the instrument Track to route.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// MIDI input device id; omit to accept input from any device.
     #[arg(long)]
     pub device_id: Option<String>,
@@ -716,7 +717,7 @@ pub struct MidiInputSetArgs {
 pub struct IdArg {
     /// Id of the target Track.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
 }
 
 #[derive(Debug, Subcommand)]
@@ -759,14 +760,14 @@ pub struct AudioClipAddAssetArgs {
     pub start_tick: Option<u64>,
     /// Destination Track id; omit to use the first existing audio Track, creating one named `Audio 1` when no audio Track exists.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
 }
 
 #[derive(Debug, Args)]
 pub struct AudioClipUpdateArgs {
     /// Id of the Audio Clip to update.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// JSON object patch with the allowed fields name, trackId, startTick, timelineDuration, sourceRange, gainDb, pan, fadeIn, fadeOut, fadeShape, loopEnabled, and muted; mutually exclusive with the individual field flags.
     #[arg(long, conflicts_with_all = ["name", "track_id", "start_tick", "gain_db", "pan", "loop_enabled", "muted"])]
     pub patch: Option<String>,
@@ -775,7 +776,7 @@ pub struct AudioClipUpdateArgs {
     pub name: Option<String>,
     /// Destination Track id.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Absolute arrangement start position in timeline ticks.
     #[arg(long)]
     pub start_tick: Option<u64>,
@@ -797,7 +798,7 @@ pub struct AudioClipUpdateArgs {
 pub struct AudioClipTrimArgs {
     /// Id of the Audio Clip to trim.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Absolute arrangement start position in timeline ticks after the trim.
     #[arg(long)]
     pub start_tick: u64,
@@ -813,7 +814,7 @@ pub struct AudioClipTrimArgs {
 pub struct ClipSplitArgs {
     /// Id of the Clip to split.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Absolute arrangement position in timeline ticks at which to split.
     #[arg(long)]
     pub split_tick: u64,
@@ -823,27 +824,27 @@ pub struct ClipSplitArgs {
 pub struct ClipIdArg {
     /// Id of the target Clip.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
 }
 
 #[derive(Debug, Args)]
 pub struct ClipMergeArgs {
     /// Id of the earlier Clip.
     #[arg(long)]
-    pub first_clip_id: String,
+    pub first_clip_id: ClipId,
     /// Id of the immediately following Clip.
     #[arg(long)]
-    pub second_clip_id: String,
+    pub second_clip_id: ClipId,
 }
 
 #[derive(Debug, Args)]
 pub struct AudioClipCrossfadeArgs {
     /// Id of one Clip in the crossfade pair.
     #[arg(long)]
-    pub first_clip_id: String,
+    pub first_clip_id: ClipId,
     /// Id of the other Clip in the crossfade pair; the two ids may be given in either order.
     #[arg(long)]
-    pub second_clip_id: String,
+    pub second_clip_id: ClipId,
 }
 
 #[derive(Debug, Subcommand)]
@@ -883,7 +884,7 @@ pub enum MidiClipCommand {
 pub struct MidiClipCreateArgs {
     /// Destination instrument Track id.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// Absolute arrangement start position in timeline ticks; the project timebase defines ticks per beat.
     #[arg(long)]
     pub start_tick: u64,
@@ -908,14 +909,14 @@ pub struct MidiClipAddAssetArgs {
     pub start_tick: Option<u64>,
     /// Destination instrument Track id; omit to use the first existing instrument Track, creating one named `Instrument 1` when no instrument Track exists.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
 }
 
 #[derive(Debug, Args)]
 pub struct MidiClipUpdateArgs {
     /// Id of the MIDI Clip to update.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// JSON object patch with the allowed fields name, trackId, startTick, durationTicks, notes, events, muted, and loopEnabled; mutually exclusive with the individual field flags.
     #[arg(long, conflicts_with_all = ["name", "track_id", "start_tick", "duration_ticks", "muted", "loop_enabled"])]
     pub patch: Option<String>,
@@ -924,7 +925,7 @@ pub struct MidiClipUpdateArgs {
     pub name: Option<String>,
     /// Destination instrument Track id.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Absolute arrangement start position in timeline ticks.
     #[arg(long)]
     pub start_tick: Option<u64>,
@@ -943,7 +944,7 @@ pub struct MidiClipUpdateArgs {
 pub struct MidiClipTrimArgs {
     /// Id of the MIDI Clip to trim.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Absolute arrangement start position in timeline ticks after the trim.
     #[arg(long)]
     pub start_tick: u64,
@@ -972,7 +973,7 @@ pub enum MidiNoteCommand {
 pub struct MidiNoteBulkArgs {
     /// Id of the MIDI Clip that receives the Notes.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Inline JSON array of notes; each element is an object with pitch, startTick, durationTicks, velocity, and channel. Mutually exclusive with --notes-file and --stdin.
     #[arg(long, alias = "notes")]
     pub notes_json: Option<String>,
@@ -1037,10 +1038,10 @@ pub enum MusicCommand {
 pub struct MidiExportArgs {
     /// MIDI Clip to export.
     #[arg(long)]
-    pub clip_id: Option<String>,
+    pub clip_id: Option<ClipId>,
     /// Track whose MIDI Clips will be exported.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Destination MIDI file.
     #[arg(long)]
     pub output: PathBuf,
@@ -1100,7 +1101,7 @@ pub struct MusicalHarmonyRemoveArgs {
 pub struct MusicalHarmonyRealizeArgs {
     /// Id of the destination MIDI Clip that receives the realized Notes.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Optional half-open range start on the arrangement as a musical position in bar:beat or bar:beat+fraction notation; restricts which harmony events are realized.
     #[arg(long)]
     pub start: Option<String>,
@@ -1137,7 +1138,7 @@ pub enum MusicPhraseCommand {
 pub struct MusicalPhraseInsertArgs {
     /// Id of the destination MIDI Clip.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Inline JSON object with pattern (length, notes with offset, duration, semitones, optional velocity) and placements (array of position, anchor, repeats 1..=256). clipId must not appear inside. Mutually exclusive with --phrase-file.
     #[arg(long, alias = "phrase")]
     pub phrase_json: Option<String>,
@@ -1153,7 +1154,7 @@ pub struct MusicalPhraseInsertArgs {
 pub struct MusicalPhrasePreviewArgs {
     /// Id of the MIDI Clip the phrase would target.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Inline JSON object with pattern (length, notes with offset, duration, semitones, optional velocity) and placements (array of position, anchor, repeats 1..=256). clipId must not appear inside. Mutually exclusive with --phrase-file.
     #[arg(long, alias = "phrase")]
     pub phrase_json: Option<String>,
@@ -1183,7 +1184,7 @@ pub enum MusicMidiClipCommand {
 pub struct MusicalMidiClipCreateArgs {
     /// Destination instrument Track id.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// Absolute arrangement start as a musical position in bar:beat or bar:beat+fraction notation.
     #[arg(long)]
     pub start: String,
@@ -1199,7 +1200,7 @@ pub struct MusicalMidiClipCreateArgs {
 pub struct MusicalMidiClipResizeArgs {
     /// Id of the MIDI Clip to resize.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// New absolute arrangement start as a musical position in bar:beat or bar:beat+fraction notation.
     #[arg(long)]
     pub start: Option<String>,
@@ -1245,7 +1246,7 @@ pub enum MusicNoteCommand {
 pub struct MusicalNoteBulkArgs {
     /// Id of the MIDI Clip that receives the Notes.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Shorten notes that extend past the clip end; notes must still start inside the clip.
     #[arg(long)]
     pub clip_to_end: bool,
@@ -1264,10 +1265,10 @@ pub struct MusicalNoteBulkArgs {
 pub struct MusicalNoteListArgs {
     /// Scope to one MIDI Clip; mutually exclusive with --track-id and exactly one scope option is required.
     #[arg(long)]
-    pub clip_id: Option<String>,
+    pub clip_id: Option<ClipId>,
     /// Scope to every MIDI Clip on one Track; mutually exclusive with --clip-id, and --start and --end are required with this scope.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Half-open range start as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; must be provided together with --end, and both are required with --track-id.
     #[arg(long)]
     pub start: Option<String>,
@@ -1286,7 +1287,7 @@ pub struct MusicalNoteListArgs {
 pub struct MusicalNoteGetArgs {
     /// Id of the MIDI Clip containing the Note.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Id of the Note to read.
     #[arg(long)]
     pub note_id: String,
@@ -1302,7 +1303,7 @@ pub struct MusicalNoteUpdateArgs {
     pub clear_lyric: bool,
     /// Id of the MIDI Clip containing the Note.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Id of the Note to update.
     #[arg(long)]
     pub note_id: String,
@@ -1327,7 +1328,7 @@ pub struct MusicalNoteUpdateArgs {
 pub struct MusicalNoteRemoveArgs {
     /// Id of the MIDI Clip containing the Note.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Id of the Note to remove.
     #[arg(long)]
     pub note_id: String,
@@ -1337,10 +1338,10 @@ pub struct MusicalNoteRemoveArgs {
 pub struct MusicalNoteTransformArgs {
     /// Scope to one MIDI Clip; mutually exclusive with --track-id and exactly one scope option is required.
     #[arg(long)]
-    pub clip_id: Option<String>,
+    pub clip_id: Option<ClipId>,
     /// Scope to every MIDI Clip on one Track; mutually exclusive with --clip-id, and --start and --end are required with this scope.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Half-open selection range start as an arrangement-absolute musical position in bar:beat or bar:beat+fraction notation; selects Notes whose start lies in the range; must be provided together with --end, and both are required with --track-id.
     #[arg(long)]
     pub start: Option<String>,
@@ -1416,7 +1417,7 @@ pub struct MusicalRegionIdArgs {
 pub struct MidiNoteUpdatesArgs {
     /// Id of the MIDI Clip containing the Notes.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// JSON array of updates; each element is an object with noteId and a patch object of note, startTick, durationTicks, velocity, and channel.
     #[arg(long)]
     pub updates_json: String,
@@ -1426,7 +1427,7 @@ pub struct MidiNoteUpdatesArgs {
 pub struct MidiNoteIdsArgs {
     /// Id of the MIDI Clip containing the Notes.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Comma-separated Note ids; mutually exclusive with --note-ids-json.
     #[arg(long, value_delimiter = ',')]
     pub note_ids: Vec<String>,
@@ -1439,7 +1440,7 @@ pub struct MidiNoteIdsArgs {
 pub struct MidiNoteQuantizeArgs {
     /// Id of the MIDI Clip containing the Notes.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Comma-separated Note ids; mutually exclusive with --note-ids-json.
     #[arg(long, value_delimiter = ',')]
     pub note_ids: Vec<String>,
@@ -1455,7 +1456,7 @@ pub struct MidiNoteQuantizeArgs {
 pub struct MidiNoteTransformArgs {
     /// Id of the MIDI Clip containing the Notes.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Comma-separated Note ids; mutually exclusive with --note-ids-json.
     #[arg(long, value_delimiter = ',')]
     pub note_ids: Vec<String>,
@@ -1476,7 +1477,7 @@ pub struct MidiNoteTransformArgs {
 pub struct MidiNoteDuplicateArgs {
     /// Id of the MIDI Clip containing the Notes.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Comma-separated Note ids; mutually exclusive with --note-ids-json.
     #[arg(long, value_delimiter = ',')]
     pub note_ids: Vec<String>,
@@ -1511,10 +1512,10 @@ pub enum ClipCommand {
 pub struct ClipRemoveArgs {
     /// Comma-separated Audio Clip ids; mutually exclusive with --audio-clip-ids-json.
     #[arg(long, value_delimiter = ',')]
-    pub audio_clip_ids: Vec<String>,
+    pub audio_clip_ids: Vec<ClipId>,
     /// Comma-separated MIDI Clip ids; mutually exclusive with --midi-clip-ids-json.
     #[arg(long, value_delimiter = ',')]
-    pub midi_clip_ids: Vec<String>,
+    pub midi_clip_ids: Vec<ClipId>,
     /// JSON array of Audio Clip ids as an alternative to --audio-clip-ids; the two cannot be combined.
     #[arg(long)]
     pub audio_clip_ids_json: Option<String>,
@@ -1527,10 +1528,10 @@ pub struct ClipRemoveArgs {
 pub struct ClipPasteArgs {
     /// Comma-separated Audio Clip ids to paste; mutually exclusive with --audio-clip-ids-json.
     #[arg(long, value_delimiter = ',')]
-    pub audio_clip_ids: Vec<String>,
+    pub audio_clip_ids: Vec<ClipId>,
     /// Comma-separated MIDI Clip ids to paste; mutually exclusive with --midi-clip-ids-json.
     #[arg(long, value_delimiter = ',')]
-    pub midi_clip_ids: Vec<String>,
+    pub midi_clip_ids: Vec<ClipId>,
     /// JSON array of Audio Clip ids as an alternative to --audio-clip-ids; the two cannot be combined.
     #[arg(long)]
     pub audio_clip_ids_json: Option<String>,
@@ -1664,7 +1665,7 @@ pub struct AutomationEvaluateArgs {
 pub struct AutomationTargetArgs {
     /// Track fader owner.
     #[arg(long, conflicts_with_all = ["bus_id", "master", "send_id", "sidechain_send_id", "device_id"])]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Group or Return fader owner.
     #[arg(long, conflicts_with_all = ["master", "send_id", "sidechain_send_id", "device_id"])]
     pub bus_id: Option<String>,
@@ -1673,13 +1674,13 @@ pub struct AutomationTargetArgs {
     pub master: bool,
     /// Parallel route level.
     #[arg(long, conflicts_with_all = ["device_id", "sidechain_send_id"])]
-    pub send_id: Option<String>,
+    pub send_id: Option<SendId>,
     /// Sidechain route level.
     #[arg(long, conflicts_with_all = ["device_id", "send_id"])]
-    pub sidechain_send_id: Option<String>,
+    pub sidechain_send_id: Option<SidechainSendId>,
     /// VST3 instrument or effect ID.
     #[arg(long, requires = "parameter_id", conflicts_with = "parameter")]
-    pub device_id: Option<String>,
+    pub device_id: Option<DeviceId>,
     /// Stable VST3 parameter ID from device parameter list.
     #[arg(long, requires = "device_id", conflicts_with = "parameter")]
     pub parameter_id: Option<String>,
@@ -1749,7 +1750,7 @@ impl AutomationTargetArgs {
 pub struct AutomationListArgs {
     /// Filter lanes owned by this Track, including its devices, sends, and sidechain sends.
     #[arg(long, conflicts_with_all = ["bus_id", "master"])]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Filter lanes owned by this Group or Return.
     #[arg(long, conflicts_with = "master")]
     pub bus_id: Option<String>,
@@ -1873,7 +1874,7 @@ pub struct ProjectScoreWritePluginStateArgs {
     pub owner: DeviceOwnerArgs,
     /// ID of the device whose state is written.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Path relative to the song folder, such as `states/bass.json`.
     #[arg(long)]
     pub path: String,
@@ -1883,7 +1884,7 @@ pub struct ProjectScoreWritePluginStateArgs {
 pub struct ProjectScoreWriteAudioArgs {
     /// ID of the audio clip whose material is written.
     #[arg(long)]
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Path relative to the song folder, such as `audio/take-03.wav`.
     #[arg(long)]
     pub path: String,
@@ -2123,13 +2124,13 @@ pub enum InstrumentMidiCommand {
     Get {
         /// Instrument Track ID.
         #[arg(long)]
-        track_id: String,
+        track_id: TrackId,
     },
     /// Replace the assigned Instrument's MIDI settings from inline JSON.
     Set {
         /// Instrument Track ID.
         #[arg(long)]
-        track_id: String,
+        track_id: TrackId,
         /// Complete settings object as inline JSON.
         #[arg(long)]
         settings_json: String,
@@ -2167,7 +2168,7 @@ pub struct InstrumentExportArgs {
 pub struct InstrumentApplyArgs {
     /// Id of the Instrument Track that receives the Instrument.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// Instrument id: `builtin:<preset-id>` for a built-in Instrument or `user:<canonical-lowercase-uuid>` for a User Instrument.
     /// Also available as instrument.apply in session apply batches.
     #[arg(long)]
@@ -2179,7 +2180,7 @@ pub struct InstrumentApplyArgs {
 pub struct DeviceOwnerArgs {
     /// Track ID owning the instrument or effect.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Group or Return ID owning the effect.
     #[arg(long)]
     pub bus_id: Option<String>,
@@ -2259,7 +2260,7 @@ pub struct NativeEffectSetArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the native effect device to update.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// JSON object mapping catalog parameter IDs to physical values (number, bool, or discrete label).
     #[arg(long)]
     pub params_json: String,
@@ -2277,7 +2278,7 @@ pub struct EffectRemoveArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the effect device to remove.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
 }
 
 #[derive(Debug, Args)]
@@ -2286,7 +2287,7 @@ pub struct EffectReorderArgs {
     pub owner: DeviceOwnerArgs,
     /// Comma-separated device ids in the desired order; mutually exclusive with --device-ids-json.
     #[arg(long, value_delimiter = ',')]
-    pub device_ids: Vec<String>,
+    pub device_ids: Vec<DeviceId>,
     /// JSON array of device ids in the desired order as an alternative to --device-ids; the two cannot be combined.
     #[arg(long)]
     pub device_ids_json: Option<String>,
@@ -2311,7 +2312,7 @@ pub struct DeviceBypassArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the device to bypass or unbypass.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Bypass state: true bypasses the device, false re-enables it; defaults to false when omitted.
     #[arg(long)]
     pub bypassed: Option<bool>,
@@ -2323,7 +2324,7 @@ pub struct DeviceParameterSetArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the device whose parameter is written.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Zero-based parameter index on the device.
     #[arg(long)]
     pub parameter_index: u32,
@@ -2364,7 +2365,7 @@ pub struct DeviceInspectArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the device to inspect.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
 }
 
 #[derive(Debug, Args)]
@@ -2373,7 +2374,7 @@ pub struct DeviceParameterListArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the device whose parameters are listed.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
 }
 
 #[derive(Debug, Args)]
@@ -2382,7 +2383,7 @@ pub struct DeviceParameterGetArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the device whose parameter is read.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Zero-based parameter index on the device.
     #[arg(long)]
     pub parameter_index: u32,
@@ -2456,7 +2457,7 @@ pub enum LiveMidiCommand {
 pub struct LiveMidiSendArgs {
     /// Id of the Track that receives the live MIDI bytes.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// Comma-separated MIDI status and data bytes, for example 144,60,100 for note-on on channel 1.
     #[arg(long, value_delimiter = ',')]
     pub bytes: Vec<u8>,
@@ -2579,7 +2580,7 @@ pub enum RecordCommand {
 pub struct RecordStartArgs {
     /// Existing recording session id to continue with another take; omit to start a new recording session.
     #[arg(long)]
-    pub recording_session_id: Option<String>,
+    pub recording_session_id: Option<RecordingSessionId>,
 }
 
 #[derive(Debug, Args)]
@@ -2755,7 +2756,7 @@ pub struct PluginRealtimeArgs {
 pub struct PluginPathArgs {
     /// Id of the Track that hosts the plugin device.
     #[arg(long)]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// Filesystem path of the VST3 plugin to load.
     #[arg(
         long,
@@ -2817,7 +2818,7 @@ pub struct PluginDeviceArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the plugin device.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
 }
 
 #[derive(Debug, Args)]
@@ -2826,7 +2827,7 @@ pub struct PluginPresetSetArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the plugin device whose preset is set.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Preset name to activate; mutually exclusive with --preset-index, and exactly one of the two is required.
     #[arg(long)]
     pub preset: Option<String>,
@@ -2841,7 +2842,7 @@ pub struct PluginStateSaveArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the plugin device whose state is saved.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Output path for the pretty-printed state JSON.
     #[arg(long)]
     pub output: PathBuf,
@@ -2853,7 +2854,7 @@ pub struct PluginStateLoadArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the plugin device whose state is replaced.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Path to the state JSON file to load.
     #[arg(long)]
     pub file: PathBuf,
@@ -2865,7 +2866,7 @@ pub struct PluginStateImportArgs {
     pub owner: DeviceOwnerArgs,
     /// Device ID for an effect; omit to select the Track instrument.
     #[arg(long)]
-    pub device_id: Option<String>,
+    pub device_id: Option<DeviceId>,
     /// State JSON previously saved by plugin state save.
     #[arg(long)]
     pub file: PathBuf,
@@ -2877,7 +2878,7 @@ pub struct PluginStateReadArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the plugin device to read.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// ValueTree path such as PROJECT/Slot[1]/Level; omit for the whole state.
     #[arg(long)]
     pub path: Option<String>,
@@ -2895,7 +2896,7 @@ pub struct PluginStatePatchArgs {
     pub owner: DeviceOwnerArgs,
     /// Id of the plugin device to edit.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Property holding the XML edited by --xml-set; omit for an XML component.
     #[arg(long, requires = "xml_set")]
     pub path: Option<String>,
@@ -2951,14 +2952,14 @@ pub struct MissingRelinkArgs {
 pub struct DeviceIdArg {
     /// Id of the plugin device.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
 }
 
 #[derive(Debug, Args)]
 pub struct MissingPluginReplaceArgs {
     /// Id of the missing plugin device to replace.
     #[arg(long)]
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// New filesystem path of the replacement VST3 plugin.
     #[arg(long)]
     pub new_path: String,
@@ -3037,7 +3038,7 @@ pub struct RenderStartArgs {
     pub render_mode: Option<String>,
     /// Render only this Track as a stem instead of the full mix.
     #[arg(long)]
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Copy the completed WAV to this path without replacing an existing file; missing parent directories are created.
     #[arg(long)]
     pub output_path: Option<PathBuf>,
@@ -3053,7 +3054,7 @@ pub struct RenderStemsArgs {
     pub all_tracks: bool,
     /// Comma-separated Track IDs to render; cannot be combined with --all-tracks.
     #[arg(long, value_delimiter = ',')]
-    pub track_ids: Vec<String>,
+    pub track_ids: Vec<TrackId>,
     /// Render range: `entire-arrangement` (default) or `loop-range`; supplying --start and --end switches to a time-selection render.
     #[arg(long, default_value = "entire-arrangement", value_parser = ["entire-arrangement", "loop-range"])]
     pub range: String,
@@ -3100,7 +3101,7 @@ pub struct RenderCaptureArgs {
     pub wait: bool,
     /// Track output to capture; may be repeated.
     #[arg(long)]
-    pub track_id: Vec<String>,
+    pub track_id: Vec<TrackId>,
     /// Group or Return output to capture; may be repeated.
     #[arg(long)]
     pub bus_id: Vec<String>,
@@ -4301,7 +4302,11 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                         } else if let Some(id) =
                             source.strip_prefix("track:").filter(|id| !id.is_empty())
                         {
-                            Ok(LevelSource::Track { id: id.into() })
+                            Ok(LevelSource::Track {
+                                id: id
+                                    .parse()
+                                    .map_err(|error: riffra_core::DomainError| error.to_string())?,
+                            })
                         } else if let Some(id) =
                             source.strip_prefix("bus:").filter(|id| !id.is_empty())
                         {
@@ -4633,6 +4638,11 @@ fn render_remix(args: RenderRemixArgs) -> Result<ControlCommand, RequestError> {
         let (track_id, value) = entry
             .rsplit_once('=')
             .ok_or_else(|| format!("{flag} expects TRACK_ID=VALUE, got {entry}"))?;
+        let track_id: TrackId = track_id
+            .parse()
+            .map_err(|error: riffra_core::DomainError| {
+                format!("{flag} track id is invalid: {error}")
+            })?;
         let value = value
             .parse::<f64>()
             .map_err(|_| format!("{flag} value is not a number: {entry}"))?;
@@ -4640,7 +4650,7 @@ fn render_remix(args: RenderRemixArgs) -> Result<ControlCommand, RequestError> {
             Some(index) => index,
             None => {
                 tracks.push(RemixTrackChange {
-                    track_id: track_id.to_owned(),
+                    track_id,
                     gain_db: 0.0,
                     pan: None,
                 });
@@ -4956,7 +4966,11 @@ fn phrase_input(
     ))
 }
 
-fn id_list(ids: Vec<String>, encoded: Option<String>, flag: &str) -> Result<Vec<String>, String> {
+fn id_list<T: DeserializeOwned>(
+    ids: Vec<T>,
+    encoded: Option<String>,
+    flag: &str,
+) -> Result<Vec<T>, String> {
     let Some(encoded) = encoded else {
         return Ok(ids);
     };
@@ -4964,7 +4978,7 @@ fn id_list(ids: Vec<String>, encoded: Option<String>, flag: &str) -> Result<Vec<
         return Err(format!("--{flag} and --{flag}-json cannot be combined"));
     }
     let encoded = quoted_input(&format!("{flag}-json"), &encoded)?;
-    serde_json::from_str::<Vec<String>>(&encoded)
+    serde_json::from_str::<Vec<T>>(&encoded)
         .map_err(|error| format!("--{flag}-json is invalid JSON: {error}"))
 }
 

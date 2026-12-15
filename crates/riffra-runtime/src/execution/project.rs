@@ -34,7 +34,7 @@ pub(crate) fn project_graph(
     let mut diagnostics = ProjectionDiagnostics::default();
     for clip in &arrangement.audio_clips {
         if !resources.audio_paths.contains_key(&clip.asset_id) {
-            diagnostics.unavailable_clip_ids.push(clip.id.clone());
+            diagnostics.unavailable_clip_ids.push(clip.id.to_string());
         }
     }
     let mut audio_clips_by_track: HashMap<&str, Vec<&riffra_core::AudioClip>> = HashMap::new();
@@ -71,7 +71,7 @@ pub(crate) fn project_graph(
                 .filter_map(|clip| {
                     let path = resources.audio_paths.get(&clip.asset_id)?;
                     Some(GraphAudioClip {
-                        id: clip.id.clone(),
+                        id: clip.id.to_string(),
                         path: path.to_string_lossy().into_owned(),
                         source_sample_rate: clip.source_sample_rate,
                         source_start_frame: clip.source_range.start,
@@ -111,7 +111,7 @@ pub(crate) fn project_graph(
                 .flatten()
                 .map(|clip| GraphMidiClip {
                     instrument_control_events: clip.instrument_control_events.clone(),
-                    id: clip.id.clone(),
+                    id: clip.id.to_string(),
                     start_tick: clip.start_tick.0,
                     duration_ticks: clip.duration_ticks,
                     loop_enabled: clip.loop_enabled,
@@ -155,12 +155,16 @@ pub(crate) fn project_graph(
                 // must not reach the engine, whose graph validation requires
                 // the pair to stay consistent.
                 external_audio_source_track_ids: if instrument.is_some() {
-                    track.external_audio_source_track_ids.clone()
+                    track
+                        .external_audio_source_track_ids
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect()
                 } else {
                     Vec::new()
                 },
                 output_bus_id: track.output_bus_id.clone(),
-                id: track.id.clone(),
+                id: track.id.to_string(),
                 kind: match track.kind {
                     TrackKind::Audio => GraphTrackKind::Audio,
                     TrackKind::Instrument => GraphTrackKind::Instrument,
@@ -308,7 +312,7 @@ fn project_instrument(
         TrackInstrumentSource::Vst3(plugin) => {
             plugin_state(&instrument.id, plugin, resources, diagnostics).map(|state| {
                 GraphInstrument::Vst3 {
-                    id: instrument.id.clone(),
+                    id: instrument.id.to_string(),
                     path: plugin.path.clone(),
                     state,
                     midi: instrument.midi.clone(),
@@ -323,20 +327,22 @@ fn project_instrument(
             .built_in_base_dirs
             .get(preset_id)
             .map(|base_dir| GraphInstrument::Internal {
-                id: instrument.id.clone(),
+                id: instrument.id.to_string(),
                 definition_json: definition_json.clone(),
                 definition_base_dir: base_dir.to_string_lossy().into_owned(),
                 midi: instrument.midi.clone(),
             })
             .or_else(|| {
-                diagnostics.missing_device_ids.push(instrument.id.clone());
+                diagnostics
+                    .missing_device_ids
+                    .push(instrument.id.to_string());
                 None
             }),
         TrackInstrumentSource::Internal {
             definition_json,
             resource: InternalInstrumentResource::UserSnapshot { snapshot_id, .. },
         } => Some(GraphInstrument::Internal {
-            id: instrument.id.clone(),
+            id: instrument.id.to_string(),
             definition_json: definition_json.clone(),
             definition_base_dir: resources
                 .data_root
@@ -367,7 +373,7 @@ pub(super) fn project_effects(
         .filter_map(|device| match &device.source {
             riffra_core::EffectDeviceSource::Internal(internal) => {
                 Some(GraphEffectDevice::Internal {
-                    id: device.id.clone(),
+                    id: device.id.to_string(),
                     effect_type: internal.effect_type,
                     bypassed: device.bypassed,
                     parameter_values: internal.projection_values(),
@@ -377,7 +383,7 @@ pub(super) fn project_effects(
                 let mut state = plugin_state(&device.id, plugin, resources, diagnostics)?;
                 state.bypassed = device.bypassed;
                 Some(GraphEffectDevice::Vst3 {
-                    id: device.id.clone(),
+                    id: device.id.to_string(),
                     path: plugin.path.clone(),
                     state,
                 })
@@ -401,7 +407,7 @@ fn monitors_audio_input(kind: TrackKind, work: &TrackWork) -> bool {
 /// installed is recorded as a missing device; a disabled placeholder is
 /// skipped.
 fn plugin_state(
-    device_id: &str,
+    device_id: &riffra_core::DeviceId,
     plugin: &Vst3Plugin,
     resources: &ResolvedResources,
     diagnostics: &mut ProjectionDiagnostics,
@@ -416,16 +422,16 @@ fn plugin_state(
     {
         diagnostics
             .quarantined_device_ids
-            .push(device_id.to_owned());
+            .push(device_id.to_string());
         tracing::warn!(
-            device_id,
+            device_id = %device_id,
             plugin_path = %plugin.path,
             "a plugin that crashed the audio engine is bypassed for this Runtime session"
         );
         return None;
     }
     if !resources.existing_plugin_paths.contains(&plugin.path) {
-        diagnostics.missing_device_ids.push(device_id.to_owned());
+        diagnostics.missing_device_ids.push(device_id.to_string());
         return None;
     }
     Some(GraphPluginState {
@@ -447,7 +453,8 @@ mod tests {
     use std::path::PathBuf;
 
     fn plugin_device(id: &str, name: &str, path: &str, disabled: bool) -> EffectDevice {
-        let mut device = EffectDevice::new(id.into(), name.into(), path.into()).unwrap();
+        let mut device =
+            EffectDevice::new(id.try_into().unwrap(), name.into(), path.into()).unwrap();
         device.as_vst3_mut().unwrap().disabled_placeholder = disabled;
         device
     }
@@ -456,7 +463,7 @@ mod tests {
     fn native_effects_are_projected_even_while_bypassed() {
         // Arrange
         let mut native = EffectDevice::internal(
-            "device:native".into(),
+            "device:native".try_into().unwrap(),
             "Compressor".into(),
             riffra_core::InternalEffect::new(riffra_core::InternalEffectType::Compressor(
                 riffra_core::CompressorMode::Clean,
@@ -536,10 +543,10 @@ mod tests {
         work.metronome_enabled = true;
         work.metronome_sound = riffra_core::MetronomeSound::Wood;
 
-        let mut audio = Track::audio("track:audio".into(), "Audio".into());
+        let mut audio = Track::audio("track:audio".try_into().unwrap(), "Audio".into());
         audio.gain_db = -3.0;
         audio.pan = 0.25;
-        *work.track_mut("track:audio") = TrackWork {
+        *work.track_mut(&"track:audio".try_into().unwrap()) = TrackWork {
             muted: true,
             solo: true,
             armed: true,
@@ -550,8 +557,9 @@ mod tests {
         audio
             .effects
             .push(plugin_device("device:fx", "FX", "fx.vst3", false));
-        let mut instrument = Track::instrument("track:instrument".into(), "Keys".into());
-        *work.track_mut("track:instrument") = TrackWork {
+        let mut instrument =
+            Track::instrument("track:instrument".try_into().unwrap(), "Keys".into());
+        *work.track_mut(&"track:instrument".try_into().unwrap()) = TrackWork {
             muted: true,
             armed: true,
             monitoring: MonitoringState::On,
@@ -565,16 +573,17 @@ mod tests {
         instrument.pan = -0.5;
         instrument.instrument = Some(
             TrackInstrument::vst3(
-                "instrument:vst3".into(),
+                "instrument:vst3".try_into().unwrap(),
                 "VST".into(),
                 "instrument.vst3".into(),
             )
             .unwrap(),
         );
-        let mut built_in = Track::instrument("track:internal".into(), "Internal".into());
+        let mut built_in =
+            Track::instrument("track:internal".try_into().unwrap(), "Internal".into());
         built_in.instrument = Some(
             TrackInstrument::built_in(
-                "instrument:internal".into(),
+                "instrument:internal".try_into().unwrap(),
                 "Internal".into(),
                 "preset".into(),
                 "{\"schemaVersion\":1}".into(),
@@ -604,8 +613,8 @@ mod tests {
             false,
         ));
         session.arrangement.mixer.sends.push(riffra_core::Send {
-            id: "send:audio".into(),
-            track_id: "track:audio".into(),
+            id: "send:audio".try_into().unwrap(),
+            track_id: "track:audio".try_into().unwrap(),
             return_bus_id: "bus:return".into(),
             level_db: -8.0,
             position: riffra_core::SendPosition::PostFader,
@@ -616,9 +625,9 @@ mod tests {
             .mixer
             .sidechain_sends
             .push(riffra_core::SidechainSend {
-                id: "sidechain:audio".into(),
-                source_track_id: "track:audio".into(),
-                target_device_id: "bus:return:fx".into(),
+                id: "sidechain:audio".try_into().unwrap(),
+                source_track_id: "track:audio".try_into().unwrap(),
+                target_device_id: "bus:return:fx".try_into().unwrap(),
                 level_db: -12.0,
                 position: riffra_core::SendPosition::PreFader,
                 enabled: false,
@@ -626,9 +635,9 @@ mod tests {
 
         let audio_asset_id = riffra_core::mint_asset_id();
         let mut audio_clip = AudioClip::full_source(
-            "clip:audio".into(),
+            "clip:audio".try_into().unwrap(),
             "Audio clip".into(),
-            "track:audio".into(),
+            "track:audio".try_into().unwrap(),
             audio_asset_id.clone(),
             riffra_core::TimelineTick(480),
             48_000,
@@ -659,9 +668,9 @@ mod tests {
         session.arrangement.audio_clips.push(audio_clip);
         let mut midi = MidiClip {
             instrument_control_events: Vec::new(),
-            id: "clip:midi".into(),
+            id: "clip:midi".try_into().unwrap(),
             name: "MIDI".into(),
-            track_id: "track:instrument".into(),
+            track_id: "track:instrument".try_into().unwrap(),
             asset_id: None,
             start_tick: riffra_core::TimelineTick(120),
             duration_ticks: 960,
@@ -707,9 +716,9 @@ mod tests {
         session.arrangement.midi_clips.push(midi.clone());
         session.arrangement.automation_lanes = vec![
             AutomationLane {
-                id: "lane:volume".into(),
+                id: "lane:volume".try_into().unwrap(),
                 target: AutomationTarget::TrackMix {
-                    track_id: "track:audio".into(),
+                    track_id: "track:audio".try_into().unwrap(),
                     parameter: TrackMixParameter::Volume,
                 },
                 interpolation: riffra_core::AutomationInterpolation::Linear,
@@ -720,9 +729,9 @@ mod tests {
                 }],
             },
             AutomationLane {
-                id: "lane:pan".into(),
+                id: "lane:pan".try_into().unwrap(),
                 target: AutomationTarget::TrackMix {
-                    track_id: "track:audio".into(),
+                    track_id: "track:audio".try_into().unwrap(),
                     parameter: TrackMixParameter::Pan,
                 },
                 interpolation: riffra_core::AutomationInterpolation::Linear,
@@ -745,19 +754,19 @@ mod tests {
             },
             AutomationTarget::MasterGain,
             AutomationTarget::SendLevel {
-                send_id: "send:audio".into(),
+                send_id: "send:audio".try_into().unwrap(),
             },
             AutomationTarget::SidechainSendLevel {
-                sidechain_send_id: "sidechain:audio".into(),
+                sidechain_send_id: "sidechain:audio".try_into().unwrap(),
             },
             AutomationTarget::DeviceParameter {
-                device_id: "device:master".into(),
+                device_id: "device:master".try_into().unwrap(),
                 parameter_id: "stable-gain".into(),
             },
         ];
         for (index, target) in targets.iter().enumerate() {
             session.arrangement.automation_lanes.push(AutomationLane {
-                id: format!("lane:{index}"),
+                id: format!("lane:{index}").try_into().unwrap(),
                 target: target.clone(),
                 interpolation: riffra_core::AutomationInterpolation::Step,
                 points: vec![AutomationPoint {
@@ -776,7 +785,7 @@ mod tests {
         );
         let first = project_graph(&session, &work, &projection_resources);
         session.arrangement.tracks[0].name = "Renamed".into();
-        work.track_mut("track:audio").color = Some("#123456".into());
+        work.track_mut(&"track:audio".try_into().unwrap()).color = Some("#123456".into());
         midi.name = "Renamed MIDI".into();
         midi.notes[0].id = "note:changed".into();
         session.arrangement.midi_clips[0] = midi;
@@ -946,7 +955,8 @@ mod tests {
 
         for (label, missing_device, expected_id) in cases {
             let mut session = CreativeSession::new(1);
-            let mut track = Track::instrument("track:instrument".into(), "Keys".into());
+            let mut track =
+                Track::instrument("track:instrument".try_into().unwrap(), "Keys".into());
             match missing_device {
                 MissingDevice::Plugin => track.effects.push(plugin_device(
                     "device:missing",
@@ -957,7 +967,7 @@ mod tests {
                 MissingDevice::Vst3Instrument => {
                     track.instrument = Some(
                         TrackInstrument::vst3(
-                            "instrument:missing-vst".into(),
+                            "instrument:missing-vst".try_into().unwrap(),
                             "Missing VST".into(),
                             "missing-instrument.vst3".into(),
                         )
@@ -967,7 +977,7 @@ mod tests {
                 MissingDevice::BuiltInPreset => {
                     track.instrument = Some(
                         TrackInstrument::built_in(
-                            "instrument:missing-preset".into(),
+                            "instrument:missing-preset".try_into().unwrap(),
                             "Missing preset".into(),
                             "not-resolved".into(),
                             "{}".into(),
@@ -985,19 +995,21 @@ mod tests {
             session.arrangement.tracks.push(track);
             let asset_id = riffra_core::mint_asset_id();
             session.arrangement.audio_clips.push(AudioClip::full_source(
-                "clip:missing".into(),
+                "clip:missing".try_into().unwrap(),
                 "Missing".into(),
-                "track:instrument".into(),
+                "track:instrument".try_into().unwrap(),
                 asset_id,
                 riffra_core::TimelineTick(0),
                 48_000,
                 48_000,
             ));
-            let mut disabled_vst =
-                Track::instrument("track:disabled-vst".into(), "Disabled VST".into());
+            let mut disabled_vst = Track::instrument(
+                "track:disabled-vst".try_into().unwrap(),
+                "Disabled VST".into(),
+            );
             disabled_vst.instrument = Some(
                 TrackInstrument::vst3(
-                    "instrument:disabled".into(),
+                    "instrument:disabled".try_into().unwrap(),
                     "Disabled".into(),
                     "absent.vst3".into(),
                 )
@@ -1032,10 +1044,10 @@ mod tests {
         // Arrange: a canonical Track holds a crashed effect next to a healthy
         // instrument. Quarantine is runtime-only and must not edit the Session.
         let mut session = CreativeSession::new(1);
-        let mut track = Track::instrument("track:keys".into(), "Keys".into());
+        let mut track = Track::instrument("track:keys".try_into().unwrap(), "Keys".into());
         track.instrument = Some(
             TrackInstrument::vst3(
-                "instrument:keys".into(),
+                "instrument:keys".try_into().unwrap(),
                 "Keys".into(),
                 "instrument.vst3".into(),
             )
@@ -1065,11 +1077,11 @@ mod tests {
     fn excludes_sidechain_routes_to_missing_effects_and_their_automation() {
         // Arrange
         let mut session = CreativeSession::new(1);
-        session
-            .arrangement
-            .tracks
-            .push(Track::audio("track:source".into(), "Source".into()));
-        let mut target = Track::audio("track:target".into(), "Target".into());
+        session.arrangement.tracks.push(Track::audio(
+            "track:source".try_into().unwrap(),
+            "Source".into(),
+        ));
+        let mut target = Track::audio("track:target".try_into().unwrap(), "Target".into());
         target.effects.push(plugin_device(
             "device:missing",
             "Missing",
@@ -1085,17 +1097,17 @@ mod tests {
         session.arrangement.tracks.push(target);
         session.arrangement.mixer.sidechain_sends = vec![
             riffra_core::SidechainSend {
-                id: "sidechain:missing".into(),
-                source_track_id: "track:source".into(),
-                target_device_id: "device:missing".into(),
+                id: "sidechain:missing".try_into().unwrap(),
+                source_track_id: "track:source".try_into().unwrap(),
+                target_device_id: "device:missing".try_into().unwrap(),
                 level_db: -6.0,
                 position: riffra_core::SendPosition::PostFader,
                 enabled: true,
             },
             riffra_core::SidechainSend {
-                id: "sidechain:available".into(),
-                source_track_id: "track:source".into(),
-                target_device_id: "device:available".into(),
+                id: "sidechain:available".try_into().unwrap(),
+                source_track_id: "track:source".try_into().unwrap(),
+                target_device_id: "device:available".try_into().unwrap(),
                 level_db: -6.0,
                 position: riffra_core::SendPosition::PostFader,
                 enabled: true,
@@ -1104,9 +1116,9 @@ mod tests {
         session.arrangement.automation_lanes = ["sidechain:missing", "sidechain:available"]
             .into_iter()
             .map(|sidechain_send_id| AutomationLane {
-                id: format!("lane:{sidechain_send_id}"),
+                id: format!("lane:{sidechain_send_id}").try_into().unwrap(),
                 target: AutomationTarget::SidechainSendLevel {
-                    sidechain_send_id: sidechain_send_id.into(),
+                    sidechain_send_id: sidechain_send_id.try_into().unwrap(),
                 },
                 interpolation: riffra_core::AutomationInterpolation::Linear,
                 points: vec![AutomationPoint {
@@ -1131,7 +1143,7 @@ mod tests {
         assert_eq!(
             graph.automation[0].target,
             AutomationTarget::SidechainSendLevel {
-                sidechain_send_id: "sidechain:available".into()
+                sidechain_send_id: "sidechain:available".try_into().unwrap()
             }
         );
     }
@@ -1140,26 +1152,29 @@ mod tests {
     fn omits_bypassed_devices_and_routes_that_feed_them() {
         // Arrange
         let mut session = CreativeSession::new(1);
-        session
-            .arrangement
-            .tracks
-            .push(Track::audio("track:source".into(), "Source".into()));
+        session.arrangement.tracks.push(Track::audio(
+            "track:source".try_into().unwrap(),
+            "Source".into(),
+        ));
 
-        let mut bypassed_instrument_track = Track::instrument("track:keys".into(), "Keys".into());
+        let mut bypassed_instrument_track =
+            Track::instrument("track:keys".try_into().unwrap(), "Keys".into());
         let mut bypassed_vst3 = TrackInstrument::vst3(
-            "instrument:vst3".into(),
+            "instrument:vst3".try_into().unwrap(),
             "VST".into(),
             "instrument.vst3".into(),
         )
         .unwrap();
         bypassed_vst3.bypassed = true;
         bypassed_instrument_track.instrument = Some(bypassed_vst3);
-        bypassed_instrument_track.external_audio_source_track_ids = vec!["track:source".into()];
+        bypassed_instrument_track.external_audio_source_track_ids =
+            vec!["track:source".try_into().unwrap()];
         session.arrangement.tracks.push(bypassed_instrument_track);
 
-        let mut bypassed_internal_track = Track::instrument("track:drums".into(), "Drums".into());
+        let mut bypassed_internal_track =
+            Track::instrument("track:drums".try_into().unwrap(), "Drums".into());
         let mut bypassed_internal = TrackInstrument::built_in(
-            "instrument:internal".into(),
+            "instrument:internal".try_into().unwrap(),
             "Internal".into(),
             "preset".into(),
             "{\"schemaVersion\":1}".into(),
@@ -1169,7 +1184,7 @@ mod tests {
         bypassed_internal_track.instrument = Some(bypassed_internal);
         session.arrangement.tracks.push(bypassed_internal_track);
 
-        let mut target = Track::audio("track:target".into(), "Target".into());
+        let mut target = Track::audio("track:target".try_into().unwrap(), "Target".into());
         let mut bypassed_effect = plugin_device("device:bypassed", "Bypassed", "fx.vst3", false);
         bypassed_effect.bypassed = true;
         target.effects.push(bypassed_effect);
@@ -1187,9 +1202,9 @@ mod tests {
         ]
         .into_iter()
         .map(|(id, target_device_id)| riffra_core::SidechainSend {
-            id: id.into(),
-            source_track_id: "track:source".into(),
-            target_device_id: target_device_id.into(),
+            id: id.try_into().unwrap(),
+            source_track_id: "track:source".try_into().unwrap(),
+            target_device_id: target_device_id.try_into().unwrap(),
             level_db: -6.0,
             position: riffra_core::SendPosition::PostFader,
             enabled: true,
@@ -1199,28 +1214,28 @@ mod tests {
             (
                 "lane:bypassed-instrument",
                 AutomationTarget::DeviceParameter {
-                    device_id: "instrument:vst3".into(),
+                    device_id: "instrument:vst3".try_into().unwrap(),
                     parameter_id: "Gain".into(),
                 },
             ),
             (
                 "lane:bypassed-effect",
                 AutomationTarget::DeviceParameter {
-                    device_id: "device:bypassed".into(),
+                    device_id: "device:bypassed".try_into().unwrap(),
                     parameter_id: "Threshold".into(),
                 },
             ),
             (
                 "lane:available",
                 AutomationTarget::DeviceParameter {
-                    device_id: "device:available".into(),
+                    device_id: "device:available".try_into().unwrap(),
                     parameter_id: "Threshold".into(),
                 },
             ),
         ]
         .into_iter()
         .map(|(id, target)| AutomationLane {
-            id: id.into(),
+            id: id.try_into().unwrap(),
             target,
             interpolation: riffra_core::AutomationInterpolation::Linear,
             points: vec![AutomationPoint {

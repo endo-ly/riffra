@@ -123,9 +123,9 @@ mod tests {
     }
 
     fn track(score_instrument: &str) -> Track {
-        let mut track = Track::instrument("track".into(), "Track".into());
+        let mut track = Track::instrument("track".try_into().unwrap(), "Track".into());
         let mut instrument = TrackInstrument::built_in(
-            "device:instrument".into(),
+            "device:instrument".try_into().unwrap(),
             "Kit".into(),
             "01-kit".into(),
             "{}".into(),

@@ -1,6 +1,9 @@
 //! Parameters for canonical Mixer, Bus, Track output, and Send controls.
 
-use riffra_core::{MixBusKind, MixBusPatch, SendPatch, SendPosition, SidechainSendPatch};
+use riffra_core::{
+    DeviceId, MixBusKind, MixBusPatch, SendId, SendPatch, SendPosition, SidechainSendId,
+    SidechainSendPatch, TrackId,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -31,7 +34,7 @@ pub struct MixBusUpdateParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackOutputParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub bus_id: Option<String>,
 }
 
@@ -39,7 +42,7 @@ pub struct TrackOutputParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SendAddParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub return_bus_id: String,
     pub level_db: f64,
     #[serde(default)]
@@ -50,14 +53,14 @@ pub struct SendAddParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SendIdParams {
-    pub send_id: String,
+    pub send_id: SendId,
 }
 
 /// Changes a Send's destination and controls.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SendUpdateParams {
-    pub send_id: String,
+    pub send_id: SendId,
     pub patch: SendPatch,
 }
 
@@ -65,8 +68,8 @@ pub struct SendUpdateParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SidechainSendAddParams {
-    pub source_track_id: String,
-    pub target_device_id: String,
+    pub source_track_id: TrackId,
+    pub target_device_id: DeviceId,
     pub level_db: f64,
     #[serde(default)]
     pub position: SendPosition,
@@ -76,13 +79,13 @@ pub struct SidechainSendAddParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SidechainSendIdParams {
-    pub sidechain_send_id: String,
+    pub sidechain_send_id: SidechainSendId,
 }
 
 /// Changes a sidechain route's destination and controls.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SidechainSendUpdateParams {
-    pub sidechain_send_id: String,
+    pub sidechain_send_id: SidechainSendId,
     pub patch: SidechainSendPatch,
 }

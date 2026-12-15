@@ -1,6 +1,8 @@
 //! Track device and plugin runtime adapters.
 
 use super::*;
+use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
+use riffra_core::{DeviceId, TrackId};
 
 /// Rejects operations that need a resident plugin instance for a device that
 /// is bypassed. Bypassed devices hold no instance in the audio engine.
@@ -9,7 +11,7 @@ pub(crate) const BYPASSED_DEVICE_MESSAGE: &str =
 
 fn plugin_device_role(
     session: &riffra_core::CreativeSession,
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> Option<crate::api::output::PluginRole> {
     session
         .arrangement
@@ -19,7 +21,7 @@ fn plugin_device_role(
             if track
                 .instrument
                 .as_ref()
-                .is_some_and(|instrument| instrument.id == device_id)
+                .is_some_and(|instrument| &instrument.id == device_id)
             {
                 return Some(crate::api::output::PluginRole::Instrument);
             }
@@ -27,7 +29,7 @@ fn plugin_device_role(
             track
                 .effects
                 .iter()
-                .any(|device| device.id == device_id)
+                .any(|device| &device.id == device_id)
                 .then_some(crate::api::output::PluginRole::Effect)
         })
         .or_else(|| {
@@ -38,7 +40,7 @@ fn plugin_device_role(
                 .iter()
                 .flat_map(|bus| &bus.effects)
                 .chain(&session.arrangement.mixer.master_effects)
-                .any(|effect| effect.id == device_id)
+                .any(|effect| &effect.id == device_id)
                 .then_some(crate::api::output::PluginRole::Effect)
         })
 }
@@ -65,7 +67,7 @@ fn repair_previous_arrangement<D: RuntimeDriver>(
 pub(super) fn commit_device_arrangement_with_created_ids<D: RuntimeDriver>(
     context: &mut SessionContext<'_, D>,
     prepared: riffra_core::PreparedSession,
-    created_entity_ids: std::collections::BTreeMap<String, Vec<String>>,
+    created_entity_ids: CreatedEntityIds,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     if !context.safe_mode
         && let Err(error) = prepare_arrangement_candidate(
@@ -121,7 +123,7 @@ fn repair_candidate_error<D: RuntimeDriver>(
 
 pub fn set_track_audio_input(
     context: &mut SessionContext<'_>,
-    track_id: &str,
+    track_id: &TrackId,
     channel_index: Option<u32>,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.set_track_audio_input(track_id, channel_index))?;
@@ -130,7 +132,7 @@ pub fn set_track_audio_input(
 
 pub fn set_track_midi_input(
     context: &mut SessionContext<'_>,
-    track_id: &str,
+    track_id: &TrackId,
     route: MidiInputRoute,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.set_track_midi_input(track_id, route))?;
@@ -139,7 +141,7 @@ pub fn set_track_midi_input(
 
 pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
     context: &mut SessionContext<'_, D>,
-    track_id: &str,
+    track_id: &TrackId,
     path: &str,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     if context.safe_mode {
@@ -157,11 +159,15 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
         .arrangement
         .tracks
         .iter()
-        .find(|track| track.id == track_id)
+        .find(|track| track.id == *track_id)
         .and_then(|track| track.instrument.as_ref())
         .map(|instrument| instrument.id.clone());
     let creates_device = existing_id.is_none();
-    let id = existing_id.unwrap_or_else(|| format!("device:instrument:{track_id}"));
+    let id = match existing_id {
+        Some(id) => id,
+        None => DeviceId::new(format!("device:instrument:{track_id}"))
+            .map_err(|error| AdapterError::command(error.to_string()))?,
+    };
     let instrument = riffra_core::TrackInstrument::vst3(
         id.clone(),
         name,
@@ -174,7 +180,7 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
         .prepare_track_instrument(track_id, instrument)
         .map_err(AdapterError::from)?;
     let created_entity_ids = if creates_device {
-        std::collections::BTreeMap::from([("devices".into(), vec![id])])
+        CreatedEntityIds::from([(CreatedEntityKind::Devices, vec![id.to_string()])])
     } else {
         Default::default()
     };
@@ -183,7 +189,7 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
 
 pub fn clear_track_instrument(
     context: &mut SessionContext<'_>,
-    track_id: &str,
+    track_id: &TrackId,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.set_track_instrument(track_id, None))?;
     Ok(committed.0)
@@ -212,7 +218,7 @@ pub(crate) fn add_effect(
     commit_device_arrangement_with_created_ids(
         context,
         prepared,
-        std::collections::BTreeMap::from([(String::from("devices"), vec![device_id])]),
+        CreatedEntityIds::from([(CreatedEntityKind::Devices, vec![device_id.to_string()])]),
     )
 }
 
@@ -230,7 +236,7 @@ pub(crate) fn add_internal_effect(
     commit_device_arrangement_with_created_ids(
         context,
         prepared,
-        std::collections::BTreeMap::from([(String::from("devices"), vec![device_id])]),
+        CreatedEntityIds::from([(CreatedEntityKind::Devices, vec![device_id.to_string()])]),
     )
 }
 
@@ -252,7 +258,7 @@ pub(crate) fn set_internal_effect(
 pub fn remove_effect(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.remove_effect(owner, device_id))?;
     Ok(committed.0)
@@ -261,7 +267,7 @@ pub fn remove_effect(
 pub fn reorder_effects(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
-    ordered_device_ids: &[String],
+    ordered_device_ids: &[DeviceId],
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let committed =
         context.commit(|mut app| app.reorder_effects(owner, ordered_device_ids.to_owned()))?;
@@ -271,7 +277,7 @@ pub fn reorder_effects(
 pub fn set_device_bypassed(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &DeviceId,
     bypassed: bool,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let session = current_session(context)?;
@@ -334,7 +340,7 @@ fn wait_for_device_projection<D: RuntimeDriver>(
 pub fn set_device_parameter(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &DeviceId,
     parameter_index: u32,
     value: Option<f32>,
     display: Option<String>,
@@ -448,7 +454,7 @@ pub fn set_device_parameter(
 fn set_internal_device_parameter(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &DeviceId,
     effect: &riffra_core::InternalEffect,
     parameter_index: u32,
     value: Option<f32>,
@@ -521,7 +527,7 @@ fn parameter_changes(
 pub fn open_plugin_editor(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
-    device_id: &str,
+    device_id: &DeviceId,
     window_anchor: Option<crate::api::params::EditorWindowAnchor>,
 ) -> Result<(), AdapterError> {
     let session = current_session(context)?;
@@ -593,7 +599,7 @@ pub fn relink_missing_dependency(
 /// canonical commit.
 pub fn disable_missing_plugin(
     context: &mut SessionContext<'_>,
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.disable_missing_plugin(device_id))?;
     Ok(committed.0)
@@ -603,7 +609,7 @@ pub fn disable_missing_plugin(
 /// remain stable while the plugin binary and plugin state are refreshed.
 pub(crate) fn replace_missing_track_plugin(
     context: &mut SessionContext<'_>,
-    device_id: &str,
+    device_id: &DeviceId,
     new_path: &str,
 ) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
     let path = Path::new(new_path.trim());
@@ -756,10 +762,10 @@ mod tests {
 
     fn plugin_base_session() -> CreativeSession {
         let mut session = CreativeSession::new(1);
-        session
-            .arrangement
-            .tracks
-            .push(Track::audio("track:plugin".into(), "Plugin Track".into()));
+        session.arrangement.tracks.push(Track::audio(
+            "track:plugin".try_into().unwrap(),
+            "Plugin Track".into(),
+        ));
         session
     }
 
@@ -811,7 +817,7 @@ mod tests {
             .application(&context.storage, context.source.clone())
             .prepare_effect_with_created_id(
                 &riffra_core::EffectOwner::Track {
-                    id: "track:plugin".to_owned(),
+                    id: "track:plugin".try_into().unwrap(),
                 },
                 "Candidate".into(),
                 r"C:\plugins\Candidate.vst3".into(),
@@ -969,10 +975,10 @@ mod tests {
             riffra_host::now_ms()
         ));
         let mut session = CreativeSession::new(1);
-        let mut track = Track::audio("track:guitar".into(), "Guitar".into());
+        let mut track = Track::audio("track:guitar".try_into().unwrap(), "Guitar".into());
         track.effects.push(
             EffectDevice::new(
-                "device:amp".into(),
+                "device:amp".try_into().unwrap(),
                 "Amp".into(),
                 r"C:\plugins\Amp.vst3".into(),
             )
@@ -989,12 +995,17 @@ mod tests {
             effects: vec![],
         };
         bus.effects.push(
-            EffectDevice::new("device:bus".into(), "Bus Effect".into(), "Bus.vst3".into()).unwrap(),
+            EffectDevice::new(
+                "device:bus".try_into().unwrap(),
+                "Bus Effect".into(),
+                "Bus.vst3".into(),
+            )
+            .unwrap(),
         );
         session.arrangement.mixer.buses.push(bus);
         session.arrangement.mixer.master_effects.push(
             EffectDevice::new(
-                "device:master".into(),
+                "device:master".try_into().unwrap(),
                 "Master Effect".into(),
                 "Master.vst3".into(),
             )
@@ -1006,9 +1017,9 @@ mod tests {
             .commit(|mut app| {
                 app.persist_plugin_state(
                     &riffra_core::EffectOwner::Track {
-                        id: ("track:guitar").to_owned(),
+                        id: "track:guitar".try_into().unwrap(),
                     },
-                    "device:amp",
+                    &"device:amp".try_into().unwrap(),
                     vec![0.25, 0.75],
                     Some("opaque-state".into()),
                     true,
@@ -1037,7 +1048,7 @@ mod tests {
                 .commit(|mut app| {
                     app.persist_plugin_state(
                         &owner,
-                        id,
+                        &id.try_into().unwrap(),
                         vec![0.25, 0.75],
                         Some("opaque-state".into()),
                         true,
@@ -1074,9 +1085,9 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         let mut session = CreativeSession::new(1);
-        let mut track = Track::audio("track:guitar".into(), "Guitar".into());
+        let mut track = Track::audio("track:guitar".try_into().unwrap(), "Guitar".into());
         let mut device = EffectDevice::new(
-            "device:amp".into(),
+            "device:amp".try_into().unwrap(),
             "Amp".into(),
             r"C:\plugins\Amp.vst3".into(),
         )
@@ -1090,19 +1101,31 @@ mod tests {
         let runtime = crate::RuntimeReconciler::new(Arc::new(audio.clone())).unwrap();
         let core = project(&root, session);
         let owner = riffra_core::EffectOwner::Track {
-            id: "track:guitar".to_owned(),
+            id: "track:guitar".try_into().unwrap(),
         };
 
         // Act / Assert: waking the bypassed device needs no live command.
         let mut context = candidate_context(&root, &runtime, &audio, &core);
-        let mutation = set_device_bypassed(&mut context, &owner, "device:amp", false).unwrap();
+        let mutation = set_device_bypassed(
+            &mut context,
+            &owner,
+            &"device:amp".try_into().unwrap(),
+            false,
+        )
+        .unwrap();
         assert!(!mutation.canonical.session.arrangement.tracks[0].effects[0].bypassed);
         drop(context);
 
         // Turning bypass on keeps the live pre-mute, which the offline
         // supervisor cannot deliver; the canonical state stays untouched.
         let mut context = candidate_context(&root, &runtime, &audio, &core);
-        let error = set_device_bypassed(&mut context, &owner, "device:amp", true).unwrap_err();
+        let error = set_device_bypassed(
+            &mut context,
+            &owner,
+            &"device:amp".try_into().unwrap(),
+            true,
+        )
+        .unwrap_err();
         assert!(matches!(error, AdapterError::Native(_)));
         assert!(!core.read().canonical.clone().session.arrangement.tracks[0].effects[0].bypassed);
         drop(context);

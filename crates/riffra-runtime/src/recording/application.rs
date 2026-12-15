@@ -42,10 +42,10 @@ use crate::model::RecordingFinalized;
 use crate::recording::materialize;
 use crate::runtime::RuntimeReconciler;
 use riffra_core::{
-    AssetId, AssetKind, AudioClip, AudioTakeVariant, CommitSource, CreativeSession, MidiClip,
-    Origin, Provenance, ProvenanceOperation, RecordingPassRecord, RecordingSessionRecord,
-    RecordingSessionTrackSlot, RecordingTakeRecord, TakeAudioSource, TimelineTick, TrackKind,
-    WorkState,
+    AssetId, AssetKind, AudioClip, AudioTakeVariant, ClipId, CommitSource, CreativeSession,
+    MidiClip, Origin, Provenance, ProvenanceOperation, RecordingPassRecord, RecordingSessionId,
+    RecordingSessionRecord, RecordingSessionTrackSlot, RecordingTakeRecord, TakeAudioSource,
+    TakeId, TimelineTick, TrackId, TrackKind, WorkState,
 };
 
 #[cfg(test)]
@@ -79,14 +79,14 @@ pub fn start_recording(context: &RecordingContext) -> Result<AudioStatus, String
 /// explicitly requested another take.
 pub fn record_another_take(
     context: &RecordingContext,
-    recording_session_id: &str,
+    recording_session_id: &RecordingSessionId,
 ) -> Result<AudioStatus, String> {
     start_recording_in_session(context, Some(recording_session_id))
 }
 
 fn start_recording_in_session(
     context: &RecordingContext,
-    recording_session_id: Option<&str>,
+    recording_session_id: Option<&RecordingSessionId>,
 ) -> Result<AudioStatus, String> {
     if context.safe_mode {
         return Err(
@@ -116,7 +116,7 @@ fn start_recording_in_session(
             .arrangement
             .recording_sessions
             .iter()
-            .any(|recording| recording.id == recording_session_id)
+            .any(|recording| recording.id == *recording_session_id)
     {
         return Err(format!(
             "Recording Session is not registered: {recording_session_id}"
@@ -170,7 +170,7 @@ fn build_startup_capture(
     session: &CreativeSession,
     work: &WorkState,
     status: &AudioStatus,
-    recording_session_id: Option<&str>,
+    recording_session_id: Option<&RecordingSessionId>,
 ) -> RecordingCapture {
     let mut capture = RecordingCapture::start(
         format!("capture:{}", directory.to_string_lossy()),
@@ -214,7 +214,7 @@ fn build_startup_capture(
         .map(|track| track.id.clone())
         .collect();
     capture.loop_recording = work.loop_range.enabled;
-    capture.recording_session_id = recording_session_id.map(str::to_owned);
+    capture.recording_session_id = recording_session_id.cloned();
     capture.source = Some("raw DI + processed safety path".into());
     capture
 }
@@ -360,7 +360,7 @@ fn recording_stop_result(
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeArrangeTrack {
-    track_id: String,
+    track_id: TrackId,
     kind: String,
     #[serde(default)]
     plugin_latency_samples: u64,
@@ -417,7 +417,7 @@ struct NativeArrangeManifest {
 
 #[derive(Clone)]
 struct RegisteredTrackOutput {
-    track_id: String,
+    track_id: TrackId,
     kind: String,
     raw_asset_id: Option<AssetId>,
     processed_asset_id: Option<AssetId>,
@@ -619,7 +619,7 @@ struct PreparedArrangeFinalization {
     base_session: CreativeSession,
     timebase: riffra_core::ProjectTimebase,
     effective_start_tick: u64,
-    recording_id: String,
+    recording_id: RecordingSessionId,
     capture_id: String,
 }
 
@@ -657,11 +657,17 @@ fn prepare_arrange_finalization(
     let listed = crate::recording::list(&context.data_root, None)?
         .into_iter()
         .find(|recording| recording.path == directory.to_string_lossy());
-    let recording_id = listed
+    let recording_id = match listed
         .as_ref()
         .and_then(|recording| recording.capture.as_ref())
         .and_then(|capture| capture.recording_session_id.clone())
-        .unwrap_or_else(|| format!("recording-session:{}", directory.to_string_lossy()));
+    {
+        Some(id) => id,
+        None => {
+            RecordingSessionId::new(format!("recording-session:{}", directory.to_string_lossy()))
+                .map_err(|error| error.to_string())?
+        }
+    };
     let capture_id = directory
         .file_name()
         .and_then(|value| value.to_str())
@@ -903,10 +909,11 @@ fn materialize_arrange_candidate(
                 let relative_end_tick =
                     sample_to_ticks(segment.file_end_sample).max(relative_start_tick + 1);
                 let start_tick = TimelineTick(sample_to_ticks(segment.timeline_start_sample));
-                let take_id = format!(
+                let take_id = TakeId::new(format!(
                     "take:{recording_id}:{capture_id}:{}:{index}",
                     output.track_id
-                );
+                ))
+                .map_err(|error| error.to_string())?;
                 session.arrangement.takes.push(RecordingTakeRecord {
                     id: take_id.clone(),
                     session_id: recording_id.clone(),
@@ -930,10 +937,11 @@ fn materialize_arrange_candidate(
                 });
             }
             if let (Some(active_take_id), Some(active_segment)) = (active_take_id, active_segment) {
-                let clip_id = format!(
+                let clip_id = ClipId::new(format!(
                     "midi-clip:recording-slot:{recording_id}:{}",
                     output.track_id
-                );
+                ))
+                .map_err(|error| error.to_string())?;
                 let mut clip = materialize::slice_recorded_midi(
                     &source,
                     &output.track_id,
@@ -1043,10 +1051,11 @@ fn materialize_arrange_candidate(
             if raw_audio.is_none() && processed_audio.is_none() {
                 continue;
             }
-            let take_id = format!(
+            let take_id = TakeId::new(format!(
                 "take:{recording_id}:{capture_id}:{}:{index}",
                 output.track_id
-            );
+            ))
+            .map_err(|error| error.to_string())?;
             let pass_id = pass_ids[index].clone();
             let pass = session
                 .arrangement
@@ -1090,7 +1099,11 @@ fn materialize_arrange_candidate(
             .preferred_audio_source(active_variant)
             .cloned()
             .ok_or_else(|| format!("Recorded Track has no audio Asset: {}", output.track_id))?;
-        let clip_id = format!("clip:recording-slot:{recording_id}:{}", output.track_id);
+        let clip_id = ClipId::new(format!(
+            "clip:recording-slot:{recording_id}:{}",
+            output.track_id
+        ))
+        .map_err(|error| error.to_string())?;
         let mut clip = AudioClip::full_source(
             clip_id.clone(),
             format!("{} Recording", track.name),
@@ -1212,12 +1225,12 @@ fn commit_recording_session(
 
 fn next_recording_pass_ordinal(
     arrangement: &riffra_core::Arrangement,
-    recording_session_id: &str,
+    recording_session_id: &RecordingSessionId,
 ) -> u32 {
     arrangement
         .recording_passes
         .iter()
-        .filter(|pass| pass.session_id == recording_session_id)
+        .filter(|pass| pass.session_id == *recording_session_id)
         .map(|pass| pass.ordinal)
         .max()
         .unwrap_or(0)
@@ -1248,7 +1261,7 @@ fn validate_capture_segments(segments: &[NativeCaptureSegment]) -> Result<(), St
 fn attach_take_to_pass(
     arrangement: &mut riffra_core::Arrangement,
     pass_id: &str,
-    take_id: String,
+    take_id: TakeId,
 ) -> Result<(), String> {
     arrangement
         .recording_passes
@@ -1367,11 +1380,17 @@ fn place_recording_on_timeline(
         .and_then(|recording| recording.capture.as_ref())
         .map(|capture| TimelineTick(capture.timeline_start_tick))
         .unwrap_or(TimelineTick(0));
-    let recording_id = listed
+    let recording_id = match listed
         .as_ref()
         .and_then(|recording| recording.capture.as_ref())
         .and_then(|capture| capture.recording_session_id.clone())
-        .unwrap_or_else(|| format!("recording-session:{}", directory.to_string_lossy()));
+    {
+        Some(id) => id,
+        None => {
+            RecordingSessionId::new(format!("recording-session:{}", directory.to_string_lossy()))
+                .map_err(|error| error.to_string())?
+        }
+    };
     let capture_key = directory.to_string_lossy();
     let mut take_ids = Vec::new();
     let mut pass_ids = Vec::new();
@@ -1391,7 +1410,10 @@ fn place_recording_on_timeline(
         .transpose()?;
     let midi_source = if midi_asset_id.is_some() && midi_path.is_file() {
         Some(materialize::parse_recorded_midi(
-            &midi_path, "", start_tick, &timebase,
+            &midi_path,
+            &armed_track_ids[0],
+            start_tick,
+            &timebase,
         )?)
     } else {
         None
@@ -1453,23 +1475,25 @@ fn place_recording_on_timeline(
             continue;
         };
         for (segment_index, segment) in segments.iter().copied().enumerate() {
-            let take_id = format!(
+            let take_id = TakeId::new(format!(
                 "take:{}:{}:{}:{}",
                 recording_id, capture_key, track.id, segment_index
-            );
+            ))
+            .map_err(|error| error.to_string())?;
             let pass_id = pass_ids[segment_index].clone();
             let active = segment_index + 1 == segments.len();
             if track.kind == TrackKind::Instrument {
                 let Some(source) = midi_source.as_ref() else {
                     continue;
                 };
-                let clip_id = format!("midi-clip:{}", take_id);
+                let clip_id = ClipId::new(format!("midi-clip:{}", take_id))
+                    .map_err(|error| error.to_string())?;
                 let clip = materialize::slice_recorded_midi(
                     source,
                     &track.id,
                     segment,
                     midi_asset_id.clone(),
-                    clip_id.clone(),
+                    clip_id,
                 );
                 session.arrangement.midi_clips.push(MidiClip {
                     muted: !active,
@@ -1493,9 +1517,10 @@ fn place_recording_on_timeline(
                 if source_end <= source_start {
                     continue;
                 }
-                let clip_id = format!("clip:{}", take_id);
+                let clip_id =
+                    ClipId::new(format!("clip:{}", take_id)).map_err(|error| error.to_string())?;
                 let mut clip = AudioClip::full_source(
-                    clip_id.clone(),
+                    clip_id,
                     "Recorded Audio".into(),
                     track.id.clone(),
                     asset_id,
@@ -1579,7 +1604,7 @@ fn place_recording_on_timeline(
         .arrangement
         .takes
         .iter()
-        .filter(|take| take_ids.iter().any(|id| id == &take.id))
+        .filter(|take| take_ids.contains(&take.id))
         .filter_map(|take| {
             let active_take = session
                 .arrangement
@@ -1593,14 +1618,14 @@ fn place_recording_on_timeline(
                 .arrangement
                 .audio_clips
                 .iter()
-                .find(|clip| clip.recording_take_id.as_deref() == Some(&active_take.id))
+                .find(|clip| clip.recording_take_id.as_ref() == Some(&active_take.id))
                 .map(|clip| clip.id.clone())
                 .or_else(|| {
                     session
                         .arrangement
                         .midi_clips
                         .iter()
-                        .find(|clip| clip.recording_take_id.as_deref() == Some(&active_take.id))
+                        .find(|clip| clip.recording_take_id.as_ref() == Some(&active_take.id))
                         .map(|clip| clip.id.clone())
                 })?;
             Some(RecordingSessionTrackSlot {
@@ -1806,7 +1831,7 @@ mod tests {
             .arrangement
             .recording_sessions
             .push(RecordingSessionRecord {
-                id: "recording-session:new".into(),
+                id: "recording-session:new".try_into().unwrap(),
                 start_tick: TimelineTick(0),
                 track_slots: Vec::new(),
                 pass_ids: Vec::new(),
@@ -1831,7 +1856,7 @@ mod tests {
                 .arrangement
                 .recording_sessions
                 .iter()
-                .any(|recording| recording.id == "recording-session:new")
+                .any(|recording| recording.id.as_str() == "recording-session:new")
         );
         let _ = fs::remove_dir_all(root);
     }
@@ -1893,12 +1918,12 @@ mod tests {
             let audio = AudioSupervisor::offline("test");
             let ctx = context_for(&root, &audio, false);
             let mut session = CreativeSession::new(1);
-            session
-                .arrangement
-                .tracks
-                .push(Track::audio("track:audio".into(), "Audio".into()));
+            session.arrangement.tracks.push(Track::audio(
+                "track:audio".try_into().unwrap(),
+                "Audio".into(),
+            ));
             let mut work = WorkState::for_song(&session);
-            work.track_mut("track:audio").armed = armed;
+            work.track_mut(&"track:audio".try_into().unwrap()).armed = armed;
             if armed {
                 let source = root.join("source.wav");
                 fs::write(&source, b"audio").unwrap();
@@ -1911,9 +1936,9 @@ mod tests {
                 )
                 .unwrap();
                 session.arrangement.audio_clips.push(AudioClip::full_source(
-                    "clip:audio".into(),
+                    "clip:audio".try_into().unwrap(),
                     "Audio".into(),
-                    "track:audio".into(),
+                    "track:audio".try_into().unwrap(),
                     asset_id,
                     TimelineTick(0),
                     48_000,
@@ -1982,7 +2007,7 @@ mod tests {
         for ordinal in 1..=3 {
             arrangement.recording_passes.push(RecordingPassRecord {
                 id: format!("pass:a:{ordinal}"),
-                session_id: "recording:a".into(),
+                session_id: "recording:a".try_into().unwrap(),
                 ordinal,
                 start_tick: TimelineTick(0),
                 duration_ticks: 960,
@@ -1993,7 +2018,7 @@ mod tests {
         }
         arrangement.recording_passes.push(RecordingPassRecord {
             id: "pass:b:1".into(),
-            session_id: "recording:b".into(),
+            session_id: "recording:b".try_into().unwrap(),
             ordinal: 1,
             start_tick: TimelineTick(0),
             duration_ticks: 960,
@@ -2002,10 +2027,16 @@ mod tests {
             track_take_ids: Vec::new(),
         });
 
-        assert_eq!(next_recording_pass_ordinal(&arrangement, "recording:a"), 4);
-        assert_eq!(next_recording_pass_ordinal(&arrangement, "recording:b"), 2);
         assert_eq!(
-            next_recording_pass_ordinal(&arrangement, "recording:new"),
+            next_recording_pass_ordinal(&arrangement, &"recording:a".try_into().unwrap()),
+            4
+        );
+        assert_eq!(
+            next_recording_pass_ordinal(&arrangement, &"recording:b".try_into().unwrap()),
+            2
+        );
+        assert_eq!(
+            next_recording_pass_ordinal(&arrangement, &"recording:new".try_into().unwrap()),
             1
         );
     }
@@ -2015,20 +2046,20 @@ mod tests {
         let mut arrangement = riffra_core::Arrangement::default();
         arrangement.recording_passes.push(RecordingPassRecord {
             id: "pass:old".into(),
-            session_id: "recording:shared".into(),
+            session_id: "recording:shared".try_into().unwrap(),
             ordinal: 1,
             start_tick: TimelineTick(0),
             duration_ticks: 960,
             partial_start: false,
             partial_end: false,
-            track_take_ids: vec!["take:old".into()],
+            track_take_ids: vec!["take:old".try_into().unwrap()],
         });
 
         for ordinal in 2..=4 {
             let pass_id = format!("pass:new:{ordinal}");
             arrangement.recording_passes.push(RecordingPassRecord {
                 id: pass_id.clone(),
-                session_id: "recording:shared".into(),
+                session_id: "recording:shared".try_into().unwrap(),
                 ordinal,
                 start_tick: TimelineTick(0),
                 duration_ticks: 960,
@@ -2037,12 +2068,12 @@ mod tests {
                 track_take_ids: Vec::new(),
             });
             for kind in ["audio", "midi"] {
-                let take_id = format!("take:{kind}:{ordinal}");
+                let take_id: TakeId = format!("take:{kind}:{ordinal}").try_into().unwrap();
                 arrangement.takes.push(RecordingTakeRecord {
                     id: take_id.clone(),
-                    session_id: "recording:shared".into(),
+                    session_id: "recording:shared".try_into().unwrap(),
                     pass_id: pass_id.clone(),
-                    track_id: format!("track:{kind}"),
+                    track_id: format!("track:{kind}").try_into().unwrap(),
                     start_tick: TimelineTick(0),
                     duration_ticks: 960,
                     source_start_sample: 0,
@@ -2055,9 +2086,12 @@ mod tests {
             }
         }
 
-        assert_eq!(arrangement.recording_passes[0].track_take_ids, ["take:old"]);
         assert_eq!(
-            next_recording_pass_ordinal(&arrangement, "recording:shared"),
+            arrangement.recording_passes[0].track_take_ids,
+            ["take:old".try_into().unwrap()]
+        );
+        assert_eq!(
+            next_recording_pass_ordinal(&arrangement, &"recording:shared".try_into().unwrap()),
             5
         );
         for take in &arrangement.takes {
@@ -2071,7 +2105,7 @@ mod tests {
         }
 
         assert_eq!(
-            next_recording_pass_ordinal(&arrangement, "recording:new"),
+            next_recording_pass_ordinal(&arrangement, &"recording:new".try_into().unwrap()),
             1
         );
     }
@@ -2114,9 +2148,9 @@ mod tests {
     fn recorded_midi_segment_preserves_controller_events_and_truncates_notes() {
         let source = MidiClip {
             instrument_control_events: Vec::new(),
-            id: "source".into(),
+            id: "source".try_into().unwrap(),
             name: "MIDI".into(),
-            track_id: "instrument".into(),
+            track_id: "instrument".try_into().unwrap(),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: 1_920,
@@ -2149,10 +2183,10 @@ mod tests {
         };
         let sliced = materialize::slice_recorded_midi(
             &source,
-            "instrument",
+            &"instrument".try_into().unwrap(),
             segment,
             None,
-            "clip:take:1".into(),
+            "clip:take:1".try_into().unwrap(),
         );
         assert_eq!(sliced.notes[0].start_tick, TimelineTick(0));
         assert_eq!(sliced.notes[0].duration_ticks, 140);
@@ -2184,10 +2218,10 @@ mod tests {
         )
         .unwrap();
         let take = RecordingTakeRecord {
-            id: "take:keys:2".into(),
-            session_id: "recording:1".into(),
+            id: "take:keys:2".try_into().unwrap(),
+            session_id: "recording:1".try_into().unwrap(),
             pass_id: "pass:2".into(),
-            track_id: "track:keys".into(),
+            track_id: "track:keys".try_into().unwrap(),
             start_tick: TimelineTick(0),
             duration_ticks: 960,
             source_start_sample: 24_000,
@@ -2201,12 +2235,15 @@ mod tests {
             &root,
             &take,
             &riffra_core::ProjectTimebase::default(),
-            "midi-clip:slot".into(),
+            "midi-clip:slot".try_into().unwrap(),
         )
         .unwrap();
 
-        assert_eq!(clip.id, "midi-clip:slot");
-        assert_eq!(clip.recording_take_id.as_deref(), Some("take:keys:2"));
+        assert_eq!(clip.id.as_str(), "midi-clip:slot");
+        assert_eq!(
+            clip.recording_take_id.as_ref(),
+            Some(&"take:keys:2".try_into().unwrap())
+        );
         assert_eq!(clip.notes.len(), 1);
         assert_eq!(clip.notes[0].start_tick, TimelineTick(0));
         assert_eq!(clip.notes[0].duration_ticks, 480);

@@ -37,6 +37,7 @@ pub use runtime::*;
 pub use session::*;
 pub use track::*;
 
+use riffra_core::{ClipId, DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -49,21 +50,21 @@ pub struct EmptyParams {}
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackIdParams {
-    pub track_id: String,
+    pub track_id: TrackId,
 }
 
 /// Identifies one timeline Clip.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ClipIdParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
 }
 
 /// Identifies one Track Device anywhere in the arrangement.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DeviceIdParams {
-    pub device_id: String,
+    pub device_id: DeviceId,
 }
 
 /// Identifies one plugin device on its canonical channel.
@@ -71,7 +72,7 @@ pub struct DeviceIdParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DeviceParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
 }
 
 /// Identifies one recording take, background job, or Library asset.

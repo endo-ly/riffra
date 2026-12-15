@@ -1,7 +1,7 @@
 //! Recording capture results.
 
 use super::{ArrangementProjectionOutcome, AudioStatus};
-use riffra_core::{AssetId, CanonicalState};
+use riffra_core::{AssetId, CanonicalState, RecordingSessionId, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -152,12 +152,12 @@ pub struct RecordingCapture {
     #[ts(type = "number")]
     pub timeline_start_tick: u64,
     #[serde(default)]
-    pub armed_track_ids: Vec<String>,
+    pub armed_track_ids: Vec<TrackId>,
     #[serde(default)]
     pub loop_recording: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub recording_session_id: Option<String>,
+    pub recording_session_id: Option<RecordingSessionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source: Option<String>,

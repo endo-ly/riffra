@@ -17,8 +17,8 @@ pub use category::TrackCategory;
 pub use harmony::{ChordRole, VisualChord};
 use riffra_core::{
     CreativeSession, InstrumentControlEventKind, MidiClip, MidiEventKind, MusicalFraction,
-    MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackKind, WorkState,
-    entire_arrangement_end_tick,
+    MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackId, TrackKind,
+    WorkState, entire_arrangement_end_tick,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -315,7 +315,7 @@ pub struct VisualKey {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualTrack {
-    pub id: String,
+    pub id: TrackId,
     pub name: String,
     pub category: TrackCategory,
     pub notes: Vec<VisualNote>,
@@ -366,7 +366,7 @@ pub struct VisualNote {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualDrumLane {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub pitch: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -669,7 +669,7 @@ mod tests {
         keyswitches: Vec<InstrumentKeyswitch>,
     ) -> TrackInstrument {
         let mut instrument = TrackInstrument::built_in(
-            "device:instrument".into(),
+            "device:instrument".try_into().unwrap(),
             "Keys".into(),
             "01-keys".into(),
             "{}".into(),
@@ -684,16 +684,16 @@ mod tests {
     }
 
     fn track(id: &str, instrument: TrackInstrument) -> Track {
-        let mut track = Track::instrument(id.into(), id.into());
+        let mut track = Track::instrument(id.try_into().unwrap(), id.into());
         track.instrument = Some(instrument);
         track
     }
 
     fn clip(id: &str, track_id: &str, start_tick: u64, duration_ticks: u64) -> MidiClip {
         MidiClip {
-            id: id.into(),
+            id: id.try_into().unwrap(),
             name: id.into(),
-            track_id: track_id.into(),
+            track_id: track_id.try_into().unwrap(),
             asset_id: None,
             start_tick: TimelineTick(start_tick),
             duration_ticks,
@@ -1005,7 +1005,7 @@ mod tests {
             ),
             muted,
             bypassed,
-            Track::audio("audio".into(), "Audio".into()),
+            Track::audio("audio".try_into().unwrap(), "Audio".into()),
         ];
         let mut looping = clip("clip:loop", "keys", 0, 960);
         looping.loop_enabled = true;
@@ -1022,7 +1022,7 @@ mod tests {
         session.arrangement.midi_clips = vec![looping, silent, bypassed_clip];
 
         let mut work = WorkState::for_song(&session);
-        work.track_mut("muted").muted = true;
+        work.track_mut(&"muted".try_into().unwrap()).muted = true;
 
         // Act
         let snapshot = snapshot_optional(&session, &work).unwrap().unwrap();

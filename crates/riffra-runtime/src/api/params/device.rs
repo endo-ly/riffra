@@ -1,6 +1,7 @@
 //! Params of instrument slot, effect, plugin, and missing-dependency commands.
 
 use crate::api::output::{PluginStateSnapshot, PluginStateTree, PluginStateValue};
+use riffra_core::{DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -10,7 +11,7 @@ use ts_rs::TS;
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct PluginPathParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub plugin_path: Option<String>,
     pub plugin_id: Option<String>,
 }
@@ -60,7 +61,7 @@ impl NativeEffectAddSpec {
 #[ts(optional_fields = nullable)]
 pub struct InternalEffectSetParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub effect_type: Option<riffra_core::InternalEffectType>,
     pub params: BTreeMap<String, riffra_core::InternalParamValue>,
 }
@@ -79,7 +80,7 @@ pub struct EditorWindowAnchor {
 #[ts(optional_fields = nullable)]
 pub struct PluginEditorOpenParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     #[serde(default)]
     pub window_anchor: Option<EditorWindowAnchor>,
 }
@@ -98,14 +99,14 @@ pub struct PluginAuditionParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct EffectReorderParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_ids: Vec<String>,
+    pub device_ids: Vec<DeviceId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DeviceBypassParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub bypassed: bool,
 }
 
@@ -114,7 +115,7 @@ pub struct DeviceBypassParams {
 #[ts(optional_fields = nullable)]
 pub struct DeviceParameterSetParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub parameter_index: u32,
     pub value: Option<f32>,
     pub display: Option<String>,
@@ -127,7 +128,7 @@ pub struct DeviceParameterSetParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DeviceParameterGetParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub parameter_index: u32,
 }
 
@@ -135,7 +136,7 @@ pub struct DeviceParameterGetParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DeviceParameterFormatParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub parameter_index: u32,
     pub value: f32,
 }
@@ -146,7 +147,7 @@ pub struct DeviceParameterFormatParams {
 #[ts(optional_fields = nullable)]
 pub struct PluginPresetSetParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub preset: Option<String>,
     pub preset_index: Option<u32>,
 }
@@ -155,7 +156,7 @@ pub struct PluginPresetSetParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PluginStateSetParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub state: PluginStateSnapshot,
 }
 
@@ -165,7 +166,7 @@ pub struct PluginStateSetParams {
 #[ts(optional_fields = nullable)]
 pub struct PluginStateReadParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// `ValueTree` path such as `PROJECT/Slot[1]/Level`; omit for the whole state.
     pub path: Option<String>,
     /// Path below the root of the XML held at `path`, such as `Part0/Name` or `Part0/@id`.
@@ -177,7 +178,7 @@ pub struct PluginStateReadParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PluginStatePatchParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub operations: Vec<PluginStatePatchOperation>,
 }
 
@@ -220,7 +221,7 @@ pub struct PluginStateXmlValue {
 pub struct PluginStateImportParams {
     pub owner: riffra_core::EffectOwner,
     /// Omit to select the owner's Track instrument; required for effects.
-    pub device_id: Option<String>,
+    pub device_id: Option<DeviceId>,
     pub state: PluginStateSnapshot,
 }
 
@@ -236,6 +237,6 @@ pub struct MissingRelinkParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MissingPluginReplaceParams {
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub new_path: String,
 }

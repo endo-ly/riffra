@@ -1,6 +1,9 @@
 //! Params of commands that require a live Host runtime.
 
-use riffra_core::{AudioTakeVariant, MusicalPosition};
+use riffra_core::{
+    AudioTakeVariant, ClipId, DeviceId, MusicalPosition, RecordingSessionId, SendId,
+    SidechainSendId, TakeId, TrackId,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -53,7 +56,7 @@ pub struct RenderOptions {
     pub range: RenderRange,
     #[serde(default)]
     pub normalize: bool,
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Pacing for this job; overrides the Project's Mixdown settings when present.
     #[serde(default)]
     pub render_mode: Option<riffra_core::RenderMode>,
@@ -103,7 +106,7 @@ pub struct MuteParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MidiSendParams {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub bytes: Vec<u8>,
 }
 
@@ -112,7 +115,7 @@ pub struct MidiSendParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct LiveMidiTargetParams {
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
 }
 
 /// Scans a VST3 folder; defaults to the platform plugin folder.
@@ -197,7 +200,7 @@ pub struct RenderStemsParams {
     pub all_tracks: bool,
     /// Track IDs to render when `allTracks` is false.
     #[serde(default)]
-    pub track_ids: Vec<String>,
+    pub track_ids: Vec<TrackId>,
     /// Shared arrangement range for every stem.
     #[serde(default)]
     pub range: RenderRange,
@@ -228,7 +231,7 @@ pub struct RenderRemixParams {
 #[ts(optional_fields = nullable)]
 pub struct RemixTrackChange {
     #[schemars(length(min = 1))]
-    pub track_id: String,
+    pub track_id: TrackId,
     /// Gain in dB added to the Track gain the stem was rendered with. Defaults to 0.
     #[serde(default)]
     pub gain_db: f64,
@@ -245,7 +248,7 @@ pub struct RemixTrackChange {
 pub enum CaptureTarget {
     Track {
         #[schemars(length(min = 1))]
-        id: String,
+        id: TrackId,
     },
     Bus {
         #[schemars(length(min = 1))]
@@ -280,7 +283,7 @@ pub struct RenderCaptureParams {
 pub enum LevelSource {
     Track {
         #[schemars(length(min = 1))]
-        id: String,
+        id: TrackId,
     },
     Bus {
         #[schemars(length(min = 1))]
@@ -288,7 +291,7 @@ pub enum LevelSource {
     },
     Master,
     Mixdown {
-        rendered_track_id: Option<String>,
+        rendered_track_id: Option<TrackId>,
     },
 }
 
@@ -334,20 +337,20 @@ pub struct AnalysisParams {
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TakeIdParams {
-    pub take_id: String,
+    pub take_id: TakeId,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TakeActivateParams {
-    pub session_id: String,
-    pub take_id: String,
+    pub session_id: RecordingSessionId,
+    pub take_id: TakeId,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TakeVariantParams {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub variant: AudioTakeVariant,
 }
 
@@ -364,7 +367,7 @@ pub struct TakeComparisonParams {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InternalEffectPreviewParams {
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     /// Physical values in catalog index order.
     pub parameter_values: Vec<f64>,
 }
@@ -373,7 +376,7 @@ pub struct InternalEffectPreviewParams {
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SendLevelPreviewParams {
-    pub send_id: String,
+    pub send_id: SendId,
     pub level_db: f64,
 }
 
@@ -381,7 +384,7 @@ pub struct SendLevelPreviewParams {
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SidechainSendLevelPreviewParams {
-    pub sidechain_send_id: String,
+    pub sidechain_send_id: SidechainSendId,
     pub level_db: f64,
 }
 

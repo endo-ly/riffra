@@ -228,11 +228,11 @@ mod tests {
     #[test]
     fn evaluation_uses_static_mix_values_and_sampled_lane_interpolation() {
         let mut session = CreativeSession::new(1);
-        let mut track = Track::audio("track:1".into(), "Track".into());
+        let mut track = Track::audio("track:1".try_into().unwrap(), "Track".into());
         track.gain_db = -3.0;
         session.arrangement.tracks.push(track);
         let target = AutomationTarget::TrackMix {
-            track_id: "track:1".into(),
+            track_id: "track:1".try_into().unwrap(),
             parameter: TrackMixParameter::Volume,
         };
         let params = AutomationEvaluateParams {
@@ -258,7 +258,7 @@ mod tests {
         );
 
         session.arrangement.automation_lanes.push(AutomationLane {
-            id: "lane".into(),
+            id: "lane".try_into().unwrap(),
             target,
             interpolation: AutomationInterpolation::LinearAmplitude {
                 duration_seconds: 0.5,
@@ -309,7 +309,7 @@ mod tests {
         session.arrangement.tracks[0]
             .effects
             .push(riffra_core::EffectDevice {
-                id: "device:1".into(),
+                id: "device:1".try_into().unwrap(),
                 name: "Effect".into(),
                 bypassed: false,
                 source: riffra_core::EffectDeviceSource::Vst3(riffra_core::Vst3Plugin {
@@ -321,7 +321,7 @@ mod tests {
             });
         let device = AutomationEvaluateParams {
             target: AutomationTarget::DeviceParameter {
-                device_id: "device:1".into(),
+                device_id: "device:1".try_into().unwrap(),
                 parameter_id: "parameter:1".into(),
             },
             start: "1:1".parse().unwrap(),
