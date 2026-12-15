@@ -8,6 +8,7 @@ pub mod output;
 pub mod params;
 pub mod score;
 pub mod score_yaml;
+pub mod visual;
 
 #[cfg(test)]
 pub(crate) mod test_support {

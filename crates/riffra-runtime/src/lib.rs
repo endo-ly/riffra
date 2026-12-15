@@ -30,7 +30,7 @@ mod session;
 mod startup;
 #[cfg(test)]
 pub(crate) mod test_support;
-pub mod visual;
+pub use riffra_score::visual;
 
 pub use api::output::{
     ArrangementMutationResult, ArrangementProjectionOutcome, AudioAccessMode, AudioChannelInfo,

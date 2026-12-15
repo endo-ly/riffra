@@ -31,6 +31,7 @@ pub use riffra_score::output::{
     ScoreSpecTopicSummary, ScoreSummary, ScoreSyncState, ScoreSyncStatus, ScoreTrackInspection,
     ScoreValidation,
 };
+pub use riffra_score::visual::{VisualExport, VisualSnapshot};
 pub use rig::*;
 pub use session::*;
 
@@ -91,7 +92,7 @@ pub enum ControlOutput {
     ScoreSpec(ScoreSpec),
     MidiExport(MidiExport),
     VisualExport(VisualExport),
-    VisualSnapshot(Option<crate::visual::VisualSnapshot>),
+    VisualSnapshot(Option<VisualSnapshot>),
     InstrumentLibrary(Vec<InstrumentLibraryItem>),
     InstrumentLibraryItem(InstrumentLibraryItem),
     InstrumentCategories(Vec<String>),

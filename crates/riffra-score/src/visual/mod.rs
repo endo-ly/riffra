@@ -8,8 +8,6 @@ mod chord_name;
 mod drums;
 mod harmony;
 
-use crate::api::output::VisualExport;
-use crate::api::params::ProjectExportVisualParams;
 use crate::score::syntax;
 use crate::score_yaml::locate::LinkedScore;
 pub use category::TrackCategory;
@@ -36,6 +34,22 @@ const STAGING_PREFIX: &str = ".riffra-visual-export-";
 /// The Showcase renderer bundle an export requires among the shipped resources.
 const RENDERER_FILE: &str = "visual-renderer.js";
 
+/// Result of exporting a visual snapshot and its renderer.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualExport {
+    /// Folder the visual export was written to.
+    pub path: String,
+}
+
+/// Writes the active Project's visual snapshot and the renderer that draws it.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProjectExportVisualParams {
+    /// Folder to create; it must not exist.
+    pub path: PathBuf,
+}
+
 /// Writes the active Project's visual snapshot and the Showcase renderer into a new folder.
 ///
 /// # Errors
@@ -43,7 +57,7 @@ const RENDERER_FILE: &str = "visual-renderer.js";
 /// Returns an error when the folder exists, when the Project has no clip to
 /// measure, when the Showcase resources are missing, or when a file cannot be
 /// written.
-pub(crate) fn export(
+pub fn export(
     session: &CreativeSession,
     work: &WorkState,
     showcase_resources_root: &Path,
@@ -172,7 +186,11 @@ impl Drop for StagingExport {
 /// Builds the visual snapshot of the active Project.
 ///
 /// Returns `None` when the Project has no clip to measure.
-pub(crate) fn snapshot_optional(
+///
+/// # Errors
+/// Returns an error when the linked Score cannot be read or a time cannot be
+/// converted.
+pub fn snapshot_optional(
     session: &CreativeSession,
     work: &WorkState,
 ) -> Result<Option<VisualSnapshot>, String> {
@@ -1082,7 +1100,7 @@ mod tests {
     fn temp_dir(label: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "riffra-visual-{label}-{}",
-            riffra_control::new_instance_id()
+            riffra_host::new_instance_id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir

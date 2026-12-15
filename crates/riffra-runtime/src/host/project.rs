@@ -32,7 +32,7 @@ pub(super) fn dispatch(
         )),
         ProjectCommand::ProjectExportVisual(params) => Ok((
             ControlOutput::VisualExport(
-                crate::visual::export(
+                riffra_score::visual::export(
                     &current.session,
                     &current.work,
                     &state.showcase_resources_root,
@@ -44,7 +44,7 @@ pub(super) fn dispatch(
         )),
         ProjectCommand::ProjectVisualSnapshot(_) => Ok((
             ControlOutput::VisualSnapshot(
-                crate::visual::snapshot_optional(&current.session, &current.work)
+                riffra_score::visual::snapshot_optional(&current.session, &current.work)
                     .map_err(|error| command_error(error.to_string()))?,
             ),
             current.sequence,

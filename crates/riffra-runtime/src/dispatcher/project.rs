@@ -233,7 +233,7 @@ impl HostDispatcher<'_> {
                 crate::projects::export_midi(&canonical.session, &params)?,
             ),
             ProjectCommand::ProjectExportVisual(params) => {
-                ControlOutput::VisualExport(crate::visual::export(
+                ControlOutput::VisualExport(riffra_score::visual::export(
                     &canonical.session,
                     &canonical.work,
                     &self.showcase_resources_root,
@@ -241,7 +241,7 @@ impl HostDispatcher<'_> {
                 )?)
             }
             ProjectCommand::ProjectVisualSnapshot(_) => ControlOutput::VisualSnapshot(
-                crate::visual::snapshot_optional(&canonical.session, &canonical.work)
+                riffra_score::visual::snapshot_optional(&canonical.session, &canonical.work)
                     .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
             ),
             ProjectCommand::ProjectExport(params) => {
