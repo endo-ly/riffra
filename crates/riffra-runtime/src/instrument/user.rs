@@ -814,9 +814,12 @@ fn install_directory_with(
     let parent = destination
         .parent()
         .ok_or_else(|| io::Error::other("user instrument destination has no parent"))?;
+    let file_name = destination
+        .file_name()
+        .ok_or_else(|| io::Error::other("user instrument destination has no file name"))?;
     let backup = parent.join(format!(
         ".{}-old-{}",
-        destination.file_name().unwrap().to_string_lossy(),
+        file_name.to_string_lossy(),
         new_instance_id()
     ));
     rename(destination, &backup)?;

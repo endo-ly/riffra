@@ -1013,6 +1013,43 @@ fn render_capture_pending(
     })
 }
 
+/// Returns the work state that isolates the requested stems. Selected Tracks
+/// stay audible, Tracks a selected stem needs through Sidechain or bus routing
+/// stay reachable, and every other Track is muted.
+fn stem_render_work(session: &CreativeSession, work: &WorkState, selected: &[String]) -> WorkState {
+    let selected_ids = selected.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    let mut probe = work.clone();
+    for track in &session.arrangement.tracks {
+        let track_work = probe.track_mut(&track.id);
+        track_work.solo = selected_ids.contains(track.id.as_str());
+        if track_work.solo {
+            track_work.muted = false;
+        }
+    }
+    for bus in &session.arrangement.mixer.buses {
+        probe.bus_mut(&bus.id).solo = false;
+    }
+    let forced = selected_ids.iter().copied().collect::<Vec<_>>();
+    let required = processing_track_ids_with_required(session, &probe, &forced)
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    let mut render_work = work.clone();
+    for track in &session.arrangement.tracks {
+        let track_work = render_work.track_mut(&track.id);
+        track_work.solo = false;
+        if selected_ids.contains(track.id.as_str()) {
+            track_work.muted = false;
+        } else if !required.contains(track.id.as_str()) {
+            track_work.muted = true;
+        }
+    }
+    for bus in &session.arrangement.mixer.buses {
+        render_work.bus_mut(&bus.id).solo = false;
+    }
+    render_work
+}
+
 fn render_stems_pending(
     context: StemRenderContext<'_>,
     mut render: impl FnMut(OfflineRenderRequest) -> Result<Vec<String>, String>,
@@ -1085,17 +1122,7 @@ fn render_stems_pending(
 
     let total = selected_tracks.len();
     progress(0.0, format!("starting {total} stems"));
-    let mut render_work = work.clone();
-    for track in &session.arrangement.tracks {
-        let track_work = render_work.track_mut(&track.id);
-        track_work.solo = false;
-        if selection.track_ids.contains(&track.id) {
-            track_work.muted = false;
-        }
-    }
-    for bus in &session.arrangement.mixer.buses {
-        render_work.bus_mut(&bus.id).solo = false;
-    }
+    let render_work = stem_render_work(session, work, &selection.track_ids);
     let options = RenderOptions {
         range: range.clone(),
         normalize: false,
@@ -1463,6 +1490,30 @@ fn build_render_plan_with_required(
         if !on_path.contains(&track.id) {
             track.instrument = None;
             track.effects.clear();
+        }
+    }
+    let on_path_buses = render_session
+        .arrangement
+        .mixer
+        .buses
+        .iter()
+        .filter(|bus| {
+            let bus_work = render_work.bus(&bus.id);
+            !bus_work.muted
+                && (render_session.arrangement.tracks.iter().any(|track| {
+                    on_path.contains(track.id.as_str())
+                        && track.output_bus_id.as_deref() == Some(bus.id.as_str())
+                }) || render_session.arrangement.mixer.sends.iter().any(|send| {
+                    send.enabled
+                        && send.return_bus_id == bus.id
+                        && on_path.contains(send.track_id.as_str())
+                }))
+        })
+        .map(|bus| bus.id.clone())
+        .collect::<BTreeSet<_>>();
+    for bus in &mut render_session.arrangement.mixer.buses {
+        if !on_path_buses.contains(&bus.id) {
+            bus.effects.clear();
         }
     }
     let pacing = resolve_pacing(data_root, &render_session, options.render_mode)?;
@@ -2370,6 +2421,41 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn stem_isolation_mutes_unrelated_tracks_and_keeps_sidechain_sources() {
+        // Arrange
+        let mut session = CreativeSession::new(1);
+        for id in ["target", "sidechain", "unrelated"] {
+            session
+                .arrangement
+                .tracks
+                .push(Track::audio(id.into(), id.into()));
+        }
+        session
+            .arrangement
+            .mixer
+            .sidechain_sends
+            .push(riffra_core::SidechainSend {
+                id: "send:sidechain".into(),
+                source_track_id: "sidechain".into(),
+                target_device_id: "fx:target".into(),
+                level_db: 0.0,
+                position: riffra_core::SendPosition::PostFader,
+                enabled: true,
+            });
+        let mut work = WorkState::for_song(&session);
+        work.track_mut("target").muted = true;
+
+        // Act
+        let isolated = stem_render_work(&session, &work, &["target".to_string()]);
+
+        // Assert
+        assert!(!isolated.track("target").muted);
+        assert!(!isolated.track("sidechain").muted);
+        assert!(isolated.track("unrelated").muted);
+        assert!(work.track("target").muted);
+    }
+
+    #[test]
     fn stem_for_a_track_under_a_muted_group_bus_keeps_its_clips() {
         let root = std::env::temp_dir().join(format!(
             "riffra-muted-bus-stem-{}",
@@ -2396,7 +2482,10 @@ pub(super) mod tests {
             gain_db: 0.0,
             pan: 0.0,
             pan_law: riffra_core::PanLaw::UnityCenterStereo,
-            effects: Vec::new(),
+            effects: vec![
+                EffectDevice::new("fx:muted".into(), "Muted".into(), "missing.vst3".into())
+                    .unwrap(),
+            ],
         });
         let mut work = WorkState::for_song(&session);
         work.bus_mut("bus:group").muted = true;
@@ -2418,6 +2507,7 @@ pub(super) mod tests {
             |request| {
                 assert_eq!(request.graph.tracks[0].audio_clips.len(), 1);
                 assert!(request.graph.mixer.buses[0].muted);
+                assert!(request.graph.mixer.buses[0].effects.is_empty());
                 for (_, path) in request.stem_outputs() {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
