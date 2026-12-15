@@ -11,8 +11,8 @@ use super::{
     OfflineRenderRequest, PlanOutput, RenderWorker, build_render_plan, render_conditions,
     render_plan_output,
 };
-use crate::api::params::RenderOptions;
 use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::params::RenderOptions;
 use riffra_core::{BusWork, CreativeSession, RevisionNumber, TickRange, TrackWork, WorkState};
 use sha2::{Digest, Sha256};
 use std::fs;

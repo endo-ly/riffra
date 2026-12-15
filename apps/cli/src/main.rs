@@ -11,17 +11,17 @@ use attached::AttachedBackend;
 use clap::Parser;
 use interactive::with_input_line;
 use output::write_audio_diagnostics;
+use riffra_api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
+use riffra_api::output::ControlOutput;
+use riffra_api::params::{
+    AuditionRange, AuditionStartParams, MusicalAuditionRange, RenderOptions, RenderRange,
+    RenderStartParams,
+};
+use riffra_api::{ControlCommand, RuntimeCommand, compact_agent_response};
 use riffra_control::{
     CommandResult, ControlRequest, ControlResponse, ErrorCode, ProtocolError, RequestOrigin,
 };
 use riffra_runtime::Dispatcher;
-use riffra_runtime::api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
-use riffra_runtime::api::output::ControlOutput;
-use riffra_runtime::api::params::{
-    AuditionRange, AuditionStartParams, MusicalAuditionRange, RenderOptions, RenderRange,
-    RenderStartParams,
-};
-use riffra_runtime::api::{ControlCommand, RuntimeCommand, compact_agent_response};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -181,7 +181,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         && !interactive
         && host_id.is_none()
     {
-        let spec = riffra_runtime::score_spec(args.topic.map(Into::into));
+        let spec = riffra_score::score::spec::get(args.topic.map(Into::into));
         serde_json::to_writer_pretty(io::stdout().lock(), &spec)
             .map_err(|error| format!("Score spec could not be encoded: {error}"))?;
         println!();

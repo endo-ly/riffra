@@ -1,18 +1,16 @@
 //! Desktop-side ownership and routing for the currently connected Host.
 
 use crate::model::BootstrapState;
+use riffra_api::output::{AudioState, HostBootstrap, HostInfo};
+use riffra_api::params::EmptyParams;
+use riffra_api::{
+    CommandDecodeError, CommandScope, ControlCommand, ControlOutput, ProjectCommand, RuntimeCommand,
+};
 use riffra_control::{
     ControlResponse, HostEventFrame, LocalHostClient, LocalHostDiscovery,
     LocalHostEventStreamHandle, LocalHostRegistry, ProtocolError, RequestOrigin, new_instance_id,
 };
-use riffra_runtime::api::output::{AudioState, HostInfo};
-use riffra_runtime::api::params::EmptyParams;
-use riffra_runtime::api::{
-    CommandDecodeError, CommandScope, ControlCommand, ControlOutput, ProjectCommand, RuntimeCommand,
-};
-use riffra_runtime::{
-    DawHost, HostBootstrap, HostConfig, HostError, HostEvent, HostEventSink, RuntimeBinaries,
-};
+use riffra_runtime::{DawHost, HostConfig, HostError, HostEvent, HostEventSink, RuntimeBinaries};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -1581,12 +1579,10 @@ mod tests {
     }
 
     fn add_track(name: &str) -> ControlCommand {
-        riffra_runtime::api::CanonicalCommand::TrackAdd(
-            riffra_runtime::api::params::TrackAddParams {
-                name: name.into(),
-                kind: riffra_core::TrackKind::Instrument,
-            },
-        )
+        riffra_api::CanonicalCommand::TrackAdd(riffra_api::params::TrackAddParams {
+            name: name.into(),
+            kind: riffra_core::TrackKind::Instrument,
+        })
         .into()
     }
 

@@ -69,8 +69,8 @@ use self::projection_coordinator::ProjectionCoordinator;
 use self::projection_machine::CanonicalSubmit;
 use self::transport::PlayDecision;
 use self::transport_executor::TransportExecutor;
-use crate::api::output::{RuntimeProjectionState, RuntimeProjectionStatus};
 use crate::execution::ProjectedTimeline;
+use riffra_api::output::{RuntimeProjectionState, RuntimeProjectionStatus};
 use riffra_core::ProjectionKey;
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -81,7 +81,7 @@ pub(crate) trait ProjectionDriver: Send + Sync + 'static {
     fn prepare_timeline_snapshot(
         &self,
         snapshot: &TimelineSnapshot,
-        progress: &dyn Fn(crate::api::output::RuntimeLoadStep),
+        progress: &dyn Fn(riffra_api::output::RuntimeLoadStep),
     ) -> Result<(), RuntimeError>;
     fn commit_timeline_snapshot(&self, timeout: Duration) -> Result<(), RuntimeError>;
     fn discard_timeline_snapshot(&self, timeout: Duration) -> Result<(), RuntimeError>;
@@ -383,8 +383,8 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
 mod tests {
     use super::RuntimeError;
     use super::*;
-    use crate::api::output::RuntimeProjectionState;
     use crate::runtime::{ProjectionDriver, TransportDriver};
+    use riffra_api::output::RuntimeProjectionState;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
@@ -422,7 +422,7 @@ mod tests {
         fn prepare_timeline_snapshot(
             &self,
             snapshot: &crate::execution::TimelineSnapshot,
-            _progress: &dyn Fn(crate::api::output::RuntimeLoadStep),
+            _progress: &dyn Fn(riffra_api::output::RuntimeLoadStep),
         ) -> Result<(), RuntimeError> {
             self.prepare_started.fetch_add(1, Ordering::Release);
             thread::sleep(self.prepare_delay);

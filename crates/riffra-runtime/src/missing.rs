@@ -1,5 +1,5 @@
-use crate::api::output::MissingDependency;
 use crate::asset;
+use riffra_api::output::MissingDependency;
 use riffra_core::{CreativeSession, Vst3Plugin};
 use std::path::Path;
 

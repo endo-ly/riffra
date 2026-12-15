@@ -14,6 +14,17 @@ pub struct ProjectSummary {
     pub error: Option<String>,
 }
 
+impl From<riffra_host::ProjectSummary> for ProjectSummary {
+    fn from(summary: riffra_host::ProjectSummary) -> Self {
+        Self {
+            project_id: summary.project_id,
+            name: summary.name,
+            updated_at_ms: summary.updated_at_ms,
+            error: summary.error,
+        }
+    }
+}
+
 /// Project selection state shared by Desktop and CLI clients.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

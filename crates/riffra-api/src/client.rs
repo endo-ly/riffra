@@ -539,7 +539,7 @@ pub fn prepare_command(command: &mut ControlCommand) -> Result<(), String> {
             CanonicalCommand::InstrumentSave(params) => resolve_path(&mut params.definition_path)?,
             CanonicalCommand::InstrumentExport(params) => resolve_path(&mut params.output)?,
             CanonicalCommand::InstrumentTrackCreate(params) => {
-                if let crate::api::params::InstrumentTrackSource::Vst3 { plugin_path } =
+                if let crate::params::InstrumentTrackSource::Vst3 { plugin_path } =
                     &mut params.source
                 {
                     resolve_string(plugin_path)?;
@@ -679,8 +679,8 @@ mod tests {
     fn no_command_param_is_named_like_a_field_file() {
         let mut generator = schemars::SchemaGenerator::default();
         let mut names = Vec::new();
-        for command in crate::api::command_names() {
-            let schema = crate::api::command_params_subschema(command, &mut generator).unwrap();
+        for command in crate::command_names() {
+            let schema = crate::command_params_subschema(command, &mut generator).unwrap();
             collect_property_names(&schema.to_value(), &mut names);
         }
         collect_property_names(

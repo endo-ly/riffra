@@ -1,10 +1,10 @@
 //! Standalone Project container commands.
 use super::{DispatchError, DispatchResult, HostDispatcher};
-use crate::api::output::{
+use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::output::{
     HistoryDiff, ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore,
 };
-use crate::api::{ControlOutput, ProjectCommand};
-use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_core::application::SessionSettingsPatch;
 use riffra_core::{CommitSource, Origin};
 use riffra_host::now_ms;
@@ -166,7 +166,7 @@ impl HostDispatcher<'_> {
                 if !params.link {
                     let path = plan.write().map_err(export_error)?;
                     return Ok(DispatchResult {
-                        output: ControlOutput::ScoreExport(crate::api::output::ScoreExport {
+                        output: ControlOutput::ScoreExport(riffra_api::output::ScoreExport {
                             path: path.to_string_lossy().into_owned(),
                             omissions: plan.omissions,
                             link: None,
@@ -195,7 +195,7 @@ impl HostDispatcher<'_> {
                 let ControlOutput::ScoreRebuild(rebuild) = result.output else {
                     unreachable!("score rebuild returns a rebuild result")
                 };
-                result.output = ControlOutput::ScoreExport(crate::api::output::ScoreExport {
+                result.output = ControlOutput::ScoreExport(riffra_api::output::ScoreExport {
                     path: path.to_string_lossy().into_owned(),
                     omissions: Vec::new(),
                     link: Some(rebuild),
@@ -511,7 +511,7 @@ fn restore_refused(kind: &str, message: &str, path: Option<&str>) -> DispatchErr
     )
 }
 
-fn omissions_error(omissions: &[crate::api::output::ScoreExportOmission]) -> DispatchError {
+fn omissions_error(omissions: &[riffra_api::output::ScoreExportOmission]) -> DispatchError {
     let subjects = omissions
         .iter()
         .map(|omission| omission.subject.as_str())
@@ -539,7 +539,7 @@ mod tests {
             .dispatch(request("session.get", json!({})))
             .unwrap();
         match state.output {
-            crate::api::ControlOutput::Session(view) => view.session,
+            riffra_api::ControlOutput::Session(view) => view.session,
             output => panic!("expected the canonical session, got {output:?}"),
         }
     }
@@ -713,7 +713,7 @@ mod tests {
     }
 
     fn kit_export_dispatcher(label: &str) -> (Dispatcher, std::path::PathBuf) {
-        use crate::api::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
 

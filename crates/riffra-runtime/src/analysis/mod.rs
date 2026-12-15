@@ -1,7 +1,7 @@
 pub(crate) mod levels;
 pub(crate) mod measurement;
 
-use crate::api::output::AudioAnalysis;
+use riffra_api::output::AudioAnalysis;
 use std::{
     fs,
     io::{self, Read, Seek},
@@ -16,7 +16,7 @@ pub(crate) struct MeasurementSource {
 
 pub(crate) fn measurement_sources(
     data_root: &Path,
-    params: &crate::api::params::AnalysisMeasureParams,
+    params: &riffra_api::params::AnalysisMeasureParams,
 ) -> Result<Vec<MeasurementSource>, String> {
     if params.ranges.is_empty() {
         return Err("analysis.measure requires at least one range".into());
@@ -49,10 +49,10 @@ pub(crate) fn measurement_sources(
 
 pub(crate) fn measure_sources(
     sources: Vec<MeasurementSource>,
-    params: crate::api::params::AnalysisMeasureParams,
+    params: riffra_api::params::AnalysisMeasureParams,
     cancelled: &std::sync::atomic::AtomicBool,
     mut progress: impl FnMut(f32, String),
-) -> Result<crate::api::output::AnalysisMeasureResult, String> {
+) -> Result<riffra_api::output::AnalysisMeasureResult, String> {
     let total = sources.len();
     let mut measured = Vec::with_capacity(total);
     for (index, source) in sources.into_iter().enumerate() {
@@ -75,7 +75,7 @@ pub(crate) fn measure_sources(
             format!("measured {}/{} files", index + 1, total),
         );
     }
-    Ok(crate::api::output::AnalysisMeasureResult {
+    Ok(riffra_api::output::AnalysisMeasureResult {
         source_render_id: params.render_id,
         sources: measured,
     })

@@ -1,13 +1,13 @@
 //! Execution of canonical commands.
 
 use super::{DispatchError, HostDispatcher};
-use crate::api::output::TrackSummary;
-use crate::api::output::{
+use riffra_api::output::TrackSummary;
+use riffra_api::output::{
     HistoryDiff, HistoryList, InstrumentMidiInspection, MixdownView, MixerView, SessionView,
     mix_bus_views,
 };
-use crate::api::params::{HistoryDiffParams, NamedRevision, RevisionRef};
-use crate::api::{CanonicalCommand, ControlOutput};
+use riffra_api::params::{HistoryDiffParams, NamedRevision, RevisionRef};
+use riffra_api::{CanonicalCommand, ControlOutput};
 use riffra_core::ProjectStorage;
 use riffra_core::application::{
     ChordVoicingInput, HarmonyEventPatch, HarmonyRealizeSelection, MarkerPatch, MidiNoteUpdate,
@@ -215,7 +215,7 @@ impl HostDispatcher<'_> {
         owner: &riffra_core::EffectOwner,
         device_id: &riffra_core::DeviceId,
         plugin_path: &str,
-    ) -> Result<crate::api::output::DeviceSidechainCapability, DispatchError> {
+    ) -> Result<riffra_api::output::DeviceSidechainCapability, DispatchError> {
         if let Some(audio) = self.audio
             && let Ok(inspection) = audio.inspect_device(owner, device_id)
         {
@@ -574,8 +574,8 @@ impl HostDispatcher<'_> {
                         .into_iter()
                         .map(|point| {
                             let value = match point.value {
-                                crate::api::params::AutomationPointValue::Number(value) => value,
-                                crate::api::params::AutomationPointValue::Display(display) => {
+                                riffra_api::params::AutomationPointValue::Number(value) => value,
+                                riffra_api::params::AutomationPointValue::Display(display) => {
                                     let AutomationTarget::DeviceParameter {
                                         device_id,
                                         parameter_id,
@@ -1367,14 +1367,14 @@ mod tests {
             });
         let canonical = crate::test_support::app_core("project:test", session, 0).canonical_state();
 
-        let add = CanonicalCommand::SidechainSendAdd(crate::api::params::SidechainSendAddParams {
+        let add = CanonicalCommand::SidechainSendAdd(riffra_api::params::SidechainSendAddParams {
             source_track_id: "track:source".try_into().unwrap(),
             target_device_id: "device:first".try_into().unwrap(),
             level_db: -6.0,
             position: SendPosition::PostFader,
         });
         let activate =
-            CanonicalCommand::SidechainSendUpdate(crate::api::params::SidechainSendUpdateParams {
+            CanonicalCommand::SidechainSendUpdate(riffra_api::params::SidechainSendUpdateParams {
                 sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 patch: SidechainSendPatch {
                     enabled: Some(true),
@@ -1382,7 +1382,7 @@ mod tests {
                 },
             });
         let level_change =
-            CanonicalCommand::SidechainSendUpdate(crate::api::params::SidechainSendUpdateParams {
+            CanonicalCommand::SidechainSendUpdate(riffra_api::params::SidechainSendUpdateParams {
                 sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 patch: SidechainSendPatch {
                     level_db: Some(-12.0),
@@ -1390,7 +1390,7 @@ mod tests {
                 },
             });
         let retarget =
-            CanonicalCommand::SidechainSendUpdate(crate::api::params::SidechainSendUpdateParams {
+            CanonicalCommand::SidechainSendUpdate(riffra_api::params::SidechainSendUpdateParams {
                 sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 patch: SidechainSendPatch {
                     target_device_id: Some("device:second".try_into().unwrap()),

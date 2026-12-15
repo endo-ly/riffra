@@ -245,7 +245,7 @@ pub struct AudioDiagnosticsReport {
     /// only when requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
-    pub(crate) debug: Option<AudioDiagnosticsDebug>,
+    pub debug: Option<AudioDiagnosticsDebug>,
 }
 
 /// Device values included in an audio diagnostic snapshot.
@@ -278,7 +278,7 @@ pub struct AudioDiagnosticsMute {
 /// Internal projection values used while diagnosing audio lifecycle failures.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AudioDiagnosticsProjection {
+pub struct AudioDiagnosticsProjection {
     pub state: RuntimeProjectionState,
     pub target_sequence: Option<u64>,
     pub active_sequence: Option<u64>,
@@ -332,7 +332,7 @@ pub struct AudioDiagnosticsOutput {
 /// Internal graph and MIDI values used while diagnosing projection failures.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AudioDiagnosticsTimeline {
+pub struct AudioDiagnosticsTimeline {
     pub track_count: u64,
     pub instrument_runtime_count: u64,
     pub plugin_count: u64,
@@ -346,9 +346,9 @@ pub(crate) struct AudioDiagnosticsTimeline {
 /// `audio.diagnostics` contract.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AudioDiagnosticsDebug {
-    pub(crate) projection: AudioDiagnosticsProjection,
-    pub(crate) timeline: AudioDiagnosticsTimeline,
+pub struct AudioDiagnosticsDebug {
+    pub projection: AudioDiagnosticsProjection,
+    pub timeline: AudioDiagnosticsTimeline,
 }
 
 /// Latest-wins state of canonical arrangement projection.

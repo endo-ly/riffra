@@ -9,8 +9,8 @@ use super::{
     DEFAULT_OFFLINE_BLOCK_SIZE, PendingRenderTimeline, RenderWorker, SharedRenderConditions,
     TimelineRenderContext, history,
 };
-use crate::api::params::{RenderOptions, RenderRange, RenderRemixParams};
 use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::params::{RenderOptions, RenderRange, RenderRemixParams};
 use riffra_core::{
     AudioClip, AutomationTarget, ClipId, CreativeSession, MonitoringState, PanLaw, TimelineTick,
     TrackKind, WorkState,
@@ -235,7 +235,7 @@ mod tests {
     use super::super::tests::{session_with_clips, wav};
     use super::super::{StemRenderContext, render_stems_pending, select_stem_tracks};
     use super::*;
-    use crate::api::params::RemixTrackChange;
+    use riffra_api::params::RemixTrackChange;
     use std::fs;
 
     #[test]

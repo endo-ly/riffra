@@ -1140,7 +1140,7 @@ mod tests {
         let result = super::super::project::dispatch(
             &state,
             super::super::control::ImmediateWriteContext::new(&mut writer),
-            crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
+            riffra_api::ProjectCommand::ProjectOpen(riffra_api::params::ProjectOpenParams {
                 project_id: next.project_id.clone(),
             }),
             &previous,
@@ -1150,7 +1150,7 @@ mod tests {
 
         assert!(matches!(
             result.0,
-            crate::api::ControlOutput::ProjectActivation(_)
+            riffra_api::ControlOutput::ProjectActivation(_)
         ));
         assert_eq!(state.project.read().canonical.project_id, next.project_id);
         assert_eq!(
@@ -1293,7 +1293,7 @@ mod tests {
         let failed = super::super::project::dispatch(
             &state,
             super::super::control::ImmediateWriteContext::new(&mut writer),
-            crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
+            riffra_api::ProjectCommand::ProjectOpen(riffra_api::params::ProjectOpenParams {
                 project_id: next.project_id,
             }),
             &previous,

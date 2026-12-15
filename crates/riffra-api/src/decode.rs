@@ -59,7 +59,7 @@ pub fn decode_params<T: DeserializeOwned>(params: Value) -> Result<T, CommandDec
 
 /// Adds the rejected input value at `details.path` when it is small enough to
 /// echo back to the caller.
-pub(crate) fn attach_input_value(details: &mut Map<String, Value>, params: &Value) {
+pub fn attach_input_value(details: &mut Map<String, Value>, params: &Value) {
     if details.contains_key("value") {
         return;
     }
@@ -75,7 +75,7 @@ pub(crate) fn attach_input_value(details: &mut Map<String, Value>, params: &Valu
 }
 
 /// Escapes one JSON pointer reference token.
-pub(crate) fn json_pointer_segment(value: &str) -> String {
+pub fn json_pointer_segment(value: &str) -> String {
     value.replace('~', "~0").replace('/', "~1")
 }
 

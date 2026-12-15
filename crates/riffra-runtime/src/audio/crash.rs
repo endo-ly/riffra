@@ -1,5 +1,5 @@
 use super::AudioSupervisor;
-use crate::api::output::RuntimeLoadStep;
+use riffra_api::output::RuntimeLoadStep;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -231,7 +231,7 @@ mod tests {
         assert!(CrashBreadcrumb::parse(br#"{"stage":"load"}"#).is_none());
 
         let fallback = offender_from_load_progress(RuntimeLoadStep {
-            phase: crate::api::output::RuntimeLoadPhase::Restoring,
+            phase: riffra_api::output::RuntimeLoadPhase::Restoring,
             owner_id: "track:1".into(),
             device_id: "device:1".into(),
             plugin_path: "C:/plugins/Loading.vst3".into(),

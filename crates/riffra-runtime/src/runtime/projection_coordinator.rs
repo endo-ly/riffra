@@ -1,8 +1,8 @@
 use super::ProjectionDriver;
 use super::projection_machine::{CanonicalSubmit, Effect, Input, Machine, ProjectionOperation};
 use super::{PROJECTION_IDLE_POLL_INTERVAL, RuntimeError, is_retryable_native_kind, now_ms};
-use crate::api::output::RuntimeProjectionStatus;
 use crate::execution::ProjectedTimeline;
+use riffra_api::output::RuntimeProjectionStatus;
 use riffra_core::ProjectionKey;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -525,7 +525,7 @@ fn worker_loop<D: ProjectionDriver>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::output::RuntimeProjectionState;
+    use riffra_api::output::RuntimeProjectionState;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
 
@@ -557,7 +557,7 @@ mod tests {
         fn prepare_timeline_snapshot(
             &self,
             snapshot: &crate::execution::TimelineSnapshot,
-            _progress: &dyn Fn(crate::api::output::RuntimeLoadStep),
+            _progress: &dyn Fn(riffra_api::output::RuntimeLoadStep),
         ) -> Result<(), RuntimeError> {
             self.prepare_started.fetch_add(1, Ordering::Release);
             thread::sleep(self.prepare_delay);

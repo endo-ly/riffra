@@ -1,17 +1,17 @@
 use super::lifecycle::default_plugin_root;
 use super::project;
 use super::*;
-use crate::api::output::{
+use crate::execution::GraphPluginState;
+use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
+use crate::plugins::state_document;
+use riffra_api::output::{
     ArrangementMutationResult, ArrangementProjectionOutcome, DeviceCapabilities, DeviceInspection,
     DeviceParameterInfo, HostInfo, HostStatus, InstrumentPreviewDefinition, PluginPresetInfo,
     PluginStateSnapshot,
 };
-use crate::api::{
+use riffra_api::{
     CanonicalAccess, CanonicalCommand, CommandScope, ControlCommand, ControlOutput, RuntimeCommand,
 };
-use crate::execution::GraphPluginState;
-use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
-use crate::plugins::state_document;
 
 /// A dispatched command that only reads the published Project snapshot.
 pub(super) struct ReadContext<'a>(&'a riffra_host::open_project::ProjectSnapshot);
@@ -297,7 +297,7 @@ impl HostState {
                         &self.data_root,
                         params.plugin_path.as_deref(),
                         params.plugin_id.as_deref(),
-                        crate::api::output::PluginRole::Instrument,
+                        riffra_api::output::PluginRole::Instrument,
                     )
                     .map_err(super::control::command_error)?;
                     (path, identifier)
@@ -307,7 +307,7 @@ impl HostState {
                             &self.data_root,
                             params.plugin_path.as_deref(),
                             None,
-                            crate::api::output::PluginRole::Instrument,
+                            riffra_api::output::PluginRole::Instrument,
                         )
                         .map_err(super::control::command_error)?,
                         None,
@@ -342,7 +342,7 @@ impl HostState {
                             &self.data_root,
                             params.plugin_path.as_deref(),
                             params.plugin_id.as_deref(),
-                            crate::api::output::PluginRole::Effect,
+                            riffra_api::output::PluginRole::Effect,
                         )
                         .map_err(super::control::command_error)?;
                         (path, identifier)
@@ -352,7 +352,7 @@ impl HostState {
                                 &self.data_root,
                                 params.plugin_path.as_deref(),
                                 None,
-                                crate::api::output::PluginRole::Effect,
+                                riffra_api::output::PluginRole::Effect,
                             )
                             .map_err(super::control::command_error)?,
                             None,
@@ -1733,7 +1733,7 @@ impl HostState {
 
     fn start_analysis_levels(
         &self,
-        params: crate::api::params::AnalysisLevelsParams,
+        params: riffra_api::params::AnalysisLevelsParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
         let jobs = self.jobs.clone();
         let render_access = jobs.lock_render_access().map_err(command_error)?;
@@ -1767,7 +1767,7 @@ impl HostState {
 
     fn start_analysis_measure(
         &self,
-        params: crate::api::params::AnalysisMeasureParams,
+        params: riffra_api::params::AnalysisMeasureParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
         let jobs = self.jobs.clone();
         let render_access = params
@@ -1806,7 +1806,7 @@ impl HostState {
     fn start_render_remix(
         &self,
         current: CanonicalState,
-        params: crate::api::params::RenderRemixParams,
+        params: riffra_api::params::RenderRemixParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
         let jobs = self.jobs.clone();
         let render_access = jobs.lock_render_access().map_err(command_error)?;
@@ -1860,7 +1860,7 @@ impl HostState {
     fn start_render_capture(
         &self,
         current: CanonicalState,
-        params: crate::api::params::RenderCaptureParams,
+        params: riffra_api::params::RenderCaptureParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
         render::validate_capture_params(&current.session, &current.work, &params)
             .map_err(|error| ProtocolError::new(ErrorCode::InvalidRequest, error))?;
@@ -1916,7 +1916,7 @@ impl HostState {
     fn start_render_stems(
         &self,
         current: CanonicalState,
-        params: crate::api::params::RenderStemsParams,
+        params: riffra_api::params::RenderStemsParams,
     ) -> Result<BackgroundJobStatus, ProtocolError> {
         let selection =
             render::select_stem_tracks(&current.session, params.all_tracks, &params.track_ids)
@@ -2518,13 +2518,13 @@ mod tests {
             response.result.unwrap().value
         };
 
-        let listed: Vec<crate::InstrumentLibraryItem> =
+        let listed: Vec<riffra_api::output::InstrumentLibraryItem> =
             serde_json::from_value(dispatch("library.instrument.list", serde_json::json!({})))
                 .unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "builtin:01-bass");
 
-        let favorite: crate::InstrumentLibraryItem = serde_json::from_value(dispatch(
+        let favorite: riffra_api::output::InstrumentLibraryItem = serde_json::from_value(dispatch(
             "library.instrument.favorite.set",
             serde_json::json!({"instrumentId":"builtin:01-bass","favorite":true}),
         ))
@@ -2539,39 +2539,38 @@ mod tests {
         ));
         assert!(!fixed_category.ok);
 
-        let tagged: crate::InstrumentLibraryItem = serde_json::from_value(dispatch(
+        let tagged: riffra_api::output::InstrumentLibraryItem = serde_json::from_value(dispatch(
             "library.instrument.tags.set",
             serde_json::json!({"instrumentId":"builtin:01-bass","tags":["Verse","verse"," Lead "]}),
         ))
         .unwrap();
         assert_eq!(tagged.user_tags, ["Lead", "Verse"]);
 
-        let created: crate::InstrumentCollection = serde_json::from_value(dispatch(
+        let created: riffra_api::output::InstrumentCollection = serde_json::from_value(dispatch(
             "library.instrument.collection.create",
             serde_json::json!({"name":"Live Set"}),
         ))
         .unwrap();
-        let member: crate::InstrumentLibraryItem = serde_json::from_value(dispatch(
+        let member: riffra_api::output::InstrumentLibraryItem = serde_json::from_value(dispatch(
             "library.instrument.collection.membership.set",
             serde_json::json!({"collectionId":created.id,"instrumentId":"builtin:01-bass","included":true}),
         ))
         .unwrap();
         assert_eq!(member.collection_ids, [created.id]);
 
-        let renamed: crate::InstrumentCollection = serde_json::from_value(dispatch(
+        let renamed: riffra_api::output::InstrumentCollection = serde_json::from_value(dispatch(
             "library.instrument.collection.rename",
             serde_json::json!({"id":created.id,"name":"Rehearsal"}),
         ))
         .unwrap();
         assert_eq!(renamed.name, "Rehearsal");
-        let collections: Vec<crate::InstrumentCollection> = serde_json::from_value(dispatch(
-            "library.instrument.collection.list",
-            serde_json::json!({}),
-        ))
+        let collections: Vec<riffra_api::output::InstrumentCollection> = serde_json::from_value(
+            dispatch("library.instrument.collection.list", serde_json::json!({})),
+        )
         .unwrap();
         assert_eq!(collections, [renamed]);
 
-        let removed: crate::InstrumentLibraryItem = serde_json::from_value(dispatch(
+        let removed: riffra_api::output::InstrumentLibraryItem = serde_json::from_value(dispatch(
             "library.instrument.collection.membership.set",
             serde_json::json!({"collectionId":created.id,"instrumentId":"builtin:01-bass","included":false}),
         ))
@@ -2582,10 +2581,9 @@ mod tests {
             serde_json::json!({"id":created.id}),
         );
         assert!(deleted.is_null());
-        let collections: Vec<crate::InstrumentCollection> = serde_json::from_value(dispatch(
-            "library.instrument.collection.list",
-            serde_json::json!({}),
-        ))
+        let collections: Vec<riffra_api::output::InstrumentCollection> = serde_json::from_value(
+            dispatch("library.instrument.collection.list", serde_json::json!({})),
+        )
         .unwrap();
         assert!(collections.is_empty());
 
@@ -2730,7 +2728,7 @@ mod tests {
 
         assert_eq!(
             host.bootstrap().unwrap().runtime_projection.state,
-            crate::RuntimeProjectionState::Idle
+            riffra_api::output::RuntimeProjectionState::Idle
         );
         host.shutdown();
         assert!(!endpoint_path(&data_root).exists());
@@ -2843,12 +2841,12 @@ mod tests {
                 .map(|result| result.result_type.as_str()),
             Some("arrangementMutation")
         );
-        let mutation_result: crate::api::output::ArrangementMutationResult =
+        let mutation_result: riffra_api::output::ArrangementMutationResult =
             serde_json::from_value(mutation.result.unwrap().value).unwrap();
         assert_eq!(mutation_result.canonical.sequence, 1);
         assert!(matches!(
             mutation_result.projection,
-            crate::api::output::ArrangementProjectionOutcome::NotRequired
+            riffra_api::output::ArrangementProjectionOutcome::NotRequired
         ));
         let event = events.recv().unwrap();
         assert_eq!(event.event, "canonical-state-changed");
@@ -2856,8 +2854,8 @@ mod tests {
 
         let discovered = LocalHostRegistry::current_user()
             .discover(|registration| {
-                crate::api::ControlCommand::from(crate::api::RuntimeCommand::HostStatus(
-                    crate::api::params::EmptyParams::default(),
+                riffra_api::ControlCommand::from(riffra_api::RuntimeCommand::HostStatus(
+                    riffra_api::params::EmptyParams::default(),
                 ))
                 .into_request(
                     format!("discovery-{}", registration.instance_id),
@@ -2983,13 +2981,13 @@ mod tests {
                 .map(|result| result.result_type.as_str()),
             Some("arrangementMutation")
         );
-        let mutation: crate::api::output::ArrangementMutationResult =
+        let mutation: riffra_api::output::ArrangementMutationResult =
             serde_json::from_value(response.result.unwrap().value).unwrap();
         assert_eq!(mutation.canonical.sequence, 1);
         assert!(matches!(
             mutation.projection,
-            crate::api::output::ArrangementProjectionOutcome::Queued
-                | crate::api::output::ArrangementProjectionOutcome::Failed { .. }
+            riffra_api::output::ArrangementProjectionOutcome::Queued
+                | riffra_api::output::ArrangementProjectionOutcome::Failed { .. }
         ));
 
         let marker = host.dispatch_control(
@@ -3009,14 +3007,14 @@ mod tests {
                 .map(|result| result.result_type.as_str()),
             Some("arrangementMutation")
         );
-        let marker: crate::api::output::ArrangementMutationResult =
+        let marker: riffra_api::output::ArrangementMutationResult =
             serde_json::from_value(marker.result.unwrap().value).unwrap();
         assert_eq!(marker.canonical.sequence, 2);
         assert!(
             matches!(
                 marker.projection,
-                crate::api::output::ArrangementProjectionOutcome::NotRequired
-                    | crate::api::output::ArrangementProjectionOutcome::Queued
+                riffra_api::output::ArrangementProjectionOutcome::NotRequired
+                    | riffra_api::output::ArrangementProjectionOutcome::Queued
             ),
             "a work-only marker edit must not fail projection: {:?}",
             marker.projection
@@ -3039,14 +3037,14 @@ mod tests {
                 .map(|result| result.result_type.as_str()),
             Some("arrangementMutation")
         );
-        let settings: crate::api::output::ArrangementMutationResult =
+        let settings: riffra_api::output::ArrangementMutationResult =
             serde_json::from_value(settings.result.unwrap().value).unwrap();
         assert_eq!(settings.canonical.sequence, 3);
         assert!(
             matches!(
                 settings.projection,
-                crate::api::output::ArrangementProjectionOutcome::NotRequired
-                    | crate::api::output::ArrangementProjectionOutcome::Queued
+                riffra_api::output::ArrangementProjectionOutcome::NotRequired
+                    | riffra_api::output::ArrangementProjectionOutcome::Queued
             ),
             "a work-only settings edit must not fail projection: {:?}",
             settings.projection
@@ -3098,14 +3096,14 @@ mod tests {
 
         // Assert
         assert!(response.ok);
-        let mutation: crate::api::output::ArrangementMutationResult =
+        let mutation: riffra_api::output::ArrangementMutationResult =
             serde_json::from_value(response.result.unwrap().value).unwrap();
         assert_eq!(mutation.canonical.sequence, 1);
         assert_eq!(mutation.canonical.session.settings.master_db, -9.0);
         assert!(matches!(
             mutation.projection,
-            crate::api::output::ArrangementProjectionOutcome::Queued
-                | crate::api::output::ArrangementProjectionOutcome::Failed { .. }
+            riffra_api::output::ArrangementProjectionOutcome::Queued
+                | riffra_api::output::ArrangementProjectionOutcome::Failed { .. }
         ));
 
         host.shutdown();
@@ -3167,7 +3165,7 @@ mod tests {
             )
             .with_expected_project_id(expected_project_id.clone()),
         );
-        let track_id = serde_json::from_value::<crate::api::output::ArrangementMutationResult>(
+        let track_id = serde_json::from_value::<riffra_api::output::ArrangementMutationResult>(
             track_added.result.unwrap().value,
         )
         .unwrap()
@@ -3187,7 +3185,7 @@ mod tests {
 
         // Assert
         assert!(response.ok, "{:?}", response.error);
-        let mutation: crate::api::output::ArrangementMutationResult =
+        let mutation: riffra_api::output::ArrangementMutationResult =
             serde_json::from_value(response.result.unwrap().value).unwrap();
         assert_eq!(mutation.canonical.sequence, 2);
         let instrument = mutation.canonical.session.arrangement.tracks[0]

@@ -1,0 +1,24 @@
+[package]
+name = "riffra-api"
+version = "0.1.0"
+description = "Control command contract of the Riffra host"
+authors = ["Riffra contributors"]
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+riffra-catalog = { path = "../riffra-catalog" }
+riffra-control = { path = "../riffra-control" }
+riffra-core = { path = "../riffra-core" }
+riffra-host = { path = "../riffra-host" }
+riffra-score = { path = "../riffra-score" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+serde_path_to_error = "0.1.20"
+schemars = "1.2"
+thiserror = "2"
+tracing = "0.1"
+ts-rs = "12"
+
+[dev-dependencies]
+jsonschema = { version = "0.60", default-features = false }

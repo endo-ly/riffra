@@ -81,8 +81,8 @@ pub(crate) fn prepare_active_project(root: &Path, session: &riffra_core::Creativ
 }
 
 /// Decodes a wire command, as a Host does for every request.
-pub(crate) fn command(name: &str, params: serde_json::Value) -> crate::api::ControlCommand {
-    crate::api::ControlCommand::decode(name, params).unwrap()
+pub(crate) fn command(name: &str, params: serde_json::Value) -> riffra_api::ControlCommand {
+    riffra_api::ControlCommand::decode(name, params).unwrap()
 }
 
 /// Returns the wire `type` of a dispatched result.
@@ -101,7 +101,7 @@ pub(crate) fn output_value(result: &crate::DispatchResult) -> serde_json::Value 
 /// Returns the canonical work state committed by a mutation result.
 pub(crate) fn mutated_work(result: &crate::DispatchResult) -> riffra_core::WorkState {
     match &result.output {
-        crate::api::ControlOutput::ArrangementMutation(mutation) => mutation.canonical.work.clone(),
+        riffra_api::ControlOutput::ArrangementMutation(mutation) => mutation.canonical.work.clone(),
         output => panic!("expected an arrangement mutation, got {output:?}"),
     }
 }
@@ -109,7 +109,7 @@ pub(crate) fn mutated_work(result: &crate::DispatchResult) -> riffra_core::WorkS
 /// Returns the canonical session committed by a mutation result.
 pub(crate) fn mutated_session(result: &crate::DispatchResult) -> riffra_core::CreativeSession {
     match &result.output {
-        crate::api::ControlOutput::ArrangementMutation(mutation) => {
+        riffra_api::ControlOutput::ArrangementMutation(mutation) => {
             mutation.canonical.session.clone()
         }
         output => panic!("expected an arrangement mutation, got {output:?}"),

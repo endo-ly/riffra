@@ -37,6 +37,21 @@ pub enum JobKind {
     Audition,
 }
 
+impl JobKind {
+    /// Returns the stable wire label of this job kind.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Scan => "scan",
+            Self::Render => "render",
+            Self::RenderStems => "render-stems",
+            Self::RenderCapture => "render-capture",
+            Self::AnalysisMeasure => "analysis-measure",
+            Self::AnalysisLevels => "analysis-levels",
+            Self::Audition => "audition",
+        }
+    }
+}
+
 /// Typed view of a background job, produced from the job registry at the IPC
 /// boundary. `kind` is the discriminator and fixes the shape of `result`.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
@@ -142,7 +157,7 @@ pub struct AnalysisLevelsResult {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisLevelsSource {
-    pub source: crate::api::params::LevelSource,
+    pub source: crate::params::LevelSource,
     pub windows: Vec<AnalysisLevelWindow>,
 }
 
@@ -258,7 +273,7 @@ pub struct RenderStemsResult {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderCapture {
-    pub target: crate::api::params::CaptureTarget,
+    pub target: crate::params::CaptureTarget,
     pub name: String,
     pub bus_kind: Option<riffra_core::MixBusKind>,
     pub asset_id: AssetId,

@@ -48,7 +48,7 @@ impl ProjectionDriver for AudioSupervisor {
     fn prepare_timeline_snapshot(
         &self,
         snapshot: &TimelineSnapshot,
-        progress: &dyn Fn(crate::api::output::RuntimeLoadStep),
+        progress: &dyn Fn(riffra_api::output::RuntimeLoadStep),
     ) -> Result<(), RuntimeError> {
         AudioSupervisor::prepare_timeline_snapshot(self, snapshot, progress)
             .map_err(RuntimeError::from)

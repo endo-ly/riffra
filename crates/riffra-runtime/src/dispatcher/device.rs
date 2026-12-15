@@ -1,16 +1,16 @@
 //! Instrument slot, effect, and missing-dependency commands.
 
 use super::{DispatchError, HostDispatcher, parse_asset_id};
-use crate::api::ControlOutput;
-use crate::api::output::{
+use crate::plugins;
+use riffra_api::ControlOutput;
+use riffra_api::output::{
     DeviceCapabilities, DeviceInspection, DeviceParameterChoice, DeviceParameterInfo,
     DeviceSidechainCapability, PluginRole,
 };
-use crate::api::params::{
+use riffra_api::params::{
     EffectAddParams, InternalEffectSetParams, MissingPluginReplaceParams, MissingRelinkParams,
     NativeEffectAddSpec, PluginPathParams, PluginStateImportParams,
 };
-use crate::plugins;
 use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{
     Arrangement, AssetKind, DeviceId, DeviceRef, EffectDevice, EffectOwner, InternalEffect,
@@ -485,9 +485,9 @@ impl HostDispatcher<'_> {
 #[cfg(test)]
 mod tests {
     use super::internal_parameter_info;
-    use crate::api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command as request, mutated_session};
+    use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use riffra_host::now_ms;
     use serde_json::json;
     use std::fs;

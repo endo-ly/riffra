@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 default = []
 
 [dependencies]
+riffra-api = { path = "../../../crates/riffra-api" }
 riffra-control = { path = "../../../crates/riffra-control" }
 riffra-core = { path = "../../../crates/riffra-core" }
 riffra-host = { path = "../../../crates/riffra-host" }

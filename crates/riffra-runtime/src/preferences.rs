@@ -1,7 +1,7 @@
 //! Persisted audio-device preferences and platform defaults.
 
-use crate::api::params::AudioDriverConfig;
-use crate::{AudioAccessMode, AudioState, AudioStatus};
+use riffra_api::output::{AudioAccessMode, AudioState, AudioStatus};
+use riffra_api::params::AudioDriverConfig;
 use riffra_host::replace_file;
 use serde::{Deserialize, Serialize};
 use std::fs;

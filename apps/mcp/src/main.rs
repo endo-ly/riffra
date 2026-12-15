@@ -3,9 +3,9 @@ mod tools;
 
 use crate::tools::{ToolDef, ToolSpec, build_tools};
 use clap::Parser;
+use riffra_api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
 use riffra_control::ErrorCode;
 use riffra_control::ProtocolError;
-use riffra_runtime::api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
     PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,

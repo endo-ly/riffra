@@ -1,8 +1,8 @@
 //! Audio and MIDI Clip command helpers.
 
 use super::{DispatchError, HostDispatcher, parse_asset_id};
-use crate::api::ControlOutput;
-use crate::api::params::ClipAddAssetParams;
+use riffra_api::ControlOutput;
+use riffra_api::params::ClipAddAssetParams;
 use riffra_core::application::{AudioAssetClipPlacement, MidiAssetClipPlacement};
 use riffra_core::{AssetKind, ClipId, TimelineTick};
 

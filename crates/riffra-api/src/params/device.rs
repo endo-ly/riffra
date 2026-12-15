@@ -1,6 +1,6 @@
 //! Params of instrument slot, effect, plugin, and missing-dependency commands.
 
-use crate::api::output::PluginStateSnapshot;
+use crate::output::PluginStateSnapshot;
 use riffra_core::{DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -45,7 +45,7 @@ pub struct NativeEffectAddSpec {
 
 impl NativeEffectAddSpec {
     /// Resolves the display name and constructs the canonical effect payload.
-    pub(crate) fn into_effect(self) -> (String, riffra_core::InternalEffect) {
+    pub fn into_effect(self) -> (String, riffra_core::InternalEffect) {
         let name = self.name.unwrap_or_else(|| {
             riffra_core::InternalEffectCatalog::display_name(self.effect_type).into()
         });

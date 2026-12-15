@@ -281,7 +281,7 @@ fn stdio_tools_share_the_live_host_and_preserve_control_results() {
         .collect::<Vec<_>>();
     assert_eq!(
         commands,
-        riffra_runtime::api::batchable_command_names().collect::<Vec<_>>()
+        riffra_api::batchable_command_names().collect::<Vec<_>>()
     );
 
     // Act

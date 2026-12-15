@@ -1,7 +1,7 @@
 //! Track, marker, range, and automation command helpers.
 
 use super::{DispatchError, HostDispatcher};
-use crate::api::params::TimebaseUpdateParams;
+use riffra_api::params::TimebaseUpdateParams;
 use riffra_core::ProjectTimebase;
 
 impl HostDispatcher<'_> {

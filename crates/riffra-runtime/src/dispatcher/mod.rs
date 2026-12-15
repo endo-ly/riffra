@@ -1,10 +1,10 @@
 use crate::RuntimeBinaries;
-use crate::api::output::{ArrangementMutationResult, ArrangementProjectionOutcome, ProjectState};
-use crate::api::{
+use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::output::{ArrangementMutationResult, ArrangementProjectionOutcome, ProjectState};
+use riffra_api::{
     CanonicalAccess, CanonicalCommand, CommandDecodeError, CommandScope, ControlCommand,
     ControlOutput, attach_input_value, json_pointer_segment,
 };
-use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
 use riffra_core::application::{ApplicationMutation, CreatedEntityIds};
 use riffra_core::ports::ProjectStorage;
@@ -261,7 +261,7 @@ pub struct HostDispatcher<'a> {
     validate_plugin_roles: bool,
     audio: Option<&'a crate::audio::AudioSupervisor>,
     #[cfg(test)]
-    test_sidechain_capability: Option<crate::api::output::DeviceSidechainCapability>,
+    test_sidechain_capability: Option<riffra_api::output::DeviceSidechainCapability>,
 }
 
 /// Standalone canonical editing entry point.
@@ -576,8 +576,8 @@ fn parse_asset_id(value: &str) -> Result<AssetId, DispatchError> {
 #[cfg(test)]
 mod tests {
     use super::{Dispatcher, HostDispatcher};
-    use crate::api::{CanonicalAccess, CommandExecutor, ControlCommand};
     use crate::test_support::{command, mutated_session, output_value};
+    use riffra_api::{CanonicalAccess, CommandExecutor, ControlCommand};
     use riffra_control::{ControlRequest, ErrorCode, RequestOrigin};
     use riffra_host::now_ms;
     use serde_json::json;
@@ -948,22 +948,22 @@ mod tests {
         fs::create_dir_all(&plugin_path).unwrap();
         crate::plugins::save(
             &root,
-            &crate::api::output::ScanReport {
+            &riffra_api::output::ScanReport {
                 root: root.to_string_lossy().into_owned(),
                 started_at_ms: 0,
                 finished_at_ms: 0,
-                plugins: vec![crate::api::output::PluginEntry {
+                plugins: vec![riffra_api::output::PluginEntry {
                     id: "vst3-synth".into(),
                     name: "Synth".into(),
                     vendor: None,
                     version: None,
                     identifier: None,
-                    format: crate::api::output::PluginFormat::Vst3,
-                    role: Some(crate::api::output::PluginRole::Instrument),
+                    format: riffra_api::output::PluginFormat::Vst3,
+                    role: Some(riffra_api::output::PluginRole::Instrument),
                     path: plugin_path.to_string_lossy().into_owned(),
                     bundle: true,
                     modified_at_ms: None,
-                    scan_state: crate::api::output::PluginScanState::Validated,
+                    scan_state: riffra_api::output::PluginScanState::Validated,
                     realtime_warm_up_seconds: None,
                     plays_own_score: false,
                 }],

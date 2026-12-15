@@ -1,5 +1,5 @@
-use crate::api::output::{AnalysisLevelWindow, AnalysisLevelsResult, AnalysisLevelsSource};
-use crate::api::params::{AnalysisLevelsParams, LevelSource};
+use riffra_api::output::{AnalysisLevelWindow, AnalysisLevelsResult, AnalysisLevelsSource};
+use riffra_api::params::{AnalysisLevelsParams, LevelSource};
 use riffra_core::{ProjectTimebase, TimelineTick};
 use std::{
     fs::File,

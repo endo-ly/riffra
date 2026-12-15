@@ -4,8 +4,8 @@
 //! construction, process lifecycle, protocol translation, recovery, and
 //! Runtime port adaptation live in responsibility-specific sibling modules.
 
-use crate::api::output::AudioStatus;
 use crate::{RuntimeBinaries, SharedHostEventSink};
+use riffra_api::output::AudioStatus;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};

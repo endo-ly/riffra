@@ -106,7 +106,7 @@ pub(crate) struct SidecarError {
 pub(crate) enum SidecarEvent {
     TimelineLoadProgress {
         request_id: u64,
-        progress: crate::api::output::RuntimeLoadStep,
+        progress: riffra_api::output::RuntimeLoadStep,
     },
     /// The first message of a sidecar generation.
     Ready {
@@ -262,8 +262,8 @@ pub(crate) struct WireRecordingStatus {
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireAudioDiagnostics {
-    pub(crate) realtime: crate::api::output::AudioDiagnosticsRealtime,
-    pub(crate) track_loads: Vec<crate::api::output::AudioTrackLoad>,
+    pub(crate) realtime: riffra_api::output::AudioDiagnosticsRealtime,
+    pub(crate) track_loads: Vec<riffra_api::output::AudioTrackLoad>,
     pub(crate) pre_limiter_peak: f64,
     pub(crate) limiter_gain_reduction_db: f64,
     pub(crate) hard_clip_samples: u64,
@@ -525,11 +525,11 @@ pub(crate) enum RenderMessage {
 )]
 pub(crate) enum ProbeMessage {
     AudioDeviceProbe {
-        drivers: Vec<crate::api::output::AudioDriverInfo>,
+        drivers: Vec<riffra_api::output::AudioDriverInfo>,
         refreshed_at_ms: u64,
         message: String,
         mute_reasons: u32,
         limiter_ceiling: f64,
     },
-    DeviceChannels(crate::api::output::DeviceChannels),
+    DeviceChannels(riffra_api::output::DeviceChannels),
 }

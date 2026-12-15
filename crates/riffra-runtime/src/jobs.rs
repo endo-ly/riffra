@@ -1,4 +1,4 @@
-use crate::api::output::{
+use riffra_api::output::{
     AnalysisLevelsResult, AnalysisMeasureResult, BackgroundJobStatus, JobKind, JobState,
     RenderCaptureResult, RenderResult, RenderStemsResult, ScanReport,
 };
@@ -13,20 +13,6 @@ use std::{
     },
     thread::{self, JoinHandle},
 };
-
-impl JobKind {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Scan => "scan",
-            Self::Render => "render",
-            Self::RenderStems => "render-stems",
-            Self::RenderCapture => "render-capture",
-            Self::AnalysisMeasure => "analysis-measure",
-            Self::AnalysisLevels => "analysis-levels",
-            Self::Audition => "audition",
-        }
-    }
-}
 
 /// Internal record held by [`JobRegistry`]. The result is kept as an opaque
 /// JSON value because the registry is generic over job kinds; the typed
@@ -622,7 +608,7 @@ mod tests {
             skipped_track_ids: Vec::new(),
             section_name: None,
             section_occurrence: None,
-            pacing: crate::api::output::RenderPacing {
+            pacing: riffra_api::output::RenderPacing {
                 render_mode: riffra_core::RenderMode::Offline,
                 plugin_warm_up_seconds: 0.0,
                 realtime_plugins: Vec::new(),

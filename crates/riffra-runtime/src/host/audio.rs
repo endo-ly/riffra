@@ -85,11 +85,11 @@ impl HostState {
         let access_message = match crate::access_mode_for_driver(
             status.driver.as_deref().unwrap_or(&requested.driver),
         ) {
-            crate::AudioAccessMode::Shared => None,
-            crate::AudioAccessMode::Exclusive => Some(
+            riffra_api::output::AudioAccessMode::Shared => None,
+            riffra_api::output::AudioAccessMode::Exclusive => Some(
                 "Exclusive audio is active; other applications using this device will be paused.",
             ),
-            crate::AudioAccessMode::DriverManaged => Some(
+            riffra_api::output::AudioAccessMode::DriverManaged => Some(
                 "Audio sharing is controlled by this driver; other applications may be paused.",
             ),
         };
@@ -189,14 +189,14 @@ impl HostState {
     pub(super) fn audio_diagnostics(
         &self,
         include_debug: bool,
-    ) -> Result<crate::api::output::AudioDiagnosticsReport, ProtocolError> {
+    ) -> Result<riffra_api::output::AudioDiagnosticsReport, ProtocolError> {
         let status = self.audio.status().map_err(audio_error)?;
         let mut report = audio_diagnostics_report(&status);
         let projection = self.runtime.status();
         report.preparation = projection.load_progress.clone();
         if include_debug {
-            let debug = crate::api::output::AudioDiagnosticsDebug {
-                projection: crate::api::output::AudioDiagnosticsProjection {
+            let debug = riffra_api::output::AudioDiagnosticsDebug {
+                projection: riffra_api::output::AudioDiagnosticsProjection {
                     state: projection.state,
                     target_sequence: projection.target_projection_sequence,
                     active_sequence: projection.active_projection_sequence,
@@ -206,7 +206,7 @@ impl HostState {
                     last_error: projection.last_error,
                     last_projection_duration_ms: status.diagnostics.projection_duration_ms,
                 },
-                timeline: crate::api::output::AudioDiagnosticsTimeline {
+                timeline: riffra_api::output::AudioDiagnosticsTimeline {
                     track_count: status.diagnostics.track_count,
                     instrument_runtime_count: status.diagnostics.instrument_runtime_count,
                     plugin_count: status.diagnostics.plugin_count,
@@ -302,11 +302,11 @@ impl HostState {
     }
 }
 
-fn audio_diagnostics_report(status: &AudioStatus) -> crate::api::output::AudioDiagnosticsReport {
-    crate::api::output::AudioDiagnosticsReport {
+fn audio_diagnostics_report(status: &AudioStatus) -> riffra_api::output::AudioDiagnosticsReport {
+    riffra_api::output::AudioDiagnosticsReport {
         preparation: None,
         automation_warnings: status.diagnostics.automation_warnings.clone(),
-        device: crate::api::output::AudioDiagnosticsDevice {
+        device: riffra_api::output::AudioDiagnosticsDevice {
             state: status.state,
             driver: status.driver.clone(),
             input_device: status.input_device.clone(),
@@ -317,7 +317,7 @@ fn audio_diagnostics_report(status: &AudioStatus) -> crate::api::output::AudioDi
             active_input_channels: status.active_input_channels.clone(),
             active_output_channels: status.active_output_channels.clone(),
         },
-        mute: crate::api::output::AudioDiagnosticsMute {
+        mute: riffra_api::output::AudioDiagnosticsMute {
             state: status.state,
             raw_reasons: status.mute_reasons,
             user_emergency: status.mute_reasons & 1 != 0,
@@ -327,7 +327,7 @@ fn audio_diagnostics_report(status: &AudioStatus) -> crate::api::output::AudioDi
         },
         realtime: status.diagnostics.realtime.clone(),
         track_loads: status.diagnostics.track_loads.clone(),
-        output: crate::api::output::AudioDiagnosticsOutput {
+        output: riffra_api::output::AudioDiagnosticsOutput {
             pre_limiter_peak: status.diagnostics.pre_limiter_peak,
             limiter_gain_reduction_db: status.diagnostics.limiter_gain_reduction_db,
             hard_clip_samples: status.diagnostics.hard_clip_samples,

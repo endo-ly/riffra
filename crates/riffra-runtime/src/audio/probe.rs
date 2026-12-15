@@ -1,6 +1,6 @@
 use super::AudioSupervisor;
 use super::wire::ProbeMessage;
-use crate::api::output::{AudioDeviceProbe, DeviceChannels};
+use riffra_api::output::{AudioDeviceProbe, DeviceChannels};
 use std::io::Read;
 use std::process::{Output, Stdio};
 use std::sync::{Condvar, Mutex};
@@ -236,7 +236,7 @@ fn format_probe_failure(output: &std::process::Output) -> String {
 #[cfg(test)]
 mod tests {
     use super::{ProbeCoordinator, ProbeMessage, parse_probe};
-    use crate::AudioDevicePairing;
+    use riffra_api::output::AudioDevicePairing;
     use std::time::Duration;
 
     #[test]

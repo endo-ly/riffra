@@ -1,11 +1,11 @@
-use crate::api::output::{
-    MasteringReport, ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing,
-    RenderResult, RenderStem, RenderStemsResult,
-};
-use crate::api::params::{CaptureTarget, RenderOptions, RenderRange};
 use crate::asset;
 use crate::execution::{ExecutionGraph, project_graph, resolve};
 use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::output::{
+    MasteringReport, ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing,
+    RenderResult, RenderStem, RenderStemsResult,
+};
+use riffra_api::params::{CaptureTarget, RenderOptions, RenderRange};
 use riffra_core::{AssetId, CreativeSession, TrackId, WorkState};
 use std::{
     collections::BTreeSet,
@@ -47,7 +47,7 @@ pub(crate) struct OfflineRenderRequest {
 pub(crate) enum OfflineRenderTarget {
     Mixdown(PathBuf),
     Stems(Vec<(TrackId, PathBuf)>),
-    Captures(Vec<(crate::api::params::CaptureTarget, PathBuf)>),
+    Captures(Vec<(riffra_api::params::CaptureTarget, PathBuf)>),
 }
 
 #[cfg(test)]
@@ -185,7 +185,7 @@ pub(crate) struct CaptureRenderContext<'a> {
     pub(crate) project_id: &'a str,
     pub(crate) source_sequence: u64,
     pub(crate) created_at_ms: u64,
-    pub(crate) params: crate::api::params::RenderCaptureParams,
+    pub(crate) params: riffra_api::params::RenderCaptureParams,
 }
 
 /// Timeline metadata and cleanup guard awaiting atomic job completion.
@@ -744,7 +744,7 @@ fn validate_capture_targets(
 pub(crate) fn validate_capture_params(
     session: &CreativeSession,
     work: &WorkState,
-    params: &crate::api::params::RenderCaptureParams,
+    params: &riffra_api::params::RenderCaptureParams,
 ) -> Result<(), String> {
     validate_capture_targets(session, &params.targets)?;
     shared_render_conditions(session, work, &params.range)?;
@@ -2015,7 +2015,7 @@ pub(super) mod tests {
             )
             .is_err()
         );
-        let params = crate::api::params::RenderCaptureParams {
+        let params = riffra_api::params::RenderCaptureParams {
             targets: vec![
                 CaptureTarget::Track {
                     id: "instrument".try_into().unwrap(),
@@ -2060,7 +2060,7 @@ pub(super) mod tests {
         assert_eq!(pending.result.frames, 128);
         let entries = history::list_renders(&root).unwrap();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].kind, crate::api::output::RenderKind::Capture);
+        assert_eq!(entries[0].kind, riffra_api::output::RenderKind::Capture);
         assert_eq!(entries[0].file_count, 2);
         let exported = root.join("exports").join("copies");
         assert_eq!(
@@ -2083,11 +2083,11 @@ pub(super) mod tests {
         let render_id = pending.result.render_id.clone();
         let directory = pending.output.directory.clone();
         let jobs = crate::jobs::JobRegistry::default();
-        let (job_id, _) = jobs.start(crate::api::output::JobKind::RenderCapture);
+        let (job_id, _) = jobs.start(riffra_api::output::JobKind::RenderCapture);
         let value = crate::jobs::serialize_result(&pending.result).unwrap();
         let mut output = pending.output;
         assert!(jobs.complete_if_not_cancelled(&job_id, value, "done", move || output.commit()));
-        let crate::api::output::BackgroundJobStatus::RenderCapture {
+        let riffra_api::output::BackgroundJobStatus::RenderCapture {
             result: Some(result),
             ..
         } = crate::jobs::to_background_status(jobs.status(&job_id).unwrap()).unwrap()
@@ -2126,7 +2126,7 @@ pub(super) mod tests {
                 project_id: "project",
                 source_sequence: 42,
                 created_at_ms: 2,
-                params: crate::api::params::RenderCaptureParams {
+                params: riffra_api::params::RenderCaptureParams {
                     targets: vec![
                         CaptureTarget::Track {
                             id: "instrument".try_into().unwrap(),
@@ -2169,7 +2169,7 @@ pub(super) mod tests {
                 project_id: "project",
                 source_sequence: 42,
                 created_at_ms: 3,
-                params: crate::api::params::RenderCaptureParams {
+                params: riffra_api::params::RenderCaptureParams {
                     targets: vec![CaptureTarget::Master],
                     range: RenderRange::EntireArrangement,
                     output_directory: None,
@@ -2770,10 +2770,10 @@ pub(super) mod tests {
             .unwrap()
             .to_str()
             .unwrap();
-        let params = crate::api::params::AnalysisMeasureParams {
+        let params = riffra_api::params::AnalysisMeasureParams {
             render_id: Some(render_id.into()),
             paths: None,
-            ranges: vec![crate::api::params::MeasurementRange {
+            ranges: vec![riffra_api::params::MeasurementRange {
                 name: None,
                 start_seconds: 0.0,
                 end_seconds: 128.0 / 44_100.0,
@@ -2802,7 +2802,7 @@ pub(super) mod tests {
         let value = crate::jobs::serialize_result(&pending.result).unwrap();
         let mut output = pending.output;
         let registry = crate::jobs::JobRegistry::default();
-        let (job_id, _) = registry.start(crate::api::output::JobKind::RenderStems);
+        let (job_id, _) = registry.start(riffra_api::output::JobKind::RenderStems);
         registry.set_running(&job_id, "rendering");
         registry.cancel(&job_id).unwrap();
         assert!(
@@ -3180,7 +3180,7 @@ pub(super) mod tests {
                 project_id: "native-capture-test",
                 source_sequence: 2,
                 created_at_ms: 4,
-                params: crate::api::params::RenderCaptureParams {
+                params: riffra_api::params::RenderCaptureParams {
                     targets: vec![
                         CaptureTarget::Track {
                             id: "audio".try_into().unwrap(),
@@ -3210,7 +3210,7 @@ pub(super) mod tests {
         }
         let levels = crate::analysis::levels::prepare(
             &root,
-            crate::api::params::AnalysisLevelsParams {
+            riffra_api::params::AnalysisLevelsParams {
                 render_id: capture.result.render_id.clone(),
                 grid: "1/16".parse().unwrap(),
                 start: None,
@@ -3698,22 +3698,22 @@ pub(super) mod tests {
         let vocal_synth = root.join("Vocal Synth.vst3").to_string_lossy().into_owned();
         crate::plugins::save(
             &root,
-            &crate::api::output::ScanReport {
+            &riffra_api::output::ScanReport {
                 root: root.to_string_lossy().into_owned(),
                 started_at_ms: 0,
                 finished_at_ms: 0,
-                plugins: vec![crate::api::output::PluginEntry {
+                plugins: vec![riffra_api::output::PluginEntry {
                     id: "vst3-vocal".into(),
                     name: "Vocal Synth".into(),
                     vendor: None,
                     version: None,
                     identifier: None,
-                    format: crate::api::output::PluginFormat::Vst3,
-                    role: Some(crate::api::output::PluginRole::Effect),
+                    format: riffra_api::output::PluginFormat::Vst3,
+                    role: Some(riffra_api::output::PluginRole::Effect),
                     path: vocal_synth.clone(),
                     bundle: true,
                     modified_at_ms: None,
-                    scan_state: crate::api::output::PluginScanState::Validated,
+                    scan_state: riffra_api::output::PluginScanState::Validated,
                     realtime_warm_up_seconds: Some(30.0),
                     plays_own_score: false,
                 }],
@@ -4002,7 +4002,7 @@ pub(super) mod tests {
         let value = crate::jobs::serialize_result(&pending.result).unwrap();
         let mut output = pending.output;
         let registry = crate::jobs::JobRegistry::default();
-        let (id, _) = registry.start(crate::api::output::JobKind::Render);
+        let (id, _) = registry.start(riffra_api::output::JobKind::Render);
         registry.cancel(&id).unwrap();
         assert!(!registry.complete_if_not_cancelled(&id, value, "done", move || output.commit()));
         assert!(!cancelled_internal.exists());

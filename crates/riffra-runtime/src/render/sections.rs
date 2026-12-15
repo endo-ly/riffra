@@ -1,6 +1,6 @@
 //! Marker ranges and measurements of the completed WAV.
 
-use crate::api::output::{BandLevels, ScoreSectionMeasurement, SectionMeasurement};
+use riffra_api::output::{BandLevels, ScoreSectionMeasurement, SectionMeasurement};
 use riffra_core::{Marker, ProjectTimebase, TimelineRegion};
 use std::collections::BTreeMap;
 

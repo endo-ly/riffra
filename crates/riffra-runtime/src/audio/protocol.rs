@@ -11,13 +11,13 @@ use super::wire::{
     decode_message, diagnostic_prefix,
 };
 use crate::HostEvent;
-use crate::api::output::{
-    AudioChannelInfo, AudioDiagnostics, AudioInstrumentFault, AudioInternalEffectMeter, AudioState,
-    AudioStatus, MidiDeviceInfo, RecordingStatus,
-};
 use crate::model::{
     AudioMeterFrame, PluginParameterChanged, PluginStateChanged, RecordingPhase,
     RigPluginStateChanged, TrackAudioMeter, TransportState, TransportStatus,
+};
+use riffra_api::output::{
+    AudioChannelInfo, AudioDiagnostics, AudioInstrumentFault, AudioInternalEffectMeter, AudioState,
+    AudioStatus, MidiDeviceInfo, RecordingStatus,
 };
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};

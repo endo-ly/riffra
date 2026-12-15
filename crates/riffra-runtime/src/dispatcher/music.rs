@@ -1,9 +1,9 @@
 //! Music-level command helpers.
 
 use super::{DispatchError, HostDispatcher};
-use crate::api::ControlOutput;
-use crate::api::output::{PhrasePreview, PhrasePreviewNote};
-use crate::api::params::PhrasePreviewParams;
+use riffra_api::ControlOutput;
+use riffra_api::output::{PhrasePreview, PhrasePreviewNote};
+use riffra_api::params::PhrasePreviewParams;
 use riffra_core::CreativeSession;
 use riffra_core::{MusicalPitch, ProjectTimebase};
 

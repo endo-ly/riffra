@@ -5,7 +5,6 @@
 //! event sink, then embeds the same [`DawHost`] in either shell.
 
 mod analysis;
-pub mod api;
 mod asset;
 mod audio;
 mod binaries;
@@ -30,29 +29,7 @@ mod session;
 mod startup;
 #[cfg(test)]
 pub(crate) mod test_support;
-pub use riffra_score::visual;
 
-pub use api::output::{
-    ArrangementMutationResult, ArrangementProjectionOutcome, AudioAccessMode, AudioChannelInfo,
-    AudioDeviceInfo, AudioDevicePairing, AudioDeviceProbe, AudioDiagnostics,
-    AudioDiagnosticsDevice, AudioDiagnosticsMute, AudioDiagnosticsOutput, AudioDiagnosticsRealtime,
-    AudioDiagnosticsReport, AudioDriverInfo, AudioInstrumentFault, AudioInternalEffectMeter,
-    AudioState, AudioStatus, AuditionState, AuditionStatus, DeviceCapabilities, DeviceChannels,
-    DeviceInspection, DeviceParameterChoice, DeviceParameterInfo, DeviceSidechainCapability,
-    HostBootstrap, InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin,
-    InstrumentPreviewDefinition, InstrumentPreviewNote, InstrumentPreviewTimeSignature,
-    InstrumentRecommendedRange, MidiDeviceInfo, PluginPresetInfo, PluginStateSnapshot,
-    ProjectActivationResult, ProjectState, ProjectSummary, ProjectionDiagnostics,
-    RecordingFinalizationOutcome, RecordingStatus, RecordingStopResult, RigState,
-    RuntimeProjectionState, RuntimeProjectionStatus, ScoreAudioClipInspection, ScoreBusInspection,
-    ScoreChordInspection, ScoreDiagnostic, ScoreDiagnosticSeverity, ScoreExport,
-    ScoreExportOmission, ScoreInspection, ScoreInstrumentInspection, ScoreInstrumentKind,
-    ScoreLaneInspection, ScoreRebuild, ScoreSectionInspection, ScoreSendInspection,
-    ScoreSidechainInspection, ScoreSpec, ScoreSpecTopicSummary, ScoreSummary, ScoreSyncState,
-    ScoreSyncStatus, ScoreValidation, TrackEffectSummary, TrackEffectSummarySource,
-    TrackInstrumentSummary, TrackInstrumentSummarySource, TrackSummary,
-};
-pub use api::params::{AudioDriverConfig, ScoreSpecTopic};
 pub use audio::{
     AudioDeviceReopenOutcome, AudioSupervisor, NativeAudioError, NativeAudioResult,
     RuntimeRestartHandler,
@@ -74,5 +51,4 @@ pub use preferences::{
 };
 pub use runtime::RuntimeError;
 pub(crate) use runtime::{RuntimeDriver, RuntimeReconciler};
-pub use score::spec::get as score_spec;
 pub use score_yaml::locate::{ScoreLocation, ScorePosition};

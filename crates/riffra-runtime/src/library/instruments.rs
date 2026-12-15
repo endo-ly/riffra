@@ -1,8 +1,8 @@
 //! Instrument library assembly: catalog summaries merged with persisted
 //! preferences and collection memberships stored in `riffra-host`.
 
-use crate::api::output::{InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin};
 use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
+use riffra_api::output::{InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin};
 use riffra_host::library::InstrumentPreferences;
 use std::collections::HashSet;
 use std::path::Path;

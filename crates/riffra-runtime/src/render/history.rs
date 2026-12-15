@@ -1,8 +1,8 @@
-use crate::api::output::{
+use crate::asset;
+use riffra_api::output::{
     AudioMeasurements, RenderDeleteResult, RenderExportResult, RenderFileStatus,
     RenderHistoryEntry, RenderKind,
 };
-use crate::asset;
 use riffra_core::{AssetId, CreativeSession, TrackId};
 use std::{
     collections::BTreeSet,
@@ -260,7 +260,7 @@ pub(crate) fn resolve_measurement_sources(
                     track_id: match serde_json::from_value(capture.target)
                         .map_err(|error| format!("capture target is invalid: {error}"))?
                     {
-                        crate::api::params::CaptureTarget::Track { id } => Some(id),
+                        riffra_api::params::CaptureTarget::Track { id } => Some(id),
                         _ => None,
                     },
                     track_name: Some(capture.name),
@@ -331,14 +331,14 @@ pub(crate) struct LevelsRender {
     pub(crate) end_tick: u64,
     pub(crate) sample_rate: u32,
     pub(crate) frames: u64,
-    pub(crate) sources: Vec<(crate::api::params::LevelSource, PathBuf)>,
+    pub(crate) sources: Vec<(riffra_api::params::LevelSource, PathBuf)>,
 }
 
 pub(crate) fn resolve_levels_render(
     data_root: &Path,
     render_id: &str,
 ) -> Result<LevelsRender, String> {
-    use crate::api::params::{CaptureTarget, LevelSource};
+    use riffra_api::params::{CaptureTarget, LevelSource};
     let directory = managed_render_directory(data_root, render_id)?;
     let manifest = read_render_manifest(&directory.join(MANIFEST))?;
     let (range, sample_rate, frames, sources) = match manifest {
@@ -1565,7 +1565,7 @@ mod tests {
                 128,
             ));
         let active_jobs = crate::jobs::JobRegistry::default();
-        let _ = active_jobs.start(crate::api::output::JobKind::Render);
+        let _ = active_jobs.start(riffra_api::output::JobKind::Render);
         let active_job_error = delete_render(
             &root,
             &store,
@@ -1678,7 +1678,7 @@ mod tests {
 
         let capture_directory = root.join("recordings").join("inbox").join("take-1");
         fs::create_dir_all(&capture_directory).unwrap();
-        let mut capture = crate::api::output::RecordingCapture::start("capture:1", "session-1", 1);
+        let mut capture = riffra_api::output::RecordingCapture::start("capture:1", "session-1", 1);
         capture.raw_audio_asset_id = Some(render.asset_id.clone());
         fs::write(
             capture_directory.join("manifest.json"),

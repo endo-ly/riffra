@@ -1,7 +1,7 @@
 //! The fixed MCP tool surface and its action-to-Control-Command mapping.
 
-use riffra_runtime::api::client;
-use riffra_runtime::api::{
+use riffra_api::client;
+use riffra_api::{
     CommandScope, batchable_command_names, command_params_allow_omitted, command_params_subschema,
     command_scope,
 };
@@ -1132,7 +1132,7 @@ fn params_optional(action: &ActionDef) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_runtime::api::{command_names, command_params_allow_omitted};
+    use riffra_api::{command_names, command_params_allow_omitted};
 
     #[test]
     fn the_tool_surface_matches_the_fixed_design() {

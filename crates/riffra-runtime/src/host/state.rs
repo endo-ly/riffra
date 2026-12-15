@@ -1,6 +1,5 @@
 use super::HostError;
 use super::events::{HostEventHub, HostEventSubscription, SharedHostEventSink};
-pub use crate::api::output::HostBootstrap;
 use crate::audio::AudioSupervisor;
 use crate::binaries::RuntimeBinaries;
 use crate::instrument::BuiltInInstrumentCatalog;
@@ -9,6 +8,7 @@ use crate::projects;
 use crate::render;
 use crate::runtime::RuntimeReconciler;
 use crate::{AudioPreferences, plugins};
+pub use riffra_api::output::HostBootstrap;
 use riffra_control::HostIdentity;
 use riffra_core::CanonicalState;
 use riffra_host::{DataRootLease, ProjectStore};
@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, Weak};
 
 pub(crate) struct HostState {
-    pub(super) score_sync: Mutex<crate::api::output::ScoreSyncStatus>,
+    pub(super) score_sync: Mutex<riffra_api::output::ScoreSyncStatus>,
     pub(super) lease: Mutex<Option<DataRootLease>>,
     pub(super) identity: HostIdentity,
     pub(crate) data_root: PathBuf,
@@ -51,7 +51,7 @@ pub(crate) struct HostState {
 /// Initial Score synchronization state derived from the active Project.
 pub(crate) fn initial_score_sync(
     canonical: &CanonicalState,
-) -> crate::api::output::ScoreSyncStatus {
+) -> riffra_api::output::ScoreSyncStatus {
     score_sync_of(canonical, Vec::new())
 }
 
@@ -59,22 +59,22 @@ pub(crate) fn initial_score_sync(
 /// changes the Score file does not have, with its candidate diagnostics.
 pub(crate) fn score_sync_of(
     canonical: &CanonicalState,
-    diagnostics: Vec<crate::api::output::ScoreDiagnostic>,
-) -> crate::api::output::ScoreSyncStatus {
+    diagnostics: Vec<riffra_api::output::ScoreDiagnostic>,
+) -> riffra_api::output::ScoreSyncStatus {
     let Some(source) = canonical.session.score_source.as_ref() else {
-        return crate::api::output::ScoreSyncStatus {
-            state: crate::api::output::ScoreSyncState::Unlinked,
+        return riffra_api::output::ScoreSyncStatus {
+            state: riffra_api::output::ScoreSyncState::Unlinked,
             project_id: Some(canonical.project_id.clone()),
-            ..crate::api::output::ScoreSyncStatus::default()
+            ..riffra_api::output::ScoreSyncStatus::default()
         };
     };
-    crate::api::output::ScoreSyncStatus {
+    riffra_api::output::ScoreSyncStatus {
         state: if source.path.is_none() {
-            crate::api::output::ScoreSyncState::Unlinked
+            riffra_api::output::ScoreSyncState::Unlinked
         } else if canonical.history.unreflected {
-            crate::api::output::ScoreSyncState::Unreflected
+            riffra_api::output::ScoreSyncState::Unreflected
         } else {
-            crate::api::output::ScoreSyncState::Synced
+            riffra_api::output::ScoreSyncState::Synced
         },
         project_id: Some(canonical.project_id.clone()),
         path: source.path.clone(),
@@ -86,14 +86,14 @@ pub(crate) fn score_sync_of(
 
 impl HostState {
     /// Returns the current Score synchronization state of the active Project.
-    pub(crate) fn score_sync_status(&self) -> crate::api::output::ScoreSyncStatus {
+    pub(crate) fn score_sync_status(&self) -> riffra_api::output::ScoreSyncStatus {
         self.score_sync
             .lock()
             .expect("Score sync lock was poisoned")
             .clone()
     }
 
-    pub(super) fn set_score_sync(&self, status: crate::api::output::ScoreSyncStatus) {
+    pub(super) fn set_score_sync(&self, status: riffra_api::output::ScoreSyncStatus) {
         let mut current = self
             .score_sync
             .lock()

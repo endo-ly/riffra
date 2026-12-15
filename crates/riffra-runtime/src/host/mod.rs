@@ -20,10 +20,6 @@ pub(crate) use control::PublishOptions;
 
 pub(crate) use state::HostState;
 
-use crate::api::output::AudioStatus;
-use crate::api::output::{BackgroundJobStatus, JobKind};
-use crate::api::params::{AudioDriverConfig, RenderOptions};
-use crate::api::{ControlCommand, ControlOutput};
 use crate::asset::application::{AssetPreviewContext, AssetPreviewOptions};
 use crate::audio::AudioSupervisor;
 use crate::binaries::RuntimeBinaries;
@@ -44,6 +40,10 @@ use crate::{
     active_device_matches_preferences, load_or_default,
 };
 use crate::{analysis, library, missing, plugins};
+use riffra_api::output::AudioStatus;
+use riffra_api::output::{BackgroundJobStatus, JobKind};
+use riffra_api::params::{AudioDriverConfig, RenderOptions};
+use riffra_api::{ControlCommand, ControlOutput};
 use riffra_control::{
     ControlRequest, ControlResponse, ErrorCode, HostIdentity, ProtocolError, RequestOrigin,
 };

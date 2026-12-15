@@ -28,10 +28,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::HostEvent;
-use crate::api::output::{
-    ArrangementMutationResult, ArrangementProjectionOutcome, AudioStatus, LibraryAsset,
-    RecordingAsset, RecordingCapture, RecordingFinalizationOutcome, RecordingStopResult,
-};
 use crate::asset;
 use crate::audio::AudioSupervisor;
 use crate::execution::project_session;
@@ -41,6 +37,10 @@ use crate::library;
 use crate::model::RecordingFinalized;
 use crate::recording::materialize;
 use crate::runtime::RuntimeReconciler;
+use riffra_api::output::{
+    ArrangementMutationResult, ArrangementProjectionOutcome, AudioStatus, LibraryAsset,
+    RecordingAsset, RecordingCapture, RecordingFinalizationOutcome, RecordingStopResult,
+};
 use riffra_core::{
     AssetId, AssetKind, AudioClip, AudioTakeVariant, ClipId, CommitSource, CreativeSession,
     MidiClip, Origin, Provenance, ProvenanceOperation, RecordingPassRecord, RecordingSessionId,

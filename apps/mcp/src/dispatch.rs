@@ -1,12 +1,10 @@
 //! Translation between MCP tool calls and Control Commands.
 
+use riffra_api::client::{self, HostSessionClient, JOB_POLL_INTERVAL, job_status_from_response};
+use riffra_api::output::JobState;
+use riffra_api::params::IdParams;
+use riffra_api::{ControlCommand, RuntimeCommand, compact_agent_response, decode_params};
 use riffra_control::{ControlResponse, ErrorCode, ProtocolError};
-use riffra_runtime::api::client::{
-    self, HostSessionClient, JOB_POLL_INTERVAL, job_status_from_response,
-};
-use riffra_runtime::api::output::JobState;
-use riffra_runtime::api::params::IdParams;
-use riffra_runtime::api::{ControlCommand, RuntimeCommand, compact_agent_response, decode_params};
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

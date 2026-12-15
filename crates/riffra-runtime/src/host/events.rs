@@ -1,10 +1,10 @@
-use crate::api::output::{
-    AudioStatus, AuditionStatus, ProjectActivationResult, ProjectState, RigState,
-    RuntimeProjectionStatus, ScoreSyncStatus,
-};
 use crate::model::{
     AudioMeterFrame, PluginParameterChanged, PluginStateChanged, RecordingFinalized,
     RigPluginStateChanged, RuntimeRestarted, RuntimeStartupFinished, TransportStatus,
+};
+use riffra_api::output::{
+    AudioStatus, AuditionStatus, ProjectActivationResult, ProjectState, RigState,
+    RuntimeProjectionStatus, ScoreSyncStatus,
 };
 use riffra_control::HostEventFrame;
 use riffra_core::CanonicalState;

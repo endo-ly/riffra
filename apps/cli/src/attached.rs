@@ -1,7 +1,7 @@
 use crate::interactive::with_input_line;
+use riffra_api::client::{HostSessionClient, WaitedJob};
+use riffra_api::{ControlCommand, compact_agent_response};
 use riffra_control::{ControlResponse, ProtocolError};
-use riffra_runtime::api::client::{HostSessionClient, WaitedJob};
-use riffra_runtime::api::{ControlCommand, compact_agent_response};
 use std::time::Duration;
 
 /// Client-only backend for commands owned by a running Riffra Host.

@@ -1,6 +1,6 @@
 //! Shared streaming PCM and FFmpeg measurements of existing WAVs.
-use crate::api::output::{AnalysisSectionMeasurement, BandLevels, RangeLoudness, RangePeak};
-use crate::api::{
+use riffra_api::output::{AnalysisSectionMeasurement, BandLevels, RangeLoudness, RangePeak};
+use riffra_api::{
     output::{AnalysisMeasuredSource, LoudnessMeasurement, LoudnessReadout, MeasurementState},
     params::MeasurementRange,
 };

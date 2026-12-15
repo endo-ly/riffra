@@ -1,7 +1,7 @@
 //! File watching for the active Project's linked Score YAML.
 
 use super::HostState;
-use crate::api::output::{ScoreDiagnostic, ScoreSyncState, ScoreSyncStatus};
+use riffra_api::output::{ScoreDiagnostic, ScoreSyncState, ScoreSyncStatus};
 use riffra_control::ProtocolError;
 use riffra_core::{CanonicalState, CommitSource, Origin};
 use riffra_host::open_project::{ProjectWriter, ScoreLinkView};
@@ -288,7 +288,7 @@ fn status_of(
 
 fn unreadable(path: &str) -> Vec<ScoreDiagnostic> {
     vec![ScoreDiagnostic {
-        severity: crate::api::output::ScoreDiagnosticSeverity::Error,
+        severity: riffra_api::output::ScoreDiagnosticSeverity::Error,
         path: String::new(),
         message: format!("the linked Score file could not be read: {path}"),
         line: 0,
@@ -314,7 +314,7 @@ fn failed_status(
 fn diagnostics(error: &ProtocolError) -> Vec<ScoreDiagnostic> {
     let detail = error.details.clone().unwrap_or_default();
     vec![ScoreDiagnostic {
-        severity: crate::api::output::ScoreDiagnosticSeverity::Error,
+        severity: riffra_api::output::ScoreDiagnosticSeverity::Error,
         path: detail["path"].as_str().unwrap_or_default().to_owned(),
         message: error.message.clone(),
         line: detail["line"].as_u64().unwrap_or(0) as usize,
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn restoring_accepted_yaml_after_failure_recomputes_warnings() {
-        use crate::api::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
 
@@ -376,7 +376,7 @@ mod tests {
         )
         .unwrap();
         let imported = crate::score_yaml::import::import(
-            &crate::api::params::ProjectImportScoreParams {
+            &riffra_api::params::ProjectImportScoreParams {
                 path: score_path.clone(),
                 bindings: Default::default(),
             },
@@ -393,7 +393,7 @@ mod tests {
                 .diagnostics
                 .iter()
                 .all(|diagnostic| diagnostic.severity
-                    == crate::api::output::ScoreDiagnosticSeverity::Warning)
+                    == riffra_api::output::ScoreDiagnosticSeverity::Warning)
         );
         let state = HostState::for_test(
             &root,
@@ -430,7 +430,7 @@ mod tests {
         let failed = wait_for(ScoreSyncState::Failed);
         assert_eq!(
             failed.diagnostics[0].severity,
-            crate::api::output::ScoreDiagnosticSeverity::Error
+            riffra_api::output::ScoreDiagnosticSeverity::Error
         );
         std::fs::write(&score_path, yaml).unwrap();
         let restored = wait_for(ScoreSyncState::Synced);
@@ -494,7 +494,7 @@ mod tests {
     fn a_settled_status_keeps_its_diagnostics_for_the_same_link_only() {
         // Arrange
         let warning = ScoreDiagnostic {
-            severity: crate::api::output::ScoreDiagnosticSeverity::Warning,
+            severity: riffra_api::output::ScoreDiagnosticSeverity::Warning,
             path: "mix.tracks.drums".into(),
             message: "additional gain lane".into(),
             line: 1,

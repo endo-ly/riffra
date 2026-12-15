@@ -59,7 +59,7 @@ pub struct RigEditorOpenParams {
     pub rig_id: String,
     pub device_id: DeviceId,
     #[serde(default)]
-    pub window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+    pub window_anchor: Option<crate::params::EditorWindowAnchor>,
 }
 
 /// Reorders every effect of one rig.
