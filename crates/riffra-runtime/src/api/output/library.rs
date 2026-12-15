@@ -3,19 +3,12 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LibraryAsset {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub path: Option<String>,
-    pub tag: Option<String>,
-    pub note: Option<String>,
-    pub created_at_ms: Option<u64>,
-    pub updated_at_ms: Option<u64>,
-    pub stability: String,
-}
+pub use riffra_host::{InstrumentCollection, LibraryAsset};
+
+pub use riffra_catalog::output::{
+    InstrumentExport, InstrumentPreviewDefinition, InstrumentPreviewNote,
+    InstrumentPreviewTimeSignature, InstrumentRecommendedRange,
+};
 
 /// The origin of an instrument exposed by the library.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
@@ -48,57 +41,6 @@ pub struct InstrumentLibraryItem {
     pub preview: Option<InstrumentPreviewDefinition>,
 }
 
-/// A named user collection of instruments.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct InstrumentCollection {
-    pub id: i64,
-    pub name: String,
-}
-
-/// The practical MIDI range recommended for one instrument.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, serde::Serialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct InstrumentRecommendedRange {
-    pub min_midi: u8,
-    pub max_midi: u8,
-}
-
-/// The deterministic MIDI pattern used for an instrument preview.
-#[derive(
-    Clone, Debug, Deserialize, PartialEq, serde::Serialize, ts_rs::TS, schemars::JsonSchema,
-)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct InstrumentPreviewDefinition {
-    pub tempo_bpm: f64,
-    pub ticks_per_beat: u16,
-    pub time_signature: InstrumentPreviewTimeSignature,
-    pub length_ticks: u64,
-    pub notes: Vec<InstrumentPreviewNote>,
-}
-
-/// The meter used by an instrument preview.
-#[derive(
-    Clone, Debug, Deserialize, Eq, PartialEq, serde::Serialize, ts_rs::TS, schemars::JsonSchema,
-)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct InstrumentPreviewTimeSignature {
-    pub numerator: u8,
-    pub denominator: u8,
-}
-
-/// One MIDI note in an instrument preview.
-#[derive(
-    Clone, Debug, Deserialize, Eq, PartialEq, serde::Serialize, ts_rs::TS, schemars::JsonSchema,
-)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct InstrumentPreviewNote {
-    pub tick: u64,
-    pub duration_ticks: u64,
-    pub note: u8,
-    pub velocity: u8,
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioAnalysis {
@@ -117,12 +59,4 @@ pub struct AudioAnalysis {
     pub phase_correlation: Option<f64>,
     pub spectrum_peak_hz: Option<f64>,
     pub waveform: Vec<f64>,
-}
-
-/// Location of an exported user instrument package.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct InstrumentExport {
-    pub instrument_id: String,
-    pub path: String,
 }

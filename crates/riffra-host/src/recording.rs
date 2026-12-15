@@ -1,16 +1,190 @@
-use crate::api::output::{
-    DropoutInformation, RecordingAsset, RecordingCapture, RecordingCaptureStatus,
-};
+//! Durable recording captures: manifests, media files, and take assets.
+
 use crate::asset;
-use crate::audio::normalize_sample_rate;
-use riffra_core::AssetId;
-use riffra_host::now_ms;
+use riffra_core::{AssetId, DomainError, RecordingSessionId, TrackId};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::Write,
     path::{Component, Path, PathBuf},
 };
+use ts_rs::TS;
+
+/// UI read model assembled from the capture manifest and canonical Assets.
+///
+/// This type is never used as the persistent recording domain. The path fields
+/// are resolved/display-oriented data for Recovery; completed captures use
+/// their Asset IDs as the authoritative identity.
+#[derive(Clone, Debug, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingAsset {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub state: String,
+    pub error: Option<String>,
+    pub started_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub raw_file: Option<String>,
+    pub processed_file: Option<String>,
+    pub raw_path: Option<String>,
+    pub processed_path: Option<String>,
+    pub raw_asset_id: Option<AssetId>,
+    pub processed_asset_id: Option<AssetId>,
+    pub midi_asset_id: Option<AssetId>,
+    pub capture: Option<RecordingCapture>,
+    pub midi_file: Option<String>,
+    pub sample_rate: Option<u32>,
+    pub samples_written: u64,
+    pub dropped_midi_events: u64,
+    pub dropped_blocks: u64,
+    pub missing_samples: u64,
+    pub dropout_start_sample: Option<u64>,
+    pub dropout_end_sample: Option<u64>,
+    pub raw_attempted_samples: u64,
+    pub processed_attempted_samples: u64,
+    pub raw_dropped_blocks: u64,
+    pub processed_dropped_blocks: u64,
+    pub raw_missing_samples: u64,
+    pub processed_missing_samples: u64,
+    pub raw_dropout_start_sample: Option<u64>,
+    pub raw_dropout_end_sample: Option<u64>,
+    pub processed_dropout_start_sample: Option<u64>,
+    pub processed_dropout_end_sample: Option<u64>,
+    pub recovery_status: String,
+    /// Why a track retained its raw take without a processed variant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub processed_unavailable_reason: Option<String>,
+}
+
+/// The status of a [`RecordingCapture`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordingCaptureStatus {
+    Recording,
+    Completing,
+    Completed,
+    Recoverable,
+    Failed,
+}
+
+/// Dropout/drop diagnostics captured during recording.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DropoutInformation {
+    #[serde(default)]
+    pub samples_written: u64,
+    #[serde(default)]
+    pub dropped_midi_events: u64,
+    #[serde(default)]
+    pub dropped_blocks: u64,
+    #[serde(default)]
+    pub missing_samples: u64,
+    #[serde(default)]
+    pub dropout_start_sample: Option<u64>,
+    #[serde(default)]
+    pub dropout_end_sample: Option<u64>,
+    #[serde(default)]
+    pub raw_attempted_samples: u64,
+    #[serde(default)]
+    pub processed_attempted_samples: u64,
+    #[serde(default)]
+    pub raw_dropped_blocks: u64,
+    #[serde(default)]
+    pub processed_dropped_blocks: u64,
+    #[serde(default)]
+    pub raw_missing_samples: u64,
+    #[serde(default)]
+    pub processed_missing_samples: u64,
+    #[serde(default)]
+    pub raw_dropout_start_sample: Option<u64>,
+    #[serde(default)]
+    pub raw_dropout_end_sample: Option<u64>,
+    #[serde(default)]
+    pub processed_dropout_start_sample: Option<u64>,
+    #[serde(default)]
+    pub processed_dropout_end_sample: Option<u64>,
+}
+
+/// One recording event and the assets it produced.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingCapture {
+    pub capture_id: String,
+    pub session_id: String,
+    pub status: RecordingCaptureStatus,
+    pub started_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub completed_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sample_rate: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub input_device: Option<String>,
+    pub audio_driver: Option<String>,
+    pub input_channel: Option<u32>,
+    pub input_channel_name: Option<String>,
+    pub buffer_size: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub master_db: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub count_in_beats: Option<u8>,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub timeline_start_tick: u64,
+    #[serde(default)]
+    pub armed_track_ids: Vec<TrackId>,
+    #[serde(default)]
+    pub loop_recording: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub recording_session_id: Option<RecordingSessionId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub raw_audio_asset_id: Option<AssetId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub processed_audio_asset_id: Option<AssetId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub midi_asset_id: Option<AssetId>,
+    #[serde(default)]
+    pub dropout_information: DropoutInformation,
+}
+
+impl RecordingCaptureStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Recording => "recording",
+            Self::Completing => "completing",
+            Self::Completed => "completed",
+            Self::Recoverable => "recoverable",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// Normalizes a capture sample rate to the nearest whole hertz.
+///
+/// Returns `None` for non-finite, non-positive, or out-of-range rates.
+pub fn normalize_sample_rate(rate: f64) -> Option<u32> {
+    if !rate.is_finite() || rate <= 0.0 || rate > f64::from(u32::MAX) {
+        return None;
+    }
+    let rounded = rate.round();
+    if !(1.0..=f64::from(u32::MAX)).contains(&rounded) {
+        return None;
+    }
+    Some(rounded as u32)
+}
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,11 +336,11 @@ fn recover_interrupted_manifest(directory: &Path, manifest: &mut RecordingManife
         RecordingCapture::start(
             format!("capture:{}", directory.to_string_lossy()),
             "unknown",
-            now_ms(),
+            crate::now_ms(),
         )
     });
     if capture.status == RecordingCaptureStatus::Recording {
-        let _ = capture.transition(RecordingCaptureStatus::Recoverable, now_ms());
+        let _ = capture.transition(RecordingCaptureStatus::Recoverable, crate::now_ms());
     }
     if capture.sample_rate.is_none() {
         capture.sample_rate = manifest.sample_rate.and_then(normalize_sample_rate);
@@ -675,11 +849,11 @@ pub fn save_asset_ids(
             RecordingCapture::start(
                 format!("capture:{}", directory.to_string_lossy()),
                 "unknown",
-                now_ms(),
+                crate::now_ms(),
             )
         });
         if capture.status == RecordingCaptureStatus::Recording {
-            let _ = capture.transition(RecordingCaptureStatus::Completing, now_ms());
+            let _ = capture.transition(RecordingCaptureStatus::Completing, crate::now_ms());
         }
         let target = if manifest.state.as_deref() == Some("recoverable") {
             RecordingCaptureStatus::Recoverable
@@ -689,7 +863,7 @@ pub fn save_asset_ids(
             RecordingCaptureStatus::Completed
         };
         if capture.status == RecordingCaptureStatus::Completing {
-            let _ = capture.transition(target, now_ms());
+            let _ = capture.transition(target, crate::now_ms());
         }
         capture.sample_rate = manifest.sample_rate.and_then(normalize_sample_rate);
         capture.raw_audio_asset_id = raw_asset_id;
@@ -749,11 +923,11 @@ pub fn save_capture_completing(directory: &Path) -> std::io::Result<()> {
             RecordingCapture::start(
                 format!("capture:{}", directory.to_string_lossy()),
                 "unknown",
-                now_ms(),
+                crate::now_ms(),
             )
         });
         if capture.status == RecordingCaptureStatus::Recording {
-            let _ = capture.transition(RecordingCaptureStatus::Completing, now_ms());
+            let _ = capture.transition(RecordingCaptureStatus::Completing, crate::now_ms());
         }
         object.insert(
             "capture".into(),
@@ -786,7 +960,7 @@ pub fn save_capture_finalization_failure(directory: &Path, message: &str) -> std
                 RecordingCapture::start(
                     format!("capture:{}", directory.to_string_lossy()),
                     "unknown",
-                    now_ms(),
+                    crate::now_ms(),
                 )
             });
         if matches!(
@@ -794,7 +968,7 @@ pub fn save_capture_finalization_failure(directory: &Path, message: &str) -> std
             RecordingCaptureStatus::Recording | RecordingCaptureStatus::Completing
         ) {
             capture
-                .transition(target, now_ms())
+                .transition(target, crate::now_ms())
                 .map_err(std::io::Error::other)?;
         }
         let state = capture.status.as_str();
@@ -1812,5 +1986,148 @@ mod tests {
         );
         assert!(normal.starts_with("recording:"));
         let _ = fs::remove_dir_all(root);
+    }
+}
+
+impl RecordingCapture {
+    /// Starts a new capture in the `Recording` status.
+    pub fn start(
+        capture_id: impl Into<String>,
+        session_id: impl Into<String>,
+        started_at_ms: u64,
+    ) -> Self {
+        Self {
+            capture_id: capture_id.into(),
+            session_id: session_id.into(),
+            status: RecordingCaptureStatus::Recording,
+            started_at_ms,
+            completed_at_ms: None,
+            sample_rate: None,
+            input_device: None,
+            audio_driver: None,
+            input_channel: None,
+            input_channel_name: None,
+            buffer_size: None,
+            master_db: None,
+            count_in_beats: None,
+            timeline_start_tick: 0,
+            armed_track_ids: Vec::new(),
+            loop_recording: false,
+            recording_session_id: None,
+            source: None,
+            raw_audio_asset_id: None,
+            processed_audio_asset_id: None,
+            midi_asset_id: None,
+            dropout_information: DropoutInformation::default(),
+        }
+    }
+
+    /// Returns true if `from -> to` is an allowed transition.
+    pub fn allows(from: RecordingCaptureStatus, to: RecordingCaptureStatus) -> bool {
+        matches!(
+            (from, to),
+            (
+                RecordingCaptureStatus::Recording,
+                RecordingCaptureStatus::Completing
+            ) | (
+                RecordingCaptureStatus::Recording,
+                RecordingCaptureStatus::Recoverable
+            ) | (
+                RecordingCaptureStatus::Recording,
+                RecordingCaptureStatus::Failed
+            ) | (
+                RecordingCaptureStatus::Completing,
+                RecordingCaptureStatus::Completed
+            ) | (
+                RecordingCaptureStatus::Completing,
+                RecordingCaptureStatus::Recoverable
+            ) | (
+                RecordingCaptureStatus::Completing,
+                RecordingCaptureStatus::Failed
+            )
+        )
+    }
+
+    /// Moves this capture to `to`, enforcing the transition matrix.
+    ///
+    /// # Errors
+    /// Returns [`DomainError::InvalidRecordingTransition`] for a disallowed
+    /// transition, including any attempt to leave a terminal state.
+    pub fn transition(
+        &mut self,
+        to: RecordingCaptureStatus,
+        now_ms: u64,
+    ) -> Result<(), DomainError> {
+        if !Self::allows(self.status, to) {
+            return Err(DomainError::InvalidRecordingTransition {
+                from: self.status.as_str().into(),
+                to: to.as_str().into(),
+            });
+        }
+        self.status = to;
+        if to == RecordingCaptureStatus::Completed {
+            self.completed_at_ms = Some(now_ms);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod capture_model_tests {
+    use super::*;
+
+    fn fresh() -> RecordingCapture {
+        RecordingCapture::start("capture:1", "session-1", 1_000)
+    }
+
+    #[test]
+    fn a_capture_walks_its_documented_states() {
+        for target in [
+            RecordingCaptureStatus::Completing,
+            RecordingCaptureStatus::Recoverable,
+            RecordingCaptureStatus::Failed,
+        ] {
+            let mut capture = fresh();
+            assert!(
+                capture.transition(target, 2_000).is_ok(),
+                "{:?}->{target:?} should be allowed",
+                capture.status
+            );
+        }
+    }
+
+    #[test]
+    fn a_terminal_capture_cannot_reenter_a_previous_state() {
+        let mut capture = fresh();
+        capture
+            .transition(RecordingCaptureStatus::Completing, 2_000)
+            .unwrap();
+        // A self transition and a jump straight to Completed are undocumented.
+        assert!(
+            capture
+                .transition(RecordingCaptureStatus::Recording, 3_000)
+                .is_err()
+        );
+        assert!(
+            capture
+                .transition(RecordingCaptureStatus::Completing, 3_000)
+                .is_err()
+        );
+        capture
+            .transition(RecordingCaptureStatus::Completed, 4_000)
+            .unwrap();
+
+        assert_eq!(capture.status, RecordingCaptureStatus::Completed);
+        assert_eq!(capture.completed_at_ms, Some(4_000));
+        assert!(
+            capture
+                .transition(RecordingCaptureStatus::Recording, 5_000)
+                .is_err()
+        );
+        assert!(
+            capture
+                .transition(RecordingCaptureStatus::Completing, 5_000)
+                .is_err()
+        );
     }
 }

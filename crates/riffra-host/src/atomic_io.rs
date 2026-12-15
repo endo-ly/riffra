@@ -1,5 +1,7 @@
-//! Atomic file replacement shared by durable host stores.
+//! Atomic file replacement and process construction shared by durable host stores.
 
+use std::ffi::OsStr;
+use std::process::Command;
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -68,4 +70,70 @@ pub fn now_ms() -> u64 {
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX)
+}
+
+/// Starts building a [`Command`] for a bundled sidecar process.
+///
+/// Windows gives every console-subsystem child of a GUI-subsystem parent its
+/// own console window, and piping the standard streams does not suppress it.
+/// All sidecar stdio is piped or null, so detaching them from any console
+/// changes no observable behavior.
+pub fn sidecar_command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// Renames `source` to `destination` without replacing an existing destination.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn rename_without_replace(source: &Path, destination: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+    renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE).map_err(io::Error::from)
+}
+
+/// Renames `source` to `destination` without replacing an existing destination.
+#[cfg(windows)]
+pub fn rename_without_replace(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let source = source.as_os_str().encode_wide().collect::<Vec<_>>();
+    let destination = destination.as_os_str().encode_wide().collect::<Vec<_>>();
+    if source.contains(&0) || destination.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path contains a null character",
+        ));
+    }
+    let source = source
+        .into_iter()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let destination = destination
+        .into_iter()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let moved = unsafe {
+        windows_sys::Win32::Storage::FileSystem::MoveFileW(source.as_ptr(), destination.as_ptr())
+    };
+    if moved == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+/// Renames `source` to `destination` without replacing an existing destination.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+pub fn rename_without_replace(_source: &Path, _destination: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "atomic no-replace file finalization is unavailable on this platform",
+    ))
 }

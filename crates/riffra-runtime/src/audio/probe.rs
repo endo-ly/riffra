@@ -125,7 +125,7 @@ fn run_probe<'a, I>(
 where
     I: IntoIterator<Item = &'a str>,
 {
-    let mut child = crate::process::sidecar_command(executable)
+    let mut child = riffra_host::sidecar_command(executable)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -332,7 +332,7 @@ impl AudioSupervisor {
                 path.to_string_lossy().into_owned(),
             ]);
         }
-        let mut child = crate::process::sidecar_command(&self.binaries.audio)
+        let mut child = riffra_host::sidecar_command(&self.binaries.audio)
             .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
