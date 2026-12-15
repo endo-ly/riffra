@@ -1162,6 +1162,7 @@ pub(crate) fn safe_name(value: &str, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{clip_id, track_id};
     use riffra_core::{AudioClip, MidiClip, TimelineTick, Track};
     use riffra_core::{ProvenanceOperation, mint_asset_id};
 
@@ -1341,11 +1342,11 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(track_id("main"), "Main".into()));
         session.arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:unknown".into(),
+            clip_id("clip:unknown"),
             "unknown".into(),
-            "main".into(),
+            track_id("main"),
             asset_id,
             TimelineTick(0),
             48_000,
@@ -1362,15 +1363,15 @@ mod tests {
         let root = root("validate-midi-clip");
         let asset_id = mint_asset_id();
         let mut session = CreativeSession::new(1_000);
-        session
-            .arrangement
-            .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
+        session.arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
         session.arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "midi-clip:unknown".into(),
+            id: clip_id("midi-clip:unknown"),
             name: "unknown".into(),
-            track_id: "instrument".into(),
+            track_id: track_id("instrument"),
             asset_id: Some(asset_id),
             start_tick: TimelineTick(0),
             duration_ticks: 960,
@@ -1402,15 +1403,15 @@ mod tests {
         )
         .unwrap();
         let mut session = CreativeSession::new(1_000);
-        session
-            .arrangement
-            .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
+        session.arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
         session.arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "midi-clip:wrong-kind".into(),
+            id: clip_id("midi-clip:wrong-kind"),
             name: "wrong".into(),
-            track_id: "instrument".into(),
+            track_id: track_id("instrument"),
             asset_id: Some(audio),
             start_tick: TimelineTick(0),
             duration_ticks: 960,
@@ -1482,14 +1483,14 @@ mod tests {
         previous
             .arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(track_id("main"), "Main".into()));
         previous
             .arrangement
             .audio_clips
             .push(AudioClip::full_source(
-                "clip:kept".into(),
+                clip_id("clip:kept"),
                 "kept".into(),
-                "main".into(),
+                track_id("main"),
                 mint_asset_id(),
                 TimelineTick(0),
                 48_000,

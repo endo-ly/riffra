@@ -495,6 +495,7 @@ fn encode_vlq(mut value: u64, output: &mut Vec<u8>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::parse_smf;
+    use crate::test_support::{clip_id, track_id};
 
     fn write_vlq(value: u32, output: &mut Vec<u8>) {
         let mut bytes = [0_u8; 5];
@@ -747,9 +748,9 @@ mod tests {
             lyric,
         };
         let clip = MidiClip {
-            id: "clip".into(),
+            id: clip_id("clip"),
             name: "clip".into(),
-            track_id: "track".into(),
+            track_id: track_id("track"),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: 1920,
@@ -845,7 +846,7 @@ mod tests {
             ]
         );
         let mut other = clip.clone();
-        other.id = "other".into();
+        other.id = clip_id("other");
         other.notes.truncate(1);
         other.notes[0].id = "overlap".into();
         let error =

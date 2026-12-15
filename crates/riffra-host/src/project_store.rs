@@ -306,6 +306,7 @@ fn invalid_data(error: impl std::fmt::Display) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::track_id;
     use riffra_core::ProjectStorage as _;
     use std::fs;
 
@@ -342,9 +343,12 @@ mod tests {
         second_session
             .arrangement
             .tracks
-            .push(riffra_core::Track::audio("source".into(), "Source".into()));
-        let mut consumer = riffra_core::Track::instrument("consumer".into(), "Consumer".into());
-        consumer.external_audio_source_track_ids = vec!["source".into()];
+            .push(riffra_core::Track::audio(
+                track_id("source"),
+                "Source".into(),
+            ));
+        let mut consumer = riffra_core::Track::instrument(track_id("consumer"), "Consumer".into());
+        consumer.external_audio_source_track_ids = vec![track_id("source")];
         second_session.arrangement.tracks.push(consumer);
         let mut second_work = WorkState::for_song(&second_session);
         second_work.note = "second".into();
@@ -375,7 +379,7 @@ mod tests {
             .head;
         assert_eq!(
             restored.arrangement.tracks[1].external_audio_source_track_ids,
-            ["source"]
+            [track_id("source")]
         );
         // Projects never share storage.
         assert_eq!(

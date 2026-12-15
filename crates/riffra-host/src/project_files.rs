@@ -513,7 +513,7 @@ fn session_ids(session: &CreativeSession) -> Vec<String> {
         .arrangement
         .tracks
         .iter()
-        .map(|track| track.id.clone())
+        .map(|track| track.id.to_string())
         .chain(
             session
                 .arrangement
@@ -571,6 +571,7 @@ fn invalid_data<E: std::fmt::Display>(error: E) -> io::Error {
 mod tests {
     use super::*;
     use crate::now_ms;
+    use crate::test_support::{clip_id, device_id, track_id as tid};
     use riffra_core::{
         AudioClip, Origin, ScoreSource, TimelineTick, Track, TrackInstrument, mint_asset_id,
     };
@@ -590,18 +591,18 @@ mod tests {
     }
 
     /// A song with one track whose VST3 plugin holds `state` and a Score body.
-    fn song(state: &str, track_id: &str) -> CreativeSession {
+    fn song(state: &str, track: &str) -> CreativeSession {
         let mut session = CreativeSession::new(1_000);
-        let mut track = Track::instrument(track_id.into(), "Lead".into());
+        let mut track_model = Track::instrument(tid(track), "Lead".into());
         let mut instrument = TrackInstrument::vst3(
-            format!("device:{track_id}"),
+            device_id(&format!("device:{track}")),
             "Synth".into(),
             "Synth.vst3".into(),
         )
         .unwrap();
         instrument.as_vst3_mut().unwrap().state_data = Some(state.into());
-        track.instrument = Some(instrument);
-        session.arrangement.tracks.push(track);
+        track_model.instrument = Some(instrument);
+        session.arrangement.tracks.push(track_model);
         session.score_source = Some(ScoreSource {
             file_name: "score.yaml".into(),
             yaml: format!("meta: {{title: {state}}}").into(),
@@ -686,11 +687,11 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(tid("main"), "Main".into()));
         session.arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:1".into(),
+            clip_id("clip:1"),
             "Take".into(),
-            "main".into(),
+            tid("main"),
             mint_asset_id(),
             TimelineTick(0),
             48_000,
@@ -816,8 +817,8 @@ mod tests {
         project.write_revision(&entries[1], &line).unwrap();
         project.write_revision(&entries[2], &dropped).unwrap();
         let mut work = WorkState::for_song(&dropped);
-        work.track_mut("track:dropped").muted = true;
-        work.track_mut("track:line").muted = true;
+        work.track_mut(&tid("track:dropped")).muted = true;
+        work.track_mut(&tid("track:line")).muted = true;
         project.write_work(&work).unwrap();
         project.write_history(&index(&entries, 2, Some(0))).unwrap();
         assert_eq!(blob_count(&root), 6);
@@ -840,8 +841,8 @@ mod tests {
         assert_eq!(blob_count(&root), 6);
         let loaded = files(&root).load().unwrap();
         assert_eq!(loaded.score_base, Some(base));
-        assert!(!loaded.work.tracks.contains_key("track:dropped"));
-        assert!(loaded.work.tracks.contains_key("track:line"));
+        assert!(!loaded.work.tracks.contains_key(&tid("track:dropped")));
+        assert!(loaded.work.tracks.contains_key(&tid("track:line")));
         let _ = fs::remove_dir_all(root);
     }
 }

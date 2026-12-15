@@ -925,6 +925,7 @@ mod tests {
     use super::*;
     use crate::midi_file::parse_smf;
     use crate::now_ms;
+    use crate::test_support::{clip_id, device_id, track_id};
     use riffra_core::{AssetId, AssetKind, TrackInstrument, mint_asset_id};
     use riffra_core::{AudioClip, CreativeSession, MidiClip, TimelineTick, Track};
 
@@ -941,11 +942,11 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("main".into(), "Main".into()));
+            .push(Track::audio(track_id("main"), "Main".into()));
         session.arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:1".into(),
+            clip_id("clip:1"),
             "take".into(),
-            "main".into(),
+            track_id("main"),
             asset_id,
             TimelineTick(0),
             48_000,
@@ -958,15 +959,15 @@ mod tests {
     fn session_with_midi_clip(asset_id: AssetId) -> CreativeSession {
         let mut session = CreativeSession::new(now_ms());
         session.project_name = Some("MIDI Session".into());
-        session
-            .arrangement
-            .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
+        session.arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
         session.arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "midi-clip:1".into(),
+            id: clip_id("midi-clip:1"),
             name: "bass".into(),
-            track_id: "instrument".into(),
+            track_id: track_id("instrument"),
             asset_id: Some(asset_id),
             start_tick: TimelineTick(0),
             duration_ticks: 960,
@@ -1424,10 +1425,10 @@ mod tests {
         fs::write(snapshot_root.join("samples/attack.wav"), b"sample").unwrap();
 
         let mut session = CreativeSession::new(now_ms());
-        let mut track = Track::instrument("instrument".into(), "Instrument".into());
+        let mut track = Track::instrument(track_id("instrument"), "Instrument".into());
         track.instrument = Some(
             TrackInstrument::user_snapshot(
-                "device:instrument".into(),
+                device_id("device:instrument"),
                 "User Piano".into(),
                 instrument_id,
                 snapshot_id.clone(),
@@ -1518,10 +1519,10 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let snapshot_id = Uuid::now_v7().to_string();
         let mut session = CreativeSession::new(now_ms());
-        let mut track = Track::instrument("instrument".into(), "Instrument".into());
+        let mut track = Track::instrument(track_id("instrument"), "Instrument".into());
         track.instrument = Some(
             TrackInstrument::user_snapshot(
-                "device:instrument".into(),
+                device_id("device:instrument"),
                 "User Piano".into(),
                 format!("user:{}", Uuid::now_v7()),
                 snapshot_id,

@@ -14,6 +14,8 @@ mod project;
 mod project_files;
 mod project_store;
 mod rig_store;
+#[cfg(test)]
+mod test_support;
 
 pub use asset::{
     discard_output_registration, discard_staged_audio_import, ensure_assets_schema,
