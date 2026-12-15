@@ -121,6 +121,11 @@ target_sources(riffra-engine-core PRIVATE
   src/contract/SidecarCommands.h
   src/contract/SidecarMessages.cpp
   src/contract/SidecarMessages.h
+  src/contract/generated/ContractCodecSupport.gen.hpp
+  src/contract/generated/ExecutionGraph.gen.cpp
+  src/contract/generated/ExecutionGraph.gen.hpp
+  src/contract/generated/SidecarProtocol.gen.cpp
+  src/contract/generated/SidecarProtocol.gen.hpp
   src/protocol/AudioProtocol.cpp
   src/protocol/AudioProtocol.h
   src/protocol/CommandResponder.cpp
