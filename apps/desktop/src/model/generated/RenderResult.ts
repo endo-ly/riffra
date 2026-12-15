@@ -3,6 +3,7 @@ import type { AssetId } from "./AssetId";
 import type { AudioMeasurements } from "./AudioMeasurements";
 import type { MasteringReport } from "./MasteringReport";
 import type { RenderPacing } from "./RenderPacing";
+import type { TrackId } from "./TrackId";
 
 export type RenderResult = { 
 /**
@@ -28,7 +29,7 @@ exportedPath: string | null, sampleRate: number, frames: number, durationMs: num
 /**
  * Requested range kind: `entireArrangement`, `loopRange`, `timeSelection`, or `section`.
  */
-rangeKind: string, rangeStartMs: number, rangeEndMs: number, normalized: boolean, trackId: string | null, 
+rangeKind: string, rangeStartMs: number, rangeEndMs: number, normalized: boolean, trackId: TrackId | null, 
 /**
  * Score section name for a section render.
  */

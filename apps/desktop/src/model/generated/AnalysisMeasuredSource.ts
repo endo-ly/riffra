@@ -2,8 +2,9 @@
 import type { AnalysisSectionMeasurement } from "./AnalysisSectionMeasurement";
 import type { LoudnessReadout } from "./LoudnessReadout";
 import type { MeasurementState } from "./MeasurementState";
+import type { TrackId } from "./TrackId";
 
 /**
  * Measurements and identification of one existing WAV.
  */
-export type AnalysisMeasuredSource = { path: string, trackId: string | null, trackName: string | null, sampleRate: number, durationSeconds: number, samplePeakDbfs: number | null, loudness: LoudnessReadout, sectionLoudnessState: MeasurementState, sections: Array<AnalysisSectionMeasurement>, };
+export type AnalysisMeasuredSource = { path: string, trackId: TrackId | null, trackName: string | null, sampleRate: number, durationSeconds: number, samplePeakDbfs: number | null, loudness: LoudnessReadout, sectionLoudnessState: MeasurementState, sections: Array<AnalysisSectionMeasurement>, };

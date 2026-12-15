@@ -2,8 +2,10 @@
 import type { AssetId } from "./AssetId";
 import type { DropoutInformation } from "./DropoutInformation";
 import type { RecordingCaptureStatus } from "./RecordingCaptureStatus";
+import type { RecordingSessionId } from "./RecordingSessionId";
+import type { TrackId } from "./TrackId";
 
 /**
  * One recording event and the assets it produced.
  */
-export type RecordingCapture = { captureId: string, sessionId: string, status: RecordingCaptureStatus, startedAtMs: number, completedAtMs?: number, sampleRate?: number, inputDevice?: string, audioDriver: string | null, inputChannel: number | null, inputChannelName: string | null, bufferSize: number | null, masterDb?: number, countInBeats?: number, timelineStartTick: number, armedTrackIds: Array<string>, loopRecording: boolean, recordingSessionId?: string, source?: string, rawAudioAssetId?: AssetId, processedAudioAssetId?: AssetId, midiAssetId?: AssetId, dropoutInformation: DropoutInformation, };
+export type RecordingCapture = { captureId: string, sessionId: string, status: RecordingCaptureStatus, startedAtMs: number, completedAtMs?: number, sampleRate?: number, inputDevice?: string, audioDriver: string | null, inputChannel: number | null, inputChannelName: string | null, bufferSize: number | null, masterDb?: number, countInBeats?: number, timelineStartTick: number, armedTrackIds: Array<TrackId>, loopRecording: boolean, recordingSessionId?: RecordingSessionId, source?: string, rawAudioAssetId?: AssetId, processedAudioAssetId?: AssetId, midiAssetId?: AssetId, dropoutInformation: DropoutInformation, };

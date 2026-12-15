@@ -2,6 +2,7 @@
 import type { FadeShape } from "./FadeShape";
 import type { FrameDuration } from "./FrameDuration";
 import type { FrameRange } from "./FrameRange";
+import type { TrackId } from "./TrackId";
 
 /**
  * A partial update for an existing [`AudioClip`].
@@ -10,4 +11,4 @@ import type { FrameRange } from "./FrameRange";
  * value. Numeric normalization (gain, pan, fade clamping) is applied by the
  * domain, so callers may pass unclamped values.
  */
-export type AudioClipPatch = { name?: string, trackId?: string, startTick?: number, timelineDuration?: FrameDuration, sourceRange?: FrameRange, gainDb?: number, pan?: number, fadeIn?: FrameDuration, fadeOut?: FrameDuration, fadeShape?: FadeShape, loopEnabled?: boolean, muted?: boolean, };
+export type AudioClipPatch = { name?: string, trackId?: TrackId, startTick?: number, timelineDuration?: FrameDuration, sourceRange?: FrameRange, gainDb?: number, pan?: number, fadeIn?: FrameDuration, fadeOut?: FrameDuration, fadeShape?: FadeShape, loopEnabled?: boolean, muted?: boolean, };

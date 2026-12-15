@@ -1,5 +1,6 @@
 export type { ChordRole } from './ChordRole';
 export type { TrackCategory } from './TrackCategory';
+export type { TrackId } from './TrackId';
 export type { VisualBeat } from './VisualBeat';
 export type { VisualChord } from './VisualChord';
 export type { VisualDrumHit } from './VisualDrumHit';
