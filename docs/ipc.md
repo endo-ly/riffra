@@ -312,7 +312,7 @@ Attached CLIの探索先はregistryのみである。
 | command | 要求と応答を運ぶ。Desktopは要求ごとに開く            |
 | events  | `HostEventFrame { event, payload }` を運ぶ。長く保つ |
 
-- Desktopは要求ごとにcommand接続を開く。長時間要求の実行中もTransport操作や緊急ミュートが並行して処理できる。応答にはタイムアウトを設ける
+- Desktopは要求ごとにcommand接続を開く。長時間要求の実行中もTransport操作や緊急ミュートが並行して処理できる。応答には要求ごとのタイムアウトプロファイルを使い、通常は60秒、プラグイン状態のI/O（`plugin.state.set` / `plugin.state.patch`）は180秒とする
 - イベント配信では、meterやtransport statusなど最新値で足りる通知を上書き集約する。重要通知は必ず配送し、待ち行列が溢れても接続を維持する
 - 初期同期はイベント接続の確立後に `host.bootstrap` を取得する。一覧表示は軽量な `host.info` を使い、`host.bootstrap` は接続確定時のみ使う
 - Host一覧はRegistryの探索に成功したHostを基準とし、個別の `host.info` 取得に失敗したHostを除外して、他のHostの表示を継続する。Registry探索自体の失敗は一覧全体のエラーとする
