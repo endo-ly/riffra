@@ -2,6 +2,7 @@
 
 use crate::DomainError;
 use crate::domain::asset::AssetId;
+use crate::domain::ids::{ClipId, RecordingSessionId, TrackId};
 use crate::domain::music::HarmonyEvent;
 use crate::domain::recording::*;
 use crate::domain::timeline::{FrameDuration, FrameRange, ProjectTimebase, TimelineTick};
@@ -382,19 +383,19 @@ impl Arrangement {
     ///
     /// # Errors
     /// Returns [`DomainError::UnknownTrack`] when `track_id` is not registered.
-    pub fn remove_track(&mut self, track_id: &str) -> Result<(), DomainError> {
+    pub fn remove_track(&mut self, track_id: &TrackId) -> Result<(), DomainError> {
         let index = self
             .tracks
             .iter()
-            .position(|track| track.id == track_id)
-            .ok_or_else(|| DomainError::UnknownTrack(track_id.to_owned()))?;
+            .position(|track| track.id == *track_id)
+            .ok_or_else(|| DomainError::UnknownTrack(track_id.to_string()))?;
         let track = &self.tracks[index];
         let removed_sidechain_ids = self
             .mixer
             .sidechain_sends
             .iter()
             .filter(|send| {
-                send.source_track_id == track_id
+                send.source_track_id == *track_id
                     || track
                         .effects
                         .iter()
@@ -413,21 +414,21 @@ impl Arrangement {
                 )
         });
         self.mixer.sidechain_sends.retain(|send| {
-            send.source_track_id != track_id
+            send.source_track_id != *track_id
                 && !track
                     .effects
                     .iter()
                     .any(|effect| effect.id == send.target_device_id)
         });
         self.tracks.remove(index);
-        self.mixer.sends.retain(|send| send.track_id != track_id);
+        self.mixer.sends.retain(|send| send.track_id != *track_id);
         for consumer in &mut self.tracks {
             consumer
                 .external_audio_source_track_ids
                 .retain(|source| source != track_id);
         }
-        self.audio_clips.retain(|clip| clip.track_id != track_id);
-        self.midi_clips.retain(|clip| clip.track_id != track_id);
+        self.audio_clips.retain(|clip| clip.track_id != *track_id);
+        self.midi_clips.retain(|clip| clip.track_id != *track_id);
         self.remove_recording_track_references(None, track_id);
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -439,14 +440,14 @@ impl Arrangement {
     /// Returns [`DomainError::UnknownTrack`] when `track_id` is not registered.
     pub fn reorder_track(
         &mut self,
-        track_id: &str,
+        track_id: &TrackId,
         target_index: usize,
     ) -> Result<(), DomainError> {
         let index = self
             .tracks
             .iter()
-            .position(|track| track.id == track_id)
-            .ok_or_else(|| DomainError::UnknownTrack(track_id.to_owned()))?;
+            .position(|track| track.id == *track_id)
+            .ok_or_else(|| DomainError::UnknownTrack(track_id.to_string()))?;
         let track = self.tracks.remove(index);
         self.tracks
             .insert(target_index.min(self.tracks.len()), track);
@@ -466,7 +467,7 @@ impl Arrangement {
             .tracks
             .iter()
             .find(|track| track.id == clip.track_id)
-            .ok_or_else(|| DomainError::UnknownTrack(clip.track_id.clone()))?;
+            .ok_or_else(|| DomainError::UnknownTrack(clip.track_id.to_string()))?;
         if track.kind != TrackKind::Audio {
             return Err(DomainError::InvalidClip(format!(
                 "Audio clip '{}' requires an Audio Track.",
@@ -542,7 +543,7 @@ impl Arrangement {
     /// the resulting Clip violates MIDI validation rules.
     pub fn insert_midi_notes(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         notes: Vec<MidiNote>,
     ) -> Result<(), DomainError> {
         if notes.is_empty() {
@@ -553,7 +554,7 @@ impl Arrangement {
         let index = self
             .midi_clips
             .iter()
-            .position(|clip| clip.id == clip_id)
+            .position(|clip| clip.id == *clip_id)
             .ok_or_else(|| DomainError::InvalidClip(format!("midi clip '{clip_id}' not found.")))?;
         let mut candidate = self.midi_clips[index].clone();
         let mut note_ids = candidate
@@ -575,13 +576,13 @@ impl Arrangement {
 
     pub fn update_midi_clip(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         patch: MidiClipPatch,
     ) -> Result<(), DomainError> {
         let index = self
             .midi_clips
             .iter()
-            .position(|clip| clip.id == clip_id)
+            .position(|clip| clip.id == *clip_id)
             .ok_or_else(|| DomainError::InvalidClip(format!("MIDI clip '{clip_id}' not found.")))?;
         let mut clip = self.midi_clips[index].clone();
         if let Some(name) = patch.name {
@@ -627,7 +628,7 @@ impl Arrangement {
     /// all contained notes and events.
     pub fn resize_midi_clip(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         start_tick: Option<TimelineTick>,
         end_tick: Option<TimelineTick>,
     ) -> Result<(), DomainError> {
@@ -639,7 +640,7 @@ impl Arrangement {
         let index = self
             .midi_clips
             .iter()
-            .position(|clip| clip.id == clip_id)
+            .position(|clip| clip.id == *clip_id)
             .ok_or_else(|| DomainError::InvalidClip(format!("MIDI clip '{clip_id}' not found.")))?;
         let current = self.midi_clips[index].clone();
         let current_end = current
@@ -718,7 +719,7 @@ impl Arrangement {
                 .tracks
                 .iter()
                 .find(|track| track.id == movement.track_id)
-                .ok_or_else(|| DomainError::UnknownTrack(movement.track_id.clone()))?;
+                .ok_or_else(|| DomainError::UnknownTrack(movement.track_id.to_string()))?;
             if track.kind != TrackKind::Instrument {
                 return Err(DomainError::InvalidClip(format!(
                     "MIDI clip '{}' requires an Instrument Track.",
@@ -748,14 +749,14 @@ impl Arrangement {
 
     pub fn trim_midi_clip(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         start_tick: TimelineTick,
         duration_ticks: u64,
     ) -> Result<(), DomainError> {
         let index = self
             .midi_clips
             .iter()
-            .position(|clip| clip.id == clip_id)
+            .position(|clip| clip.id == *clip_id)
             .ok_or_else(|| DomainError::InvalidClip(format!("MIDI clip '{clip_id}' not found.")))?;
         let mut clip = self.midi_clips[index].clone();
         if duration_ticks == 0 {
@@ -804,13 +805,13 @@ impl Arrangement {
     /// Returns an error if the clips cannot form one valid performance.
     pub(crate) fn merge_midi_clips(
         &mut self,
-        first_id: &str,
-        second_id: &str,
+        first_id: &ClipId,
+        second_id: &ClipId,
     ) -> Result<(), DomainError> {
-        let find = |id: &str| {
+        let find = |id: &ClipId| {
             self.midi_clips
                 .iter()
-                .find(|clip| clip.id == id)
+                .find(|clip| clip.id == *id)
                 .cloned()
                 .ok_or_else(|| DomainError::InvalidClip(format!("midi clip '{id}' not found.")))
         };
@@ -892,11 +893,11 @@ impl Arrangement {
         merged
             .validate_and_normalize(self.tracks.iter().find(|track| track.id == merged.track_id))
             .map_err(DomainError::InvalidClip)?;
-        self.remove_timeline_clips(&[], &[second_id.to_owned()])?;
+        self.remove_timeline_clips(&[], std::slice::from_ref(second_id))?;
         let first = self
             .midi_clips
             .iter_mut()
-            .find(|clip| clip.id == first_id)
+            .find(|clip| clip.id == *first_id)
             .expect("the first clip is retained when removing the second clip");
         *first = merged;
         Ok(())
@@ -904,9 +905,9 @@ impl Arrangement {
 
     pub fn split_midi_clip(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         split_tick: TimelineTick,
-        right_id: String,
+        right_id: ClipId,
     ) -> Result<(), DomainError> {
         if self.midi_clips.iter().any(|clip| clip.id == right_id) {
             return Err(DomainError::InvalidClip(format!(
@@ -916,7 +917,7 @@ impl Arrangement {
         let index = self
             .midi_clips
             .iter()
-            .position(|clip| clip.id == clip_id)
+            .position(|clip| clip.id == *clip_id)
             .ok_or_else(|| DomainError::InvalidClip(format!("MIDI clip '{clip_id}' not found.")))?;
         let source = self.midi_clips[index].clone();
         let relative = split_tick
@@ -969,7 +970,7 @@ impl Arrangement {
         Ok(())
     }
 
-    pub fn duplicate_midi_clip(&mut self, clip_id: &str, id: String) -> Result<(), DomainError> {
+    pub fn duplicate_midi_clip(&mut self, clip_id: &ClipId, id: ClipId) -> Result<(), DomainError> {
         if self.audio_clips.iter().any(|clip| clip.id == id)
             || self.midi_clips.iter().any(|clip| clip.id == id)
         {
@@ -980,7 +981,7 @@ impl Arrangement {
         let mut copy = self
             .midi_clips
             .iter()
-            .find(|clip| clip.id == clip_id)
+            .find(|clip| clip.id == *clip_id)
             .cloned()
             .ok_or_else(|| DomainError::InvalidClip(format!("MIDI clip '{clip_id}' not found.")))?;
         copy.id = id;
@@ -1004,7 +1005,7 @@ impl Arrangement {
     /// or note positions that cannot fit inside the clip.
     pub fn quantize_midi_notes(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         note_ids: &[String],
         grid_ticks: u64,
     ) -> Result<(), DomainError> {
@@ -1016,7 +1017,7 @@ impl Arrangement {
         let index = self
             .midi_clips
             .iter()
-            .position(|clip| clip.id == clip_id)
+            .position(|clip| clip.id == *clip_id)
             .ok_or_else(|| DomainError::InvalidClip(format!("MIDI clip '{clip_id}' not found.")))?;
         let mut candidate = self.midi_clips[index].clone();
         for note in &mut candidate.notes {
@@ -1048,7 +1049,7 @@ impl Arrangement {
     /// missing Note IDs, or the Clip is unknown.
     pub fn duplicate_midi_notes(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         note_ids: &[String],
         offset_ticks: u64,
     ) -> Result<Vec<String>, DomainError> {
@@ -1060,7 +1061,7 @@ impl Arrangement {
         let index = self
             .midi_clips
             .iter()
-            .position(|clip| clip.id == clip_id)
+            .position(|clip| clip.id == *clip_id)
             .ok_or_else(|| DomainError::InvalidClip(format!("MIDI clip '{clip_id}' not found.")))?;
         let clip = self.midi_clips[index].clone();
         let mut selected_ids = std::collections::HashSet::with_capacity(note_ids.len());
@@ -1111,7 +1112,7 @@ impl Arrangement {
     /// any selected Note ID is missing.
     pub fn remove_midi_notes(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         note_ids: &[String],
     ) -> Result<(), DomainError> {
         if note_ids.is_empty() {
@@ -1122,7 +1123,7 @@ impl Arrangement {
         let clip = self
             .midi_clips
             .iter_mut()
-            .find(|clip| clip.id == clip_id)
+            .find(|clip| clip.id == *clip_id)
             .ok_or_else(|| DomainError::InvalidClip(format!("midi clip '{clip_id}' not found.")))?;
         if note_ids
             .iter()
@@ -1144,11 +1145,11 @@ impl Arrangement {
     /// # Errors
     ///
     /// Returns [`DomainError::InvalidClip`] when the Clip is unknown.
-    pub fn clear_midi_notes(&mut self, clip_id: &str) -> Result<(), DomainError> {
+    pub fn clear_midi_notes(&mut self, clip_id: &ClipId) -> Result<(), DomainError> {
         let clip = self
             .midi_clips
             .iter_mut()
-            .find(|clip| clip.id == clip_id)
+            .find(|clip| clip.id == *clip_id)
             .ok_or_else(|| DomainError::InvalidClip(format!("midi clip '{clip_id}' not found.")))?;
         clip.notes.clear();
         self.revision = self.revision.saturating_add(1);
@@ -1169,13 +1170,13 @@ impl Arrangement {
     /// clip's required identity fields end up empty.
     pub fn update_audio_clip(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         patch: AudioClipPatch,
     ) -> Result<(), DomainError> {
         let index = self
             .audio_clips
             .iter()
-            .position(|clip| clip.id == clip_id)
+            .position(|clip| clip.id == *clip_id)
             .ok_or_else(|| {
                 DomainError::InvalidClip(format!("Audio clip '{clip_id}' not found."))
             })?;
@@ -1224,9 +1225,9 @@ impl Arrangement {
         if let Some(muted) = patch.muted {
             clip.muted = muted;
         }
-        if clip.id.trim().is_empty()
+        if clip.id.as_str().trim().is_empty()
             || clip.name.trim().is_empty()
-            || clip.track_id.trim().is_empty()
+            || clip.track_id.as_str().trim().is_empty()
             || clip.asset_id.as_str().trim().is_empty()
         {
             return Err(DomainError::InvalidClip(format!(
@@ -1234,6 +1235,12 @@ impl Arrangement {
                 clip.id
             )));
         }
+        clip.id
+            .validate()
+            .map_err(|error| DomainError::InvalidClip(error.to_string()))?;
+        clip.track_id
+            .validate()
+            .map_err(|error| DomainError::InvalidClip(error.to_string()))?;
         if clip.timeline_duration.frames == 0 {
             return Err(DomainError::InvalidClip(format!(
                 "Audio clip '{}' must have a positive duration.",
@@ -1250,8 +1257,8 @@ impl Arrangement {
     /// Removes Audio and MIDI clips as one typed timeline edit.
     pub fn remove_timeline_clips(
         &mut self,
-        audio_clip_ids: &[String],
-        midi_clip_ids: &[String],
+        audio_clip_ids: &[ClipId],
+        midi_clip_ids: &[ClipId],
     ) -> Result<(), DomainError> {
         if audio_clip_ids.is_empty() && midi_clip_ids.is_empty() {
             return Err(DomainError::InvalidClip(
@@ -1294,10 +1301,10 @@ impl Arrangement {
     /// Pastes typed Audio and MIDI clip selections at one musical anchor.
     pub fn paste_timeline_clips(
         &mut self,
-        audio_clip_ids: &[String],
-        midi_clip_ids: &[String],
-        audio_ids: &[String],
-        midi_ids: &[String],
+        audio_clip_ids: &[ClipId],
+        midi_clip_ids: &[ClipId],
+        audio_ids: &[ClipId],
+        midi_ids: &[ClipId],
         start_tick: TimelineTick,
     ) -> Result<(), DomainError> {
         if audio_clip_ids.len() != audio_ids.len()
@@ -1387,7 +1394,7 @@ impl Arrangement {
 
     pub fn trim_audio_clip(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         start_tick: TimelineTick,
         source_range: FrameRange,
         source_frames: u64,
@@ -1400,7 +1407,7 @@ impl Arrangement {
         let clip = self
             .audio_clips
             .iter_mut()
-            .find(|clip| clip.id == clip_id)
+            .find(|clip| clip.id == *clip_id)
             .ok_or_else(|| {
                 DomainError::InvalidClip(format!("Audio clip '{clip_id}' not found."))
             })?;
@@ -1421,13 +1428,13 @@ impl Arrangement {
     /// Joins contiguous source ranges without changing their audible mix.
     pub(crate) fn merge_audio_clips(
         &mut self,
-        first_id: &str,
-        second_id: &str,
+        first_id: &ClipId,
+        second_id: &ClipId,
     ) -> Result<(), DomainError> {
-        let find = |id: &str| {
+        let find = |id: &ClipId| {
             self.audio_clips
                 .iter()
-                .find(|clip| clip.id == id)
+                .find(|clip| clip.id == *id)
                 .cloned()
                 .ok_or_else(|| DomainError::InvalidClip(format!("audio clip '{id}' not found")))
         };
@@ -1463,11 +1470,11 @@ impl Arrangement {
         merged.timeline_duration.frames = merged.source_range.len();
         merged.fade_out = second.fade_out;
         self.validate_audio_clip(&merged)?;
-        self.audio_clips.retain(|clip| clip.id != second_id);
+        self.audio_clips.retain(|clip| clip.id != *second_id);
         *self
             .audio_clips
             .iter_mut()
-            .find(|clip| clip.id == first_id)
+            .find(|clip| clip.id == *first_id)
             .unwrap() = merged;
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -1475,9 +1482,9 @@ impl Arrangement {
 
     pub fn split_audio_clip(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         split_tick: TimelineTick,
-        right_id: String,
+        right_id: ClipId,
     ) -> Result<(), DomainError> {
         if self.audio_clips.iter().any(|clip| clip.id == right_id) {
             return Err(DomainError::InvalidClip(format!(
@@ -1487,7 +1494,7 @@ impl Arrangement {
         let index = self
             .audio_clips
             .iter()
-            .position(|clip| clip.id == clip_id)
+            .position(|clip| clip.id == *clip_id)
             .ok_or_else(|| {
                 DomainError::InvalidClip(format!("Audio clip '{clip_id}' not found."))
             })?;
@@ -1532,8 +1539,8 @@ impl Arrangement {
 
     pub fn duplicate_audio_clip(
         &mut self,
-        clip_id: &str,
-        duplicate_id: String,
+        clip_id: &ClipId,
+        duplicate_id: ClipId,
     ) -> Result<(), DomainError> {
         if self.audio_clips.iter().any(|clip| clip.id == duplicate_id) {
             return Err(DomainError::InvalidClip(format!(
@@ -1543,7 +1550,7 @@ impl Arrangement {
         let mut duplicate = self
             .audio_clips
             .iter()
-            .find(|clip| clip.id == clip_id)
+            .find(|clip| clip.id == *clip_id)
             .cloned()
             .ok_or_else(|| {
                 DomainError::InvalidClip(format!("Audio clip '{clip_id}' not found."))
@@ -1596,27 +1603,31 @@ impl Arrangement {
         Ok(())
     }
 
-    fn is_recording_slot_clip(&self, clip_id: &str) -> bool {
+    fn is_recording_slot_clip(&self, clip_id: &ClipId) -> bool {
         self.recording_sessions.iter().any(|session| {
             session
                 .track_slots
                 .iter()
-                .any(|slot| slot.timeline_clip_id == clip_id)
+                .any(|slot| slot.timeline_clip_id == *clip_id)
         })
     }
 
     /// Removes recording metadata owned by a track. The source assets remain
     /// registered: this only removes canonical arrangement references.
-    fn remove_recording_track_references(&mut self, session_id: Option<&str>, track_id: &str) {
+    fn remove_recording_track_references(
+        &mut self,
+        session_id: Option<&RecordingSessionId>,
+        track_id: &TrackId,
+    ) {
         let stable_slot_clip_ids = self
             .recording_sessions
             .iter()
-            .filter(|recording| session_id.is_none_or(|id| recording.id == id))
+            .filter(|recording| session_id.is_none_or(|id| recording.id == *id))
             .flat_map(|recording| {
                 recording
                     .track_slots
                     .iter()
-                    .filter(|slot| slot.track_id == track_id)
+                    .filter(|slot| slot.track_id == *track_id)
                     .map(|slot| slot.timeline_clip_id.clone())
             })
             .collect::<std::collections::HashSet<_>>();
@@ -1624,7 +1635,7 @@ impl Arrangement {
             .takes
             .iter()
             .filter(|take| {
-                take.track_id == track_id && session_id.is_none_or(|id| take.session_id == id)
+                take.track_id == *track_id && session_id.is_none_or(|id| take.session_id == *id)
             })
             .map(|take| take.id.clone())
             .collect::<std::collections::HashSet<_>>();
@@ -1665,10 +1676,10 @@ impl Arrangement {
         self.recording_passes
             .retain(|pass| !removed_pass_ids.contains(&pass.id));
         self.recording_sessions.iter_mut().for_each(|recording| {
-            if session_id.is_none_or(|id| recording.id == id) {
+            if session_id.is_none_or(|id| recording.id == *id) {
                 recording
                     .track_slots
-                    .retain(|slot| slot.track_id != track_id);
+                    .retain(|slot| slot.track_id != *track_id);
             }
             recording
                 .pass_ids
@@ -1682,8 +1693,8 @@ impl Arrangement {
     /// Applies an explicit equal-power crossfade to two overlapping clips.
     pub fn crossfade_audio_clips(
         &mut self,
-        first_id: &str,
-        second_id: &str,
+        first_id: &ClipId,
+        second_id: &ClipId,
     ) -> Result<(), DomainError> {
         if first_id == second_id {
             return Err(DomainError::InvalidClip(
@@ -1693,14 +1704,14 @@ impl Arrangement {
         let first_index = self
             .audio_clips
             .iter()
-            .position(|clip| clip.id == first_id)
+            .position(|clip| clip.id == *first_id)
             .ok_or_else(|| {
                 DomainError::InvalidClip(format!("Audio clip '{first_id}' not found."))
             })?;
         let second_index = self
             .audio_clips
             .iter()
-            .position(|clip| clip.id == second_id)
+            .position(|clip| clip.id == *second_id)
             .ok_or_else(|| {
                 DomainError::InvalidClip(format!("Audio clip '{second_id}' not found."))
             })?;
@@ -1795,7 +1806,7 @@ impl Arrangement {
         let track_ids = arrangement
             .tracks
             .iter()
-            .map(|track| track.id.as_str())
+            .map(|track| &track.id)
             .collect::<std::collections::HashSet<_>>();
         for clip in &mut arrangement.midi_clips {
             if !clip_ids.insert(clip.id.clone()) {
@@ -1813,7 +1824,7 @@ impl Arrangement {
         let mut lane_keys = std::collections::HashSet::new();
         let mut lane_ids = std::collections::HashSet::new();
         for lane in &arrangement.automation_lanes {
-            if lane.id.trim().is_empty() || !lane_ids.insert(lane.id.as_str()) {
+            if lane.id.as_str().trim().is_empty() || !lane_ids.insert(&lane.id) {
                 return Err(format!(
                     "automation lane '{}' has an invalid or duplicate id",
                     lane.id
@@ -1874,7 +1885,7 @@ impl Arrangement {
         let session_ids = arrangement
             .recording_sessions
             .iter()
-            .map(|recording| recording.id.as_str())
+            .map(|recording| &recording.id)
             .collect::<std::collections::HashSet<_>>();
         let passes_by_id = arrangement
             .recording_passes
@@ -1884,7 +1895,7 @@ impl Arrangement {
         let takes_by_id = arrangement
             .takes
             .iter()
-            .map(|take| (take.id.as_str(), take))
+            .map(|take| (&take.id, take))
             .collect::<std::collections::HashMap<_, _>>();
         if session_ids.len() != arrangement.recording_sessions.len()
             || passes_by_id.len() != arrangement.recording_passes.len()
@@ -1895,35 +1906,34 @@ impl Arrangement {
         let audio_clips_by_id = arrangement
             .audio_clips
             .iter()
-            .map(|clip| (clip.id.as_str(), clip))
+            .map(|clip| (&clip.id, clip))
             .collect::<std::collections::HashMap<_, _>>();
         let midi_clips_by_id = arrangement
             .midi_clips
             .iter()
-            .map(|clip| (clip.id.as_str(), clip))
+            .map(|clip| (&clip.id, clip))
             .collect::<std::collections::HashMap<_, _>>();
         for recording in &arrangement.recording_sessions {
             let mut slot_track_ids = std::collections::HashSet::new();
-            if recording.id.trim().is_empty()
+            if recording.id.as_str().trim().is_empty()
+                || recording.id.validate().is_err()
                 || recording.track_slots.iter().any(|slot| {
-                    let take = takes_by_id.get(slot.active_take_id.as_str());
-                    let audio_clip = audio_clips_by_id.get(slot.timeline_clip_id.as_str());
-                    let midi_clip = midi_clips_by_id.get(slot.timeline_clip_id.as_str());
-                    !slot_track_ids.insert(slot.track_id.as_str())
-                        || !track_ids.contains(slot.track_id.as_str())
+                    let take = takes_by_id.get(&slot.active_take_id);
+                    let audio_clip = audio_clips_by_id.get(&slot.timeline_clip_id);
+                    let midi_clip = midi_clips_by_id.get(&slot.timeline_clip_id);
+                    !slot_track_ids.insert(&slot.track_id)
+                        || !track_ids.contains(&slot.track_id)
                         || take.is_none_or(|take| {
                             take.session_id != recording.id || take.track_id != slot.track_id
                         })
                         || match (audio_clip, midi_clip) {
                             (Some(clip), None) => {
                                 clip.track_id != slot.track_id
-                                    || clip.recording_take_id.as_deref()
-                                        != Some(slot.active_take_id.as_str())
+                                    || clip.recording_take_id.as_ref() != Some(&slot.active_take_id)
                             }
                             (None, Some(clip)) => {
                                 clip.track_id != slot.track_id
-                                    || clip.recording_take_id.as_deref()
-                                        != Some(slot.active_take_id.as_str())
+                                    || clip.recording_take_id.as_ref() != Some(&slot.active_take_id)
                             }
                             _ => true,
                         }
@@ -1942,12 +1952,12 @@ impl Arrangement {
         for pass in &arrangement.recording_passes {
             let mut pass_take_ids = std::collections::HashSet::new();
             if pass.id.trim().is_empty()
-                || !session_ids.contains(pass.session_id.as_str())
+                || !session_ids.contains(&pass.session_id)
                 || pass.ordinal == 0
                 || pass.duration_ticks == 0
                 || pass.track_take_ids.iter().any(|id| {
-                    !pass_take_ids.insert(id.as_str())
-                        || takes_by_id.get(id.as_str()).is_none_or(|take| {
+                    !pass_take_ids.insert(id)
+                        || takes_by_id.get(id).is_none_or(|take| {
                             take.pass_id != pass.id || take.session_id != pass.session_id
                         })
                 })
@@ -1969,13 +1979,13 @@ impl Arrangement {
                             || source.tail_end_sample >= source.source_end_sample)
                 });
             let has_audio_source = take.raw_audio.is_some() || take.processed_audio.is_some();
-            if take.id.trim().is_empty()
-                || !session_ids.contains(take.session_id.as_str())
+            if take.id.as_str().trim().is_empty()
+                || take.id.validate().is_err()
+                || !session_ids.contains(&take.session_id)
                 || pass.is_none_or(|pass| {
-                    pass.session_id != take.session_id
-                        || !pass.track_take_ids.iter().any(|id| id == &take.id)
+                    pass.session_id != take.session_id || !pass.track_take_ids.contains(&take.id)
                 })
-                || !track_ids.contains(take.track_id.as_str())
+                || !track_ids.contains(&take.track_id)
                 || take.duration_ticks == 0
                 || take.source_end_sample <= take.source_start_sample
                 || (!has_audio_source && take.midi_asset_id.is_none())
@@ -2001,17 +2011,18 @@ mod tests {
     };
     use crate::domain::session::CreativeSession;
     use crate::domain::timeline::{ProjectTimebase, TIMELINE_PPQ, TimelineTick};
+    use crate::test_support::{clip_id, recording_session_id, take_id, track_id};
 
     #[test]
     fn merge_audio_clips_preserves_outer_fades_and_rejects_changes_to_the_sound() {
         let mut arrangement = Arrangement::default();
         arrangement
             .tracks
-            .push(Track::audio("audio".into(), "Audio".into()));
+            .push(Track::audio(track_id("audio"), "Audio".into()));
         let mut clip = AudioClip::full_source(
-            "left".into(),
+            clip_id("left"),
             "Clip".into(),
-            "audio".into(),
+            track_id("audio"),
             crate::domain::asset::mint_asset_id(),
             TimelineTick(0),
             48_000,
@@ -2021,7 +2032,7 @@ mod tests {
         clip.fade_out.frames = 480;
         arrangement.add_audio_clip(clip.clone(), |_| true).unwrap();
         arrangement
-            .split_audio_clip("left", TimelineTick(1920), "right".into())
+            .split_audio_clip(&clip_id("left"), TimelineTick(1920), clip_id("right"))
             .unwrap();
         let split = arrangement.clone();
         for change in 0..5 {
@@ -2035,11 +2046,17 @@ mod tests {
                 _ => right.loop_enabled = true,
             }
             let before = invalid.clone();
-            assert!(invalid.merge_audio_clips("left", "right").is_err());
+            assert!(
+                invalid
+                    .merge_audio_clips(&clip_id("left"), &clip_id("right"))
+                    .is_err()
+            );
             assert_eq!(invalid, before);
         }
 
-        arrangement.merge_audio_clips("left", "right").unwrap();
+        arrangement
+            .merge_audio_clips(&clip_id("left"), &clip_id("right"))
+            .unwrap();
 
         assert_eq!(arrangement.audio_clips, vec![clip]);
         assert_eq!(arrangement.revision, split.revision + 1);
@@ -2058,7 +2075,7 @@ mod tests {
             session
                 .arrangement
                 .tracks
-                .push(Track::instrument("track:1".into(), "Instrument".into()));
+                .push(Track::instrument(track_id("track:1"), "Instrument".into()));
             let notes: Vec<_> = [100, 720, 1000, 123]
                 .into_iter()
                 .enumerate()
@@ -2075,9 +2092,9 @@ mod tests {
             let unselected = notes[3].clone();
             session.arrangement.midi_clips.push(MidiClip {
                 instrument_control_events: Vec::new(),
-                id: "clip:1".into(),
+                id: clip_id("clip:1"),
                 name: "Clip".into(),
-                track_id: "track:1".into(),
+                track_id: track_id("track:1"),
                 asset_id: None,
                 start_tick: TimelineTick(clip_start),
                 duration_ticks: 3840,
@@ -2092,7 +2109,7 @@ mod tests {
             session
                 .arrangement
                 .quantize_midi_notes(
-                    "clip:1",
+                    &clip_id("clip:1"),
                     &["note:0".into(), "note:1".into(), "note:2".into()],
                     grid,
                 )
@@ -2117,11 +2134,11 @@ mod tests {
         let mut arrangement = Arrangement::default();
         arrangement
             .tracks
-            .push(Track::instrument("track".into(), "Instrument".into()));
+            .push(Track::instrument(track_id("track"), "Instrument".into()));
         arrangement.midi_clips.push(MidiClip {
-            id: "clip".into(),
+            id: clip_id("clip"),
             name: "Clip".into(),
-            track_id: "track".into(),
+            track_id: track_id("track"),
             asset_id: None,
             start_tick: TimelineTick(960),
             duration_ticks: 1920,
@@ -2168,10 +2185,10 @@ mod tests {
 
         // Act
         arrangement
-            .split_midi_clip("clip", TimelineTick(1920), "right".into())
+            .split_midi_clip(&clip_id("clip"), TimelineTick(1920), clip_id("right"))
             .unwrap();
         trimmed
-            .trim_midi_clip("clip", TimelineTick(1920), 960)
+            .trim_midi_clip(&clip_id("clip"), TimelineTick(1920), 960)
             .unwrap();
 
         // Assert
@@ -2191,11 +2208,17 @@ mod tests {
         // A rejected merge leaves both clips intact.
         arrangement.midi_clips[1].muted = true;
         let before = arrangement.clone();
-        assert!(arrangement.merge_midi_clips("clip", "right").is_err());
+        assert!(
+            arrangement
+                .merge_midi_clips(&clip_id("clip"), &clip_id("right"))
+                .is_err()
+        );
         assert_eq!(arrangement, before);
         arrangement.midi_clips[1].muted = false;
 
-        arrangement.merge_midi_clips("clip", "right").unwrap();
+        arrangement
+            .merge_midi_clips(&clip_id("clip"), &clip_id("right"))
+            .unwrap();
         assert_eq!(
             arrangement.midi_clips[0]
                 .notes
@@ -2225,9 +2248,11 @@ mod tests {
 
         // Duplicating a clip retains clip-local identities; merging keeps them unique.
         arrangement
-            .duplicate_midi_clip("clip", "copy".into())
+            .duplicate_midi_clip(&clip_id("clip"), clip_id("copy"))
             .unwrap();
-        arrangement.merge_midi_clips("clip", "copy").unwrap();
+        arrangement
+            .merge_midi_clips(&clip_id("clip"), &clip_id("copy"))
+            .unwrap();
         let clip = &arrangement.midi_clips[0];
         assert_eq!(
             clip.instrument_control_events
@@ -2271,13 +2296,13 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("track:audio".into(), "Audio".into()));
+            .push(Track::audio(track_id("track:audio"), "Audio".into()));
         let asset_id = mint_asset_id();
         let take = RecordingTakeRecord {
-            id: "take:1".into(),
-            session_id: "recording:1".into(),
+            id: take_id("take:1"),
+            session_id: recording_session_id("recording:1"),
             pass_id: "pass:1".into(),
-            track_id: "track:audio".into(),
+            track_id: track_id("track:audio"),
             start_tick: TimelineTick(0),
             duration_ticks: 960,
             source_start_sample: 0,
@@ -2293,9 +2318,9 @@ mod tests {
             midi_asset_id: None,
         };
         let mut clip = AudioClip::full_source(
-            "clip:1".into(),
+            clip_id("clip:1"),
             "Take".into(),
-            "track:audio".into(),
+            track_id("track:audio"),
             asset_id,
             TimelineTick(0),
             48_000,
@@ -2309,24 +2334,24 @@ mod tests {
             .recording_passes
             .push(RecordingPassRecord {
                 id: "pass:1".into(),
-                session_id: "recording:1".into(),
+                session_id: recording_session_id("recording:1"),
                 ordinal: 1,
                 start_tick: TimelineTick(0),
                 duration_ticks: 960,
                 partial_start: false,
                 partial_end: false,
-                track_take_ids: vec!["take:1".into()],
+                track_take_ids: vec![take_id("take:1")],
             });
         session
             .arrangement
             .recording_sessions
             .push(RecordingSessionRecord {
-                id: "recording:1".into(),
+                id: recording_session_id("recording:1"),
                 start_tick: TimelineTick(0),
                 track_slots: vec![RecordingSessionTrackSlot {
-                    track_id: "track:audio".into(),
-                    active_take_id: "take:1".into(),
-                    timeline_clip_id: "clip:1".into(),
+                    track_id: track_id("track:audio"),
+                    active_take_id: take_id("take:1"),
+                    timeline_clip_id: clip_id("clip:1"),
                 }],
                 pass_ids: vec!["pass:1".into()],
             });
@@ -2477,12 +2502,12 @@ mod tests {
         assert!(duplicate.validate_and_normalize().is_err());
 
         let mut wrong_pass = valid.clone();
-        wrong_pass.arrangement.recording_passes[0].track_take_ids = vec!["missing-take".into()];
+        wrong_pass.arrangement.recording_passes[0].track_take_ids = vec![take_id("missing-take")];
         assert!(wrong_pass.validate_and_normalize().is_err());
 
         let mut wrong_slot = valid;
         wrong_slot.arrangement.recording_sessions[0].track_slots[0].active_take_id =
-            "missing-take".into();
+            take_id("missing-take");
         assert!(wrong_slot.validate_and_normalize().is_err());
 
         let mut missing_from_pass = session_with_recording_relations();
@@ -2496,19 +2521,19 @@ mod tests {
     fn deleting_a_recording_slot_clip_prunes_only_its_canonical_take_links() {
         let mut session = session_with_recording_relations();
         let mut copy = session.arrangement.audio_clips[0].clone();
-        copy.id = "clip:copy".into();
+        copy.id = clip_id("clip:copy");
         session.arrangement.audio_clips.push(copy);
 
         session
             .arrangement
-            .remove_timeline_clips(&["clip:copy".into()], &[])
+            .remove_timeline_clips(&[clip_id("clip:copy")], &[])
             .unwrap();
         assert_eq!(session.arrangement.takes.len(), 1);
         assert_eq!(session.arrangement.recording_sessions.len(), 1);
 
         session
             .arrangement
-            .remove_timeline_clips(&["clip:1".into()], &[])
+            .remove_timeline_clips(&[clip_id("clip:1")], &[])
             .unwrap();
         assert!(session.arrangement.takes.is_empty());
         assert!(session.arrangement.recording_passes.is_empty());
@@ -2520,20 +2545,20 @@ mod tests {
     fn deleting_a_slot_detaches_a_remaining_copy_clip_from_the_removed_take() {
         let mut session = session_with_recording_relations();
         let mut copy = session.arrangement.audio_clips[0].clone();
-        copy.id = "clip:copy".into();
+        copy.id = clip_id("clip:copy");
         let asset_id = copy.asset_id.clone();
         session.arrangement.audio_clips.push(copy);
 
         session
             .arrangement
-            .remove_timeline_clips(&["clip:1".into()], &[])
+            .remove_timeline_clips(&[clip_id("clip:1")], &[])
             .unwrap();
 
         let copy = session
             .arrangement
             .audio_clips
             .iter()
-            .find(|clip| clip.id == "clip:copy")
+            .find(|clip| clip.id == clip_id("clip:copy"))
             .unwrap();
         assert!(copy.recording_take_id.is_none());
         assert_eq!(copy.asset_id, asset_id);
@@ -2549,7 +2574,10 @@ mod tests {
             .unwrap()
             .asset_id
             .clone();
-        session.arrangement.remove_track("track:audio").unwrap();
+        session
+            .arrangement
+            .remove_track(&track_id("track:audio"))
+            .unwrap();
         assert!(session.arrangement.takes.is_empty());
         assert!(session.arrangement.recording_passes.is_empty());
         assert!(session.arrangement.recording_sessions.is_empty());
@@ -2565,12 +2593,12 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("track:other".into(), "Other".into()));
+            .push(Track::audio(track_id("track:other"), "Other".into()));
         let error = session
             .arrangement
             .move_audio_clips(vec![AudioClipMove {
-                clip_id: "clip:1".into(),
-                track_id: "track:other".into(),
+                clip_id: clip_id("clip:1"),
+                track_id: track_id("track:other"),
                 start_tick: TimelineTick(0),
             }])
             .unwrap_err();
@@ -2581,11 +2609,11 @@ mod tests {
         let mut arrangement = Arrangement::default();
         arrangement
             .tracks
-            .push(Track::instrument("lead".into(), "Lead".into()));
+            .push(Track::instrument(track_id("lead"), "Lead".into()));
         arrangement.midi_clips.push(MidiClip {
-            id: "clip".into(),
+            id: clip_id("clip"),
             name: "Notes".into(),
-            track_id: "lead".into(),
+            track_id: track_id("lead"),
             asset_id: None,
             start_tick: TimelineTick(960),
             duration_ticks: 3840,
@@ -2684,9 +2712,9 @@ mod tests {
         let new = mint_asset_id();
         let mut arrangement = Arrangement::default();
         arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:audio".into(),
+            clip_id("clip:audio"),
             "Audio".into(),
-            "audio".into(),
+            track_id("audio"),
             old.clone(),
             TimelineTick(0),
             48_000,
@@ -2694,9 +2722,9 @@ mod tests {
         ));
         arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "clip:midi".into(),
+            id: clip_id("clip:midi"),
             name: "MIDI".into(),
-            track_id: "instrument".into(),
+            track_id: track_id("instrument"),
             asset_id: Some(old.clone()),
             start_tick: TimelineTick(0),
             duration_ticks: 960,
@@ -2714,10 +2742,10 @@ mod tests {
             sample_rate: 48_000,
         };
         arrangement.takes.push(RecordingTakeRecord {
-            id: "take:1".into(),
-            session_id: "recording:1".into(),
+            id: take_id("take:1"),
+            session_id: recording_session_id("recording:1"),
             pass_id: "pass:1".into(),
-            track_id: "audio".into(),
+            track_id: track_id("audio"),
             start_tick: TimelineTick(0),
             duration_ticks: 1,
             source_start_sample: 0,
@@ -2752,14 +2780,15 @@ mod tests {
         let mut arrangement = Arrangement::default();
         arrangement
             .tracks
-            .push(Track::audio("audio".into(), "Audio".into()));
-        arrangement
-            .tracks
-            .push(Track::instrument("instrument".into(), "Instrument".into()));
+            .push(Track::audio(track_id("audio"), "Audio".into()));
+        arrangement.tracks.push(Track::instrument(
+            track_id("instrument"),
+            "Instrument".into(),
+        ));
         arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:shared".into(),
+            clip_id("clip:shared"),
             "Audio".into(),
-            "audio".into(),
+            track_id("audio"),
             mint_asset_id(),
             TimelineTick(0),
             48_000,
@@ -2767,9 +2796,9 @@ mod tests {
         ));
         arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "clip:shared".into(),
+            id: clip_id("clip:shared"),
             name: "MIDI".into(),
-            track_id: "instrument".into(),
+            track_id: track_id("instrument"),
             asset_id: None,
             start_tick: TimelineTick(0),
             duration_ticks: 960,
@@ -2805,11 +2834,11 @@ mod tests {
         };
         arrangement
             .tracks
-            .push(Track::audio("audio".into(), "Audio".into()));
+            .push(Track::audio(track_id("audio"), "Audio".into()));
         arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:left".into(),
+            clip_id("clip:left"),
             "Clip".into(),
-            "audio".into(),
+            track_id("audio"),
             mint_asset_id(),
             TimelineTick(1920),
             48_000,
@@ -2818,7 +2847,11 @@ mod tests {
 
         // Act
         arrangement
-            .split_audio_clip("clip:left", TimelineTick(2400), "clip:right".into())
+            .split_audio_clip(
+                &clip_id("clip:left"),
+                TimelineTick(2400),
+                clip_id("clip:right"),
+            )
             .unwrap();
 
         // Assert
@@ -2832,23 +2865,23 @@ mod tests {
         let mut arrangement = Arrangement::default();
         arrangement
             .tracks
-            .push(Track::audio("audio".into(), "Audio".into()));
+            .push(Track::audio(track_id("audio"), "Audio".into()));
         let first = AudioClip::full_source(
-            "clip:a".into(),
+            clip_id("clip:a"),
             "A".into(),
-            "audio".into(),
+            track_id("audio"),
             mint_asset_id(),
             TimelineTick(0),
             48_000,
             20,
         );
         let mut second = first.clone();
-        second.id = "clip:b".into();
+        second.id = clip_id("clip:b");
         arrangement.audio_clips.extend([first, second]);
 
         // Act
         arrangement
-            .crossfade_audio_clips("clip:a", "clip:b")
+            .crossfade_audio_clips(&clip_id("clip:a"), &clip_id("clip:b"))
             .unwrap();
 
         // Assert

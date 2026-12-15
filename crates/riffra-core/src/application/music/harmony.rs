@@ -5,6 +5,7 @@ use super::{
     push_resolved_midi_note, repeated_offset_to_ticks,
 };
 use crate::application::Application;
+use crate::domain::ids::ClipId;
 use crate::domain::{
     CreativeSession, HarmonyChord, HarmonyEvent, MusicalNoteName, MusicalPosition, RhythmPattern,
     TimelineTick,
@@ -147,7 +148,11 @@ where
                     let start_tick = timebase.musical_position_to_tick(input.start)?;
                     let end_tick = timebase.musical_position_to_tick(input.end)?;
                     let id = super::next_id("harmony");
-                    super::record_created(&mut created_entity_ids, "harmonyEvents", id.clone());
+                    super::record_created(
+                        &mut created_entity_ids,
+                        super::CreatedEntityKind::HarmonyEvents,
+                        id.clone(),
+                    );
                     Ok(HarmonyEvent {
                         id,
                         start_tick,
@@ -273,7 +278,7 @@ where
     /// notes are invalid, or when the canonical commit cannot be persisted.
     pub fn realize_harmony_with_created_ids(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         selection: HarmonyRealizeSelection,
         voicing: ChordVoicingInput,
         rhythm: Option<RhythmPattern>,
@@ -297,7 +302,7 @@ where
             let clip = arrangement
                 .midi_clips
                 .iter()
-                .find(|clip| clip.id == clip_id)
+                .find(|clip| clip.id == *clip_id)
                 .ok_or_else(|| {
                     crate::DomainError::InvalidClip(format!(
                         "midi clip '{clip_id}' is not registered"
@@ -428,7 +433,11 @@ where
             let ids =
                 insert_resolved_midi_notes_in_arrangement(arrangement, clip_id, false, notes)?;
             for id in ids {
-                super::record_created(&mut created_entity_ids, "midiNotes", id);
+                super::record_created(
+                    &mut created_entity_ids,
+                    super::CreatedEntityKind::MidiNotes,
+                    id,
+                );
             }
             Ok(())
         })?;

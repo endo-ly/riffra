@@ -11,6 +11,10 @@ mod session;
 use crate::PreparedSession;
 use crate::app::AppCore;
 use crate::domain::asset::AssetId;
+use crate::domain::ids::{
+    AutomationLaneId, ClipId, DeviceId, RecordingSessionId, SendId, SidechainSendId, TakeId,
+    TrackId,
+};
 use crate::domain::revision::CommitSource;
 use crate::domain::{
     Arrangement, AudioClip, AudioClipMove, AudioClipPatch, AudioInputRoute, AudioTakeVariant,
@@ -40,8 +44,40 @@ pub use session::{
     SessionInspection, SessionInspectionQuery, TrackInspection, inspect_canonical_state,
 };
 
+/// Kind of an entity created by one atomic application mutation.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    Hash,
+    serde::Deserialize,
+    serde::Serialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub enum CreatedEntityKind {
+    Tracks,
+    AudioClips,
+    MidiClips,
+    MidiNotes,
+    Devices,
+    Buses,
+    Sends,
+    SidechainSends,
+    AutomationLanes,
+    HarmonyEvents,
+    Regions,
+    Markers,
+}
+
 /// Entity identities created by one atomic application mutation.
-pub type CreatedEntityIds = BTreeMap<String, Vec<String>>;
+pub type CreatedEntityIds = BTreeMap<CreatedEntityKind, Vec<String>>;
 
 /// Canonical result plus the identities explicitly allocated by the mutation.
 #[derive(Debug)]
@@ -61,9 +97,9 @@ impl ApplicationMutation {
         }
     }
 
-    fn one(session: Arc<CreativeSession>, kind: &str, id: String) -> Self {
+    fn one(session: Arc<CreativeSession>, kind: CreatedEntityKind, id: String) -> Self {
         let mut created_entity_ids = CreatedEntityIds::new();
-        created_entity_ids.insert(kind.into(), vec![id]);
+        created_entity_ids.insert(kind, vec![id]);
         Self::new(session, created_entity_ids)
     }
 }
@@ -222,7 +258,7 @@ pub struct AudioAssetClipPlacement {
     /// Explicit timeline position, or the end of current Audio Clips.
     pub start_tick: Option<TimelineTick>,
     /// Requested Audio Track, or automatic Track selection.
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Source sample rate read by the host adapter.
     pub sample_rate: u32,
     /// Source frame count read by the host adapter.
@@ -238,7 +274,7 @@ pub struct MidiAssetClipPlacement {
     /// Explicit timeline position, or the arrangement origin.
     pub start_tick: Option<TimelineTick>,
     /// Requested Instrument Track, or automatic Track selection.
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
     /// Parsed Clip duration in project ticks.
     pub duration_ticks: u64,
     /// Parsed notes whose transient identities Core replaces.
@@ -350,8 +386,8 @@ where
     }
 }
 
-fn record_created(ids: &mut CreatedEntityIds, kind: &str, id: String) {
-    ids.entry(kind.into()).or_default().push(id);
+fn record_created(ids: &mut CreatedEntityIds, kind: CreatedEntityKind, id: String) {
+    ids.entry(kind).or_default().push(id);
 }
 
 fn merge_recording_vector<T: Clone + PartialEq>(
@@ -390,13 +426,13 @@ fn merge_recording_session(
         &current.arrangement.midi_clips,
         &_base.arrangement.midi_clips,
         &candidate.arrangement.midi_clips,
-        |clip| clip.id.clone(),
+        |clip| clip.id.to_string(),
     );
     arrangement.audio_clips = merge_recording_vector(
         &current.arrangement.audio_clips,
         &_base.arrangement.audio_clips,
         &candidate.arrangement.audio_clips,
-        |clip| clip.id.clone(),
+        |clip| clip.id.to_string(),
     );
     arrangement.recording_passes = merge_recording_vector(
         &current.arrangement.recording_passes,
@@ -408,13 +444,13 @@ fn merge_recording_session(
         &current.arrangement.takes,
         &_base.arrangement.takes,
         &candidate.arrangement.takes,
-        |take| take.id.clone(),
+        |take| take.id.to_string(),
     );
     arrangement.recording_sessions = merge_recording_vector(
         &current.arrangement.recording_sessions,
         &_base.arrangement.recording_sessions,
         &candidate.arrangement.recording_sessions,
-        |recording| recording.id.clone(),
+        |recording| recording.id.to_string(),
     );
     arrangement.revision = current.arrangement.revision.saturating_add(1);
     merged.arrangement = arrangement;
@@ -451,7 +487,7 @@ impl<'a> DeviceMut<'a> {
 fn find_device_mut<'a>(
     session: &'a mut CreativeSession,
     owner: &crate::EffectOwner,
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> Result<DeviceMut<'a>, ApplicationError> {
     if let crate::EffectOwner::Track { id } = owner {
         let track = session
@@ -459,18 +495,18 @@ fn find_device_mut<'a>(
             .tracks
             .iter_mut()
             .find(|track| track.id == *id)
-            .ok_or_else(|| crate::DomainError::UnknownTrack(id.clone()))?;
+            .ok_or_else(|| crate::DomainError::UnknownTrack(id.to_string()))?;
         if let Some(instrument) = track
             .instrument
             .as_mut()
-            .filter(|device| device.id == device_id)
+            .filter(|device| device.id == *device_id)
         {
             return Ok(DeviceMut::Instrument(instrument));
         }
         return track
             .effects
             .iter_mut()
-            .find(|device| device.id == device_id)
+            .find(|device| device.id == *device_id)
             .map(DeviceMut::Effect)
             .ok_or_else(|| {
                 ApplicationError::InvalidCommand("channel device is not registered".into())
@@ -480,14 +516,14 @@ fn find_device_mut<'a>(
         .arrangement
         .effects_mut(owner)?
         .iter_mut()
-        .find(|device| device.id == device_id)
+        .find(|device| device.id == *device_id)
         .map(DeviceMut::Effect)
         .ok_or_else(|| ApplicationError::InvalidCommand("channel device is not registered".into()))
 }
 
 fn find_any_device_mut<'a>(
     session: &'a mut CreativeSession,
-    device_id: &str,
+    device_id: &DeviceId,
 ) -> Result<DeviceMut<'a>, ApplicationError> {
     session
         .arrangement
@@ -497,14 +533,14 @@ fn find_any_device_mut<'a>(
             if track
                 .instrument
                 .as_ref()
-                .is_some_and(|device| device.id == device_id)
+                .is_some_and(|device| device.id == *device_id)
             {
                 track.instrument.as_mut().map(DeviceMut::Instrument)
             } else {
                 track
                     .effects
                     .iter_mut()
-                    .find(|device| device.id == device_id)
+                    .find(|device| device.id == *device_id)
                     .map(DeviceMut::Effect)
             }
         })
@@ -516,7 +552,7 @@ fn find_any_device_mut<'a>(
                 .iter_mut()
                 .flat_map(|bus| &mut bus.effects)
                 .chain(&mut session.arrangement.mixer.master_effects)
-                .find(|device| device.id == device_id)
+                .find(|device| device.id == *device_id)
                 .map(DeviceMut::Effect)
         })
         .ok_or_else(|| ApplicationError::InvalidCommand("channel device is not registered".into()))
@@ -524,6 +560,13 @@ fn find_any_device_mut<'a>(
 
 fn next_id(prefix: &str) -> String {
     format!("{prefix}:{}", Uuid::now_v7())
+}
+
+fn next_typed_id<T>(prefix: &str) -> T
+where
+    T: TryFrom<String, Error = crate::DomainError>,
+{
+    T::try_from(next_id(prefix)).expect("allocated id is valid")
 }
 
 fn is_valid_track_color(value: &str) -> bool {
@@ -560,14 +603,14 @@ fn normalize_midi_clip_name(name: Option<String>) -> String {
 
 fn apply_audio_clip_take_variant(
     session: &mut CreativeSession,
-    clip_id: &str,
+    clip_id: &ClipId,
     variant: AudioTakeVariant,
 ) -> Result<(), String> {
     let take_id = session
         .arrangement
         .audio_clips
         .iter()
-        .find(|clip| clip.id == clip_id)
+        .find(|clip| clip.id == *clip_id)
         .and_then(|clip| clip.recording_take_id.clone())
         .ok_or_else(|| format!("audio clip has no recording take: {clip_id}"))?;
     let take = session
@@ -584,7 +627,7 @@ fn apply_audio_clip_take_variant(
         .arrangement
         .audio_clips
         .iter_mut()
-        .find(|clip| clip.id == clip_id)
+        .find(|clip| clip.id == *clip_id)
         .ok_or_else(|| format!("audio clip is not registered: {clip_id}"))?;
     let prior_duration = clip.timeline_duration;
     let target_frames = if prior_duration.sample_rate > 0 && source.sample_rate > 0 {
@@ -645,7 +688,7 @@ where
 
 #[cfg(test)]
 mod lyric_patch_tests {
-    use super::MidiNotePatch;
+    use super::{CreatedEntityIds, CreatedEntityKind, MidiNotePatch};
 
     #[test]
     fn distinguishes_missing_null_and_text() {
@@ -661,5 +704,49 @@ mod lyric_patch_tests {
                 expected.is_some()
             );
         }
+    }
+
+    #[test]
+    fn created_entity_kinds_round_trip_as_camel_case_keys() {
+        let ids = CreatedEntityIds::from([
+            (CreatedEntityKind::Tracks, vec!["track:1".into()]),
+            (CreatedEntityKind::AudioClips, vec!["clip:1".into()]),
+            (CreatedEntityKind::MidiClips, vec!["clip:2".into()]),
+            (CreatedEntityKind::MidiNotes, vec!["note:1".into()]),
+            (CreatedEntityKind::Devices, vec!["device:1".into()]),
+            (CreatedEntityKind::Buses, vec!["bus:1".into()]),
+            (CreatedEntityKind::Sends, vec!["send:1".into()]),
+            (
+                CreatedEntityKind::SidechainSends,
+                vec!["sidechain:1".into()],
+            ),
+            (
+                CreatedEntityKind::AutomationLanes,
+                vec!["automation:1".into()],
+            ),
+            (CreatedEntityKind::HarmonyEvents, vec!["harmony:1".into()]),
+            (CreatedEntityKind::Regions, vec!["region:1".into()]),
+            (CreatedEntityKind::Markers, vec!["marker:1".into()]),
+        ]);
+
+        let encoded = serde_json::to_value(&ids).unwrap();
+        for key in [
+            "tracks",
+            "audioClips",
+            "midiClips",
+            "midiNotes",
+            "devices",
+            "buses",
+            "sends",
+            "sidechainSends",
+            "automationLanes",
+            "harmonyEvents",
+            "regions",
+            "markers",
+        ] {
+            assert!(encoded.get(key).is_some(), "missing {key}");
+        }
+        let decoded: CreatedEntityIds = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, ids);
     }
 }

@@ -7,12 +7,18 @@
 
 use crate::AudioInputRoute;
 use crate::domain::arrangement::normalize_gain;
+use crate::domain::ids::DeviceId;
 use crate::domain::plugin::{self, EffectDevice};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
 const MAX_RIG_NAME_CHARS: usize = 80;
+
+fn mint_device_id() -> DeviceId {
+    DeviceId::new(format!("device:effect:{}", Uuid::now_v7()))
+        .expect("generated device id is valid")
+}
 
 /// A named audio-input rig that can be played independently of the Project.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -83,7 +89,7 @@ impl Rig {
                 .effects
                 .iter()
                 .map(|device| EffectDevice {
-                    id: format!("device:effect:{}", Uuid::now_v7()),
+                    id: mint_device_id(),
                     ..device.clone()
                 })
                 .collect(),
@@ -98,9 +104,8 @@ impl Rig {
     /// # Errors
     ///
     /// Returns a description when the plugin descriptor or chain is invalid.
-    pub fn add_effect(&mut self, name: String, path: String) -> Result<String, String> {
-        let device_id = format!("device:effect:{}", Uuid::now_v7());
-        let device = EffectDevice::new(device_id, name, path)?;
+    pub fn add_effect(&mut self, name: String, path: String) -> Result<DeviceId, String> {
+        let device = EffectDevice::new(mint_device_id(), name, path)?;
         self.insert_effect(device)
     }
 
@@ -113,13 +118,12 @@ impl Rig {
         &mut self,
         name: String,
         effect: crate::InternalEffect,
-    ) -> Result<String, String> {
-        let device_id = format!("device:effect:{}", Uuid::now_v7());
-        let device = EffectDevice::internal(device_id, name, effect)?;
+    ) -> Result<DeviceId, String> {
+        let device = EffectDevice::internal(mint_device_id(), name, effect)?;
         self.insert_effect(device)
     }
 
-    fn insert_effect(&mut self, device: EffectDevice) -> Result<String, String> {
+    fn insert_effect(&mut self, device: EffectDevice) -> Result<DeviceId, String> {
         let device_id = device.id.clone();
         plugin::push_effect(&mut self.effects, device)?;
         Ok(device_id)
@@ -130,7 +134,7 @@ impl Rig {
     /// # Errors
     ///
     /// Returns a description when the device is not registered.
-    pub fn remove_effect(&mut self, device_id: &str) -> Result<(), String> {
+    pub fn remove_effect(&mut self, device_id: &DeviceId) -> Result<(), String> {
         plugin::remove_effect(&mut self.effects, device_id)
     }
 
@@ -139,7 +143,7 @@ impl Rig {
     /// # Errors
     ///
     /// Returns a description when the order does not cover the chain.
-    pub fn reorder_effects(&mut self, ordered_device_ids: &[String]) -> Result<(), String> {
+    pub fn reorder_effects(&mut self, ordered_device_ids: &[DeviceId]) -> Result<(), String> {
         plugin::reorder_effects(&mut self.effects, ordered_device_ids)
     }
 
@@ -148,7 +152,11 @@ impl Rig {
     /// # Errors
     ///
     /// Returns a description when the device is not registered.
-    pub fn set_effect_bypassed(&mut self, device_id: &str, bypassed: bool) -> Result<(), String> {
+    pub fn set_effect_bypassed(
+        &mut self,
+        device_id: &DeviceId,
+        bypassed: bool,
+    ) -> Result<(), String> {
         plugin::set_effect_bypassed(&mut self.effects, device_id, bypassed)
     }
 
@@ -160,7 +168,7 @@ impl Rig {
     /// plugin, switches catalog families, or carries invalid parameters.
     pub fn set_internal_effect(
         &mut self,
-        device_id: &str,
+        device_id: &DeviceId,
         effect_type: Option<crate::InternalEffectType>,
         params: std::collections::BTreeMap<String, crate::InternalParamValue>,
     ) -> Result<(), String> {
@@ -175,7 +183,7 @@ impl Rig {
     /// unknown device.
     pub fn apply_plugin_state(
         &mut self,
-        device_id: &str,
+        device_id: &DeviceId,
         parameter_values: Vec<f32>,
         state_data: Option<String>,
         bypassed: bool,

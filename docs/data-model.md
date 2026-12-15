@@ -29,7 +29,7 @@ flowchart LR
 | 規則           | 内容                                                                                                                                                    |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 直列化         | `rename_all = "camelCase"`(enum は `"lowercase"`)                                                                                                       |
-| IDの表現       | `TimelineTick`・`Marker.tick` などは `#[ts(type = "number")]`。`AssetId` は文字列ブランド型で、直列化は `asset:<UUIDv7>` の文字列                       |
+| IDの表現       | `TimelineTick`・`Marker.tick` などは `#[ts(type = "number")]`。`AssetId` は文字列ブランド型で、直列化は `asset:<UUIDv7>` の文字列。エンティティIDは文字列として直列化する型付きnewtype |
 | 省略可能な値   | `skip_serializing_if = "Option::is_none"` + `#[ts(optional)]` を対で使う                                                                                |
 | TypeScriptの型 | `npm run gen:types` で常にRustから再生成される                                                                                                          |
 | C++への渡し方  | セッション全体のコピーは行わない。グラフ・パラメータ・演奏・録音の実行に必要なスライスだけを投影プロトコルで渡す(ipc.md 境界C・D)                       |
@@ -301,6 +301,7 @@ flowchart TD
 | 規則       | 内容                                                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------ |
 | AssetId    | `asset:<UUIDv7>` のみ有効                                                                                                |
+| エンティティID | `TrackId`・`ClipId`・`DeviceId`・`SendId`・`SidechainSendId`・`TakeId`・`RecordingSessionId`・`AutomationLaneId` は空文字と制御文字を拒否し、文字列として直列化する |
 | ProjectId  | `projects/` 直下のディレクトリ名としてcanonical lowercase UUIDを使う。`CreativeSession` へは埋め込まない                 |
 | RigId      | `rig:<UUIDv7>`。DataRootの `rigs/rig-<uuid>.json` に対応し、同じ内容を複製したリグは別IDを持つ                           |
 | session_id | 空文字は不可。新規は `session-<ms>`                                                                                      |

@@ -1,6 +1,7 @@
 //! Lightweight, deterministic projections for agent-oriented session reads.
 
 use crate::application::{MusicalHarmonyEventView, MusicalRegionView};
+use crate::domain::ids::{ClipId, DeviceId, TrackId};
 use crate::domain::{
     AssetId, AudioClip, AutomationLane, EffectDevice, MidiClip, MusicalPosition, ProjectTimebase,
     TimelineTick, TrackInstrument, TrackInstrumentSource, TrackKind,
@@ -22,7 +23,7 @@ pub struct SessionInspectionQuery {
     /// Exclusive end of the requested musical range.
     pub end: Option<MusicalPosition>,
     /// Track to inspect exclusively, when supplied.
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
 }
 
 /// The lightweight session projection returned to an agent.
@@ -62,7 +63,7 @@ pub struct ProjectInspection {
 pub struct InspectionSelection {
     pub start: Option<MusicalPosition>,
     pub end: Option<MusicalPosition>,
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
 }
 
 /// A musical range with an explicit enabled state.
@@ -94,7 +95,7 @@ pub struct InspectionCounts {
 #[derive(Clone, Debug, Deserialize, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackInspection {
-    pub id: String,
+    pub id: TrackId,
     pub name: String,
     pub kind: TrackKind,
     pub gain_db: f64,
@@ -120,7 +121,7 @@ pub struct TrackInspection {
 #[derive(Clone, Debug, Deserialize, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EffectInspection {
-    pub id: String,
+    pub id: DeviceId,
     pub name: String,
     pub bypassed: bool,
     pub disabled_placeholder: bool,
@@ -130,7 +131,7 @@ pub struct EffectInspection {
 #[derive(Clone, Debug, Deserialize, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct InstrumentInspection {
-    pub id: String,
+    pub id: DeviceId,
     pub name: String,
     pub bypassed: bool,
     pub source: InstrumentSourceKind,
@@ -162,9 +163,9 @@ pub struct MusicalMarkerView {
 )]
 pub enum ClipInspection {
     Audio {
-        id: String,
+        id: ClipId,
         name: String,
-        track_id: String,
+        track_id: TrackId,
         start: MusicalPosition,
         end: MusicalPosition,
         muted: bool,
@@ -172,9 +173,9 @@ pub enum ClipInspection {
         asset_id: AssetId,
     },
     Midi {
-        id: String,
+        id: ClipId,
         name: String,
-        track_id: String,
+        track_id: TrackId,
         start: MusicalPosition,
         end: MusicalPosition,
         muted: bool,
@@ -204,8 +205,8 @@ pub fn inspect_canonical_state(
     let arrangement = &canonical.session.arrangement;
     let timebase = arrangement.timebase.clone();
     let selection_ticks = resolve_selection_ticks(&timebase, &query)?;
-    if let Some(track_id) = query.track_id.as_deref()
-        && !arrangement.tracks.iter().any(|track| track.id == track_id)
+    if let Some(track_id) = query.track_id.as_ref()
+        && !arrangement.tracks.iter().any(|track| track.id == *track_id)
     {
         return Err(ApplicationError::InvalidCommand(format!(
             "track is not registered: {track_id}"
@@ -270,7 +271,7 @@ pub fn inspect_canonical_state(
     let tracks = arrangement
         .tracks
         .iter()
-        .filter(|track| query.track_id.as_deref().is_none_or(|id| track.id == id))
+        .filter(|track| query.track_id.as_ref().is_none_or(|id| track.id == *id))
         .map(|track| {
             inspect_track(
                 arrangement,
@@ -635,7 +636,7 @@ fn midi_counts(clip: &MidiClip, selection: Option<SelectionTicks>) -> (usize, us
     (notes, events)
 }
 
-fn clip_sort_key(clip: &ClipInspection) -> (MusicalPosition, &str) {
+fn clip_sort_key(clip: &ClipInspection) -> (MusicalPosition, &ClipId) {
     match clip {
         ClipInspection::Audio { start, id, .. } | ClipInspection::Midi { start, id, .. } => {
             (*start, id)
@@ -664,6 +665,7 @@ fn includes_point(selection: Option<SelectionTicks>, point: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{automation_lane_id, clip_id, device_id, track_id};
     use crate::{
         AutomationLane, CreativeSession, HarmonyChord, HarmonyEvent, MidiClip, MidiEvent,
         MidiEventKind, MidiNote, TimelineRegion, Track, TrackInstrument,
@@ -700,12 +702,12 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::instrument("track:keys".into(), "Keys".into()));
+            .push(Track::instrument(track_id("track:keys"), "Keys".into()));
         session.arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "clip:keys".into(),
+            id: clip_id("clip:keys"),
             name: "Keys".into(),
-            track_id: "track:keys".into(),
+            track_id: track_id("track:keys"),
             asset_id: None,
             start_tick: TimelineTick(960),
             duration_ticks: 7_680,
@@ -747,7 +749,7 @@ mod tests {
             SessionInspectionQuery {
                 start: Some("2:1".parse().unwrap()),
                 end: Some("3:1".parse().unwrap()),
-                track_id: Some("track:keys".into()),
+                track_id: Some(track_id("track:keys")),
             },
         )
         .unwrap();
@@ -764,7 +766,7 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::instrument("track:keys".into(), "Keys".into()));
+            .push(Track::instrument(track_id("track:keys"), "Keys".into()));
         let chord = HarmonyChord::resolve("C").unwrap();
         session.arrangement.regions = vec![
             TimelineRegion {
@@ -819,9 +821,9 @@ mod tests {
             },
         ];
         session.arrangement.automation_lanes = vec![AutomationLane {
-            id: "lane:volume".into(),
+            id: automation_lane_id("lane:volume"),
             target: crate::AutomationTarget::TrackMix {
-                track_id: "track:keys".into(),
+                track_id: track_id("track:keys"),
                 parameter: crate::TrackMixParameter::Volume,
             },
             interpolation: crate::AutomationInterpolation::Linear,
@@ -846,7 +848,7 @@ mod tests {
             SessionInspectionQuery {
                 start: Some("1:2".parse().unwrap()),
                 end: Some("1:3".parse().unwrap()),
-                track_id: Some("track:keys".into()),
+                track_id: Some(track_id("track:keys")),
             },
         )
         .unwrap();
@@ -882,7 +884,7 @@ mod tests {
             SessionInspectionQuery {
                 start: Some("2:1".parse().unwrap()),
                 end: Some("2:2".parse().unwrap()),
-                track_id: Some("track:keys".into()),
+                track_id: Some(track_id("track:keys")),
             },
         )
         .unwrap();
@@ -893,18 +895,22 @@ mod tests {
     #[test]
     fn inspection_has_no_fixed_structural_cap_and_omits_detail_payloads() {
         let mut session = CreativeSession::new(1);
-        let mut track = Track::instrument("track:keys".into(), "Keys".into());
+        let mut track = Track::instrument(track_id("track:keys"), "Keys".into());
         track.instrument = Some(
-            TrackInstrument::vst3("device:synth".into(), "Synth".into(), "synth.vst3".into())
-                .unwrap(),
+            TrackInstrument::vst3(
+                device_id("device:synth"),
+                "Synth".into(),
+                "synth.vst3".into(),
+            )
+            .unwrap(),
         );
         session.arrangement.tracks.push(track);
         session.arrangement.midi_clips = (0..129)
             .map(|index| MidiClip {
                 instrument_control_events: Vec::new(),
-                id: format!("clip:{index}"),
+                id: clip_id(&format!("clip:{index}")),
                 name: format!("Clip {index}"),
-                track_id: "track:keys".into(),
+                track_id: track_id("track:keys"),
                 asset_id: None,
                 start_tick: TimelineTick(index * 960),
                 duration_ticks: 960,
@@ -939,9 +945,9 @@ mod tests {
             })
             .collect();
         session.arrangement.automation_lanes = vec![AutomationLane {
-            id: "lane:volume".into(),
+            id: automation_lane_id("lane:volume"),
             target: crate::AutomationTarget::TrackMix {
-                track_id: "track:keys".into(),
+                track_id: track_id("track:keys"),
                 parameter: crate::TrackMixParameter::Volume,
             },
             interpolation: crate::AutomationInterpolation::Linear,
@@ -970,7 +976,7 @@ mod tests {
         assert_eq!(inspection.counts.automation_points, 1);
         assert_eq!(
             inspection.tracks[0].instrument.as_ref().unwrap().id,
-            "device:synth"
+            device_id("device:synth")
         );
         let encoded = serde_json::to_string(&inspection).unwrap();
         for field in ["notes", "events", "points", "stateData", "parameterValues"] {
@@ -1051,7 +1057,7 @@ mod tests {
             SessionInspectionQuery {
                 start: None,
                 end: None,
-                track_id: Some("track:missing".into()),
+                track_id: Some(track_id("track:missing")),
             },
         )
         .unwrap_err();

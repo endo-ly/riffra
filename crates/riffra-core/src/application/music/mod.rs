@@ -66,9 +66,9 @@ pub struct MusicalMidiNoteView {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MusicalNoteScope {
     /// One Clip to inspect, when supplied.
-    pub clip_id: Option<String>,
+    pub clip_id: Option<ClipId>,
     /// One Track whose MIDI Clips should be inspected, when supplied.
-    pub track_id: Option<String>,
+    pub track_id: Option<TrackId>,
 }
 
 /// Parameters for the lightweight Note query.
@@ -112,7 +112,7 @@ pub struct MusicalNoteTimebaseView {
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicalNoteClipView {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     /// Timeline Clip start, present only for raw responses.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_tick: Option<u64>,
@@ -232,12 +232,12 @@ pub fn list_musical_notes(
     request: MusicalNoteListRequest,
 ) -> Result<MusicalNoteListView, ApplicationError> {
     let timebase = session.arrangement.timebase.clone();
-    if let Some(track_id) = request.scope.track_id.as_deref()
+    if let Some(track_id) = request.scope.track_id.as_ref()
         && !session
             .arrangement
             .tracks
             .iter()
-            .any(|track| track.id == track_id)
+            .any(|track| track.id == *track_id)
     {
         return Err(ApplicationError::InvalidCommand(format!(
             "track '{track_id}' is not registered"
@@ -332,7 +332,7 @@ pub fn list_musical_notes(
 /// Returns an error when the Clip or Note is not registered.
 pub fn get_musical_note(
     session: &CreativeSession,
-    clip_id: &str,
+    clip_id: &ClipId,
     note_id: &str,
 ) -> Result<MusicalMidiNoteView, ApplicationError> {
     let timebase = session.arrangement.timebase.clone();
@@ -340,7 +340,7 @@ pub fn get_musical_note(
         .arrangement
         .midi_clips
         .iter()
-        .find(|clip| clip.id == clip_id)
+        .find(|clip| clip.id == *clip_id)
         .ok_or_else(|| {
             ApplicationError::InvalidCommand(format!("midi clip '{clip_id}' is not registered"))
         })?;
@@ -401,7 +401,7 @@ where
     /// canonical commit cannot be persisted.
     pub fn create_musical_midi_clip_with_created_ids(
         &mut self,
-        track_id: &str,
+        track_id: &TrackId,
         start: MusicalPosition,
         end: MusicalPosition,
         name: Option<String>,
@@ -428,7 +428,11 @@ where
                 duration_ticks,
                 name,
             )?;
-            record_created(&mut created_entity_ids, "midiClips", id);
+            record_created(
+                &mut created_entity_ids,
+                CreatedEntityKind::MidiClips,
+                id.to_string(),
+            );
             Ok(())
         })?;
         Ok(ApplicationMutation::new(session, created_entity_ids))
@@ -444,7 +448,7 @@ where
     /// cannot be persisted.
     pub fn insert_musical_notes_with_created_ids(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         clip_to_end: bool,
         inputs: Vec<MusicalMidiNoteInput>,
     ) -> Result<ApplicationMutation, ApplicationError> {
@@ -483,7 +487,7 @@ where
                 notes,
             )?;
             for id in ids {
-                record_created(&mut created_entity_ids, "midiNotes", id);
+                record_created(&mut created_entity_ids, CreatedEntityKind::MidiNotes, id);
             }
             Ok(())
         })?;
@@ -528,8 +532,8 @@ where
         let mut matched = false;
         let mutation = self.commit_arrangement_with_created_ids(|arrangement, _| {
             let timebase = arrangement.timebase.clone();
-            if let Some(track_id) = request.scope.track_id.as_deref()
-                && !arrangement.tracks.iter().any(|track| track.id == track_id)
+            if let Some(track_id) = request.scope.track_id.as_ref()
+                && !arrangement.tracks.iter().any(|track| track.id == *track_id)
             {
                 return Err(ApplicationError::InvalidCommand(format!(
                     "track '{track_id}' is not registered"
@@ -634,7 +638,7 @@ where
     /// Gets one MIDI note using musical coordinates.
     pub fn get_musical_note(
         &self,
-        clip_id: &str,
+        clip_id: &ClipId,
         note_id: &str,
     ) -> Result<MusicalMidiNoteView, ApplicationError> {
         let snapshot = self.core.snapshot();
@@ -644,7 +648,7 @@ where
     /// Updates one MIDI note using only the supplied musical fields.
     pub fn update_musical_note(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         note_id: &str,
         patch: MusicalMidiNotePatch,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
@@ -665,7 +669,7 @@ where
             .arrangement
             .midi_clips
             .iter()
-            .find(|clip| clip.id == clip_id)
+            .find(|clip| clip.id == *clip_id)
             .ok_or_else(|| {
                 ApplicationError::InvalidCommand(format!("midi clip '{clip_id}' is not registered"))
             })?
@@ -705,7 +709,7 @@ where
     /// Removes one MIDI note by its stable identity.
     pub fn remove_musical_note(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         note_id: &str,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.remove_midi_note(clip_id, note_id)
@@ -714,7 +718,7 @@ where
     /// Resizes a MIDI Clip using absolute musical positions.
     pub fn resize_musical_midi_clip(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         start: Option<MusicalPosition>,
         end: Option<MusicalPosition>,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
@@ -775,7 +779,11 @@ where
                 })
                 .map_err(Into::into)
         })?;
-        Ok(ApplicationMutation::one(session, "regions", id))
+        Ok(ApplicationMutation::one(
+            session,
+            CreatedEntityKind::Regions,
+            id,
+        ))
     }
 
     /// Updates a named timeline range using only the supplied fields.
@@ -941,7 +949,7 @@ fn note_starts_in_range(note_start: u64, range: Option<(TimelineTick, TimelineTi
 
 fn insert_resolved_midi_notes_in_arrangement(
     arrangement: &mut crate::domain::Arrangement,
-    clip_id: &str,
+    clip_id: &ClipId,
     clip_to_end: bool,
     inputs: Vec<ResolvedMidiNoteInput>,
 ) -> Result<Vec<String>, DomainError> {
@@ -953,7 +961,7 @@ fn insert_resolved_midi_notes_in_arrangement(
     let (clip_start, clip_duration, clip_name, available_notes) = arrangement
         .midi_clips
         .iter()
-        .find(|clip| clip.id == clip_id)
+        .find(|clip| clip.id == *clip_id)
         .map(|clip| {
             (
                 clip.start_tick,
@@ -1014,12 +1022,12 @@ fn insert_resolved_midi_notes_in_arrangement(
 
 fn available_midi_note_capacity(
     arrangement: &crate::domain::Arrangement,
-    clip_id: &str,
+    clip_id: &ClipId,
 ) -> Result<usize, DomainError> {
     arrangement
         .midi_clips
         .iter()
-        .find(|clip| clip.id == clip_id)
+        .find(|clip| clip.id == *clip_id)
         .map(|clip| {
             crate::domain::arrangement::MAX_MIDI_NOTES_PER_CLIP
                 .checked_sub(clip.notes.len())
@@ -1405,7 +1413,7 @@ mod tests {
         );
     }
 
-    fn track_with_notes() -> (MemoryStorage, AppCore, String, String, String) {
+    fn track_with_notes() -> (MemoryStorage, AppCore, TrackId, ClipId, ClipId) {
         let storage = MemoryStorage::default();
         let mut core = app_core(CreativeSession::new(1));
         let track_id = core

@@ -2,6 +2,7 @@
 
 use super::{Arrangement, PanLaw, TrackKind};
 use crate::DomainError;
+use crate::domain::ids::{DeviceId, SendId, SidechainSendId, TrackId};
 use crate::domain::plugin::{EffectDevice, validate_and_normalize_effects};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -53,8 +54,8 @@ pub enum SendPosition {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Send {
-    pub id: String,
-    pub track_id: String,
+    pub id: SendId,
+    pub track_id: TrackId,
     pub return_bus_id: String,
     pub level_db: f64,
     pub position: SendPosition,
@@ -65,9 +66,9 @@ pub struct Send {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SidechainSend {
-    pub id: String,
-    pub source_track_id: String,
-    pub target_device_id: String,
+    pub id: SidechainSendId,
+    pub source_track_id: TrackId,
+    pub target_device_id: DeviceId,
     pub level_db: f64,
     pub position: SendPosition,
     pub enabled: bool,
@@ -102,7 +103,7 @@ pub struct SendPatch {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 #[ts(optional_fields = nullable)]
 pub struct SidechainSendPatch {
-    pub target_device_id: Option<String>,
+    pub target_device_id: Option<DeviceId>,
     pub level_db: Option<f64>,
     pub position: Option<SendPosition>,
     pub enabled: Option<bool>,
@@ -124,7 +125,7 @@ pub struct SidechainSendPatch {
 )]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "camelCase")]
 pub enum EffectOwner {
-    Track { id: String },
+    Track { id: TrackId },
     Bus { id: String },
     Master,
 }
@@ -153,20 +154,20 @@ pub(crate) fn normalize_gain(gain_db: &mut f64) -> Result<(), String> {
 /// `dependencies` maps a Track to the Tracks that must be processed after it;
 /// `sidechain_edges` labels the Sidechain edges with their target device id.
 fn find_routing_cycle(
-    dependencies: &BTreeMap<String, Vec<String>>,
-    sidechain_edges: &BTreeMap<(String, String), String>,
-) -> Option<Vec<(String, String, Option<String>)>> {
+    dependencies: &BTreeMap<TrackId, Vec<TrackId>>,
+    sidechain_edges: &BTreeMap<(TrackId, TrackId), DeviceId>,
+) -> Option<Vec<(TrackId, TrackId, Option<DeviceId>)>> {
     fn visit(
-        node: &str,
-        dependencies: &BTreeMap<String, Vec<String>>,
-        sidechain_edges: &BTreeMap<(String, String), String>,
-        state: &mut BTreeMap<String, u8>,
-        path: &mut Vec<String>,
-    ) -> Option<Vec<(String, String, Option<String>)>> {
-        state.insert(node.to_owned(), 1);
-        path.push(node.to_owned());
+        node: &TrackId,
+        dependencies: &BTreeMap<TrackId, Vec<TrackId>>,
+        sidechain_edges: &BTreeMap<(TrackId, TrackId), DeviceId>,
+        state: &mut BTreeMap<TrackId, u8>,
+        path: &mut Vec<TrackId>,
+    ) -> Option<Vec<(TrackId, TrackId, Option<DeviceId>)>> {
+        state.insert(node.clone(), 1);
+        path.push(node.clone());
         for next in dependencies.get(node).into_iter().flatten() {
-            match state.get(next.as_str()).copied().unwrap_or(0) {
+            match state.get(next).copied().unwrap_or(0) {
                 1 => {
                     let start = path
                         .iter()
@@ -195,14 +196,14 @@ fn find_routing_cycle(
             }
         }
         path.pop();
-        state.insert(node.to_owned(), 2);
+        state.insert(node.clone(), 2);
         None
     }
 
     let mut state = BTreeMap::new();
     let mut path = Vec::new();
     for node in dependencies.keys() {
-        if state.get(node.as_str()).copied().unwrap_or(0) == 0
+        if state.get(node).copied().unwrap_or(0) == 0
             && let Some(edges) = visit(node, dependencies, sidechain_edges, &mut state, &mut path)
         {
             return Some(edges);
@@ -213,13 +214,13 @@ fn find_routing_cycle(
 
 impl Arrangement {
     /// Resolves the channel owning a globally unique device identity.
-    pub fn device_owner(&self, device_id: &str) -> Option<EffectOwner> {
+    pub fn device_owner(&self, device_id: &DeviceId) -> Option<EffectOwner> {
         if let Some(track) = self.tracks.iter().find(|track| {
             track
                 .instrument
                 .as_ref()
-                .is_some_and(|instrument| instrument.id == device_id)
-                || track.effects.iter().any(|device| device.id == device_id)
+                .is_some_and(|instrument| instrument.id == *device_id)
+                || track.effects.iter().any(|device| device.id == *device_id)
         }) {
             return Some(EffectOwner::Track {
                 id: track.id.clone(),
@@ -229,25 +230,25 @@ impl Arrangement {
             .mixer
             .buses
             .iter()
-            .find(|bus| bus.effects.iter().any(|device| device.id == device_id))
+            .find(|bus| bus.effects.iter().any(|device| device.id == *device_id))
         {
             return Some(EffectOwner::Bus { id: bus.id.clone() });
         }
         self.mixer
             .master_effects
             .iter()
-            .any(|device| device.id == device_id)
+            .any(|device| device.id == *device_id)
             .then_some(EffectOwner::Master)
     }
 
     /// Returns one effect device by its globally unique identity.
-    pub fn effect_device(&self, device_id: &str) -> Option<&EffectDevice> {
+    pub fn effect_device(&self, device_id: &DeviceId) -> Option<&EffectDevice> {
         self.tracks
             .iter()
             .flat_map(|track| &track.effects)
             .chain(self.mixer.buses.iter().flat_map(|bus| &bus.effects))
             .chain(&self.mixer.master_effects)
-            .find(|device| device.id == device_id)
+            .find(|device| device.id == *device_id)
     }
 
     /// Resolves a device without changing its canonical state.
@@ -257,7 +258,7 @@ impl Arrangement {
     pub fn device(
         &self,
         owner: &EffectOwner,
-        device_id: &str,
+        device_id: &DeviceId,
     ) -> Result<crate::DeviceRef<'_>, DomainError> {
         let effects = match owner {
             EffectOwner::Track { id } => {
@@ -265,11 +266,11 @@ impl Arrangement {
                     .tracks
                     .iter()
                     .find(|track| track.id == *id)
-                    .ok_or_else(|| DomainError::UnknownTrack(id.clone()))?;
+                    .ok_or_else(|| DomainError::UnknownTrack(id.to_string()))?;
                 if let Some(instrument) = track
                     .instrument
                     .as_ref()
-                    .filter(|device| device.id == device_id)
+                    .filter(|device| device.id == *device_id)
                 {
                     return Ok(crate::DeviceRef::Instrument(instrument));
                 }
@@ -288,11 +289,11 @@ impl Arrangement {
         };
         effects
             .iter()
-            .find(|effect| effect.id == device_id)
+            .find(|effect| effect.id == *device_id)
             .map(crate::DeviceRef::Effect)
             .ok_or_else(|| DomainError::UnknownDevice {
                 owner: owner.clone(),
-                device_id: device_id.into(),
+                device_id: device_id.to_string(),
             })
     }
 
@@ -306,7 +307,7 @@ impl Arrangement {
                 .iter_mut()
                 .find(|track| track.id == *id)
                 .map(|track| &mut track.effects)
-                .ok_or_else(|| DomainError::UnknownTrack(id.clone())),
+                .ok_or_else(|| DomainError::UnknownTrack(id.to_string())),
             EffectOwner::Bus { id } => self
                 .mixer
                 .buses
@@ -319,8 +320,11 @@ impl Arrangement {
     }
 
     pub(super) fn validate_mixer(&mut self) -> Result<(), String> {
-        let mut channel_ids: HashSet<_> =
-            self.tracks.iter().map(|track| track.id.clone()).collect();
+        let mut channel_ids: HashSet<String> = self
+            .tracks
+            .iter()
+            .map(|track| track.id.to_string())
+            .collect();
         for bus in &mut self.mixer.buses {
             if bus.id.trim().is_empty()
                 || bus.name.trim().is_empty()
@@ -350,12 +354,13 @@ impl Arrangement {
         let mut send_ids = HashSet::new();
         let mut routes = HashSet::new();
         for send in &mut self.mixer.sends {
-            if send.id.trim().is_empty()
+            if send.id.as_str().trim().is_empty()
                 || !send_ids.insert(send.id.clone())
                 || channel_ids.contains(send.id.as_str())
             {
                 return Err("send ids must be non-empty and unique".into());
             }
+            send.id.validate().map_err(|error| error.to_string())?;
             if !self.tracks.iter().any(|track| track.id == send.track_id) {
                 return Err(format!(
                     "send '{}' source track '{}' does not exist",
@@ -381,13 +386,18 @@ impl Arrangement {
         let mut sidechain_send_ids = HashSet::new();
         let mut sidechain_routes = HashSet::new();
         for send in &self.mixer.sidechain_sends {
-            if send.id.trim().is_empty()
+            if send.id.as_str().trim().is_empty()
                 || !sidechain_send_ids.insert(&send.id)
                 || channel_ids.contains(send.id.as_str())
-                || send_ids.contains(&send.id)
+                || self
+                    .mixer
+                    .sends
+                    .iter()
+                    .any(|existing| existing.id.as_str() == send.id.as_str())
             {
                 return Err("sidechain send ids must be non-empty and unique".into());
             }
+            send.id.validate().map_err(|error| error.to_string())?;
             if !self
                 .tracks
                 .iter()
@@ -462,8 +472,8 @@ impl Arrangement {
                 }
             }
         }
-        let mut dependencies: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut sidechain_edges: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut dependencies: BTreeMap<TrackId, Vec<TrackId>> = BTreeMap::new();
+        let mut sidechain_edges: BTreeMap<(TrackId, TrackId), DeviceId> = BTreeMap::new();
         for track in &self.tracks {
             dependencies.entry(track.id.clone()).or_default();
             for source in &track.external_audio_source_track_ids {
@@ -505,16 +515,24 @@ impl Arrangement {
                     device_ids.push(device);
                 }
             }
+            let track_ids = track_ids
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let device_ids = device_ids
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
             return Err(format!(
-                "audio routing creates a cycle involving tracks [{}] and devices [{}]",
-                track_ids.join(", "),
-                device_ids.join(", ")
+                "audio routing creates a cycle involving tracks [{track_ids}] and devices [{device_ids}]"
             ));
         }
         let mut device_ids = HashSet::new();
         for track in &self.tracks {
             if let Some(instrument) = &track.instrument
-                && !device_ids.insert(instrument.id.as_str())
+                && !device_ids.insert(&instrument.id)
             {
                 return Err(format!("device id '{}' is duplicated", instrument.id));
             }
@@ -537,17 +555,18 @@ impl Arrangement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{device_id, send_id, sidechain_send_id, track_id};
     use crate::{CreativeSession, Track};
 
     #[test]
     fn normalization_rejects_invalid_routes_and_device_identity_across_channels() {
         // Arrange
         let mut valid = CreativeSession::new(1);
-        let mut track = Track::audio("track:source".into(), "Source".into());
+        let mut track = Track::audio(track_id("track:source"), "Source".into());
         track.output_bus_id = Some("bus:group".into());
         track.effects.push(
             EffectDevice::new(
-                "device:track".into(),
+                device_id("device:track"),
                 "Track FX".into(),
                 "C:/Fx.vst3".into(),
             )
@@ -569,27 +588,27 @@ mod tests {
             });
         }
         valid.arrangement.mixer.sends.push(Send {
-            id: "send:source".into(),
-            track_id: "track:source".into(),
+            id: send_id("send:source"),
+            track_id: track_id("track:source"),
             return_bus_id: "bus:return".into(),
             level_db: -6.0,
             position: SendPosition::PostFader,
             enabled: true,
         });
-        let mut target = Track::audio("track:target".into(), "Target".into());
+        let mut target = Track::audio(track_id("track:target"), "Target".into());
         target.effects.push(
             EffectDevice::new(
-                "device:target".into(),
+                device_id("device:target"),
                 "Target FX".into(),
                 "C:/Target.vst3".into(),
             )
             .unwrap(),
         );
         valid.arrangement.tracks.push(target);
-        let mut instrument = Track::instrument("track:instrument".into(), "Synth".into());
+        let mut instrument = Track::instrument(track_id("track:instrument"), "Synth".into());
         instrument.instrument = Some(
             crate::TrackInstrument::vst3(
-                "device:instrument".into(),
+                device_id("device:instrument"),
                 "Synth".into(),
                 "C:/Synth.vst3".into(),
             )
@@ -597,9 +616,9 @@ mod tests {
         );
         valid.arrangement.tracks.push(instrument);
         valid.arrangement.mixer.sidechain_sends.push(SidechainSend {
-            id: "sidechain:source".into(),
-            source_track_id: "track:source".into(),
-            target_device_id: "device:target".into(),
+            id: sidechain_send_id("sidechain:source"),
+            source_track_id: track_id("track:source"),
+            target_device_id: device_id("device:target"),
             level_db: -12.0,
             position: SendPosition::PostFader,
             enabled: true,
@@ -609,17 +628,17 @@ mod tests {
         let invalid_edits: Vec<fn(&mut Arrangement)> = vec![
             |a| a.tracks[0].output_bus_id = Some("missing".into()),
             |a| a.tracks[0].output_bus_id = Some("bus:return".into()),
-            |a| a.mixer.sends[0].track_id = "missing".into(),
+            |a| a.mixer.sends[0].track_id = track_id("missing"),
             |a| a.mixer.sends[0].return_bus_id = "bus:group".into(),
             |a| a.mixer.sends[0].return_bus_id = "missing".into(),
             |a| {
                 a.mixer.sends.push(Send {
-                    id: "send:duplicate".into(),
+                    id: send_id("send:duplicate"),
                     ..a.mixer.sends[0].clone()
                 })
             },
-            |a| a.mixer.buses[0].id = a.tracks[0].id.clone(),
-            |a| a.mixer.sends[0].id = a.mixer.buses[0].id.clone(),
+            |a| a.mixer.buses[0].id = a.tracks[0].id.to_string(),
+            |a| a.mixer.sends[0].id = send_id(a.mixer.buses[0].id.as_str()),
             |a| a.mixer.buses[0].gain_db = f64::INFINITY,
             |a| a.mixer.buses[0].pan = f64::NAN,
             |a| a.mixer.sends[0].level_db = f64::NEG_INFINITY,
@@ -629,18 +648,18 @@ mod tests {
                     .effects
                     .push(a.tracks[0].effects[0].clone())
             },
-            |a| a.mixer.sidechain_sends[0].source_track_id = "missing".into(),
-            |a| a.mixer.sidechain_sends[0].target_device_id = "missing".into(),
+            |a| a.mixer.sidechain_sends[0].source_track_id = track_id("missing"),
+            |a| a.mixer.sidechain_sends[0].target_device_id = device_id("missing"),
             |a| {
                 a.mixer.sidechain_sends[0].target_device_id =
                     a.tracks[2].instrument.as_ref().unwrap().id.clone()
             },
             |a| a.mixer.sidechain_sends[0].target_device_id = a.tracks[0].effects[0].id.clone(),
-            |a| a.mixer.sidechain_sends[0].id = a.mixer.sends[0].id.clone(),
+            |a| a.mixer.sidechain_sends[0].id = sidechain_send_id(a.mixer.sends[0].id.as_str()),
             |a| a.mixer.sidechain_sends[0].level_db = f64::NAN,
             |a| {
                 a.mixer.sidechain_sends.push(SidechainSend {
-                    id: "sidechain:duplicate".into(),
+                    id: sidechain_send_id("sidechain:duplicate"),
                     ..a.mixer.sidechain_sends[0].clone()
                 })
             },
@@ -663,8 +682,8 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("track:source".into(), "Source".into()));
-        let mut target = Track::audio("track:target".into(), "Target".into());
+            .push(Track::audio(track_id("track:source"), "Source".into()));
+        let mut target = Track::audio(track_id("track:target"), "Target".into());
         target.effects.push(native_effect(
             "device:compressor",
             crate::InternalEffectType::Compressor(crate::CompressorMode::Clean),
@@ -675,9 +694,9 @@ mod tests {
             .mixer
             .sidechain_sends
             .push(SidechainSend {
-                id: "sidechain:source".into(),
-                source_track_id: "track:source".into(),
-                target_device_id: "device:compressor".into(),
+                id: sidechain_send_id("sidechain:source"),
+                source_track_id: track_id("track:source"),
+                target_device_id: device_id("device:compressor"),
                 level_db: -6.0,
                 position: SendPosition::PreFader,
                 enabled: true,
@@ -703,7 +722,7 @@ mod tests {
 
     fn native_effect(id: &str, effect_type: crate::InternalEffectType) -> EffectDevice {
         EffectDevice::internal(
-            id.into(),
+            device_id(id),
             crate::InternalEffectCatalog::display_name(effect_type).into(),
             crate::InternalEffect::new(effect_type),
         )
@@ -714,13 +733,13 @@ mod tests {
     fn routing_cycles_across_sidechain_and_external_audio_are_rejected() {
         // Arrange
         let mut session = CreativeSession::new(1);
-        let mut consumer = Track::instrument("track:consumer".into(), "Consumer".into());
-        consumer.external_audio_source_track_ids = vec!["track:supply".into()];
+        let mut consumer = Track::instrument(track_id("track:consumer"), "Consumer".into());
+        consumer.external_audio_source_track_ids = vec![track_id("track:supply")];
         session.arrangement.tracks.push(consumer);
-        let mut supply = Track::audio("track:supply".into(), "Supply".into());
+        let mut supply = Track::audio(track_id("track:supply"), "Supply".into());
         supply.effects.push(
             EffectDevice::new(
-                "device:supply".into(),
+                device_id("device:supply"),
                 "Compressor".into(),
                 "C:/Comp.vst3".into(),
             )
@@ -732,9 +751,9 @@ mod tests {
             .mixer
             .sidechain_sends
             .push(SidechainSend {
-                id: "sidechain:consumer".into(),
-                source_track_id: "track:consumer".into(),
-                target_device_id: "device:supply".into(),
+                id: sidechain_send_id("sidechain:consumer"),
+                source_track_id: track_id("track:consumer"),
+                target_device_id: device_id("device:supply"),
                 level_db: 0.0,
                 position: SendPosition::PreFader,
                 enabled: true,

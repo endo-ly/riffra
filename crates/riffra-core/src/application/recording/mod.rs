@@ -25,7 +25,7 @@ where
     /// Selects the raw or processed source for an Audio Clip backed by a Take.
     pub fn set_audio_clip_take_variant(
         &mut self,
-        clip_id: &str,
+        clip_id: &ClipId,
         variant: AudioTakeVariant,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
@@ -41,15 +41,15 @@ where
     /// slot/clip updates stay in Core.
     pub fn activate_take(
         &mut self,
-        session_id: &str,
-        take_id: &str,
+        session_id: &RecordingSessionId,
+        take_id: &TakeId,
         midi_clip: Option<MidiClip>,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit_arrangement(|arrangement| {
             let target_take = arrangement
                 .takes
                 .iter()
-                .find(|take| take.session_id == session_id && take.id == take_id)
+                .find(|take| take.session_id == *session_id && take.id == *take_id)
                 .cloned()
                 .ok_or_else(|| {
                     ApplicationError::InvalidCommand(format!(
@@ -60,7 +60,7 @@ where
                 let slot = arrangement
                     .recording_sessions
                     .iter_mut()
-                    .find(|recording| recording.id == session_id)
+                    .find(|recording| recording.id == *session_id)
                     .and_then(|recording| {
                         recording
                             .track_slots
@@ -73,7 +73,7 @@ where
                             target_take.track_id
                         ))
                     })?;
-                slot.active_take_id = take_id.to_owned();
+                slot.active_take_id = take_id.clone();
                 slot.timeline_clip_id.clone()
             };
             if let Some(clip) = arrangement
@@ -90,7 +90,7 @@ where
                         )
                     })?;
                 apply_audio_source_to_clip(clip, &source);
-                clip.recording_take_id = Some(take_id.to_owned());
+                clip.recording_take_id = Some(take_id.clone());
             } else if target_take.midi_asset_id.is_some() {
                 let source = midi_clip.ok_or_else(|| {
                     ApplicationError::InvalidCommand(
@@ -110,7 +110,7 @@ where
                 clip.notes = source.notes;
                 clip.events = source.events;
                 clip.duration_ticks = target_take.duration_ticks;
-                clip.recording_take_id = Some(take_id.to_owned());
+                clip.recording_take_id = Some(take_id.clone());
             } else {
                 return Err(ApplicationError::InvalidCommand(
                     "recording take has no timeline source".into(),
@@ -129,14 +129,14 @@ where
     /// and owns the arrangement mutation.
     pub fn place_take_as_separate_clip_with_created_ids(
         &mut self,
-        take_id: &str,
+        take_id: &TakeId,
         mut midi_clip: Option<MidiClip>,
     ) -> Result<super::ApplicationMutation, ApplicationError> {
         self.commit_arrangement_with_created_ids(|arrangement, created| {
             let take = arrangement
                 .takes
                 .iter()
-                .find(|take| take.id == take_id)
+                .find(|take| take.id == *take_id)
                 .cloned()
                 .ok_or_else(|| {
                     ApplicationError::InvalidCommand(format!(
@@ -146,12 +146,12 @@ where
             if let Some(source) = arrangement
                 .audio_clips
                 .iter()
-                .find(|clip| clip.recording_take_id.as_deref() == Some(take_id))
+                .find(|clip| clip.recording_take_id.as_ref() == Some(take_id))
                 .cloned()
             {
                 let mut clip = source;
-                clip.id = next_id("clip:take-place");
-                super::record_created(created, "audioClips", clip.id.clone());
+                clip.id = next_typed_id("clip:take-place");
+                super::record_created(created, CreatedEntityKind::AudioClips, clip.id.to_string());
                 clip.muted = true;
                 arrangement.audio_clips.push(clip);
             } else if take.raw_audio.is_some() || take.processed_audio.is_some() {
@@ -181,8 +181,8 @@ where
                             "recording take slot has no audio clip".into(),
                         )
                     })?;
-                clip.id = next_id("clip:take-place");
-                super::record_created(created, "audioClips", clip.id.clone());
+                clip.id = next_typed_id("clip:take-place");
+                super::record_created(created, CreatedEntityKind::AudioClips, clip.id.to_string());
                 clip.start_tick = take.start_tick;
                 let source = take
                     .preferred_audio_source(clip.take_variant)
@@ -202,8 +202,8 @@ where
                         "the selected MIDI take has no decoded clip".into(),
                     )
                 })?;
-                clip.id = next_id("midi-clip:take-place");
-                super::record_created(created, "midiClips", clip.id.clone());
+                clip.id = next_typed_id("midi-clip:take-place");
+                super::record_created(created, CreatedEntityKind::MidiClips, clip.id.to_string());
                 clip.recording_take_id = Some(take.id);
                 clip.muted = true;
                 arrangement.midi_clips.push(clip);
@@ -246,7 +246,7 @@ where
 mod tests {
     use super::*;
     use crate::domain::asset::mint_asset_id;
-    use crate::test_support::{MemoryStorage, app_core, commit_source};
+    use crate::test_support::{MemoryStorage, app_core, clip_id, commit_source, track_id};
 
     #[test]
     fn replace_asset_references_updates_midi_clips_and_rejects_no_matches() {
@@ -257,15 +257,15 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::audio("track:audio".into(), "Audio".into()));
-        session
-            .arrangement
-            .tracks
-            .push(Track::instrument("track:instrument".into(), "Keys".into()));
+            .push(Track::audio(track_id("track:audio"), "Audio".into()));
+        session.arrangement.tracks.push(Track::instrument(
+            track_id("track:instrument"),
+            "Keys".into(),
+        ));
         session.arrangement.audio_clips.push(AudioClip::full_source(
-            "clip:audio".into(),
+            clip_id("clip:audio"),
             "Audio".into(),
-            "track:audio".into(),
+            track_id("track:audio"),
             old.clone(),
             TimelineTick(0),
             48_000,
@@ -273,9 +273,9 @@ mod tests {
         ));
         session.arrangement.midi_clips.push(MidiClip {
             instrument_control_events: Vec::new(),
-            id: "clip:midi".into(),
+            id: clip_id("clip:midi"),
             name: "MIDI".into(),
-            track_id: "track:instrument".into(),
+            track_id: track_id("track:instrument"),
             asset_id: Some(old.clone()),
             start_tick: TimelineTick(0),
             duration_ticks: 960,

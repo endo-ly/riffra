@@ -1,5 +1,6 @@
 //! Canonical instrument assignments for Instrument Tracks.
 
+use crate::domain::ids::{ClipId, DeviceId, TrackId};
 use crate::domain::plugin::Vst3Plugin;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -9,7 +10,7 @@ use uuid::Uuid;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct TrackInstrument {
-    pub id: String,
+    pub id: DeviceId,
     pub name: String,
     pub bypassed: bool,
     pub source: TrackInstrumentSource,
@@ -49,7 +50,7 @@ pub struct InstrumentKeyswitch {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct InstrumentMidiWarning {
-    pub clip_id: String,
+    pub clip_id: ClipId,
     pub note_id: String,
     pub source_note: u8,
     pub output_note: Option<u8>,
@@ -144,11 +145,11 @@ impl InstrumentMidiSettings {
     /// Reports notes in the selected Track that cannot be played as configured.
     pub fn warnings(
         &self,
-        track_id: &str,
+        track_id: &TrackId,
         clips: &[super::MidiClip],
     ) -> Vec<InstrumentMidiWarning> {
         let mut warnings = Vec::new();
-        for clip in clips.iter().filter(|clip| clip.track_id == track_id) {
+        for clip in clips.iter().filter(|clip| clip.track_id == *track_id) {
             for note in &clip.notes {
                 let output_note = self.output_note(note.note);
                 let reason = match output_note {
@@ -222,7 +223,7 @@ pub enum InternalInstrumentResource {
 
 impl TrackInstrument {
     /// Creates a VST3 instrument assignment.
-    pub fn vst3(id: String, name: String, path: String) -> Result<Self, String> {
+    pub fn vst3(id: DeviceId, name: String, path: String) -> Result<Self, String> {
         let mut instrument = Self {
             id,
             name,
@@ -236,7 +237,7 @@ impl TrackInstrument {
 
     /// Creates an assignment from a resolved built-in preset definition.
     pub fn built_in(
-        id: String,
+        id: DeviceId,
         name: String,
         preset_id: String,
         definition_json: String,
@@ -257,7 +258,7 @@ impl TrackInstrument {
 
     /// Creates an assignment from a User Instrument package snapshot.
     pub fn user_snapshot(
-        id: String,
+        id: DeviceId,
         name: String,
         instrument_id: String,
         snapshot_id: String,
@@ -281,7 +282,7 @@ impl TrackInstrument {
     }
 
     /// Returns the stable slot identity.
-    pub fn id(&self) -> &str {
+    pub fn id(&self) -> &DeviceId {
         &self.id
     }
 
@@ -357,10 +358,11 @@ impl TrackInstrument {
 
 /// Validates and normalizes one instrument assignment.
 pub(crate) fn validate_and_normalize(instrument: &mut TrackInstrument) -> Result<(), String> {
-    if instrument.id.trim().is_empty() || instrument.name.trim().is_empty() {
+    if instrument.id.as_str().trim().is_empty() || instrument.name.trim().is_empty() {
         return Err("Track instruments require non-empty ids and names.".into());
     }
-    instrument.id = instrument.id.trim().to_owned();
+    instrument.id =
+        DeviceId::new(instrument.id.as_str().trim()).map_err(|error| error.to_string())?;
     instrument.name = instrument.name.trim().to_owned();
     instrument.midi.validate_and_normalize()?;
 
@@ -411,10 +413,11 @@ fn validate_uuid(value: &str, label: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{clip_id, device_id, track_id};
 
     fn built_in() -> TrackInstrument {
         TrackInstrument::built_in(
-            "device:instrument".into(),
+            device_id("device:instrument"),
             "Clean Sub Bass".into(),
             "01-clean-sub-bass".into(),
             r#"{"schemaVersion":1}"#.into(),
@@ -451,7 +454,7 @@ mod tests {
     #[test]
     fn built_in_definition_is_retained_as_opaque_payload() {
         let instrument = TrackInstrument::built_in(
-            "device:instrument".into(),
+            device_id("device:instrument"),
             "Opaque".into(),
             "opaque".into(),
             r#"{"completelyOpaque":"value"}"#.into(),
@@ -485,9 +488,9 @@ mod tests {
             }],
         };
         let clip = super::super::MidiClip {
-            id: "clip-1".into(),
+            id: clip_id("clip-1"),
             name: "Clip".into(),
-            track_id: "track-1".into(),
+            track_id: track_id("track-1"),
             asset_id: None,
             start_tick: crate::TimelineTick(0),
             duration_ticks: 960,
@@ -539,7 +542,7 @@ mod tests {
         assert_eq!(settings.output_note(50), Some(62));
         assert_eq!(settings.output_note(24), Some(24));
         assert_eq!(settings.output_note(120), None);
-        let warnings = settings.warnings("track-1", &[clip]);
+        let warnings = settings.warnings(&track_id("track-1"), &[clip]);
         assert_eq!(warnings.len(), 3);
         assert_eq!(warnings[0].note_id, "note-low");
         assert_eq!(warnings[0].output_note, Some(62));
@@ -567,7 +570,7 @@ mod tests {
         let instrument_id = format!("user:{}", Uuid::now_v7());
         let snapshot_id = Uuid::now_v7().to_string();
         let user_snapshot = TrackInstrument::user_snapshot(
-            "device:instrument".into(),
+            device_id("device:instrument"),
             "User Piano".into(),
             instrument_id.clone(),
             snapshot_id.clone(),
@@ -575,7 +578,7 @@ mod tests {
         )
         .unwrap();
         let vst3 = TrackInstrument::vst3(
-            "device:instrument".into(),
+            device_id("device:instrument"),
             "Synth".into(),
             "Synth.vst3".into(),
         )

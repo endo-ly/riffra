@@ -2,6 +2,7 @@
 
 use crate::DomainError;
 use crate::domain::arrangement::{AudioInputRoute, MidiInputRoute, MonitoringState, TrackKind};
+use crate::domain::ids::TrackId;
 use crate::domain::session::{CreativeSession, MetronomeSound};
 use crate::domain::timeline::{TimelineLoopRange, TimelinePunchRange, TimelineTick, rescale_tick};
 use serde::{Deserialize, Serialize};
@@ -39,7 +40,7 @@ pub struct WorkState {
     pub note: String,
     pub render: RenderConditions,
     /// Per-Track work state; a Track without an entry uses `TrackWork::default()`.
-    pub tracks: BTreeMap<String, TrackWork>,
+    pub tracks: BTreeMap<TrackId, TrackWork>,
     /// Per-Bus work state; a Bus without an entry uses `BusWork::default()`.
     pub buses: BTreeMap<String, BusWork>,
 }
@@ -116,13 +117,13 @@ impl WorkState {
     }
 
     /// Returns the work state of one Track, or the default for a Track without an entry.
-    pub fn track(&self, id: &str) -> TrackWork {
+    pub fn track(&self, id: &TrackId) -> TrackWork {
         self.tracks.get(id).cloned().unwrap_or_default()
     }
 
     /// Returns the work state of one Track, creating the default entry when it is missing.
-    pub fn track_mut(&mut self, id: &str) -> &mut TrackWork {
-        self.tracks.entry(id.to_owned()).or_default()
+    pub fn track_mut(&mut self, id: &TrackId) -> &mut TrackWork {
+        self.tracks.entry(id.clone()).or_default()
     }
 
     /// Returns the work state of one Bus, or the default for a Bus without an entry.
@@ -293,7 +294,7 @@ impl WorkState {
 
     /// Drops the Track and Bus entries whose ID is not in `ids`.
     pub fn retain_ids(&mut self, ids: &BTreeSet<String>) {
-        self.tracks.retain(|id, _| ids.contains(id));
+        self.tracks.retain(|id, _| ids.contains(id.as_str()));
         self.buses.retain(|id, _| ids.contains(id));
     }
 }
@@ -302,6 +303,7 @@ impl WorkState {
 mod tests {
     use super::*;
     use crate::domain::arrangement::Track;
+    use crate::test_support::track_id;
 
     #[test]
     fn rescale_to_converts_every_tick_and_rejects_inexact_positions() {
@@ -401,19 +403,25 @@ mod tests {
         session
             .arrangement
             .tracks
-            .push(Track::instrument("track:keys".into(), "Keys".into()));
+            .push(Track::instrument(track_id("track:keys"), "Keys".into()));
         let mut work = WorkState::for_song(&session);
-        work.track_mut("track:keys").audio_input = Some(AudioInputRoute { channel_index: 0 });
-        work.track_mut("track:keys").midi_input.channel = Some(99);
-        work.track_mut("track:removed").midi_input.channel = Some(99);
+        work.track_mut(&track_id("track:keys")).audio_input =
+            Some(AudioInputRoute { channel_index: 0 });
+        work.track_mut(&track_id("track:keys")).midi_input.channel = Some(99);
+        work.track_mut(&track_id("track:removed"))
+            .midi_input
+            .channel = Some(99);
 
         // Act
         let normalized = work.validate_and_normalize(&session).unwrap();
 
         // Assert
-        assert!(!normalized.tracks.contains_key("track:keys"));
+        assert!(!normalized.tracks.contains_key(&track_id("track:keys")));
         assert_eq!(
-            normalized.track("track:removed").midi_input.channel,
+            normalized
+                .track(&track_id("track:removed"))
+                .midi_input
+                .channel,
             Some(99)
         );
     }
@@ -422,8 +430,8 @@ mod tests {
     fn retain_ids_drops_entries_outside_the_set() {
         // Arrange
         let mut work = WorkState::for_song(&CreativeSession::new(1));
-        work.track_mut("track:kept").muted = true;
-        work.track_mut("track:gone").muted = true;
+        work.track_mut(&track_id("track:kept")).muted = true;
+        work.track_mut(&track_id("track:gone")).muted = true;
         work.bus_mut("bus:gone").solo = true;
         let ids = BTreeSet::from(["track:kept".to_owned()]);
 
@@ -431,8 +439,11 @@ mod tests {
         work.retain_ids(&ids);
 
         // Assert
-        assert_eq!(work.tracks.keys().collect::<Vec<_>>(), ["track:kept"]);
+        assert_eq!(
+            work.tracks.keys().map(TrackId::as_str).collect::<Vec<_>>(),
+            ["track:kept"]
+        );
         assert!(work.buses.is_empty());
-        assert!(work.track("track:gone") == TrackWork::default());
+        assert!(work.track(&track_id("track:gone")) == TrackWork::default());
     }
 }
