@@ -26,14 +26,14 @@ flowchart LR
 
 言語間の対応は次の規則に従う。
 
-| 規則           | 内容                                                                                                                                                    |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 直列化         | `rename_all = "camelCase"`(enum は `"lowercase"`)                                                                                                       |
+| 規則           | 内容                                                                                                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 直列化         | `rename_all = "camelCase"`(enum は `"lowercase"`)                                                                                                                                      |
 | IDの表現       | `TimelineTick`・`Marker.tick` などは `#[ts(type = "number")]`。`AssetId` は文字列ブランド型で、直列化は `asset:<UUIDv7>` の文字列。エンティティIDは文字列として直列化する型付きnewtype |
-| 省略可能な値   | `skip_serializing_if = "Option::is_none"` + `#[ts(optional)]` を対で使う                                                                                |
-| TypeScriptの型 | `npm run gen:types` で常にRustから再生成される                                                                                                          |
-| C++への渡し方  | セッション全体のコピーは行わない。グラフ・パラメータ・演奏・録音の実行に必要なスライスだけを投影プロトコルで渡す(ipc.md 境界C・D)                       |
-| 正当性の基準   | 永続化される正準表現は常にRustの曲の中身（`CreativeSession`）と作業状態（`WorkState`）である。TypeScriptは表示と編集のための投影、C++は実行のための投影 |
+| 省略可能な値   | `skip_serializing_if = "Option::is_none"` + `#[ts(optional)]` を対で使う                                                                                                               |
+| TypeScriptの型 | `npm run gen:types` で常にRustから再生成される                                                                                                                                         |
+| C++への渡し方  | セッション全体のコピーは行わない。グラフ・パラメータ・演奏・録音の実行に必要なスライスだけを投影プロトコルで渡す(ipc.md 境界C・D)                                                      |
+| 正当性の基準   | 永続化される正準表現は常にRustの曲の中身（`CreativeSession`）と作業状態（`WorkState`）である。TypeScriptは表示と編集のための投影、C++は実行のための投影                                |
 
 ---
 
@@ -298,14 +298,14 @@ flowchart TD
 
 ### 9.1 IDと参照
 
-| 規則       | 内容                                                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------ |
-| AssetId    | `asset:<UUIDv7>` のみ有効                                                                                                |
+| 規則           | 内容                                                                                                                                                                |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AssetId        | `asset:<UUIDv7>` のみ有効                                                                                                                                           |
 | エンティティID | `TrackId`・`ClipId`・`DeviceId`・`SendId`・`SidechainSendId`・`TakeId`・`RecordingSessionId`・`AutomationLaneId` は空文字と制御文字を拒否し、文字列として直列化する |
-| ProjectId  | `projects/` 直下のディレクトリ名としてcanonical lowercase UUIDを使う。`CreativeSession` へは埋め込まない                 |
-| RigId      | `rig:<UUIDv7>`。DataRootの `rigs/rig-<uuid>.json` に対応し、同じ内容を複製したリグは別IDを持つ                           |
-| session_id | 空文字は不可。新規は `session-<ms>`                                                                                      |
-| 参照の整合 | 曲の中身が新しく増やすアセットIDはすべて登録済みである。過去の版だけが参照する素材は欠落として扱い、読み込みは続けられる |
+| ProjectId      | `projects/` 直下のディレクトリ名としてcanonical lowercase UUIDを使う。`CreativeSession` へは埋め込まない                                                            |
+| RigId          | `rig:<UUIDv7>`。DataRootの `rigs/rig-<uuid>.json` に対応し、同じ内容を複製したリグは別IDを持つ                                                                      |
+| session_id     | 空文字は不可。新規は `session-<ms>`                                                                                                                                 |
+| 参照の整合     | 曲の中身が新しく増やすアセットIDはすべて登録済みである。過去の版だけが参照する素材は欠落として扱い、読み込みは続けられる                                            |
 
 Scoreから作るTrackとDeviceのIDは、Scoreの楽器・キット・エフェクトのIDから決まる。楽器のTrackは `score:track:<楽器ID>`、同じ楽器のレーンが複数あるときはゲインの昇順で `score:track:<楽器ID>:<n>`(nは2から)、キットのTrackは `score:track:<キットID>` である。音源は `score:device:<楽器IDまたはキットID>:source`、エフェクトは `score:device:<持ち主のID>:effect:<エフェクトID>` である。番号が使用中のIDと重なるときは次の番号を使う。前の版に対応するTrackとDeviceがあるときは、そのIDを保つ。
 
