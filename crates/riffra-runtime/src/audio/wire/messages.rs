@@ -5,6 +5,7 @@
 
 use super::commands::ExpectedResponse;
 use super::nullable;
+use riffra_core::{DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -190,7 +191,7 @@ pub(crate) struct WireAudioStatus {
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireInternalEffectMeter {
-    pub(crate) device_id: String,
+    pub(crate) device_id: DeviceId,
     pub(crate) gr_db_peak: f64,
     pub(crate) gr_db_avg: f64,
 }
@@ -279,7 +280,7 @@ pub(crate) struct WireAudioDiagnostics {
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireInstrumentFault {
-    pub(crate) track_id: String,
+    pub(crate) track_id: TrackId,
     pub(crate) instrument_type: String,
     pub(crate) fault_code: u32,
     pub(crate) dropped_midi_events: u64,
@@ -311,7 +312,7 @@ pub(crate) struct WireAudioMeters {
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireTrackMeter {
-    pub(crate) track_id: String,
+    pub(crate) track_id: TrackId,
     pub(crate) peak_left: f64,
     pub(crate) peak_right: f64,
     pub(crate) rms_left: f64,
@@ -356,7 +357,7 @@ pub(crate) struct WireTransportStatus {
     pub(crate) recording_phase: WireRecordingPhase,
     pub(crate) recording_start_tick: u64,
     pub(crate) recording_pass_ordinal: u32,
-    pub(crate) armed_track_ids: Vec<String>,
+    pub(crate) armed_track_ids: Vec<TrackId>,
     pub(crate) instrument_faults: Vec<WireInstrumentFault>,
     pub(crate) clock_generation: u64,
     pub(crate) discontinuity: u64,
@@ -472,7 +473,7 @@ pub(crate) struct WireDevicePrograms {
 pub(crate) struct WirePluginStateChanged {
     pub(crate) project_id: String,
     pub(crate) owner: riffra_core::EffectOwner,
-    pub(crate) device_id: String,
+    pub(crate) device_id: DeviceId,
     pub(crate) state: WirePluginState,
     pub(crate) arrangement_revision: u64,
     #[serde(default)]
@@ -483,7 +484,7 @@ pub(crate) struct WirePluginStateChanged {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireRigPluginStateChanged {
     pub(crate) rig_id: String,
-    pub(crate) device_id: String,
+    pub(crate) device_id: DeviceId,
     pub(crate) state: WirePluginState,
     pub(crate) revision: u64,
 }
@@ -492,7 +493,7 @@ pub(crate) struct WireRigPluginStateChanged {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireRigPluginStateFinal {
     pub(crate) rig_id: String,
-    pub(crate) device_id: String,
+    pub(crate) device_id: DeviceId,
     pub(crate) state: WirePluginState,
     pub(crate) revision: u64,
     pub(crate) source_plugin_path: String,
@@ -503,7 +504,7 @@ pub(crate) struct WireRigPluginStateFinal {
 pub(crate) struct WirePluginParameterChanged {
     pub(crate) project_id: String,
     pub(crate) owner: riffra_core::EffectOwner,
-    pub(crate) device_id: String,
+    pub(crate) device_id: DeviceId,
     pub(crate) parameter_index: u32,
     pub(crate) value: f32,
 }

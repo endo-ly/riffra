@@ -1873,7 +1873,7 @@ mod tests {
         changed
             .diagnostics
             .missing_device_ids
-            .push("device:missing".into());
+            .push(riffra_core::DeviceId::new("device:missing").unwrap());
         let (_, effects) = submit(&mut machine, Arc::new(changed), key(2, 10), true, now);
         assert!(matches!(
             response(&effects),

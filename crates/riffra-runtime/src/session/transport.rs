@@ -104,7 +104,12 @@ mod tests {
             project_session(&resource_root, &catalog, "project", &session, &work, &[]).unwrap();
 
         assert_eq!(
-            projection.diagnostics.missing_device_ids,
+            projection
+                .diagnostics
+                .missing_device_ids
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
             ["device:missing"]
         );
         assert!(projection.snapshot.graph.tracks[0].instrument.is_none());

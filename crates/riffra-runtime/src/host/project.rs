@@ -822,7 +822,7 @@ mod tests {
                 owner: riffra_core::EffectOwner::Track {
                     id: "track:1".try_into().unwrap(),
                 },
-                device_id: "device:1".into(),
+                device_id: riffra_core::DeviceId::new("device:1").unwrap(),
                 parameter_values: vec![0.5],
                 state_data: Some("c3RhdGU=".into()),
                 bypassed: false,

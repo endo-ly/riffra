@@ -176,7 +176,7 @@
       "additionalProperties": false,
       "properties": {
         "trackId": {
-          "type": "string"
+          "$ref": "#/$defs/TrackId"
         },
         "averageProcessingUs": {
           "type": "integer",
@@ -438,6 +438,10 @@
       ],
       "description": "A post-processing output observed during an offline render."
     },
+    "ClipId": {
+      "type": "string",
+      "description": "Stable identifier of an Audio Clip or MIDI Clip."
+    },
     "CompressorMode": {
       "type": "string",
       "enum": [
@@ -589,7 +593,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "type": "string"
+          "$ref": "#/$defs/ClipId"
         },
         "path": {
           "type": "string"
@@ -737,7 +741,7 @@
           "additionalProperties": false,
           "properties": {
             "id": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "path": {
               "type": "string"
@@ -762,7 +766,7 @@
           "additionalProperties": false,
           "properties": {
             "id": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "effectType": {
               "$ref": "#/$defs/InternalEffectType"
@@ -810,7 +814,7 @@
           "additionalProperties": false,
           "properties": {
             "id": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "path": {
               "type": "string"
@@ -843,7 +847,7 @@
           "additionalProperties": false,
           "properties": {
             "id": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "definitionJson": {
               "type": "string"
@@ -899,7 +903,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "type": "string"
+          "$ref": "#/$defs/ClipId"
         },
         "startTick": {
           "type": "integer",
@@ -1229,7 +1233,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "type": "string"
+          "$ref": "#/$defs/TrackId"
         },
         "kind": {
           "$ref": "#/$defs/GraphTrackKind"
@@ -1248,7 +1252,7 @@
         "externalAudioSourceTrackIds": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/TrackId"
           }
         },
         "outputBusId": {
@@ -2073,7 +2077,7 @@
       "additionalProperties": false,
       "properties": {
         "trackId": {
-          "type": "string"
+          "$ref": "#/$defs/TrackId"
         },
         "destination": {
           "type": "string"
@@ -2820,10 +2824,10 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "type": "string"
+          "$ref": "#/$defs/SendId"
         },
         "trackId": {
-          "type": "string"
+          "$ref": "#/$defs/TrackId"
         },
         "returnBusId": {
           "type": "string"
@@ -3108,9 +3112,13 @@
           "additionalProperties": false,
           "properties": {
             "trackId": {
-              "type": [
-                "string",
-                "null"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TrackId"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "type": {
@@ -3128,7 +3136,7 @@
           "additionalProperties": false,
           "properties": {
             "trackId": {
-              "type": "string"
+              "$ref": "#/$defs/TrackId"
             },
             "bytes": {
               "type": "array",
@@ -3155,7 +3163,7 @@
           "additionalProperties": false,
           "properties": {
             "trackId": {
-              "type": "string"
+              "$ref": "#/$defs/TrackId"
             },
             "type": {
               "type": "string",
@@ -3261,7 +3269,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "bypassed": {
               "type": "boolean"
@@ -3286,7 +3294,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "parameterValues": {
               "type": "array",
@@ -3315,7 +3323,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "parameterIndex": {
               "type": "integer",
@@ -3361,7 +3369,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "type": {
               "type": "string",
@@ -3382,7 +3390,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "type": {
               "type": "string",
@@ -3403,7 +3411,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "parameterId": {
               "type": "string"
@@ -3432,7 +3440,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "parameterIndex": {
               "type": "integer",
@@ -3464,7 +3472,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "type": {
               "type": "string",
@@ -3485,7 +3493,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "type": {
               "type": "string",
@@ -3506,7 +3514,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "state": {
               "$ref": "#/$defs/GraphPluginState"
@@ -3531,7 +3539,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "programIndex": {
               "type": "integer",
@@ -3561,7 +3569,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "windowAnchor": {
               "anyOf": [
@@ -3760,7 +3768,7 @@
           "additionalProperties": false,
           "properties": {
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "windowAnchor": {
               "anyOf": [
@@ -4432,7 +4440,7 @@
             "armedTrackIds": {
               "type": "array",
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/TrackId"
               }
             },
             "instrumentFaults": {
@@ -4513,7 +4521,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "state": {
               "$ref": "#/$defs/WirePluginState"
@@ -4555,7 +4563,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "state": {
               "$ref": "#/$defs/WirePluginState"
@@ -4597,7 +4605,7 @@
               "$ref": "#/$defs/EffectOwner"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "parameterIndex": {
               "type": "integer",
@@ -4630,7 +4638,7 @@
               "type": "string"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "state": {
               "$ref": "#/$defs/WirePluginState"
@@ -4661,7 +4669,7 @@
               "type": "string"
             },
             "deviceId": {
-              "type": "string"
+              "$ref": "#/$defs/DeviceId"
             },
             "state": {
               "$ref": "#/$defs/WirePluginState"
@@ -5217,13 +5225,13 @@
       "additionalProperties": false,
       "properties": {
         "id": {
-          "type": "string"
+          "$ref": "#/$defs/SidechainSendId"
         },
         "sourceTrackId": {
-          "type": "string"
+          "$ref": "#/$defs/TrackId"
         },
         "targetDeviceId": {
-          "type": "string"
+          "$ref": "#/$defs/DeviceId"
         },
         "levelDb": {
           "type": "number",
@@ -5827,7 +5835,7 @@
       "additionalProperties": false,
       "properties": {
         "trackId": {
-          "type": "string"
+          "$ref": "#/$defs/TrackId"
         },
         "instrumentType": {
           "type": "string"
@@ -5855,7 +5863,7 @@
       "additionalProperties": false,
       "properties": {
         "deviceId": {
-          "type": "string"
+          "$ref": "#/$defs/DeviceId"
         },
         "grDbPeak": {
           "type": "number",
@@ -6080,7 +6088,7 @@
       "additionalProperties": false,
       "properties": {
         "trackId": {
-          "type": "string"
+          "$ref": "#/$defs/TrackId"
         },
         "peakLeft": {
           "type": "number",

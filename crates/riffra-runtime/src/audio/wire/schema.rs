@@ -53,8 +53,8 @@ pub(crate) struct TimebaseSchema {
 #[derive(JsonSchema, serde::Serialize)]
 #[schemars(rename = "Send", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SendSchema {
-    pub(crate) id: String,
-    pub(crate) track_id: String,
+    pub(crate) id: riffra_core::SendId,
+    pub(crate) track_id: riffra_core::TrackId,
     pub(crate) return_bus_id: String,
     pub(crate) level_db: f64,
     pub(crate) position: riffra_core::SendPosition,
@@ -68,9 +68,9 @@ pub(crate) struct SendSchema {
     deny_unknown_fields
 )]
 pub(crate) struct SidechainSendSchema {
-    pub(crate) id: String,
-    pub(crate) source_track_id: String,
-    pub(crate) target_device_id: String,
+    pub(crate) id: riffra_core::SidechainSendId,
+    pub(crate) source_track_id: riffra_core::TrackId,
+    pub(crate) target_device_id: riffra_core::DeviceId,
     pub(crate) level_db: f64,
     pub(crate) position: riffra_core::SendPosition,
     pub(crate) enabled: bool,

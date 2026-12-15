@@ -1,4 +1,5 @@
 use crate::api::output::AudioInstrumentFault;
+use riffra_core::{DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -42,7 +43,7 @@ pub struct TransportStatus {
     pub recording_phase: RecordingPhase,
     pub recording_start_tick: u64,
     pub recording_pass_ordinal: u32,
-    pub armed_track_ids: Vec<String>,
+    pub armed_track_ids: Vec<TrackId>,
     pub instrument_faults: Vec<AudioInstrumentFault>,
     pub clock_generation: u64,
     pub discontinuity: u64,
@@ -52,7 +53,7 @@ pub struct TransportStatus {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackAudioMeter {
-    pub track_id: String,
+    pub track_id: TrackId,
     pub peak_left: f64,
     pub peak_right: f64,
     pub rms_left: f64,
@@ -94,7 +95,7 @@ pub struct AudioMeterFrame {
 pub struct PluginStateChanged {
     pub project_id: String,
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub parameter_values: Vec<f32>,
     pub state_data: Option<String>,
     pub bypassed: bool,
@@ -113,7 +114,7 @@ pub struct PluginStateChanged {
 #[serde(rename_all = "camelCase")]
 pub struct RigPluginStateChanged {
     pub rig_id: String,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub parameter_values: Vec<f32>,
     pub state_data: Option<String>,
     /// Rig projection revision used to capture this snapshot.
@@ -129,7 +130,7 @@ pub struct RigPluginStateChanged {
 pub struct PluginParameterChanged {
     pub project_id: String,
     pub owner: riffra_core::EffectOwner,
-    pub device_id: String,
+    pub device_id: DeviceId,
     pub parameter_index: u32,
     pub value: f32,
 }

@@ -256,7 +256,7 @@ impl AudioSupervisor {
         self.request_ack(
             SidecarCommand::SetDeviceBypassed {
                 owner: owner.clone(),
-                device_id: device_id.to_string(),
+                device_id: device_id.clone(),
                 bypassed,
             },
             COMMAND_ACK_TIMEOUT,
@@ -285,7 +285,7 @@ impl AudioSupervisor {
         self.request_ack(
             SidecarCommand::SetDeviceParameter {
                 owner: owner.clone(),
-                device_id: device_id.to_string(),
+                device_id: device_id.clone(),
                 parameter_index,
                 value: value.map(|value| value.clamp(0.0, 1.0)),
                 display,
@@ -302,7 +302,7 @@ impl AudioSupervisor {
     ) -> NativeAudioResult<DeviceInspection> {
         let command = SidecarCommand::GetDeviceStatus {
             owner: owner.clone(),
-            device_id: device_id.to_string(),
+            device_id: device_id.clone(),
         };
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DeviceStatus(status) => Ok(DeviceInspection {
@@ -339,7 +339,7 @@ impl AudioSupervisor {
     ) -> NativeAudioResult<f64> {
         let command = SidecarCommand::GetDeviceParameterValueForText {
             owner: owner.clone(),
-            device_id: device_id.to_string(),
+            device_id: device_id.clone(),
             parameter_id: parameter_id.into(),
             display: display.into(),
         };
@@ -380,7 +380,7 @@ impl AudioSupervisor {
         match self.request(
             SidecarCommand::GetDeviceParameterDisplayValue {
                 owner: owner.clone(),
-                device_id: device_id.to_string(),
+                device_id: device_id.clone(),
                 parameter_index,
                 value,
             },
@@ -400,7 +400,7 @@ impl AudioSupervisor {
     ) -> NativeAudioResult<Vec<DeviceParameterInfo>> {
         let command = SidecarCommand::GetDeviceParameters {
             owner: owner.clone(),
-            device_id: device_id.to_string(),
+            device_id: device_id.clone(),
         };
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DeviceParameters(status) => Ok(status
@@ -442,7 +442,7 @@ impl AudioSupervisor {
     ) -> NativeAudioResult<GraphPluginState> {
         self.request_plugin_state(SidecarCommand::GetPluginState {
             owner: owner.clone(),
-            device_id: device_id.to_string(),
+            device_id: device_id.clone(),
         })
     }
 
@@ -455,7 +455,7 @@ impl AudioSupervisor {
         self.request_ack(
             SidecarCommand::SetPluginState {
                 owner: owner.clone(),
-                device_id: device_id.to_string(),
+                device_id: device_id.clone(),
                 state,
             },
             PLUGIN_STATE_SET_TIMEOUT,
@@ -469,7 +469,7 @@ impl AudioSupervisor {
     ) -> NativeAudioResult<PluginPrograms> {
         let command = SidecarCommand::GetDevicePrograms {
             owner: owner.clone(),
-            device_id: device_id.to_string(),
+            device_id: device_id.clone(),
         };
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DevicePrograms(programs) => Ok(PluginPrograms {
@@ -496,7 +496,7 @@ impl AudioSupervisor {
     ) -> NativeAudioResult<GraphPluginState> {
         self.request_plugin_state(SidecarCommand::SetDeviceProgram {
             owner: owner.clone(),
-            device_id: device_id.to_string(),
+            device_id: device_id.clone(),
             program_index,
         })
     }
@@ -512,7 +512,7 @@ impl AudioSupervisor {
             SidecarCommand::OpenPluginEditor {
                 project_id: project_id.into(),
                 owner: owner.clone(),
-                device_id: device_id.to_string(),
+                device_id: device_id.clone(),
                 window_anchor,
             },
             TRACK_DEVICE_COMMAND_TIMEOUT,
@@ -573,7 +573,7 @@ impl AudioSupervisor {
         match self.request(
             SidecarCommand::SetInternalEffectPreviewParams {
                 owner: owner.clone(),
-                device_id: device_id.to_string(),
+                device_id: device_id.clone(),
                 parameter_values,
             },
             TRACK_DEVICE_COMMAND_TIMEOUT,
@@ -739,7 +739,7 @@ impl AudioSupervisor {
     ) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::OpenRigEditor {
-                device_id: device_id.to_string(),
+                device_id: device_id.clone(),
                 window_anchor,
             },
             TRACK_DEVICE_COMMAND_TIMEOUT,
@@ -850,7 +850,7 @@ impl AudioSupervisor {
         validate_midi_bytes(bytes)?;
         self.request_ack(
             SidecarCommand::SendTrackMidi {
-                track_id: track_id.to_string(),
+                track_id: track_id.clone(),
                 bytes: bytes.to_vec(),
             },
             COMMAND_ACK_TIMEOUT,
@@ -865,7 +865,7 @@ impl AudioSupervisor {
         }
         self.request_status(
             SidecarCommand::SetLiveMidiTarget {
-                track_id: track_id.map(ToString::to_string),
+                track_id: track_id.cloned(),
             },
             "Live MIDI target updated.",
             COMMAND_ACK_TIMEOUT,
@@ -881,7 +881,7 @@ impl AudioSupervisor {
         }
         self.request_ack(
             SidecarCommand::PanicTrackMidi {
-                track_id: track_id.to_string(),
+                track_id: track_id.clone(),
             },
             COMMAND_ACK_TIMEOUT,
         )

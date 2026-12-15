@@ -66,9 +66,9 @@ fn snapshot() -> TimelineSnapshot {
 }
 
 fn command_samples() -> Vec<SidecarCommand> {
-    let track = || "track-1".to_owned();
+    let track = || riffra_core::TrackId::new("track-1").unwrap();
     let track_id = || riffra_core::TrackId::new("track-1").unwrap();
-    let device = || "device-1".to_owned();
+    let device = || riffra_core::DeviceId::new("device-1").unwrap();
     vec![
         SidecarCommand::Status,
         SidecarCommand::SetEmergencyMute { muted: true },

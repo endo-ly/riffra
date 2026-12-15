@@ -1826,7 +1826,12 @@ fn validate_render_dependencies(
     if !diagnostics.unavailable_clip_ids.is_empty() {
         return Err(format!(
             "Offline Render cannot resolve clip assets: {}",
-            diagnostics.unavailable_clip_ids.join(", ")
+            diagnostics
+                .unavailable_clip_ids
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
 
@@ -1855,7 +1860,7 @@ fn validate_render_dependencies(
             diagnostics
                 .missing_device_ids
                 .iter()
-                .any(|id| id == instrument.id.as_str())
+                .any(|id| id == &instrument.id)
         })
         .map(|instrument| instrument.id.as_str())
         .collect::<Vec<_>>();
@@ -1870,7 +1875,7 @@ fn validate_render_dependencies(
         .missing_device_ids
         .iter()
         .filter(|id| !instrument_ids.contains(&id.as_str()))
-        .map(String::as_str)
+        .map(|id| id.as_str())
         .collect::<Vec<_>>();
     if missing_effects.is_empty() {
         return Ok(Vec::new());
@@ -2212,7 +2217,10 @@ pub(super) mod tests {
         );
         session.arrangement.tracks.push(unused_instrument);
         let effect_diagnostics = ProjectionDiagnostics {
-            missing_device_ids: vec!["effect:missing".into(), "instrument:unused".into()],
+            missing_device_ids: vec![
+                riffra_core::DeviceId::new("effect:missing").unwrap(),
+                riffra_core::DeviceId::new("instrument:unused").unwrap(),
+            ],
             ..ProjectionDiagnostics::default()
         };
 
@@ -2240,7 +2248,10 @@ pub(super) mod tests {
             .unwrap(),
         );
         let instrument_diagnostics = ProjectionDiagnostics {
-            missing_device_ids: vec!["effect:missing".into(), "instrument:missing".into()],
+            missing_device_ids: vec![
+                riffra_core::DeviceId::new("effect:missing").unwrap(),
+                riffra_core::DeviceId::new("instrument:missing").unwrap(),
+            ],
             ..ProjectionDiagnostics::default()
         };
 
@@ -2260,7 +2271,9 @@ pub(super) mod tests {
                 &session,
                 &WorkState::for_song(&session),
                 &ProjectionDiagnostics {
-                    unavailable_clip_ids: vec!["clip:missing-source".into()],
+                    unavailable_clip_ids: vec![
+                        riffra_core::ClipId::new("clip:missing-source").unwrap(),
+                    ],
                     ..ProjectionDiagnostics::default()
                 },
                 &[],
@@ -3828,11 +3841,11 @@ pub(super) mod tests {
 
         let tracks = &plan.graph.tracks;
         assert_eq!(tracks.len(), 2);
-        assert_eq!(tracks[0].id, "instrument");
+        assert_eq!(tracks[0].id.as_str(), "instrument");
         assert!(!tracks[0].muted);
         assert!(tracks[0].solo);
         assert_eq!(tracks[0].effects.len(), 1);
-        assert_eq!(tracks[1].id, "unrelated");
+        assert_eq!(tracks[1].id.as_str(), "unrelated");
         assert!(!tracks[1].solo);
         assert!(tracks[1].audio_clips.is_empty() && tracks[1].midi_clips.is_empty());
         assert!(tracks[1].effects.is_empty());

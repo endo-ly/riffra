@@ -1,3 +1,4 @@
+use riffra_core::{ClipId, DeviceId, TrackId};
 use serde::Serialize;
 /// A complete versioned timeline snapshot sent to the native audio engine.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
@@ -100,12 +101,12 @@ pub(crate) struct GraphTickRange {
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GraphTrack {
-    pub(crate) id: String,
+    pub(crate) id: TrackId,
     pub(crate) kind: GraphTrackKind,
     pub(crate) gain_db: f64,
     pub(crate) pan: f64,
     pub(crate) pan_law: riffra_core::PanLaw,
-    pub(crate) external_audio_source_track_ids: Vec<String>,
+    pub(crate) external_audio_source_track_ids: Vec<TrackId>,
     #[schemars(with = "crate::audio::wire::schema::RequiredNullable<String>")]
     pub(crate) output_bus_id: Option<String>,
     pub(crate) muted: bool,
@@ -175,14 +176,14 @@ pub(crate) struct GraphAutomationPoint {
 )]
 pub(crate) enum GraphEffectDevice {
     Vst3 {
-        id: String,
+        id: DeviceId,
         path: String,
         state: GraphPluginState,
     },
     /// A native effect. It is projected even while bypassed so that restoring
     /// it never reloads the VST3 plugins beside it.
     Internal {
-        id: String,
+        id: DeviceId,
         effect_type: riffra_core::InternalEffectType,
         bypassed: bool,
         /// Physical values in catalog index order.
@@ -194,7 +195,7 @@ impl GraphEffectDevice {
     /// Returns the canonical identity of this device.
     pub(crate) fn id(&self) -> &str {
         match self {
-            Self::Vst3 { id, .. } | Self::Internal { id, .. } => id,
+            Self::Vst3 { id, .. } | Self::Internal { id, .. } => id.as_str(),
         }
     }
 
@@ -230,7 +231,7 @@ pub(crate) struct GraphPluginState {
 )]
 pub(crate) enum GraphInstrument {
     Vst3 {
-        id: String,
+        id: DeviceId,
         path: String,
         state: GraphPluginState,
         #[schemars(with = "crate::audio::wire::schema::InstrumentMidiSettingsSchema")]
@@ -238,7 +239,7 @@ pub(crate) enum GraphInstrument {
         plays_own_score: bool,
     },
     Internal {
-        id: String,
+        id: DeviceId,
         definition_json: String,
         definition_base_dir: String,
         #[schemars(with = "crate::audio::wire::schema::InstrumentMidiSettingsSchema")]
@@ -250,7 +251,7 @@ pub(crate) enum GraphInstrument {
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GraphAudioClip {
-    pub(crate) id: String,
+    pub(crate) id: ClipId,
     pub(crate) path: String,
     pub(crate) source_sample_rate: u32,
     pub(crate) source_start_frame: u64,
@@ -289,7 +290,7 @@ pub(crate) enum GraphTakeVariant {
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GraphMidiClip {
-    pub(crate) id: String,
+    pub(crate) id: ClipId,
     pub(crate) start_tick: u64,
     pub(crate) duration_ticks: u64,
     pub(crate) loop_enabled: bool,
@@ -373,7 +374,7 @@ pub(crate) enum OfflineRenderOutput {
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OfflineStemOutput {
-    pub(crate) track_id: String,
+    pub(crate) track_id: TrackId,
     pub(crate) destination: String,
 }
 
@@ -390,6 +391,18 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
+
+    fn track_id_value(value: &str) -> TrackId {
+        TrackId::new(value).unwrap()
+    }
+
+    fn clip_id_value(value: &str) -> ClipId {
+        ClipId::new(value).unwrap()
+    }
+
+    fn device_id_value(value: &str) -> DeviceId {
+        DeviceId::new(value).unwrap()
+    }
 
     fn fixture_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../contracts/execution-graph")
@@ -415,7 +428,10 @@ mod tests {
                 pan_law: riffra_core::PanLaw::EqualPower,
                 external_audio_source_track_ids: Vec::new(),
                 output_bus_id: None,
-                id: format!("track-{}", matches!(kind, GraphTrackKind::Instrument)),
+                id: track_id_value(&format!(
+                    "track-{}",
+                    matches!(kind, GraphTrackKind::Instrument)
+                )),
                 kind,
                 gain_db: 1.5,
                 pan: -0.25,
@@ -430,12 +446,12 @@ mod tests {
                 },
                 effects: vec![
                     GraphEffectDevice::Vst3 {
-                        id: "fx-1".into(),
+                        id: device_id_value("fx-1"),
                         path: "plugins/fx.vst3".into(),
                         state: state(Some("opaque-state"), false),
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-native".into(),
+                        id: device_id_value("fx-native"),
                         effect_type: riffra_core::InternalEffectType::Compressor(
                             riffra_core::CompressorMode::Clean,
                         ),
@@ -445,19 +461,19 @@ mod tests {
                         ],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-transient".into(),
+                        id: device_id_value("fx-transient"),
                         effect_type: riffra_core::InternalEffectType::TransientShaper,
                         bypassed: false,
                         parameter_values: vec![0.0, 0.0, 15.0, 350.0, 100.0, 0.0],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-filter".into(),
+                        id: device_id_value("fx-filter"),
                         effect_type: riffra_core::InternalEffectType::Filter,
                         bypassed: false,
                         parameter_values: vec![0.0, 1.0, 1000.0, 15.0, 0.0, 100.0, 0.0],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-delay".into(),
+                        id: device_id_value("fx-delay"),
                         effect_type: riffra_core::InternalEffectType::Delay,
                         bypassed: true,
                         parameter_values: vec![
@@ -465,7 +481,7 @@ mod tests {
                         ],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-phaser".into(),
+                        id: device_id_value("fx-phaser"),
                         effect_type: riffra_core::InternalEffectType::Phaser,
                         bypassed: false,
                         parameter_values: vec![
@@ -473,13 +489,13 @@ mod tests {
                         ],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-flanger".into(),
+                        id: device_id_value("fx-flanger"),
                         effect_type: riffra_core::InternalEffectType::Flanger,
                         bypassed: false,
                         parameter_values: vec![0.0, 0.3, 1.0, 2.5, 60.0, 40.0, 90.0, 50.0, 0.0],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-compressor-character".into(),
+                        id: device_id_value("fx-compressor-character"),
                         effect_type: riffra_core::InternalEffectType::Compressor(
                             riffra_core::CompressorMode::Character,
                         ),
@@ -487,13 +503,13 @@ mod tests {
                         parameter_values: vec![35.0, 25.0, 100.0, 0.0, 100.0, 0.0],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-clipper".into(),
+                        id: device_id_value("fx-clipper"),
                         effect_type: riffra_core::InternalEffectType::Clipper,
                         bypassed: false,
                         parameter_values: vec![0.0, -0.5, 0.0, 100.0, 0.0],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-saturator-tape".into(),
+                        id: device_id_value("fx-saturator-tape"),
                         effect_type: riffra_core::InternalEffectType::Saturator(
                             riffra_core::SaturatorMode::Tape,
                         ),
@@ -503,7 +519,7 @@ mod tests {
                         ],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-saturator-drive".into(),
+                        id: device_id_value("fx-saturator-drive"),
                         effect_type: riffra_core::InternalEffectType::Saturator(
                             riffra_core::SaturatorMode::Drive,
                         ),
@@ -511,7 +527,7 @@ mod tests {
                         parameter_values: vec![30.0, 100.0, 0.0],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-saturator-wavefold".into(),
+                        id: device_id_value("fx-saturator-wavefold"),
                         effect_type: riffra_core::InternalEffectType::Saturator(
                             riffra_core::SaturatorMode::Wavefold,
                         ),
@@ -519,13 +535,13 @@ mod tests {
                         parameter_values: vec![0.0, 0.0, 50.0, 100.0, 0.0],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-bitcrusher".into(),
+                        id: device_id_value("fx-bitcrusher"),
                         effect_type: riffra_core::InternalEffectType::Bitcrusher,
                         bypassed: false,
                         parameter_values: vec![44100.0, 16.0, 100.0, 0.0],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-reverb-plate".into(),
+                        id: device_id_value("fx-reverb-plate"),
                         effect_type: riffra_core::InternalEffectType::Reverb(
                             riffra_core::ReverbMode::Plate,
                         ),
@@ -533,7 +549,7 @@ mod tests {
                         parameter_values: vec![15.0, 50.0, 120.0, 8000.0, 25.0, 0.0],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-reverb-ambient".into(),
+                        id: device_id_value("fx-reverb-ambient"),
                         effect_type: riffra_core::InternalEffectType::Reverb(
                             riffra_core::ReverbMode::Ambient,
                         ),
@@ -543,7 +559,7 @@ mod tests {
                         ],
                     },
                     GraphEffectDevice::Internal {
-                        id: "fx-chorus".into(),
+                        id: device_id_value("fx-chorus"),
                         effect_type: riffra_core::InternalEffectType::Chorus,
                         bypassed: false,
                         parameter_values: vec![0.4, 3.5, 50.0, 0.0],
@@ -553,7 +569,7 @@ mod tests {
                 audio_clips,
                 midi_clips: vec![GraphMidiClip {
                     instrument_control_events: Vec::new(),
-                    id: "midi-1".into(),
+                    id: clip_id_value("midi-1"),
                     start_tick: 120,
                     duration_ticks: 960,
                     loop_enabled: true,
@@ -577,7 +593,7 @@ mod tests {
         };
         let audio_clips = vec![
             GraphAudioClip {
-                id: "audio-linear-raw".into(),
+                id: clip_id_value("audio-linear-raw"),
                 path: "audio/one.wav".into(),
                 source_sample_rate: 48_000,
                 source_start_frame: 0,
@@ -595,7 +611,7 @@ mod tests {
                 muted: false,
             },
             GraphAudioClip {
-                id: "audio-equal-processed".into(),
+                id: clip_id_value("audio-equal-processed"),
                 path: "audio/two.wav".into(),
                 source_sample_rate: 44_100,
                 source_start_frame: 1,
@@ -613,7 +629,7 @@ mod tests {
                 muted: true,
             },
             GraphAudioClip {
-                id: "audio-smooth".into(),
+                id: clip_id_value("audio-smooth"),
                 path: "audio/three.wav".into(),
                 source_sample_rate: 48_000,
                 source_start_frame: 0,
@@ -640,7 +656,7 @@ mod tests {
             None,
             audio_clips,
         );
-        audio.id = "track-audio".into();
+        audio.id = track_id_value("track-audio");
         audio.midi_clips.clear();
         audio.instrument = None;
         audio.effects.clear();
@@ -651,14 +667,14 @@ mod tests {
             Some("midi-device"),
             Some(16),
             Some(GraphInstrument::Internal {
-                id: "instrument-internal".into(),
+                id: device_id_value("instrument-internal"),
                 definition_json: "{\"schemaVersion\":1}".into(),
                 definition_base_dir: "instruments/builtin/preset".into(),
                 midi: Default::default(),
             }),
             Vec::new(),
         );
-        internal.id = "track-internal".into();
+        internal.id = track_id_value("track-internal");
         internal.effects.clear();
         internal.midi_clips[0].events[0].kind = GraphMidiEventKind::PitchBend;
         let mut vst = shared(
@@ -668,7 +684,7 @@ mod tests {
             None,
             None,
             Some(GraphInstrument::Vst3 {
-                id: "instrument-vst".into(),
+                id: device_id_value("instrument-vst"),
                 path: "plugins/instrument.vst3".into(),
                 state: state(None, false),
                 midi: Default::default(),
@@ -676,7 +692,7 @@ mod tests {
             }),
             Vec::new(),
         );
-        vst.id = "track-vst".into();
+        vst.id = track_id_value("track-vst");
         vst.midi_clips[0].events[0].kind = GraphMidiEventKind::ChannelPressure;
         vst.midi_clips[0].events.push(GraphMidiEvent {
             kind: GraphMidiEventKind::ControlChange,
@@ -709,7 +725,7 @@ mod tests {
         audio.output_bus_id = Some("bus:group".into());
         let mixer = GraphMixer {
             master_effects: vec![GraphEffectDevice::Vst3 {
-                id: "device:master".into(),
+                id: device_id_value("device:master"),
                 path: "fx.vst3".into(),
                 state: state(Some("master-state"), false),
             }],
@@ -733,7 +749,7 @@ mod tests {
                     muted: false,
                     solo: false,
                     effects: vec![GraphEffectDevice::Vst3 {
-                        id: "device:return".into(),
+                        id: device_id_value("device:return"),
                         path: "fx.vst3".into(),
                         state: state(None, true),
                     }],
@@ -741,7 +757,7 @@ mod tests {
             ],
             sends: vec![riffra_core::Send {
                 id: "send:audio".try_into().unwrap(),
-                track_id: audio.id.clone().try_into().unwrap(),
+                track_id: audio.id.clone(),
                 return_bus_id: "bus:return".into(),
                 level_db: -9.0,
                 position: riffra_core::SendPosition::PreFader,
@@ -749,7 +765,7 @@ mod tests {
             }],
             sidechain_sends: vec![riffra_core::SidechainSend {
                 id: "sidechain:return".try_into().unwrap(),
-                source_track_id: audio.id.clone().try_into().unwrap(),
+                source_track_id: audio.id.clone(),
                 target_device_id: "device:return".try_into().unwrap(),
                 level_db: -12.0,
                 position: riffra_core::SendPosition::PostFader,
@@ -763,7 +779,7 @@ mod tests {
                 automation: vec![
                     GraphAutomationLane {
                         target: riffra_core::AutomationTarget::TrackMix {
-                            track_id: audio.id.clone().try_into().unwrap(),
+                            track_id: audio.id.clone(),
                             parameter: riffra_core::TrackMixParameter::Volume,
                         },
                         interpolation: riffra_core::AutomationInterpolation::Linear,
@@ -774,7 +790,7 @@ mod tests {
                     },
                     GraphAutomationLane {
                         target: riffra_core::AutomationTarget::TrackMix {
-                            track_id: audio.id.clone().try_into().unwrap(),
+                            track_id: audio.id.clone(),
                             parameter: riffra_core::TrackMixParameter::Pan,
                         },
                         interpolation: riffra_core::AutomationInterpolation::Step,

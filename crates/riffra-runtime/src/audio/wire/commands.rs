@@ -2,6 +2,7 @@
 
 use crate::api::output::InstrumentPreviewDefinition;
 use crate::execution::{GraphPluginState, OfflineRenderRequest, RigProjection, TimelineSnapshot};
+use riffra_core::{DeviceId, TrackId};
 use serde::Serialize;
 
 /// One command accepted by the realtime sidecar.
@@ -46,15 +47,15 @@ pub(crate) enum SidecarCommand {
     EnableMidiListening,
     DisableMidiListening,
     SetLiveMidiTarget {
-        #[schemars(with = "super::schema::RequiredNullable<String>")]
-        track_id: Option<String>,
+        #[schemars(with = "super::schema::RequiredNullable<TrackId>")]
+        track_id: Option<TrackId>,
     },
     SendTrackMidi {
-        track_id: String,
+        track_id: TrackId,
         bytes: Vec<u8>,
     },
     PanicTrackMidi {
-        track_id: String,
+        track_id: TrackId,
     },
     SetChannelMix {
         owner: riffra_core::EffectOwner,
@@ -75,17 +76,17 @@ pub(crate) enum SidecarCommand {
     },
     SetDeviceBypassed {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
         bypassed: bool,
     },
     SetInternalEffectPreviewParams {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
         parameter_values: Vec<f64>,
     },
     SetDeviceParameter {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
         parameter_index: u32,
         #[schemars(with = "super::schema::RequiredNullable<f32>")]
         value: Option<f32>,
@@ -95,46 +96,46 @@ pub(crate) enum SidecarCommand {
     },
     GetDeviceStatus {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
     },
     GetDeviceParameters {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
     },
     GetDeviceParameterValueForText {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
         parameter_id: String,
         display: String,
     },
     GetDeviceParameterDisplayValue {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
         parameter_index: u32,
         value: f32,
     },
     GetDevicePrograms {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
     },
     GetPluginState {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
     },
     SetPluginState {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
         state: GraphPluginState,
     },
     SetDeviceProgram {
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
         program_index: u32,
     },
     OpenPluginEditor {
         project_id: String,
         owner: riffra_core::EffectOwner,
-        device_id: String,
+        device_id: DeviceId,
         #[schemars(
             with = "super::schema::RequiredNullable<crate::api::params::EditorWindowAnchor>"
         )]
@@ -171,7 +172,7 @@ pub(crate) enum SidecarCommand {
     },
     CloseRig,
     OpenRigEditor {
-        device_id: String,
+        device_id: DeviceId,
         #[schemars(
             with = "super::schema::RequiredNullable<crate::api::params::EditorWindowAnchor>"
         )]

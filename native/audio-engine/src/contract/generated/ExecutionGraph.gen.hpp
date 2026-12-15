@@ -70,6 +70,8 @@ struct CaptureTarget final {
     std::variant<Track, Bus, Master> value;
 };
 
+using ClipId = juce::String;
+
 enum class CompressorMode {
     clean,
     character

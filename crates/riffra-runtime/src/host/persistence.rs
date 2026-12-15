@@ -562,7 +562,7 @@ impl HostState {
                 crate::PluginStateChanged {
                     project_id: change.project_id.clone(),
                     owner: change.owner.clone(),
-                    device_id: change.device_id.to_string(),
+                    device_id: change.device_id.clone(),
                     parameter_values: change.parameter_values.clone(),
                     state_data: change.state_data.clone(),
                     bypassed: change.bypassed,
@@ -1130,7 +1130,7 @@ mod tests {
                 owner: riffra_core::EffectOwner::Track {
                     id: "track:1".try_into().unwrap(),
                 },
-                device_id: "device:1".into(),
+                device_id: riffra_core::DeviceId::new("device:1").unwrap(),
                 parameter_values: vec![0.5],
                 state_data: None,
                 bypassed: false,
@@ -1202,7 +1202,7 @@ mod tests {
         state.events.emit(crate::HostEvent::RigPluginStateFinal(
             crate::model::RigPluginStateChanged {
                 rig_id: rig.id.clone(),
-                device_id: device_id.to_string(),
+                device_id: device_id.clone(),
                 parameter_values: vec![0.5],
                 state_data: Some("preset".into()),
                 revision,
@@ -1260,7 +1260,7 @@ mod tests {
                     owner: riffra_core::EffectOwner::Track {
                         id: "track:1".try_into().unwrap(),
                     },
-                    device_id: device_id.into(),
+                    device_id: riffra_core::DeviceId::new(device_id).unwrap(),
                     parameter_values: vec![value],
                     state_data: None,
                     bypassed: false,

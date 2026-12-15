@@ -34,7 +34,7 @@ pub(crate) fn project_graph(
     let mut diagnostics = ProjectionDiagnostics::default();
     for clip in &arrangement.audio_clips {
         if !resources.audio_paths.contains_key(&clip.asset_id) {
-            diagnostics.unavailable_clip_ids.push(clip.id.to_string());
+            diagnostics.unavailable_clip_ids.push(clip.id.clone());
         }
     }
     let mut audio_clips_by_track: HashMap<&str, Vec<&riffra_core::AudioClip>> = HashMap::new();
@@ -71,7 +71,7 @@ pub(crate) fn project_graph(
                 .filter_map(|clip| {
                     let path = resources.audio_paths.get(&clip.asset_id)?;
                     Some(GraphAudioClip {
-                        id: clip.id.to_string(),
+                        id: clip.id.clone(),
                         path: path.to_string_lossy().into_owned(),
                         source_sample_rate: clip.source_sample_rate,
                         source_start_frame: clip.source_range.start,
@@ -111,7 +111,7 @@ pub(crate) fn project_graph(
                 .flatten()
                 .map(|clip| GraphMidiClip {
                     instrument_control_events: clip.instrument_control_events.clone(),
-                    id: clip.id.to_string(),
+                    id: clip.id.clone(),
                     start_tick: clip.start_tick.0,
                     duration_ticks: clip.duration_ticks,
                     loop_enabled: clip.loop_enabled,
@@ -155,16 +155,12 @@ pub(crate) fn project_graph(
                 // must not reach the engine, whose graph validation requires
                 // the pair to stay consistent.
                 external_audio_source_track_ids: if instrument.is_some() {
-                    track
-                        .external_audio_source_track_ids
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect()
+                    track.external_audio_source_track_ids.clone()
                 } else {
                     Vec::new()
                 },
                 output_bus_id: track.output_bus_id.clone(),
-                id: track.id.to_string(),
+                id: track.id.clone(),
                 kind: match track.kind {
                     TrackKind::Audio => GraphTrackKind::Audio,
                     TrackKind::Instrument => GraphTrackKind::Instrument,
@@ -312,7 +308,7 @@ fn project_instrument(
         TrackInstrumentSource::Vst3(plugin) => {
             plugin_state(&instrument.id, plugin, resources, diagnostics).map(|state| {
                 GraphInstrument::Vst3 {
-                    id: instrument.id.to_string(),
+                    id: instrument.id.clone(),
                     path: plugin.path.clone(),
                     state,
                     midi: instrument.midi.clone(),
@@ -327,22 +323,20 @@ fn project_instrument(
             .built_in_base_dirs
             .get(preset_id)
             .map(|base_dir| GraphInstrument::Internal {
-                id: instrument.id.to_string(),
+                id: instrument.id.clone(),
                 definition_json: definition_json.clone(),
                 definition_base_dir: base_dir.to_string_lossy().into_owned(),
                 midi: instrument.midi.clone(),
             })
             .or_else(|| {
-                diagnostics
-                    .missing_device_ids
-                    .push(instrument.id.to_string());
+                diagnostics.missing_device_ids.push(instrument.id.clone());
                 None
             }),
         TrackInstrumentSource::Internal {
             definition_json,
             resource: InternalInstrumentResource::UserSnapshot { snapshot_id, .. },
         } => Some(GraphInstrument::Internal {
-            id: instrument.id.to_string(),
+            id: instrument.id.clone(),
             definition_json: definition_json.clone(),
             definition_base_dir: resources
                 .data_root
@@ -373,7 +367,7 @@ pub(super) fn project_effects(
         .filter_map(|device| match &device.source {
             riffra_core::EffectDeviceSource::Internal(internal) => {
                 Some(GraphEffectDevice::Internal {
-                    id: device.id.to_string(),
+                    id: device.id.clone(),
                     effect_type: internal.effect_type,
                     bypassed: device.bypassed,
                     parameter_values: internal.projection_values(),
@@ -383,7 +377,7 @@ pub(super) fn project_effects(
                 let mut state = plugin_state(&device.id, plugin, resources, diagnostics)?;
                 state.bypassed = device.bypassed;
                 Some(GraphEffectDevice::Vst3 {
-                    id: device.id.to_string(),
+                    id: device.id.clone(),
                     path: plugin.path.clone(),
                     state,
                 })
@@ -420,9 +414,7 @@ fn plugin_state(
         .iter()
         .any(|path| crate::plugins::catalog::same_plugin_path(path, &plugin.path))
     {
-        diagnostics
-            .quarantined_device_ids
-            .push(device_id.to_string());
+        diagnostics.quarantined_device_ids.push(device_id.clone());
         tracing::warn!(
             device_id = %device_id,
             plugin_path = %plugin.path,
@@ -431,7 +423,7 @@ fn plugin_state(
         return None;
     }
     if !resources.existing_plugin_paths.contains(&plugin.path) {
-        diagnostics.missing_device_ids.push(device_id.to_string());
+        diagnostics.missing_device_ids.push(device_id.clone());
         return None;
     }
     Some(GraphPluginState {
@@ -492,7 +484,7 @@ mod tests {
                 bypassed,
                 parameter_values,
             } => {
-                assert_eq!(id, "device:native");
+                assert_eq!(id.as_str(), "device:native");
                 assert_eq!(
                     *effect_type,
                     riffra_core::InternalEffectType::Compressor(riffra_core::CompressorMode::Clean)
@@ -1031,11 +1023,23 @@ mod tests {
             assert!(graph.tracks[0].effects.is_empty(), "{label}");
             assert_eq!(graph.tracks[1].instrument, None, "{label}");
             assert_eq!(
-                diagnostics.unavailable_clip_ids,
+                diagnostics
+                    .unavailable_clip_ids
+                    .iter()
+                    .map(|id| id.as_str())
+                    .collect::<Vec<_>>(),
                 ["clip:missing"],
                 "{label}"
             );
-            assert_eq!(diagnostics.missing_device_ids, [expected_id], "{label}");
+            assert_eq!(
+                diagnostics
+                    .missing_device_ids
+                    .iter()
+                    .map(|id| id.as_str())
+                    .collect::<Vec<_>>(),
+                [expected_id],
+                "{label}"
+            );
         }
     }
 
@@ -1067,7 +1071,14 @@ mod tests {
         // Assert
         assert!(graph.tracks[0].instrument.is_some());
         assert!(graph.tracks[0].effects.is_empty());
-        assert_eq!(diagnostics.quarantined_device_ids, ["device:fx"]);
+        assert_eq!(
+            diagnostics
+                .quarantined_device_ids
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+            ["device:fx"]
+        );
         assert!(diagnostics.missing_device_ids.is_empty());
         assert_eq!(session.arrangement.tracks[0].effects.len(), 1);
         assert!(session.arrangement.tracks[0].instrument.is_some());
@@ -1134,7 +1145,14 @@ mod tests {
             project_graph(&session, &WorkState::for_song(&session), &resources());
 
         // Assert
-        assert_eq!(diagnostics.missing_device_ids, ["device:missing"]);
+        assert_eq!(
+            diagnostics
+                .missing_device_ids
+                .iter()
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+            ["device:missing"]
+        );
         assert_eq!(
             graph.mixer.sidechain_sends,
             [session.arrangement.mixer.sidechain_sends[1].clone()]
@@ -1255,20 +1273,20 @@ mod tests {
         let keys = graph
             .tracks
             .iter()
-            .find(|track| track.id == "track:keys")
+            .find(|track| track.id.as_str() == "track:keys")
             .unwrap();
         assert!(keys.instrument.is_none());
         assert!(keys.external_audio_source_track_ids.is_empty());
         let drums = graph
             .tracks
             .iter()
-            .find(|track| track.id == "track:drums")
+            .find(|track| track.id.as_str() == "track:drums")
             .unwrap();
         assert!(drums.instrument.is_none());
         let target = graph
             .tracks
             .iter()
-            .find(|track| track.id == "track:target")
+            .find(|track| track.id.as_str() == "track:target")
             .unwrap();
         assert_eq!(
             target
