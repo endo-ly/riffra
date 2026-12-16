@@ -7,6 +7,5 @@
 //! project persistence, or host lifecycle code.
 
 pub mod instrument;
-pub mod output;
 pub mod plugins;
 pub mod scan_protocol;

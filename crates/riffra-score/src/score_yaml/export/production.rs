@@ -4,7 +4,7 @@ use super::{
     Export, ExportError, ExportFile, PanLaw, SongSection, TrackRole, add_file, copy_package,
     instrument_of, omit, pan_law, rational, track_score_id, unique_id,
 };
-use riffra_catalog::output::{PluginRole, PluginStateSnapshot};
+use riffra_api::output::{PluginRole, PluginStateSnapshot};
 use riffra_core::{
     AutomationInterpolation, AutomationLaneId, AutomationTarget, BusMixParameter, DeviceId,
     EffectDevice, EffectDeviceSource, InternalParameterSpec, MixBusKind, SendPosition,
@@ -467,7 +467,7 @@ fn plugin_entry(
     plugin: &riffra_core::Vst3Plugin,
     role: PluginRole,
     subject: &str,
-) -> Result<riffra_catalog::output::PluginEntry, ExportError> {
+) -> Result<riffra_api::output::PluginEntry, ExportError> {
     if plugin.disabled_placeholder {
         return Err(ExportError::new(format!(
             "the device on \"{subject}\" is a disabled missing plugin"
@@ -490,7 +490,7 @@ fn state_file(
     export: &mut Export<'_>,
     scope: &str,
     device: &str,
-    entry: &riffra_catalog::output::PluginEntry,
+    entry: &riffra_api::output::PluginEntry,
     plugin: &riffra_core::Vst3Plugin,
 ) -> Result<Option<String>, ExportError> {
     let Some(identifier) = entry.identifier.clone() else {
@@ -515,7 +515,7 @@ fn state_file(
 /// cannot be encoded, or the file cannot be written.
 pub fn write_plugin_state_file(
     plugin: &riffra_core::Vst3Plugin,
-    entry: &riffra_catalog::output::PluginEntry,
+    entry: &riffra_api::output::PluginEntry,
     path: &std::path::Path,
 ) -> Result<(), PluginStateWriteError> {
     let identifier = entry
@@ -534,7 +534,7 @@ pub fn write_plugin_state_file(
 fn plugin_state_bytes(
     plugin: &riffra_core::Vst3Plugin,
     identifier: &str,
-    entry: &riffra_catalog::output::PluginEntry,
+    entry: &riffra_api::output::PluginEntry,
 ) -> Result<Vec<u8>, serde_json::Error> {
     serde_json::to_vec_pretty(&PluginStateSnapshot {
         schema_version: 2,

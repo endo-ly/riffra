@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::score::production::Vst3Spec;
 use base64::Engine as _;
-use riffra_catalog::output::{PluginEntry, PluginRole, PluginStateSnapshot};
+use riffra_api::output::{PluginEntry, PluginRole, PluginStateSnapshot};
 use riffra_core::Vst3Plugin;
 
 pub(super) struct ResolvedPlugin {
@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn plugin_state_uses_the_current_catalog_path_and_rejects_invalid_state() {
-        use riffra_catalog::output::{PluginFormat, PluginScanState, ScanReport};
+        use riffra_api::output::{PluginFormat, PluginScanState, ScanReport};
         let root =
             std::env::temp_dir().join(format!("riffra-plugin-state-{}", uuid::Uuid::now_v7()));
         let plugin_path = root.join("Synth.vst3");
@@ -185,9 +185,9 @@ mod tests {
         );
 
         let mut patched = spec.clone();
-        patched.patch = vec![riffra_catalog::output::PluginStatePatchOperation::Set {
+        patched.patch = vec![riffra_api::output::PluginStatePatchOperation::Set {
             path: "Plugin/Mode".into(),
-            value: riffra_catalog::output::PluginStateValue::Text("Warm".into()),
+            value: riffra_api::output::PluginStateValue::Text("Warm".into()),
         }];
         assert!(
             resolve_plugin(

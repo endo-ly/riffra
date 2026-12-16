@@ -1,5 +1,5 @@
 use super::fnv1a;
-use crate::output::{PluginEntry, PluginRole, PluginScanState, ScanReport};
+use riffra_api::output::{PluginEntry, PluginRole, PluginScanState, ScanReport};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -785,7 +785,7 @@ pub fn selected_named_plugin(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
+    use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEST_DIRECTORY: AtomicU64 = AtomicU64::new(1);

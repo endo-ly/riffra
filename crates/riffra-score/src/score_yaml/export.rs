@@ -969,9 +969,7 @@ pub(super) fn instrument_of(track: &Track) -> Option<&TrackInstrument> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_catalog::output::{
-        PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
-    };
+    use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use riffra_core::{
         CreativeSession, InstrumentControlEventKind, MidiClip, MidiNote, MixBusKind, TimelineTick,
     };

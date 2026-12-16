@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-pub use riffra_catalog::output::{PluginStatePatchOperation, PluginStateXmlValue};
+pub use crate::output::{PluginStatePatchOperation, PluginStateXmlValue};
 
 /// Loads a VST3 into a Track's instrument slot or effect chain.
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]

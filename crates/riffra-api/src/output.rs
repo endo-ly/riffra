@@ -5,6 +5,7 @@
 
 mod audio;
 mod audition;
+mod catalog;
 mod device;
 mod host;
 mod job;
@@ -18,6 +19,7 @@ mod visual;
 
 pub use audio::*;
 pub use audition::*;
+pub use catalog::*;
 pub use device::*;
 pub use host::*;
 pub use job::*;

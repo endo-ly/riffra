@@ -376,7 +376,7 @@ fn plugin_state_fingerprint(plugin: &Vst3Plugin) -> String {
 fn production_input_fingerprint(
     spec: &score::production::Vst3Spec,
     plugin: &Vst3Plugin,
-    entry: &riffra_catalog::output::PluginEntry,
+    entry: &riffra_api::output::PluginEntry,
     automations: &[&PendingAutomation],
 ) -> String {
     let params = spec
@@ -581,7 +581,7 @@ fn resolve_production(
                 data_root,
                 base,
                 &vst3,
-                riffra_catalog::output::PluginRole::Instrument,
+                riffra_api::output::PluginRole::Instrument,
                 dependencies,
             )?;
             Ok((plugin, vst3, source.velocity.clone()))
@@ -647,7 +647,7 @@ fn resolve_production(
                         data_root,
                         base,
                         vst3,
-                        riffra_catalog::output::PluginRole::Effect,
+                        riffra_api::output::PluginRole::Effect,
                         dependencies,
                     )
                 };
@@ -781,7 +781,7 @@ fn resolve_production(
     }
     if let Some(mix) = &plan.mix {
         let mut capabilities =
-            BTreeMap::<String, riffra_catalog::output::DeviceSidechainCapability>::new();
+            BTreeMap::<String, riffra_api::output::DeviceSidechainCapability>::new();
         for (index, route) in mix.sidechain.iter().enumerate() {
             let path = format!("mix.sidechain[{index}].to");
             let field = effect_field(plan, &route.to).ok_or_else(|| ImportError {
@@ -4702,7 +4702,7 @@ pub(crate) mod tests {
     }
 
     fn resolved_plugin(name: &str) -> plugin_source::ResolvedPlugin {
-        use riffra_catalog::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState};
+        use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState};
         plugin_source::ResolvedPlugin {
             entry: PluginEntry {
                 id: name.to_lowercase(),
@@ -4854,7 +4854,7 @@ pub(crate) mod tests {
 
     #[test]
     fn validation_and_inspection_resolve_vst_without_sonalloy_or_persistent_assets() {
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
         let root =
@@ -4954,7 +4954,7 @@ pub(crate) mod tests {
     #[test]
     fn native_sidechain_targets_accept_only_the_compressor() {
         // Arrange
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
         let root = std::env::temp_dir().join(format!(
@@ -5389,7 +5389,7 @@ pub(crate) mod tests {
 
     #[test]
     fn production_diagnostics_identify_plugin_state_and_patch_fields() {
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
         let root =
@@ -6346,7 +6346,7 @@ pub(crate) mod tests {
 
     #[test]
     fn rebuild_restores_score_plugin_state_after_manual_edits() {
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
 
@@ -6537,7 +6537,7 @@ pub(crate) mod tests {
 
     #[test]
     fn unchanged_plugin_inputs_reuse_the_canonical_state_without_a_probe() {
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
 

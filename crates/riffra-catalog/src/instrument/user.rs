@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::metadata::read_definition_metadata;
-use crate::output::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
+use riffra_api::output::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
 
 const USER_INSTRUMENTS_DIRECTORY: &str = "instruments/user";
 const PROJECT_INSTRUMENTS_DIRECTORY: &str = "project-instruments";

@@ -1,4 +1,4 @@
-use crate::output::{
+use riffra_api::output::{
     InstrumentPreviewDefinition, InstrumentPreviewNote, InstrumentPreviewTimeSignature,
     InstrumentRecommendedRange,
 };

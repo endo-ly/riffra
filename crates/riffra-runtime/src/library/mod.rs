@@ -3,7 +3,7 @@
 
 pub(crate) mod instruments;
 
-use riffra_catalog::output::PluginEntry;
+use riffra_api::output::PluginEntry;
 use riffra_host::library::PluginRecord;
 use std::path::Path;
 
