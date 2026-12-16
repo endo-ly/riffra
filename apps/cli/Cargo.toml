@@ -15,7 +15,6 @@ path = "src/main.rs"
 riffra-api = { path = "../../crates/riffra-api" }
 riffra-control = { path = "../../crates/riffra-control" }
 riffra-core = { path = "../../crates/riffra-core" }
-riffra-host = { path = "../../crates/riffra-host" }
 riffra-runtime = { path = "../../crates/riffra-runtime" }
 riffra-score = { path = "../../crates/riffra-score" }
 clap = { version = "4", features = ["derive"] }

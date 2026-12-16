@@ -1,10 +1,10 @@
 //! Host adapters from Core session and transport decisions to the runtime.
 
-use crate::RuntimeDriver;
-use crate::execution::project_session;
 use crate::session::adapter::AdapterError;
 use crate::session::context::SessionContext;
 use riffra_core::{CreativeSession, WorkState};
+use riffra_engine::RuntimeDriver;
+use riffra_engine::execution::project_session;
 use std::sync::Arc;
 
 pub fn sync_arrangement_runtime<D: RuntimeDriver>(
@@ -98,7 +98,8 @@ mod tests {
             br#"{"sourceRelease":"vtest","presets":[]}"#,
         )
         .unwrap();
-        let catalog = crate::instrument::BuiltInInstrumentCatalog::load(&resource_root).unwrap();
+        let catalog =
+            riffra_catalog::instrument::BuiltInInstrumentCatalog::load(&resource_root).unwrap();
         let work = WorkState::for_song(&session);
         let projection =
             project_session(&resource_root, &catalog, "project", &session, &work, &[]).unwrap();

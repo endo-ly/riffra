@@ -213,7 +213,7 @@ pub(crate) fn new_instance_id() -> String {
 }
 
 /// Builds the user-scoped named pipe name for an instance.
-pub fn pipe_name(instance_id: &str) -> String {
+pub(crate) fn pipe_name(instance_id: &str) -> String {
     format!(r"\\.\pipe\riffra-{instance_id}")
 }
 

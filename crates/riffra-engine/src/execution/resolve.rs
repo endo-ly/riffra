@@ -1,6 +1,5 @@
 use super::{ProjectedTimeline, project};
-use crate::asset;
-use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     AssetId, AudioClip, CreativeSession, ProjectTimebase, TickRange, TimelineTick, Track,
     TrackInstrument, WorkState,
@@ -14,7 +13,7 @@ const AUDITION_TRACK_ID: &str = "audition:track";
 const AUDITION_CLIP_ID: &str = "audition:clip";
 
 /// External resources available to a pure execution-graph projection.
-pub(crate) struct ResolvedResources {
+pub struct ResolvedResources {
     pub(super) audio_paths: HashMap<riffra_core::AssetId, PathBuf>,
     pub(super) existing_plugin_paths: HashSet<String>,
     pub(super) built_in_base_dirs: HashMap<String, PathBuf>,
@@ -58,7 +57,7 @@ fn record_existing_plugin(existing: &mut HashSet<String>, plugin: &riffra_core::
 }
 
 /// Resolves only resources referenced by the current session.
-pub(crate) fn resolve(
+pub fn resolve(
     data_root: &Path,
     catalog: &BuiltInInstrumentCatalog,
     session: &CreativeSession,
@@ -71,7 +70,7 @@ pub(crate) fn resolve(
             .iter()
             .map(|clip| clip.asset_id.clone())
             .collect();
-        for (id, path) in asset::resolve_content_locations(data_root, &ids)? {
+        for (id, path) in riffra_host::resolve_content_locations(data_root, &ids)? {
             let path = PathBuf::from(path);
             if path.is_file() {
                 audio_paths.insert(id, path);
@@ -79,7 +78,7 @@ pub(crate) fn resolve(
         }
     }
 
-    let own_score_entries: Vec<_> = crate::plugins::load(data_root)
+    let own_score_entries: Vec<_> = riffra_catalog::plugins::load(data_root)
         .map_err(|error| format!("plugin catalog could not be read: {error}"))?
         .into_iter()
         .filter(|entry| entry.plays_own_score)
@@ -89,9 +88,9 @@ pub(crate) fn resolve(
     let mut built_in_base_dirs = HashMap::new();
     for track in &session.arrangement.tracks {
         if let Some(plugin) = track.instrument.as_ref().and_then(TrackInstrument::as_vst3)
-            && own_score_entries
-                .iter()
-                .any(|entry| crate::plugins::catalog::same_plugin_path(&entry.path, &plugin.path))
+            && own_score_entries.iter().any(|entry| {
+                riffra_catalog::plugins::catalog::same_plugin_path(&entry.path, &plugin.path)
+            })
         {
             own_score_plugin_paths.insert(plugin.path.clone());
         }
@@ -148,7 +147,7 @@ pub(crate) fn resolve(
 ///
 /// Returns an error when the rendered file has no name, its WAV header cannot be
 /// read, or its name is not a valid Asset ID.
-pub(crate) fn project_audition_audio(
+pub fn project_audition_audio(
     data_root: &Path,
     project_id: &str,
     timebase: &ProjectTimebase,
@@ -252,7 +251,7 @@ mod tests {
         fs::write(&missing_audio, b"wave").unwrap();
         fs::write(&plugin, b"plugin").unwrap();
         fs::create_dir_all(&preset_root).unwrap();
-        let asset_id = asset::register(
+        let asset_id = riffra_host::register(
             &root.0,
             riffra_core::AssetKind::Audio,
             "audio",
@@ -260,7 +259,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let missing_asset_id = asset::register(
+        let missing_asset_id = riffra_host::register(
             &root.0,
             riffra_core::AssetKind::Audio,
             "missing audio",

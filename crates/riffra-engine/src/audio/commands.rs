@@ -26,10 +26,10 @@ const PLUGIN_STATE_SET_TIMEOUT: Duration = Duration::from_secs(130);
 
 /// Programs exposed by a Track Device plugin.
 #[derive(Clone, Debug)]
-pub(crate) struct PluginPrograms {
+pub struct PluginPrograms {
     /// Selected program; `None` when the plugin reports none.
-    pub(crate) current_index: Option<u32>,
-    pub(crate) presets: Vec<PluginPresetInfo>,
+    pub current_index: Option<u32>,
+    pub presets: Vec<PluginPresetInfo>,
 }
 
 fn device_command_requires_restart(error: &NativeAudioError) -> bool {
@@ -195,7 +195,7 @@ impl AudioSupervisor {
     /// Captures the closing state of an open plugin editor before the sidecar
     /// stops. Without an open editor the sidecar answers without waiting for a
     /// running Graph load, whose result shutdown discards.
-    pub(crate) fn close_editor_before_shutdown(&self, timeout: Duration) -> NativeAudioResult<()> {
+    pub fn close_editor_before_shutdown(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_during_shutdown(
             SidecarCommand::ClosePluginEditor {
                 timeout_ms: timeout.as_millis().min(u128::from(u64::MAX)) as u64,
@@ -205,15 +205,12 @@ impl AudioSupervisor {
         .map(drop)
     }
 
-    pub(crate) fn close_rig_before_shutdown(&self) -> NativeAudioResult<()> {
+    pub fn close_rig_before_shutdown(&self) -> NativeAudioResult<()> {
         self.request_during_shutdown(SidecarCommand::CloseRig, Duration::from_secs(10))
             .map(drop)
     }
 
-    pub(crate) fn close_editor_before_project_switch(
-        &self,
-        timeout: Duration,
-    ) -> NativeAudioResult<()> {
+    pub fn close_editor_before_project_switch(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::ClosePluginEditor {
                 timeout_ms: timeout.as_millis().min(u128::from(u64::MAX)) as u64,
@@ -222,7 +219,7 @@ impl AudioSupervisor {
         )
     }
 
-    pub(crate) fn stop_timeline_before_shutdown(&self) -> NativeAudioResult<()> {
+    pub fn stop_timeline_before_shutdown(&self) -> NativeAudioResult<()> {
         self.request_during_shutdown(SidecarCommand::StopTimeline, COMMAND_ACK_TIMEOUT)
             .map(drop)
     }
@@ -295,7 +292,7 @@ impl AudioSupervisor {
         )
     }
 
-    pub(crate) fn inspect_device(
+    pub fn inspect_device(
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
@@ -330,7 +327,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub(crate) fn device_parameter_value_for_text(
+    pub fn device_parameter_value_for_text(
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
@@ -351,7 +348,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub(crate) fn preview_automation_value(
+    pub fn preview_automation_value(
         &self,
         target: &riffra_core::AutomationTarget,
         value: Option<f64>,
@@ -370,7 +367,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub(crate) fn device_parameter_display_value(
+    pub fn device_parameter_display_value(
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
@@ -393,7 +390,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub(crate) fn list_device_parameters(
+    pub fn list_device_parameters(
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
@@ -435,7 +432,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub(crate) fn get_plugin_state(
+    pub fn get_plugin_state(
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
@@ -446,7 +443,7 @@ impl AudioSupervisor {
         })
     }
 
-    pub(crate) fn set_plugin_state(
+    pub fn set_plugin_state(
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
@@ -462,7 +459,7 @@ impl AudioSupervisor {
         )
     }
 
-    pub(crate) fn list_plugin_programs(
+    pub fn list_plugin_programs(
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
@@ -488,7 +485,7 @@ impl AudioSupervisor {
     }
 
     /// Selects a plugin program and returns the resulting plugin state.
-    pub(crate) fn set_plugin_program(
+    pub fn set_plugin_program(
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
@@ -615,7 +612,7 @@ impl AudioSupervisor {
         )
     }
 
-    pub(crate) fn preview_send_level(&self, send_id: &str, level_db: f64) -> NativeAudioResult<()> {
+    pub fn preview_send_level(&self, send_id: &str, level_db: f64) -> NativeAudioResult<()> {
         if !level_db.is_finite() {
             return Err(NativeAudioError::native_rejected(
                 "send level must be finite",
@@ -695,7 +692,7 @@ impl AudioSupervisor {
     /// # Errors
     ///
     /// Returns an error when the sidecar cannot prepare the projection.
-    pub(crate) fn open_rig(&self, projection: &RigProjection) -> NativeAudioResult<()> {
+    pub fn open_rig(&self, projection: &RigProjection) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::OpenRig {
                 projection: projection.clone(),
@@ -709,7 +706,7 @@ impl AudioSupervisor {
     /// # Errors
     ///
     /// Returns an error when the sidecar does not acknowledge the stop.
-    pub(crate) fn close_rig(&self) -> NativeAudioResult<()> {
+    pub fn close_rig(&self) -> NativeAudioResult<()> {
         self.request_ack(SidecarCommand::CloseRig, TRACK_DEVICE_COMMAND_TIMEOUT)
     }
 
@@ -718,7 +715,7 @@ impl AudioSupervisor {
     /// # Errors
     ///
     /// Returns an error when the sidecar cannot capture the closing state.
-    pub(crate) fn close_rig_editor(&self, timeout: Duration) -> NativeAudioResult<()> {
+    pub fn close_rig_editor(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::CloseRigEditor {
                 timeout_ms: timeout.as_millis().min(u128::from(u64::MAX)) as u64,
@@ -732,7 +729,7 @@ impl AudioSupervisor {
     /// # Errors
     ///
     /// Returns an error when the sidecar cannot open the editor.
-    pub(crate) fn open_rig_editor(
+    pub fn open_rig_editor(
         &self,
         device_id: &DeviceId,
         window_anchor: Option<riffra_api::params::EditorWindowAnchor>,

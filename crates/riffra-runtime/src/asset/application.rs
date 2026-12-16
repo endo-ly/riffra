@@ -9,10 +9,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::asset::load;
-use crate::audio::AudioSupervisor;
 use riffra_api::output::AudioStatus;
 use riffra_core::{AssetId, AssetKind};
+use riffra_engine::audio::AudioSupervisor;
+use riffra_host::load;
 
 /// Concrete dependencies an Asset Application Operation needs.
 pub(crate) struct AssetPreviewContext<'a> {
@@ -113,8 +113,8 @@ pub(crate) fn import_midi_asset(
 #[cfg(test)]
 mod tests {
     use super::import_midi_asset;
-    use crate::asset::load;
     use riffra_core::{AssetKind, ProvenanceOperation};
+    use riffra_host::load;
     use std::path::PathBuf;
 
     fn test_root(label: &str) -> PathBuf {

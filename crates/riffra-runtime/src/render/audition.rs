@@ -11,8 +11,8 @@ use super::{
     OfflineRenderRequest, PlanOutput, RenderWorker, build_render_plan, render_conditions,
     render_plan_output,
 };
-use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_api::params::RenderOptions;
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{BusWork, CreativeSession, RevisionNumber, TickRange, TrackWork, WorkState};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -313,7 +313,7 @@ mod tests {
         let source = root.join("sources").join("take.wav");
         fs::create_dir_all(source.parent().unwrap()).unwrap();
         fs::write(&source, crate::render::tests::wav(48_000, 48_000)).unwrap();
-        let asset = crate::asset::register(
+        let asset = riffra_host::register(
             root,
             AssetKind::Audio,
             "Take",

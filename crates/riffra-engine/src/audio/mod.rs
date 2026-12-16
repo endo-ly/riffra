@@ -21,13 +21,14 @@ mod protocol;
 mod recovery;
 mod runtime_adapter;
 mod sidecar_process;
-pub(crate) mod wire;
+pub mod wire;
 
 use command_bus::CommandBus;
-pub(crate) use crash::crash_breadcrumb_path;
+pub use commands::PluginPrograms;
+pub use crash::crash_breadcrumb_path;
 use crash::{RuntimeQuarantine, SidecarRestartBreaker};
 pub use error::{NativeAudioError, NativeAudioResult};
-pub(crate) use error::{NativeErrorDescriptor, native_error_protocol};
+pub use error::{NativeErrorDescriptor, native_error_protocol};
 use probe::ProbeCoordinator;
 pub use recovery::AudioDeviceReopenOutcome;
 use recovery::RecoveryState;
@@ -163,7 +164,7 @@ impl AudioSupervisor {
         revision
     }
 
-    pub(crate) fn record_projection_duration(&self, duration_ms: u64) {
+    pub fn record_projection_duration(&self, duration_ms: u64) {
         self.projection_duration_ms
             .store(duration_ms, Ordering::Release);
         if let Ok(mut status) = self.status.lock() {
@@ -171,7 +172,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub(crate) fn overlay_diagnostics(&self, status: &mut AudioStatus) {
+    pub fn overlay_diagnostics(&self, status: &mut AudioStatus) {
         status.diagnostics.audio_environment_revision = self.audio_environment_revision();
         status.diagnostics.projection_duration_ms =
             self.projection_duration_ms.load(Ordering::Acquire);
@@ -217,7 +218,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub(crate) fn wait_for_recording_completion(&self, directory: &Path) -> NativeAudioResult<()> {
+    pub fn wait_for_recording_completion(&self, directory: &Path) -> NativeAudioResult<()> {
         let expected_directory = directory.to_string_lossy();
         let (completion_lock, completion_ready) = &*self.recording_completion;
         let mut completion =
@@ -246,7 +247,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub(crate) fn begin_recording_finalization(&self, directory: &Path) -> NativeAudioResult<()> {
+    pub fn begin_recording_finalization(&self, directory: &Path) -> NativeAudioResult<()> {
         let mut pending = self.recording_finalization_pending.lock().map_err(|_| {
             NativeAudioError::LockPoisoned {
                 resource: "Recording finalization",
@@ -261,7 +262,7 @@ impl AudioSupervisor {
         Ok(())
     }
 
-    pub(crate) fn finish_recording_finalization(&self) {
+    pub fn finish_recording_finalization(&self) {
         if let Ok(mut pending) = self.recording_finalization_pending.lock() {
             *pending = None;
         }
@@ -281,12 +282,6 @@ impl AudioSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    impl AudioSupervisor {
-        pub(crate) fn offline(message: impl Into<String>) -> Self {
-            Self::offline_with_events(message, Arc::new(crate::NoopHostEventSink))
-        }
-    }
 
     #[test]
     fn unknown_startup_state_values_are_pending() {

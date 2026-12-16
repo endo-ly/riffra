@@ -1,0 +1,23 @@
+[package]
+name = "riffra-engine"
+version = "0.1.0"
+description = "Live audio execution engine of the Riffra host"
+authors = ["Riffra contributors"]
+edition = "2024"
+rust-version = "1.88"
+
+[features]
+test-support = []
+
+[dependencies]
+riffra-api = { path = "../riffra-api" }
+riffra-catalog = { path = "../riffra-catalog" }
+riffra-control = { path = "../riffra-control" }
+riffra-core = { path = "../riffra-core" }
+riffra-host = { path = "../riffra-host" }
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+thiserror = "2"
+tracing = "0.1"
+ts-rs = "12"

@@ -5,7 +5,7 @@ mod projection_machine;
 mod transport;
 mod transport_executor;
 
-pub(crate) use self::projection_coordinator::{ProjectionStatusHook, ProjectionWait};
+pub use self::projection_coordinator::{ProjectionStatusHook, ProjectionWait};
 
 use crate::execution::TimelineSnapshot;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -77,7 +77,7 @@ use std::sync::{Arc, Mutex};
 
 /// Port used by the projection coordinator. It contains no Transport
 /// operations, so a projection cannot accidentally acquire Transport state.
-pub(crate) trait ProjectionDriver: Send + Sync + 'static {
+pub trait ProjectionDriver: Send + Sync + 'static {
     fn prepare_timeline_snapshot(
         &self,
         snapshot: &TimelineSnapshot,
@@ -93,7 +93,7 @@ pub(crate) trait ProjectionDriver: Send + Sync + 'static {
 }
 
 /// Port used by the Transport executor. It contains no projection operations.
-pub(crate) trait TransportDriver: Send + Sync + 'static {
+pub trait TransportDriver: Send + Sync + 'static {
     fn set_transport_starting(&self) -> Result<(), RuntimeError>;
     fn play_timeline(&self) -> Result<(), RuntimeError>;
     fn pause_timeline(&self) -> Result<(), RuntimeError>;
@@ -102,18 +102,18 @@ pub(crate) trait TransportDriver: Send + Sync + 'static {
 
 /// Combined runtime bound for a driver used by both projection and transport.
 /// The implementation remains split at the coordinator/executor boundary.
-pub(crate) trait RuntimeDriver: ProjectionDriver + TransportDriver {}
+pub trait RuntimeDriver: ProjectionDriver + TransportDriver {}
 
 impl<T> RuntimeDriver for T where T: ProjectionDriver + TransportDriver {}
 
-pub(crate) struct RuntimeReconciler<D: RuntimeDriver> {
+pub struct RuntimeReconciler<D: RuntimeDriver> {
     projection: ProjectionCoordinator<D>,
     transport: Arc<TransportExecutor<D>>,
     transport_failure: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum CanonicalProjectionOutcome {
+pub enum CanonicalProjectionOutcome {
     Adopted,
     Queued,
     Failed {
@@ -126,7 +126,7 @@ pub(crate) enum CanonicalProjectionOutcome {
 /// `Stalled` means nothing in flight can ever produce the requested
 /// projection; the caller must resubmit the canonical projection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PlayStart {
+pub enum PlayStart {
     /// The native transport started playback.
     Started,
     /// A matching projection is already being prepared or adopted.
@@ -193,7 +193,7 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
         })
     }
 
-    pub(crate) fn project_canonical(
+    pub fn project_canonical(
         &self,
         projection: Arc<ProjectedTimeline>,
         key: ProjectionKey,
@@ -208,14 +208,11 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
         }
     }
 
-    pub(crate) fn commit_candidate_as_canonical(
-        &self,
-        key: ProjectionKey,
-    ) -> Result<(), RuntimeError> {
+    pub fn commit_candidate_as_canonical(&self, key: ProjectionKey) -> Result<(), RuntimeError> {
         self.projection.commit_candidate_as_canonical(key)
     }
 
-    pub(crate) fn restore_canonical(&self, key: ProjectionKey) {
+    pub fn restore_canonical(&self, key: ProjectionKey) {
         self.projection.restore_canonical(key);
     }
 
@@ -230,7 +227,7 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
 
     /// Records a projection that failed before the native runtime was asked to
     /// prepare it, so the status reports the same failure as the command.
-    pub(crate) fn fail_projection(&self, message: String) {
+    pub fn fail_projection(&self, message: String) {
         self.projection.mark_failed(message);
     }
 
@@ -298,7 +295,7 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
     ///
     /// Propagates the projection error when it failed or was replaced by a
     /// newer canonical state. Waiting does not impose a load deadline.
-    pub(crate) fn wait_for_native_projection(
+    pub fn wait_for_native_projection(
         &self,
         key: ProjectionKey,
     ) -> Result<ProjectionWait, RuntimeError> {
@@ -312,7 +309,7 @@ impl<D: RuntimeDriver> RuntimeReconciler<D> {
     ///
     /// A failed starting announcement rolls the intent back instead of
     /// leaving a wait behind that no activation could ever satisfy.
-    pub(crate) fn request_play_when_ready(
+    pub fn request_play_when_ready(
         &self,
         projection: ProjectionKey,
     ) -> Result<PlayStart, RuntimeError> {

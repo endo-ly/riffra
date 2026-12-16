@@ -1,15 +1,16 @@
 use super::HostError;
-use super::events::{HostEventHub, HostEventSubscription, SharedHostEventSink};
-use crate::audio::AudioSupervisor;
-use crate::binaries::RuntimeBinaries;
-use crate::instrument::BuiltInInstrumentCatalog;
 use crate::jobs::JobRegistry;
 use crate::projects;
 use crate::render;
-use crate::runtime::RuntimeReconciler;
-use crate::{AudioPreferences, plugins};
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
+use riffra_catalog::plugins;
 use riffra_control::HostIdentity;
 use riffra_core::CanonicalState;
+use riffra_engine::AudioPreferences;
+use riffra_engine::RuntimeBinaries;
+use riffra_engine::audio::AudioSupervisor;
+use riffra_engine::runtime::RuntimeReconciler;
+use riffra_engine::{HostEventHub, HostEventSubscription, SharedHostEventSink};
 use riffra_host::{DataRootLease, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -133,9 +134,11 @@ impl HostState {
         Ok(self.project.read().canonical.clone())
     }
 
-    pub(super) fn capture_startup_target(&self) -> Result<crate::startup::StartupTarget, String> {
+    pub(super) fn capture_startup_target(
+        &self,
+    ) -> Result<riffra_engine::startup::StartupTarget, String> {
         let snapshot = self.project.read();
-        Ok(crate::startup::StartupTarget {
+        Ok(riffra_engine::startup::StartupTarget {
             project_id: snapshot.canonical.project_id.clone(),
             canonical: riffra_core::CanonicalSnapshot {
                 session: Arc::new(snapshot.canonical.session.clone()),
@@ -169,63 +172,69 @@ impl HostState {
 }
 
 #[cfg(test)]
-impl HostState {
-    pub(crate) fn for_test(
-        data_root: &std::path::Path,
-        session: riffra_core::CreativeSession,
-        audio: AudioSupervisor,
-        safe_mode: bool,
-    ) -> Arc<Self> {
-        let project_store = ProjectStore::new(data_root);
-        let initialized = project_store.initialize().unwrap();
-        let lease = DataRootLease::acquire(data_root).unwrap();
-        let binaries = RuntimeBinaries::new(
-            data_root.join("audio"),
-            data_root.join("scan"),
-            data_root.join("render"),
-            data_root.join("sonalloy"),
-        );
-        let event_hub = HostEventHub::new(Arc::new(crate::NoopHostEventSink));
-        let events: SharedHostEventSink = event_hub.clone();
-        let runtime = Arc::new(
-            RuntimeReconciler::with_status_listener(Arc::new(audio.clone()), Arc::new(|_| {}))
-                .unwrap(),
-        );
-        Arc::new_cyclic(|owner| Self {
-            owner_weak: owner.clone(),
-            lease: Mutex::new(Some(lease)),
-            score_sync: Mutex::new(initial_score_sync(
-                &crate::test_support::app_core("", session.clone(), 0).canonical_state(),
-            )),
-            identity: HostIdentity::new(),
-            data_root: data_root.to_path_buf(),
-            project: riffra_host::open_project::ProjectCell::new(
-                riffra_host::open_project::OpenProject {
-                    storage: initialized.storage,
-                    core: crate::test_support::app_core(&initialized.project_id, session, 0),
-                    recovered: false,
-                },
-            ),
-            audio,
-            safe_mode,
-            project_store,
-            runtime,
-            built_in_instruments: Arc::new(crate::test_support::empty_built_in_catalog().clone()),
-            showcase_resources_root: data_root.to_path_buf(),
-            events,
-            event_hub,
-            render_worker: render::RenderWorker::new(binaries.render.clone()),
-            binaries,
-            jobs: JobRegistry::default(),
-            audio_preferences: Mutex::new(AudioPreferences::default()),
-            startup_gate: Mutex::new(()),
-            lifecycle: super::lifecycle::HostLifecycle::new(),
-            shutdown_requested: AtomicBool::new(false),
-            plugin_persistence_commands: Mutex::new(None),
-            rig: Mutex::new(super::rig::RigHost::new(data_root)),
-            audition: Mutex::new(None),
-            audition_epoch: AtomicU64::new(0),
-            audition_rebuild: AtomicU64::new(0),
-        })
+mod tests {
+    use super::*;
+
+    impl HostState {
+        pub(crate) fn for_test(
+            data_root: &std::path::Path,
+            session: riffra_core::CreativeSession,
+            audio: AudioSupervisor,
+            safe_mode: bool,
+        ) -> Arc<Self> {
+            let project_store = ProjectStore::new(data_root);
+            let initialized = project_store.initialize().unwrap();
+            let lease = DataRootLease::acquire(data_root).unwrap();
+            let binaries = RuntimeBinaries::new(
+                data_root.join("audio"),
+                data_root.join("scan"),
+                data_root.join("render"),
+                data_root.join("sonalloy"),
+            );
+            let event_hub = HostEventHub::new(Arc::new(crate::NoopHostEventSink));
+            let events: SharedHostEventSink = event_hub.clone();
+            let runtime = Arc::new(
+                RuntimeReconciler::with_status_listener(Arc::new(audio.clone()), Arc::new(|_| {}))
+                    .unwrap(),
+            );
+            Arc::new_cyclic(|owner| Self {
+                owner_weak: owner.clone(),
+                lease: Mutex::new(Some(lease)),
+                score_sync: Mutex::new(initial_score_sync(
+                    &crate::test_support::app_core("", session.clone(), 0).canonical_state(),
+                )),
+                identity: HostIdentity::new(),
+                data_root: data_root.to_path_buf(),
+                project: riffra_host::open_project::ProjectCell::new(
+                    riffra_host::open_project::OpenProject {
+                        storage: initialized.storage,
+                        core: crate::test_support::app_core(&initialized.project_id, session, 0),
+                        recovered: false,
+                    },
+                ),
+                audio,
+                safe_mode,
+                project_store,
+                runtime,
+                built_in_instruments: Arc::new(
+                    crate::test_support::empty_built_in_catalog().clone(),
+                ),
+                showcase_resources_root: data_root.to_path_buf(),
+                events,
+                event_hub,
+                render_worker: render::RenderWorker::new(binaries.render.clone()),
+                binaries,
+                jobs: JobRegistry::default(),
+                audio_preferences: Mutex::new(AudioPreferences::default()),
+                startup_gate: Mutex::new(()),
+                lifecycle: super::super::lifecycle::HostLifecycle::new(),
+                shutdown_requested: AtomicBool::new(false),
+                plugin_persistence_commands: Mutex::new(None),
+                rig: Mutex::new(super::super::rig::RigHost::new(data_root)),
+                audition: Mutex::new(None),
+                audition_epoch: AtomicU64::new(0),
+                audition_rebuild: AtomicU64::new(0),
+            })
+        }
     }
 }

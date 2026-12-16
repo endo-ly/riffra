@@ -1,11 +1,11 @@
 //! Process adapter for device-independent Riffra offline rendering.
 
-use crate::audio::wire::{OfflineRenderEnvelope, RenderMessage, SIDECAR_PROTOCOL_VERSION};
-use crate::execution::{
+use crate::render::{OfflineRenderRequest, OfflineRenderTarget};
+use riffra_engine::audio::wire::{OfflineRenderEnvelope, RenderMessage, SIDECAR_PROTOCOL_VERSION};
+use riffra_engine::execution::{
     OfflineCaptureOutput, OfflineRenderOutput, OfflineRenderRequest as OfflineRenderRequestSpec,
     OfflineStemOutput,
 };
-use crate::render::{OfflineRenderRequest, OfflineRenderTarget};
 use std::{
     collections::VecDeque,
     io::{Read, Write},
@@ -317,14 +317,14 @@ impl RenderWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::{ExecutionGraph, GraphLoopRange, GraphTimebase};
+    use riffra_engine::execution::{ExecutionGraph, GraphLoopRange, GraphTimebase};
     use std::sync::atomic::AtomicBool;
 
     fn empty_graph() -> ExecutionGraph {
         ExecutionGraph {
             automation: Vec::new(),
-            mixer: crate::execution::GraphMixer::default(),
-            mixdown: crate::execution::GraphMixdown::default(),
+            mixer: riffra_engine::execution::GraphMixer::default(),
+            mixdown: riffra_engine::execution::GraphMixdown::default(),
             timebase: GraphTimebase {
                 ppq: 960,
                 tempo_changes: vec![riffra_core::TempoChange {

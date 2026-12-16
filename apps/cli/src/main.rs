@@ -525,13 +525,6 @@ fn run_interactive(dispatcher: &Dispatcher) -> Result<(), String> {
     )
 }
 
-#[cfg(test)]
-fn handle_request(dispatcher: &Dispatcher, line: &str) -> ControlResponse {
-    interactive::handle_line(line, None, |request, command, input_line| {
-        execute_interactive(dispatcher, request, command, input_line)
-    })
-}
-
 fn execute_interactive(
     dispatcher: &Dispatcher,
     request: ControlRequest,
@@ -567,11 +560,17 @@ fn write_response(response: &ControlResponse) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{annotate_batch_error, handle_request, with_input_line};
+    use super::{annotate_batch_error, execute_interactive, with_input_line};
     use riffra_control::{ControlResponse, ErrorCode, ProtocolError};
     use riffra_runtime::Dispatcher;
     use serde_json::json;
     use std::fs;
+
+    fn handle_request(dispatcher: &Dispatcher, line: &str) -> ControlResponse {
+        super::interactive::handle_line(line, None, |request, command, input_line| {
+            execute_interactive(dispatcher, request, command, input_line)
+        })
+    }
 
     fn open_test_dispatcher(root: std::path::PathBuf) -> Dispatcher {
         fs::create_dir_all(&root).unwrap();

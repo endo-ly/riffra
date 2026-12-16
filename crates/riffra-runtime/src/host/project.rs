@@ -1,11 +1,11 @@
 use super::HostState;
 use super::control::audio_error;
-use crate::execution::project_session;
 use crate::projects;
 use riffra_api::output::{HistoryDiff, ProjectActivationResult, ProjectState, ScoreRebuild};
 use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{CanonicalState, CommitSource, CreativeSession, Origin};
+use riffra_engine::execution::project_session;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -118,7 +118,7 @@ pub(super) fn dispatch(
             let writer = context.writer();
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
-            let mut imported = crate::score_yaml::import::import(
+            let mut imported = riffra_score::score_yaml::import::import(
                 &params,
                 &state.data_root,
                 &state.built_in_instruments,
@@ -174,7 +174,7 @@ pub(super) fn dispatch(
         }
         ProjectCommand::ProjectScoreWritePluginState(params) => Ok((
             ControlOutput::ScoreFileWritten(
-                crate::score_yaml::song_folder::write_plugin_state(
+                riffra_score::score_yaml::song_folder::write_plugin_state(
                     &current.session,
                     &state.data_root,
                     &params,
@@ -185,7 +185,7 @@ pub(super) fn dispatch(
         )),
         ProjectCommand::ProjectScoreWriteAudio(params) => Ok((
             ControlOutput::ScoreAudioWritten(
-                crate::score_yaml::song_folder::write_audio(
+                riffra_score::score_yaml::song_folder::write_audio(
                     &current.session,
                     &state.data_root,
                     &params,
@@ -246,7 +246,7 @@ pub(super) fn dispatch_staged(
                         })),
                 );
             }
-            let plan = crate::score_yaml::export::plan(
+            let plan = riffra_score::score_yaml::export::plan(
                 &current.session,
                 &params.path,
                 &state.data_root,
@@ -552,7 +552,7 @@ fn rebuild_score_for(
     ensure_recording_idle(state)?;
     let previous = linked.unwrap_or(&current.session);
     let mut rebuilt = if link {
-        crate::score_yaml::import::link(
+        riffra_score::score_yaml::import::link(
             previous,
             params.path.as_deref().expect("linking names a Score file"),
             &state.data_root,
@@ -561,7 +561,7 @@ fn rebuild_score_for(
             &state.binaries.sonalloy,
         )
     } else {
-        crate::score_yaml::import::rebuild(
+        riffra_score::score_yaml::import::rebuild(
             previous,
             params.path.as_deref(),
             &params.bindings,
@@ -723,7 +723,7 @@ pub(super) fn apply_project_runtime_transition(
     Ok(())
 }
 
-fn project_runtime_projection_error(error: crate::RuntimeError) -> ProtocolError {
+fn project_runtime_projection_error(error: riffra_engine::RuntimeError) -> ProtocolError {
     let cause = super::control::runtime_error(error);
     let message = format!("Project runtime projection failed: {}", cause.message);
     super::audio::graph_failed(message.clone()).with_details(serde_json::json!({
@@ -742,12 +742,12 @@ fn linked(session: &CreativeSession) -> bool {
         .is_some_and(|source| source.path.is_some())
 }
 
-fn export_error(error: crate::score_yaml::export::ExportError) -> ProtocolError {
+fn export_error(error: riffra_score::score_yaml::export::ExportError) -> ProtocolError {
     command_error(error.message).with_details(error.details)
 }
 
 /// Maps a refused or failed Score file write to a command result.
-fn song_file_error(error: crate::score_yaml::song_folder::SongFileError) -> ProtocolError {
+fn song_file_error(error: riffra_score::score_yaml::song_folder::SongFileError) -> ProtocolError {
     let code = if error.is_refusal() {
         ErrorCode::InvalidRequest
     } else {
@@ -806,7 +806,7 @@ mod tests {
         let state = super::HostState::for_test(
             &root,
             session,
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             true,
         );
         let worker = super::super::persistence::PluginStatePersistenceCoordinator::start(
@@ -817,7 +817,7 @@ mod tests {
         let mut writer = state.project.write(crate::test_support::commit_source());
         let project_id = writer.project().core.project_id().to_owned();
         state.events.emit(crate::HostEvent::PluginStateFinal(
-            crate::PluginStateChanged {
+            riffra_engine::PluginStateChanged {
                 project_id: project_id.clone(),
                 owner: riffra_core::EffectOwner::Track {
                     id: "track:1".try_into().unwrap(),
@@ -952,7 +952,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
         let plugin_path = data_root.join("Bass.vst3");
         std::fs::create_dir_all(&plugin_path).unwrap();
-        crate::plugins::catalog::save(
+        riffra_catalog::plugins::catalog::save(
             data_root,
             &ScanReport {
                 root: data_root.to_string_lossy().into_owned(),
@@ -1159,7 +1159,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         std::fs::create_dir_all(root.join("media")).unwrap();
         let wav = root.join("media/rain.wav");
         std::fs::write(&wav, b"RIFF").unwrap();
-        let asset = crate::asset::register(
+        let asset = riffra_host::register(
             &root,
             riffra_core::AssetKind::Audio,
             "Rain",
@@ -1189,7 +1189,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let state = super::HostState::for_test(
             &root,
             session,
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             true,
         );
         let before = state.canonical().unwrap();
@@ -1726,7 +1726,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         request("project.import-score", json!({"path": score}));
         let imported = host.canonical_state().unwrap();
         let clip = imported.session.arrangement.audio_clips[0].clone();
-        let source = crate::asset::resolve_content_location(&data_root, &clip.asset_id)
+        let source = riffra_host::resolve_content_location(&data_root, &clip.asset_id)
             .unwrap()
             .unwrap();
 

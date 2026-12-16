@@ -1,10 +1,10 @@
 use crate::RuntimeBinaries;
-use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_api::output::{ArrangementMutationResult, ArrangementProjectionOutcome, ProjectState};
 use riffra_api::{
     CanonicalAccess, CanonicalCommand, CommandDecodeError, CommandScope, ControlCommand,
     ControlOutput, attach_input_value, json_pointer_segment,
 };
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
 use riffra_core::application::{ApplicationMutation, CreatedEntityIds};
 use riffra_core::ports::ProjectStorage;
@@ -259,7 +259,7 @@ pub struct HostDispatcher<'a> {
     built_in_instruments: Arc<BuiltInInstrumentCatalog>,
     showcase_resources_root: PathBuf,
     validate_plugin_roles: bool,
-    audio: Option<&'a crate::audio::AudioSupervisor>,
+    audio: Option<&'a riffra_engine::audio::AudioSupervisor>,
     sidechain_capability_override: Option<riffra_api::output::DeviceSidechainCapability>,
 }
 
@@ -325,7 +325,7 @@ impl HostDispatcher<'static> {
 }
 
 impl<'a> HostDispatcher<'a> {
-    pub(crate) fn with_audio(mut self, audio: &'a crate::audio::AudioSupervisor) -> Self {
+    pub(crate) fn with_audio(mut self, audio: &'a riffra_engine::audio::AudioSupervisor) -> Self {
         self.audio = Some(audio);
         self
     }
@@ -932,7 +932,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("riffra-dispatcher-batch-role-{}", now_ms()));
         let built_in_root = crate::test_support::prepare_built_in_resource_root(&root);
         let built_in_instruments = std::sync::Arc::new(
-            crate::instrument::BuiltInInstrumentCatalog::load(built_in_root).unwrap(),
+            riffra_catalog::instrument::BuiltInInstrumentCatalog::load(built_in_root).unwrap(),
         );
         let project_store = riffra_host::ProjectStore::new(&root);
         let initialized = project_store.initialize().unwrap();
@@ -943,7 +943,7 @@ mod tests {
         let plugin_scan = root.join("riffra-plugin-scan");
         let plugin_path = root.join("VST3/Synth.vst3");
         fs::create_dir_all(&plugin_path).unwrap();
-        crate::plugins::save(
+        riffra_catalog::plugins::save(
             &root,
             &riffra_api::output::ScanReport {
                 root: root.to_string_lossy().into_owned(),

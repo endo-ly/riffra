@@ -9,8 +9,8 @@ use super::{
     DEFAULT_OFFLINE_BLOCK_SIZE, PendingRenderTimeline, RenderWorker, SharedRenderConditions,
     TimelineRenderContext, history,
 };
-use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_api::params::{RenderOptions, RenderRange, RenderRemixParams};
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     AudioClip, AutomationTarget, ClipId, CreativeSession, MonitoringState, PanLaw, TimelineTick,
     TrackKind, WorkState,

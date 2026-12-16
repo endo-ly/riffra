@@ -6,7 +6,6 @@
 
 use super::control::{audio_error, command_error};
 use super::*;
-use crate::execution::{RigProjection, project_rig};
 use riffra_api::ControlOutput;
 use riffra_api::output::RigState;
 use riffra_api::params::{
@@ -14,6 +13,7 @@ use riffra_api::params::{
     RigEffectAddParams, RigEffectReorderParams, RigUpdateParams,
 };
 use riffra_core::{DeviceId, Rig, RigPatch};
+use riffra_engine::execution::{RigProjection, project_rig};
 use riffra_host::RigStore;
 use serde::Deserialize;
 use std::path::Path;
@@ -379,7 +379,7 @@ impl HostState {
             });
         }
         let (name, path, plugin_identifier) = if plugin_id.is_some() {
-            crate::plugins::selected_plugin(
+            riffra_catalog::plugins::selected_plugin(
                 &self.data_root,
                 plugin_path.as_deref(),
                 plugin_id.as_deref(),
@@ -387,18 +387,22 @@ impl HostState {
             )
             .map_err(command_error)?
         } else {
-            let path = crate::plugins::selected_plugin_path(
+            let path = riffra_catalog::plugins::selected_plugin_path(
                 &self.data_root,
                 plugin_path.as_deref(),
                 None,
                 riffra_api::output::PluginRole::Effect,
             )
             .map_err(command_error)?;
-            let identifier = crate::plugins::catalog::plugin_identifier_if_unique(
+            let identifier = riffra_catalog::plugins::catalog::plugin_identifier_if_unique(
                 &self.data_root,
                 &path.to_string_lossy(),
             );
-            (crate::plugins::display_name(&path), path, identifier)
+            (
+                riffra_catalog::plugins::display_name(&path),
+                path,
+                identifier,
+            )
         };
         self.edit_rig(&rig_id, |rig| {
             rig.add_effect_with_identifier(
@@ -618,7 +622,7 @@ mod tests {
         let state = HostState::for_test(
             &root,
             riffra_core::CreativeSession::new(0),
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             safe_mode,
         );
         (root, state)

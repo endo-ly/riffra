@@ -1,4 +1,4 @@
-use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -115,30 +115,5 @@ pub(crate) fn mutated_session(
             mutation.canonical.session.clone()
         }
         output => panic!("expected an arrangement mutation, got {output:?}"),
-    }
-}
-
-/// A Host event sink that records every event for test assertions.
-#[derive(Debug, Default)]
-pub(crate) struct RecordingHostEventSink {
-    events: std::sync::Mutex<Vec<crate::HostEvent>>,
-}
-
-impl RecordingHostEventSink {
-    /// Returns a snapshot of events observed so far.
-    pub(crate) fn events(&self) -> Vec<crate::HostEvent> {
-        self.events
-            .lock()
-            .expect("host event sink lock poisoned")
-            .clone()
-    }
-}
-
-impl crate::HostEventSink for RecordingHostEventSink {
-    fn emit(&self, event: crate::HostEvent) {
-        self.events
-            .lock()
-            .expect("host event sink lock poisoned")
-            .push(event);
     }
 }

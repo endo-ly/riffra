@@ -624,7 +624,7 @@ mod tests {
                 })
                 .collect(),
         };
-        crate::plugins::catalog::save(root, &report).unwrap();
+        riffra_catalog::plugins::catalog::save(root, &report).unwrap();
     }
 
     #[test]

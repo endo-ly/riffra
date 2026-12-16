@@ -18,17 +18,16 @@ mod recording;
 pub use devices::*;
 pub use recording::*;
 
-use crate::NativeAudioError;
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::ApplicationError;
+use riffra_engine::NativeAudioError;
 
 use std::path::Path;
 
-use crate::RuntimeDriver;
-use crate::asset;
-use crate::plugins;
 use riffra_api::output::AudioStatus;
+use riffra_catalog::plugins;
 use riffra_core::{AssetId, AssetKind, AudioTakeVariant, MidiInputRoute};
+use riffra_engine::RuntimeDriver;
 
 pub(crate) use crate::session::context::{SessionContext, current_session};
 pub use crate::session::transport::{prepare_arrangement_candidate, sync_arrangement_runtime};

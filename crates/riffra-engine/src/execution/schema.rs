@@ -77,81 +77,74 @@ pub(crate) struct SidechainSendSchema {
 }
 
 #[cfg(test)]
-#[derive(JsonSchema, serde::Serialize)]
-#[schemars(
-    rename = "SidecarCommandEnvelope",
-    rename_all = "camelCase",
-    deny_unknown_fields
-)]
-pub(crate) struct CommandEnvelopeSchema {
-    pub(crate) request_id: u64,
-    pub(crate) command: super::SidecarCommand,
-}
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
 
-#[cfg(test)]
-#[derive(Clone, Copy, serde::Serialize)]
-struct ContractRoot {
-    name: &'static str,
-    group: &'static str,
-}
+    #[derive(JsonSchema, serde::Serialize)]
+    #[schemars(
+        rename = "SidecarCommandEnvelope",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )]
+    struct CommandEnvelopeSchema {
+        pub(crate) request_id: u64,
+        pub(crate) command: crate::audio::wire::SidecarCommand,
+    }
 
-#[cfg(test)]
-macro_rules! contract_roots {
+    #[derive(Clone, Copy, serde::Serialize)]
+    struct ContractRoot {
+        name: &'static str,
+        group: &'static str,
+    }
+
+    macro_rules! contract_roots {
     ($( $group:literal, $name:literal => $ty:ty ),+ $(,)?) => {
-        #[cfg(test)]
         const ROOT_TYPES: &[ContractRoot] = &[
             $(ContractRoot { name: $name, group: $group }),+
         ];
 
-        #[cfg(test)]
         fn register_roots(generator: &mut SchemaGenerator) {
             $( let _ = generator.subschema_for::<$ty>(); )+
         }
     };
 }
 
-#[cfg(test)]
-contract_roots! {
-    "sidecar", "SidecarCommandEnvelope" => CommandEnvelopeSchema,
-    "sidecar", "SidecarCommand" => super::SidecarCommand,
-    "sidecar", "SidecarMessage" => super::SidecarMessage,
-    "sidecar", "RenderMessage" => super::RenderMessage,
-    "sidecar", "OfflineRenderEnvelope" => super::OfflineRenderEnvelope,
-    "sidecar", "ProbeMessage" => super::ProbeMessage,
-    "sidecar", "PluginScanMessage" => riffra_catalog::scan_protocol::PluginScanMessage,
-    "execution", "TimelineSnapshot" => crate::execution::TimelineSnapshot,
-    "execution", "ExecutionGraph" => crate::execution::ExecutionGraph,
-    "execution", "OfflineRenderRequest" => crate::execution::OfflineRenderRequest,
-    "execution", "GraphPluginState" => crate::execution::GraphPluginState,
-    "execution", "RigProjection" => crate::execution::RigProjection,
-}
-
-#[cfg(test)]
-pub(crate) fn contracts_schema() -> serde_json::Value {
-    let mut generator = SchemaGenerator::default();
-    register_roots(&mut generator);
-
-    let definitions = generator.take_definitions(true);
-    let mut sorted = serde_json::Map::new();
-    let mut names: Vec<_> = definitions.keys().cloned().collect();
-    names.sort();
-    for name in names {
-        sorted.insert(name.clone(), definitions[&name].clone());
+    contract_roots! {
+        "sidecar", "SidecarCommandEnvelope" => CommandEnvelopeSchema,
+        "sidecar", "SidecarCommand" => crate::audio::wire::SidecarCommand,
+        "sidecar", "SidecarMessage" => crate::audio::wire::SidecarMessage,
+        "sidecar", "RenderMessage" => crate::audio::wire::RenderMessage,
+        "sidecar", "OfflineRenderEnvelope" => crate::audio::wire::OfflineRenderEnvelope,
+        "sidecar", "ProbeMessage" => crate::audio::wire::ProbeMessage,
+        "sidecar", "PluginScanMessage" => riffra_catalog::scan_protocol::PluginScanMessage,
+        "execution", "TimelineSnapshot" => crate::execution::TimelineSnapshot,
+        "execution", "ExecutionGraph" => crate::execution::ExecutionGraph,
+        "execution", "OfflineRenderRequest" => crate::execution::OfflineRenderRequest,
+        "execution", "GraphPluginState" => crate::execution::GraphPluginState,
+        "execution", "RigProjection" => crate::execution::RigProjection,
     }
 
-    serde_json::json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "RiffraContracts",
-        "x-riffra-roots": ROOT_TYPES,
-        "$defs": serde_json::Value::Object(sorted),
-    })
-}
+    fn contracts_schema() -> serde_json::Value {
+        let mut generator = SchemaGenerator::default();
+        register_roots(&mut generator);
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use std::path::PathBuf;
+        let definitions = generator.take_definitions(true);
+        let mut sorted = serde_json::Map::new();
+        let mut names: Vec<_> = definitions.keys().cloned().collect();
+        names.sort();
+        for name in names {
+            sorted.insert(name.clone(), definitions[&name].clone());
+        }
+
+        serde_json::json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "RiffraContracts",
+            "x-riffra-roots": ROOT_TYPES,
+            "$defs": serde_json::Value::Object(sorted),
+        })
+    }
 
     fn schema_path() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))

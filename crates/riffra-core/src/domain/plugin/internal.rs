@@ -477,12 +477,6 @@ impl InternalEffectCatalog {
         Self::spec(effect_type).display_name
     }
 
-    /// Returns every registered effect type with its parameter contract.
-    #[cfg(test)]
-    pub(crate) fn specs() -> &'static [InternalEffectSpec] {
-        &Self::catalog().specs
-    }
-
     /// Comma separated list of the registered family names, for parse
     /// diagnostics.
     fn kind_names() -> String {
@@ -1745,6 +1739,12 @@ fn chorus_parameters() -> Vec<InternalParameterSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl InternalEffectCatalog {
+        pub(crate) fn specs() -> &'static [InternalEffectSpec] {
+            &Self::catalog().specs
+        }
+    }
 
     fn parameter_ids(effect_type: InternalEffectType) -> Vec<&'static str> {
         let spec = InternalEffectCatalog::spec(effect_type);

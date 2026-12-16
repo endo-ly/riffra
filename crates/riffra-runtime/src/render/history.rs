@@ -1,4 +1,3 @@
-use crate::asset;
 use riffra_api::output::{
     AudioMeasurements, RenderDeleteResult, RenderExportResult, RenderFileStatus,
     RenderHistoryEntry, RenderKind,
@@ -635,7 +634,7 @@ fn render_file_status(
         .ok()
         .and_then(|path| fs::metadata(path).ok())
         .map(|metadata| metadata.len());
-    let asset_registered = match asset::load(data_root, &asset_id) {
+    let asset_registered = match riffra_host::load(data_root, &asset_id) {
         Ok(asset) => asset.is_some_and(|asset| {
             asset.kind == riffra_core::AssetKind::Audio && asset.content_location == stored_path
         }),
@@ -751,14 +750,14 @@ pub(crate) fn delete_render(
             ));
         }
     }
-    for (reference, asset_id) in crate::recording::referenced_asset_ids(data_root)? {
+    for (reference, asset_id) in riffra_host::recording::referenced_asset_ids(data_root)? {
         if asset_set.contains(asset_id.as_str()) {
             return Err(format!(
                 "render deletion is blocked by {reference} ({asset_id})"
             ));
         }
     }
-    if let Some((dependent, source)) = asset::render_asset_dependents(data_root, &asset_ids)?
+    if let Some((dependent, source)) = riffra_host::render_asset_dependents(data_root, &asset_ids)?
         .into_iter()
         .next()
     {
@@ -782,7 +781,7 @@ pub(crate) fn delete_render(
         let _ = fs::remove_file(&marker_path);
         format!("render directory could not be moved to its deletion area: {error}")
     })?;
-    if let Err(error) = asset::remove_render_assets(data_root, &file_assets) {
+    if let Err(error) = riffra_host::remove_render_assets(data_root, &file_assets) {
         return match fs::rename(&tombstone, &directory) {
             Ok(()) => {
                 let _ = fs::remove_file(&marker_path);
@@ -897,7 +896,7 @@ fn verify_owned_render_directory(
         if !path.is_file() {
             return Err(format!("render WAV is missing: {}", path.display()));
         }
-        let asset = asset::load(data_root, id)?
+        let asset = riffra_host::load(data_root, id)?
             .ok_or_else(|| format!("render Asset is not registered: {id}"))?;
         if asset.kind != riffra_core::AssetKind::Audio || asset.content_location != *stored_path {
             return Err(format!(
@@ -912,7 +911,7 @@ fn verify_owned_render_directory(
         .iter()
         .map(|(_, path)| path.clone())
         .collect::<Vec<_>>();
-    let owners = asset::render_asset_location_owners(data_root, &locations)?;
+    let owners = riffra_host::render_asset_location_owners(data_root, &locations)?;
     if owners.len() != file_assets.len()
         || owners.iter().any(|(id, path)| {
             !file_assets
@@ -1060,7 +1059,7 @@ fn finish_interrupted_render_deletion(
             .file_stem()
             .ok_or_else(|| "render deletion marker has no file name".to_string())?;
         let tombstone = render_root.join(tombstone_name);
-        let registered = asset::registered_render_asset_count(data_root, &marker.asset_ids)?;
+        let registered = riffra_host::registered_render_asset_count(data_root, &marker.asset_ids)?;
         if !tombstone.exists() && original.is_dir() && registered == marker.asset_ids.len() {
             fs::remove_file(&marker_path).map_err(|error| {
                 format!("stale render deletion marker could not be removed: {error}")
@@ -1521,7 +1520,11 @@ mod tests {
         assert_eq!(deleted.deleted_file_count, 2);
         assert!(!Path::new(&render.path).exists());
         assert!(output.is_file());
-        assert!(asset::load(&root, &render.asset_id).unwrap().is_none());
+        assert!(
+            riffra_host::load(&root, &render.asset_id)
+                .unwrap()
+                .is_none()
+        );
         assert!(list_renders(&root).unwrap().is_empty());
         fs::remove_dir_all(root).unwrap();
     }
@@ -1655,7 +1658,7 @@ mod tests {
         let jobs = crate::jobs::JobRegistry::default();
         let child_path = root.join("derived.wav");
         fs::write(&child_path, wav(48_000, 128)).unwrap();
-        let child_id = asset::register_derived(
+        let child_id = riffra_host::register_derived(
             &root,
             std::slice::from_ref(&render.asset_id),
             riffra_core::AssetKind::Audio,
@@ -1697,7 +1700,11 @@ mod tests {
         assert!(recording_error.contains("recording"));
         assert!(recording_error.contains("raw audio"));
         assert!(Path::new(&render.path).is_file());
-        assert!(asset::load(&root, &render.asset_id).unwrap().is_some());
+        assert!(
+            riffra_host::load(&root, &render.asset_id)
+                .unwrap()
+                .is_some()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1741,7 +1748,11 @@ mod tests {
         .unwrap_err();
         assert!(restored.contains("was restored"));
         assert!(directory.is_dir());
-        assert!(asset::load(&root, &render.asset_id).unwrap().is_some());
+        assert!(
+            riffra_host::load(&root, &render.asset_id)
+                .unwrap()
+                .is_some()
+        );
         delete_render(
             &root,
             &store,
@@ -1781,7 +1792,7 @@ mod tests {
             },
         )
         .unwrap();
-        asset::remove_render_assets(
+        riffra_host::remove_render_assets(
             &root,
             &[(second_render.asset_id.clone(), second_render.path.clone())],
         )

@@ -47,7 +47,7 @@ pub(crate) enum SidecarCommand {
     EnableMidiListening,
     DisableMidiListening,
     SetLiveMidiTarget {
-        #[schemars(with = "super::schema::RequiredNullable<TrackId>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<TrackId>")]
         track_id: Option<TrackId>,
     },
     SendTrackMidi {
@@ -59,9 +59,9 @@ pub(crate) enum SidecarCommand {
     },
     SetChannelMix {
         owner: riffra_core::EffectOwner,
-        #[schemars(with = "super::schema::RequiredNullable<f64>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<f64>")]
         gain_db: Option<f64>,
-        #[schemars(with = "super::schema::RequiredNullable<f64>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<f64>")]
         pan: Option<f64>,
     },
     SetSendLevel {
@@ -70,7 +70,7 @@ pub(crate) enum SidecarCommand {
     },
     PreviewAutomationValue {
         target: riffra_core::AutomationTarget,
-        #[schemars(with = "super::schema::RequiredNullable<f64>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<f64>")]
         value: Option<f64>,
         preview_token: u64,
     },
@@ -88,9 +88,9 @@ pub(crate) enum SidecarCommand {
         owner: riffra_core::EffectOwner,
         device_id: DeviceId,
         parameter_index: u32,
-        #[schemars(with = "super::schema::RequiredNullable<f32>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<f32>")]
         value: Option<f32>,
-        #[schemars(with = "super::schema::RequiredNullable<String>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
         display: Option<String>,
         nearest: bool,
     },
@@ -137,7 +137,7 @@ pub(crate) enum SidecarCommand {
         owner: riffra_core::EffectOwner,
         device_id: DeviceId,
         #[schemars(
-            with = "super::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
+            with = "crate::execution::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
         )]
         window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     },
@@ -147,7 +147,7 @@ pub(crate) enum SidecarCommand {
     PreviewSample {
         path: String,
         start_ms: u64,
-        #[schemars(with = "super::schema::RequiredNullable<u64>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<u64>")]
         end_ms: Option<u64>,
         gain: f32,
         #[serde(rename = "loop")]
@@ -163,7 +163,7 @@ pub(crate) enum SidecarCommand {
     OpenPluginAudition {
         path: String,
         #[schemars(
-            with = "super::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
+            with = "crate::execution::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
         )]
         window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     },
@@ -174,7 +174,7 @@ pub(crate) enum SidecarCommand {
     OpenRigEditor {
         device_id: DeviceId,
         #[schemars(
-            with = "super::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
+            with = "crate::execution::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
         )]
         window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     },
@@ -196,14 +196,14 @@ pub(crate) enum SidecarCommand {
     RecoverAudioDevice,
     SetAudioDriver {
         driver: String,
-        #[schemars(with = "super::schema::RequiredNullable<String>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
         input_device: Option<String>,
         input_channel: u32,
-        #[schemars(with = "super::schema::RequiredNullable<String>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
         output_device: Option<String>,
-        #[schemars(with = "super::schema::RequiredNullable<u32>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<u32>")]
         sample_rate: Option<u32>,
-        #[schemars(with = "super::schema::RequiredNullable<u32>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<u32>")]
         buffer_size: Option<u32>,
     },
     StartArrangeRecording {
@@ -306,7 +306,7 @@ impl SidecarCommand {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub(crate) enum OfflineRenderEnvelope {
+pub enum OfflineRenderEnvelope {
     RenderTimelineOffline {
         protocol_version: u32,
         request: OfflineRenderRequest,

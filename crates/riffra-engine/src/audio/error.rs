@@ -12,10 +12,7 @@ pub struct NativeErrorDescriptor {
     pub details: Option<Value>,
 }
 
-pub(crate) fn native_error_protocol(
-    code: ErrorCode,
-    descriptor: NativeErrorDescriptor,
-) -> ProtocolError {
+pub fn native_error_protocol(code: ErrorCode, descriptor: NativeErrorDescriptor) -> ProtocolError {
     ProtocolError::new(code, descriptor.message).with_details(serde_json::json!({
         "domain": "nativeAudio",
         "kind": descriptor.kind,

@@ -1,9 +1,9 @@
-use crate::execution::project_session;
-use crate::instrument::BuiltInInstrumentCatalog;
 use crate::session::adapter::AdapterError;
-use crate::{AudioSupervisor, RuntimeDriver, RuntimeReconciler};
 use riffra_api::output::{ArrangementMutationResult, ArrangementProjectionOutcome};
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{AppCore, CreativeSession};
+use riffra_engine::execution::project_session;
+use riffra_engine::{AudioSupervisor, RuntimeDriver, RuntimeReconciler};
 use riffra_host::ProjectFiles;
 use riffra_host::open_project::{Committed, ProjectCell, ProjectWriter};
 use std::path::Path;
@@ -193,11 +193,13 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
     };
     let outcome = runtime.project_canonical(Arc::new(projected), key);
     let projection = match outcome {
-        crate::runtime::CanonicalProjectionOutcome::Adopted => {
+        riffra_engine::runtime::CanonicalProjectionOutcome::Adopted => {
             ArrangementProjectionOutcome::NotRequired
         }
-        crate::runtime::CanonicalProjectionOutcome::Queued => ArrangementProjectionOutcome::Queued,
-        crate::runtime::CanonicalProjectionOutcome::Failed { status } => {
+        riffra_engine::runtime::CanonicalProjectionOutcome::Queued => {
+            ArrangementProjectionOutcome::Queued
+        }
+        riffra_engine::runtime::CanonicalProjectionOutcome::Failed { status } => {
             let status = *status;
             let message = if status.active_projection_sequence.is_some() {
                 "Audio preparation failed. The previous playback state remains available."

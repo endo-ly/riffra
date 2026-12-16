@@ -1,7 +1,7 @@
 use super::control::{audio_error, command_error};
 use super::*;
-use crate::NativeAudioError;
-use crate::model::RuntimeStartupFinished;
+use riffra_engine::NativeAudioError;
+use riffra_engine::RuntimeStartupFinished;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -82,7 +82,7 @@ impl HostState {
             .lock()
             .map_err(|_| command_error("audio preferences lock was poisoned"))? = effective;
 
-        let access_message = match crate::access_mode_for_driver(
+        let access_message = match riffra_engine::access_mode_for_driver(
             status.driver.as_deref().unwrap_or(&requested.driver),
         ) {
             riffra_api::output::AudioAccessMode::Shared => None,
@@ -169,7 +169,7 @@ impl HostState {
         let project_id = snapshot.project_id.clone();
         self.runtime
             .apply_and_wait(
-                Arc::new(crate::execution::project_session(
+                Arc::new(riffra_engine::execution::project_session(
                     &self.data_root,
                     self.built_in_instruments.as_ref(),
                     &project_id,
@@ -377,7 +377,7 @@ fn native_audio_error(error: NativeAudioError) -> ProtocolError {
         }
         _ => ErrorCode::CommandFailed,
     };
-    crate::audio::native_error_protocol(code, descriptor)
+    riffra_engine::audio::native_error_protocol(code, descriptor)
 }
 
 #[cfg(test)]

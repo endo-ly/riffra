@@ -98,6 +98,11 @@ flowchart TD
     RUN --> CORE["crates/riffra-core"]
     RUN --> CAT["crates/riffra-catalog"]
     RUN --> SCORE["crates/riffra-score"]
+    RUN --> ENG["crates/riffra-engine"]
+    ENG --> API
+    ENG --> CAT
+    ENG --> HOSTC
+    ENG --> CORE
     API --> CORE
     API --> CTRL
     SCORE --> API
@@ -127,9 +132,10 @@ flowchart TD
 | `riffra-host`    | DataRoot の排他所有、Project・版・作業状態・素材の永続化、可搬形式(`.riffra`)、ライブラリ索引、開かれた Project の共有状態セル |
 | `riffra-catalog` | VST3 スキャン結果・プラグイン状態・内蔵音源とユーザー音源の解決カタログ                                                        |
 | `riffra-score`   | Score YAML 言語のコンパイラと双方向変換、song folder の入出力、可視化スナップショットの生成                                    |
+| `riffra-engine`  | 実行グラフ投影、ネイティブサイドカー監督、投影の調整、起動トランザクション                                                     |
 | `riffra-api`     | Control Command 契約(コマンド表・params・output)とクライアント                                                                 |
 | `riffra-control` | Local Host 間の接続基盤(Registry 探索、Pipe / Socket 通信、イベント配信)                                                       |
-| `riffra-runtime` | Control Command の実行、正準コミット、実行グラフ投影、サイドカー・ジョブ監督                                                   |
+| `riffra-runtime` | Control Command の実行、正準コミット、Host の組み立てと合成                                                                    |
 
 ### 3.3 フロントエンドの構造
 

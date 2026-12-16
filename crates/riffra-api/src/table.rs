@@ -216,21 +216,6 @@ macro_rules! control_commands {
             }
         }
 
-        /// Generates a standalone params schema for one Control Command.
-        ///
-        /// Returns `None` for an unknown command.
-        pub fn command_params_schema(name: &str) -> Option<schemars::Schema> {
-            let mut generator = schemars::SchemaGenerator::default();
-            let mut schema = command_params_subschema(name, &mut generator)?;
-            let definitions = generator.take_definitions(false);
-            if !definitions.is_empty() {
-                schema
-                    .ensure_object()
-                    .insert("$defs".into(), serde_json::Value::Object(definitions));
-            }
-            Some(schema)
-        }
-
         /// Returns the names of canonical commands accepted by `session.apply`.
         pub fn batchable_command_names() -> impl Iterator<Item = &'static str> {
             [
@@ -630,6 +615,18 @@ control_commands! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn command_params_schema(name: &str) -> Option<schemars::Schema> {
+        let mut generator = schemars::SchemaGenerator::default();
+        let mut schema = command_params_subschema(name, &mut generator)?;
+        let definitions = generator.take_definitions(false);
+        if !definitions.is_empty() {
+            schema
+                .ensure_object()
+                .insert("$defs".into(), serde_json::Value::Object(definitions));
+        }
+        Some(schema)
+    }
     use serde_json::{Value, json};
 
     fn schema_value(name: &str) -> serde_json::Value {

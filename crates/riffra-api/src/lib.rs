@@ -4,7 +4,7 @@
 //! This module defines requests and results only; executing them is the job
 //! of the Standalone dispatcher and the live Host.
 
-pub mod agent_response;
+mod agent_response;
 pub mod client;
 mod decode;
 pub mod output;
@@ -17,6 +17,5 @@ pub use output::ControlOutput;
 pub use table::{
     CanonicalAccess, CanonicalCommand, CommandExecutor, CommandPolicy, CommandScope,
     ControlCommand, ProjectCommand, RuntimeCommand, batchable_command_names, command_names,
-    command_params_allow_omitted, command_params_schema, command_params_subschema, command_scope,
-    typescript_result_map,
+    command_params_allow_omitted, command_params_subschema, command_scope, typescript_result_map,
 };

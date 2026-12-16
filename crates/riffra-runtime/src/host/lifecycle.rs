@@ -1,6 +1,6 @@
 use super::*;
-use crate::model::RuntimeStartupFinished;
-use crate::runtime::RuntimeReconciler;
+use riffra_engine::RuntimeStartupFinished;
+use riffra_engine::runtime::RuntimeReconciler;
 use std::time::{Duration, Instant};
 
 const SHUTDOWN_STEP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -71,9 +71,10 @@ impl DawHost {
         })?;
         crate::render::clear_audition_cache(&config.data_root);
         let project_store = ProjectStore::new(&config.data_root);
-        let built_in_instruments =
-            crate::instrument::BuiltInInstrumentCatalog::load(&config.built_in_instruments_root)
-                .map_err(HostError::State)?;
+        let built_in_instruments = riffra_catalog::instrument::BuiltInInstrumentCatalog::load(
+            &config.built_in_instruments_root,
+        )
+        .map_err(HostError::State)?;
         let initialized = project_store
             .initialize()
             .map_err(|error| HostError::Session(error.to_string()))?;
@@ -90,7 +91,9 @@ impl DawHost {
                 &config.binaries,
                 preferences.clone(),
                 Arc::clone(&events),
-                Some(crate::audio::crash_breadcrumb_path(&config.data_root)),
+                Some(riffra_engine::audio::crash_breadcrumb_path(
+                    &config.data_root,
+                )),
             )
         };
         let audio = Arc::new(audio);
@@ -500,7 +503,7 @@ mod tests {
         shutdown_thread.join().unwrap();
         assert!(matches!(
             native_wait.join().unwrap(),
-            Err(crate::NativeAudioError::ShuttingDown)
+            Err(riffra_engine::NativeAudioError::ShuttingDown)
         ));
         drop(host);
         let _ = std::fs::remove_dir_all(data_root);

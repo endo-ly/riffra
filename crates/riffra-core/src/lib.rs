@@ -6,7 +6,7 @@
 
 mod app;
 pub mod application;
-pub mod domain;
+mod domain;
 mod errors;
 pub mod ports;
 #[cfg(test)]

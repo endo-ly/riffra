@@ -1,8 +1,8 @@
 //! Standalone Project container commands.
 use super::{DispatchError, DispatchResult, HostDispatcher};
-use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_api::output::{ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore};
 use riffra_api::{ControlOutput, ProjectCommand};
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::application::SessionSettingsPatch;
 use riffra_core::now_ms;
 use riffra_core::{CommitSource, Origin};
@@ -70,7 +70,7 @@ impl HostDispatcher<'_> {
                 });
             }
             ProjectCommand::ProjectImportScore(params) => {
-                let mut imported = crate::score_yaml::import::import(
+                let mut imported = riffra_score::score_yaml::import::import(
                     &params,
                     &self.data_root,
                     &self.built_in_instruments,
@@ -115,7 +115,7 @@ impl HostDispatcher<'_> {
             }
             ProjectCommand::ProjectRebuildScore(params) => {
                 let current = writer.project().core.canonical_state();
-                let rebuilt = crate::score_yaml::import::rebuild(
+                let rebuilt = riffra_score::score_yaml::import::rebuild(
                     &current.session,
                     params.path.as_deref(),
                     &params.bindings,
@@ -153,7 +153,7 @@ impl HostDispatcher<'_> {
                 if params.link && already_linked(&current.session) {
                     return Err(already_linked_error());
                 }
-                let plan = crate::score_yaml::export::plan(
+                let plan = riffra_score::score_yaml::export::plan(
                     &current.session,
                     &params.path,
                     &self.data_root,
@@ -177,7 +177,7 @@ impl HostDispatcher<'_> {
                 }
                 let path = plan.write().map_err(export_error)?;
                 let linked = plan.linked_session(&current.session);
-                let rebuilt = crate::score_yaml::import::link(
+                let rebuilt = riffra_score::score_yaml::import::link(
                     &linked,
                     &path,
                     &self.data_root,
@@ -211,7 +211,7 @@ impl HostDispatcher<'_> {
             }
             ProjectCommand::ProjectScoreWritePluginState(params) => {
                 ControlOutput::ScoreFileWritten(
-                    crate::score_yaml::song_folder::write_plugin_state(
+                    riffra_score::score_yaml::song_folder::write_plugin_state(
                         &canonical.session,
                         &self.data_root,
                         &params,
@@ -220,7 +220,7 @@ impl HostDispatcher<'_> {
                 )
             }
             ProjectCommand::ProjectScoreWriteAudio(params) => ControlOutput::ScoreAudioWritten(
-                crate::score_yaml::song_folder::write_audio(
+                riffra_score::score_yaml::song_folder::write_audio(
                     &canonical.session,
                     &self.data_root,
                     &params,
@@ -260,7 +260,7 @@ impl HostDispatcher<'_> {
         &self,
         writer: &mut ProjectWriter<'_>,
         current: riffra_core::CanonicalState,
-        mut rebuilt: crate::score_yaml::import::ScoreOutcome,
+        mut rebuilt: riffra_score::score_yaml::import::ScoreOutcome,
         action: &str,
     ) -> Result<DispatchResult, DispatchError> {
         let changed = rebuilt.changed;
@@ -437,7 +437,7 @@ pub(crate) fn restore_score(
             Some(&path),
         ));
     }
-    let rebuilt = crate::score_yaml::import::rebuild_from_text(
+    let rebuilt = riffra_score::score_yaml::import::rebuild_from_text(
         &current.session,
         yaml,
         data_root,
@@ -491,12 +491,12 @@ fn already_linked_error() -> DispatchError {
     }
 }
 
-fn export_error(error: crate::score_yaml::export::ExportError) -> DispatchError {
+fn export_error(error: riffra_score::score_yaml::export::ExportError) -> DispatchError {
     DispatchError::invalid_request_with_details(error.message, error.details)
 }
 
 /// Maps a refused or failed Score file write to a command result.
-fn song_file_error(error: crate::score_yaml::song_folder::SongFileError) -> DispatchError {
+fn song_file_error(error: riffra_score::score_yaml::song_folder::SongFileError) -> DispatchError {
     let details = error
         .kind()
         .map(|kind| serde_json::json!({"domain": "score", "kind": kind}));
@@ -728,7 +728,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let plugin = root.join("Drums.vst3");
         std::fs::create_dir_all(&plugin).unwrap();
-        crate::plugins::catalog::save(
+        riffra_catalog::plugins::catalog::save(
             &root,
             &ScanReport {
                 root: root.to_string_lossy().into_owned(),
