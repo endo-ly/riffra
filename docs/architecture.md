@@ -81,7 +81,7 @@ Host は正準状態を誰が所有するかによって 4 つの形態で動作
 
 ## 3. ワークスペース構成と依存方向
 
-コードベースは Cargo workspace(Rust)、npm workspace(TypeScript)、CMake(C++ 音声エンジン)で構成する。依存は上位から下位への一方向とし、下位層をクライアント形態から独立させる。許可するクレート間依存は `scripts/check-crate-deps.mjs` が CI で強制する。
+コードベースは Cargo workspace(Rust)、npm workspace(TypeScript)、CMake(C++ 音声エンジン)で構成する。依存は上位から下位への一方向とし、下位層をクライアント形態から独立させる。
 
 ```mermaid
 flowchart TD
