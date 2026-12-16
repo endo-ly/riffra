@@ -16,8 +16,8 @@ pub use client::{
 };
 pub(crate) use endpoint::new_instance_id;
 pub use endpoint::{
-    EndpointDescriptor, HostIdentity, LocalControlEndpoint, endpoint_path, pipe_name,
-    publish_endpoint, read_endpoint, remove_endpoint_if_matches,
+    EndpointDescriptor, HostIdentity, LocalControlEndpoint, endpoint_path, publish_endpoint,
+    read_endpoint, remove_endpoint_if_matches,
 };
 pub use protocol::{
     CommandResult, ConnectionRole, ControlRequest, ControlResponse, ErrorCode, HelloRequest,

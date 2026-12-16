@@ -4,7 +4,7 @@
 //! This module defines requests and results only; executing them is the job
 //! of the Standalone dispatcher and the live Host.
 
-pub mod agent_response;
+mod agent_response;
 pub mod client;
 mod decode;
 pub mod output;

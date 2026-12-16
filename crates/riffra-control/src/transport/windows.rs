@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn named_pipe_round_trips_and_accepts_reconnect() {
-        let name = crate::pipe_name(&format!(
+        let name = crate::endpoint::pipe_name(&format!(
             "test-{}-{}",
             std::process::id(),
             crate::new_instance_id()
@@ -291,7 +291,7 @@ mod tests {
     fn concurrent_clients_connect_without_retrying() {
         // Arrange
         const CLIENTS: u64 = 8;
-        let name = crate::pipe_name(&format!(
+        let name = crate::endpoint::pipe_name(&format!(
             "test-concurrent-{}-{}",
             std::process::id(),
             crate::new_instance_id()
