@@ -10,6 +10,20 @@
 - **制作・音声基盤**: 専用音声エンジン（C++/JUCE）、60 種の内蔵音源・13 種の内蔵エフェクト・VST3、Group/Return/Sidechain、非破壊 Raw+Processed 録音・Rig を備える
 - **Visual 拡張**: Showcase モード（`Fit`/`16:9`/`9:16`）と `VisualSnapshot`/`VisualTheme` 契約による拡張、`visual.json`＋`master.wav` の映像向け書き出しに対応
 
+### リポジトリの地図
+
+- `apps/` — `desktop`（React UI + Tauri シェル）、`cli`（Standalone / `serve` / `--attach`）、`mcp`（stdio MCP サーバー）
+- `crates/` — Rust Host 群。`riffra-core`（ドメイン・正準状態）、`riffra-host`（永続化・素材）、`riffra-api` / `riffra-control`（命令契約・接続）、`riffra-catalog`（音源・プラグイン）、`riffra-score`（楽譜言語）、`riffra-engine`（実行・音声監督）、`riffra-runtime`（合成ルート）
+- `riffra-runtime/src/` — `host` が合成とライフサイクル、`dispatcher` / `session` が編集実行、`render` / `recording` / `jobs` / `analysis` が制作処理、`control` / `events` / `protocol` が Host 境界
+- `packages/visual-renderer/` — Showcase と動画書き出しで共有する描画クエリ・テーマ
+- `native/audio-engine/` — 実時間音声・オフラインレンダー・VST3 スキャンを担う C++/JUCE 実装
+- `contracts/` — Rust・TypeScript・C++ 間の IPC・実行グラフ・スキーマ契約とコード生成
+- `scripts/` — CI チェック（`check-crate-deps.mjs` 等）、型・契約生成、開発・リリース補助
+- `docs/` — 確定した全体仕様（`architecture.md` 起点）。`design/` — 領域別の設計メモ
+- Rust のクレート層は `riffra-core` / `riffra-control` を最下層とし、`riffra-runtime` が composition root。許可依存の正本は `scripts/check-crate-deps.mjs`
+- フロントエンドは `app` → `features` → `session` → `native` → `model` の片方向依存で、`shared` は `model` のみに依存する
+- 詳細は `docs/architecture.md`を参照する
+
 ### 開発・検証コマンド
 
 検証対象が明確な場合は、対象ファイルまたは対象crateを指定して範囲を絞る。
