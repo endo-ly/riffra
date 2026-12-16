@@ -6,9 +6,9 @@
 //   riffra-core, riffra-control        leaves: domain types / host protocol
 //   riffra-api                         -> control, core (the command contract)
 //   riffra-host                        -> core
-//   riffra-catalog                     -> api, control, core, host
+//   riffra-catalog                     -> api, core, host
 //   riffra-score                       -> api, catalog, core, host
-//   riffra-engine                      -> api, catalog, control, core, host
+//   riffra-engine                      -> api, catalog, core, host
 //   riffra-runtime (composition root)  -> api, catalog, control, core, engine, host, score
 //   apps                               -> runtime/api as needed
 //
@@ -26,12 +26,9 @@ const ALLOWED = new Map([
   ['riffra-control', []],
   ['riffra-host', ['riffra-core']],
   ['riffra-api', ['riffra-control', 'riffra-core']],
-  ['riffra-catalog', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-host']],
+  ['riffra-catalog', ['riffra-api', 'riffra-core', 'riffra-host']],
   ['riffra-score', ['riffra-api', 'riffra-catalog', 'riffra-core', 'riffra-host']],
-  [
-    'riffra-engine',
-    ['riffra-api', 'riffra-catalog', 'riffra-control', 'riffra-core', 'riffra-host'],
-  ],
+  ['riffra-engine', ['riffra-api', 'riffra-catalog', 'riffra-core', 'riffra-host']],
   [
     'riffra-runtime',
     [
@@ -44,7 +41,7 @@ const ALLOWED = new Map([
       'riffra-score',
     ],
   ],
-  ['riffra-cli', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime', 'riffra-score']],
+  ['riffra-cli', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime']],
   ['riffra-mcp', ['riffra-api', 'riffra-control']],
   ['riffra-desktop', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime']],
 ]);

@@ -671,11 +671,10 @@ pub(crate) fn delete_render(
     project_store: &riffra_host::ProjectStore,
     active_project_id: &str,
     active_session: &CreativeSession,
-    jobs: &crate::jobs::JobRegistry,
+    active_jobs: impl FnOnce(&str) -> Result<Vec<String>, String>,
     render_id: &str,
 ) -> Result<RenderDeleteResult, String> {
-    let _render_access = jobs.lock_render_access()?;
-    let active_jobs = jobs.render_deletion_blockers(render_id)?;
+    let active_jobs = active_jobs(render_id)?;
     if !active_jobs.is_empty() {
         return Err(format!(
             "render deletion is blocked by active jobs: {}",
@@ -1481,7 +1480,7 @@ mod tests {
                 &store,
                 &project.project_id,
                 &CreativeSession::new(1),
-                &jobs,
+                |render_id| jobs.render_deletion_blockers(render_id),
                 &render_id,
             )
             .unwrap_err();
@@ -1513,7 +1512,7 @@ mod tests {
             &riffra_host::ProjectStore::new(&root),
             &project.project_id,
             &project.loaded.head,
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         )
         .unwrap();
@@ -1574,7 +1573,7 @@ mod tests {
             &store,
             &project.project_id,
             &CreativeSession::new(41),
-            &active_jobs,
+            |render_id| active_jobs.render_deletion_blockers(render_id),
             &render_id,
         )
         .unwrap_err();
@@ -1584,7 +1583,7 @@ mod tests {
             &store,
             &project.project_id,
             &referenced,
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         )
         .unwrap_err();
@@ -1603,7 +1602,7 @@ mod tests {
             &store,
             &project.project_id,
             &CreativeSession::new(42),
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         )
         .unwrap_err();
@@ -1629,7 +1628,7 @@ mod tests {
             &store,
             &project.project_id,
             &CreativeSession::new(42),
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         );
 
@@ -1673,7 +1672,7 @@ mod tests {
             &store,
             &project.project_id,
             &CreativeSession::new(52),
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         )
         .unwrap_err();
@@ -1693,7 +1692,7 @@ mod tests {
             &store,
             &project.project_id,
             &CreativeSession::new(52),
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         )
         .unwrap_err();
@@ -1742,7 +1741,7 @@ mod tests {
             &store,
             &project.project_id,
             &session,
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         )
         .unwrap_err();
@@ -1758,7 +1757,7 @@ mod tests {
             &store,
             &project.project_id,
             &session,
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         )
         .unwrap();
@@ -1802,7 +1801,7 @@ mod tests {
             &store,
             &project.project_id,
             &session,
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &second_id,
         )
         .unwrap();

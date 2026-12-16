@@ -8,11 +8,13 @@ mod analysis;
 mod asset;
 mod control;
 mod dispatcher;
+mod events;
 mod host;
 mod jobs;
 mod library;
 mod missing;
 mod projects;
+mod protocol;
 mod recording;
 mod render;
 mod session;
@@ -21,9 +23,19 @@ pub(crate) mod test_support;
 
 pub use dispatcher::Dispatcher;
 pub use host::{DawHost, HostConfig, HostError};
+
+/// Returns the requested Score YAML specification topic.
+pub fn score_spec(
+    topic: Option<riffra_api::params::ScoreSpecTopic>,
+) -> riffra_api::output::ScoreSpec {
+    riffra_score::score::spec::get(topic)
+}
+
+pub(crate) use events::HostEventSubscription;
+pub use events::host_event_to_control_frame;
+pub(crate) use riffra_engine::SharedHostEventSink;
 pub use riffra_engine::{
     AudioMeterFrame, HostEvent, HostEventSink, NoopHostEventSink, RecordingFinalized,
     RecordingPhase, RuntimeBinaries, RuntimeRestarted, RuntimeStartupFinished, TrackAudioMeter,
     TransportState, TransportStatus,
 };
-pub(crate) use riffra_engine::{HostEventSubscription, SharedHostEventSink};

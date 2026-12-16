@@ -2,6 +2,7 @@ use super::control::{audio_error, command_error};
 use super::*;
 use riffra_engine::NativeAudioError;
 use riffra_engine::RuntimeStartupFinished;
+use riffra_engine::audio::AudioSupervisor;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -377,7 +378,34 @@ fn native_audio_error(error: NativeAudioError) -> ProtocolError {
         }
         _ => ErrorCode::CommandFailed,
     };
-    riffra_engine::audio::native_error_protocol(code, descriptor)
+    crate::protocol::native_error_protocol(code, descriptor)
+}
+
+impl crate::dispatcher::LiveDeviceInspector for AudioSupervisor {
+    fn inspect_device(
+        &self,
+        owner: &riffra_core::EffectOwner,
+        device_id: &riffra_core::DeviceId,
+    ) -> Result<riffra_api::output::DeviceInspection, String> {
+        AudioSupervisor::inspect_device(self, owner, device_id).map_err(|error| error.to_string())
+    }
+
+    fn device_parameter_value_for_text(
+        &self,
+        owner: &riffra_core::EffectOwner,
+        device_id: &riffra_core::DeviceId,
+        parameter_id: &str,
+        display: &str,
+    ) -> Result<f64, String> {
+        AudioSupervisor::device_parameter_value_for_text(
+            self,
+            owner,
+            device_id,
+            parameter_id,
+            display,
+        )
+        .map_err(|error| error.to_string())
+    }
 }
 
 #[cfg(test)]

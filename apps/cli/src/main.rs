@@ -181,7 +181,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         && !interactive
         && host_id.is_none()
     {
-        let spec = riffra_score::score::spec::get(args.topic.map(Into::into));
+        let spec = riffra_runtime::score_spec(args.topic.map(Into::into));
         serde_json::to_writer_pretty(io::stdout().lock(), &spec)
             .map_err(|error| format!("Score spec could not be encoded: {error}"))?;
         println!();

@@ -8,7 +8,6 @@ rust-version = "1.88"
 
 [dependencies]
 riffra-api = { path = "../riffra-api" }
-riffra-control = { path = "../riffra-control" }
 riffra-core = { path = "../riffra-core" }
 riffra-host = { path = "../riffra-host" }
 base64 = "0.22"

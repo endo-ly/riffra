@@ -1271,7 +1271,8 @@ impl HostState {
                 let plugin =
                     riffra_catalog::plugins::validated_entry_at_path(&self.data_root, &plugin_path)
                         .map_err(command_error)?;
-                riffra_catalog::plugins::validate_plugin_state(&params.state, &plugin)?;
+                riffra_catalog::plugins::validate_plugin_state(&params.state, &plugin)
+                    .map_err(crate::protocol::plugin_state_error)?;
                 self.wait_for_device_projection(current)?;
                 let previous_state = self
                     .audio
@@ -1288,27 +1289,31 @@ impl HostState {
             }
             RuntimeCommand::PluginStateInspect(params) => {
                 let state = self.live_plugin_state(current, &params.owner, &params.device_id)?;
-                ControlOutput::PluginStateInspection(state_document::inspect(
-                    state.state_data.as_deref(),
-                )?)
+                ControlOutput::PluginStateInspection(
+                    state_document::inspect(state.state_data.as_deref())
+                        .map_err(crate::protocol::plugin_state_document_error)?,
+                )
             }
             RuntimeCommand::PluginStateRead(params) => {
                 let state = self.live_plugin_state(current, &params.owner, &params.device_id)?;
-                ControlOutput::PluginStateRead(state_document::read(
-                    state.state_data.as_deref(),
-                    params.path.as_deref().unwrap_or_default(),
-                    params.xml_path.as_deref(),
-                )?)
+                ControlOutput::PluginStateRead(
+                    state_document::read(
+                        state.state_data.as_deref(),
+                        params.path.as_deref().unwrap_or_default(),
+                        params.xml_path.as_deref(),
+                    )
+                    .map_err(crate::protocol::plugin_state_document_error)?,
+                )
             }
             RuntimeCommand::PluginStatePatch(params) => {
                 let mut state =
                     self.live_plugin_state(current, &params.owner, &params.device_id)?;
                 let previous_state = plugin_state_value(&state);
                 state.parameter_values.clear();
-                state.state_data = Some(state_document::patch(
-                    state.state_data.as_deref(),
-                    &params.operations,
-                )?);
+                state.state_data = Some(
+                    state_document::patch(state.state_data.as_deref(), &params.operations)
+                        .map_err(crate::protocol::plugin_state_document_error)?,
+                );
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
                 return self.replace_plugin_state(
@@ -1473,17 +1478,20 @@ impl HostState {
             RuntimeCommand::RenderList(_) => ControlOutput::RenderList(
                 render::list_renders(&self.data_root).map_err(command_error)?,
             ),
-            RuntimeCommand::RenderDelete(params) => ControlOutput::RenderDelete(
-                render::delete_render(
-                    &self.data_root,
-                    &self.project_store,
-                    &current.project_id,
-                    &current.session,
-                    &self.jobs,
-                    &params.render_id,
+            RuntimeCommand::RenderDelete(params) => {
+                let _render_access = self.jobs.lock_render_access().map_err(command_error)?;
+                ControlOutput::RenderDelete(
+                    render::delete_render(
+                        &self.data_root,
+                        &self.project_store,
+                        &current.project_id,
+                        &current.session,
+                        |render_id| self.jobs.render_deletion_blockers(render_id),
+                        &params.render_id,
+                    )
+                    .map_err(command_error)?,
                 )
-                .map_err(command_error)?,
-            ),
+            }
             RuntimeCommand::JobGet(params) => ControlOutput::Job(
                 self.jobs
                     .status(&params.id)
@@ -2114,7 +2122,7 @@ pub(super) fn runtime_error(error: RuntimeError) -> ProtocolError {
                 }
                 _ => ErrorCode::CommandFailed,
             };
-            riffra_engine::audio::native_error_protocol(
+            crate::protocol::native_error_protocol(
                 code,
                 riffra_engine::audio::NativeErrorDescriptor {
                     kind,
@@ -2184,7 +2192,7 @@ pub(super) fn runtime_error(error: RuntimeError) -> ProtocolError {
 }
 
 pub(super) fn audio_error(error: riffra_engine::NativeAudioError) -> ProtocolError {
-    error.protocol_error()
+    crate::protocol::native_audio_error(&error)
 }
 
 /// Returns the plugin path of a device that holds a resident plugin instance.

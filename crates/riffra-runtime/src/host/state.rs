@@ -1,4 +1,5 @@
 use super::HostError;
+use crate::events::{HostEventHub, HostEventSubscription};
 use crate::jobs::JobRegistry;
 use crate::projects;
 use crate::render;
@@ -8,9 +9,9 @@ use riffra_control::HostIdentity;
 use riffra_core::CanonicalState;
 use riffra_engine::AudioPreferences;
 use riffra_engine::RuntimeBinaries;
+use riffra_engine::SharedHostEventSink;
 use riffra_engine::audio::AudioSupervisor;
 use riffra_engine::runtime::RuntimeReconciler;
-use riffra_engine::{HostEventHub, HostEventSubscription, SharedHostEventSink};
 use riffra_host::{DataRootLease, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};

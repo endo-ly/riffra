@@ -2104,7 +2104,7 @@ pub(super) mod tests {
             &store,
             &project.project_id,
             &project.loaded.head,
-            &jobs,
+            |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         )
         .unwrap();

@@ -23,6 +23,7 @@ mod device;
 mod instrument;
 mod music;
 pub(crate) mod project;
+mod scratch;
 mod session;
 mod track;
 
@@ -31,6 +32,24 @@ pub(crate) use device::{
     internal_effect_device, internal_effect_inspection, internal_effect_parameters,
     internal_parameter_at, internal_parameter_display,
 };
+pub(crate) use scratch::ScratchStorage;
+
+/// Device inspection supplied by the live native audio runtime.
+pub(crate) trait LiveDeviceInspector {
+    fn inspect_device(
+        &self,
+        owner: &riffra_core::EffectOwner,
+        device_id: &riffra_core::DeviceId,
+    ) -> Result<riffra_api::output::DeviceInspection, String>;
+
+    fn device_parameter_value_for_text(
+        &self,
+        owner: &riffra_core::EffectOwner,
+        device_id: &riffra_core::DeviceId,
+        parameter_id: &str,
+        display: &str,
+    ) -> Result<f64, String>;
+}
 
 /// Returns whether a read command holds the Project writer while it runs, because
 /// it writes outside canonical state or reads the Project's revision files.
@@ -259,7 +278,7 @@ pub struct HostDispatcher<'a> {
     built_in_instruments: Arc<BuiltInInstrumentCatalog>,
     showcase_resources_root: PathBuf,
     validate_plugin_roles: bool,
-    audio: Option<&'a riffra_engine::audio::AudioSupervisor>,
+    audio: Option<&'a dyn LiveDeviceInspector>,
     sidechain_capability_override: Option<riffra_api::output::DeviceSidechainCapability>,
 }
 
@@ -325,7 +344,7 @@ impl HostDispatcher<'static> {
 }
 
 impl<'a> HostDispatcher<'a> {
-    pub(crate) fn with_audio(mut self, audio: &'a riffra_engine::audio::AudioSupervisor) -> Self {
+    pub(crate) fn with_audio(mut self, audio: &'a dyn LiveDeviceInspector) -> Self {
         self.audio = Some(audio);
         self
     }

@@ -12,7 +12,6 @@ test-support = []
 [dependencies]
 riffra-api = { path = "../riffra-api" }
 riffra-catalog = { path = "../riffra-catalog" }
-riffra-control = { path = "../riffra-control" }
 riffra-core = { path = "../riffra-core" }
 riffra-host = { path = "../riffra-host" }
 schemars = "1.2"
