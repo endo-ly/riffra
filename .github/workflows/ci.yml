@@ -45,11 +45,10 @@ jobs:
               - '!apps/desktop/src-tauri/**'
               - 'packages/**'
               - 'scripts/**'
-              - 'scripts/lib/**'
-              - 'scripts/verify/**'
             rust:
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'package.json'
               - 'crates/**'
               - 'apps/cli/**'
               - 'apps/mcp/**'
@@ -59,11 +58,8 @@ jobs:
             tauri:
               - 'Cargo.toml'
               - 'Cargo.lock'
-              - 'crates/riffra-api/**'
-              - 'crates/riffra-control/**'
-              - 'crates/riffra-core/**'
-              - 'crates/riffra-engine/**'
-              - 'crates/riffra-runtime/**'
+              - 'package.json'
+              - 'crates/**'
               - 'apps/desktop/src-tauri/**'
               - 'scripts/lib/**'
               - 'scripts/gen/types.mjs'
@@ -72,7 +68,10 @@ jobs:
             native-cpp:
               - 'native/audio-engine/**'
               - 'contracts/**'
-              - 'crates/riffra-engine/**'
+              - 'package.json'
+              - 'crates/riffra-engine/src/execution/schema.rs'
+              - 'crates/riffra-engine/src/execution/contract.rs'
+              - 'crates/riffra-engine/src/audio/wire/**'
               - 'scripts/lib/**'
               - 'scripts/gen/contracts.mjs'
               - 'scripts/verify/**'
@@ -224,11 +223,11 @@ jobs:
 
       - name: Check clang-format (PR)
         if: github.event_name == 'pull_request'
-        run: node scripts/verify/cpp-format.mjs --base ${{ github.event.pull_request.base.sha }}
+        run: npm run verify:cpp:format -- --base ${{ github.event.pull_request.base.sha }}
 
       - name: Check clang-format
         if: github.event_name != 'pull_request'
-        run: node scripts/verify/cpp-format.mjs
+        run: npm run verify:cpp:format
 
       # ThreadSanitizer cannot map its shadow memory with the runner's default
       # address-space randomization. Clang's runtime also intercepts the

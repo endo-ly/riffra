@@ -16,7 +16,8 @@
 // tables here in the same change.
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { REPO_ROOT } from '../lib/exec.mjs';
 
 const root = REPO_ROOT;
@@ -50,69 +51,81 @@ const ALLOWED = new Map([
 // a live host through riffra-api; only its integration test embeds a host.
 const ALLOWED_DEV = new Map([['riffra-mcp', ['riffra-runtime']]]);
 
-const metadata = JSON.parse(
-  execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
-    cwd: root,
-    encoding: 'utf8',
-  }),
-);
-
-const workspaceIds = new Set(metadata.workspace_members);
-const packages = metadata.packages.filter((pkg) => workspaceIds.has(pkg.id));
-const errors = [];
-
-for (const pkg of packages) {
-  if (!ALLOWED.has(pkg.name)) {
-    errors.push(
-      `${pkg.name}: workspace crate is missing from the allowed table in scripts/verify/crate-deps.mjs`,
-    );
-  }
-}
-for (const name of ALLOWED.keys()) {
-  if (!packages.some((pkg) => pkg.name === name)) {
-    errors.push(`${name}: in the allowed table but not a workspace crate; remove the entry`);
-  }
-}
-
-for (const pkg of packages) {
-  const allowed = new Set(ALLOWED.get(pkg.name) ?? []);
-  const allowedDev = new Set([...allowed, ...(ALLOWED_DEV.get(pkg.name) ?? [])]);
-  for (const dep of pkg.dependencies) {
-    if (!dep.name.startsWith('riffra-')) continue;
-    const permitted = dep.kind === 'dev' ? allowedDev : allowed;
-    if (!permitted.has(dep.name)) {
-      errors.push(
-        `${pkg.name} -> ${dep.name} (${dep.kind ?? 'normal'}): dependency is not in the allowed layer table`,
-      );
-    }
-  }
-}
-
-// Inside riffra-runtime, the dispatcher is a lower module than the live host:
-// it must not reference crate::host. The host may depend on the dispatcher
-// (borrowed dispatch), never the other way around. Shared project state lives
-// in riffra-host (open_project) for exactly this reason.
 function rustFiles(dir) {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
     return statSync(path).isDirectory() ? rustFiles(path) : path.endsWith('.rs') ? [path] : [];
   });
 }
-const dispatcherDir = join(root, 'crates/riffra-runtime/src/dispatcher');
-for (const file of rustFiles(dispatcherDir)) {
-  const lines = readFileSync(file, 'utf8').split('\n');
-  lines.forEach((line, index) => {
-    if (!line.trimStart().startsWith('//') && line.includes('crate::host::')) {
+
+export function verifyCrateDeps() {
+  const metadata = JSON.parse(
+    execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
+      cwd: root,
+      encoding: 'utf8',
+    }),
+  );
+
+  const workspaceIds = new Set(metadata.workspace_members);
+  const packages = metadata.packages.filter((pkg) => workspaceIds.has(pkg.id));
+  const errors = [];
+
+  for (const pkg of packages) {
+    if (!ALLOWED.has(pkg.name)) {
       errors.push(
-        `${file.slice(root.length + 1)}:${index + 1}: dispatcher must not reference crate::host (use riffra_host::open_project)`,
+        `${pkg.name}: workspace crate is missing from the allowed table in scripts/verify/crate-deps.mjs`,
       );
     }
-  });
+  }
+  for (const name of ALLOWED.keys()) {
+    if (!packages.some((pkg) => pkg.name === name)) {
+      errors.push(`${name}: in the allowed table but not a workspace crate; remove the entry`);
+    }
+  }
+
+  for (const pkg of packages) {
+    const allowed = new Set(ALLOWED.get(pkg.name) ?? []);
+    const allowedDev = new Set([...allowed, ...(ALLOWED_DEV.get(pkg.name) ?? [])]);
+    for (const dep of pkg.dependencies) {
+      if (!dep.name.startsWith('riffra-')) continue;
+      const permitted = dep.kind === 'dev' ? allowedDev : allowed;
+      if (!permitted.has(dep.name)) {
+        errors.push(
+          `${pkg.name} -> ${dep.name} (${dep.kind ?? 'normal'}): dependency is not in the allowed layer table`,
+        );
+      }
+    }
+  }
+
+  // Inside riffra-runtime, the dispatcher is a lower module than the live host:
+  // it must not reference crate::host. The host may depend on the dispatcher
+  // (borrowed dispatch), never the other way around. Shared project state lives
+  // in riffra-host (open_project) for exactly this reason.
+  const dispatcherDir = join(root, 'crates/riffra-runtime/src/dispatcher');
+  for (const file of rustFiles(dispatcherDir)) {
+    const lines = readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, index) => {
+      if (!line.trimStart().startsWith('//') && line.includes('crate::host::')) {
+        errors.push(
+          `${file.slice(root.length + 1)}:${index + 1}: dispatcher must not reference crate::host (use riffra_host::open_project)`,
+        );
+      }
+    });
+  }
+
+  if (errors.length > 0) {
+    throw new Error(
+      `Crate dependency layers violated:\n${errors.map((error) => `  ${error}`).join('\n')}`,
+    );
+  }
+  console.log(`Crate dependency layers OK (${packages.length} workspace crates).`);
 }
 
-if (errors.length > 0) {
-  console.error('Crate dependency layers violated:');
-  for (const error of errors) console.error(`  ${error}`);
-  process.exit(1);
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    verifyCrateDeps();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 }
-console.log(`Crate dependency layers OK (${packages.length} workspace crates).`);

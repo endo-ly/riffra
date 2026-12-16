@@ -1,4 +1,6 @@
-import { TAURI_EMPTY_BUNDLE_CONFIG, npmCommand, run, runStep, tryRun } from '../lib/exec.mjs';
+import { npmCommand, run, runStep, tauriEnv, tryRun } from '../lib/exec.mjs';
+import { verifyCrateDeps } from './crate-deps.mjs';
+import { parseCppFormatArgs, verifyCppFormat } from './cpp-format.mjs';
 
 const npm = npmCommand();
 
@@ -28,9 +30,7 @@ function verifyRust() {
   runStep('cargo fmt', () => {
     run('cargo', ['fmt', '--all', '--check']);
   });
-  runStep('Check crate dependencies', () => {
-    run(process.execPath, ['scripts/verify/crate-deps.mjs']);
-  });
+  runStep('Check crate dependencies', verifyCrateDeps);
   runStep('cargo machete', runCargoMachete);
   runStep('cargo clippy (workspace)', () => {
     run('cargo', [
@@ -59,7 +59,7 @@ function verifyRust() {
 }
 
 function verifyTauri() {
-  const env = { TAURI_CONFIG: TAURI_EMPTY_BUNDLE_CONFIG };
+  const env = tauriEnv();
   runStep('cargo clippy (Tauri)', () => {
     run(
       'cargo',
@@ -76,7 +76,18 @@ function verifyTauri() {
     );
   });
   runStep('cargo test (Tauri)', () => {
-    run('cargo', ['test', '--manifest-path', 'apps/desktop/src-tauri/Cargo.toml'], { env });
+    run(
+      'cargo',
+      [
+        'test',
+        '--manifest-path',
+        'apps/desktop/src-tauri/Cargo.toml',
+        '--',
+        '--skip',
+        'export_types',
+      ],
+      { env },
+    );
   });
   runStep('Check generated types', () => {
     run(process.execPath, ['scripts/gen/types.mjs', '--check'], { env });
@@ -122,16 +133,24 @@ function verifyFast() {
   runStep('cargo fmt', () => {
     run('cargo', ['fmt', '--all', '--check']);
   });
-  runStep('Check crate dependencies', () => {
-    run(process.execPath, ['scripts/verify/crate-deps.mjs']);
-  });
+  runStep('Check crate dependencies', verifyCrateDeps);
   runStep('cargo machete', runCargoMachete);
 }
 
+function verifyCppFormatOnly(args) {
+  let base;
+  try {
+    base = parseCppFormatArgs(args);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    console.error(USAGE);
+    process.exit(1);
+  }
+  runStep('Check clang-format', () => verifyCppFormat(base));
+}
+
 function verifyCpp() {
-  runStep('Check clang-format', () => {
-    run(process.execPath, ['scripts/verify/cpp-format.mjs']);
-  });
+  verifyCppFormatOnly([]);
   runStep('Build and test native audio engine', () => {
     if (process.platform === 'win32') {
       run('powershell.exe', [
@@ -158,6 +177,7 @@ Commands:
   tauri       cargo clippy, cargo test, generated types check
   contracts   Verify contract schemas and C++ codecs
   cpp         clang-format check and native audio engine build/test
+  cpp-format  clang-format check only (--base <ref>)
   all         contracts, rust, tauri, node`;
 
 function main() {
@@ -210,6 +230,9 @@ function main() {
         process.exit(1);
       }
       verifyCpp();
+      break;
+    case 'cpp-format':
+      verifyCppFormatOnly(args);
       break;
     case 'all':
       if (args.length > 0) {

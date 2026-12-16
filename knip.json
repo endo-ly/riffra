@@ -4,7 +4,6 @@
     "packages/visual-renderer/src/**/*.ts",
     "scripts/**/*.mjs"
   ],
-  "entry": ["scripts/verify/crate-deps.mjs"],
   "ignore": ["apps/desktop/src/model/generated/**", "packages/visual-renderer/src/generated/**"],
   "vitest": true
 }

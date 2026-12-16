@@ -1,13 +1,12 @@
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { REPO_ROOT, TAURI_EMPTY_BUNDLE_CONFIG, run, runStep, tryRun } from '../lib/exec.mjs';
+import { REPO_ROOT, run, runStep, tauriEnv, tryRun } from '../lib/exec.mjs';
 
 const check = process.argv.includes('--check');
 const desktopDir = join(REPO_ROOT, 'apps/desktop/src/model/generated');
 const visualDir = join(REPO_ROOT, 'packages/visual-renderer/src/generated');
 
 runStep('Generate TypeScript types', () => {
-  const env = process.env.TAURI_CONFIG ? {} : { TAURI_CONFIG: TAURI_EMPTY_BUNDLE_CONFIG };
   run(
     'cargo',
     [
@@ -20,7 +19,7 @@ runStep('Generate TypeScript types', () => {
       '--',
       '--exact',
     ],
-    { env },
+    { env: tauriEnv() },
   );
 });
 
@@ -63,14 +62,6 @@ runStep('Rebuild generated type barrels', () => {
 if (check) {
   runStep('Check generated types are up to date', () => {
     const paths = ['apps/desktop/src/model/generated', 'packages/visual-renderer/src/generated'];
-    const diff = tryRun('git', ['diff', '--exit-code', '--', ...paths], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    if (diff.error) throw diff.error;
-    if (diff.status !== 0 && diff.status !== 1) {
-      throw new Error(`git diff exited with status ${diff.status ?? 'unknown'}`);
-    }
     const status = tryRun('git', ['status', '--porcelain', '--', ...paths], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -79,7 +70,17 @@ if (check) {
     if (status.status !== 0) {
       throw new Error(`git status exited with status ${status.status ?? 'unknown'}`);
     }
-    if (diff.status === 1 || status.stdout.trim() !== '') {
+    if (status.stdout.trim() !== '') {
+      const diffStat = tryRun('git', ['diff', '--stat', '--', ...paths], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      if (diffStat.error) throw diffStat.error;
+      if (diffStat.status !== 0) {
+        throw new Error(`git diff exited with status ${diffStat.status ?? 'unknown'}`);
+      }
+      console.error(status.stdout.trimEnd());
+      if (diffStat.stdout.trim() !== '') console.error(diffStat.stdout.trimEnd());
       throw new Error(
         'Generated TypeScript types are out of date. Run `npm run gen:types` to regenerate them.',
       );

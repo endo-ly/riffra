@@ -1,12 +1,27 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { run, tryRun } from '../lib/exec.mjs';
 
-function parseBase() {
-  const args = process.argv.slice(2);
-  const index = args.indexOf('--base');
-  if (index === -1) return undefined;
-  const base = args[index + 1];
-  if (!base || base.startsWith('--')) {
-    throw new Error('--base requires a git ref.');
+export function parseCppFormatArgs(args) {
+  let base;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--base') {
+      const value = args[index + 1];
+      if (!value || value.startsWith('--')) {
+        throw new Error('--base requires a git ref.');
+      }
+      base = value;
+      index += 1;
+    } else if (arg.startsWith('--base=')) {
+      const value = arg.slice('--base='.length);
+      if (!value) {
+        throw new Error('--base requires a git ref.');
+      }
+      base = value;
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
   }
   return base;
 }
@@ -28,15 +43,21 @@ function listFiles(base) {
     .filter((file) => /\.(c|cc|cpp|cxx|h|hh|hpp|hxx|mm|m)$/.test(file));
 }
 
-try {
-  const files = listFiles(parseBase());
+export function verifyCppFormat(base) {
+  const files = listFiles(base);
   if (files.length === 0) {
     console.log('No C/C++ source files to check.');
   } else {
     console.log(`Checking clang-format for ${files.length} C/C++ files.`);
     run('clang-format', ['--style=file', '--dry-run', '--Werror', ...files]);
   }
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    verifyCppFormat(parseCppFormatArgs(process.argv.slice(2)));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 }

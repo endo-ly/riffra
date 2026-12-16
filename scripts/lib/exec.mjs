@@ -9,6 +9,10 @@ export function npmCommand() {
   return process.platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
+export function tauriEnv() {
+  return process.env.TAURI_CONFIG ? {} : { TAURI_CONFIG: TAURI_EMPTY_BUNDLE_CONFIG };
+}
+
 export function tryRun(command, args, options = {}) {
   const { env, ...rest } = options;
   const isWindowsScript = process.platform === 'win32' && /\.cmd$/i.test(command);
