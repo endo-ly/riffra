@@ -18,7 +18,7 @@
 native/audio-engine/
 ├── CMakeLists.txt
 ├── build.ps1 / build.sh
-├── .clang-format / .clang-tidy / tsan.supp
+├── .clang-format / tsan.supp
 ├── README.md
 ├── src/          製品コード（3章）
 ├── sidecars/     3つのサイドカーの main（4章）

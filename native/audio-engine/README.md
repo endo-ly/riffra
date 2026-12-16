@@ -71,7 +71,7 @@ stdin (JSON Lines)
 native/audio-engine/
 ├── CMakeLists.txt
 ├── build.ps1 / build.sh
-├── .clang-format / .clang-tidy / tsan.supp
+├── .clang-format / tsan.supp
 ├── README.md
 ├── src/          製品コード（下表）
 ├── sidecars/     3つのサイドカーの main
@@ -219,4 +219,4 @@ cmake --build native/audio-engine/build --config Debug --parallel
 ctest --test-dir native/audio-engine/build -C Debug --output-on-failure
 ```
 
-C++ の整形は `clang-format`、静的解析は `.clang-tidy` に従う。変更時の互換条件（命令・応答・安全チェーンの数値・テレメトリ周期・ライフサイクルの上限時間など）を崩す変更はしない。
+C++ の整形は `clang-format` に従う。変更時の互換条件（命令・応答・安全チェーンの数値・テレメトリ周期・ライフサイクルの上限時間など）を崩す変更はしない。

@@ -16,10 +16,10 @@
 // tables here in the same change.
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { REPO_ROOT } from '../lib/exec.mjs';
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const root = REPO_ROOT;
 
 const ALLOWED = new Map([
   ['riffra-core', []],
@@ -64,7 +64,7 @@ const errors = [];
 for (const pkg of packages) {
   if (!ALLOWED.has(pkg.name)) {
     errors.push(
-      `${pkg.name}: workspace crate is missing from the allowed table in scripts/check-crate-deps.mjs`,
+      `${pkg.name}: workspace crate is missing from the allowed table in scripts/verify/crate-deps.mjs`,
     );
   }
 }
