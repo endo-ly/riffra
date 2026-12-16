@@ -223,11 +223,11 @@ jobs:
 
       - name: Check clang-format (PR)
         if: github.event_name == 'pull_request'
-        run: npm run verify:cpp:format -- --base ${{ github.event.pull_request.base.sha }}
+        run: npm run verify:cpp -- --format-only --base ${{ github.event.pull_request.base.sha }}
 
       - name: Check clang-format
         if: github.event_name != 'pull_request'
-        run: npm run verify:cpp:format
+        run: npm run verify:cpp -- --format-only
 
       # ThreadSanitizer cannot map its shadow memory with the runner's default
       # address-space randomization. Clang's runtime also intercepts the

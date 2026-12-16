@@ -137,20 +137,26 @@ function verifyFast() {
   runStep('cargo machete', runCargoMachete);
 }
 
-function verifyCppFormatOnly(args) {
+function verifyCpp(args) {
+  let formatOnly = false;
+  const formatArgs = [];
+  for (const arg of args) {
+    if (arg === '--format-only') formatOnly = true;
+    else formatArgs.push(arg);
+  }
   let base;
   try {
-    base = parseCppFormatArgs(args);
+    base = parseCppFormatArgs(formatArgs);
+    if (base !== undefined && !formatOnly) {
+      throw new Error('--base requires --format-only.');
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     console.error(USAGE);
     process.exit(1);
   }
   runStep('Check clang-format', () => verifyCppFormat(base));
-}
-
-function verifyCpp() {
-  verifyCppFormatOnly([]);
+  if (formatOnly) return;
   runStep('Build and test native audio engine', () => {
     if (process.platform === 'win32') {
       run('powershell.exe', [
@@ -176,8 +182,7 @@ Commands:
   rust        cargo fmt, crate deps, cargo machete, cargo clippy, cargo test
   tauri       cargo clippy, cargo test, generated types check
   contracts   Verify contract schemas and C++ codecs
-  cpp         clang-format check and native audio engine build/test
-  cpp-format  clang-format check only (--base <ref>)
+  cpp         clang-format, native audio engine build/test (--format-only, --base <ref>)
   all         contracts, rust, tauri, node`;
 
 function main() {
@@ -225,14 +230,7 @@ function main() {
       verifyContracts();
       break;
     case 'cpp':
-      if (args.length > 0) {
-        console.error(USAGE);
-        process.exit(1);
-      }
-      verifyCpp();
-      break;
-    case 'cpp-format':
-      verifyCppFormatOnly(args);
+      verifyCpp(args);
       break;
     case 'all':
       if (args.length > 0) {

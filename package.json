@@ -25,7 +25,6 @@
     "verify:tauri": "node scripts/verify/index.mjs tauri",
     "verify:contracts": "node scripts/verify/index.mjs contracts",
     "verify:cpp": "node scripts/verify/index.mjs cpp",
-    "verify:cpp:format": "node scripts/verify/index.mjs cpp-format",
     "typecheck": "npm run typecheck --workspace @riffra/visual-renderer && npm run typecheck --workspace @riffra/desktop",
     "lint": "npm run lint:ts && npm run lint:css",
     "lint:ts": "eslint apps/desktop packages/visual-renderer",

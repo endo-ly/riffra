@@ -34,8 +34,9 @@
   - `npm run verify:rust`（cargo fmt / crate 依存 / cargo machete / `riffra-desktop` を除く workspace の clippy・test）
   - `npm run verify:tauri`（Tauri の clippy・test / 生成型の整合確認）
   - `npm run verify:contracts`（契約スキーマ / C++ コーデックの整合確認）
-  - `npm run verify:cpp`（clang-format 確認 / ネイティブ音声エンジンのビルド・テスト）
-  - `npm run verify:cpp:format`（clang-format 確認のみ。`-- --base <ref>` で差分範囲を指定）
+  - `npm run verify:cpp`（clang-format 確認 + C++ ビルド + CTest）
+  - `npm run verify:cpp -- --format-only`（clang-format のみ・全ファイル）
+  - `npm run verify:cpp -- --format-only --base <sha>`（clang-format のみ・PR 差分）
   - `npm run verify`（contracts → rust → tauri → node。C++ は `verify:cpp` で個別に実行する）
 - 生成
   - `npm run gen:types`（Rust 定義から TypeScript 型と両パッケージの barrel を生成。フィクスチャ更新は `RIFFRA_UPDATE_CONTRACT_FIXTURES=1`、内蔵エフェクトカタログ更新は `RIFFRA_UPDATE_INTERNAL_EFFECT_CATALOG=1` を指定して実行）
