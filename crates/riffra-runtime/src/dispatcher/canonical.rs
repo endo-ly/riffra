@@ -3,8 +3,7 @@
 use super::{DispatchError, HostDispatcher};
 use riffra_api::output::TrackSummary;
 use riffra_api::output::{
-    HistoryDiff, HistoryList, InstrumentMidiInspection, MixdownView, MixerView, SessionView,
-    mix_bus_views,
+    HistoryList, InstrumentMidiInspection, MixdownView, MixerView, SessionView, mix_bus_views,
 };
 use riffra_api::params::{HistoryDiffParams, NamedRevision, RevisionRef};
 use riffra_api::{CanonicalCommand, ControlOutput};
@@ -104,8 +103,13 @@ impl HostDispatcher<'_> {
                 let from_session = self.revision_session(canonical, &from)?;
                 let to_session = self.revision_session(canonical, &to)?;
                 Ok(ControlOutput::HistoryDiff(
-                    HistoryDiff::between(from, &from_session, to, &to_session)
-                        .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
+                    riffra_score::score_yaml::locate::history_diff(
+                        from,
+                        &from_session,
+                        to,
+                        &to_session,
+                    )
+                    .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
                 ))
             }
             CanonicalCommand::TrackList(_) => Ok(ControlOutput::Tracks(

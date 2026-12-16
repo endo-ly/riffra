@@ -10,17 +10,18 @@ mod harmony;
 
 use crate::score::syntax;
 use crate::score_yaml::locate::LinkedScore;
-pub use category::TrackCategory;
-pub use harmony::{ChordRole, VisualChord};
+use riffra_api::output::{
+    TrackCategory, VisualBeat, VisualExport, VisualKey, VisualMeter, VisualNote, VisualSection,
+    VisualSnapshot, VisualSustain, VisualTempo, VisualTrack,
+};
+use riffra_api::params::ProjectExportVisualParams;
 use riffra_core::{
     CreativeSession, InstrumentControlEventKind, MidiClip, MidiEventKind, MusicalFraction,
-    MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackId, TrackKind,
-    WorkState, entire_arrangement_end_tick,
+    MusicalNoteName, MusicalPosition, ProjectTimebase, TimelineTick, Track, TrackKind, WorkState,
+    entire_arrangement_end_tick,
 };
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use ts_rs::TS;
 
 /// The version of the snapshot contract.
 const SCHEMA_VERSION: u32 = 1;
@@ -33,22 +34,6 @@ const STAGING_PREFIX: &str = ".riffra-visual-export-";
 
 /// The Showcase renderer bundle an export requires among the shipped resources.
 const RENDERER_FILE: &str = "visual-renderer.js";
-
-/// Result of exporting a visual snapshot and its renderer.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualExport {
-    /// Folder the visual export was written to.
-    pub path: String,
-}
-
-/// Writes the active Project's visual snapshot and the renderer that draws it.
-#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct ProjectExportVisualParams {
-    /// Folder to create; it must not exist.
-    pub path: PathBuf,
-}
 
 /// Writes the active Project's visual snapshot and the Showcase renderer into a new folder.
 ///
@@ -248,158 +233,6 @@ pub fn snapshot_optional(
             .collect(),
         drum_lanes,
     }))
-}
-
-/// A time-expanded view of the active Project that a renderer draws.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualSnapshot {
-    pub schema_version: u32,
-    pub title: String,
-    pub duration_sec: f64,
-    pub tempos: Vec<VisualTempo>,
-    pub meters: Vec<VisualMeter>,
-    pub beats: Vec<VisualBeat>,
-    pub sections: Vec<VisualSection>,
-    pub chords: Vec<VisualChord>,
-    pub tracks: Vec<VisualTrack>,
-    pub drum_lanes: Vec<VisualDrumLane>,
-}
-
-/// A tempo change and its time from the start of the song.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualTempo {
-    pub t: f64,
-    pub bpm: f64,
-}
-
-/// A time-signature change and the bar it starts.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualMeter {
-    pub t: f64,
-    pub bar: u32,
-    pub numerator: u8,
-    pub denominator: u8,
-}
-
-/// One beat of the arrangement.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualBeat {
-    pub t: f64,
-    pub bar: u32,
-    pub beat: u32,
-    pub downbeat: bool,
-}
-
-/// One region of the arrangement and its key.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualSection {
-    pub name: String,
-    pub occurrence: u32,
-    pub start_sec: f64,
-    pub end_sec: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub key: Option<VisualKey>,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) start_tick: u64,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) end_tick: u64,
-}
-
-/// The key one section is written in, resolved to pitch classes.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualKey {
-    pub tonic: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub scale: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub tonic_pc: Option<u8>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub scale_pcs: Vec<u8>,
-}
-
-/// One playable Track with its notes and sustain ranges.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualTrack {
-    pub id: TrackId,
-    pub name: String,
-    pub category: TrackCategory,
-    pub notes: Vec<VisualNote>,
-    pub sustain: Vec<VisualSustain>,
-}
-
-/// A sustain pedal range.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualSustain {
-    pub start_sec: f64,
-    pub end_sec: f64,
-}
-
-/// One sounding note.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualNote {
-    pub start_sec: f64,
-    pub end_sec: f64,
-    pub midi: u8,
-    pub velocity: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub chord_role: Option<ChordRole>,
-    pub top: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub lyric: Option<String>,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) id: String,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) start_tick: u64,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) end_tick: u64,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) channel: u8,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) source_midi: u8,
-}
-
-/// One drum pitch of a Track.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualDrumLane {
-    pub track_id: TrackId,
-    pub pitch: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub label: Option<String>,
-    pub hits: Vec<VisualDrumHit>,
-}
-
-/// One drum hit on a lane.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualDrumHit {
-    pub t: f64,
-    pub bar: u32,
-    pub step: u64,
-    pub velocity: u8,
-    pub accent: bool,
 }
 
 /// One Instrument Track's playable notes before their visual meaning is set.

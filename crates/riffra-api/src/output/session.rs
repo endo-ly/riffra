@@ -8,7 +8,6 @@ use riffra_core::{
     MusicalPosition, PanLaw, RenderConditions, Send, SidechainSend, Track, TrackId,
     TrackInstrument, TrackInstrumentSource, TrackKind, TrackWork, WorkState,
 };
-pub use riffra_score::output::{HistoryDiff, LocatedChange};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;

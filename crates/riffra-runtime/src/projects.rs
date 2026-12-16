@@ -13,7 +13,12 @@ pub(crate) fn state(
             .list()
             .map_err(|error| error.to_string())?
             .into_iter()
-            .map(ProjectSummary::from)
+            .map(|summary| ProjectSummary {
+                project_id: summary.project_id,
+                name: summary.name,
+                updated_at_ms: summary.updated_at_ms,
+                error: summary.error,
+            })
             .collect(),
     })
 }

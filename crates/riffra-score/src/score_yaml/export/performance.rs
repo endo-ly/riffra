@@ -4,9 +4,9 @@ use super::{
     Export, ExportError, ExportFile, ExportTrack, SongSection, TrackRole, add_file, clips_for,
     file_identifier, fraction, instrument_of, omit, rational, to_quarters,
 };
-use crate::output::ScoreExportOmission;
 use crate::score::syntax;
 use num_rational::BigRational;
+use riffra_api::output::ScoreExportOmission;
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     AudioClip, FadeShape, HarmonyEvent, InstrumentControlEventKind, InternalInstrumentResource,

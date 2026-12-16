@@ -10,8 +10,6 @@ rust-version = "1.88"
 riffra-catalog = { path = "../riffra-catalog" }
 riffra-control = { path = "../riffra-control" }
 riffra-core = { path = "../riffra-core" }
-riffra-host = { path = "../riffra-host" }
-riffra-score = { path = "../riffra-score" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 serde_path_to_error = "0.1.20"

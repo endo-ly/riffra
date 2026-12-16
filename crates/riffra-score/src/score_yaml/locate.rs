@@ -2,35 +2,10 @@
 
 use crate::score::{self, MusicalEvent, ScorePlan};
 use crate::score_yaml::export::{ticks, to_quarters};
+use riffra_api::output::{ScoreLocation, ScorePosition};
 use riffra_core::{Change, ChangeKind, ChangeSubject, CreativeSession, Origin, SongDiff, Track};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, OnceLock};
-use ts_rs::TS;
-
-/// Where a note was written in the Score.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ScoreLocation {
-    /// Score field path, such as `phrases.theme`.
-    pub path: String,
-    pub line: usize,
-    pub column: usize,
-    pub spelling: Option<String>,
-    /// Number of performed notes the same Score token produces.
-    pub uses: usize,
-}
-
-/// A musical position in the Score form.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ScorePosition {
-    pub section: String,
-    /// One-based occurrence of the section in the form.
-    pub occurrence: usize,
-    pub bar: usize,
-    pub step: String,
-}
 
 type LocatedChange = (Option<ScorePosition>, Option<ScoreLocation>);
 
@@ -260,6 +235,60 @@ fn load_yaml(yaml: &str) -> Result<Arc<LinkedScore>, CompileError> {
         guard.truncate(CACHED_SCORES);
     }
     Ok(linked)
+}
+
+/// Compares two revisions of one Project and places every change in the
+/// Score of the `to` revision.
+///
+/// # Errors
+/// Returns an error when the canonical diff or the Score location mapping fails.
+pub fn history_diff(
+    from: riffra_core::RevisionMeta,
+    from_session: &riffra_core::CreativeSession,
+    to: riffra_core::RevisionMeta,
+    to_session: &riffra_core::CreativeSession,
+) -> Result<riffra_api::output::HistoryDiff, String> {
+    let diff =
+        riffra_core::diff_songs(from_session, to_session).map_err(|error| error.to_string())?;
+    let changes = locate_changes(from_session, from.origin, to_session, &diff)?
+        .into_iter()
+        .zip(diff.changes)
+        .map(
+            |((position, location), change)| riffra_api::output::LocatedChange {
+                change,
+                position,
+                location,
+            },
+        )
+        .collect();
+    Ok(riffra_api::output::HistoryDiff {
+        from,
+        to,
+        ppq: diff.ppq,
+        changes,
+        groups: diff.groups,
+    })
+}
+
+/// Compares a Score rebuild of `previous` with the revision it produced,
+/// when `previous` held changes the Score file did not have.
+///
+/// # Errors
+/// Returns an error when the canonical diff or the Score location mapping fails.
+pub fn residual_history_diff(
+    previous: &riffra_core::CanonicalState,
+    rebuilt: &riffra_core::CanonicalState,
+) -> Result<Option<riffra_api::output::HistoryDiff>, String> {
+    if !previous.history.unreflected {
+        return Ok(None);
+    }
+    history_diff(
+        previous.history.head.clone(),
+        &previous.session,
+        rebuilt.history.head.clone(),
+        &rebuilt.session,
+    )
+    .map(Some)
 }
 
 #[cfg(test)]

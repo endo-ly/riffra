@@ -1,9 +1,7 @@
 //! Standalone Project container commands.
 use super::{DispatchError, DispatchResult, HostDispatcher};
 use crate::instrument::BuiltInInstrumentCatalog;
-use riffra_api::output::{
-    HistoryDiff, ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore,
-};
+use riffra_api::output::{ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore};
 use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_core::application::SessionSettingsPatch;
 use riffra_core::now_ms;
@@ -293,8 +291,11 @@ impl HostDispatcher<'_> {
             }
             let committed = writer.commit(|mut app| app.adopt_head_as_score_base())?;
             let sequence = committed.snapshot.canonical.sequence;
-            let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical)
-                .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
+            let residual = riffra_score::score_yaml::locate::residual_history_diff(
+                &current,
+                &committed.snapshot.canonical,
+            )
+            .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
             let output = ControlOutput::ScoreRebuild(result(sequence, residual));
             self.publish_standalone(committed);
             return Ok(DispatchResult { output, sequence });
@@ -316,8 +317,11 @@ impl HostDispatcher<'_> {
             rebuilt.retain();
         }
         let sequence = committed.snapshot.canonical.sequence;
-        let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical)
-            .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
+        let residual = riffra_score::score_yaml::locate::residual_history_diff(
+            &current,
+            &committed.snapshot.canonical,
+        )
+        .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
         let output = ControlOutput::ScoreRebuild(result(sequence, residual));
         self.publish_standalone(committed);
         Ok(DispatchResult { output, sequence })

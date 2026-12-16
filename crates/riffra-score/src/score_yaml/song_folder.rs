@@ -5,9 +5,9 @@
 //! writes put such a file beside the linked Score document and report the
 //! values the Score has to store for it.
 
-use crate::output::{ScoreAudioWritten, ScoreFileWritten};
-use crate::params::{ScoreWriteAudioParams, ScoreWritePluginStateParams};
 use crate::score_yaml::export::{PluginStateWriteError, write_plugin_state_file};
+use riffra_api::output::{ScoreAudioWritten, ScoreFileWritten};
+use riffra_api::params::{ScoreWriteAudioParams, ScoreWritePluginStateParams};
 use riffra_core::CreativeSession;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};

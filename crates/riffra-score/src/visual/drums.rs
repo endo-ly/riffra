@@ -1,9 +1,9 @@
 //! Drum lanes and their sixteen-step positions.
 
-use super::TrackCategory;
-use super::{TrackVisual, VisualDrumHit, VisualDrumLane, VisualNote};
+use super::TrackVisual;
 use crate::score::ScorePlan;
 use crate::score_yaml::locate::LinkedScore;
+use riffra_api::output::{TrackCategory, VisualDrumHit, VisualDrumLane, VisualNote};
 use riffra_core::{MusicalFraction, MusicalPosition, ProjectTimebase, TimelineTick};
 use std::collections::BTreeMap;
 

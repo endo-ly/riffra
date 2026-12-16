@@ -10,10 +10,10 @@ mod production;
 
 pub(super) use production::{PluginStateWriteError, write_plugin_state_file};
 
-use crate::output::ScoreExportOmission;
 use crate::score::{self, emit};
 use crate::score_yaml::locate::LinkedScore;
 use num_rational::BigRational;
+use riffra_api::output::ScoreExportOmission;
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     CreativeSession, DeviceId, MidiClip, PanLaw, Track, TrackId, TrackInstrument, TrackKind,

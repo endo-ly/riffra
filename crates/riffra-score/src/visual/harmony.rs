@@ -1,45 +1,9 @@
 //! Chord segmentation, roman-numeral naming, and note-level harmony meaning.
 
-use super::{VisualKey, VisualNote, VisualSection, chord_name};
+use super::chord_name;
 use crate::score::syntax;
+use riffra_api::output::{ChordRole, VisualChord, VisualKey, VisualNote, VisualSection};
 use riffra_core::{CreativeSession, HarmonyChord, HarmonyEvent, MusicalNoteName, ProjectTimebase};
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-/// A chord sounding over a non-overlapping range of the arrangement.
-#[derive(Clone, Debug, Deserialize, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct VisualChord {
-    pub start_sec: f64,
-    pub end_sec: f64,
-    pub symbol: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub degree: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub root_pc: Option<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub bass_pc: Option<u8>,
-    pub tones_pc: Vec<u8>,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) start_tick: u64,
-    #[serde(skip)]
-    #[ts(skip)]
-    pub(crate) end_tick: u64,
-}
-
-/// The role a note plays in the chord sounding when it starts.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum ChordRole {
-    Root,
-    ChordTone,
-    Tension,
-    NonChord,
-}
 
 /// Semitone distance from the tonic to its scale degree.
 const DEGREES: [&str; 12] = [
@@ -247,39 +211,6 @@ pub(super) fn chord_role(midi: u8, start_tick: u64, chords: &[VisualChord]) -> O
         .checked_sub(1)?;
     let chord = &chords[index];
     (start_tick < chord.end_tick).then(|| chord.role(midi % 12))
-}
-
-impl VisualChord {
-    fn role(&self, pitch_class: u8) -> ChordRole {
-        let sounding = self.tones_pc.contains(&pitch_class);
-        let Some(root_pc) = self.root_pc else {
-            return if sounding {
-                ChordRole::ChordTone
-            } else {
-                ChordRole::NonChord
-            };
-        };
-        if pitch_class == root_pc {
-            return ChordRole::Root;
-        }
-        if !sounding {
-            return ChordRole::NonChord;
-        }
-        let interval = (12 + pitch_class - root_pc) % 12;
-        let mut intervals_mask: u16 = 0;
-        for &tone in &self.tones_pc {
-            intervals_mask |= 1_u16 << ((12 + tone - root_pc) % 12);
-        }
-        let has = |semitones: u8| (intervals_mask & (1_u16 << semitones)) != 0;
-        match interval {
-            3 | 4 | 7 | 10 | 11 => ChordRole::ChordTone,
-            6 | 8 if has(7) => ChordRole::Tension,
-            6 | 8 => ChordRole::ChordTone,
-            9 if has(10) || has(11) => ChordRole::Tension,
-            9 => ChordRole::ChordTone,
-            _ => ChordRole::Tension,
-        }
-    }
 }
 
 /// Marks the notes that no other note sounding with them is higher than.

@@ -7,15 +7,15 @@
 //! not change.
 
 use super::{parameters, plugin_source};
-use crate::output::{
+use crate::score::{self, MusicalEvent, ScoreLane, ScorePlan, syntax};
+use riffra_api::output::{
     ScoreAudioClipInspection, ScoreAutomationInspection, ScoreBusInspection, ScoreChordInspection,
     ScoreDiagnostic, ScoreDiagnosticSeverity, ScoreEffectInspection, ScoreInspection,
     ScoreInstrumentInspection, ScoreInstrumentKind, ScoreKitInspection, ScoreLaneInspection,
     ScoreSectionInspection, ScoreSendInspection, ScoreSidechainInspection, ScoreSummary,
     ScoreTrackInspection, ScoreValidation,
 };
-use crate::params::ProjectImportScoreParams;
-use crate::score::{self, MusicalEvent, ScoreLane, ScorePlan, syntax};
+use riffra_api::params::ProjectImportScoreParams;
 use riffra_catalog::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use riffra_catalog::plugins::validation::{DisplayRequest, ParameterDescription};
 use riffra_core::*;

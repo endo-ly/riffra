@@ -647,7 +647,7 @@ fn rebuild_score_for(
     let (mutation, ()) = state.finalize_commit(committed, super::control::PublishOptions::RUNTIME);
     let canonical = mutation.canonical;
     let sequence = canonical.sequence;
-    let residual = HistoryDiff::residual(current, &canonical)
+    let residual = riffra_score::score_yaml::locate::residual_history_diff(current, &canonical)
         .map_err(|error| command_error(error.to_string()))?;
     if changed && let Ok(project_state) = project_state(state) {
         state
@@ -1693,8 +1693,8 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
     #[test]
     fn write_audio_copies_the_material_and_reports_its_score_place_and_seconds() {
-        use crate::score_yaml::locate::ScorePosition;
         use riffra_api::output::ScoreAudioWritten;
+        use riffra_api::output::ScorePosition;
 
         // Arrange
         let (host, data_root) = open_safe_host("write-audio");
