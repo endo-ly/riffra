@@ -1,5 +1,5 @@
-use crate::api::output::MissingDependency;
 use crate::asset;
+use riffra_api::output::MissingDependency;
 use riffra_core::{CreativeSession, Vst3Plugin};
 use std::path::Path;
 
@@ -114,9 +114,9 @@ pub fn collect_missing(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_control::new_instance_id;
+    use riffra_core::new_instance_id;
+    use riffra_core::now_ms;
     use riffra_core::{AssetId, AudioClip, CreativeSession, EffectDevice, TimelineTick, Track};
-    use riffra_host::now_ms;
 
     fn root() -> std::path::PathBuf {
         std::env::temp_dir().join(format!(

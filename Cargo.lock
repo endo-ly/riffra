@@ -3108,10 +3108,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "riffra-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "jsonschema",
+ "riffra-control",
+ "riffra-core",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "thiserror 2.0.18",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
 name = "riffra-catalog"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "riffra-api",
  "riffra-control",
  "riffra-core",
  "riffra-host",
@@ -3130,10 +3148,12 @@ name = "riffra-cli"
 version = "2026.12.15"
 dependencies = [
  "clap",
+ "riffra-api",
  "riffra-control",
  "riffra-core",
  "riffra-host",
  "riffra-runtime",
+ "riffra-score",
  "serde",
  "serde_json",
  "signal-hook",
@@ -3169,9 +3189,9 @@ dependencies = [
 name = "riffra-desktop"
 version = "2026.12.15"
 dependencies = [
+ "riffra-api",
  "riffra-control",
  "riffra-core",
- "riffra-host",
  "riffra-runtime",
  "rusqlite",
  "serde",
@@ -3214,6 +3234,7 @@ version = "2026.12.15"
 dependencies = [
  "clap",
  "jsonschema",
+ "riffra-api",
  "riffra-control",
  "riffra-runtime",
  "rmcp",
@@ -3236,6 +3257,7 @@ dependencies = [
  "num-bigint",
  "num-rational",
  "num-traits",
+ "riffra-api",
  "riffra-catalog",
  "riffra-control",
  "riffra-core",
@@ -3265,6 +3287,7 @@ dependencies = [
  "num-bigint",
  "num-rational",
  "num-traits",
+ "riffra-api",
  "riffra-catalog",
  "riffra-core",
  "riffra-host",

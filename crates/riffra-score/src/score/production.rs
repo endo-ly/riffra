@@ -7,7 +7,7 @@ use riffra_core::{
 use serde_json::{Map, Value};
 
 use super::{Error, Result, array, fields, integer, number, object, string};
-use riffra_catalog::output::PluginStatePatchOperation;
+use riffra_api::output::PluginStatePatchOperation;
 
 pub(crate) mod mix;
 

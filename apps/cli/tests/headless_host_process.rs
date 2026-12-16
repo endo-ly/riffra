@@ -14,7 +14,7 @@ impl TestDataRoot {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "riffra-headless-host-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         fs::create_dir(&path).expect("temporary data root should be created");
         Self { path }

@@ -6,12 +6,13 @@
 //! fixtures; every other run checks that they are current.
 
 use super::*;
-use crate::api::output::{
-    InstrumentPreviewDefinition, InstrumentPreviewNote, InstrumentPreviewTimeSignature,
-};
 use crate::execution::{
     ExecutionGraph, GraphLoopRange, GraphPluginState, GraphTimebase, TimelineSnapshot,
 };
+use riffra_api::output::{
+    InstrumentPreviewDefinition, InstrumentPreviewNote, InstrumentPreviewTimeSignature,
+};
+use riffra_catalog::scan_protocol::PluginScanMessage;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
@@ -173,7 +174,7 @@ fn command_samples() -> Vec<SidecarCommand> {
             project_id: "project-1".into(),
             owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
-            window_anchor: Some(crate::api::params::EditorWindowAnchor { x: 1920, y: 540 }),
+            window_anchor: Some(riffra_api::params::EditorWindowAnchor { x: 1920, y: 540 }),
         },
         SidecarCommand::ClosePluginEditor { timeout_ms: 30_000 },
         SidecarCommand::PreviewSample {
@@ -219,7 +220,7 @@ fn command_samples() -> Vec<SidecarCommand> {
         SidecarCommand::CloseRig,
         SidecarCommand::OpenRigEditor {
             device_id: device(),
-            window_anchor: Some(crate::api::params::EditorWindowAnchor { x: -640, y: 400 }),
+            window_anchor: Some(riffra_api::params::EditorWindowAnchor { x: -640, y: 400 }),
         },
         SidecarCommand::CloseRigEditor { timeout_ms: 30_000 },
         SidecarCommand::StopInstrumentPreview,

@@ -1,4 +1,4 @@
-use crate::api::output::RuntimeLoadStep;
+use riffra_api::output::RuntimeLoadStep;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -206,7 +206,7 @@ fn wait_for_load(
     let started = Instant::now();
     let mut last_publish = started;
     let mut stage = RuntimeLoadStep {
-        phase: crate::api::output::RuntimeLoadPhase::Dispatching,
+        phase: riffra_api::output::RuntimeLoadPhase::Dispatching,
         owner_id: String::new(),
         device_id: String::new(),
         plugin_path: String::new(),
@@ -341,7 +341,7 @@ pub(super) fn fail_pending_requests(pending: &SharedPendingRequests, error: Nati
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RecordingHostEventSink;
+    use crate::test_support::RecordingHostEventSink;
 
     fn pending_with(requests: &[(u64, ExpectedResponse)]) -> SharedPendingRequests {
         let pending = CommandBus::new().pending;
@@ -366,7 +366,7 @@ mod tests {
 
     fn stage() -> RuntimeLoadStep {
         RuntimeLoadStep {
-            phase: crate::api::output::RuntimeLoadPhase::Restoring,
+            phase: riffra_api::output::RuntimeLoadPhase::Restoring,
             owner_id: "track-1".into(),
             device_id: "device-1".into(),
             plugin_path: "test.vst3".into(),
@@ -404,7 +404,7 @@ mod tests {
         let updates = updates.into_inner().unwrap();
         assert_eq!(
             updates[0].phase,
-            crate::api::output::RuntimeLoadPhase::Dispatching
+            riffra_api::output::RuntimeLoadPhase::Dispatching
         );
         assert!(updates.iter().any(|p| p.completed_devices == 1));
     }

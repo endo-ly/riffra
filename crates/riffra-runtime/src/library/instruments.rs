@@ -1,8 +1,8 @@
 //! Instrument library assembly: catalog summaries merged with persisted
 //! preferences and collection memberships stored in `riffra-host`.
 
-use crate::api::output::{InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin};
 use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
+use riffra_api::output::{InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin};
 use riffra_host::library::InstrumentPreferences;
 use std::collections::HashSet;
 use std::path::Path;
@@ -334,8 +334,8 @@ fn validate_text(value: &str, max_chars: usize, label: &str) -> Result<(), Strin
 mod tests {
     use super::*;
     use crate::instrument::BuiltInInstrumentCatalog;
-    use crate::library::open;
-    use riffra_control::new_instance_id;
+    use riffra_core::new_instance_id;
+    use riffra_host::library::open_library as open;
     use rusqlite::params;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};

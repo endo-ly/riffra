@@ -13,8 +13,8 @@ path = "src/main.rs"
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 jsonschema = { version = "0.60", default-features = false }
+riffra-api = { path = "../../crates/riffra-api" }
 riffra-control = { path = "../../crates/riffra-control" }
-riffra-runtime = { path = "../../crates/riffra-runtime" }
 rmcp = { version = "3.9", default-features = false, features = ["server", "transport-io"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
@@ -25,4 +25,5 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 
 [dev-dependencies]
+riffra-runtime = { path = "../../crates/riffra-runtime" }
 tempfile = "3"

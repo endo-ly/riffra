@@ -1,5 +1,5 @@
 use crate::atomic_io::write_atomic;
-use crate::{ProjectFiles, ProjectLoadError, now_ms};
+use crate::{ProjectFiles, ProjectLoadError};
 use riffra_core::{CommitSource, CreativeSession, LoadedProject, Origin, WorkState};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -14,9 +14,9 @@ const WORKSPACE_FILE: &str = "workspace.json";
 /// The DataRoot-level active Project reference.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceState {
+pub(crate) struct WorkspaceState {
     /// UUID of the Project opened by the Host.
-    pub active_project_id: String,
+    pub(crate) active_project_id: String,
 }
 
 /// Metadata needed by Project selectors and CLI list output.
@@ -99,7 +99,7 @@ impl ProjectStore {
     fn initialize_new_project(&self) -> Result<ProjectInitialization, ProjectLoadError> {
         let project_id = new_project_id();
         let storage = self.project_files(&project_id).map_err(invalid_data)?;
-        let session = CreativeSession::new(now_ms());
+        let session = CreativeSession::new(riffra_core::now_ms());
         storage.create(
             &CommitSource::new(Origin::Person, "project.create"),
             &session,
@@ -142,7 +142,7 @@ impl ProjectStore {
         name: Option<String>,
         source: &CommitSource,
     ) -> io::Result<ProjectSummary> {
-        let mut session = CreativeSession::new(now_ms());
+        let mut session = CreativeSession::new(riffra_core::now_ms());
         session.project_name = normalize_project_name(name);
         self.create_from_session(&session, &WorkState::for_song(&session), source)
     }
@@ -311,7 +311,10 @@ mod tests {
     use std::fs;
 
     fn root(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("riffra-project-store-{name}-{}", now_ms()))
+        std::env::temp_dir().join(format!(
+            "riffra-project-store-{name}-{}",
+            riffra_core::now_ms()
+        ))
     }
 
     fn source() -> CommitSource {
@@ -338,7 +341,7 @@ mod tests {
         let mut first_work = first_storage.load().unwrap().work;
         first_work.note = "first".into();
         first_storage.write_work(&first_work).unwrap();
-        let mut second_session = CreativeSession::new(now_ms());
+        let mut second_session = CreativeSession::new(riffra_core::now_ms());
         second_session.project_name = Some("Alpha".into());
         second_session
             .arrangement

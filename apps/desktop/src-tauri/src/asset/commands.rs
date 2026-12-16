@@ -1,8 +1,8 @@
 //! Tauri adapter that stages WebView-supplied MIDI bytes for Host import.
 
-use riffra_control::new_instance_id;
-use riffra_runtime::api::params::AssetImportParams;
-use riffra_runtime::api::{CanonicalCommand, ControlOutput};
+use riffra_api::params::AssetImportParams;
+use riffra_api::{CanonicalCommand, ControlOutput};
+use riffra_core::new_instance_id;
 use std::io::Write;
 use tauri::{AppHandle, Manager};
 

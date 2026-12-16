@@ -1,10 +1,10 @@
 use crate::RuntimeBinaries;
-use crate::api::output::{ArrangementMutationResult, ArrangementProjectionOutcome, ProjectState};
-use crate::api::{
+use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::output::{ArrangementMutationResult, ArrangementProjectionOutcome, ProjectState};
+use riffra_api::{
     CanonicalAccess, CanonicalCommand, CommandDecodeError, CommandScope, ControlCommand,
     ControlOutput, attach_input_value, json_pointer_segment,
 };
-use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
 use riffra_core::application::{ApplicationMutation, CreatedEntityIds};
 use riffra_core::ports::ProjectStorage;
@@ -222,12 +222,12 @@ impl From<ApplicationError> for DispatchError {
 }
 
 enum CoreRef<'a> {
-    Owned(Box<crate::host::open_project::ProjectCell>),
-    Borrowed(&'a crate::host::open_project::ProjectCell),
+    Owned(Box<riffra_host::open_project::ProjectCell>),
+    Borrowed(&'a riffra_host::open_project::ProjectCell),
 }
 
 impl CoreRef<'_> {
-    fn cell(&self) -> &crate::host::open_project::ProjectCell {
+    fn cell(&self) -> &riffra_host::open_project::ProjectCell {
         match self {
             Self::Owned(project) => project,
             Self::Borrowed(project) => project,
@@ -260,8 +260,7 @@ pub struct HostDispatcher<'a> {
     showcase_resources_root: PathBuf,
     validate_plugin_roles: bool,
     audio: Option<&'a crate::audio::AudioSupervisor>,
-    #[cfg(test)]
-    test_sidechain_capability: Option<crate::api::output::DeviceSidechainCapability>,
+    sidechain_capability_override: Option<riffra_api::output::DeviceSidechainCapability>,
 }
 
 /// Standalone canonical editing entry point.
@@ -305,8 +304,8 @@ impl HostDispatcher<'static> {
         let initialized = project_store
             .initialize()
             .map_err(|error| error.to_string())?;
-        let project = crate::host::open_project::ProjectCell::new(
-            crate::host::open_project::OpenProject::initialized(initialized),
+        let project = riffra_host::open_project::ProjectCell::new(
+            riffra_host::open_project::OpenProject::initialized(initialized),
         );
         let binaries = RuntimeBinaries::beside_current_executable()?;
         Ok(Self {
@@ -320,8 +319,7 @@ impl HostDispatcher<'static> {
             showcase_resources_root,
             validate_plugin_roles: false,
             audio: None,
-            #[cfg(test)]
-            test_sidechain_capability: None,
+            sidechain_capability_override: None,
         })
     }
 }
@@ -427,7 +425,7 @@ impl<'a> HostDispatcher<'a> {
     }
 
     pub(crate) fn borrowed(
-        project: &'a crate::host::open_project::ProjectCell,
+        project: &'a riffra_host::open_project::ProjectCell,
         project_store: &'a ProjectStore,
         data_root: &'a Path,
         plugin_scan: &'a Path,
@@ -446,15 +444,14 @@ impl<'a> HostDispatcher<'a> {
             showcase_resources_root: showcase_resources_root.to_path_buf(),
             validate_plugin_roles: true,
             audio: None,
-            #[cfg(test)]
-            test_sidechain_capability: None,
+            sidechain_capability_override: None,
         }
     }
 
     pub(crate) fn execute_read_canonical(
         &self,
         command: CanonicalCommand,
-        snapshot: &crate::host::open_project::ProjectSnapshot,
+        snapshot: &riffra_host::open_project::ProjectSnapshot,
     ) -> Result<DispatchResult, DispatchError> {
         let sequence = snapshot.canonical.sequence;
         let output = self.run_read_canonical(command, &snapshot.canonical, &snapshot.history)?;
@@ -463,11 +460,11 @@ impl<'a> HostDispatcher<'a> {
 
     pub(crate) fn execute_canonical(
         &self,
-        writer: &mut crate::host::open_project::ProjectWriter<'_>,
+        writer: &mut riffra_host::open_project::ProjectWriter<'_>,
         command: CanonicalCommand,
         access: CanonicalAccess,
         canonical: &riffra_core::CanonicalState,
-    ) -> Result<(DispatchResult, crate::host::open_project::Committed<()>), DispatchError> {
+    ) -> Result<(DispatchResult, riffra_host::open_project::Committed<()>), DispatchError> {
         let read_sequence = canonical.sequence;
         // Only a rejected edit needs the command's wire params to explain its input.
         let rejected = command.clone();
@@ -492,7 +489,7 @@ impl<'a> HostDispatcher<'a> {
         };
         Ok((
             DispatchResult { output, sequence },
-            crate::host::open_project::Committed {
+            riffra_host::open_project::Committed {
                 snapshot: committed.snapshot,
                 value: (),
             },
@@ -504,7 +501,7 @@ impl<'a> HostDispatcher<'a> {
             .map_err(DispatchError::CommandFailed)
     }
 
-    fn publish_standalone<T>(&self, committed: crate::host::open_project::Committed<T>) {
+    fn publish_standalone<T>(&self, committed: riffra_host::open_project::Committed<T>) {
         crate::library::index::refresh(
             &self.data_root,
             &committed.snapshot.canonical.project_id,
@@ -576,17 +573,17 @@ fn parse_asset_id(value: &str) -> Result<AssetId, DispatchError> {
 #[cfg(test)]
 mod tests {
     use super::{Dispatcher, HostDispatcher};
-    use crate::api::{CanonicalAccess, CommandExecutor, ControlCommand};
     use crate::test_support::{command, mutated_session, output_value};
+    use riffra_api::{CanonicalAccess, CommandExecutor, ControlCommand};
     use riffra_control::{ControlRequest, ErrorCode, RequestOrigin};
-    use riffra_host::now_ms;
+    use riffra_core::now_ms;
     use serde_json::json;
     use std::fs;
 
     fn open(label: &str) -> (Dispatcher, std::path::PathBuf) {
         let root = std::env::temp_dir().join(format!(
             "riffra-dispatcher-{label}-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -939,8 +936,8 @@ mod tests {
         );
         let project_store = riffra_host::ProjectStore::new(&root);
         let initialized = project_store.initialize().unwrap();
-        let project = crate::host::open_project::ProjectCell::new(
-            crate::host::open_project::OpenProject::initialized(initialized),
+        let project = riffra_host::open_project::ProjectCell::new(
+            riffra_host::open_project::OpenProject::initialized(initialized),
         );
         let sonalloy = std::path::PathBuf::new();
         let plugin_scan = root.join("riffra-plugin-scan");
@@ -948,22 +945,22 @@ mod tests {
         fs::create_dir_all(&plugin_path).unwrap();
         crate::plugins::save(
             &root,
-            &crate::api::output::ScanReport {
+            &riffra_api::output::ScanReport {
                 root: root.to_string_lossy().into_owned(),
                 started_at_ms: 0,
                 finished_at_ms: 0,
-                plugins: vec![crate::api::output::PluginEntry {
+                plugins: vec![riffra_api::output::PluginEntry {
                     id: "vst3-synth".into(),
                     name: "Synth".into(),
                     vendor: None,
                     version: None,
                     identifier: None,
-                    format: crate::api::output::PluginFormat::Vst3,
-                    role: Some(crate::api::output::PluginRole::Instrument),
+                    format: riffra_api::output::PluginFormat::Vst3,
+                    role: Some(riffra_api::output::PluginRole::Instrument),
                     path: plugin_path.to_string_lossy().into_owned(),
                     bundle: true,
                     modified_at_ms: None,
-                    scan_state: crate::api::output::PluginScanState::Validated,
+                    scan_state: riffra_api::output::PluginScanState::Validated,
                     realtime_warm_up_seconds: None,
                     plays_own_score: false,
                 }],

@@ -1,9 +1,9 @@
 use super::DispatchError;
-use crate::api::output::{
+use riffra_api::output::{
     AutomationEvaluation, AutomationEvaluationInterpolation, AutomationEvaluationPoint,
     AutomationValueUnit,
 };
-use crate::api::params::AutomationEvaluateParams;
+use riffra_api::params::AutomationEvaluateParams;
 use riffra_core::{
     AutomationInterpolation, AutomationLane, AutomationTarget, BusMixParameter, CreativeSession,
     ProjectTimebase, TrackMixParameter,

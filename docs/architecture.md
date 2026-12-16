@@ -86,18 +86,25 @@ Host は正準状態を誰が所有するかによって 4 つの形態で動作
 ```mermaid
 flowchart TD
     DESK["apps/desktop (Tauri + React)"] --> RUN["crates/riffra-runtime"]
+    DESK --> API["crates/riffra-api"]
     DESK --> VIS["packages/visual-renderer"]
     CLI["apps/cli"] --> RUN
-    MCP["apps/mcp"] --> RUN
+    CLI --> API
+    MCP["apps/mcp"] --> API
     MCP --> CTRL["crates/riffra-control"]
+    RUN --> API
     RUN --> HOSTC["crates/riffra-host"]
     RUN --> CTRL
     RUN --> CORE["crates/riffra-core"]
     RUN --> CAT["crates/riffra-catalog"]
     RUN --> SCORE["crates/riffra-score"]
+    API --> CORE
+    API --> CTRL
+    SCORE --> API
     SCORE --> CAT
     SCORE --> HOSTC
     SCORE --> CORE
+    CAT --> API
     CAT --> HOSTC
     HOSTC --> CORE
 ```
@@ -114,14 +121,15 @@ flowchart TD
 
 ### 3.2 Rust クレート
 
-| クレート         | 責務                                                                                                |
-| ---------------- | --------------------------------------------------------------------------------------------------- |
-| `riffra-core`    | プラットフォーム非依存のドメインモデル、編集規則、検証・正準化、1 Project の正準状態と履歴(AppCore) |
-| `riffra-host`    | DataRoot の排他所有、Project・版・作業状態・素材の永続化、可搬形式(`.riffra`)、ライブラリ索引       |
-| `riffra-catalog` | VST3 スキャン結果・プラグイン状態・内蔵音源とユーザー音源の解決カタログ                             |
-| `riffra-score`   | Score YAML 言語のコンパイラと双方向変換、song folder の入出力                                       |
-| `riffra-control` | Local Host 間の接続基盤(Registry 探索、Pipe / Socket 通信、イベント配信)                            |
-| `riffra-runtime` | Control Command 表と実行、正準コミット、実行グラフ投影、サイドカー・ジョブ監督                      |
+| クレート         | 責務                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `riffra-core`    | プラットフォーム非依存のドメインモデル、編集規則、検証・正準化、1 Project の正準状態と履歴(AppCore)                            |
+| `riffra-host`    | DataRoot の排他所有、Project・版・作業状態・素材の永続化、可搬形式(`.riffra`)、ライブラリ索引、開かれた Project の共有状態セル |
+| `riffra-catalog` | VST3 スキャン結果・プラグイン状態・内蔵音源とユーザー音源の解決カタログ                                                        |
+| `riffra-score`   | Score YAML 言語のコンパイラと双方向変換、song folder の入出力、可視化スナップショットの生成                                    |
+| `riffra-api`     | Control Command 契約(コマンド表・params・output)とクライアント                                                                 |
+| `riffra-control` | Local Host 間の接続基盤(Registry 探索、Pipe / Socket 通信、イベント配信)                                                       |
+| `riffra-runtime` | Control Command の実行、正準コミット、実行グラフ投影、サイドカー・ジョブ監督                                                   |
 
 ### 3.3 フロントエンドの構造
 

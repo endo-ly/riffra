@@ -1,6 +1,6 @@
 //! JUCE's binary encodings: `MemoryBlock` base64, compressed integers, `var`, and `ValueTree`.
 
-use crate::output::{
+use riffra_api::output::{
     PluginStateEncodedValue, PluginStateProperty, PluginStateTree, PluginStateValue,
 };
 

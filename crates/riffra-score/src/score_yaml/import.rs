@@ -7,15 +7,15 @@
 //! not change.
 
 use super::{parameters, plugin_source};
-use crate::output::{
+use crate::score::{self, MusicalEvent, ScoreLane, ScorePlan, syntax};
+use riffra_api::output::{
     ScoreAudioClipInspection, ScoreAutomationInspection, ScoreBusInspection, ScoreChordInspection,
     ScoreDiagnostic, ScoreDiagnosticSeverity, ScoreEffectInspection, ScoreInspection,
     ScoreInstrumentInspection, ScoreInstrumentKind, ScoreKitInspection, ScoreLaneInspection,
     ScoreSectionInspection, ScoreSendInspection, ScoreSidechainInspection, ScoreSummary,
     ScoreTrackInspection, ScoreValidation,
 };
-use crate::params::ProjectImportScoreParams;
-use crate::score::{self, MusicalEvent, ScoreLane, ScorePlan, syntax};
+use riffra_api::params::ProjectImportScoreParams;
 use riffra_catalog::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use riffra_catalog::plugins::validation::{DisplayRequest, ParameterDescription};
 use riffra_core::*;
@@ -376,7 +376,7 @@ fn plugin_state_fingerprint(plugin: &Vst3Plugin) -> String {
 fn production_input_fingerprint(
     spec: &score::production::Vst3Spec,
     plugin: &Vst3Plugin,
-    entry: &riffra_catalog::output::PluginEntry,
+    entry: &riffra_api::output::PluginEntry,
     automations: &[&PendingAutomation],
 ) -> String {
     let params = spec
@@ -581,7 +581,7 @@ fn resolve_production(
                 data_root,
                 base,
                 &vst3,
-                riffra_catalog::output::PluginRole::Instrument,
+                riffra_api::output::PluginRole::Instrument,
                 dependencies,
             )?;
             Ok((plugin, vst3, source.velocity.clone()))
@@ -647,7 +647,7 @@ fn resolve_production(
                         data_root,
                         base,
                         vst3,
-                        riffra_catalog::output::PluginRole::Effect,
+                        riffra_api::output::PluginRole::Effect,
                         dependencies,
                     )
                 };
@@ -781,7 +781,7 @@ fn resolve_production(
     }
     if let Some(mix) = &plan.mix {
         let mut capabilities =
-            BTreeMap::<String, riffra_catalog::output::DeviceSidechainCapability>::new();
+            BTreeMap::<String, riffra_api::output::DeviceSidechainCapability>::new();
         for (index, route) in mix.sidechain.iter().enumerate() {
             let path = format!("mix.sidechain[{index}].to");
             let field = effect_field(plan, &route.to).ok_or_else(|| ImportError {
@@ -2816,7 +2816,7 @@ fn build(
                     region.name == section.section && region.start_tick.0 == section.start_tick
                 })
                 .map_or_else(
-                    || format!("score:region:{}", riffra_host::new_instance_id()),
+                    || format!("score:region:{}", riffra_core::new_instance_id()),
                     |region| region.id.clone(),
                 ),
             name: section.section.clone(),
@@ -2828,7 +2828,7 @@ fn build(
 
     let mut session = previous
         .cloned()
-        .unwrap_or_else(|| CreativeSession::new(riffra_host::now_ms()));
+        .unwrap_or_else(|| CreativeSession::new(riffra_core::now_ms()));
     if session.arrangement.timebase.ppq != u32::from(plan.ticks_per_beat) {
         let timebase = ProjectTimebase {
             ppq: u32::from(plan.ticks_per_beat),
@@ -3592,7 +3592,7 @@ fn midi_clip(
     events: &[MusicalEvent],
     velocity_map: Option<&[(u8, u8)]>,
 ) -> Result<MidiClip, ImportError> {
-    let clip_id = ClipId::new(format!("score:clip:{}", riffra_host::new_instance_id()))?;
+    let clip_id = ClipId::new(format!("score:clip:{}", riffra_core::new_instance_id()))?;
     let mut clip = previous.cloned().unwrap_or_else(|| MidiClip {
         id: clip_id,
         name: name.to_owned(),
@@ -4263,8 +4263,8 @@ fn assigned(
         TrackInstrument::user_snapshot(
             instance_id,
             source.name.clone(),
-            format!("user:{}", riffra_host::new_instance_id()),
-            riffra_host::new_instance_id(),
+            format!("user:{}", riffra_core::new_instance_id()),
+            riffra_core::new_instance_id(),
             definition_json,
         )?
     } else {
@@ -4273,7 +4273,7 @@ fn assigned(
         TrackInstrument::user_snapshot(
             instance_id,
             source.name.clone(),
-            format!("user:{}", riffra_host::new_instance_id()),
+            format!("user:{}", riffra_core::new_instance_id()),
             snapshot.snapshot_id,
             snapshot.definition_json,
         )?
@@ -4702,7 +4702,7 @@ pub(crate) mod tests {
     }
 
     fn resolved_plugin(name: &str) -> plugin_source::ResolvedPlugin {
-        use riffra_catalog::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState};
+        use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState};
         plugin_source::ResolvedPlugin {
             entry: PluginEntry {
                 id: name.to_lowercase(),
@@ -4854,7 +4854,7 @@ pub(crate) mod tests {
 
     #[test]
     fn validation_and_inspection_resolve_vst_without_sonalloy_or_persistent_assets() {
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
         let root =
@@ -4954,12 +4954,12 @@ pub(crate) mod tests {
     #[test]
     fn native_sidechain_targets_accept_only_the_compressor() {
         // Arrange
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
         let root = std::env::temp_dir().join(format!(
             "riffra-score-sidechain-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let plugins = ["Synth", "Bass"]
@@ -5207,7 +5207,7 @@ pub(crate) mod tests {
     fn recommended_ranges_warn_once_per_built_in_instrument_and_skip_kit_members() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-range-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(root.join("resources")).unwrap();
         std::fs::write(root.join("definition.json"), "{}").unwrap();
@@ -5273,7 +5273,7 @@ pub(crate) mod tests {
     fn design_stage_instruments_validate_with_warnings_and_a_default_trigger_note() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-design-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let score_dir = root.join("music/song");
         std::fs::create_dir_all(&score_dir).unwrap();
@@ -5341,7 +5341,7 @@ pub(crate) mod tests {
     fn staging_a_design_stage_score_requires_a_source_and_an_explicit_trigger_note() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-design-stage-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let store = store(&root);
@@ -5389,7 +5389,7 @@ pub(crate) mod tests {
 
     #[test]
     fn production_diagnostics_identify_plugin_state_and_patch_fields() {
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
         let root =
@@ -5619,7 +5619,7 @@ pub(crate) mod tests {
     fn production_build_attaches_performance_controls_to_vst3_and_kit() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-performance-controls-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let score = r#"{
@@ -5861,7 +5861,7 @@ pub(crate) mod tests {
         ]);
         let root = std::env::temp_dir().join(format!(
             "riffra-score-controls-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let mut document = document(&score.to_string());
@@ -5890,7 +5890,7 @@ pub(crate) mod tests {
     fn production_build_aggregates_kits_applies_velocity_and_builds_the_mixer() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-production-build-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let mut document = production_document(PRODUCTION);
@@ -6004,7 +6004,7 @@ pub(crate) mod tests {
     fn kit_and_instrument_ids_keep_their_own_mix_and_send_automation() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-kit-send-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let mut document = production_document(KIT_SEND);
@@ -6159,7 +6159,7 @@ pub(crate) mod tests {
     fn production_rebuild_keeps_semantic_ids_and_updates_only_the_change() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-production-rebuild-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let mut first = production_document(PRODUCTION);
@@ -6346,13 +6346,13 @@ pub(crate) mod tests {
 
     #[test]
     fn rebuild_restores_score_plugin_state_after_manual_edits() {
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
 
         let root = std::env::temp_dir().join(format!(
             "riffra-score-manual-edit-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let score_path = root.join("score.yaml");
@@ -6537,13 +6537,13 @@ pub(crate) mod tests {
 
     #[test]
     fn unchanged_plugin_inputs_reuse_the_canonical_state_without_a_probe() {
-        use riffra_catalog::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
 
         let root = std::env::temp_dir().join(format!(
             "riffra-score-input-reuse-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let score_dir = root.join("music/song");
         std::fs::create_dir_all(&score_dir).unwrap();
@@ -6838,7 +6838,7 @@ pub(crate) mod tests {
     fn production_build_imports_audio_clips_and_reuses_unchanged_assets() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-audio-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let score_dir = root.join("music/song");
         std::fs::create_dir_all(score_dir.join("audio")).unwrap();
@@ -7024,7 +7024,7 @@ pub(crate) mod tests {
     fn production_build_generates_explicit_mix_automation() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-automation-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let yaml = with_automation(PRODUCTION);
@@ -7132,7 +7132,7 @@ pub(crate) mod tests {
     fn device_automation_targets_the_canonical_instrument_and_effect() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-device-automation-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let mut base = production_document(PRODUCTION);
@@ -7232,7 +7232,7 @@ pub(crate) mod tests {
     fn rebuilding_keeps_project_identity_and_device_ids() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-rebuild-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let mut first = document(SCORE);
@@ -7281,7 +7281,7 @@ pub(crate) mod tests {
     fn rebuilding_only_the_score_text_keeps_the_performance_identical() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-text-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let mut first = document(SCORE);
@@ -7315,7 +7315,7 @@ pub(crate) mod tests {
     fn rebuild_keeps_lead_identity_when_an_instrument_is_inserted() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-pair-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = store(&root);
         let yaml = SCORE.replace(
@@ -7398,10 +7398,10 @@ pub(crate) mod tests {
     fn rebuild_keeps_a_user_snapshot_whose_definition_is_unchanged() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-snapshot-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let definitions = root.join("definitions");
-        let snapshot_id = riffra_host::new_instance_id();
+        let snapshot_id = riffra_core::new_instance_id();
         let snapshot = root.join("project-instruments").join(&snapshot_id);
         std::fs::create_dir_all(&definitions).unwrap();
         std::fs::create_dir_all(&snapshot).unwrap();
@@ -7417,7 +7417,7 @@ pub(crate) mod tests {
             TrackInstrument::user_snapshot(
                 "score:instrument".try_into().unwrap(),
                 "Lead".into(),
-                format!("user:{}", riffra_host::new_instance_id()),
+                format!("user:{}", riffra_core::new_instance_id()),
                 snapshot_id.clone(),
                 r#"{"name":"Lead"}"#.into(),
             )
@@ -7475,7 +7475,7 @@ pub(crate) mod tests {
     fn source_changes_are_detected_from_dependency_content() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-dependencies-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let library = root.join("state.json");

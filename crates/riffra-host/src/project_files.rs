@@ -568,8 +568,8 @@ fn invalid_data<E: std::fmt::Display>(error: E) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::now_ms;
     use crate::test_support::{clip_id, device_id, track_id as tid};
+    use riffra_core::now_ms;
     use riffra_core::{
         AudioClip, Origin, ScoreSource, TimelineTick, Track, TrackInstrument, mint_asset_id,
     };

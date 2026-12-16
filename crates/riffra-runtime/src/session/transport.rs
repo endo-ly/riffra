@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 pub fn sync_arrangement_runtime<D: RuntimeDriver>(
     context: &SessionContext<'_, D>,
-) -> Result<crate::RuntimeProjectionStatus, String> {
+) -> Result<riffra_api::output::RuntimeProjectionStatus, String> {
     let canonical = context.project.read().canonical.clone();
     context
         .runtime
@@ -38,7 +38,7 @@ pub fn prepare_arrangement_candidate<D: RuntimeDriver>(
     candidate: &CreativeSession,
     work: &WorkState,
     expected_sequence: u64,
-) -> Result<crate::RuntimeProjectionStatus, AdapterError> {
+) -> Result<riffra_api::output::RuntimeProjectionStatus, AdapterError> {
     let current = context.project.read().canonical.clone();
     if current.project_id != context.snapshot.project_id {
         return Err(AdapterError::ProjectConflict {

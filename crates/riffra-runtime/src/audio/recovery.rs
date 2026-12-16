@@ -2,8 +2,8 @@ use super::error::{NativeAudioError, NativeAudioResult};
 use super::lifecycle::remaining_timeout;
 use super::wire::SidecarCommand;
 use super::{AudioSupervisor, COMMAND_ACK_TIMEOUT};
-use crate::api::output::AudioStatus;
 use crate::preferences::AudioPreferences;
+use riffra_api::output::AudioStatus;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -15,11 +15,8 @@ pub type RuntimeRestartHandler = Arc<dyn Fn(&AudioSupervisor, u64) + Send + Sync
 /// Describes who owns Runtime restoration after an audio device reopen.
 #[derive(Debug)]
 pub enum AudioDeviceReopenOutcome {
-    ReopenedInPlace(AudioStatus),
-    RestoredPrevious {
-        status: AudioStatus,
-        error: NativeAudioError,
-    },
+    ReopenedInPlace(Box<AudioStatus>),
+    RestoredPrevious { error: NativeAudioError },
 }
 
 #[derive(Clone, Debug, Default)]

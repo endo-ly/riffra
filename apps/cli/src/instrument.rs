@@ -1,7 +1,7 @@
 //! Opaque passthrough for the bundled Sonalloy CLI.
 
 use crate::args::{Cli, CliCommand, InstrumentCommand, InstrumentDefinitionCommand};
-use riffra_control::new_instance_id;
+use riffra_core::new_instance_id;
 use riffra_runtime::RuntimeBinaries;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

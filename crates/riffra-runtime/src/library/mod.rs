@@ -3,7 +3,7 @@
 
 pub(crate) mod instruments;
 
-use riffra_catalog::output::PluginEntry;
+use riffra_api::output::PluginEntry;
 use riffra_host::library::PluginRecord;
 use std::path::Path;
 
@@ -25,11 +25,6 @@ pub(crate) mod index {
     ) {
         riffra_host::library::refresh(data_root, project_id, session, work);
     }
-}
-
-#[cfg(test)]
-pub(crate) fn open(data_root: &Path) -> Result<rusqlite::Connection, String> {
-    riffra_host::library::open_library(data_root)
 }
 
 /// Indexes the current plugin scan report.

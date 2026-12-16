@@ -1,16 +1,9 @@
 //! Track device, plugin, and dependency results.
 
+use super::catalog::DeviceSidechainCapability;
 use riffra_core::{AssetId, DeviceId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-pub use riffra_catalog::output::{
-    DeviceSidechainCapability, PluginEntry, PluginFormat, PluginPresetInfo, PluginRole,
-    PluginScanState, PluginStateContainer, PluginStateContent, PluginStateEncodedValue,
-    PluginStateInspection, PluginStateProperty, PluginStatePropertySummary, PluginStateReadResult,
-    PluginStateSnapshot, PluginStateTree, PluginStateTreeSummary, PluginStateValue, ScanIssue,
-    ScanReport,
-};
 
 /// Lightweight metadata and capabilities for one Track Device.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]

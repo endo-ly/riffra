@@ -1,9 +1,9 @@
 //! Music-level command helpers.
 
 use super::{DispatchError, HostDispatcher};
-use crate::api::ControlOutput;
-use crate::api::output::{PhrasePreview, PhrasePreviewNote};
-use crate::api::params::PhrasePreviewParams;
+use riffra_api::ControlOutput;
+use riffra_api::output::{PhrasePreview, PhrasePreviewNote};
+use riffra_api::params::PhrasePreviewParams;
 use riffra_core::CreativeSession;
 use riffra_core::{MusicalPitch, ProjectTimebase};
 
@@ -66,7 +66,7 @@ mod tests {
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command as request, mutated_session, output_type, output_value};
     use riffra_control::{ControlRequest, RequestOrigin};
-    use riffra_host::now_ms;
+    use riffra_core::now_ms;
     use serde_json::json;
     use std::fs;
 

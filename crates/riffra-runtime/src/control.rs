@@ -39,7 +39,7 @@ impl ControlServer {
         let registration = LocalHostRegistration::from_descriptor(
             &state.data_root,
             &descriptor,
-            riffra_control::now_ms(),
+            riffra_core::now_ms(),
         );
         if let Err(error) = registry.register(&registration) {
             let _ = remove_endpoint_if_matches(&state.data_root, &instance_id);

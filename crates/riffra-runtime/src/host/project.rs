@@ -1,9 +1,9 @@
 use super::HostState;
 use super::control::audio_error;
-use crate::api::output::{HistoryDiff, ProjectActivationResult, ProjectState, ScoreRebuild};
-use crate::api::{ControlOutput, ProjectCommand};
 use crate::execution::project_session;
 use crate::projects;
+use riffra_api::output::{HistoryDiff, ProjectActivationResult, ProjectState, ScoreRebuild};
+use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{CanonicalState, CommitSource, CreativeSession, Origin};
 use serde_json::Value;
@@ -32,7 +32,7 @@ pub(super) fn dispatch(
         )),
         ProjectCommand::ProjectExportVisual(params) => Ok((
             ControlOutput::VisualExport(
-                crate::visual::export(
+                riffra_score::visual::export(
                     &current.session,
                     &current.work,
                     &state.showcase_resources_root,
@@ -44,7 +44,7 @@ pub(super) fn dispatch(
         )),
         ProjectCommand::ProjectVisualSnapshot(_) => Ok((
             ControlOutput::VisualSnapshot(
-                crate::visual::snapshot_optional(&current.session, &current.work)
+                riffra_score::visual::snapshot_optional(&current.session, &current.work)
                     .map_err(|error| command_error(error.to_string()))?,
             ),
             current.sequence,
@@ -55,7 +55,7 @@ pub(super) fn dispatch(
                     &state.data_root,
                     &current.session,
                     &current.work,
-                    riffra_host::now_ms(),
+                    riffra_core::now_ms(),
                     &params.output,
                 )
                 .map_err(command_error)?,
@@ -257,7 +257,7 @@ pub(super) fn dispatch_staged(
             if !params.link {
                 let path = plan.write().map_err(export_error)?;
                 return Ok((
-                    ControlOutput::ScoreExport(crate::api::output::ScoreExport {
+                    ControlOutput::ScoreExport(riffra_api::output::ScoreExport {
                         path: path.to_string_lossy().into_owned(),
                         omissions: plan.omissions,
                         link: None,
@@ -276,7 +276,7 @@ pub(super) fn dispatch_staged(
                 state,
                 &mut write,
                 current,
-                &crate::api::params::ProjectRebuildScoreParams {
+                &riffra_api::params::ProjectRebuildScoreParams {
                     path: Some(path.clone()),
                     bindings: BTreeMap::new(),
                 },
@@ -285,7 +285,7 @@ pub(super) fn dispatch_staged(
             )?;
             let sequence = rebuild.sequence;
             Ok((
-                ControlOutput::ScoreExport(crate::api::output::ScoreExport {
+                ControlOutput::ScoreExport(riffra_api::output::ScoreExport {
                     path: path.to_string_lossy().into_owned(),
                     omissions: Vec::new(),
                     link: Some(rebuild),
@@ -323,7 +323,7 @@ fn ensure_switch_allowed(state: &HostState) -> Result<(), ProtocolError> {
 /// one is promoted.
 fn activate_project(
     state: &HostState,
-    writer: &mut super::open_project::ProjectWriter<'_>,
+    writer: &mut riffra_host::open_project::ProjectWriter<'_>,
     project_id: &str,
 ) -> Result<(ControlOutput, u64), ProtocolError> {
     state.end_audition_for_project(&state.project.read().canonical.project_id);
@@ -349,7 +349,7 @@ fn activate_project(
             .map_err(super::control::runtime_error)?;
     }
     let previous_sequence = writer.project().core.snapshot().sequence;
-    let next = super::open_project::OpenProject {
+    let next = riffra_host::open_project::OpenProject {
         storage: prepared.storage,
         recovered: prepared.loaded.recovered,
         core: riffra_core::AppCore::open(
@@ -371,7 +371,7 @@ fn activate_project(
         recovered,
     };
     state.finalize_commit(
-        super::open_project::Committed {
+        riffra_host::open_project::Committed {
             snapshot,
             value: (),
         },
@@ -506,14 +506,14 @@ fn restore_source_changed(
 /// the commit; the Score watcher already holds the writer while it rebuilds
 /// from a file it judged under that lock.
 enum ScoreWrite<'w, 'a> {
-    Held(&'w mut super::open_project::ProjectWriter<'a>),
+    Held(&'w mut riffra_host::open_project::ProjectWriter<'a>),
     Staged(Box<super::control::StagedWriteContext<'a>>),
 }
 
 impl<'a> ScoreWrite<'_, 'a> {
     fn commit<T>(
         &mut self,
-        edit: impl FnOnce(&mut super::open_project::ProjectWriter<'a>) -> Result<T, ProtocolError>,
+        edit: impl FnOnce(&mut riffra_host::open_project::ProjectWriter<'a>) -> Result<T, ProtocolError>,
     ) -> Result<T, ProtocolError> {
         let writer = self.reacquire_writer()?;
         edit(writer)
@@ -521,7 +521,7 @@ impl<'a> ScoreWrite<'_, 'a> {
 
     fn reacquire_writer(
         &mut self,
-    ) -> Result<&mut super::open_project::ProjectWriter<'a>, ProtocolError> {
+    ) -> Result<&mut riffra_host::open_project::ProjectWriter<'a>, ProtocolError> {
         match self {
             Self::Held(writer) => Ok(writer),
             Self::Staged(staged) => staged.reacquire_writer(),
@@ -545,7 +545,7 @@ fn rebuild_score_for(
     state: &HostState,
     write: &mut ScoreWrite<'_, '_>,
     current: &CanonicalState,
-    params: &crate::api::params::ProjectRebuildScoreParams,
+    params: &riffra_api::params::ProjectRebuildScoreParams,
     link: bool,
     linked: Option<&CreativeSession>,
 ) -> Result<ScoreRebuild, ProtocolError> {
@@ -647,7 +647,7 @@ fn rebuild_score_for(
     let (mutation, ()) = state.finalize_commit(committed, super::control::PublishOptions::RUNTIME);
     let canonical = mutation.canonical;
     let sequence = canonical.sequence;
-    let residual = HistoryDiff::residual(current, &canonical)
+    let residual = riffra_score::score_yaml::locate::residual_history_diff(current, &canonical)
         .map_err(|error| command_error(error.to_string()))?;
     if changed && let Ok(project_state) = project_state(state) {
         state
@@ -661,7 +661,7 @@ fn rebuild_score_for(
 /// Rebuilds the active Project from its linked Score file.
 pub(super) fn synchronize_score(
     state: &HostState,
-    writer: &mut super::open_project::ProjectWriter<'_>,
+    writer: &mut riffra_host::open_project::ProjectWriter<'_>,
 ) -> Result<(), ProtocolError> {
     let current = writer.project().core.canonical_state();
     let mut write = ScoreWrite::Held(writer);
@@ -669,7 +669,7 @@ pub(super) fn synchronize_score(
         state,
         &mut write,
         &current,
-        &crate::api::params::ProjectRebuildScoreParams {
+        &riffra_api::params::ProjectRebuildScoreParams {
             path: None,
             bindings: BTreeMap::new(),
         },
@@ -761,7 +761,7 @@ fn song_file_error(error: crate::score_yaml::song_folder::SongFileError) -> Prot
     }
 }
 
-fn omissions_error(omissions: &[crate::api::output::ScoreExportOmission]) -> ProtocolError {
+fn omissions_error(omissions: &[riffra_api::output::ScoreExportOmission]) -> ProtocolError {
     let subjects = omissions
         .iter()
         .map(|omission| omission.subject.as_str())
@@ -783,7 +783,8 @@ fn command_error(message: impl Into<String>) -> ProtocolError {
 #[cfg(test)]
 mod tests {
     use crate::{DawHost, HostConfig, NoopHostEventSink, RuntimeBinaries};
-    use riffra_control::{ControlRequest, ErrorCode, RequestOrigin, new_instance_id};
+    use riffra_control::{ControlRequest, ErrorCode, RequestOrigin};
+    use riffra_core::new_instance_id;
     use serde_json::json;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -894,7 +895,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
         let validation = request("score.validate", json!({"path": score, "bindings": {}}));
         assert!(validation.ok, "{:?}", validation.error);
-        let result: crate::api::output::ScoreValidation =
+        let result: riffra_api::output::ScoreValidation =
             serde_json::from_value(validation.result.unwrap().value).unwrap();
         assert!(!result.valid);
         assert_eq!(result.diagnostics[0].path, "instruments.lead.voices");
@@ -945,7 +946,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
     }
 
     fn register_bass_plugin(data_root: &std::path::Path) {
-        use crate::api::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
 
@@ -980,7 +981,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
     fn wait_for_score_state(
         host: &DawHost,
-        expected: crate::api::output::ScoreSyncState,
+        expected: riffra_api::output::ScoreSyncState,
         sequence: Option<u64>,
     ) -> u64 {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -1002,7 +1003,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
     #[test]
     fn the_watcher_holds_changes_the_file_does_not_have_until_the_score_is_rebuilt() {
-        use crate::api::output::ScoreSyncState;
+        use riffra_api::output::ScoreSyncState;
 
         // Arrange
         let (host, data_root) = open_safe_host("score-unreflected");
@@ -1280,7 +1281,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         );
 
         assert!(response.ok);
-        let activation: crate::api::output::ProjectActivationResult =
+        let activation: riffra_api::output::ProjectActivationResult =
             serde_json::from_value(response.result.unwrap().value).unwrap();
         let active_project_id = activation.project_state.active_project_id.clone();
         assert_ne!(active_project_id, initial_project_id);
@@ -1316,7 +1317,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
             )
             .with_expected_project_id(initial_project_id.clone()),
         );
-        let activation: crate::api::output::ProjectActivationResult =
+        let activation: riffra_api::output::ProjectActivationResult =
             serde_json::from_value(created.result.unwrap().value).unwrap();
         let active_project_id = activation.project_state.active_project_id;
         let delete = |id: &str, project_id: &str| {
@@ -1338,7 +1339,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         // Assert
         assert!(!refused.ok);
         assert!(deleted.ok);
-        let listed: crate::api::output::ProjectState =
+        let listed: riffra_api::output::ProjectState =
             serde_json::from_value(deleted.result.unwrap().value).unwrap();
         assert_eq!(listed.projects.len(), 1);
         assert_eq!(listed.projects[0].project_id, active_project_id);
@@ -1529,7 +1530,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
     #[test]
     fn restore_score_writes_the_head_body_back_and_keeps_the_watcher_synced() {
-        use crate::api::output::ScoreSyncState;
+        use riffra_api::output::ScoreSyncState;
 
         // Arrange
         let (host, data_root) = open_safe_host("restore-score");
@@ -1559,7 +1560,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
         // Act
         let response = request("project.restore-score", json!({}));
-        let restored: crate::api::output::ScoreRestore =
+        let restored: riffra_api::output::ScoreRestore =
             serde_json::from_value(response.result.unwrap().value).unwrap();
 
         // Assert
@@ -1582,7 +1583,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
             Some(1)
         );
         assert!(!canonical.history.unreflected);
-        let listed: crate::api::output::HistoryList =
+        let listed: riffra_api::output::HistoryList =
             serde_json::from_value(request("history.list", json!({})).result.unwrap().value)
                 .unwrap();
         assert_eq!(listed.entries.len(), 2);
@@ -1602,7 +1603,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
     #[test]
     fn a_written_plugin_state_rebuilds_the_same_state_from_the_score() {
-        use crate::api::output::ScoreFileWritten;
+        use riffra_api::output::ScoreFileWritten;
 
         // Arrange
         let (host, data_root) = open_safe_host("write-plugin-state");
@@ -1692,8 +1693,8 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
     #[test]
     fn write_audio_copies_the_material_and_reports_its_score_place_and_seconds() {
-        use crate::ScorePosition;
-        use crate::api::output::ScoreAudioWritten;
+        use riffra_api::output::ScoreAudioWritten;
+        use riffra_api::output::ScorePosition;
 
         // Arrange
         let (host, data_root) = open_safe_host("write-audio");
@@ -1784,7 +1785,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
 
     #[test]
     fn a_score_rebuild_reports_the_changes_it_left_behind() {
-        use crate::api::output::ScoreRebuild;
+        use riffra_api::output::ScoreRebuild;
         use riffra_core::ChangeSubject;
 
         // Arrange

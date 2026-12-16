@@ -1,7 +1,7 @@
 //! Commands sent to `riffra-audio` and the request sent to `riffra-render`.
 
-use crate::api::output::InstrumentPreviewDefinition;
 use crate::execution::{GraphPluginState, OfflineRenderRequest, RigProjection, TimelineSnapshot};
+use riffra_api::output::InstrumentPreviewDefinition;
 use riffra_core::{DeviceId, TrackId};
 use serde::Serialize;
 
@@ -137,9 +137,9 @@ pub(crate) enum SidecarCommand {
         owner: riffra_core::EffectOwner,
         device_id: DeviceId,
         #[schemars(
-            with = "super::schema::RequiredNullable<crate::api::params::EditorWindowAnchor>"
+            with = "super::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
         )]
-        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+        window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     },
     ClosePluginEditor {
         timeout_ms: u64,
@@ -163,9 +163,9 @@ pub(crate) enum SidecarCommand {
     OpenPluginAudition {
         path: String,
         #[schemars(
-            with = "super::schema::RequiredNullable<crate::api::params::EditorWindowAnchor>"
+            with = "super::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
         )]
-        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+        window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     },
     OpenRig {
         projection: RigProjection,
@@ -174,9 +174,9 @@ pub(crate) enum SidecarCommand {
     OpenRigEditor {
         device_id: DeviceId,
         #[schemars(
-            with = "super::schema::RequiredNullable<crate::api::params::EditorWindowAnchor>"
+            with = "super::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
         )]
-        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+        window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     },
     CloseRigEditor {
         timeout_ms: u64,

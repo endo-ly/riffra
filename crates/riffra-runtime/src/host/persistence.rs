@@ -330,21 +330,21 @@ fn collect_plugin_change(
 impl HostState {
     pub(super) fn take_pending_plugin_changes(
         &self,
-        writer: &mut super::open_project::ProjectWriter<'_>,
+        writer: &mut riffra_host::open_project::ProjectWriter<'_>,
     ) -> Result<(), riffra_control::ProtocolError> {
         self.take_pending_plugin_changes_inner(writer, true)
     }
 
     pub(super) fn take_closing_plugin_changes(
         &self,
-        writer: &mut super::open_project::ProjectWriter<'_>,
+        writer: &mut riffra_host::open_project::ProjectWriter<'_>,
     ) -> Result<(), riffra_control::ProtocolError> {
         self.take_pending_plugin_changes_inner(writer, false)
     }
 
     fn take_pending_plugin_changes_inner(
         &self,
-        writer: &mut super::open_project::ProjectWriter<'_>,
+        writer: &mut riffra_host::open_project::ProjectWriter<'_>,
         project_runtime: bool,
     ) -> Result<(), riffra_control::ProtocolError> {
         let Some(taken) = self.take_pending_changes(PendingScope::Project(
@@ -451,7 +451,7 @@ impl HostState {
 
     fn apply_plugin_change(
         &self,
-        writer: &mut super::open_project::ProjectWriter<'_>,
+        writer: &mut riffra_host::open_project::ProjectWriter<'_>,
         queued: &QueuedProjectChange,
         project_runtime: bool,
     ) -> Result<(), String> {
@@ -802,7 +802,7 @@ mod tests {
     fn plugin_host() -> (std::path::PathBuf, Arc<HostState>) {
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-writer-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = riffra_core::CreativeSession::new(1);
         let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
@@ -1140,7 +1140,7 @@ mod tests {
         let result = super::super::project::dispatch(
             &state,
             super::super::control::ImmediateWriteContext::new(&mut writer),
-            crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
+            riffra_api::ProjectCommand::ProjectOpen(riffra_api::params::ProjectOpenParams {
                 project_id: next.project_id.clone(),
             }),
             &previous,
@@ -1150,7 +1150,7 @@ mod tests {
 
         assert!(matches!(
             result.0,
-            crate::api::ControlOutput::ProjectActivation(_)
+            riffra_api::ControlOutput::ProjectActivation(_)
         ));
         assert_eq!(state.project.read().canonical.project_id, next.project_id);
         assert_eq!(
@@ -1293,7 +1293,7 @@ mod tests {
         let failed = super::super::project::dispatch(
             &state,
             super::super::control::ImmediateWriteContext::new(&mut writer),
-            crate::api::ProjectCommand::ProjectOpen(crate::api::params::ProjectOpenParams {
+            riffra_api::ProjectCommand::ProjectOpen(riffra_api::params::ProjectOpenParams {
                 project_id: next.project_id,
             }),
             &previous,

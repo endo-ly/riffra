@@ -5,10 +5,10 @@ use super::error::{NativeAudioError, NativeAudioResult};
 use super::protocol::{set_faulted, set_starting};
 use super::recovery::RecoveryState;
 use super::sidecar_process::{ChildProcess, SidecarProcess};
-use crate::api::output::{AudioState, AudioStatus, RecordingStatus};
 use crate::model::RuntimeRestarted;
 use crate::preferences::AudioPreferences;
 use crate::{HostEvent, RuntimeBinaries, SharedHostEventSink};
+use riffra_api::output::{AudioState, AudioStatus, RecordingStatus};
 use std::io::{BufRead, BufReader};
 use std::process::{ChildStderr, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex};
@@ -34,10 +34,6 @@ struct SpawnedSidecar {
 }
 
 impl AudioSupervisor {
-    pub fn offline(message: impl Into<String>) -> Self {
-        Self::offline_with_events(message, Arc::new(crate::NoopHostEventSink))
-    }
-
     pub fn offline_with_events(message: impl Into<String>, events: SharedHostEventSink) -> Self {
         let process = Arc::new(SidecarProcess::new(true));
         let startup_transition_gate = Arc::clone(&process.startup_transition_gate);

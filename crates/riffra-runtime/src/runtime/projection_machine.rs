@@ -1,6 +1,6 @@
 use super::{RuntimeError, is_retryable_native_kind};
-use crate::api::output::{RuntimeProjectionState, RuntimeProjectionStatus};
 use crate::execution::ProjectedTimeline;
+use riffra_api::output::{RuntimeProjectionState, RuntimeProjectionStatus};
 use riffra_core::ProjectionKey;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -117,7 +117,7 @@ pub(super) struct Machine {
     waiters: BTreeMap<OperationId, Waiter>,
     counters: Counters,
     next_operation_id: OperationId,
-    load_progress: Option<crate::api::output::RuntimeLoadProgress>,
+    load_progress: Option<riffra_api::output::RuntimeLoadProgress>,
 }
 
 pub(super) enum Input {
@@ -144,7 +144,7 @@ pub(super) enum Input {
     EndAudition,
     PreparationProgress {
         operation: OperationId,
-        progress: crate::api::output::RuntimeLoadStep,
+        progress: riffra_api::output::RuntimeLoadStep,
     },
     Prepared {
         operation: OperationId,
@@ -351,7 +351,7 @@ impl Machine {
                     {
                         job.last_progress_at = now;
                     }
-                    self.load_progress = Some(crate::api::output::RuntimeLoadProgress {
+                    self.load_progress = Some(riffra_api::output::RuntimeLoadProgress {
                         operation_id: operation,
                         stage: progress,
                         elapsed_ms: now
@@ -1958,7 +1958,9 @@ mod tests {
         assert!(transport.record_projection_failure(key(13, 13)));
 
         assert_eq!(machine.status().state, RuntimeProjectionState::Failed);
-        assert!(!transport.is_play_requested(play.operation));
+        assert!(
+            !matches!(transport.intent, super::super::transport::TransportIntent::PlayRequested { operation: requested, .. } if requested == play.operation)
+        );
     }
     #[test]
     fn play_waits_for_the_latest_graph_before_playback() {
@@ -2004,7 +2006,9 @@ mod tests {
         finish(&mut machine, operation, now);
         assert!(transport.release_stale_play(key(2, 2)));
 
-        assert!(!transport.is_play_requested(play.operation));
+        assert!(
+            !matches!(transport.intent, super::super::transport::TransportIntent::PlayRequested { operation: requested, .. } if requested == play.operation)
+        );
         assert_eq!(transport.projection_activated(key(2, 2)), None);
     }
     #[test]
@@ -2098,7 +2102,7 @@ mod tests {
 
     #[test]
     fn progress_clock_ignores_repeated_steps_and_stale_generations() {
-        use crate::api::output::{RuntimeLoadPhase, RuntimeLoadStep};
+        use riffra_api::output::{RuntimeLoadPhase, RuntimeLoadStep};
         let now = Instant::now();
         let mut machine = machine(now);
         let (operation, _) = submit(&mut machine, snapshot(31), key(31, 31), true, now);

@@ -1,14 +1,10 @@
 //! Library, instrument library, and analysis results.
 
+use super::catalog::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use riffra_host::{InstrumentCollection, LibraryAsset};
-
-pub use riffra_catalog::output::{
-    InstrumentExport, InstrumentPreviewDefinition, InstrumentPreviewNote,
-    InstrumentPreviewTimeSignature, InstrumentRecommendedRange,
-};
+pub use riffra_core::{InstrumentCollection, LibraryAsset};
 
 /// The origin of an instrument exposed by the library.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]

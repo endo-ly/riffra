@@ -24,6 +24,6 @@ pub enum RecordingFinalizationOutcome {
     RecoveryRequired { message: String },
 }
 
-pub use riffra_host::{
+pub use riffra_core::{
     DropoutInformation, RecordingAsset, RecordingCapture, RecordingCaptureStatus,
 };

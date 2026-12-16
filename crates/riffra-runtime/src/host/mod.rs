@@ -3,7 +3,6 @@ mod audition;
 mod control;
 mod events;
 mod lifecycle;
-pub(crate) mod open_project;
 mod persistence;
 mod plugin_scan;
 mod project;
@@ -11,20 +10,13 @@ mod rig;
 mod score_watch;
 mod state;
 
-pub use events::{
-    HostEvent, HostEventHub, HostEventSink, HostEventSubscription, NoopHostEventSink,
-    RecordingHostEventSink, SharedHostEventSink,
-};
-pub use state::HostBootstrap;
+pub use events::{HostEvent, HostEventSink, NoopHostEventSink};
+pub(crate) use events::{HostEventHub, HostEventSubscription, SharedHostEventSink};
 
 pub(crate) use control::PublishOptions;
 
 pub(crate) use state::HostState;
 
-use crate::api::output::AudioStatus;
-use crate::api::output::{BackgroundJobStatus, JobKind};
-use crate::api::params::{AudioDriverConfig, RenderOptions};
-use crate::api::{ControlCommand, ControlOutput};
 use crate::asset::application::{AssetPreviewContext, AssetPreviewOptions};
 use crate::audio::AudioSupervisor;
 use crate::binaries::RuntimeBinaries;
@@ -45,11 +37,16 @@ use crate::{
     active_device_matches_preferences, load_or_default,
 };
 use crate::{analysis, library, missing, plugins};
+use riffra_api::output::AudioStatus;
+use riffra_api::output::{BackgroundJobStatus, JobKind};
+use riffra_api::params::{AudioDriverConfig, RenderOptions};
+use riffra_api::{ControlCommand, ControlOutput};
 use riffra_control::{
     ControlRequest, ControlResponse, ErrorCode, HostIdentity, ProtocolError, RequestOrigin,
 };
 use riffra_core::CanonicalState;
-use riffra_host::{DataRootLease, ProjectStore, now_ms};
+use riffra_core::now_ms;
+use riffra_host::{DataRootLease, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -119,7 +116,7 @@ impl DawHost {
     }
 
     /// Returns the Host-owned bootstrap snapshot used by Desktop shells.
-    pub fn bootstrap(&self) -> Result<HostBootstrap, HostError> {
+    pub fn bootstrap(&self) -> Result<riffra_api::output::HostBootstrap, HostError> {
         self.state.bootstrap()
     }
 

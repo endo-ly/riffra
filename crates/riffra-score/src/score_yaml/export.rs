@@ -10,10 +10,10 @@ mod production;
 
 pub(super) use production::{PluginStateWriteError, write_plugin_state_file};
 
-use crate::output::ScoreExportOmission;
 use crate::score::{self, emit};
 use crate::score_yaml::locate::LinkedScore;
 use num_rational::BigRational;
+use riffra_api::output::ScoreExportOmission;
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     CreativeSession, DeviceId, MidiClip, PanLaw, Track, TrackId, TrackInstrument, TrackKind,
@@ -848,7 +848,7 @@ fn stage(
     std::fs::create_dir_all(parent).map_err(|error| {
         ExportError::new(format!("could not create {}: {error}", parent.display()))
     })?;
-    let staging = parent.join(format!(".riffra-export-{}", riffra_host::new_instance_id()));
+    let staging = parent.join(format!(".riffra-export-{}", riffra_core::new_instance_id()));
     std::fs::create_dir(&staging).map_err(|error| {
         ExportError::new(format!("could not create {}: {error}", staging.display()))
     })?;
@@ -969,9 +969,7 @@ pub(super) fn instrument_of(track: &Track) -> Option<&TrackInstrument> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_catalog::output::{
-        PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
-    };
+    use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use riffra_core::{
         CreativeSession, InstrumentControlEventKind, MidiClip, MidiNote, MixBusKind, TimelineTick,
     };
@@ -1044,7 +1042,7 @@ mod tests {
     fn root(name: &str) -> TempRoot {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-export-{name}-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&root).unwrap();
         TempRoot(root)

@@ -4,8 +4,8 @@
 //! construction, process lifecycle, protocol translation, recovery, and
 //! Runtime port adaptation live in responsibility-specific sibling modules.
 
-use crate::api::output::AudioStatus;
 use crate::{RuntimeBinaries, SharedHostEventSink};
+use riffra_api::output::AudioStatus;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -29,8 +29,8 @@ use crash::{RuntimeQuarantine, SidecarRestartBreaker};
 pub use error::{NativeAudioError, NativeAudioResult};
 pub(crate) use error::{NativeErrorDescriptor, native_error_protocol};
 use probe::ProbeCoordinator;
+pub use recovery::AudioDeviceReopenOutcome;
 use recovery::RecoveryState;
-pub use recovery::{AudioDeviceReopenOutcome, RuntimeRestartHandler};
 use sidecar_process::SidecarProcess;
 
 pub(crate) const SIDECAR_READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -281,6 +281,12 @@ impl AudioSupervisor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl AudioSupervisor {
+        pub(crate) fn offline(message: impl Into<String>) -> Self {
+            Self::offline_with_events(message, Arc::new(crate::NoopHostEventSink))
+        }
+    }
 
     #[test]
     fn unknown_startup_state_values_are_pending() {

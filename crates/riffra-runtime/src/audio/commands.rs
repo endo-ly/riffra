@@ -2,14 +2,14 @@ use super::error::{NativeAudioError, NativeAudioResult};
 use super::recovery::AudioDeviceReopenOutcome;
 use super::wire::{SidecarCommand, SidecarResponse, TakeComparisonVariant, WirePluginState};
 use super::{AUDIO_DEVICE_COMMAND_TIMEOUT, AudioSupervisor, COMMAND_ACK_TIMEOUT};
-use crate::api::output::InstrumentPreviewDefinition;
-use crate::api::output::RuntimeLoadStep;
-use crate::api::output::{
+use crate::execution::{GraphPluginState, RigProjection, TimelineSnapshot};
+use riffra_api::output::InstrumentPreviewDefinition;
+use riffra_api::output::RuntimeLoadStep;
+use riffra_api::output::{
     AudioStatus, DeviceCapabilities, DeviceInspection, DeviceParameterInfo,
     DeviceSidechainCapability, PluginPresetInfo,
 };
-use crate::api::params::AudioDriverConfig;
-use crate::execution::{GraphPluginState, RigProjection, TimelineSnapshot};
+use riffra_api::params::AudioDriverConfig;
 use riffra_core::{AudioTakeVariant, DeviceId, TrackId};
 use serde_json::Value;
 use std::path::Path;
@@ -420,7 +420,7 @@ impl AudioSupervisor {
                     choices: parameter
                         .choices
                         .into_iter()
-                        .map(|choice| crate::api::output::DeviceParameterChoice {
+                        .map(|choice| riffra_api::output::DeviceParameterChoice {
                             value: choice.value,
                             display_value: choice.display_value,
                         })
@@ -506,7 +506,7 @@ impl AudioSupervisor {
         project_id: &str,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
-        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+        window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     ) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::OpenPluginEditor {
@@ -678,7 +678,7 @@ impl AudioSupervisor {
     pub fn open_plugin_audition(
         &self,
         path: &Path,
-        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+        window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     ) -> NativeAudioResult<AudioStatus> {
         self.request_status(
             SidecarCommand::OpenPluginAudition {
@@ -735,7 +735,7 @@ impl AudioSupervisor {
     pub(crate) fn open_rig_editor(
         &self,
         device_id: &DeviceId,
-        window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+        window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     ) -> NativeAudioResult<()> {
         self.request_ack(
             SidecarCommand::OpenRigEditor {
@@ -895,15 +895,14 @@ impl AudioSupervisor {
             "Audio device recovery requested; output remains muted until the device is ready.",
             AUDIO_DEVICE_COMMAND_TIMEOUT,
         ) {
-            Ok(status) => Ok(AudioDeviceReopenOutcome::ReopenedInPlace(status)),
+            Ok(status) => Ok(AudioDeviceReopenOutcome::ReopenedInPlace(Box::new(status))),
             Err(error) if device_command_requires_restart(&error) => {
                 self.restart_sidecar(
                     "Native audio sidecar is restarting with the startup guard active.",
                     expected_generation,
                 )?;
-                let status = self.refresh_status()?;
+                self.refresh_status()?;
                 Ok(AudioDeviceReopenOutcome::RestoredPrevious {
-                    status,
                     error: restored_previous_device_error(error, "audioDevice.recover"),
                 })
             }
@@ -929,15 +928,14 @@ impl AudioSupervisor {
             "Audio driver switch requested; output remains muted until the new device is ready.",
             AUDIO_DEVICE_COMMAND_TIMEOUT,
         ) {
-            Ok(status) => Ok(AudioDeviceReopenOutcome::ReopenedInPlace(status)),
+            Ok(status) => Ok(AudioDeviceReopenOutcome::ReopenedInPlace(Box::new(status))),
             Err(error) if device_command_requires_restart(&error) => {
                 self.restart_sidecar(
                     "The audio driver switch stalled; the isolated engine is restarting.",
                     expected_generation,
                 )?;
-                let status = self.refresh_status()?;
+                self.refresh_status()?;
                 Ok(AudioDeviceReopenOutcome::RestoredPrevious {
-                    status,
                     error: restored_previous_device_error(error, "audioDevice.activate"),
                 })
             }

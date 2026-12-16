@@ -1,18 +1,18 @@
 //! Auditioning one revision, live or rendered, without committing it.
 
 use super::control::{audio_error, command_error, runtime_error, runtime_unavailable};
-use super::open_project::{Committed, ProjectWriter};
 use super::{HostEvent, HostState};
-use crate::api::output::{ArrangementMutationResult, AuditionState, AuditionStatus, JobKind};
-use crate::api::params::{AuditionRange, AuditionStartParams};
 use crate::execution;
 use crate::jobs;
 use crate::render;
+use riffra_api::output::{ArrangementMutationResult, AuditionState, AuditionStatus, JobKind};
+use riffra_api::params::{AuditionRange, AuditionStartParams};
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{
     CanonicalState, CommitSource, CreativeSession, EffectOwner, RevisionNumber, TickRange,
     TimelineTick, Vst3Plugin, WorkState,
 };
+use riffra_host::open_project::{Committed, ProjectWriter};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -633,8 +633,9 @@ fn invalid_audition(message: impl Into<String>) -> ProtocolError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::output::{ControlOutput, JobState};
-    use riffra_control::{ControlRequest, RequestOrigin, new_instance_id};
+    use riffra_api::output::{ControlOutput, JobState};
+    use riffra_control::{ControlRequest, RequestOrigin};
+    use riffra_core::new_instance_id;
     use riffra_core::{EffectDevice, TimelineLoopRange, Track, TrackInstrument};
     use std::fs;
     use std::path::PathBuf;

@@ -1,14 +1,12 @@
 //! Standalone Project container commands.
 use super::{DispatchError, DispatchResult, HostDispatcher};
-use crate::api::output::{
-    HistoryDiff, ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore,
-};
-use crate::api::{ControlOutput, ProjectCommand};
-use crate::host::open_project::{Committed, OpenProject, ProjectWriter};
 use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::output::{ProjectActivationResult, ScoreDiagnostic, ScoreRebuild, ScoreRestore};
+use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_core::application::SessionSettingsPatch;
+use riffra_core::now_ms;
 use riffra_core::{CommitSource, Origin};
-use riffra_host::now_ms;
+use riffra_host::open_project::{Committed, OpenProject, ProjectWriter};
 use std::path::Path;
 
 impl HostDispatcher<'_> {
@@ -166,7 +164,7 @@ impl HostDispatcher<'_> {
                 if !params.link {
                     let path = plan.write().map_err(export_error)?;
                     return Ok(DispatchResult {
-                        output: ControlOutput::ScoreExport(crate::api::output::ScoreExport {
+                        output: ControlOutput::ScoreExport(riffra_api::output::ScoreExport {
                             path: path.to_string_lossy().into_owned(),
                             omissions: plan.omissions,
                             link: None,
@@ -195,7 +193,7 @@ impl HostDispatcher<'_> {
                 let ControlOutput::ScoreRebuild(rebuild) = result.output else {
                     unreachable!("score rebuild returns a rebuild result")
                 };
-                result.output = ControlOutput::ScoreExport(crate::api::output::ScoreExport {
+                result.output = ControlOutput::ScoreExport(riffra_api::output::ScoreExport {
                     path: path.to_string_lossy().into_owned(),
                     omissions: Vec::new(),
                     link: Some(rebuild),
@@ -233,7 +231,7 @@ impl HostDispatcher<'_> {
                 crate::projects::export_midi(&canonical.session, &params)?,
             ),
             ProjectCommand::ProjectExportVisual(params) => {
-                ControlOutput::VisualExport(crate::visual::export(
+                ControlOutput::VisualExport(riffra_score::visual::export(
                     &canonical.session,
                     &canonical.work,
                     &self.showcase_resources_root,
@@ -241,7 +239,7 @@ impl HostDispatcher<'_> {
                 )?)
             }
             ProjectCommand::ProjectVisualSnapshot(_) => ControlOutput::VisualSnapshot(
-                crate::visual::snapshot_optional(&canonical.session, &canonical.work)
+                riffra_score::visual::snapshot_optional(&canonical.session, &canonical.work)
                     .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
             ),
             ProjectCommand::ProjectExport(params) => {
@@ -293,8 +291,11 @@ impl HostDispatcher<'_> {
             }
             let committed = writer.commit(|mut app| app.adopt_head_as_score_base())?;
             let sequence = committed.snapshot.canonical.sequence;
-            let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical)
-                .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
+            let residual = riffra_score::score_yaml::locate::residual_history_diff(
+                &current,
+                &committed.snapshot.canonical,
+            )
+            .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
             let output = ControlOutput::ScoreRebuild(result(sequence, residual));
             self.publish_standalone(committed);
             return Ok(DispatchResult { output, sequence });
@@ -316,8 +317,11 @@ impl HostDispatcher<'_> {
             rebuilt.retain();
         }
         let sequence = committed.snapshot.canonical.sequence;
-        let residual = HistoryDiff::residual(&current, &committed.snapshot.canonical)
-            .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
+        let residual = riffra_score::score_yaml::locate::residual_history_diff(
+            &current,
+            &committed.snapshot.canonical,
+        )
+        .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
         let output = ControlOutput::ScoreRebuild(result(sequence, residual));
         self.publish_standalone(committed);
         Ok(DispatchResult { output, sequence })
@@ -511,7 +515,7 @@ fn restore_refused(kind: &str, message: &str, path: Option<&str>) -> DispatchErr
     )
 }
 
-fn omissions_error(omissions: &[crate::api::output::ScoreExportOmission]) -> DispatchError {
+fn omissions_error(omissions: &[riffra_api::output::ScoreExportOmission]) -> DispatchError {
     let subjects = omissions
         .iter()
         .map(|omission| omission.subject.as_str())
@@ -539,7 +543,7 @@ mod tests {
             .dispatch(request("session.get", json!({})))
             .unwrap();
         match state.output {
-            crate::api::ControlOutput::Session(view) => view.session,
+            riffra_api::ControlOutput::Session(view) => view.session,
             output => panic!("expected the canonical session, got {output:?}"),
         }
     }
@@ -550,7 +554,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!(
             "riffra-score-export-link-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -597,7 +601,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!(
             "riffra-score-export-plain-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -621,7 +625,7 @@ mod tests {
     fn export_score_reports_unrepresentable_performance_and_refuses_link() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-export-keyswitch-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let resources = root.join("resources");
         std::fs::create_dir_all(resources.join("01-keys")).unwrap();
@@ -713,13 +717,13 @@ mod tests {
     }
 
     fn kit_export_dispatcher(label: &str) -> (Dispatcher, std::path::PathBuf) {
-        use crate::api::output::{
+        use riffra_api::output::{
             PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
         };
 
         let root = std::env::temp_dir().join(format!(
             "riffra-score-export-{label}-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let plugin = root.join("Drums.vst3");
@@ -892,7 +896,7 @@ mod tests {
         use crate::test_support::mutated_session;
         let root = std::env::temp_dir().join(format!(
             "riffra-midi-export-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -969,7 +973,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-visual-export-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let resources = root.join("resources");
         std::fs::create_dir_all(resources.join("01-keys")).unwrap();
@@ -1077,7 +1081,7 @@ mod tests {
     fn project_commands_keep_containers_independent_and_switch_the_active_session() {
         let root = std::env::temp_dir().join(format!(
             "riffra-dispatcher-projects-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -1134,7 +1138,7 @@ mod tests {
     fn import_creates_a_new_container_and_export_uses_the_requested_path() {
         let root = std::env::temp_dir().join(format!(
             "riffra-dispatcher-import-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -1212,7 +1216,7 @@ mod tests {
     fn project_activation_returns_recovery_for_the_target_project_only() {
         let root = std::env::temp_dir().join(format!(
             "riffra-dispatcher-recovery-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),

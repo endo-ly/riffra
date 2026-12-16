@@ -113,8 +113,8 @@ impl DawHost {
                 return Err(HostError::State(error.to_string()));
             }
         };
-        let project = super::open_project::ProjectCell::new(
-            super::open_project::OpenProject::initialized(initialized),
+        let project = riffra_host::open_project::ProjectCell::new(
+            riffra_host::open_project::OpenProject::initialized(initialized),
         );
         let state = Arc::new_cyclic(|owner| HostState {
             owner_weak: owner.clone(),
@@ -374,7 +374,8 @@ pub(super) fn default_plugin_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_control::{RequestOrigin, new_instance_id};
+    use riffra_control::RequestOrigin;
+    use riffra_core::new_instance_id;
 
     #[test]
     fn a_data_root_owned_by_another_host_is_reported_as_data_root_in_use() {

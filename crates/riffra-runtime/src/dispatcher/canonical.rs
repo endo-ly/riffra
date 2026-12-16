@@ -1,13 +1,12 @@
 //! Execution of canonical commands.
 
 use super::{DispatchError, HostDispatcher};
-use crate::api::output::TrackSummary;
-use crate::api::output::{
-    HistoryDiff, HistoryList, InstrumentMidiInspection, MixdownView, MixerView, SessionView,
-    mix_bus_views,
+use riffra_api::output::TrackSummary;
+use riffra_api::output::{
+    HistoryList, InstrumentMidiInspection, MixdownView, MixerView, SessionView, mix_bus_views,
 };
-use crate::api::params::{HistoryDiffParams, NamedRevision, RevisionRef};
-use crate::api::{CanonicalCommand, ControlOutput};
+use riffra_api::params::{HistoryDiffParams, NamedRevision, RevisionRef};
+use riffra_api::{CanonicalCommand, ControlOutput};
 use riffra_core::ProjectStorage;
 use riffra_core::application::{
     ChordVoicingInput, HarmonyEventPatch, HarmonyRealizeSelection, MarkerPatch, MidiNoteUpdate,
@@ -104,8 +103,13 @@ impl HostDispatcher<'_> {
                 let from_session = self.revision_session(canonical, &from)?;
                 let to_session = self.revision_session(canonical, &to)?;
                 Ok(ControlOutput::HistoryDiff(
-                    HistoryDiff::between(from, &from_session, to, &to_session)
-                        .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
+                    riffra_score::score_yaml::locate::history_diff(
+                        from,
+                        &from_session,
+                        to,
+                        &to_session,
+                    )
+                    .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
                 ))
             }
             CanonicalCommand::TrackList(_) => Ok(ControlOutput::Tracks(
@@ -215,7 +219,7 @@ impl HostDispatcher<'_> {
         owner: &riffra_core::EffectOwner,
         device_id: &riffra_core::DeviceId,
         plugin_path: &str,
-    ) -> Result<crate::api::output::DeviceSidechainCapability, DispatchError> {
+    ) -> Result<riffra_api::output::DeviceSidechainCapability, DispatchError> {
         if let Some(audio) = self.audio
             && let Ok(inspection) = audio.inspect_device(owner, device_id)
         {
@@ -257,13 +261,10 @@ impl HostDispatcher<'_> {
                 "sidechain target '{target_device_id}' is not an available effect"
             )));
         }
-        #[cfg(test)]
-        let capability = match self.test_sidechain_capability.clone() {
+        let capability = match self.sidechain_capability_override.clone() {
             Some(capability) => capability,
             None => self.sidechain_capability(&owner, &target_device_id, &plugin.path)?,
         };
-        #[cfg(not(test))]
-        let capability = self.sidechain_capability(&owner, &target_device_id, &plugin.path)?;
         if capability.mono || capability.stereo {
             return Ok(());
         }
@@ -403,7 +404,7 @@ impl HostDispatcher<'_> {
                                 DispatchError::invalid_request("instrument event order overflow")
                             })?;
                         events.push(riffra_core::InstrumentControlEvent {
-                            id: riffra_control::new_instance_id(),
+                            id: riffra_core::new_instance_id(),
                             tick: TimelineTick(params.tick),
                             source_order,
                             kind: params.kind,
@@ -574,8 +575,8 @@ impl HostDispatcher<'_> {
                         .into_iter()
                         .map(|point| {
                             let value = match point.value {
-                                crate::api::params::AutomationPointValue::Number(value) => value,
-                                crate::api::params::AutomationPointValue::Display(display) => {
+                                riffra_api::params::AutomationPointValue::Number(value) => value,
+                                riffra_api::params::AutomationPointValue::Display(display) => {
                                     let AutomationTarget::DeviceParameter {
                                         device_id,
                                         parameter_id,
@@ -1303,7 +1304,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-history-diff-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = crate::Dispatcher::open(
             root.clone(),
@@ -1367,14 +1368,14 @@ mod tests {
             });
         let canonical = crate::test_support::app_core("project:test", session, 0).canonical_state();
 
-        let add = CanonicalCommand::SidechainSendAdd(crate::api::params::SidechainSendAddParams {
+        let add = CanonicalCommand::SidechainSendAdd(riffra_api::params::SidechainSendAddParams {
             source_track_id: "track:source".try_into().unwrap(),
             target_device_id: "device:first".try_into().unwrap(),
             level_db: -6.0,
             position: SendPosition::PostFader,
         });
         let activate =
-            CanonicalCommand::SidechainSendUpdate(crate::api::params::SidechainSendUpdateParams {
+            CanonicalCommand::SidechainSendUpdate(riffra_api::params::SidechainSendUpdateParams {
                 sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 patch: SidechainSendPatch {
                     enabled: Some(true),
@@ -1382,7 +1383,7 @@ mod tests {
                 },
             });
         let level_change =
-            CanonicalCommand::SidechainSendUpdate(crate::api::params::SidechainSendUpdateParams {
+            CanonicalCommand::SidechainSendUpdate(riffra_api::params::SidechainSendUpdateParams {
                 sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 patch: SidechainSendPatch {
                     level_db: Some(-12.0),
@@ -1390,7 +1391,7 @@ mod tests {
                 },
             });
         let retarget =
-            CanonicalCommand::SidechainSendUpdate(crate::api::params::SidechainSendUpdateParams {
+            CanonicalCommand::SidechainSendUpdate(riffra_api::params::SidechainSendUpdateParams {
                 sidechain_send_id: "sidechain:1".try_into().unwrap(),
                 patch: SidechainSendPatch {
                     target_device_id: Some("device:second".try_into().unwrap()),

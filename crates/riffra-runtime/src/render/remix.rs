@@ -9,8 +9,8 @@ use super::{
     DEFAULT_OFFLINE_BLOCK_SIZE, PendingRenderTimeline, RenderWorker, SharedRenderConditions,
     TimelineRenderContext, history,
 };
-use crate::api::params::{RenderOptions, RenderRange, RenderRemixParams};
 use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::params::{RenderOptions, RenderRange, RenderRemixParams};
 use riffra_core::{
     AudioClip, AutomationTarget, ClipId, CreativeSession, MonitoringState, PanLaw, TimelineTick,
     TrackKind, WorkState,
@@ -235,16 +235,14 @@ mod tests {
     use super::super::tests::{session_with_clips, wav};
     use super::super::{StemRenderContext, render_stems_pending, select_stem_tracks};
     use super::*;
-    use crate::api::params::RemixTrackChange;
+    use riffra_api::params::RemixTrackChange;
     use std::fs;
 
     #[test]
     fn remix_plays_the_stems_in_place_of_their_tracks_with_the_requested_gain() {
         // Arrange
-        let root = std::env::temp_dir().join(format!(
-            "riffra-remix-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("riffra-remix-{}", riffra_core::new_instance_id()));
         let mut session = session_with_clips();
         session.arrangement.tracks[0].gain_db = -4.0;
         let mut pending = render_stems_pending(

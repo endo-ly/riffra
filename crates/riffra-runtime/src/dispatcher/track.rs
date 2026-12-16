@@ -1,7 +1,7 @@
 //! Track, marker, range, and automation command helpers.
 
 use super::{DispatchError, HostDispatcher};
-use crate::api::params::TimebaseUpdateParams;
+use riffra_api::params::TimebaseUpdateParams;
 use riffra_core::ProjectTimebase;
 
 impl HostDispatcher<'_> {
@@ -35,7 +35,7 @@ impl HostDispatcher<'_> {
 mod tests {
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command, mutated_session, mutated_work, output_value};
-    use riffra_host::now_ms;
+    use riffra_core::now_ms;
     use serde_json::json;
     use std::fs;
 

@@ -1,4 +1,4 @@
-use crate::api::output::AudioInstrumentFault;
+use riffra_api::output::AudioInstrumentFault;
 use riffra_core::{DeviceId, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

@@ -1,4 +1,4 @@
-use crate::api::output::{ProjectExport, ProjectState, ProjectSummary};
+use riffra_api::output::{ProjectExport, ProjectState, ProjectSummary};
 use riffra_core::{CreativeSession, LoadedProject, WorkState};
 use riffra_host::{ProjectFiles, ProjectStore};
 use std::path::Path;
@@ -13,7 +13,12 @@ pub(crate) fn state(
             .list()
             .map_err(|error| error.to_string())?
             .into_iter()
-            .map(ProjectSummary::from)
+            .map(|summary| ProjectSummary {
+                project_id: summary.project_id,
+                name: summary.name,
+                updated_at_ms: summary.updated_at_ms,
+                error: summary.error,
+            })
             .collect(),
     })
 }
@@ -61,21 +66,10 @@ pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkSta
     riffra_host::import_project(data_root, path)
 }
 
-impl From<riffra_host::ProjectSummary> for ProjectSummary {
-    fn from(summary: riffra_host::ProjectSummary) -> Self {
-        Self {
-            project_id: summary.project_id,
-            name: summary.name,
-            updated_at_ms: summary.updated_at_ms,
-            error: summary.error,
-        }
-    }
-}
-
 pub(crate) fn export_midi(
     session: &CreativeSession,
-    params: &crate::api::params::MidiExportParams,
-) -> Result<crate::api::output::MidiExport, String> {
+    params: &riffra_api::params::MidiExportParams,
+) -> Result<riffra_api::output::MidiExport, String> {
     let arrangement = &session.arrangement;
     let (clips, origin, end) = match (&params.clip_id, &params.track_id) {
         (Some(id), None) => {
@@ -111,7 +105,7 @@ pub(crate) fn export_midi(
     let bytes = riffra_host::encode_smf(&arrangement.timebase, &clips, origin, end)?;
     std::fs::write(&params.output, bytes)
         .map_err(|error| format!("could not write MIDI file: {error}"))?;
-    Ok(crate::api::output::MidiExport {
+    Ok(riffra_api::output::MidiExport {
         path: params.output.to_string_lossy().into_owned(),
         note_count: clips.iter().map(|(clip, _)| clip.notes.len()).sum(),
     })

@@ -7,7 +7,6 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -40,7 +39,7 @@ pub fn write_atomic(path: &Path, payload: &[u8]) -> io::Result<()> {
     let temporary = directory.join(format!(
         ".{name}-{}-{counter}-{}.tmp",
         std::process::id(),
-        now_ms()
+        riffra_core::now_ms()
     ));
     let _guard = TemporaryFile(temporary.clone());
     {
@@ -60,21 +59,6 @@ pub fn write_atomic(path: &Path, payload: &[u8]) -> io::Result<()> {
 /// Returns the operating system error when the replacement fails.
 pub fn replace_file(temporary: &Path, destination: &Path) -> io::Result<()> {
     fs::rename(temporary, destination)
-}
-
-/// Returns the current Unix timestamp in milliseconds.
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .try_into()
-        .unwrap_or(u64::MAX)
-}
-
-/// Generates a new unique identifier.
-pub fn new_instance_id() -> String {
-    uuid::Uuid::now_v7().to_string()
 }
 
 /// Starts building a [`Command`] for a bundled sidecar process.

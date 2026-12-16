@@ -11,8 +11,8 @@ use super::{
     OfflineRenderRequest, PlanOutput, RenderWorker, build_render_plan, render_conditions,
     render_plan_output,
 };
-use crate::api::params::RenderOptions;
 use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::params::RenderOptions;
 use riffra_core::{BusWork, CreativeSession, RevisionNumber, TickRange, TrackWork, WorkState};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -83,7 +83,7 @@ fn render_audition_with(
         built_in_instruments,
         session,
         work,
-        riffra_host::now_ms(),
+        riffra_core::now_ms(),
         &RenderOptions::default(),
         Some(&conditions),
     )?;
@@ -121,7 +121,7 @@ impl StagingAudition {
         loop {
             let path = directory.join(format!(
                 "{STAGING_PREFIX}{}.tmp",
-                riffra_control::new_instance_id()
+                riffra_core::new_instance_id()
             ));
             match fs::File::create_new(&path) {
                 Ok(_) => {
@@ -295,7 +295,7 @@ mod tests {
             let path = std::env::temp_dir().join(format!(
                 "riffra-audition-render-{}-{}",
                 std::process::id(),
-                riffra_control::new_instance_id()
+                riffra_core::new_instance_id()
             ));
             fs::create_dir_all(&path).unwrap();
             Self(path)

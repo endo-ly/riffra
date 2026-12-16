@@ -23,7 +23,7 @@ pub(crate) fn empty_built_in_catalog() -> &'static BuiltInInstrumentCatalog {
         let root = std::env::temp_dir().join(format!(
             "riffra-runtime-empty-builtins-{}-{}",
             std::process::id(),
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         prepare_empty_built_in_resource_root(&root);
         BuiltInInstrumentCatalog::load(root).unwrap()
@@ -51,11 +51,11 @@ pub(crate) fn open_project(
     project_id: &str,
     session: riffra_core::CreativeSession,
     sequence: u64,
-) -> crate::host::open_project::OpenProject {
+) -> riffra_host::open_project::OpenProject {
     let files = riffra_host::ProjectFiles::new(root, project_id);
     let work = riffra_core::WorkState::for_song(&session);
     files.create(&commit_source(), &session, &work).unwrap();
-    crate::host::open_project::OpenProject {
+    riffra_host::open_project::OpenProject {
         core: riffra_core::AppCore::open(project_id.into(), files.load().unwrap(), sequence),
         storage: files,
         recovered: false,
@@ -81,12 +81,12 @@ pub(crate) fn prepare_active_project(root: &Path, session: &riffra_core::Creativ
 }
 
 /// Decodes a wire command, as a Host does for every request.
-pub(crate) fn command(name: &str, params: serde_json::Value) -> crate::api::ControlCommand {
-    crate::api::ControlCommand::decode(name, params).unwrap()
+pub(crate) fn command(name: &str, params: serde_json::Value) -> riffra_api::ControlCommand {
+    riffra_api::ControlCommand::decode(name, params).unwrap()
 }
 
 /// Returns the wire `type` of a dispatched result.
-pub(crate) fn output_type(result: &crate::DispatchResult) -> String {
+pub(crate) fn output_type(result: &crate::dispatcher::DispatchResult) -> String {
     serde_json::to_value(&result.output).unwrap()["type"]
         .as_str()
         .unwrap()
@@ -94,24 +94,51 @@ pub(crate) fn output_type(result: &crate::DispatchResult) -> String {
 }
 
 /// Returns the wire `value` of a dispatched result.
-pub(crate) fn output_value(result: &crate::DispatchResult) -> serde_json::Value {
+pub(crate) fn output_value(result: &crate::dispatcher::DispatchResult) -> serde_json::Value {
     serde_json::to_value(&result.output).unwrap()["value"].take()
 }
 
 /// Returns the canonical work state committed by a mutation result.
-pub(crate) fn mutated_work(result: &crate::DispatchResult) -> riffra_core::WorkState {
+pub(crate) fn mutated_work(result: &crate::dispatcher::DispatchResult) -> riffra_core::WorkState {
     match &result.output {
-        crate::api::ControlOutput::ArrangementMutation(mutation) => mutation.canonical.work.clone(),
+        riffra_api::ControlOutput::ArrangementMutation(mutation) => mutation.canonical.work.clone(),
         output => panic!("expected an arrangement mutation, got {output:?}"),
     }
 }
 
 /// Returns the canonical session committed by a mutation result.
-pub(crate) fn mutated_session(result: &crate::DispatchResult) -> riffra_core::CreativeSession {
+pub(crate) fn mutated_session(
+    result: &crate::dispatcher::DispatchResult,
+) -> riffra_core::CreativeSession {
     match &result.output {
-        crate::api::ControlOutput::ArrangementMutation(mutation) => {
+        riffra_api::ControlOutput::ArrangementMutation(mutation) => {
             mutation.canonical.session.clone()
         }
         output => panic!("expected an arrangement mutation, got {output:?}"),
+    }
+}
+
+/// A Host event sink that records every event for test assertions.
+#[derive(Debug, Default)]
+pub(crate) struct RecordingHostEventSink {
+    events: std::sync::Mutex<Vec<crate::HostEvent>>,
+}
+
+impl RecordingHostEventSink {
+    /// Returns a snapshot of events observed so far.
+    pub(crate) fn events(&self) -> Vec<crate::HostEvent> {
+        self.events
+            .lock()
+            .expect("host event sink lock poisoned")
+            .clone()
+    }
+}
+
+impl crate::HostEventSink for RecordingHostEventSink {
+    fn emit(&self, event: crate::HostEvent) {
+        self.events
+            .lock()
+            .expect("host event sink lock poisoned")
+            .push(event);
     }
 }

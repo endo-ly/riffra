@@ -1,15 +1,15 @@
 //! Atomic edits prepared against an isolated candidate session.
 
 use super::{DispatchError, HostDispatcher};
-use crate::api::output::BatchMutationResult;
-use crate::api::params::{BatchOperation, SessionApplyParams};
-use crate::api::{
-    CanonicalAccess, CanonicalCommand, CommandExecutor, ControlCommand, ControlOutput,
-};
 use crate::dispatcher::instrument::{
     OwnedProjectInstrumentSnapshot, cleanup_project_instrument_snapshots, with_snapshot_cleanup,
 };
 use crate::session::context::ScratchStorage;
+use riffra_api::output::BatchMutationResult;
+use riffra_api::params::{BatchOperation, SessionApplyParams};
+use riffra_api::{
+    CanonicalAccess, CanonicalCommand, CommandExecutor, ControlCommand, ControlOutput,
+};
 use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,9 +19,9 @@ impl HostDispatcher<'_> {
         &self,
         application: &mut riffra_core::application::Application<'_, S>,
         canonical: &riffra_core::CanonicalState,
-        params: crate::api::params::InstrumentTrackCreateParams,
+        params: riffra_api::params::InstrumentTrackCreateParams,
     ) -> Result<ControlOutput, DispatchError> {
-        use crate::api::params::InstrumentTrackSource;
+        use riffra_api::params::InstrumentTrackSource;
         let mut candidate = riffra_core::AppCore::detached(
             canonical.project_id.clone(),
             canonical.session.clone(),
@@ -585,11 +585,12 @@ fn resolve_automation_points(
 #[cfg(test)]
 mod tests {
     use super::resolve_device_bindings;
-    use crate::api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command, mutated_session, output_type, output_value};
-    use riffra_control::{ErrorCode, new_instance_id};
-    use riffra_host::now_ms;
+    use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
+    use riffra_control::ErrorCode;
+    use riffra_core::new_instance_id;
+    use riffra_core::now_ms;
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::fs;
@@ -1462,8 +1463,8 @@ mod tests {
             ],
         );
         let mut dispatcher = dispatcher;
-        dispatcher.test_sidechain_capability =
-            Some(crate::api::output::DeviceSidechainCapability {
+        dispatcher.sidechain_capability_override =
+            Some(riffra_api::output::DeviceSidechainCapability {
                 available: true,
                 mono: false,
                 stereo: true,
@@ -2002,8 +2003,8 @@ mod tests {
             root.clone(),
         )
         .unwrap();
-        dispatcher.test_sidechain_capability =
-            Some(crate::api::output::DeviceSidechainCapability {
+        dispatcher.sidechain_capability_override =
+            Some(riffra_api::output::DeviceSidechainCapability {
                 available: true,
                 mono: false,
                 stereo: true,
@@ -2273,8 +2274,8 @@ mod tests {
             .id
             .clone();
 
-        dispatcher.test_sidechain_capability =
-            Some(crate::api::output::DeviceSidechainCapability::default());
+        dispatcher.sidechain_capability_override =
+            Some(riffra_api::output::DeviceSidechainCapability::default());
         let add_params = json!({
             "sourceTrackId":lead_id,
             "targetDeviceId":device_id,
@@ -2323,8 +2324,8 @@ mod tests {
                 .sidechain_sends
                 .is_empty()
         );
-        dispatcher.test_sidechain_capability =
-            Some(crate::api::output::DeviceSidechainCapability {
+        dispatcher.sidechain_capability_override =
+            Some(riffra_api::output::DeviceSidechainCapability {
                 available: true,
                 mono: false,
                 stereo: true,

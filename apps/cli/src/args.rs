@@ -1,16 +1,16 @@
 use clap::{Args, Parser, Subcommand};
+use riffra_api::client;
+use riffra_api::output::PluginStateValue;
+use riffra_api::params::*;
+use riffra_api::{
+    CanonicalCommand as Canonical, CommandDecodeError, ControlCommand, ProjectCommand as Project,
+    RuntimeCommand as Runtime, decode_params,
+};
 use riffra_core::application::{SessionInspectionQuery, SessionSettingsPatch};
 use riffra_core::{
     AudioClipPatch, ClipId, DeviceId, FrameRange, MidiClipPatch, MusicalPosition, PhrasePattern,
     PhrasePlacement, RecordingSessionId, RenderMode, SendId, SidechainSendId, TimelineTick,
     TrackId,
-};
-use riffra_runtime::api::client;
-use riffra_runtime::api::output::PluginStateValue;
-use riffra_runtime::api::params::*;
-use riffra_runtime::api::{
-    CanonicalCommand as Canonical, CommandDecodeError, ControlCommand, ProjectCommand as Project,
-    RuntimeCommand as Runtime, decode_params,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -1915,7 +1915,7 @@ pub enum CliScoreSpecTopic {
     Diagnostics,
 }
 
-impl From<CliScoreSpecTopic> for riffra_runtime::ScoreSpecTopic {
+impl From<CliScoreSpecTopic> for riffra_api::params::ScoreSpecTopic {
     fn from(topic: CliScoreSpecTopic) -> Self {
         match topic {
             CliScoreSpecTopic::Overview => Self::Overview,

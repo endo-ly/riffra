@@ -394,7 +394,7 @@ pub(crate) struct OfflineStemOutput {
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OfflineCaptureOutput {
-    pub(crate) target: crate::api::params::CaptureTarget,
+    pub(crate) target: riffra_api::params::CaptureTarget,
     pub(crate) destination: String,
 }
 
@@ -931,19 +931,19 @@ mod tests {
                     output: OfflineRenderOutput::Capture {
                         outputs: vec![
                             OfflineCaptureOutput {
-                                target: crate::api::params::CaptureTarget::Track {
+                                target: riffra_api::params::CaptureTarget::Track {
                                     id: "track-audio".try_into().unwrap(),
                                 },
                                 destination: "renders/track.wav".into(),
                             },
                             OfflineCaptureOutput {
-                                target: crate::api::params::CaptureTarget::Bus {
+                                target: riffra_api::params::CaptureTarget::Bus {
                                     id: "bus:group".into(),
                                 },
                                 destination: "renders/bus.wav".into(),
                             },
                             OfflineCaptureOutput {
-                                target: crate::api::params::CaptureTarget::Master,
+                                target: riffra_api::params::CaptureTarget::Master,
                                 destination: "renders/master.wav".into(),
                             },
                         ],

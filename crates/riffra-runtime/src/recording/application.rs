@@ -28,10 +28,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::HostEvent;
-use crate::api::output::{
-    ArrangementMutationResult, ArrangementProjectionOutcome, AudioStatus, LibraryAsset,
-    RecordingAsset, RecordingCapture, RecordingFinalizationOutcome, RecordingStopResult,
-};
 use crate::asset;
 use crate::audio::AudioSupervisor;
 use crate::execution::project_session;
@@ -41,6 +37,10 @@ use crate::library;
 use crate::model::RecordingFinalized;
 use crate::recording::materialize;
 use crate::runtime::RuntimeReconciler;
+use riffra_api::output::{
+    ArrangementMutationResult, ArrangementProjectionOutcome, AudioStatus, LibraryAsset,
+    RecordingAsset, RecordingCapture, RecordingFinalizationOutcome, RecordingStopResult,
+};
 use riffra_core::{
     AssetId, AssetKind, AudioClip, AudioTakeVariant, ClipId, CommitSource, CreativeSession,
     MidiClip, Origin, Provenance, ProvenanceOperation, RecordingPassRecord, RecordingSessionId,
@@ -97,7 +97,7 @@ fn start_recording_in_session(
     std::fs::create_dir_all(&inbox).map_err(|error| {
         format!("Recording Inbox could not be created; no audio was started: {error}")
     })?;
-    let directory = inbox.join(format!("take-{}", riffra_host::now_ms()));
+    let directory = inbox.join(format!("take-{}", riffra_core::now_ms()));
     let projection = context.host.project.read();
     let projection = &projection.canonical;
     let session = &projection.session;
@@ -175,7 +175,7 @@ fn build_startup_capture(
     let mut capture = RecordingCapture::start(
         format!("capture:{}", directory.to_string_lossy()),
         session.session_id.clone(),
-        riffra_host::now_ms(),
+        riffra_core::now_ms(),
     );
     capture.sample_rate = status.sample_rate;
     capture.input_device = status.input_device.clone();
@@ -1952,7 +1952,7 @@ mod tests {
             ctx.host
                 .project
                 .write(crate::test_support::commit_source())
-                .replace(crate::host::open_project::OpenProject {
+                .replace(riffra_host::open_project::OpenProject {
                     storage: ctx.storage.clone(),
                     core: AppCore::detached(project_id, session, work, 0),
                     recovered: false,

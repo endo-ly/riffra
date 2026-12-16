@@ -353,16 +353,6 @@ fn process_exists(pid: u32) -> bool {
     }
 }
 
-/// Returns the current Unix timestamp in milliseconds for registry ordering.
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .try_into()
-        .unwrap_or(u64::MAX)
-}
-
 #[cfg(unix)]
 fn current_user_id() -> u32 {
     // SAFETY: geteuid has no preconditions and does not borrow memory.
@@ -375,7 +365,10 @@ mod tests {
     use crate::{RequestOrigin, new_instance_id};
 
     fn root(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("riffra-registry-{name}-{}", now_ms()))
+        std::env::temp_dir().join(format!(
+            "riffra-registry-{name}-{}",
+            crate::new_instance_id()
+        ))
     }
 
     #[test]

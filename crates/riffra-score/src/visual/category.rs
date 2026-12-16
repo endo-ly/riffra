@@ -1,11 +1,9 @@
 //! Deterministic visual categories derived from the notes a Track actually plays.
 
-use super::VisualNote;
 use crate::score_yaml::locate::LinkedScore;
+use riffra_api::output::{TrackCategory, VisualNote};
 use riffra_core::Track;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use ts_rs::TS;
 
 /// Tracks whose notes all use the General MIDI percussion channel.
 const DRUM_CHANNEL: u8 = 10;
@@ -23,18 +21,6 @@ const CHORDS_MIN_BEATS: f64 = 1.0;
 const ARP_MAX_POLYPHONY: f64 = 0.25;
 /// Longest average note an arpeggio Track may have, in beats.
 const ARP_MAX_BEATS: f64 = 0.5;
-
-/// How a Track is drawn without relying on its name.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum TrackCategory {
-    Vocal,
-    Lead,
-    Chords,
-    Arp,
-    Bass,
-    Drums,
-}
 
 /// Classifies one Track from its playable notes and its Score structure.
 ///

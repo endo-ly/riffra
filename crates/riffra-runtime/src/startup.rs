@@ -5,11 +5,11 @@
 //! same sidecar generation is still alive. A failed candidate or a generation
 //! change never exposes partially restored audio.
 
-use crate::api::output::{AudioState, AudioStatus};
 use crate::audio::{AudioSupervisor, NativeAudioError, NativeAudioResult, SIDECAR_READY_TIMEOUT};
 use crate::execution::project_session;
 use crate::instrument::BuiltInInstrumentCatalog;
 use crate::runtime::RuntimeReconciler;
+use riffra_api::output::{AudioState, AudioStatus};
 use riffra_core::CanonicalSnapshot;
 use std::path::Path;
 use std::sync::Arc;
@@ -511,7 +511,7 @@ fn safe_for_startup_restore(status: &AudioStatus) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::output::RecordingStatus;
+    use riffra_api::output::RecordingStatus;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU64, Ordering};
 

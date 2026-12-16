@@ -1,10 +1,6 @@
 //! Score document results.
 
-use crate::score_yaml::locate::{ScoreLocation, ScorePosition};
-
-use riffra_core::{
-    CanonicalState, Change, ChangeGroup, CreativeSession, DeviceId, RevisionMeta, TrackId,
-};
+use riffra_core::{Change, ChangeGroup, DeviceId, RevisionMeta, TrackId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -462,59 +458,6 @@ pub struct HistoryDiff {
     pub groups: Vec<ChangeGroup>,
 }
 
-impl HistoryDiff {
-    /// Compares two revisions of one Project and places every change in the
-    /// Score of the `to` revision.
-    pub fn between(
-        from: RevisionMeta,
-        from_session: &CreativeSession,
-        to: RevisionMeta,
-        to_session: &CreativeSession,
-    ) -> Result<Self, String> {
-        let diff =
-            riffra_core::diff_songs(from_session, to_session).map_err(|error| error.to_string())?;
-        let changes = crate::score_yaml::locate::locate_changes(
-            from_session,
-            from.origin,
-            to_session,
-            &diff,
-        )?
-        .into_iter()
-        .zip(diff.changes)
-        .map(|((position, location), change)| LocatedChange {
-            change,
-            position,
-            location,
-        })
-        .collect();
-        Ok(Self {
-            from,
-            to,
-            ppq: diff.ppq,
-            changes,
-            groups: diff.groups,
-        })
-    }
-
-    /// Compares a Score rebuild of `previous` with the revision it produced,
-    /// when `previous` held changes the Score file did not have.
-    pub fn residual(
-        previous: &CanonicalState,
-        rebuilt: &CanonicalState,
-    ) -> Result<Option<Self>, String> {
-        if !previous.history.unreflected {
-            return Ok(None);
-        }
-        Self::between(
-            previous.history.head.clone(),
-            &previous.session,
-            rebuilt.history.head.clone(),
-            &rebuilt.session,
-        )
-        .map(Some)
-    }
-}
-
 /// One change of `history.diff`, placed in the Score.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 pub struct LocatedChange {
@@ -530,4 +473,28 @@ pub struct LocatedChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub location: Option<ScoreLocation>,
+}
+
+/// Where a note was written in the Score.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreLocation {
+    /// Score field path, such as `phrases.theme`.
+    pub path: String,
+    pub line: usize,
+    pub column: usize,
+    pub spelling: Option<String>,
+    /// Number of performed notes the same Score token produces.
+    pub uses: usize,
+}
+
+/// A musical position in the Score form.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScorePosition {
+    pub section: String,
+    /// One-based occurrence of the section in the form.
+    pub occurrence: usize,
+    pub bar: usize,
+    pub step: String,
 }

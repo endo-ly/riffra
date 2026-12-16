@@ -96,7 +96,7 @@ macro_rules! control_commands {
         }
 
         impl CanonicalCommand {
-            pub(crate) fn access(&self) -> CanonicalAccess {
+            pub fn access(&self) -> CanonicalAccess {
                 match self {
                     $( Self::$canonical(_) => control_commands!(@access $access $(($batch))?), )*
                 }

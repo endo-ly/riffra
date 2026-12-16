@@ -12,7 +12,7 @@ pub(crate) const BYPASSED_DEVICE_MESSAGE: &str =
 fn plugin_device_role(
     session: &riffra_core::CreativeSession,
     device_id: &DeviceId,
-) -> Option<crate::api::output::PluginRole> {
+) -> Option<riffra_api::output::PluginRole> {
     session
         .arrangement
         .tracks
@@ -23,14 +23,14 @@ fn plugin_device_role(
                 .as_ref()
                 .is_some_and(|instrument| &instrument.id == device_id)
             {
-                return Some(crate::api::output::PluginRole::Instrument);
+                return Some(riffra_api::output::PluginRole::Instrument);
             }
 
             track
                 .effects
                 .iter()
                 .any(|device| &device.id == device_id)
-                .then_some(crate::api::output::PluginRole::Effect)
+                .then_some(riffra_api::output::PluginRole::Effect)
         })
         .or_else(|| {
             session
@@ -41,7 +41,7 @@ fn plugin_device_role(
                 .flat_map(|bus| &bus.effects)
                 .chain(&session.arrangement.mixer.master_effects)
                 .any(|effect| &effect.id == device_id)
-                .then_some(crate::api::output::PluginRole::Effect)
+                .then_some(riffra_api::output::PluginRole::Effect)
         })
 }
 
@@ -68,7 +68,7 @@ pub(super) fn commit_device_arrangement_with_created_ids<D: RuntimeDriver>(
     context: &mut SessionContext<'_, D>,
     prepared: riffra_core::PreparedSession,
     created_entity_ids: CreatedEntityIds,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     if !context.safe_mode
         && let Err(error) = prepare_arrangement_candidate(
             context,
@@ -125,7 +125,7 @@ pub fn set_track_audio_input(
     context: &mut SessionContext<'_>,
     track_id: &TrackId,
     channel_index: Option<u32>,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.set_track_audio_input(track_id, channel_index))?;
     Ok(committed.0)
 }
@@ -134,7 +134,7 @@ pub fn set_track_midi_input(
     context: &mut SessionContext<'_>,
     track_id: &TrackId,
     route: MidiInputRoute,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.set_track_midi_input(track_id, route))?;
     Ok(committed.0)
 }
@@ -144,7 +144,7 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
     track_id: &TrackId,
     path: &str,
     plugin_identifier: Option<String>,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     if context.safe_mode {
         return Err(AdapterError::runtime(
             "Safe Mode blocks VST3 loading. Restart Riffra without --safe-mode to connect instruments.",
@@ -153,7 +153,7 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
     let (name, validated_path, _) = plugins::validated_plugin_with_identifier(
         context.data_root,
         Path::new(path),
-        crate::api::output::PluginRole::Instrument,
+        riffra_api::output::PluginRole::Instrument,
         plugin_identifier.as_deref(),
     )?;
     let snapshot = current_session(context)?;
@@ -193,7 +193,7 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
 pub fn clear_track_instrument(
     context: &mut SessionContext<'_>,
     track_id: &TrackId,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.set_track_instrument(track_id, None))?;
     Ok(committed.0)
 }
@@ -203,7 +203,7 @@ pub(crate) fn add_effect(
     owner: &riffra_core::EffectOwner,
     path: &str,
     plugin_identifier: Option<String>,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     if context.safe_mode {
         return Err(AdapterError::runtime(
             "Safe Mode blocks VST3 loading. Restart Riffra without --safe-mode to connect effects.",
@@ -212,7 +212,7 @@ pub(crate) fn add_effect(
     let (name, validated_path, _) = plugins::validated_plugin_with_identifier(
         context.data_root,
         Path::new(path),
-        crate::api::output::PluginRole::Effect,
+        riffra_api::output::PluginRole::Effect,
         plugin_identifier.as_deref(),
     )?;
     let (prepared, device_id) = context
@@ -235,8 +235,8 @@ pub(crate) fn add_effect(
 pub(crate) fn add_internal_effect(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
-    spec: crate::api::params::NativeEffectAddSpec,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+    spec: riffra_api::params::NativeEffectAddSpec,
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let (name, effect) = spec.into_effect();
     let (prepared, device_id) = context
         .prepare_core()
@@ -252,8 +252,8 @@ pub(crate) fn add_internal_effect(
 
 pub(crate) fn set_internal_effect(
     context: &mut SessionContext<'_>,
-    params: crate::api::params::InternalEffectSetParams,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+    params: riffra_api::params::InternalEffectSetParams,
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| {
         app.set_internal_effect(
             &params.owner,
@@ -269,7 +269,7 @@ pub fn remove_effect(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
     device_id: &DeviceId,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.remove_effect(owner, device_id))?;
     Ok(committed.0)
 }
@@ -278,7 +278,7 @@ pub fn reorder_effects(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
     ordered_device_ids: &[DeviceId],
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let committed =
         context.commit(|mut app| app.reorder_effects(owner, ordered_device_ids.to_owned()))?;
     Ok(committed.0)
@@ -289,7 +289,7 @@ pub fn set_device_bypassed(
     owner: &riffra_core::EffectOwner,
     device_id: &DeviceId,
     bypassed: bool,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let session = current_session(context)?;
     let previous = session
         .arrangement
@@ -355,7 +355,7 @@ pub fn set_device_parameter(
     value: Option<f32>,
     display: Option<String>,
     nearest: bool,
-) -> Result<crate::api::output::DeviceParameterMutationResult, AdapterError> {
+) -> Result<riffra_api::output::DeviceParameterMutationResult, AdapterError> {
     if nearest && display.is_none() {
         return Err("nearest requires numeric display text".into());
     }
@@ -443,7 +443,7 @@ pub fn set_device_parameter(
             let after = context.audio.list_device_parameters(owner, device_id)?;
             let (parameter, changed_parameters) =
                 parameter_changes(&before, after, parameter_index)?;
-            Ok(crate::api::output::DeviceParameterMutationResult {
+            Ok(riffra_api::output::DeviceParameterMutationResult {
                 mutation,
                 parameter: Box::new(parameter),
                 changed_parameters,
@@ -469,7 +469,7 @@ fn set_internal_device_parameter(
     parameter_index: u32,
     value: Option<f32>,
     display: Option<String>,
-) -> Result<crate::api::output::DeviceParameterMutationResult, AdapterError> {
+) -> Result<riffra_api::output::DeviceParameterMutationResult, AdapterError> {
     let value = match (value, display) {
         (Some(value), None) => value,
         _ => {
@@ -497,7 +497,7 @@ fn set_internal_device_parameter(
         .into_iter()
         .find(|parameter| parameter.index == parameter_index)
         .ok_or_else(|| AdapterError::command("device parameter missing after setting"))?;
-    Ok(crate::api::output::DeviceParameterMutationResult {
+    Ok(riffra_api::output::DeviceParameterMutationResult {
         mutation,
         parameter: Box::new(parameter),
         changed_parameters: Vec::new(),
@@ -505,13 +505,13 @@ fn set_internal_device_parameter(
 }
 
 fn parameter_changes(
-    before: &[crate::api::output::DeviceParameterInfo],
-    mut after: Vec<crate::api::output::DeviceParameterInfo>,
+    before: &[riffra_api::output::DeviceParameterInfo],
+    mut after: Vec<riffra_api::output::DeviceParameterInfo>,
     parameter_index: u32,
 ) -> Result<
     (
-        crate::api::output::DeviceParameterInfo,
-        Vec<crate::api::output::DeviceParameterInfo>,
+        riffra_api::output::DeviceParameterInfo,
+        Vec<riffra_api::output::DeviceParameterInfo>,
     ),
     AdapterError,
 > {
@@ -538,7 +538,7 @@ pub fn open_plugin_editor(
     context: &mut SessionContext<'_>,
     owner: &riffra_core::EffectOwner,
     device_id: &DeviceId,
-    window_anchor: Option<crate::api::params::EditorWindowAnchor>,
+    window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
 ) -> Result<(), AdapterError> {
     let session = current_session(context)?;
     let device = session
@@ -573,7 +573,7 @@ pub fn relink_missing_dependency(
     context: &mut SessionContext<'_>,
     asset_id: AssetId,
     new_path: &str,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let session = current_session(context)?;
     if !session
         .arrangement
@@ -610,7 +610,7 @@ pub fn relink_missing_dependency(
 pub fn disable_missing_plugin(
     context: &mut SessionContext<'_>,
     device_id: &DeviceId,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.disable_missing_plugin(device_id))?;
     Ok(committed.0)
 }
@@ -621,7 +621,7 @@ pub(crate) fn replace_missing_track_plugin(
     context: &mut SessionContext<'_>,
     device_id: &DeviceId,
     new_path: &str,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let path = Path::new(new_path.trim());
     let session = current_session(context).map_err(AdapterError::command)?;
     if session
@@ -664,7 +664,7 @@ mod tests {
     #[test]
     fn parameter_readback_reports_target_and_sorted_changes() {
         let parameter = |index| {
-            serde_json::from_value::<crate::api::output::DeviceParameterInfo>(serde_json::json!({
+            serde_json::from_value::<riffra_api::output::DeviceParameterInfo>(serde_json::json!({
                 "parameterId":null,"index":index,"name":"Gain","value":0.5,
                 "defaultValue":0.5,"automatable":true,"displayValue":"50%",
                 "label":"","discrete":false,"stepCount":0,"choices":[]
@@ -720,7 +720,7 @@ mod tests {
         fn prepare_timeline_snapshot(
             &self,
             snapshot: &crate::execution::TimelineSnapshot,
-            _progress: &dyn Fn(crate::api::output::RuntimeLoadStep),
+            _progress: &dyn Fn(riffra_api::output::RuntimeLoadStep),
         ) -> Result<(), crate::RuntimeError> {
             if self.fail_prepare.swap(false, Ordering::AcqRel) {
                 return Err(crate::RuntimeError::NativeRejected(
@@ -781,8 +781,8 @@ mod tests {
         session
     }
 
-    fn project(root: &Path, session: CreativeSession) -> crate::host::open_project::ProjectCell {
-        crate::host::open_project::ProjectCell::new(crate::test_support::open_project(
+    fn project(root: &Path, session: CreativeSession) -> riffra_host::open_project::ProjectCell {
+        riffra_host::open_project::ProjectCell::new(crate::test_support::open_project(
             root,
             "01900000-0000-7000-8000-000000000001",
             session,
@@ -794,7 +794,7 @@ mod tests {
         root: &'a Path,
         runtime: &'a crate::RuntimeReconciler<D>,
         audio: &'a crate::AudioSupervisor,
-        project: &'a crate::host::open_project::ProjectCell,
+        project: &'a riffra_host::open_project::ProjectCell,
     ) -> SessionContext<'a, D> {
         let snapshot = project.read().canonical.clone();
         let storage = project
@@ -813,9 +813,9 @@ mod tests {
             data_root: root,
             built_in_instruments: crate::test_support::empty_built_in_catalog(),
             safe_mode: false,
-            publish: &|_writer, committed| crate::api::output::ArrangementMutationResult {
+            publish: &|_writer, committed| riffra_api::output::ArrangementMutationResult {
                 canonical: committed.snapshot.canonical.clone(),
-                projection: crate::api::output::ArrangementProjectionOutcome::NotRequired,
+                projection: riffra_api::output::ArrangementProjectionOutcome::NotRequired,
                 created_entity_ids: Default::default(),
             },
         }
@@ -844,12 +844,14 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-candidate-rejected-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(true));
-        let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let runtime =
+            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
+                .unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = project(&root, session);
         crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
@@ -876,12 +878,14 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-candidate-conflict-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
-        let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let runtime =
+            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
+                .unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = Arc::new(project(&root, session));
         let hook_core = Arc::clone(&core);
@@ -919,11 +923,13 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-candidate-stale-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
-        let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let runtime =
+            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
+                .unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = project(&root, plugin_base_session());
         let mut context = candidate_context(&root, &runtime, &audio, &core);
@@ -955,11 +961,13 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-candidate-persistence-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
-        let runtime = crate::RuntimeReconciler::new(Arc::clone(&driver)).unwrap();
+        let runtime =
+            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
+                .unwrap();
         let audio = crate::AudioSupervisor::offline("test");
         let core = project(&root, session);
         crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
@@ -985,7 +993,7 @@ mod tests {
     fn plugin_editor_state_survives_canonical_session_round_trip() {
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-state-round-trip-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         let mut session = CreativeSession::new(1);
         let mut track = Track::audio("track:guitar".try_into().unwrap(), "Guitar".into());
@@ -1094,7 +1102,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-device-bypass-adapter-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let mut session = CreativeSession::new(1);
@@ -1111,7 +1119,11 @@ mod tests {
         // The offline supervisor has no live sidecar, so any live command
         // fails; only commands that skip the live path can succeed.
         let audio = crate::AudioSupervisor::offline("test");
-        let runtime = crate::RuntimeReconciler::new(Arc::new(audio.clone())).unwrap();
+        let runtime = crate::RuntimeReconciler::with_status_listener(
+            Arc::new(audio.clone()),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
         let core = project(&root, session);
         let owner = riffra_core::EffectOwner::Track {
             id: "track:guitar".try_into().unwrap(),

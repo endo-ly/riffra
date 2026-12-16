@@ -6,7 +6,7 @@
 use super::sections::SectionPlan;
 use crate::analysis::measurement::run_ffmpeg;
 use crate::analysis::measurement::{TemporaryDirectory, loudnorm, measurement};
-use crate::api::output::{AudioMeasurements, LoudnessReadout, MasteringDeviation, MasteringReport};
+use riffra_api::output::{AudioMeasurements, LoudnessReadout, MasteringDeviation, MasteringReport};
 use riffra_core::LoudnessMastering;
 use std::{fs, path::Path, sync::atomic::AtomicBool};
 
@@ -19,7 +19,7 @@ pub(super) fn master(
     let directory = input
         .parent()
         .ok_or("mastering input has no parent directory")?
-        .join(format!("mastering-{}", riffra_control::new_instance_id()));
+        .join(format!("mastering-{}", riffra_core::new_instance_id()));
     fs::create_dir(&directory)
         .map_err(|error| format!("mastering temporary directory could not be created: {error}"))?;
     let temporary = TemporaryDirectory(directory);
@@ -135,13 +135,13 @@ pub(super) fn measure_output(
         section_plan
             .ranges
             .iter()
-            .map(|s| crate::api::params::MeasurementRange {
+            .map(|s| riffra_api::params::MeasurementRange {
                 name: s.name.clone(),
                 start_seconds: s.start_seconds,
                 end_seconds: s.end_seconds,
             })
             .chain(section_plan.score_sections.iter().map(|s| {
-                crate::api::params::MeasurementRange {
+                riffra_api::params::MeasurementRange {
                     name: Some(s.name.clone()),
                     start_seconds: s.start_seconds,
                     end_seconds: s.end_seconds,
@@ -152,7 +152,7 @@ pub(super) fn measure_output(
     if measured.sample_rate != sample_rate {
         return Err("completed wav sample rate differs from render plan".into());
     }
-    let crate::api::output::AnalysisMeasuredSource {
+    let riffra_api::output::AnalysisMeasuredSource {
         sample_peak_dbfs,
         loudness,
         section_loudness_state,
@@ -177,10 +177,10 @@ pub(super) fn measure_output(
         };
         section.bands = measured.bands;
         section.loudness = match measured.loudness {
-            Some(l) => Some(crate::api::output::SectionLoudness {
+            Some(l) => Some(riffra_api::output::SectionLoudness {
                 integrated_lufs: l.integrated_lufs,
                 true_peak: match l.true_peak {
-                    Some(p) => Some(crate::api::output::SectionPeak {
+                    Some(p) => Some(riffra_api::output::SectionPeak {
                         db: p.db,
                         seconds: p.seconds,
                         position: section_plan
@@ -203,10 +203,10 @@ pub(super) fn measure_output(
         };
         section.bands = measured.bands;
         section.loudness = match measured.loudness {
-            Some(l) => Some(crate::api::output::SectionLoudness {
+            Some(l) => Some(riffra_api::output::SectionLoudness {
                 integrated_lufs: l.integrated_lufs,
                 true_peak: match l.true_peak {
-                    Some(p) => Some(crate::api::output::SectionPeak {
+                    Some(p) => Some(riffra_api::output::SectionPeak {
                         db: p.db,
                         seconds: p.seconds,
                         position: section_plan
@@ -320,7 +320,7 @@ mod tests {
     fn measures_float_samples_above_full_scale_and_reports_loudness_availability() {
         let root = std::env::temp_dir().join(format!(
             "riffra-output-measurement-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         fs::create_dir(&root).unwrap();
         let path = root.join("output.wav");
@@ -417,7 +417,7 @@ mod tests {
     fn measures_score_section_occurrences_without_marker_regression() {
         let root = std::env::temp_dir().join(format!(
             "riffra-mastering-score-sections-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         fs::create_dir(&root).unwrap();
         let path = root.join("output.wav");
@@ -473,7 +473,7 @@ mod tests {
         );
         if matches!(
             measurements.section_loudness_state,
-            crate::api::output::MeasurementState::Measured
+            riffra_api::output::MeasurementState::Measured
         ) {
             assert!(
                 measurements
@@ -506,7 +506,7 @@ mod tests {
     fn measures_relative_segment_levels_and_overlapping_analysis_ranges() {
         let root = std::env::temp_dir().join(format!(
             "riffra-mastering-ratio-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         fs::create_dir(&root).unwrap();
         let path = root.join("output.wav");
@@ -550,17 +550,17 @@ mod tests {
             measure_output(&path, sample_rate, None, None, &sections, None).unwrap();
         assert_eq!(measurements.sections.len(), 2);
         let ranges = vec![
-            crate::api::params::MeasurementRange {
+            riffra_api::params::MeasurementRange {
                 name: Some("First".into()),
                 start_seconds: 0.0,
                 end_seconds: 2.0,
             },
-            crate::api::params::MeasurementRange {
+            riffra_api::params::MeasurementRange {
                 name: Some("Second".into()),
                 start_seconds: 2.0,
                 end_seconds: 4.0,
             },
-            crate::api::params::MeasurementRange {
+            riffra_api::params::MeasurementRange {
                 name: Some("Overlap".into()),
                 start_seconds: 1.0,
                 end_seconds: 3.0,
@@ -568,7 +568,7 @@ mod tests {
         ];
         let copy = root.join("copy.wav");
         fs::copy(&path, &copy).unwrap();
-        let params = crate::api::params::AnalysisMeasureParams {
+        let params = riffra_api::params::AnalysisMeasureParams {
             render_id: None,
             paths: Some(vec![
                 copy.to_string_lossy().into_owned(),
@@ -615,7 +615,7 @@ mod tests {
 
         if matches!(
             measurements.section_loudness_state,
-            crate::api::output::MeasurementState::Unavailable { .. }
+            riffra_api::output::MeasurementState::Unavailable { .. }
         ) {
             assert!(
                 measurements
@@ -626,7 +626,7 @@ mod tests {
         }
         if matches!(
             measurements.section_loudness_state,
-            crate::api::output::MeasurementState::Measured
+            riffra_api::output::MeasurementState::Measured
         ) {
             let first = measurements.sections[0].loudness.as_ref().unwrap();
             let second = measurements.sections[1].loudness.as_ref().unwrap();

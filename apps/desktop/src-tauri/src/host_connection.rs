@@ -1,18 +1,17 @@
 //! Desktop-side ownership and routing for the currently connected Host.
 
 use crate::model::BootstrapState;
-use riffra_control::{
-    ControlResponse, HostEventFrame, LocalHostClient, LocalHostDiscovery,
-    LocalHostEventStreamHandle, LocalHostRegistry, ProtocolError, RequestOrigin, new_instance_id,
-};
-use riffra_runtime::api::output::{AudioState, HostInfo};
-use riffra_runtime::api::params::EmptyParams;
-use riffra_runtime::api::{
+use riffra_api::output::{AudioState, HostBootstrap, HostInfo};
+use riffra_api::params::EmptyParams;
+use riffra_api::{
     CommandDecodeError, CommandScope, ControlCommand, ControlOutput, ProjectCommand, RuntimeCommand,
 };
-use riffra_runtime::{
-    DawHost, HostBootstrap, HostConfig, HostError, HostEvent, HostEventSink, RuntimeBinaries,
+use riffra_control::{
+    ControlResponse, HostEventFrame, LocalHostClient, LocalHostDiscovery,
+    LocalHostEventStreamHandle, LocalHostRegistry, ProtocolError, RequestOrigin,
 };
+use riffra_core::new_instance_id;
+use riffra_runtime::{DawHost, HostConfig, HostError, HostEvent, HostEventSink, RuntimeBinaries};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -1380,9 +1379,10 @@ mod tests {
     use super::*;
     use riffra_control::{
         CommandResult, ConnectionRole, ControlRequest, ControlResponse, EndpointDescriptor,
-        ErrorCode, HelloRequest, HelloResponse, LocalHostRegistration, ProtocolError, now_ms,
+        ErrorCode, HelloRequest, HelloResponse, LocalHostRegistration, ProtocolError,
         read_endpoint,
     };
+    use riffra_core::now_ms;
     use riffra_runtime::NoopHostEventSink;
     use std::time::Instant;
 
@@ -1581,12 +1581,10 @@ mod tests {
     }
 
     fn add_track(name: &str) -> ControlCommand {
-        riffra_runtime::api::CanonicalCommand::TrackAdd(
-            riffra_runtime::api::params::TrackAddParams {
-                name: name.into(),
-                kind: riffra_core::TrackKind::Instrument,
-            },
-        )
+        riffra_api::CanonicalCommand::TrackAdd(riffra_api::params::TrackAddParams {
+            name: name.into(),
+            kind: riffra_core::TrackKind::Instrument,
+        })
         .into()
     }
 

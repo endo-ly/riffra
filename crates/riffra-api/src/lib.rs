@@ -12,8 +12,7 @@ pub mod params;
 mod table;
 
 pub use agent_response::compact_agent_response;
-pub use decode::{CommandDecodeError, decode_params};
-pub(crate) use decode::{attach_input_value, json_pointer_segment};
+pub use decode::{CommandDecodeError, attach_input_value, decode_params, json_pointer_segment};
 pub use output::ControlOutput;
 pub use table::{
     CanonicalAccess, CanonicalCommand, CommandExecutor, CommandPolicy, CommandScope,

@@ -1,4 +1,4 @@
-use crate::output::{PluginEntry, PluginStateSnapshot};
+use riffra_api::output::{PluginEntry, PluginStateSnapshot};
 use riffra_control::{ErrorCode, ProtocolError};
 
 #[derive(Debug, thiserror::Error)]
@@ -50,7 +50,7 @@ pub fn validate_plugin_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::{PluginFormat, PluginScanState};
+    use riffra_api::output::{PluginFormat, PluginScanState};
 
     fn entry(identifier: Option<&str>) -> PluginEntry {
         PluginEntry {
@@ -60,7 +60,7 @@ mod tests {
             version: None,
             identifier: identifier.map(str::to_owned),
             format: PluginFormat::Vst3,
-            role: Some(crate::output::PluginRole::Instrument),
+            role: Some(riffra_api::output::PluginRole::Instrument),
             path: "Synth.vst3".into(),
             bundle: true,
             modified_at_ms: None,

@@ -1,11 +1,11 @@
-use crate::api::output::{ArrangementMutationResult, ArrangementProjectionOutcome};
 use crate::execution::project_session;
-use crate::host::open_project::{Committed, ProjectCell, ProjectWriter};
 use crate::instrument::BuiltInInstrumentCatalog;
 use crate::session::adapter::AdapterError;
 use crate::{AudioSupervisor, RuntimeDriver, RuntimeReconciler};
+use riffra_api::output::{ArrangementMutationResult, ArrangementProjectionOutcome};
 use riffra_core::{AppCore, CreativeSession};
 use riffra_host::ProjectFiles;
+use riffra_host::open_project::{Committed, ProjectCell, ProjectWriter};
 use std::path::Path;
 use std::sync::Arc;
 

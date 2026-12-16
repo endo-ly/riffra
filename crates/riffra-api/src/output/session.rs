@@ -8,7 +8,6 @@ use riffra_core::{
     MusicalPosition, PanLaw, RenderConditions, Send, SidechainSend, Track, TrackId,
     TrackInstrument, TrackInstrumentSource, TrackKind, TrackWork, WorkState,
 };
-pub use riffra_score::output::{HistoryDiff, LocatedChange};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
@@ -47,7 +46,7 @@ pub struct MixdownView {
 }
 
 impl MixdownView {
-    pub(crate) fn new(mixdown: &MixdownSettings, render: &RenderConditions) -> Self {
+    pub fn new(mixdown: &MixdownSettings, render: &RenderConditions) -> Self {
         Self {
             musical_end_tick: mixdown.musical_end_tick,
             tail_seconds: render.tail_seconds,
@@ -75,7 +74,7 @@ pub struct MixBusView {
 }
 
 impl MixBusView {
-    pub(crate) fn new(bus: &MixBus, work: BusWork) -> Self {
+    pub fn new(bus: &MixBus, work: BusWork) -> Self {
         Self {
             id: bus.id.clone(),
             name: bus.name.clone(),
@@ -101,7 +100,7 @@ pub struct MixerView {
 }
 
 impl MixerView {
-    pub(crate) fn new(mixer: &Mixer, work: &WorkState) -> Self {
+    pub fn new(mixer: &Mixer, work: &WorkState) -> Self {
         Self {
             master_effects: mixer.master_effects.clone(),
             buses: mix_bus_views(&mixer.buses, work),
@@ -111,7 +110,7 @@ impl MixerView {
     }
 }
 
-pub(crate) fn mix_bus_views(buses: &[MixBus], work: &WorkState) -> Vec<MixBusView> {
+pub fn mix_bus_views(buses: &[MixBus], work: &WorkState) -> Vec<MixBusView> {
     buses
         .iter()
         .map(|bus| MixBusView::new(bus, work.bus(&bus.id)))
@@ -279,7 +278,7 @@ pub enum TrackInstrumentSummarySource {
 }
 
 impl TrackSummary {
-    pub(crate) fn from_track(track: &Track, work: TrackWork) -> Self {
+    pub fn from_track(track: &Track, work: TrackWork) -> Self {
         Self {
             id: track.id.clone(),
             pan_law: track.pan_law,

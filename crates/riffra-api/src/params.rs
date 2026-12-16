@@ -17,6 +17,7 @@ mod record;
 mod render;
 mod rig;
 mod runtime;
+mod score;
 mod session;
 mod track;
 
@@ -34,6 +35,7 @@ pub use record::*;
 pub use render::*;
 pub use rig::*;
 pub use runtime::*;
+pub use score::*;
 pub use session::*;
 pub use track::*;
 

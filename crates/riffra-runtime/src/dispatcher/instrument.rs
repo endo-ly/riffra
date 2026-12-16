@@ -1,11 +1,11 @@
 //! Instrument library and assignment commands.
 
 use super::{DispatchError, HostDispatcher};
-use crate::api::ControlOutput;
-use crate::api::output::InstrumentExport;
-use crate::api::params::{InstrumentApplyParams, InstrumentExportParams, InstrumentSaveParams};
 use crate::instrument::UserInstrumentStore;
 use crate::library;
+use riffra_api::ControlOutput;
+use riffra_api::output::InstrumentExport;
+use riffra_api::params::{InstrumentApplyParams, InstrumentExportParams, InstrumentSaveParams};
 use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{DeviceId, TrackId};
 use std::path::PathBuf;

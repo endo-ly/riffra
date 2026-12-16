@@ -8,14 +8,14 @@
 mod value_tree;
 mod xml;
 
-use crate::output::PluginStatePatchOperation;
-use crate::output::{
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use riffra_api::output::PluginStatePatchOperation;
+use riffra_api::output::{
     PluginStateContainer, PluginStateContent, PluginStateEncodedValue, PluginStateInspection,
     PluginStatePropertySummary, PluginStateReadResult, PluginStateTree, PluginStateTreeSummary,
     PluginStateValue,
 };
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use riffra_control::{ErrorCode, ProtocolError};
 use std::ops::Range;
 use xml::{Document, XmlEditError, XmlValue};
@@ -573,8 +573,8 @@ fn content_of(value: &PluginStateValue) -> PluginStateContent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::output::PluginStateProperty;
-    use crate::output::PluginStateXmlValue;
+    use riffra_api::output::PluginStateProperty;
+    use riffra_api::output::PluginStateXmlValue;
     use serde_json::json;
 
     fn property(name: &str, value: PluginStateValue) -> PluginStateProperty {

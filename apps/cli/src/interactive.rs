@@ -1,7 +1,7 @@
 //! JSON Lines input and response framing shared by CLI backends.
 
+use riffra_api::ControlCommand;
 use riffra_control::{ControlRequest, ControlResponse, ErrorCode, ProtocolError, RequestOrigin};
-use riffra_runtime::api::ControlCommand;
 use serde::Deserialize;
 use serde_json::Value;
 use std::io::{BufRead, Write};
@@ -82,7 +82,7 @@ pub(super) fn handle_line(
             with_input_line(error, input_line),
         );
     }
-    let command = match riffra_runtime::api::client::decode_client_command(
+    let command = match riffra_api::client::decode_client_command(
         &request.command,
         std::mem::take(&mut request.params),
     ) {

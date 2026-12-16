@@ -1,8 +1,8 @@
 use super::ProjectionDriver;
 use super::projection_machine::{CanonicalSubmit, Effect, Input, Machine, ProjectionOperation};
 use super::{PROJECTION_IDLE_POLL_INTERVAL, RuntimeError, is_retryable_native_kind, now_ms};
-use crate::api::output::RuntimeProjectionStatus;
 use crate::execution::ProjectedTimeline;
+use riffra_api::output::RuntimeProjectionStatus;
 use riffra_core::ProjectionKey;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -37,11 +37,6 @@ pub(crate) struct ProjectionCoordinator<D: ProjectionDriver> {
 }
 
 impl<D: ProjectionDriver> ProjectionCoordinator<D> {
-    #[cfg(test)]
-    pub(crate) fn new(driver: Arc<D>) -> Result<Self, RuntimeError> {
-        Self::new_with_status_hook(driver, Arc::new(|_| {}))
-    }
-
     pub(crate) fn new_with_status_hook(
         driver: Arc<D>,
         status_hook: ProjectionStatusHook,
@@ -525,7 +520,7 @@ fn worker_loop<D: ProjectionDriver>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::output::RuntimeProjectionState;
+    use riffra_api::output::RuntimeProjectionState;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread;
 
@@ -557,7 +552,7 @@ mod tests {
         fn prepare_timeline_snapshot(
             &self,
             snapshot: &crate::execution::TimelineSnapshot,
-            _progress: &dyn Fn(crate::api::output::RuntimeLoadStep),
+            _progress: &dyn Fn(riffra_api::output::RuntimeLoadStep),
         ) -> Result<(), RuntimeError> {
             self.prepare_started.fetch_add(1, Ordering::Release);
             thread::sleep(self.prepare_delay);
@@ -699,9 +694,10 @@ mod tests {
     fn a_stale_audition_epoch_is_rejected() {
         // Arrange: no canonical projection exists, so the first submission
         // only records its epoch.
-        let coordinator = ProjectionCoordinator::new(Arc::new(FakeProjectionDriver::new(
-            Duration::from_millis(1),
-        )))
+        let coordinator = ProjectionCoordinator::new_with_status_hook(
+            Arc::new(FakeProjectionDriver::new(Duration::from_millis(1))),
+            Arc::new(|_| {}),
+        )
         .unwrap();
         let _ = coordinator.submit_audition(snapshot(1), 5);
 
@@ -715,7 +711,8 @@ mod tests {
     #[test]
     fn a_caller_wait_expiring_does_not_cancel_a_queued_or_running_load() {
         let driver = Arc::new(FakeProjectionDriver::new(Duration::from_millis(40)));
-        let coordinator = ProjectionCoordinator::new(driver.clone()).unwrap();
+        let coordinator =
+            ProjectionCoordinator::new_with_status_hook(driver.clone(), Arc::new(|_| {})).unwrap();
         let operation = coordinator
             .submit_operation(snapshot(1), key(1, 1), true)
             .unwrap();
@@ -739,7 +736,9 @@ mod tests {
         // Arrange: submissions that overlap one preparation collapse onto the
         // newest snapshot only.
         let driver = Arc::new(FakeProjectionDriver::new(Duration::from_millis(20)));
-        let coordinator = ProjectionCoordinator::new(Arc::clone(&driver)).unwrap();
+        let coordinator =
+            ProjectionCoordinator::new_with_status_hook(Arc::clone(&driver), Arc::new(|_| {}))
+                .unwrap();
         submit_canonical(&coordinator, snapshot(1), key(1, 1));
         submit_canonical(&coordinator, snapshot(2), key(2, 2));
         submit_canonical(&coordinator, snapshot(3), key(3, 3));
@@ -798,9 +797,10 @@ mod tests {
     #[test]
     fn wait_for_projection_unblocks_when_the_requested_key_becomes_active() {
         // Arrange
-        let coordinator = ProjectionCoordinator::new(Arc::new(FakeProjectionDriver::new(
-            Duration::from_millis(5),
-        )))
+        let coordinator = ProjectionCoordinator::new_with_status_hook(
+            Arc::new(FakeProjectionDriver::new(Duration::from_millis(5))),
+            Arc::new(|_| {}),
+        )
         .unwrap();
         submit_canonical(&coordinator, snapshot(1), key(1, 1));
 
@@ -814,9 +814,10 @@ mod tests {
     #[test]
     fn wait_for_projection_when_the_runtime_holds_no_projection_lifecycle() {
         // Arrange
-        let coordinator = ProjectionCoordinator::new(Arc::new(FakeProjectionDriver::new(
-            Duration::from_millis(1),
-        )))
+        let coordinator = ProjectionCoordinator::new_with_status_hook(
+            Arc::new(FakeProjectionDriver::new(Duration::from_millis(1))),
+            Arc::new(|_| {}),
+        )
         .unwrap();
 
         // Act / Assert
@@ -831,9 +832,10 @@ mod tests {
     #[test]
     fn wait_for_projection_reports_a_newer_canonical_state_as_superseded() {
         // Arrange
-        let coordinator = ProjectionCoordinator::new(Arc::new(FakeProjectionDriver::new(
-            Duration::from_millis(50),
-        )))
+        let coordinator = ProjectionCoordinator::new_with_status_hook(
+            Arc::new(FakeProjectionDriver::new(Duration::from_millis(50))),
+            Arc::new(|_| {}),
+        )
         .unwrap();
         submit_canonical(&coordinator, snapshot(1), key(1, 1));
         wait_until(|| coordinator.status().state == RuntimeProjectionState::Preparing);
@@ -852,9 +854,10 @@ mod tests {
     #[test]
     fn wait_for_projection_reports_remaining_preparation_as_timeout() {
         // Arrange
-        let coordinator = ProjectionCoordinator::new(Arc::new(FakeProjectionDriver::new(
-            Duration::from_millis(2_000),
-        )))
+        let coordinator = ProjectionCoordinator::new_with_status_hook(
+            Arc::new(FakeProjectionDriver::new(Duration::from_millis(2_000))),
+            Arc::new(|_| {}),
+        )
         .unwrap();
         submit_canonical(&coordinator, snapshot(1), key(1, 1));
 

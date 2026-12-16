@@ -1,5 +1,5 @@
 use super::metadata::{InstrumentMetadata, validate_instrument_metadata};
-use crate::output::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
+use riffra_api::output::{InstrumentPreviewDefinition, InstrumentRecommendedRange};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

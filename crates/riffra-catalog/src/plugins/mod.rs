@@ -1,4 +1,4 @@
-use crate::output::{PluginEntry, PluginFormat, PluginScanState, ScanIssue, ScanReport};
+use riffra_api::output::{PluginEntry, PluginFormat, PluginScanState, ScanIssue, ScanReport};
 use std::{
     collections::HashSet,
     fs,

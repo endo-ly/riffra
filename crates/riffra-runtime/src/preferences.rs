@@ -1,7 +1,7 @@
 //! Persisted audio-device preferences and platform defaults.
 
-use crate::api::params::AudioDriverConfig;
-use crate::{AudioAccessMode, AudioState, AudioStatus};
+use riffra_api::output::{AudioAccessMode, AudioState, AudioStatus};
+use riffra_api::params::AudioDriverConfig;
 use riffra_host::replace_file;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -220,7 +220,7 @@ mod tests {
     fn preferences_round_trip_through_the_store() {
         let root = std::env::temp_dir().join(format!(
             "riffra-runtime-preferences-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         let store = AudioPreferencesStore::new(&root);
         let preferences = AudioPreferences {

@@ -1,11 +1,11 @@
-use crate::api::output::{
-    MasteringReport, ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing,
-    RenderResult, RenderStem, RenderStemsResult,
-};
-use crate::api::params::{CaptureTarget, RenderOptions, RenderRange};
 use crate::asset;
 use crate::execution::{ExecutionGraph, project_graph, resolve};
 use crate::instrument::BuiltInInstrumentCatalog;
+use riffra_api::output::{
+    MasteringReport, ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing,
+    RenderResult, RenderStem, RenderStemsResult,
+};
+use riffra_api::params::{CaptureTarget, RenderOptions, RenderRange};
 use riffra_core::{AssetId, CreativeSession, TrackId, WorkState};
 use std::{
     collections::BTreeSet,
@@ -47,26 +47,7 @@ pub(crate) struct OfflineRenderRequest {
 pub(crate) enum OfflineRenderTarget {
     Mixdown(PathBuf),
     Stems(Vec<(TrackId, PathBuf)>),
-    Captures(Vec<(crate::api::params::CaptureTarget, PathBuf)>),
-}
-
-#[cfg(test)]
-impl OfflineRenderRequest {
-    fn destination(&self) -> &Path {
-        match &self.output {
-            OfflineRenderTarget::Mixdown(path) => path,
-            OfflineRenderTarget::Stems(_) => panic!("expected mixdown"),
-            OfflineRenderTarget::Captures(_) => panic!("expected mixdown"),
-        }
-    }
-
-    fn stem_outputs(&self) -> &[(TrackId, PathBuf)] {
-        match &self.output {
-            OfflineRenderTarget::Stems(outputs) => outputs,
-            OfflineRenderTarget::Mixdown(_) => panic!("expected stems"),
-            OfflineRenderTarget::Captures(_) => panic!("expected stems"),
-        }
-    }
+    Captures(Vec<(riffra_api::params::CaptureTarget, PathBuf)>),
 }
 
 const MAX_RENDER_MINUTES: f64 = 30.0;
@@ -185,7 +166,7 @@ pub(crate) struct CaptureRenderContext<'a> {
     pub(crate) project_id: &'a str,
     pub(crate) source_sequence: u64,
     pub(crate) created_at_ms: u64,
-    pub(crate) params: crate::api::params::RenderCaptureParams,
+    pub(crate) params: riffra_api::params::RenderCaptureParams,
 }
 
 /// Timeline metadata and cleanup guard awaiting atomic job completion.
@@ -744,7 +725,7 @@ fn validate_capture_targets(
 pub(crate) fn validate_capture_params(
     session: &CreativeSession,
     work: &WorkState,
-    params: &crate::api::params::RenderCaptureParams,
+    params: &riffra_api::params::RenderCaptureParams,
 ) -> Result<(), String> {
     validate_capture_targets(session, &params.targets)?;
     shared_render_conditions(session, work, &params.range)?;
@@ -1083,7 +1064,7 @@ fn render_stems_pending(
     }
     let directory = data_root.join("renders").join(format!(
         "render-{created_at_ms}-{}",
-        riffra_control::new_instance_id()
+        riffra_core::new_instance_id()
     ));
     let selected_tracks = selection
         .track_ids
@@ -1587,7 +1568,7 @@ fn build_render_plan_with_required(
             .join("renders")
             .join(format!(
                 "render-{created_at_ms}-{}",
-                riffra_control::new_instance_id()
+                riffra_core::new_instance_id()
             ))
             .join("timeline.wav"),
     })
@@ -1893,6 +1874,24 @@ pub(super) mod tests {
         AudioClip, EffectDevice, MidiClip, TimelineLoopRange, TimelineTick, Track, TrackInstrument,
     };
 
+    impl OfflineRenderRequest {
+        pub(crate) fn destination(&self) -> &Path {
+            match &self.output {
+                OfflineRenderTarget::Mixdown(path) => path,
+                OfflineRenderTarget::Stems(_) => panic!("expected mixdown"),
+                OfflineRenderTarget::Captures(_) => panic!("expected mixdown"),
+            }
+        }
+
+        pub(crate) fn stem_outputs(&self) -> &[(TrackId, PathBuf)] {
+            match &self.output {
+                OfflineRenderTarget::Stems(outputs) => outputs,
+                OfflineRenderTarget::Mixdown(_) => panic!("expected stems"),
+                OfflineRenderTarget::Captures(_) => panic!("expected stems"),
+            }
+        }
+    }
+
     #[test]
     fn stem_names_are_portable_and_distinct() {
         assert_eq!(stem_filename(1, "歌 🎵"), "stem-001-歌 🎵.wav");
@@ -1993,10 +1992,8 @@ pub(super) mod tests {
 
     #[test]
     fn capture_preserves_mute_and_solo_and_registers_one_aligned_render() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-capture-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("riffra-capture-{}", riffra_core::new_instance_id()));
         let session = session_with_clips();
         let mut work = WorkState::for_song(&session);
         work.track_mut(&"instrument".try_into().unwrap()).muted = true;
@@ -2015,7 +2012,7 @@ pub(super) mod tests {
             )
             .is_err()
         );
-        let params = crate::api::params::RenderCaptureParams {
+        let params = riffra_api::params::RenderCaptureParams {
             targets: vec![
                 CaptureTarget::Track {
                     id: "instrument".try_into().unwrap(),
@@ -2060,7 +2057,7 @@ pub(super) mod tests {
         assert_eq!(pending.result.frames, 128);
         let entries = history::list_renders(&root).unwrap();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].kind, crate::api::output::RenderKind::Capture);
+        assert_eq!(entries[0].kind, riffra_api::output::RenderKind::Capture);
         assert_eq!(entries[0].file_count, 2);
         let exported = root.join("exports").join("copies");
         assert_eq!(
@@ -2083,11 +2080,11 @@ pub(super) mod tests {
         let render_id = pending.result.render_id.clone();
         let directory = pending.output.directory.clone();
         let jobs = crate::jobs::JobRegistry::default();
-        let (job_id, _) = jobs.start(crate::api::output::JobKind::RenderCapture);
+        let (job_id, _) = jobs.start(riffra_api::output::JobKind::RenderCapture);
         let value = crate::jobs::serialize_result(&pending.result).unwrap();
         let mut output = pending.output;
         assert!(jobs.complete_if_not_cancelled(&job_id, value, "done", move || output.commit()));
-        let crate::api::output::BackgroundJobStatus::RenderCapture {
+        let riffra_api::output::BackgroundJobStatus::RenderCapture {
             result: Some(result),
             ..
         } = crate::jobs::to_background_status(jobs.status(&job_id).unwrap()).unwrap()
@@ -2126,7 +2123,7 @@ pub(super) mod tests {
                 project_id: "project",
                 source_sequence: 42,
                 created_at_ms: 2,
-                params: crate::api::params::RenderCaptureParams {
+                params: riffra_api::params::RenderCaptureParams {
                     targets: vec![
                         CaptureTarget::Track {
                             id: "instrument".try_into().unwrap(),
@@ -2169,7 +2166,7 @@ pub(super) mod tests {
                 project_id: "project",
                 source_sequence: 42,
                 created_at_ms: 3,
-                params: crate::api::params::RenderCaptureParams {
+                params: riffra_api::params::RenderCaptureParams {
                     targets: vec![CaptureTarget::Master],
                     range: RenderRange::EntireArrangement,
                     output_directory: None,
@@ -2288,7 +2285,7 @@ pub(super) mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-missing-effect-render-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = session_with_clips();
         session.arrangement.tracks[0].effects.push(
@@ -2360,7 +2357,7 @@ pub(super) mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-sidechain-stem-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let source = register_source(&root, "source", 48_000, 48_000);
         let mut session = CreativeSession::new(1);
@@ -2484,7 +2481,7 @@ pub(super) mod tests {
     fn stem_for_a_track_under_a_muted_group_bus_keeps_its_clips() {
         let root = std::env::temp_dir().join(format!(
             "riffra-muted-bus-stem-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let source = register_source(&root, "target", 48_000, 48_000);
         let mut session = CreativeSession::new(1);
@@ -2608,7 +2605,7 @@ pub(super) mod tests {
     fn stem_wavs_share_mixdown_conditions_and_cancelled_jobs_clean_outputs() {
         let root = std::env::temp_dir().join(format!(
             "riffra-stems-aligned-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = CreativeSession::new(1);
         session.arrangement.tracks = vec![
@@ -2770,10 +2767,10 @@ pub(super) mod tests {
             .unwrap()
             .to_str()
             .unwrap();
-        let params = crate::api::params::AnalysisMeasureParams {
+        let params = riffra_api::params::AnalysisMeasureParams {
             render_id: Some(render_id.into()),
             paths: None,
-            ranges: vec![crate::api::params::MeasurementRange {
+            ranges: vec![riffra_api::params::MeasurementRange {
                 name: None,
                 start_seconds: 0.0,
                 end_seconds: 128.0 / 44_100.0,
@@ -2802,7 +2799,7 @@ pub(super) mod tests {
         let value = crate::jobs::serialize_result(&pending.result).unwrap();
         let mut output = pending.output;
         let registry = crate::jobs::JobRegistry::default();
-        let (job_id, _) = registry.start(crate::api::output::JobKind::RenderStems);
+        let (job_id, _) = registry.start(riffra_api::output::JobKind::RenderStems);
         registry.set_running(&job_id, "rendering");
         registry.cancel(&job_id).unwrap();
         assert!(
@@ -2822,7 +2819,7 @@ pub(super) mod tests {
     fn native_renderer_outputs_aligned_audio_and_midi_stems() {
         let root = std::env::temp_dir().join(format!(
             "riffra-native-stems-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let executable = std::env::var_os("RIFFRA_RENDER_WORKER")
             .expect("RIFFRA_RENDER_WORKER must point to riffra-render");
@@ -3180,7 +3177,7 @@ pub(super) mod tests {
                 project_id: "native-capture-test",
                 source_sequence: 2,
                 created_at_ms: 4,
-                params: crate::api::params::RenderCaptureParams {
+                params: riffra_api::params::RenderCaptureParams {
                     targets: vec![
                         CaptureTarget::Track {
                             id: "audio".try_into().unwrap(),
@@ -3210,7 +3207,7 @@ pub(super) mod tests {
         }
         let levels = crate::analysis::levels::prepare(
             &root,
-            crate::api::params::AnalysisLevelsParams {
+            riffra_api::params::AnalysisLevelsParams {
                 render_id: capture.result.render_id.clone(),
                 grid: "1/16".parse().unwrap(),
                 start: None,
@@ -3248,7 +3245,7 @@ pub(super) mod tests {
     fn stems_with_different_frame_counts_fail_before_asset_registration() {
         let root = std::env::temp_dir().join(format!(
             "riffra-stems-failed-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = session_with_clips();
         session
@@ -3308,7 +3305,7 @@ pub(super) mod tests {
     fn failed_stem_asset_registration_removes_prior_assets_and_wavs() {
         let root = std::env::temp_dir().join(format!(
             "riffra-stems-registration-failed-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let first_asset = register_source(&root, "first", 48_000, 48_000);
         let second_asset = register_source(&root, "second", 48_000, 48_000);
@@ -3400,7 +3397,7 @@ pub(super) mod tests {
     fn failed_stem_asset_cleanup_preserves_output_files() {
         let root = std::env::temp_dir().join(format!(
             "riffra-stems-cleanup-failed-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let source_asset = register_source(&root, "source", 48_000, 48_000);
         let directory = root.join("renders").join("stem-output");
@@ -3596,7 +3593,7 @@ pub(super) mod tests {
     fn section_render_records_its_range_and_score_occurrence() {
         let root = std::env::temp_dir().join(format!(
             "riffra-section-render-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = session_with_clips();
         session.score_source = Some(riffra_core::ScoreSource {
@@ -3693,27 +3690,27 @@ pub(super) mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-render-pacing-plan-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let vocal_synth = root.join("Vocal Synth.vst3").to_string_lossy().into_owned();
         crate::plugins::save(
             &root,
-            &crate::api::output::ScanReport {
+            &riffra_api::output::ScanReport {
                 root: root.to_string_lossy().into_owned(),
                 started_at_ms: 0,
                 finished_at_ms: 0,
-                plugins: vec![crate::api::output::PluginEntry {
+                plugins: vec![riffra_api::output::PluginEntry {
                     id: "vst3-vocal".into(),
                     name: "Vocal Synth".into(),
                     vendor: None,
                     version: None,
                     identifier: None,
-                    format: crate::api::output::PluginFormat::Vst3,
-                    role: Some(crate::api::output::PluginRole::Effect),
+                    format: riffra_api::output::PluginFormat::Vst3,
+                    role: Some(riffra_api::output::PluginRole::Effect),
                     path: vocal_synth.clone(),
                     bundle: true,
                     modified_at_ms: None,
-                    scan_state: crate::api::output::PluginScanState::Validated,
+                    scan_state: riffra_api::output::PluginScanState::Validated,
                     realtime_warm_up_seconds: Some(30.0),
                     plays_own_score: false,
                 }],
@@ -3788,7 +3785,7 @@ pub(super) mod tests {
     fn track_render_loads_only_the_plugins_on_the_selected_signal_path() {
         let root = std::env::temp_dir().join(format!(
             "riffra-track-render-plan-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         fs::create_dir_all(&root).unwrap();
         let plugin = root.join("effect.vst3");
@@ -3863,7 +3860,7 @@ pub(super) mod tests {
     fn failed_render_removes_empty_output_directory() {
         let root = std::env::temp_dir().join(format!(
             "riffra-failed-render-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let catalog = empty_catalog();
         for failure in 0..3 {
@@ -3923,7 +3920,7 @@ pub(super) mod tests {
     fn render_outputs_and_exports_never_clobber_and_roll_back_partial_copies() {
         let root = std::env::temp_dir().join(format!(
             "riffra-render-export-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let exports = root.join("exports");
         fs::create_dir_all(&exports).unwrap();
@@ -4002,7 +3999,7 @@ pub(super) mod tests {
         let value = crate::jobs::serialize_result(&pending.result).unwrap();
         let mut output = pending.output;
         let registry = crate::jobs::JobRegistry::default();
-        let (id, _) = registry.start(crate::api::output::JobKind::Render);
+        let (id, _) = registry.start(riffra_api::output::JobKind::Render);
         registry.cancel(&id).unwrap();
         assert!(!registry.complete_if_not_cancelled(&id, value, "done", move || output.commit()));
         assert!(!cancelled_internal.exists());

@@ -148,7 +148,7 @@ fn midi_clip_from_recorded_file(
         .max()
         .unwrap_or(1)
         .max(1);
-    let clip_id = ClipId::new(format!("midi-clip:recorded:{}", riffra_host::now_ms()))
+    let clip_id = ClipId::new(format!("midi-clip:recorded:{}", riffra_core::now_ms()))
         .map_err(|error| error.to_string())?;
     Ok(MidiClip {
         instrument_control_events: Vec::new(),

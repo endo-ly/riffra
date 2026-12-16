@@ -7,7 +7,7 @@ pub fn set_audio_clip_take_variant(
     context: &mut SessionContext<'_>,
     clip_id: &ClipId,
     variant: AudioTakeVariant,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let committed = context.commit(|mut app| app.set_audio_clip_take_variant(clip_id, variant))?;
     Ok(committed.0)
 }
@@ -73,7 +73,7 @@ pub fn activate_take(
     context: &mut SessionContext<'_>,
     session_id: &RecordingSessionId,
     take_id: &TakeId,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let session = current_session(context)?;
     let target_take = session
         .arrangement
@@ -103,7 +103,7 @@ pub fn activate_take(
 pub fn place_take_as_separate_clip(
     context: &mut SessionContext<'_>,
     take_id: &TakeId,
-) -> Result<crate::api::output::ArrangementMutationResult, AdapterError> {
+) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
     let session = current_session(context)?;
     let take = session
         .arrangement
@@ -214,7 +214,7 @@ mod tests {
                 pass_ids: vec!["pass:1".into()],
             });
         let root =
-            std::env::temp_dir().join(format!("riffra-take-variant-{}", riffra_host::now_ms()));
+            std::env::temp_dir().join(format!("riffra-take-variant-{}", riffra_core::now_ms()));
         let mut core = crate::test_support::app_core("project:test", session, 0);
         let store = crate::session::context::ScratchStorage;
         let changed = core

@@ -2,8 +2,8 @@ use super::*;
 use crate::host_connection::{
     HostConnectionBootstrap, HostConnectionState, HostTarget, LocalHostInfo,
 };
-use riffra_runtime::api::params::EditorWindowAnchor;
-use riffra_runtime::api::{ControlCommand, RuntimeCommand};
+use riffra_api::params::EditorWindowAnchor;
+use riffra_api::{ControlCommand, RuntimeCommand};
 use serde_json::Value;
 
 fn window_center_anchor(x: i32, y: i32, width: u32, height: u32) -> Option<EditorWindowAnchor> {

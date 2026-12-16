@@ -6,13 +6,13 @@
 
 use super::control::{audio_error, command_error};
 use super::*;
-use crate::api::ControlOutput;
-use crate::api::output::RigState;
-use crate::api::params::{
+use crate::execution::{RigProjection, project_rig};
+use riffra_api::ControlOutput;
+use riffra_api::output::RigState;
+use riffra_api::params::{
     RigCreateParams, RigDeviceBypassParams, RigDeviceParams, RigEditorOpenParams,
     RigEffectAddParams, RigEffectReorderParams, RigUpdateParams,
 };
-use crate::execution::{RigProjection, project_rig};
 use riffra_core::{DeviceId, Rig, RigPatch};
 use riffra_host::RigStore;
 use serde::Deserialize;
@@ -316,7 +316,7 @@ impl HostState {
 
     pub(super) fn duplicate_rig(
         &self,
-        params: crate::api::params::RigIdParams,
+        params: riffra_api::params::RigIdParams,
     ) -> Result<ControlOutput, ProtocolError> {
         let host = self.lock_rig()?;
         let duplicate = load_rig(&host, &params.rig_id)?
@@ -330,7 +330,7 @@ impl HostState {
 
     pub(super) fn delete_rig(
         &self,
-        params: crate::api::params::RigIdParams,
+        params: riffra_api::params::RigIdParams,
     ) -> Result<ControlOutput, ProtocolError> {
         let mut host = self.lock_rig()?;
         if host
@@ -383,7 +383,7 @@ impl HostState {
                 &self.data_root,
                 plugin_path.as_deref(),
                 plugin_id.as_deref(),
-                crate::api::output::PluginRole::Effect,
+                riffra_api::output::PluginRole::Effect,
             )
             .map_err(command_error)?
         } else {
@@ -391,7 +391,7 @@ impl HostState {
                 &self.data_root,
                 plugin_path.as_deref(),
                 None,
-                crate::api::output::PluginRole::Effect,
+                riffra_api::output::PluginRole::Effect,
             )
             .map_err(command_error)?;
             let identifier = crate::plugins::catalog::plugin_identifier_if_unique(
@@ -443,9 +443,9 @@ impl HostState {
 
     pub(super) fn set_rig_internal_effect(
         &self,
-        params: crate::api::params::RigEffectNativeSetParams,
+        params: riffra_api::params::RigEffectNativeSetParams,
     ) -> Result<ControlOutput, ProtocolError> {
-        let crate::api::params::RigEffectNativeSetParams {
+        let riffra_api::params::RigEffectNativeSetParams {
             rig_id,
             device_id,
             effect_type,
@@ -478,7 +478,7 @@ impl HostState {
 
     pub(super) fn start_rig(
         &self,
-        params: crate::api::params::RigIdParams,
+        params: riffra_api::params::RigIdParams,
     ) -> Result<ControlOutput, ProtocolError> {
         if self.safe_mode {
             return Err(ProtocolError::new(
@@ -608,12 +608,12 @@ fn invalid_rig_request(message: impl Into<String>) -> ProtocolError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::params::{RigCreateParams, RigUpdateParams};
+    use riffra_api::params::{RigCreateParams, RigUpdateParams};
 
     fn host(label: &str, safe_mode: bool) -> (std::path::PathBuf, Arc<HostState>) {
         let root = std::env::temp_dir().join(format!(
             "riffra-rig-host-{label}-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let state = HostState::for_test(
             &root,
@@ -670,7 +670,7 @@ mod tests {
             panic!("unexpected effect output");
         };
         let duplicated = state
-            .duplicate_rig(crate::api::params::RigIdParams {
+            .duplicate_rig(riffra_api::params::RigIdParams {
                 rig_id: first_id.clone(),
             })
             .unwrap();
@@ -679,7 +679,7 @@ mod tests {
         };
         let with_native = state
             .add_rig_effect(RigEffectAddParams {
-                native: Some(crate::api::params::NativeEffectAddSpec {
+                native: Some(riffra_api::params::NativeEffectAddSpec {
                     effect_type: riffra_core::InternalEffectType::Compressor(
                         riffra_core::CompressorMode::Clean,
                     ),
@@ -710,7 +710,7 @@ mod tests {
         // a stopped rig stays stopped.
         assert!(
             state
-                .start_rig(crate::api::params::RigIdParams {
+                .start_rig(riffra_api::params::RigIdParams {
                     rig_id: first_id.clone(),
                 })
                 .is_err()
@@ -731,7 +731,7 @@ mod tests {
 
         // Act
         let remaining = state
-            .delete_rig(crate::api::params::RigIdParams { rig_id: first_id })
+            .delete_rig(riffra_api::params::RigIdParams { rig_id: first_id })
             .unwrap();
 
         // Assert
@@ -752,7 +752,7 @@ mod tests {
 
         // Act
         let error = state
-            .start_rig(crate::api::params::RigIdParams {
+            .start_rig(riffra_api::params::RigIdParams {
                 rig_id: state_with_rig.rigs[0].id.clone(),
             })
             .unwrap_err();
@@ -846,7 +846,7 @@ mod tests {
                 rig_id: created.rigs[0].id.clone(),
                 plugin_path: None,
                 plugin_id: None,
-                native: Some(crate::api::params::NativeEffectAddSpec {
+                native: Some(riffra_api::params::NativeEffectAddSpec {
                     effect_type: riffra_core::InternalEffectType::Utility,
                     name: None,
                     params: None,
@@ -874,7 +874,7 @@ mod tests {
         };
         assert_eq!(parameters.len(), 7);
         state
-            .set_rig_internal_effect(crate::api::params::RigEffectNativeSetParams {
+            .set_rig_internal_effect(riffra_api::params::RigEffectNativeSetParams {
                 rig_id: created.rigs[0].id.clone(),
                 device_id: native_id.clone(),
                 effect_type: None,

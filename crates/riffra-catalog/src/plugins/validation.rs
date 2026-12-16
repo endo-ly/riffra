@@ -1,11 +1,11 @@
-use crate::output::{
-    DeviceSidechainCapability, PluginRole, PluginScanState, ScanIssue, ScanReport,
-};
 pub use crate::scan_protocol::{
     PluginParameterDescription as ParameterInfo,
     PluginParameterDisplayConversion as DisplayConversion,
 };
 use crate::scan_protocol::{PluginScanMessage, PluginScanMetadata};
+use riffra_api::output::{
+    DeviceSidechainCapability, PluginRole, PluginScanState, ScanIssue, ScanReport,
+};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::io::Read;
