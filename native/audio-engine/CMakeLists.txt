@@ -701,11 +701,12 @@ if(BUILD_TESTING)
     target_compile_options(riffra-audio-tests PRIVATE ${RIFFRA_MSVC_WARNINGS})
   endif()
 
-  include(GoogleTest)
-  gtest_discover_tests(
-    riffra-audio-tests
-    TEST_FILTER
-      "-SonalloyInstrumentRuntimeTest.CompilesAndPlaysEveryReleasedPreset:TimelineEngineTest.StreamsALongLoopRecordingWithoutPreallocatingRam")
+  # Run the suite in one process instead of launching the executable once per
+  # test; process startup cost dominates on Windows.
+  add_test(
+    NAME riffra-audio-tests
+    COMMAND riffra-audio-tests
+      --gtest_filter=-SonalloyInstrumentRuntimeTest.CompilesAndPlaysEveryReleasedPreset:TimelineEngineTest.StreamsALongLoopRecordingWithoutPreallocatingRam)
   add_test(
     NAME SonalloyInstrumentRuntimeTest.CompilesAndPlaysEveryReleasedPreset
     COMMAND riffra-audio-tests
