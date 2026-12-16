@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "riffra-cli"
-version = "2026.12.15"
+version = "2026.12.16"
 dependencies = [
  "clap",
  "riffra-api",
@@ -3185,7 +3185,7 @@ dependencies = [
 
 [[package]]
 name = "riffra-desktop"
-version = "2026.12.15"
+version = "2026.12.16"
 dependencies = [
  "riffra-api",
  "riffra-control",
@@ -3238,7 +3238,7 @@ dependencies = [
 
 [[package]]
 name = "riffra-mcp"
-version = "2026.12.15"
+version = "2026.12.16"
 dependencies = [
  "clap",
  "jsonschema",
