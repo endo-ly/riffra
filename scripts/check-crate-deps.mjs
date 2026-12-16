@@ -8,7 +8,8 @@
 //   riffra-host                        -> core
 //   riffra-catalog                     -> api, control, core, host
 //   riffra-score                       -> api, catalog, core, host
-//   riffra-runtime (composition root)  -> api, catalog, control, core, host, score
+//   riffra-engine                      -> api, catalog, control, core, host
+//   riffra-runtime (composition root)  -> api, catalog, control, core, engine, host, score
 //   apps                               -> runtime/api as needed
 //
 // Adding a workspace crate, or a new dependency edge, requires updating the
@@ -28,27 +29,22 @@ const ALLOWED = new Map([
   ['riffra-catalog', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-host']],
   ['riffra-score', ['riffra-api', 'riffra-catalog', 'riffra-core', 'riffra-host']],
   [
+    'riffra-engine',
+    ['riffra-api', 'riffra-catalog', 'riffra-control', 'riffra-core', 'riffra-host'],
+  ],
+  [
     'riffra-runtime',
     [
       'riffra-api',
       'riffra-catalog',
       'riffra-control',
       'riffra-core',
+      'riffra-engine',
       'riffra-host',
       'riffra-score',
     ],
   ],
-  [
-    'riffra-cli',
-    [
-      'riffra-api',
-      'riffra-control',
-      'riffra-core',
-      'riffra-host',
-      'riffra-runtime',
-      'riffra-score',
-    ],
-  ],
+  ['riffra-cli', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime', 'riffra-score']],
   ['riffra-mcp', ['riffra-api', 'riffra-control']],
   ['riffra-desktop', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime']],
 ]);
