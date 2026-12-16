@@ -47,9 +47,6 @@ use riffra_engine::audio::AudioSupervisor;
 use riffra_engine::execution::project_session;
 use riffra_engine::runtime::RuntimeReconciler;
 
-#[cfg(test)]
-use riffra_core::{MidiEvent, MidiEventKind, MidiNote};
-
 /// Concrete dependencies a Recording Application Operation needs. Bundling them
 /// keeps the operation signatures small without pulling in `tauri::State`.
 #[derive(Clone)]
@@ -1760,7 +1757,7 @@ fn relocate_take(context: &RecordingContext, old_id: &str, new_id: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_core::{AppCore, CreativeSession, Track};
+    use riffra_core::{AppCore, CreativeSession, MidiEvent, MidiEventKind, MidiNote, Track};
     use riffra_engine::audio::AudioSupervisor;
     use std::{
         fs,

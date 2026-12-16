@@ -723,8 +723,6 @@ pub(crate) const TOOLS: &[ToolDef] = &[
 pub(crate) struct ToolSpec {
     pub(crate) definition: &'static ToolDef,
     pub(crate) tool: Tool,
-    #[cfg(test)]
-    pub(crate) validator: jsonschema::Validator,
     action_validators: Vec<ActionValidator>,
 }
 
@@ -734,14 +732,6 @@ struct ActionValidator {
 }
 
 impl ToolSpec {
-    #[cfg(test)]
-    pub(crate) fn action_validator(&self, action: Option<&str>) -> Option<&jsonschema::Validator> {
-        self.action_validators
-            .iter()
-            .find(|validator| validator.action == action)
-            .map(|validator| validator.validator.as_ref())
-    }
-
     pub(crate) fn action_validator_arc(
         &self,
         action: Option<&str>,
@@ -764,8 +754,7 @@ pub(crate) fn build_tools() -> Result<Vec<ToolSpec>, String> {
         .iter()
         .map(|definition| {
             let schema = tool_input_schema(definition)?;
-            #[cfg(test)]
-            let validator = jsonschema::Validator::new(&schema.root)
+            jsonschema::Validator::new(&schema.root)
                 .map_err(|error| format!("{} input schema is invalid: {error}", definition.name))?;
             let action_validators = definition
                 .actions
@@ -803,8 +792,6 @@ pub(crate) fn build_tools() -> Result<Vec<ToolSpec>, String> {
             Ok(ToolSpec {
                 definition,
                 tool,
-                #[cfg(test)]
-                validator,
                 action_validators,
             })
         })
@@ -1374,7 +1361,7 @@ mod tests {
             .find(|tool| tool.tool.name == "clip_audio")
             .unwrap();
         let action = tool.definition.action("update").unwrap();
-        let validator = tool.action_validator(action.action).unwrap();
+        let validator = tool.action_validator_arc(action.action).unwrap();
 
         // Act
         let input = json!({
@@ -1396,7 +1383,7 @@ mod tests {
             .find(|tool| tool.tool.name == "effect")
             .unwrap();
         let action = tool.definition.action("add").unwrap();
-        let validator = tool.action_validator(action.action).unwrap();
+        let validator = tool.action_validator_arc(action.action).unwrap();
         let input = json!({
             "action": "add",
             "params": {
@@ -1477,7 +1464,7 @@ mod tests {
             .find(|tool| tool.tool.name == "music_note")
             .unwrap();
         let insert = music_note.tool.input_schema["$defs"]["MusicalNoteInsertParams"].clone();
-        let validator = music_note.action_validator(Some("insert")).unwrap();
+        let validator = music_note.action_validator_arc(Some("insert")).unwrap();
         let notes_file =
             std::env::temp_dir().join(format!("riffra-mcp-notes-{}.json", std::process::id()));
         std::fs::write(
@@ -1553,14 +1540,14 @@ mod tests {
         );
         assert!(
             render
-                .action_validator(Some("start"))
+                .action_validator_arc(Some("start"))
                 .unwrap()
                 .is_valid(&start)
         );
         assert_eq!(encoded["params"]["options"]["renderMode"], "realtime");
         assert!(
             !render
-                .action_validator(Some("start"))
+                .action_validator_arc(Some("start"))
                 .unwrap()
                 .is_valid(&fast)
         );
@@ -1601,7 +1588,7 @@ mod tests {
             .iter()
             .find(|tool| tool.tool.name == "session_edit")
             .unwrap();
-        let validator = tool.action_validator(Some("apply")).unwrap();
+        let validator = tool.action_validator_arc(Some("apply")).unwrap();
         let input = |command: &str| {
             json!({
                 "action": "apply",
@@ -1646,15 +1633,14 @@ mod tests {
                 .unwrap()
                 .contains("parameter_set -> DeviceParameterSetParams")
         );
-        assert!(device.validator.is_valid(&json!({
-            "action": "parameter_set",
-            "params": {"owner": {"kind": "master"}, "deviceId": "d", "parameterIndex": 0, "value": 0.5}
-        })));
-        assert!(
-            !device
-                .validator
-                .is_valid(&json!({"action": "setParameter"}))
-        );
+        assert!(device
+            .action_validator_arc(Some("parameter_set"))
+            .unwrap()
+            .is_valid(&json!({
+                "action": "parameter_set",
+                "params": {"owner": {"kind": "master"}, "deviceId": "d", "parameterIndex": 0, "value": 0.5}
+            })));
+        assert!(device.action_validator_arc(Some("setParameter")).is_none());
     }
 
     #[test]
@@ -1681,7 +1667,7 @@ mod tests {
                 let arguments = input.as_object().unwrap();
                 resolve_action(tool.definition, arguments)
                     .ok()
-                    .and_then(|action| tool.action_validator(action.action))
+                    .and_then(|action| tool.action_validator_arc(action.action))
                     .is_some_and(|validator| validator.is_valid(&input))
             }
         };
