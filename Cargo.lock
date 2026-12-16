@@ -3139,7 +3139,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.18",
  "tracing",
- "ts-rs",
  "uuid",
 ]
 
@@ -3151,7 +3150,6 @@ dependencies = [
  "riffra-api",
  "riffra-control",
  "riffra-core",
- "riffra-host",
  "riffra-runtime",
  "riffra-score",
  "serde",
@@ -3193,7 +3191,6 @@ dependencies = [
  "riffra-control",
  "riffra-core",
  "riffra-runtime",
- "rusqlite",
  "serde",
  "serde_json",
  "tauri",
@@ -3202,10 +3199,8 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "thiserror 2.0.18",
- "tokio",
  "tracing",
  "ts-rs",
- "uuid",
 ]
 
 [[package]]
@@ -3218,11 +3213,9 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "serde_path_to_error",
  "sha2 0.10.9",
  "thiserror 2.0.18",
  "tracing",
- "ts-rs",
  "uuid",
  "windows-sys 0.61.2",
  "zip",
@@ -3252,31 +3245,21 @@ dependencies = [
 name = "riffra-runtime"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
- "jsonschema",
- "num-bigint",
- "num-rational",
- "num-traits",
  "riffra-api",
  "riffra-catalog",
  "riffra-control",
  "riffra-core",
  "riffra-host",
  "riffra-score",
- "roxmltree",
  "rusqlite",
- "rustix",
  "schemars 1.2.1",
  "serde",
  "serde_json",
- "serde_path_to_error",
  "sha2 0.10.9",
  "thiserror 2.0.18",
  "tracing",
  "ts-rs",
  "uuid",
- "windows-sys 0.61.2",
- "yaml-rust2",
 ]
 
 [[package]]
@@ -3291,13 +3274,11 @@ dependencies = [
  "riffra-catalog",
  "riffra-core",
  "riffra-host",
- "schemars 1.2.1",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.18",
  "tracing",
- "ts-rs",
  "uuid",
  "yaml-rust2",
 ]
