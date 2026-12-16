@@ -414,7 +414,7 @@ fn plugin_state(
     if resources
         .quarantined_plugin_paths
         .iter()
-        .any(|path| crate::plugins::catalog::same_plugin_path(path, &plugin.path))
+        .any(|path| riffra_catalog::plugins::catalog::same_plugin_path(path, &plugin.path))
     {
         diagnostics.quarantined_device_ids.push(device_id.clone());
         tracing::warn!(

@@ -104,7 +104,7 @@ impl RuntimeQuarantine {
 
     pub(crate) fn contains(&self, plugin_path: &str) -> bool {
         self.plugins.iter().any(|plugin| {
-            crate::plugins::catalog::same_plugin_path(&plugin.plugin_path, plugin_path)
+            riffra_catalog::plugins::catalog::same_plugin_path(&plugin.plugin_path, plugin_path)
         })
     }
 

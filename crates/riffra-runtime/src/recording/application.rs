@@ -28,10 +28,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::HostEvent;
-use crate::asset;
 use crate::audio::AudioSupervisor;
 use crate::execution::project_session;
-use crate::instrument::BuiltInInstrumentCatalog;
 use crate::jobs::JobRegistry;
 use crate::library;
 use crate::model::RecordingFinalized;
@@ -41,6 +39,7 @@ use riffra_api::output::{
     ArrangementMutationResult, ArrangementProjectionOutcome, AudioStatus, LibraryAsset,
     RecordingAsset, RecordingCapture, RecordingFinalizationOutcome, RecordingStopResult,
 };
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     AssetId, AssetKind, AudioClip, AudioTakeVariant, ClipId, CommitSource, CreativeSession,
     MidiClip, Origin, Provenance, ProvenanceOperation, RecordingPassRecord, RecordingSessionId,
@@ -743,7 +742,7 @@ fn register_track_outputs(
             .raw_path
             .as_deref()
             .map(|path| {
-                asset::register(
+                riffra_host::register(
                     data_root,
                     AssetKind::Audio,
                     &format!("{} Raw", track.track_id),
@@ -757,7 +756,7 @@ fn register_track_outputs(
             .as_deref()
             .map(|path| {
                 if let Some(source) = raw_asset_id.as_ref() {
-                    asset::register_derived(
+                    riffra_host::register_derived(
                         data_root,
                         std::slice::from_ref(source),
                         AssetKind::Audio,
@@ -767,7 +766,7 @@ fn register_track_outputs(
                         serde_json::Map::new(),
                     )
                 } else {
-                    asset::register(
+                    riffra_host::register(
                         data_root,
                         AssetKind::Audio,
                         &format!("{} Processed", track.track_id),
@@ -781,7 +780,7 @@ fn register_track_outputs(
             .midi_path
             .as_deref()
             .map(|path| {
-                asset::register(
+                riffra_host::register(
                     data_root,
                     AssetKind::Midi,
                     &format!("{} MIDI", track.track_id),
@@ -1295,7 +1294,7 @@ fn register_recording_outputs(
     let raw_asset_id = raw_path
         .as_deref()
         .map(|path| {
-            asset::register(
+            riffra_host::register(
                 data_root,
                 AssetKind::Audio,
                 "Raw recording",
@@ -1308,7 +1307,7 @@ fn register_recording_outputs(
         .as_deref()
         .map(|path| {
             if let Some(source) = raw_asset_id.as_ref() {
-                asset::register_derived(
+                riffra_host::register_derived(
                     data_root,
                     std::slice::from_ref(source),
                     AssetKind::Audio,
@@ -1318,7 +1317,7 @@ fn register_recording_outputs(
                     serde_json::Map::new(),
                 )
             } else {
-                asset::register(
+                riffra_host::register(
                     data_root,
                     AssetKind::Audio,
                     "Processed recording",
@@ -1331,7 +1330,7 @@ fn register_recording_outputs(
     let midi_asset_id = midi_path
         .as_deref()
         .map(|path| {
-            asset::register(
+            riffra_host::register(
                 data_root,
                 AssetKind::Midi,
                 "Recording MIDI",
@@ -1400,7 +1399,7 @@ fn place_recording_on_timeline(
     let audio_path = processed_asset_id
         .as_ref()
         .or(raw_asset_id.as_ref())
-        .map(|asset_id| crate::asset::load(&context.data_root, asset_id))
+        .map(|asset_id| riffra_host::load(&context.data_root, asset_id))
         .transpose()?
         .flatten()
         .map(|asset| asset.content_location);
@@ -1754,7 +1753,7 @@ fn relocate_take(context: &RecordingContext, old_id: &str, new_id: &str) -> Resu
     library::relocate_recording(&context.data_root, old_id, new_id, audio_path.as_deref())?;
     let old_directory = old_id.strip_prefix("recording:").unwrap_or(old_id);
     let new_directory = new_id.strip_prefix("recording:").unwrap_or(new_id);
-    asset::relocate_content_location(&context.data_root, old_directory, new_directory)?;
+    riffra_host::relocate_content_location(&context.data_root, old_directory, new_directory)?;
     Ok(())
 }
 
@@ -1927,7 +1926,7 @@ mod tests {
             if armed {
                 let source = root.join("source.wav");
                 fs::write(&source, b"audio").unwrap();
-                let asset_id = asset::register(
+                let asset_id = riffra_host::register(
                     &root,
                     AssetKind::Audio,
                     "Source",
@@ -2209,7 +2208,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let asset_id = asset::register(
+        let asset_id = riffra_host::register(
             &root,
             AssetKind::Midi,
             "Recorded MIDI",

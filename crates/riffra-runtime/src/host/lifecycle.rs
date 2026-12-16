@@ -71,9 +71,10 @@ impl DawHost {
         })?;
         crate::render::clear_audition_cache(&config.data_root);
         let project_store = ProjectStore::new(&config.data_root);
-        let built_in_instruments =
-            crate::instrument::BuiltInInstrumentCatalog::load(&config.built_in_instruments_root)
-                .map_err(HostError::State)?;
+        let built_in_instruments = riffra_catalog::instrument::BuiltInInstrumentCatalog::load(
+            &config.built_in_instruments_root,
+        )
+        .map_err(HostError::State)?;
         let initialized = project_store
             .initialize()
             .map_err(|error| HostError::Session(error.to_string()))?;

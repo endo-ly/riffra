@@ -179,7 +179,7 @@ impl HostDispatcher<'_> {
                 )?,
             )),
             CanonicalCommand::ScoreValidate(params) => Ok(ControlOutput::ScoreValidation(
-                crate::score_yaml::import::validate(
+                riffra_score::score_yaml::import::validate(
                     &params.path,
                     &params.bindings,
                     &self.data_root,
@@ -189,7 +189,7 @@ impl HostDispatcher<'_> {
                 ),
             )),
             CanonicalCommand::ScoreInspect(params) => Ok(ControlOutput::ScoreInspection(
-                crate::score_yaml::import::inspect(
+                riffra_score::score_yaml::import::inspect(
                     &params.path,
                     &params.bindings,
                     params.events,
@@ -203,7 +203,7 @@ impl HostDispatcher<'_> {
                 })?,
             )),
             CanonicalCommand::ScoreSpec(params) => Ok(ControlOutput::ScoreSpec(
-                crate::score::spec::get(params.topic),
+                riffra_score::score::spec::get(params.topic),
             )),
             CanonicalCommand::InstrumentList(_) => self.list_instruments(),
             CanonicalCommand::InstrumentSave(params) => self.save_instrument(params),
@@ -225,7 +225,7 @@ impl HostDispatcher<'_> {
         {
             return Ok(inspection.capabilities.sidechain);
         }
-        crate::plugins::validation::probe_sidechain_capability(
+        riffra_catalog::plugins::validation::probe_sidechain_capability(
             &self.plugin_scan,
             std::path::Path::new(plugin_path),
         )

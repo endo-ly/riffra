@@ -7,9 +7,9 @@
 
 use crate::audio::{AudioSupervisor, NativeAudioError, NativeAudioResult, SIDECAR_READY_TIMEOUT};
 use crate::execution::project_session;
-use crate::instrument::BuiltInInstrumentCatalog;
 use crate::runtime::RuntimeReconciler;
 use riffra_api::output::{AudioState, AudioStatus};
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::CanonicalSnapshot;
 use std::path::Path;
 use std::sync::Arc;

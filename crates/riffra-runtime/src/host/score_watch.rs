@@ -350,7 +350,7 @@ mod tests {
             "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]}
         }"#;
         std::fs::write(&score_path, yaml).unwrap();
-        crate::plugins::catalog::save(
+        riffra_catalog::plugins::catalog::save(
             &root,
             &ScanReport {
                 root: root.to_string_lossy().into_owned(),
@@ -375,7 +375,7 @@ mod tests {
             },
         )
         .unwrap();
-        let imported = crate::score_yaml::import::import(
+        let imported = riffra_score::score_yaml::import::import(
             &riffra_api::params::ProjectImportScoreParams {
                 path: score_path.clone(),
                 bindings: Default::default(),

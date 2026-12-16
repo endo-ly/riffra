@@ -2,8 +2,6 @@ use super::lifecycle::default_plugin_root;
 use super::project;
 use super::*;
 use crate::execution::GraphPluginState;
-use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
-use crate::plugins::state_document;
 use riffra_api::output::{
     ArrangementMutationResult, ArrangementProjectionOutcome, DeviceCapabilities, DeviceInspection,
     DeviceParameterInfo, HostInfo, HostStatus, InstrumentPreviewDefinition, PluginPresetInfo,
@@ -12,6 +10,8 @@ use riffra_api::output::{
 use riffra_api::{
     CanonicalAccess, CanonicalCommand, CommandScope, ControlCommand, ControlOutput, RuntimeCommand,
 };
+use riffra_catalog::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
+use riffra_catalog::plugins::state_document;
 
 /// A dispatched command that only reads the published Project snapshot.
 pub(super) struct ReadContext<'a>(&'a riffra_host::open_project::ProjectSnapshot);
@@ -293,7 +293,7 @@ impl HostState {
                 .map(|committed| committed.0),
             CanonicalCommand::InstrumentVst3Set(params) => {
                 let (path, plugin_identifier) = if params.plugin_id.is_some() {
-                    let (_, path, identifier) = crate::plugins::selected_plugin(
+                    let (_, path, identifier) = riffra_catalog::plugins::selected_plugin(
                         &self.data_root,
                         params.plugin_path.as_deref(),
                         params.plugin_id.as_deref(),
@@ -303,7 +303,7 @@ impl HostState {
                     (path, identifier)
                 } else {
                     (
-                        crate::plugins::selected_plugin_path(
+                        riffra_catalog::plugins::selected_plugin_path(
                             &self.data_root,
                             params.plugin_path.as_deref(),
                             None,
@@ -338,7 +338,7 @@ impl HostState {
                 }
                 None => {
                     let (path, plugin_identifier) = if params.plugin_id.is_some() {
-                        let (_, path, identifier) = crate::plugins::selected_plugin(
+                        let (_, path, identifier) = riffra_catalog::plugins::selected_plugin(
                             &self.data_root,
                             params.plugin_path.as_deref(),
                             params.plugin_id.as_deref(),
@@ -348,7 +348,7 @@ impl HostState {
                         (path, identifier)
                     } else {
                         (
-                            crate::plugins::selected_plugin_path(
+                            riffra_catalog::plugins::selected_plugin_path(
                                 &self.data_root,
                                 params.plugin_path.as_deref(),
                                 None,
@@ -977,7 +977,7 @@ impl HostState {
                 if self.safe_mode {
                     return Err(runtime_unavailable("Safe Mode blocks VST3 loading"));
                 }
-                let (_, path, _) = crate::plugins::validated_catalog_plugin(
+                let (_, path, _) = riffra_catalog::plugins::validated_catalog_plugin(
                     &self.data_root,
                     std::path::Path::new(&params.plugin_path),
                 )
@@ -1269,9 +1269,10 @@ impl HostState {
             RuntimeCommand::PluginStateSet(params) => {
                 let plugin_path =
                     canonical_plugin_device(current, &params.owner, &params.device_id)?;
-                let plugin = crate::plugins::validated_entry_at_path(&self.data_root, &plugin_path)
-                    .map_err(command_error)?;
-                crate::plugins::validate_plugin_state(&params.state, &plugin)?;
+                let plugin =
+                    riffra_catalog::plugins::validated_entry_at_path(&self.data_root, &plugin_path)
+                        .map_err(command_error)?;
+                riffra_catalog::plugins::validate_plugin_state(&params.state, &plugin)?;
                 self.wait_for_device_projection(current)?;
                 let previous_state = self
                     .audio
@@ -1510,7 +1511,7 @@ impl HostState {
                         ProtocolError::new(ErrorCode::InvalidRequest, error.to_string())
                     })?;
                     PathBuf::from(
-                        crate::asset::resolve_content_location(&self.data_root, &id)
+                        riffra_host::resolve_content_location(&self.data_root, &id)
                             .map_err(command_error)?
                             .ok_or_else(|| {
                                 command_error(format!("asset is not available: {id}"))
@@ -2269,8 +2270,8 @@ fn plugin_state_snapshot(
     plugin_path: &str,
     state: GraphPluginState,
 ) -> Result<PluginStateSnapshot, ProtocolError> {
-    let plugin =
-        crate::plugins::validated_entry_at_path(data_root, plugin_path).map_err(command_error)?;
+    let plugin = riffra_catalog::plugins::validated_entry_at_path(data_root, plugin_path)
+        .map_err(command_error)?;
     let plugin_identifier = plugin.identifier.ok_or_else(|| {
         command_error(format!(
             "plugin catalog entry has no stable identifier: {plugin_path}"

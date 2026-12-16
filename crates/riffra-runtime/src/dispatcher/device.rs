@@ -1,7 +1,6 @@
 //! Instrument slot, effect, and missing-dependency commands.
 
 use super::{DispatchError, HostDispatcher, parse_asset_id};
-use crate::plugins;
 use riffra_api::ControlOutput;
 use riffra_api::output::{
     DeviceCapabilities, DeviceInspection, DeviceParameterChoice, DeviceParameterInfo,
@@ -11,6 +10,7 @@ use riffra_api::params::{
     EffectAddParams, InternalEffectSetParams, MissingPluginReplaceParams, MissingRelinkParams,
     NativeEffectAddSpec, PluginPathParams, PluginStateImportParams,
 };
+use riffra_catalog::plugins;
 use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{
     Arrangement, AssetKind, DeviceId, DeviceRef, EffectDevice, EffectOwner, InternalEffect,
@@ -524,7 +524,7 @@ mod tests {
             })
             .collect(),
         };
-        crate::plugins::catalog::save(root, &report).unwrap();
+        riffra_catalog::plugins::catalog::save(root, &report).unwrap();
     }
 
     #[test]

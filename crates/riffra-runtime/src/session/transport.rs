@@ -98,7 +98,8 @@ mod tests {
             br#"{"sourceRelease":"vtest","presets":[]}"#,
         )
         .unwrap();
-        let catalog = crate::instrument::BuiltInInstrumentCatalog::load(&resource_root).unwrap();
+        let catalog =
+            riffra_catalog::instrument::BuiltInInstrumentCatalog::load(&resource_root).unwrap();
         let work = WorkState::for_song(&session);
         let projection =
             project_session(&resource_root, &catalog, "project", &session, &work, &[]).unwrap();

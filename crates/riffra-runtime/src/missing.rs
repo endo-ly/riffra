@@ -1,4 +1,3 @@
-use crate::asset;
 use riffra_api::output::MissingDependency;
 use riffra_core::{CreativeSession, Vst3Plugin};
 use std::path::Path;
@@ -36,7 +35,8 @@ pub fn collect_missing(
     let mut missing = Vec::new();
 
     for clip in &session.arrangement.audio_clips {
-        let Some(location) = asset::resolve_content_location(data_root, &clip.asset_id)? else {
+        let Some(location) = riffra_host::resolve_content_location(data_root, &clip.asset_id)?
+        else {
             // An unresolvable asset id is itself a missing dependency.
             missing.push(MissingDependency {
                 kind: "file".into(),

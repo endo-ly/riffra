@@ -25,9 +25,8 @@ use riffra_core::ApplicationError;
 use std::path::Path;
 
 use crate::RuntimeDriver;
-use crate::asset;
-use crate::plugins;
 use riffra_api::output::AudioStatus;
+use riffra_catalog::plugins;
 use riffra_core::{AssetId, AssetKind, AudioTakeVariant, MidiInputRoute};
 
 pub(crate) use crate::session::context::{SessionContext, current_session};

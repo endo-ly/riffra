@@ -1,8 +1,8 @@
 use crate::execution::project_session;
-use crate::instrument::BuiltInInstrumentCatalog;
 use crate::session::adapter::AdapterError;
 use crate::{AudioSupervisor, RuntimeDriver, RuntimeReconciler};
 use riffra_api::output::{ArrangementMutationResult, ArrangementProjectionOutcome};
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{AppCore, CreativeSession};
 use riffra_host::ProjectFiles;
 use riffra_host::open_project::{Committed, ProjectCell, ProjectWriter};

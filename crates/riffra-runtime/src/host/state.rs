@@ -1,13 +1,14 @@
 use super::HostError;
 use super::events::{HostEventHub, HostEventSubscription, SharedHostEventSink};
+use crate::AudioPreferences;
 use crate::audio::AudioSupervisor;
 use crate::binaries::RuntimeBinaries;
-use crate::instrument::BuiltInInstrumentCatalog;
 use crate::jobs::JobRegistry;
 use crate::projects;
 use crate::render;
 use crate::runtime::RuntimeReconciler;
-use crate::{AudioPreferences, plugins};
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
+use riffra_catalog::plugins;
 use riffra_control::HostIdentity;
 use riffra_core::CanonicalState;
 use riffra_host::{DataRootLease, ProjectStore};

@@ -1,11 +1,10 @@
-use crate::asset;
 use crate::execution::{ExecutionGraph, project_graph, resolve};
-use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_api::output::{
     MasteringReport, ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing,
     RenderResult, RenderStem, RenderStemsResult,
 };
 use riffra_api::params::{CaptureTarget, RenderOptions, RenderRange};
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{AssetId, CreativeSession, TrackId, WorkState};
 use std::{
     collections::BTreeSet,
@@ -209,9 +208,11 @@ impl Drop for PendingRenderOutput {
         }
         let mut registrations_removed = true;
         for (id, path) in &self.registrations {
-            if let Err(error) =
-                asset::discard_output_registration(&self.data_root, id, &path.to_string_lossy())
-            {
+            if let Err(error) = riffra_host::discard_output_registration(
+                &self.data_root,
+                id,
+                &path.to_string_lossy(),
+            ) {
                 registrations_removed = false;
                 tracing::error!(%error, asset_id = %id, "render asset cleanup failed");
             }
@@ -416,7 +417,7 @@ fn render_timeline_pending(
     let rendered_asset_id = if plan.source_ids.is_empty() {
         // Piano-roll MIDI may be canonical session data without a backing Asset.
         // Register the WAV without inventing a false source relationship.
-        asset::register(
+        riffra_host::register(
             data_root,
             riffra_core::AssetKind::Audio,
             "Timeline render",
@@ -424,7 +425,7 @@ fn render_timeline_pending(
             None,
         )?
     } else {
-        asset::register_derived(
+        riffra_host::register_derived(
             data_root,
             &plan.source_ids,
             riffra_core::AssetKind::Audio,
@@ -915,7 +916,7 @@ fn render_capture_pending(
             ("endTick".into(), conditions.end_tick.into()),
         ]);
         let asset_id = if plan.source_ids.is_empty() {
-            asset::register(
+            riffra_host::register(
                 data_root,
                 riffra_core::AssetKind::Audio,
                 &format!("{name} capture"),
@@ -923,7 +924,7 @@ fn render_capture_pending(
                 None,
             )?
         } else {
-            asset::register_derived(
+            riffra_host::register_derived(
                 data_root,
                 &plan.source_ids,
                 riffra_core::AssetKind::Audio,
@@ -1270,7 +1271,7 @@ fn render_stems_pending(
             );
         }
         let asset_id = if source_ids.is_empty() {
-            asset::register(
+            riffra_host::register(
                 data_root,
                 riffra_core::AssetKind::Audio,
                 &format!("{} stem", track.name),
@@ -1278,7 +1279,7 @@ fn render_stems_pending(
                 None,
             )?
         } else {
-            asset::register_derived(
+            riffra_host::register_derived(
                 data_root,
                 &source_ids,
                 riffra_core::AssetKind::Audio,
@@ -1541,7 +1542,7 @@ fn build_render_plan_with_required(
         .into_iter()
         .collect::<Vec<_>>();
     for asset_id in &source_ids {
-        if asset::load(data_root, asset_id)?.is_none() {
+        if riffra_host::load(data_root, asset_id)?.is_none() {
             return Err(format!(
                 "Offline Render source asset is not registered: {asset_id}"
             ));
@@ -1582,7 +1583,7 @@ fn resolve_pacing(
     session: &CreativeSession,
     requested: Option<riffra_core::RenderMode>,
 ) -> Result<RenderPacing, String> {
-    let realtime_entries: Vec<_> = crate::plugins::load(data_root)
+    let realtime_entries: Vec<_> = riffra_catalog::plugins::load(data_root)
         .map_err(|error| format!("plugin catalog could not be read: {error}"))?
         .into_iter()
         .filter_map(|entry| {
@@ -1621,10 +1622,9 @@ fn resolve_pacing(
     let mut realtime_plugins = Vec::new();
     let mut warm_up = 0.0_f64;
     for plugin in plugins {
-        if let Some((_, name, seconds)) = realtime_entries
-            .iter()
-            .find(|(path, _, _)| crate::plugins::catalog::same_plugin_path(path, &plugin.path))
-            && !realtime_plugins.contains(name)
+        if let Some((_, name, seconds)) = realtime_entries.iter().find(|(path, _, _)| {
+            riffra_catalog::plugins::catalog::same_plugin_path(path, &plugin.path)
+        }) && !realtime_plugins.contains(name)
         {
             realtime_plugins.push(name.clone());
             warm_up = warm_up.max(*seconds);
@@ -2095,7 +2095,7 @@ pub(super) mod tests {
         assert!(directory.is_dir());
         assert!(
             ids.iter()
-                .all(|id| asset::load(&root, id).unwrap().is_some())
+                .all(|id| riffra_host::load(&root, id).unwrap().is_some())
         );
         let store = riffra_host::ProjectStore::new(&root);
         let project = store.initialize().unwrap();
@@ -2112,7 +2112,7 @@ pub(super) mod tests {
         assert!(!directory.exists());
         assert!(
             ids.iter()
-                .all(|id| asset::load(&root, id).unwrap().is_none())
+                .all(|id| riffra_host::load(&root, id).unwrap().is_none())
         );
         let failure = render_capture_pending(
             CaptureRenderContext {
@@ -2432,7 +2432,7 @@ pub(super) mod tests {
         let path = root.join("sources").join(format!("{name}.wav"));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, wav(sample_rate, frames)).unwrap();
-        asset::register(
+        riffra_host::register(
             root,
             riffra_core::AssetKind::Audio,
             name,
@@ -2746,7 +2746,7 @@ pub(super) mod tests {
             assert_eq!(metadata.channels, 2);
             assert_eq!(metadata.sample_rate, pending.result.sample_rate);
             assert_eq!(metadata.frame_count, pending.result.frames);
-            let registered = asset::load(&root, &stem.asset_id).unwrap().unwrap();
+            let registered = riffra_host::load(&root, &stem.asset_id).unwrap().unwrap();
             assert_eq!(registered.content_location, stem.path);
         }
         let manifest: serde_json::Value = serde_json::from_slice(
@@ -2809,7 +2809,7 @@ pub(super) mod tests {
         assert!(
             asset_ids
                 .iter()
-                .all(|id| asset::load(&root, id).unwrap().is_none())
+                .all(|id| riffra_host::load(&root, id).unwrap().is_none())
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -2867,7 +2867,7 @@ pub(super) mod tests {
         let audio_source_path = root.join("sources").join("audio.wav");
         fs::create_dir_all(audio_source_path.parent().unwrap()).unwrap();
         fs::write(&audio_source_path, tone_wav(44_100, 33_075)).unwrap();
-        let audio_asset = asset::register(
+        let audio_asset = riffra_host::register(
             &root,
             riffra_core::AssetKind::Audio,
             "Audio source",
@@ -3360,7 +3360,7 @@ pub(super) mod tests {
                     fs::write(path, wav(request.sample_rate, 128)).unwrap();
                 }
                 {
-                    asset::discard_output_registration(
+                    riffra_host::discard_output_registration(
                         &root,
                         &second_asset,
                         &second_source_path.to_string_lossy(),
@@ -3378,8 +3378,8 @@ pub(super) mod tests {
             Err(error) if error == format!("Source asset is not registered: {second_asset}")
         ));
         assert_eq!(fs::read_dir(root.join("renders")).unwrap().count(), 0);
-        assert!(asset::load(&root, &first_asset).unwrap().is_some());
-        assert!(asset::load(&root, &second_asset).unwrap().is_none());
+        assert!(riffra_host::load(&root, &first_asset).unwrap().is_some());
+        assert!(riffra_host::load(&root, &second_asset).unwrap().is_none());
         assert!(
             crate::library::search(&root, "First stem")
                 .unwrap()
@@ -3404,7 +3404,7 @@ pub(super) mod tests {
         fs::create_dir_all(&directory).unwrap();
         let output_path = directory.join("stem.wav");
         fs::write(&output_path, wav(48_000, 128)).unwrap();
-        let output_asset = asset::register_derived(
+        let output_asset = riffra_host::register_derived(
             &root,
             &[source_asset],
             riffra_core::AssetKind::Audio,
@@ -3416,7 +3416,7 @@ pub(super) mod tests {
         .unwrap();
         let dependent_path = root.join("renders").join("dependent.wav");
         fs::write(&dependent_path, wav(48_000, 128)).unwrap();
-        let dependent_asset = asset::register_derived(
+        let dependent_asset = riffra_host::register_derived(
             &root,
             std::slice::from_ref(&output_asset),
             riffra_core::AssetKind::Audio,
@@ -3438,8 +3438,12 @@ pub(super) mod tests {
 
         assert!(directory.exists());
         assert!(output_path.exists());
-        assert!(asset::load(&root, &output_asset).unwrap().is_some());
-        assert!(asset::load(&root, &dependent_asset).unwrap().is_some());
+        assert!(riffra_host::load(&root, &output_asset).unwrap().is_some());
+        assert!(
+            riffra_host::load(&root, &dependent_asset)
+                .unwrap()
+                .is_some()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3693,7 +3697,7 @@ pub(super) mod tests {
             riffra_core::new_instance_id()
         ));
         let vocal_synth = root.join("Vocal Synth.vst3").to_string_lossy().into_owned();
-        crate::plugins::save(
+        riffra_catalog::plugins::save(
             &root,
             &riffra_api::output::ScanReport {
                 root: root.to_string_lossy().into_owned(),
@@ -4004,7 +4008,11 @@ pub(super) mod tests {
         assert!(!registry.complete_if_not_cancelled(&id, value, "done", move || output.commit()));
         assert!(!cancelled_internal.exists());
         assert!(!cancelled_output.exists());
-        assert!(asset::load(&root, &cancelled_asset).unwrap().is_none());
+        assert!(
+            riffra_host::load(&root, &cancelled_asset)
+                .unwrap()
+                .is_none()
+        );
 
         let existing_output = exports.join("already-there.wav");
         fs::write(&existing_output, b"preserve existing file").unwrap();

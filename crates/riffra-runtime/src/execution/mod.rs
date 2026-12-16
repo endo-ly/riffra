@@ -8,8 +8,8 @@ pub(crate) use contract::*;
 pub(crate) use project::{project, project_graph, project_rig};
 pub(crate) use resolve::{ResolvedResources, project_audition_audio, resolve};
 
-use crate::instrument::BuiltInInstrumentCatalog;
 use riffra_api::output::ProjectionDiagnostics;
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{CreativeSession, WorkState};
 use std::path::Path;
 

@@ -1,8 +1,8 @@
 //! Instrument library assembly: catalog summaries merged with persisted
 //! preferences and collection memberships stored in `riffra-host`.
 
-use crate::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use riffra_api::output::{InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin};
+use riffra_catalog::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use riffra_host::library::InstrumentPreferences;
 use std::collections::HashSet;
 use std::path::Path;
@@ -260,7 +260,7 @@ fn read_item_with_preferences(
 /// definition declares, else `Other`. A stored choice that is no longer a
 /// library category is ignored.
 fn read_user_item_with_preferences(
-    instrument: crate::instrument::ResolvedUserInstrument,
+    instrument: riffra_catalog::instrument::ResolvedUserInstrument,
     categories: &[String],
     prefs: &InstrumentPreferences,
 ) -> InstrumentLibraryItem {
@@ -333,7 +333,7 @@ fn validate_text(value: &str, max_chars: usize, label: &str) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instrument::BuiltInInstrumentCatalog;
+    use riffra_catalog::instrument::BuiltInInstrumentCatalog;
     use riffra_core::new_instance_id;
     use riffra_host::library::open_library as open;
     use rusqlite::params;
@@ -460,7 +460,7 @@ mod tests {
         .unwrap();
         fs::write(
             package.join(".riffra-instrument.json"),
-            serde_json::to_vec(&crate::instrument::UserInstrumentManifest {
+            serde_json::to_vec(&riffra_catalog::instrument::UserInstrumentManifest {
                 format_version: 1,
                 instrument_id: instrument_id.clone(),
                 definition_path: "definition.json".into(),
@@ -477,7 +477,7 @@ mod tests {
             .join("instruments/user")
             .join(invalid_id.strip_prefix("user:").unwrap());
         fs::create_dir_all(&invalid_package).unwrap();
-        let manifest = crate::instrument::UserInstrumentManifest {
+        let manifest = riffra_catalog::instrument::UserInstrumentManifest {
             format_version: 1,
             instrument_id: invalid_id.clone(),
             definition_path: "definition.json".into(),

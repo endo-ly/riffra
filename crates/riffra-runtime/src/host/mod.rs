@@ -36,11 +36,12 @@ use crate::{
     AudioDeviceReopenOutcome, AudioPreferences, AudioPreferencesStore,
     active_device_matches_preferences, load_or_default,
 };
-use crate::{analysis, library, missing, plugins};
+use crate::{analysis, library, missing};
 use riffra_api::output::AudioStatus;
 use riffra_api::output::{BackgroundJobStatus, JobKind};
 use riffra_api::params::{AudioDriverConfig, RenderOptions};
 use riffra_api::{ControlCommand, ControlOutput};
+use riffra_catalog::plugins;
 use riffra_control::{
     ControlRequest, ControlResponse, ErrorCode, HostIdentity, ProtocolError, RequestOrigin,
 };
