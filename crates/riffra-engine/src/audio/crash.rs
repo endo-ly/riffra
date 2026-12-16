@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 pub(crate) const SIDECAR_CRASH_LIMIT: usize = 3;
 pub(crate) const SIDECAR_CRASH_WINDOW: Duration = Duration::from_secs(60);
 
-pub(crate) fn crash_breadcrumb_path(data_root: &Path) -> PathBuf {
+pub fn crash_breadcrumb_path(data_root: &Path) -> PathBuf {
     data_root
         .join("control")
         .join("audio-crash-breadcrumb.json")
@@ -162,7 +162,7 @@ impl AudioSupervisor {
     }
 
     /// Plugin paths excluded from every live execution projection.
-    pub(crate) fn quarantined_plugin_paths(&self) -> Vec<String> {
+    pub fn quarantined_plugin_paths(&self) -> Vec<String> {
         self.quarantine
             .lock()
             .map(|quarantine| quarantine.plugin_paths())

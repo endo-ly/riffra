@@ -1,11 +1,11 @@
 use super::HostState;
 use super::control::audio_error;
-use crate::execution::project_session;
 use crate::projects;
 use riffra_api::output::{HistoryDiff, ProjectActivationResult, ProjectState, ScoreRebuild};
 use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{CanonicalState, CommitSource, CreativeSession, Origin};
+use riffra_engine::execution::project_session;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -723,7 +723,7 @@ pub(super) fn apply_project_runtime_transition(
     Ok(())
 }
 
-fn project_runtime_projection_error(error: crate::RuntimeError) -> ProtocolError {
+fn project_runtime_projection_error(error: riffra_engine::RuntimeError) -> ProtocolError {
     let cause = super::control::runtime_error(error);
     let message = format!("Project runtime projection failed: {}", cause.message);
     super::audio::graph_failed(message.clone()).with_details(serde_json::json!({
@@ -806,7 +806,7 @@ mod tests {
         let state = super::HostState::for_test(
             &root,
             session,
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             true,
         );
         let worker = super::super::persistence::PluginStatePersistenceCoordinator::start(
@@ -817,7 +817,7 @@ mod tests {
         let mut writer = state.project.write(crate::test_support::commit_source());
         let project_id = writer.project().core.project_id().to_owned();
         state.events.emit(crate::HostEvent::PluginStateFinal(
-            crate::PluginStateChanged {
+            riffra_engine::PluginStateChanged {
                 project_id: project_id.clone(),
                 owner: riffra_core::EffectOwner::Track {
                     id: "track:1".try_into().unwrap(),
@@ -1189,7 +1189,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         let state = super::HostState::for_test(
             &root,
             session,
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             true,
         );
         let before = state.canonical().unwrap();

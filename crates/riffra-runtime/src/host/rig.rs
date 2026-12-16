@@ -6,7 +6,6 @@
 
 use super::control::{audio_error, command_error};
 use super::*;
-use crate::execution::{RigProjection, project_rig};
 use riffra_api::ControlOutput;
 use riffra_api::output::RigState;
 use riffra_api::params::{
@@ -14,6 +13,7 @@ use riffra_api::params::{
     RigEffectAddParams, RigEffectReorderParams, RigUpdateParams,
 };
 use riffra_core::{DeviceId, Rig, RigPatch};
+use riffra_engine::execution::{RigProjection, project_rig};
 use riffra_host::RigStore;
 use serde::Deserialize;
 use std::path::Path;
@@ -622,7 +622,7 @@ mod tests {
         let state = HostState::for_test(
             &root,
             riffra_core::CreativeSession::new(0),
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             safe_mode,
         );
         (root, state)

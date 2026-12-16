@@ -28,13 +28,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::HostEvent;
-use crate::audio::AudioSupervisor;
-use crate::execution::project_session;
 use crate::jobs::JobRegistry;
 use crate::library;
-use crate::model::RecordingFinalized;
 use crate::recording::materialize;
-use crate::runtime::RuntimeReconciler;
 use riffra_api::output::{
     ArrangementMutationResult, ArrangementProjectionOutcome, AudioStatus, LibraryAsset,
     RecordingAsset, RecordingCapture, RecordingFinalizationOutcome, RecordingStopResult,
@@ -46,6 +42,10 @@ use riffra_core::{
     RecordingSessionRecord, RecordingSessionTrackSlot, RecordingTakeRecord, TakeAudioSource,
     TakeId, TimelineTick, TrackId, TrackKind, WorkState,
 };
+use riffra_engine::RecordingFinalized;
+use riffra_engine::audio::AudioSupervisor;
+use riffra_engine::execution::project_session;
+use riffra_engine::runtime::RuntimeReconciler;
 
 #[cfg(test)]
 use riffra_core::{MidiEvent, MidiEventKind, MidiNote};
@@ -1760,8 +1760,8 @@ fn relocate_take(context: &RecordingContext, old_id: &str, new_id: &str) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::AudioSupervisor;
     use riffra_core::{AppCore, CreativeSession, Track};
+    use riffra_engine::audio::AudioSupervisor;
     use std::{
         fs,
         path::{Path, PathBuf},

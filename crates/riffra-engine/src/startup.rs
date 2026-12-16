@@ -93,16 +93,16 @@ impl std::fmt::Display for StartupRuntimeError {
 }
 
 /// Describes the safety result and any non-fatal Runtime restoration failure.
-pub(crate) struct StartupInitialization {
-    pub(crate) status: AudioStatus,
-    pub(crate) runtime_error: Option<String>,
+pub struct StartupInitialization {
+    pub status: AudioStatus,
+    pub runtime_error: Option<String>,
 }
 
 /// Canonical Project identity captured as one startup target.
 #[derive(Clone, Debug)]
-pub(crate) struct StartupTarget {
-    pub(crate) project_id: String,
-    pub(crate) canonical: CanonicalSnapshot,
+pub struct StartupTarget {
+    pub project_id: String,
+    pub canonical: CanonicalSnapshot,
 }
 
 trait StartupAudioPort {
@@ -149,7 +149,7 @@ impl StartupAudioPort for AudioSupervisor {
 }
 
 /// Runs the complete startup transaction for a normal live Host.
-pub(crate) fn initialize_runtime<F>(
+pub fn initialize_runtime<F>(
     audio: &AudioSupervisor,
     runtime: &RuntimeReconciler<AudioSupervisor>,
     data_root: &Path,

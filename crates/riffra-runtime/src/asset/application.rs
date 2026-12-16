@@ -9,9 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::audio::AudioSupervisor;
 use riffra_api::output::AudioStatus;
 use riffra_core::{AssetId, AssetKind};
+use riffra_engine::audio::AudioSupervisor;
 use riffra_host::load;
 
 /// Concrete dependencies an Asset Application Operation needs.

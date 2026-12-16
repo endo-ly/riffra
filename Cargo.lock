@@ -3204,6 +3204,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "riffra-engine"
+version = "0.1.0"
+dependencies = [
+ "riffra-api",
+ "riffra-catalog",
+ "riffra-control",
+ "riffra-core",
+ "riffra-host",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
 name = "riffra-host"
 version = "0.1.0"
 dependencies = [
@@ -3249,16 +3266,15 @@ dependencies = [
  "riffra-catalog",
  "riffra-control",
  "riffra-core",
+ "riffra-engine",
  "riffra-host",
  "riffra-score",
  "rusqlite",
- "schemars 1.2.1",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.18",
  "tracing",
- "ts-rs",
  "uuid",
 ]
 

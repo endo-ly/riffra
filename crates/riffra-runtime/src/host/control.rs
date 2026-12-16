@@ -1,7 +1,6 @@
 use super::lifecycle::default_plugin_root;
 use super::project;
 use super::*;
-use crate::execution::GraphPluginState;
 use riffra_api::output::{
     ArrangementMutationResult, ArrangementProjectionOutcome, DeviceCapabilities, DeviceInspection,
     DeviceParameterInfo, HostInfo, HostStatus, InstrumentPreviewDefinition, PluginPresetInfo,
@@ -12,6 +11,7 @@ use riffra_api::{
 };
 use riffra_catalog::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use riffra_catalog::plugins::state_document;
+use riffra_engine::execution::GraphPluginState;
 
 /// A dispatched command that only reads the published Project snapshot.
 pub(super) struct ReadContext<'a>(&'a riffra_host::open_project::ProjectSnapshot);
@@ -143,9 +143,8 @@ impl HostState {
             .wait_for_native_projection(key)
             .map_err(runtime_error)?
         {
-            crate::runtime::ProjectionWait::Ready | crate::runtime::ProjectionWait::Missing => {
-                Ok(())
-            }
+            riffra_engine::runtime::ProjectionWait::Ready
+            | riffra_engine::runtime::ProjectionWait::Missing => Ok(()),
         }
     }
 
@@ -711,7 +710,7 @@ impl HostState {
                         session_revision: current.session.arrangement.revision,
                     })
                     .map_err(runtime_error)?;
-                if outcome == crate::runtime::PlayStart::Stalled {
+                if outcome == riffra_engine::runtime::PlayStart::Stalled {
                     // Nothing in flight can produce the requested key anymore;
                     // only a canonical resubmission returns the runtime to a
                     // playable graph.
@@ -2069,7 +2068,7 @@ fn adapter_mutation(
 }
 
 fn audio_status(
-    status: crate::NativeAudioResult<AudioStatus>,
+    status: riffra_engine::NativeAudioResult<AudioStatus>,
 ) -> Result<ControlOutput, ProtocolError> {
     Ok(ControlOutput::AudioStatus(Box::new(
         status.map_err(audio_error)?,
@@ -2115,9 +2114,9 @@ pub(super) fn runtime_error(error: RuntimeError) -> ProtocolError {
                 }
                 _ => ErrorCode::CommandFailed,
             };
-            crate::audio::native_error_protocol(
+            riffra_engine::audio::native_error_protocol(
                 code,
-                crate::audio::NativeErrorDescriptor {
+                riffra_engine::audio::NativeErrorDescriptor {
                     kind,
                     message,
                     operation: Some(operation),
@@ -2184,7 +2183,7 @@ pub(super) fn runtime_error(error: RuntimeError) -> ProtocolError {
     }
 }
 
-pub(super) fn audio_error(error: crate::NativeAudioError) -> ProtocolError {
+pub(super) fn audio_error(error: riffra_engine::NativeAudioError) -> ProtocolError {
     error.protocol_error()
 }
 
@@ -3224,7 +3223,7 @@ mod tests {
         let state = super::HostState::for_test(
             &data_root,
             session,
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             true,
         );
         let project_id = state.canonical().unwrap().project_id;
@@ -3288,7 +3287,7 @@ mod tests {
         let state = HostState::for_test(
             &data_root,
             session,
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             true,
         );
         (data_root, state)

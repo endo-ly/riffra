@@ -25,7 +25,7 @@ pub(crate) fn project(
 }
 
 /// Projects canonical arrangement state without performing I/O.
-pub(crate) fn project_graph(
+pub fn project_graph(
     session: &CreativeSession,
     work: &WorkState,
     resources: &ResolvedResources,
@@ -1329,7 +1329,7 @@ mod tests {
 /// The prepared rig chain survives projections, so its projection carries
 /// bypassed effects and the native side applies the bypass. Unavailable
 /// effects are removed by the same rule the arrangement graph applies.
-pub(crate) fn project_rig(rig: &Rig, revision: u64) -> RigProjection {
+pub fn project_rig(rig: &Rig, revision: u64) -> RigProjection {
     let resources = super::resolve::resolve_effects(&rig.effects);
     let mut diagnostics = ProjectionDiagnostics::default();
     let effects: Vec<GraphEffectDevice> =

@@ -1,7 +1,6 @@
 mod audio;
 mod audition;
 mod control;
-mod events;
 mod lifecycle;
 mod persistence;
 mod plugin_scan;
@@ -10,31 +9,22 @@ mod rig;
 mod score_watch;
 mod state;
 
-pub use events::{HostEvent, HostEventSink, NoopHostEventSink};
-pub(crate) use events::{HostEventHub, HostEventSubscription, SharedHostEventSink};
+pub(crate) use riffra_engine::{HostEvent, HostEventHub, SharedHostEventSink};
 
 pub(crate) use control::PublishOptions;
 
 pub(crate) use state::HostState;
 
 use crate::asset::application::{AssetPreviewContext, AssetPreviewOptions};
-use crate::audio::AudioSupervisor;
-use crate::binaries::RuntimeBinaries;
 use crate::control::ControlServer;
 use crate::dispatcher::HostDispatcher;
 use crate::jobs::{self, JobRegistry};
 use crate::recording::{self, RecordingContext};
 use crate::render;
-use crate::runtime::RuntimeError;
 use crate::session::adapter::BYPASSED_DEVICE_MESSAGE;
 use crate::session::{
     adapter as session_adapter,
     context::{self, SessionContext},
-};
-use crate::startup;
-use crate::{
-    AudioDeviceReopenOutcome, AudioPreferences, AudioPreferencesStore,
-    active_device_matches_preferences, load_or_default,
 };
 use crate::{analysis, library, missing};
 use riffra_api::output::AudioStatus;
@@ -47,6 +37,14 @@ use riffra_control::{
 };
 use riffra_core::CanonicalState;
 use riffra_core::now_ms;
+use riffra_engine::RuntimeBinaries;
+use riffra_engine::audio::AudioSupervisor;
+use riffra_engine::runtime::RuntimeError;
+use riffra_engine::startup;
+use riffra_engine::{
+    AudioDeviceReopenOutcome, AudioPreferences, AudioPreferencesStore,
+    active_device_matches_preferences, load_or_default,
+};
 use riffra_host::{DataRootLease, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

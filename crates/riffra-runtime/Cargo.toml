@@ -11,17 +11,19 @@ riffra-api = { path = "../riffra-api" }
 riffra-catalog = { path = "../riffra-catalog" }
 riffra-control = { path = "../riffra-control" }
 riffra-core = { path = "../riffra-core" }
+riffra-engine = { path = "../riffra-engine" }
 riffra-host = { path = "../riffra-host" }
 riffra-score = { path = "../riffra-score" }
 serde ={ version = "1", features = ["derive"] }
-schemars = "1.2"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.10"
 thiserror = "2"
 tracing = "0.1"
-ts-rs = "12"
 rusqlite = { version = "0.40", features = ["bundled"] }
 uuid = { version = "1.23", features = ["v7"] }
 
 
 
+
+[dev-dependencies]
+riffra-engine = { path = "../riffra-engine", features = ["test-support"] }

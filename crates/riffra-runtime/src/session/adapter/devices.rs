@@ -108,7 +108,7 @@ fn repair_candidate_error<D: RuntimeDriver>(
         }
         AdapterError::Native(error) => {
             let descriptor = error.descriptor();
-            AdapterError::Native(crate::NativeAudioError::structured(
+            AdapterError::Native(riffra_engine::NativeAudioError::structured(
                 descriptor.kind,
                 repair_previous_arrangement(context, descriptor.message),
                 descriptor.operation.unwrap_or_default(),
@@ -343,7 +343,8 @@ fn wait_for_device_projection<D: RuntimeDriver>(
         .wait_for_native_projection(key)
         .map_err(|error| AdapterError::CommandFailed(error.to_string()))?
     {
-        crate::runtime::ProjectionWait::Ready | crate::runtime::ProjectionWait::Missing => Ok(()),
+        riffra_engine::runtime::ProjectionWait::Ready
+        | riffra_engine::runtime::ProjectionWait::Missing => Ok(()),
     }
 }
 
@@ -716,14 +717,14 @@ mod tests {
         }
     }
 
-    impl crate::runtime::ProjectionDriver for CandidateRuntimeDriver {
+    impl riffra_engine::runtime::ProjectionDriver for CandidateRuntimeDriver {
         fn prepare_timeline_snapshot(
             &self,
-            snapshot: &crate::execution::TimelineSnapshot,
+            snapshot: &riffra_engine::execution::TimelineSnapshot,
             _progress: &dyn Fn(riffra_api::output::RuntimeLoadStep),
-        ) -> Result<(), crate::RuntimeError> {
+        ) -> Result<(), riffra_engine::RuntimeError> {
             if self.fail_prepare.swap(false, Ordering::AcqRel) {
-                return Err(crate::RuntimeError::NativeRejected(
+                return Err(riffra_engine::RuntimeError::NativeRejected(
                     "Candidate graph was rejected.".into(),
                 ));
             }
@@ -731,12 +732,15 @@ mod tests {
             Ok(())
         }
 
-        fn commit_timeline_snapshot(&self, _timeout: Duration) -> Result<(), crate::RuntimeError> {
+        fn commit_timeline_snapshot(
+            &self,
+            _timeout: Duration,
+        ) -> Result<(), riffra_engine::RuntimeError> {
             if let Some(hook) = self.commit_hook.lock().unwrap().take() {
                 hook();
             }
             let revision = self.pending.lock().unwrap().take().ok_or_else(|| {
-                crate::RuntimeError::NativeRejected(
+                riffra_engine::RuntimeError::NativeRejected(
                     "No prepared timeline snapshot is available.".into(),
                 )
             })?;
@@ -744,7 +748,10 @@ mod tests {
             Ok(())
         }
 
-        fn discard_timeline_snapshot(&self, _timeout: Duration) -> Result<(), crate::RuntimeError> {
+        fn discard_timeline_snapshot(
+            &self,
+            _timeout: Duration,
+        ) -> Result<(), riffra_engine::RuntimeError> {
             self.pending.lock().unwrap().take();
             Ok(())
         }
@@ -754,20 +761,20 @@ mod tests {
         }
     }
 
-    impl crate::runtime::TransportDriver for CandidateRuntimeDriver {
-        fn set_transport_starting(&self) -> Result<(), crate::RuntimeError> {
+    impl riffra_engine::runtime::TransportDriver for CandidateRuntimeDriver {
+        fn set_transport_starting(&self) -> Result<(), riffra_engine::RuntimeError> {
             Ok(())
         }
 
-        fn play_timeline(&self) -> Result<(), crate::RuntimeError> {
+        fn play_timeline(&self) -> Result<(), riffra_engine::RuntimeError> {
             Ok(())
         }
 
-        fn pause_timeline(&self) -> Result<(), crate::RuntimeError> {
+        fn pause_timeline(&self) -> Result<(), riffra_engine::RuntimeError> {
             Ok(())
         }
 
-        fn stop_timeline(&self) -> Result<(), crate::RuntimeError> {
+        fn stop_timeline(&self) -> Result<(), riffra_engine::RuntimeError> {
             Ok(())
         }
     }
@@ -792,8 +799,8 @@ mod tests {
 
     fn candidate_context<'a, D: RuntimeDriver>(
         root: &'a Path,
-        runtime: &'a crate::RuntimeReconciler<D>,
-        audio: &'a crate::AudioSupervisor,
+        runtime: &'a riffra_engine::RuntimeReconciler<D>,
+        audio: &'a riffra_engine::AudioSupervisor,
         project: &'a riffra_host::open_project::ProjectCell,
     ) -> SessionContext<'a, D> {
         let snapshot = project.read().canonical.clone();
@@ -849,10 +856,12 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(true));
-        let runtime =
-            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
-                .unwrap();
-        let audio = crate::AudioSupervisor::offline("test");
+        let runtime = riffra_engine::RuntimeReconciler::with_status_listener(
+            Arc::clone(&driver),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        let audio = riffra_engine::AudioSupervisor::offline("test");
         let core = project(&root, session);
         crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
         let mut context = candidate_context(&root, &runtime, &audio, &core);
@@ -883,10 +892,12 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
-        let runtime =
-            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
-                .unwrap();
-        let audio = crate::AudioSupervisor::offline("test");
+        let runtime = riffra_engine::RuntimeReconciler::with_status_listener(
+            Arc::clone(&driver),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        let audio = riffra_engine::AudioSupervisor::offline("test");
         let core = Arc::new(project(&root, session));
         let hook_core = Arc::clone(&core);
         driver.set_commit_hook(Arc::new(move || {
@@ -927,10 +938,12 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
-        let runtime =
-            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
-                .unwrap();
-        let audio = crate::AudioSupervisor::offline("test");
+        let runtime = riffra_engine::RuntimeReconciler::with_status_listener(
+            Arc::clone(&driver),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        let audio = riffra_engine::AudioSupervisor::offline("test");
         let core = project(&root, plugin_base_session());
         let mut context = candidate_context(&root, &runtime, &audio, &core);
         let candidate = prepared_plugin_candidate(&context);
@@ -965,10 +978,12 @@ mod tests {
         ));
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
-        let runtime =
-            crate::RuntimeReconciler::with_status_listener(Arc::clone(&driver), Arc::new(|_| {}))
-                .unwrap();
-        let audio = crate::AudioSupervisor::offline("test");
+        let runtime = riffra_engine::RuntimeReconciler::with_status_listener(
+            Arc::clone(&driver),
+            Arc::new(|_| {}),
+        )
+        .unwrap();
+        let audio = riffra_engine::AudioSupervisor::offline("test");
         let core = project(&root, session);
         crate::test_support::break_revision_storage(&root, "01900000-0000-7000-8000-000000000001");
         let mut context = candidate_context(&root, &runtime, &audio, &core);
@@ -1118,8 +1133,8 @@ mod tests {
         session.arrangement.tracks.push(track);
         // The offline supervisor has no live sidecar, so any live command
         // fails; only commands that skip the live path can succeed.
-        let audio = crate::AudioSupervisor::offline("test");
-        let runtime = crate::RuntimeReconciler::with_status_listener(
+        let audio = riffra_engine::AudioSupervisor::offline("test");
+        let runtime = riffra_engine::RuntimeReconciler::with_status_listener(
             Arc::new(audio.clone()),
             Arc::new(|_| {}),
         )

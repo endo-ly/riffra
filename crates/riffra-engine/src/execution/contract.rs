@@ -4,66 +4,66 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct TimelineSnapshot {
-    pub(crate) project_id: String,
+pub struct TimelineSnapshot {
+    pub project_id: String,
     /// Arrangement revision used for diagnostics and transport display.
-    pub(crate) revision: u64,
-    pub(crate) graph: ExecutionGraph,
+    pub revision: u64,
+    pub graph: ExecutionGraph,
 }
 
 /// Executable timeline state shared by live playback and offline rendering.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ExecutionGraph {
-    pub(crate) mixdown: GraphMixdown,
-    #[schemars(with = "crate::audio::wire::schema::TimebaseSchema")]
-    pub(crate) timebase: GraphTimebase,
-    pub(crate) loop_range: GraphLoopRange,
-    #[schemars(with = "crate::audio::wire::schema::RequiredNullable<GraphTickRange>")]
-    pub(crate) punch_range: Option<GraphTickRange>,
-    pub(crate) metronome_enabled: bool,
-    pub(crate) metronome_sound: riffra_core::MetronomeSound,
-    pub(crate) master_gain_db: f64,
-    pub(crate) tracks: Vec<GraphTrack>,
-    pub(crate) mixer: GraphMixer,
-    pub(crate) automation: Vec<GraphAutomationLane>,
+pub struct ExecutionGraph {
+    pub mixdown: GraphMixdown,
+    #[schemars(with = "crate::execution::schema::TimebaseSchema")]
+    pub timebase: GraphTimebase,
+    pub loop_range: GraphLoopRange,
+    #[schemars(with = "crate::execution::schema::RequiredNullable<GraphTickRange>")]
+    pub punch_range: Option<GraphTickRange>,
+    pub metronome_enabled: bool,
+    pub metronome_sound: riffra_core::MetronomeSound,
+    pub master_gain_db: f64,
+    pub tracks: Vec<GraphTrack>,
+    pub mixer: GraphMixer,
+    pub automation: Vec<GraphAutomationLane>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphMixer {
-    pub(crate) master_effects: Vec<GraphEffectDevice>,
-    pub(crate) buses: Vec<GraphMixBus>,
-    #[schemars(with = "Vec<crate::audio::wire::schema::SendSchema>")]
-    pub(crate) sends: Vec<riffra_core::Send>,
-    #[schemars(with = "Vec<crate::audio::wire::schema::SidechainSendSchema>")]
-    pub(crate) sidechain_sends: Vec<riffra_core::SidechainSend>,
+pub struct GraphMixer {
+    pub master_effects: Vec<GraphEffectDevice>,
+    pub buses: Vec<GraphMixBus>,
+    #[schemars(with = "Vec<crate::execution::schema::SendSchema>")]
+    pub sends: Vec<riffra_core::Send>,
+    #[schemars(with = "Vec<crate::execution::schema::SidechainSendSchema>")]
+    pub sidechain_sends: Vec<riffra_core::SidechainSend>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphMixBus {
-    pub(crate) id: String,
-    pub(crate) kind: riffra_core::MixBusKind,
-    pub(crate) gain_db: f64,
-    pub(crate) pan: f64,
-    pub(crate) pan_law: riffra_core::PanLaw,
-    pub(crate) muted: bool,
-    pub(crate) solo: bool,
-    pub(crate) effects: Vec<GraphEffectDevice>,
+pub struct GraphMixBus {
+    pub id: String,
+    pub kind: riffra_core::MixBusKind,
+    pub gain_db: f64,
+    pub pan: f64,
+    pub pan_law: riffra_core::PanLaw,
+    pub muted: bool,
+    pub solo: bool,
+    pub effects: Vec<GraphEffectDevice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphMixdown {
-    pub(crate) musical_end_tick: u64,
-    pub(crate) tail_seconds: f64,
-    pub(crate) fade_out_seconds: f64,
-    pub(crate) plugin_warm_up_seconds: f64,
+pub struct GraphMixdown {
+    pub musical_end_tick: u64,
+    pub tail_seconds: f64,
+    pub fade_out_seconds: f64,
+    pub plugin_warm_up_seconds: f64,
 }
 
 impl Default for GraphMixdown {
@@ -77,57 +77,57 @@ impl Default for GraphMixdown {
     }
 }
 
-pub(crate) type GraphTimebase = riffra_core::ProjectTimebase;
+pub type GraphTimebase = riffra_core::ProjectTimebase;
 
 /// Disabled loop ranges retain their endpoints for recording status.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphLoopRange {
-    pub(crate) enabled: bool,
-    pub(crate) start_tick: u64,
-    pub(crate) end_tick: u64,
+pub struct GraphLoopRange {
+    pub enabled: bool,
+    pub start_tick: u64,
+    pub end_tick: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphTickRange {
-    pub(crate) start_tick: u64,
-    pub(crate) end_tick: u64,
+pub struct GraphTickRange {
+    pub start_tick: u64,
+    pub end_tick: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphTrack {
-    pub(crate) id: TrackId,
-    pub(crate) kind: GraphTrackKind,
-    pub(crate) gain_db: f64,
-    pub(crate) pan: f64,
-    pub(crate) pan_law: riffra_core::PanLaw,
-    pub(crate) external_audio_source_track_ids: Vec<TrackId>,
-    #[schemars(with = "crate::audio::wire::schema::RequiredNullable<String>")]
-    pub(crate) output_bus_id: Option<String>,
-    pub(crate) muted: bool,
-    pub(crate) solo: bool,
-    pub(crate) armed: bool,
+pub struct GraphTrack {
+    pub id: TrackId,
+    pub kind: GraphTrackKind,
+    pub gain_db: f64,
+    pub pan: f64,
+    pub pan_law: riffra_core::PanLaw,
+    pub external_audio_source_track_ids: Vec<TrackId>,
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
+    pub output_bus_id: Option<String>,
+    pub muted: bool,
+    pub solo: bool,
+    pub armed: bool,
     /// Whether the physical audio input is monitored through the Track.
-    pub(crate) monitor_input: bool,
-    #[schemars(with = "crate::audio::wire::schema::RequiredNullable<GraphAudioInput>")]
-    pub(crate) audio_input: Option<GraphAudioInput>,
-    pub(crate) midi_input: GraphMidiInput,
-    pub(crate) effects: Vec<GraphEffectDevice>,
-    #[schemars(with = "crate::audio::wire::schema::RequiredNullable<GraphInstrument>")]
-    pub(crate) instrument: Option<GraphInstrument>,
-    pub(crate) audio_clips: Vec<GraphAudioClip>,
-    pub(crate) midi_clips: Vec<GraphMidiClip>,
+    pub monitor_input: bool,
+    #[schemars(with = "crate::execution::schema::RequiredNullable<GraphAudioInput>")]
+    pub audio_input: Option<GraphAudioInput>,
+    pub midi_input: GraphMidiInput,
+    pub effects: Vec<GraphEffectDevice>,
+    #[schemars(with = "crate::execution::schema::RequiredNullable<GraphInstrument>")]
+    pub instrument: Option<GraphInstrument>,
+    pub audio_clips: Vec<GraphAudioClip>,
+    pub midi_clips: Vec<GraphMidiClip>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum GraphTrackKind {
+pub enum GraphTrackKind {
     Audio,
     Instrument,
 }
@@ -135,35 +135,35 @@ pub(crate) enum GraphTrackKind {
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphAudioInput {
-    pub(crate) channel_index: u32,
+pub struct GraphAudioInput {
+    pub channel_index: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphMidiInput {
-    #[schemars(with = "crate::audio::wire::schema::RequiredNullable<String>")]
-    pub(crate) device_id: Option<String>,
-    #[schemars(with = "crate::audio::wire::schema::RequiredNullable<u8>")]
-    pub(crate) channel: Option<u8>,
+pub struct GraphMidiInput {
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
+    pub device_id: Option<String>,
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u8>")]
+    pub channel: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphAutomationLane {
-    pub(crate) target: riffra_core::AutomationTarget,
-    pub(crate) interpolation: riffra_core::AutomationInterpolation,
-    pub(crate) points: Vec<GraphAutomationPoint>,
+pub struct GraphAutomationLane {
+    pub target: riffra_core::AutomationTarget,
+    pub interpolation: riffra_core::AutomationInterpolation,
+    pub points: Vec<GraphAutomationPoint>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphAutomationPoint {
-    pub(crate) tick: u64,
-    pub(crate) value: f64,
+pub struct GraphAutomationPoint {
+    pub tick: u64,
+    pub value: f64,
 }
 
 /// One effect device of a channel chain in execution order.
@@ -174,11 +174,11 @@ pub(crate) struct GraphAutomationPoint {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub(crate) enum GraphEffectDevice {
+pub enum GraphEffectDevice {
     Vst3 {
         id: DeviceId,
         path: String,
-        #[schemars(with = "crate::audio::wire::schema::RequiredNullable<String>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
         plugin_identifier: Option<String>,
         state: GraphPluginState,
     },
@@ -195,7 +195,7 @@ pub(crate) enum GraphEffectDevice {
 
 impl GraphEffectDevice {
     /// Returns the canonical identity of this device.
-    pub(crate) fn id(&self) -> &str {
+    pub fn id(&self) -> &str {
         match self {
             Self::Vst3 { id, .. } | Self::Internal { id, .. } => id.as_str(),
         }
@@ -206,7 +206,7 @@ impl GraphEffectDevice {
     /// A prepared chain is reusable while every device keeps its implementation
     /// identity: the plugin path of a VST3 device, or the catalog identity of a
     /// native effect.
-    pub(crate) fn implementation(&self) -> String {
+    pub fn implementation(&self) -> String {
         match self {
             Self::Vst3 {
                 path,
@@ -225,11 +225,11 @@ impl GraphEffectDevice {
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphPluginState {
-    #[schemars(with = "crate::audio::wire::schema::RequiredNullable<String>")]
-    pub(crate) state_data: Option<String>,
-    pub(crate) parameter_values: Vec<f32>,
-    pub(crate) bypassed: bool,
+pub struct GraphPluginState {
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
+    pub state_data: Option<String>,
+    pub parameter_values: Vec<f32>,
+    pub bypassed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
@@ -239,14 +239,14 @@ pub(crate) struct GraphPluginState {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub(crate) enum GraphInstrument {
+pub enum GraphInstrument {
     Vst3 {
         id: DeviceId,
         path: String,
-        #[schemars(with = "crate::audio::wire::schema::RequiredNullable<String>")]
+        #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
         plugin_identifier: Option<String>,
         state: GraphPluginState,
-        #[schemars(with = "crate::audio::wire::schema::InstrumentMidiSettingsSchema")]
+        #[schemars(with = "crate::execution::schema::InstrumentMidiSettingsSchema")]
         midi: riffra_core::InstrumentMidiSettings,
         plays_own_score: bool,
     },
@@ -254,7 +254,7 @@ pub(crate) enum GraphInstrument {
         id: DeviceId,
         definition_json: String,
         definition_base_dir: String,
-        #[schemars(with = "crate::audio::wire::schema::InstrumentMidiSettingsSchema")]
+        #[schemars(with = "crate::execution::schema::InstrumentMidiSettingsSchema")]
         midi: riffra_core::InstrumentMidiSettings,
     },
 }
@@ -262,29 +262,29 @@ pub(crate) enum GraphInstrument {
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphAudioClip {
-    pub(crate) id: ClipId,
-    pub(crate) path: String,
-    pub(crate) source_sample_rate: u32,
-    pub(crate) source_start_frame: u64,
-    pub(crate) source_end_frame: u64,
-    pub(crate) duration_frames: u64,
-    pub(crate) duration_sample_rate: u32,
-    pub(crate) start_tick: u64,
-    pub(crate) fade_in_frames: u64,
-    pub(crate) fade_out_frames: u64,
-    pub(crate) fade_shape: GraphFadeShape,
-    pub(crate) gain_db: f64,
-    pub(crate) pan: f64,
-    pub(crate) take_variant: GraphTakeVariant,
-    pub(crate) loop_enabled: bool,
-    pub(crate) muted: bool,
+pub struct GraphAudioClip {
+    pub id: ClipId,
+    pub path: String,
+    pub source_sample_rate: u32,
+    pub source_start_frame: u64,
+    pub source_end_frame: u64,
+    pub duration_frames: u64,
+    pub duration_sample_rate: u32,
+    pub start_tick: u64,
+    pub fade_in_frames: u64,
+    pub fade_out_frames: u64,
+    pub fade_shape: GraphFadeShape,
+    pub gain_db: f64,
+    pub pan: f64,
+    pub take_variant: GraphTakeVariant,
+    pub loop_enabled: bool,
+    pub muted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum GraphFadeShape {
+pub enum GraphFadeShape {
     Linear,
     EqualPower,
     Smooth,
@@ -293,7 +293,7 @@ pub(crate) enum GraphFadeShape {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum GraphTakeVariant {
+pub enum GraphTakeVariant {
     Raw,
     Processed,
 }
@@ -301,43 +301,43 @@ pub(crate) enum GraphTakeVariant {
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphMidiClip {
-    pub(crate) id: ClipId,
-    pub(crate) start_tick: u64,
-    pub(crate) duration_ticks: u64,
-    pub(crate) loop_enabled: bool,
-    pub(crate) muted: bool,
-    pub(crate) notes: Vec<GraphMidiNote>,
-    pub(crate) events: Vec<GraphMidiEvent>,
-    pub(crate) instrument_control_events: Vec<riffra_core::InstrumentControlEvent>,
+pub struct GraphMidiClip {
+    pub id: ClipId,
+    pub start_tick: u64,
+    pub duration_ticks: u64,
+    pub loop_enabled: bool,
+    pub muted: bool,
+    pub notes: Vec<GraphMidiNote>,
+    pub events: Vec<GraphMidiEvent>,
+    pub instrument_control_events: Vec<riffra_core::InstrumentControlEvent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphMidiNote {
-    pub(crate) start_tick: u64,
-    pub(crate) duration_ticks: u64,
-    pub(crate) note: u8,
-    pub(crate) velocity: u8,
-    pub(crate) channel: u8,
+pub struct GraphMidiNote {
+    pub start_tick: u64,
+    pub duration_ticks: u64,
+    pub note: u8,
+    pub velocity: u8,
+    pub channel: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct GraphMidiEvent {
-    pub(crate) kind: GraphMidiEventKind,
-    pub(crate) tick: u64,
-    pub(crate) channel: u8,
-    pub(crate) data1: u8,
-    pub(crate) data2: u8,
+pub struct GraphMidiEvent {
+    pub kind: GraphMidiEventKind,
+    pub tick: u64,
+    pub channel: u8,
+    pub data1: u8,
+    pub data2: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum GraphMidiEventKind {
+pub enum GraphMidiEventKind {
     ControlChange,
     PitchBend,
     ChannelPressure,
@@ -347,36 +347,36 @@ pub(crate) enum GraphMidiEventKind {
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RigProjection {
-    pub(crate) rig_id: String,
+pub struct RigProjection {
+    pub rig_id: String,
     /// Projection revision assigned by the Host for editor state correlation.
-    pub(crate) revision: u64,
-    pub(crate) audio_input_channel: u32,
-    pub(crate) gain_db: f64,
-    pub(crate) effects: Vec<GraphEffectDevice>,
+    pub revision: u64,
+    pub audio_input_channel: u32,
+    pub gain_db: f64,
+    pub effects: Vec<GraphEffectDevice>,
 }
 
 /// A request sent to the offline `riffra-render` process.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct OfflineRenderRequest {
-    pub(crate) include_end_events: bool,
-    pub(crate) tail_seconds: f64,
-    pub(crate) graph: ExecutionGraph,
-    pub(crate) output: OfflineRenderOutput,
-    pub(crate) start_tick: u64,
-    pub(crate) end_tick: u64,
-    pub(crate) sample_rate: u32,
-    pub(crate) block_size: u32,
-    pub(crate) normalize: bool,
-    pub(crate) render_mode: riffra_core::RenderMode,
+pub struct OfflineRenderRequest {
+    pub include_end_events: bool,
+    pub tail_seconds: f64,
+    pub graph: ExecutionGraph,
+    pub output: OfflineRenderOutput,
+    pub start_tick: u64,
+    pub end_tick: u64,
+    pub sample_rate: u32,
+    pub block_size: u32,
+    pub normalize: bool,
+    pub render_mode: riffra_core::RenderMode,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub(crate) enum OfflineRenderOutput {
+pub enum OfflineRenderOutput {
     Mixdown { destination: String },
     Stems { outputs: Vec<OfflineStemOutput> },
     Capture { outputs: Vec<OfflineCaptureOutput> },
@@ -385,17 +385,17 @@ pub(crate) enum OfflineRenderOutput {
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct OfflineStemOutput {
-    pub(crate) track_id: TrackId,
-    pub(crate) destination: String,
+pub struct OfflineStemOutput {
+    pub track_id: TrackId,
+    pub destination: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct OfflineCaptureOutput {
-    pub(crate) target: riffra_api::params::CaptureTarget,
-    pub(crate) destination: String,
+pub struct OfflineCaptureOutput {
+    pub target: riffra_api::params::CaptureTarget,
+    pub destination: String,
 }
 
 #[cfg(test)]

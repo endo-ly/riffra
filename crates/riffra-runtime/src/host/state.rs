@@ -1,16 +1,16 @@
 use super::HostError;
-use super::events::{HostEventHub, HostEventSubscription, SharedHostEventSink};
-use crate::AudioPreferences;
-use crate::audio::AudioSupervisor;
-use crate::binaries::RuntimeBinaries;
 use crate::jobs::JobRegistry;
 use crate::projects;
 use crate::render;
-use crate::runtime::RuntimeReconciler;
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_catalog::plugins;
 use riffra_control::HostIdentity;
 use riffra_core::CanonicalState;
+use riffra_engine::AudioPreferences;
+use riffra_engine::RuntimeBinaries;
+use riffra_engine::audio::AudioSupervisor;
+use riffra_engine::runtime::RuntimeReconciler;
+use riffra_engine::{HostEventHub, HostEventSubscription, SharedHostEventSink};
 use riffra_host::{DataRootLease, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -134,9 +134,11 @@ impl HostState {
         Ok(self.project.read().canonical.clone())
     }
 
-    pub(super) fn capture_startup_target(&self) -> Result<crate::startup::StartupTarget, String> {
+    pub(super) fn capture_startup_target(
+        &self,
+    ) -> Result<riffra_engine::startup::StartupTarget, String> {
         let snapshot = self.project.read();
-        Ok(crate::startup::StartupTarget {
+        Ok(riffra_engine::startup::StartupTarget {
             project_id: snapshot.canonical.project_id.clone(),
             canonical: riffra_core::CanonicalSnapshot {
                 session: Arc::new(snapshot.canonical.session.clone()),

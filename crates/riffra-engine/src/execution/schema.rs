@@ -85,7 +85,7 @@ pub(crate) struct SidechainSendSchema {
 )]
 pub(crate) struct CommandEnvelopeSchema {
     pub(crate) request_id: u64,
-    pub(crate) command: super::SidecarCommand,
+    pub(crate) command: crate::audio::wire::SidecarCommand,
 }
 
 #[cfg(test)]
@@ -113,11 +113,11 @@ macro_rules! contract_roots {
 #[cfg(test)]
 contract_roots! {
     "sidecar", "SidecarCommandEnvelope" => CommandEnvelopeSchema,
-    "sidecar", "SidecarCommand" => super::SidecarCommand,
-    "sidecar", "SidecarMessage" => super::SidecarMessage,
-    "sidecar", "RenderMessage" => super::RenderMessage,
-    "sidecar", "OfflineRenderEnvelope" => super::OfflineRenderEnvelope,
-    "sidecar", "ProbeMessage" => super::ProbeMessage,
+    "sidecar", "SidecarCommand" => crate::audio::wire::SidecarCommand,
+    "sidecar", "SidecarMessage" => crate::audio::wire::SidecarMessage,
+    "sidecar", "RenderMessage" => crate::audio::wire::RenderMessage,
+    "sidecar", "OfflineRenderEnvelope" => crate::audio::wire::OfflineRenderEnvelope,
+    "sidecar", "ProbeMessage" => crate::audio::wire::ProbeMessage,
     "sidecar", "PluginScanMessage" => riffra_catalog::scan_protocol::PluginScanMessage,
     "execution", "TimelineSnapshot" => crate::execution::TimelineSnapshot,
     "execution", "ExecutionGraph" => crate::execution::ExecutionGraph,

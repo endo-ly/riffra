@@ -85,14 +85,14 @@ impl SidecarResponse {
 /// A structured sidecar failure.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SidecarError {
-    pub(crate) kind: String,
-    pub(crate) message: String,
-    pub(crate) operation: String,
+pub struct SidecarError {
+    pub kind: String,
+    pub message: String,
+    pub operation: String,
     /// Kind-specific diagnostic values.
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<Value>")]
-    pub(crate) details: Option<Value>,
+    #[schemars(with = "crate::execution::schema::RequiredNullable<Value>")]
+    pub details: Option<Value>,
 }
 
 /// A notification written independently of any request.
@@ -141,33 +141,33 @@ pub(crate) struct WireAudioStatus {
     pub(crate) state: WireAudioState,
     pub(crate) message: String,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) driver: Option<String>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) input_device: Option<String>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u32>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u32>")]
     pub(crate) input_channel: Option<u32>,
     pub(crate) input_channels: Vec<WireAudioChannel>,
     pub(crate) active_input_channels: Vec<u32>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) output_device: Option<String>,
     pub(crate) output_channels: Vec<WireAudioChannel>,
     pub(crate) active_output_channels: Vec<u32>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<f64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<f64>")]
     pub(crate) sample_rate: Option<f64>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u32>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u32>")]
     pub(crate) buffer_size: Option<u32>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<f64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<f64>")]
     pub(crate) round_trip_ms: Option<f64>,
     /// Transport position of the active graph; `null` when no graph could be read.
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u64>")]
     pub(crate) timeline_tick: Option<u64>,
     pub(crate) recording: WireRecordingStatus,
     pub(crate) midi_inputs: Vec<WireMidiDevice>,
@@ -175,7 +175,7 @@ pub(crate) struct WireAudioStatus {
     pub(crate) midi_input_active: bool,
     pub(crate) midi_messages: u64,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u8>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u8>")]
     pub(crate) last_midi_note: Option<u8>,
     pub(crate) input_peak: f64,
     pub(crate) output_peak: f64,
@@ -226,10 +226,10 @@ pub(crate) struct WireRecordingStatus {
     pub(crate) processing: bool,
     pub(crate) cancelled: bool,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) directory: Option<String>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<f64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<f64>")]
     pub(crate) sample_rate: Option<f64>,
     pub(crate) samples_written: u64,
     pub(crate) dropped_midi_events: u64,
@@ -242,20 +242,20 @@ pub(crate) struct WireRecordingStatus {
     pub(crate) raw_missing_samples: u64,
     pub(crate) processed_missing_samples: u64,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u64>")]
     pub(crate) raw_dropout_start_sample: Option<u64>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u64>")]
     pub(crate) raw_dropout_end_sample: Option<u64>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u64>")]
     pub(crate) processed_dropout_start_sample: Option<u64>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u64>")]
     pub(crate) processed_dropout_end_sample: Option<u64>,
     pub(crate) recovery_status: WireRecoveryStatus,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) error: Option<String>,
 }
 
@@ -292,7 +292,7 @@ pub(crate) struct WireInstrumentFault {
 pub(crate) struct WireAudioMeters {
     /// Project that owns the metered graph; `null` before a graph exists.
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) project_id: Option<String>,
     pub(crate) input_peak: f64,
     pub(crate) output_peak: f64,
@@ -345,14 +345,14 @@ pub(crate) struct WireTransportStatus {
     pub(crate) state: WireTransportState,
     /// Revision of the active graph; `null` when no graph could be read.
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u64>")]
     pub(crate) revision: Option<u64>,
     pub(crate) timeline_tick: u64,
     pub(crate) timeline_sample: i64,
     pub(crate) audio_clock_sample: u64,
     /// Output sample rate of the active graph; `null` when no graph could be read.
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<f64>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<f64>")]
     pub(crate) sample_rate: Option<f64>,
     pub(crate) applied_command_sequence: u64,
     pub(crate) recording_phase: WireRecordingPhase,
@@ -370,7 +370,7 @@ pub(crate) struct WireRecordingComplete {
     pub(crate) directory: String,
     pub(crate) success: bool,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) message: Option<String>,
 }
 
@@ -379,7 +379,7 @@ pub(crate) struct WireRecordingComplete {
 pub(crate) struct WirePluginState {
     pub(crate) parameter_values: Vec<f32>,
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) state_data: Option<String>,
     pub(crate) bypassed: bool,
 }
@@ -420,7 +420,7 @@ pub(crate) struct WireDeviceParameterChoice {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WireDeviceParameter {
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<String>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) parameter_id: Option<String>,
     pub(crate) index: u32,
     pub(crate) name: String,
@@ -452,7 +452,7 @@ pub(crate) struct WireDeviceProgram {
 pub(crate) struct WireDevicePrograms {
     /// Selected program; `null` when the plugin reports none.
     #[serde(deserialize_with = "nullable")]
-    #[schemars(with = "super::schema::RequiredNullable<u32>")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u32>")]
     pub(crate) current_index: Option<u32>,
     pub(crate) programs: Vec<WireDeviceProgram>,
 }
@@ -506,7 +506,7 @@ pub(crate) struct WirePluginParameterChanged {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub(crate) enum RenderMessage {
+pub enum RenderMessage {
     OfflineRenderComplete {
         frames: u64,
         sample_rate: u32,

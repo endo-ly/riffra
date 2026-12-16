@@ -259,7 +259,7 @@ pub struct HostDispatcher<'a> {
     built_in_instruments: Arc<BuiltInInstrumentCatalog>,
     showcase_resources_root: PathBuf,
     validate_plugin_roles: bool,
-    audio: Option<&'a crate::audio::AudioSupervisor>,
+    audio: Option<&'a riffra_engine::audio::AudioSupervisor>,
     sidechain_capability_override: Option<riffra_api::output::DeviceSidechainCapability>,
 }
 
@@ -325,7 +325,7 @@ impl HostDispatcher<'static> {
 }
 
 impl<'a> HostDispatcher<'a> {
-    pub(crate) fn with_audio(mut self, audio: &'a crate::audio::AudioSupervisor) -> Self {
+    pub(crate) fn with_audio(mut self, audio: &'a riffra_engine::audio::AudioSupervisor) -> Self {
         self.audio = Some(audio);
         self
     }

@@ -13,7 +13,7 @@ pub type ProjectionStatusHook = Arc<dyn Fn(RuntimeProjectionStatus) + Send + Syn
 
 /// Outcome of waiting for a projection keyed by [`ProjectionKey`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ProjectionWait {
+pub enum ProjectionWait {
     /// The projected graph for the requested key is active and idle.
     Ready,
     /// Nothing prepares the requested key and the runtime holds no projection

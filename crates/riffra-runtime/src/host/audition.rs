@@ -1,8 +1,8 @@
 //! Auditioning one revision, live or rendered, without committing it.
 
+use super::HostState;
 use super::control::{audio_error, command_error, runtime_error, runtime_unavailable};
-use super::{HostEvent, HostState};
-use crate::execution;
+use crate::HostEvent;
 use crate::jobs;
 use crate::render;
 use riffra_api::output::{ArrangementMutationResult, AuditionState, AuditionStatus, JobKind};
@@ -12,6 +12,7 @@ use riffra_core::{
     CanonicalState, CommitSource, CreativeSession, EffectOwner, RevisionNumber, TickRange,
     TimelineTick, Vst3Plugin, WorkState,
 };
+use riffra_engine::execution;
 use riffra_host::open_project::{Committed, ProjectWriter};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -282,7 +283,7 @@ impl HostState {
                     .submit_audition(Arc::new(projection), audition.epoch)
                 {
                     Ok(_) => {}
-                    Err(crate::RuntimeError::Superseded { .. }) => {}
+                    Err(riffra_engine::RuntimeError::Superseded { .. }) => {}
                     Err(error) => {
                         tracing::warn!(%error, "audition projection could not be rebuilt");
                         self.end_audition_if_epoch(audition.epoch);
@@ -465,7 +466,7 @@ impl HostState {
         }
         match self.runtime.submit_audition(Arc::new(projection), epoch) {
             Ok(_) => {}
-            Err(crate::RuntimeError::Superseded { .. }) => return Ok(false),
+            Err(riffra_engine::RuntimeError::Superseded { .. }) => return Ok(false),
             Err(error) => return Err(error.to_string()),
         }
         let mut auditions = self.audition.lock().expect("audition lock was poisoned");
@@ -654,7 +655,7 @@ mod tests {
         HostState::for_test(
             root,
             CreativeSession::new(1),
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             false,
         )
     }

@@ -13,7 +13,7 @@ const AUDITION_TRACK_ID: &str = "audition:track";
 const AUDITION_CLIP_ID: &str = "audition:clip";
 
 /// External resources available to a pure execution-graph projection.
-pub(crate) struct ResolvedResources {
+pub struct ResolvedResources {
     pub(super) audio_paths: HashMap<riffra_core::AssetId, PathBuf>,
     pub(super) existing_plugin_paths: HashSet<String>,
     pub(super) built_in_base_dirs: HashMap<String, PathBuf>,
@@ -57,7 +57,7 @@ fn record_existing_plugin(existing: &mut HashSet<String>, plugin: &riffra_core::
 }
 
 /// Resolves only resources referenced by the current session.
-pub(crate) fn resolve(
+pub fn resolve(
     data_root: &Path,
     catalog: &BuiltInInstrumentCatalog,
     session: &CreativeSession,
@@ -147,7 +147,7 @@ pub(crate) fn resolve(
 ///
 /// Returns an error when the rendered file has no name, its WAV header cannot be
 /// read, or its name is not a valid Asset ID.
-pub(crate) fn project_audition_audio(
+pub fn project_audition_audio(
     data_root: &Path,
     project_id: &str,
     timebase: &ProjectTimebase,

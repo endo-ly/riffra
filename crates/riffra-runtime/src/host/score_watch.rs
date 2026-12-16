@@ -398,7 +398,7 @@ mod tests {
         let state = HostState::for_test(
             &root,
             imported.session.clone(),
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             true,
         );
         let _ = state

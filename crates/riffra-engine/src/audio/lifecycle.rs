@@ -34,6 +34,12 @@ struct SpawnedSidecar {
 }
 
 impl AudioSupervisor {
+    /// Creates a supervisor that never starts a sidecar and reports Offline.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn offline(message: impl Into<String>) -> Self {
+        Self::offline_with_events(message, Arc::new(crate::NoopHostEventSink))
+    }
+
     pub fn offline_with_events(message: impl Into<String>, events: SharedHostEventSink) -> Self {
         let process = Arc::new(SidecarProcess::new(true));
         let startup_transition_gate = Arc::clone(&process.startup_transition_gate);
@@ -215,7 +221,7 @@ impl AudioSupervisor {
         self.process.current_generation()
     }
 
-    pub(crate) fn sidecar_is_ready(&self) -> bool {
+    pub fn sidecar_is_ready(&self) -> bool {
         let generation = self.sidecar_generation();
         generation != 0 && self.process.is_ready(generation)
     }
@@ -651,7 +657,7 @@ impl AudioSupervisor {
         self.clear_crash_breadcrumb();
     }
 
-    pub(crate) fn cancel_waits_for_shutdown(&self) {
+    pub fn cancel_waits_for_shutdown(&self) {
         self.process.begin_shutdown();
         self.fail_recording_completion(NativeAudioError::ShuttingDown);
         fail_pending_requests(&self.command_bus.pending, NativeAudioError::ShuttingDown);
@@ -678,10 +684,7 @@ impl AudioSupervisor {
     /// Returns the restart failure when a terminated sidecar cannot be
     /// replaced. A sidecar that has not finished starting is left to the
     /// startup transaction.
-    pub(crate) fn ensure_running_and_reproject(
-        &self,
-        starting_message: &str,
-    ) -> NativeAudioResult<()> {
+    pub fn ensure_running_and_reproject(&self, starting_message: &str) -> NativeAudioResult<()> {
         self.reset_sidecar_restart_breaker();
         if self.process.is_shutting_down() {
             return Ok(());

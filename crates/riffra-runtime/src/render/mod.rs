@@ -1,4 +1,3 @@
-use crate::execution::{ExecutionGraph, project_graph, resolve};
 use riffra_api::output::{
     MasteringReport, ProjectionDiagnostics, RenderCapture, RenderCaptureResult, RenderPacing,
     RenderResult, RenderStem, RenderStemsResult,
@@ -6,6 +5,7 @@ use riffra_api::output::{
 use riffra_api::params::{CaptureTarget, RenderOptions, RenderRange};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{AssetId, CreativeSession, TrackId, WorkState};
+use riffra_engine::execution::{ExecutionGraph, project_graph, resolve};
 use std::{
     collections::BTreeSet,
     fs,

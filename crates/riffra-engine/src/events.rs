@@ -334,7 +334,7 @@ impl HostEventHub {
         })
     }
 
-    pub(crate) fn subscribe_plugin_persistence(&self) -> Option<HostEventSubscription> {
+    pub fn subscribe_plugin_persistence(&self) -> Option<HostEventSubscription> {
         if self.closed.load(std::sync::atomic::Ordering::Acquire) {
             return None;
         }

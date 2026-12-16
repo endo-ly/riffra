@@ -1,8 +1,8 @@
 use super::HostState;
-use super::events::HostEventSubscription;
 use super::rig::{RigChangeError, RigHost, RigPluginStateEvent};
-use crate::execution::GraphPluginState;
 use riffra_core::{CommitSource, DeviceId, Origin};
+use riffra_engine::HostEventSubscription;
+use riffra_engine::execution::GraphPluginState;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -559,7 +559,7 @@ impl HostState {
     fn confirm_final_plugin_state(&self, queued: &QueuedProjectChange) {
         if let ProjectChange::Final(change) = &queued.change {
             self.events.emit(crate::HostEvent::PluginStateSaved(
-                crate::PluginStateChanged {
+                riffra_engine::PluginStateChanged {
                     project_id: change.project_id.clone(),
                     owner: change.owner.clone(),
                     device_id: change.device_id.clone(),
@@ -818,7 +818,7 @@ mod tests {
         let host = HostState::for_test(
             &root,
             session,
-            crate::AudioSupervisor::offline("test"),
+            riffra_engine::AudioSupervisor::offline("test"),
             true,
         );
         (root, host)
@@ -1123,7 +1123,7 @@ mod tests {
         let previous = writer.project().core.canonical_state();
         let storage = writer.project().storage.clone();
         state.events.emit(crate::HostEvent::PluginStateChanged(
-            crate::model::PluginStateChanged {
+            riffra_engine::PluginStateChanged {
                 arrangement_revision: 0,
                 source_plugin_path: None,
                 project_id: previous.project_id.clone(),
@@ -1200,7 +1200,7 @@ mod tests {
         // worker cannot store it on its own.
         let host = state.rig.lock().unwrap();
         state.events.emit(crate::HostEvent::RigPluginStateFinal(
-            crate::model::RigPluginStateChanged {
+            riffra_engine::RigPluginStateChanged {
                 rig_id: rig.id.clone(),
                 device_id: device_id.clone(),
                 parameter_values: vec![0.5],
@@ -1253,7 +1253,7 @@ mod tests {
         let previous = writer.project().core.canonical_state();
         for (device_id, value) in [("deleted", 0.25), ("device:1", 0.75)] {
             state.events.emit(crate::HostEvent::PluginStateChanged(
-                crate::model::PluginStateChanged {
+                riffra_engine::PluginStateChanged {
                     arrangement_revision: 0,
                     source_plugin_path: None,
                     project_id: previous.project_id.clone(),
