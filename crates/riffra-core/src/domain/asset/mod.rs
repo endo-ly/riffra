@@ -355,3 +355,26 @@ mod tests {
         assert!(AssetId::from_normalized(format!("asset:{}", Uuid::now_v7())).is_ok());
     }
 }
+
+/// One searchable library row.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryAsset {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub path: Option<String>,
+    pub tag: Option<String>,
+    pub note: Option<String>,
+    pub created_at_ms: Option<u64>,
+    pub updated_at_ms: Option<u64>,
+    pub stability: String,
+}
+
+/// A named user collection of instruments.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct InstrumentCollection {
+    pub id: i64,
+    pub name: String,
+}

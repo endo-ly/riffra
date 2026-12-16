@@ -1,13 +1,12 @@
 use crate::asset;
-use crate::recording::RecordingAsset;
-use riffra_core::{AssetId, CreativeSession, WorkState};
+use riffra_core::{
+    AssetId, CreativeSession, InstrumentCollection, LibraryAsset, RecordingAsset, WorkState,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
 };
-use ts_rs::TS;
 
 const SEARCH_LIMIT: i64 = 200;
 
@@ -437,29 +436,6 @@ fn row_to_asset(row: &Row<'_>) -> rusqlite::Result<LibraryAsset> {
             .and_then(|value| u64::try_from(value).ok()),
         stability: row.get(8)?,
     })
-}
-
-/// One searchable library row.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LibraryAsset {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub path: Option<String>,
-    pub tag: Option<String>,
-    pub note: Option<String>,
-    pub created_at_ms: Option<u64>,
-    pub updated_at_ms: Option<u64>,
-    pub stability: String,
-}
-
-/// A named user collection of instruments.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct InstrumentCollection {
-    pub id: i64,
-    pub name: String,
 }
 
 /// Refreshes the derived Library read model after a canonical commit.

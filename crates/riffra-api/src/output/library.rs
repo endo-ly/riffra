@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub use riffra_host::{InstrumentCollection, LibraryAsset};
+pub use riffra_core::{InstrumentCollection, LibraryAsset};
 
 pub use riffra_catalog::output::{
     InstrumentExport, InstrumentPreviewDefinition, InstrumentPreviewNote,

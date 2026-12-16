@@ -28,13 +28,11 @@ pub(crate) use asset::{library_schema_is_current, mark_library_schema_current};
 pub use atomic_io::{rename_without_replace, replace_file, sidecar_command, write_atomic};
 pub use audio_file::{WavMetadata, parse_wav, read_wav_metadata, read_wav_structure};
 pub use data_root::DataRootLease;
-pub use library::{InstrumentCollection, LibraryAsset};
 pub use midi_file::{encode_smf, parse_smf};
 pub use project::{ProjectExport, export as export_project, import as import_project};
 pub use project_files::{ProjectFiles, ProjectLoadError};
 pub(crate) use project_store::validate_project_id;
 pub use project_store::{ProjectInitialization, ProjectStore, ProjectSummary};
-pub use recording::{DropoutInformation, RecordingAsset, RecordingCapture, RecordingCaptureStatus};
 pub use rig_store::RigStore;
 
 #[cfg(test)]
