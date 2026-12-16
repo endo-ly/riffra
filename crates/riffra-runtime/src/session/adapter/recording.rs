@@ -216,7 +216,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("riffra-take-variant-{}", riffra_core::now_ms()));
         let mut core = crate::test_support::app_core("project:test", session, 0);
-        let store = crate::session::context::ScratchStorage;
+        let store = crate::dispatcher::ScratchStorage;
         let changed = core
             .application(&store, crate::test_support::commit_source())
             .set_audio_clip_take_variant(&"clip:a".try_into().unwrap(), AudioTakeVariant::Processed)

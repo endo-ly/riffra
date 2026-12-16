@@ -1,7 +1,7 @@
 use super::HostState;
 use super::rig::{RigChangeError, RigHost, RigPluginStateEvent};
+use crate::events::HostEventSubscription;
 use riffra_core::{CommitSource, DeviceId, Origin};
-use riffra_engine::HostEventSubscription;
 use riffra_engine::execution::GraphPluginState;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};

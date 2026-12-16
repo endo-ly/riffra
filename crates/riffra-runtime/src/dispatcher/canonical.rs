@@ -603,9 +603,7 @@ impl HostDispatcher<'_> {
                                             parameter_id,
                                             &display,
                                         )
-                                        .map_err(|error| {
-                                            DispatchError::CommandFailed(error.to_string())
-                                        })?
+                                        .map_err(DispatchError::CommandFailed)?
                                 }
                             };
                             Ok(riffra_core::AutomationPoint {

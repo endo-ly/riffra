@@ -14,10 +14,7 @@ pub(crate) mod test_support;
 
 pub use audio::{AudioDeviceReopenOutcome, AudioSupervisor, NativeAudioError, NativeAudioResult};
 pub use binaries::RuntimeBinaries;
-pub use events::{
-    HostEvent, HostEventHub, HostEventSink, HostEventSubscription, NoopHostEventSink,
-    SharedHostEventSink,
-};
+pub use events::{HostEvent, HostEventSink, NoopHostEventSink, SharedHostEventSink};
 pub use model::{
     AudioMeterFrame, BusAudioMeter, PluginParameterChanged, PluginStateChanged, RecordingFinalized,
     RecordingPhase, RigPluginStateChanged, RuntimeRestarted, RuntimeStartupFinished,

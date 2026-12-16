@@ -16,7 +16,6 @@ use riffra_api::output::{
     PluginStatePropertySummary, PluginStateReadResult, PluginStateTree, PluginStateTreeSummary,
     PluginStateValue,
 };
-use riffra_control::{ErrorCode, ProtocolError};
 use std::ops::Range;
 use xml::{Document, XmlEditError, XmlValue};
 
@@ -56,18 +55,6 @@ pub enum PluginStateDocumentError {
     MalformedXml(String),
     #[error(transparent)]
     Xml(#[from] XmlEditError),
-}
-
-impl From<PluginStateDocumentError> for ProtocolError {
-    fn from(error: PluginStateDocumentError) -> Self {
-        let code = match error {
-            PluginStateDocumentError::Empty
-            | PluginStateDocumentError::UnsupportedHostFormat
-            | PluginStateDocumentError::OpaqueComponent => ErrorCode::CommandFailed,
-            _ => ErrorCode::InvalidRequest,
-        };
-        Self::new(code, error.to_string())
-    }
 }
 
 type Result<T> = std::result::Result<T, PluginStateDocumentError>;

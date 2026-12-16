@@ -1,5 +1,4 @@
 use riffra_api::output::{PluginEntry, PluginStateSnapshot};
-use riffra_control::{ErrorCode, ProtocolError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginStateError {
@@ -11,16 +10,6 @@ pub enum PluginStateError {
     NonFiniteParameters,
     #[error("plugin catalog entry has no stable identifier")]
     MissingIdentifier,
-}
-
-impl From<PluginStateError> for ProtocolError {
-    fn from(error: PluginStateError) -> Self {
-        let code = match error {
-            PluginStateError::DifferentPlugin => ErrorCode::CommandFailed,
-            _ => ErrorCode::InvalidRequest,
-        };
-        Self::new(code, error.to_string())
-    }
 }
 
 pub fn validate_plugin_state(

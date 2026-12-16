@@ -92,7 +92,7 @@ impl AdapterError {
             Self::RuntimeUnavailable(message) => {
                 ProtocolError::new(ErrorCode::RuntimeUnavailable, message)
             }
-            Self::Native(error) => error.protocol_error(),
+            Self::Native(error) => crate::protocol::native_audio_error(error),
             Self::CommandFailed(message) => ProtocolError::new(ErrorCode::CommandFailed, message),
         }
     }

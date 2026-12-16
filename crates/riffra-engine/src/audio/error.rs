@@ -1,4 +1,3 @@
-use riffra_control::{ErrorCode, ProtocolError};
 use serde_json::Value;
 use std::fmt::{self, Display, Formatter};
 
@@ -10,15 +9,6 @@ pub struct NativeErrorDescriptor {
     pub message: String,
     pub operation: Option<String>,
     pub details: Option<Value>,
-}
-
-pub fn native_error_protocol(code: ErrorCode, descriptor: NativeErrorDescriptor) -> ProtocolError {
-    ProtocolError::new(code, descriptor.message).with_details(serde_json::json!({
-        "domain": "nativeAudio",
-        "kind": descriptor.kind,
-        "operation": descriptor.operation,
-        "details": descriptor.details,
-    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,20 +126,6 @@ impl NativeAudioError {
 
     pub fn requires_restart(&self) -> bool {
         matches!(self, Self::TransportLost { .. } | Self::Process { .. })
-    }
-
-    /// Maps this failure onto the shared Control error, keeping the native
-    /// failure kind in `details.kind` so upper layers can identify retryable
-    /// native errors.
-    pub fn protocol_error(&self) -> ProtocolError {
-        let descriptor = self.descriptor();
-        let code = match descriptor.kind.as_str() {
-            "deviceLost" | "transportLost" | "generationChanged" | "process" | "safeMode" => {
-                ErrorCode::RuntimeUnavailable
-            }
-            _ => ErrorCode::CommandFailed,
-        };
-        native_error_protocol(code, descriptor)
     }
 }
 

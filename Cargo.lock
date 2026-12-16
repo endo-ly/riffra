@@ -3130,7 +3130,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "riffra-api",
- "riffra-control",
  "riffra-core",
  "riffra-host",
  "roxmltree",
@@ -3151,7 +3150,6 @@ dependencies = [
  "riffra-control",
  "riffra-core",
  "riffra-runtime",
- "riffra-score",
  "serde",
  "serde_json",
  "signal-hook",
@@ -3208,7 +3206,6 @@ version = "0.1.0"
 dependencies = [
  "riffra-api",
  "riffra-catalog",
- "riffra-control",
  "riffra-core",
  "riffra-host",
  "schemars 1.2.1",

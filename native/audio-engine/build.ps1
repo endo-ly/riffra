@@ -59,6 +59,9 @@ $configureArgs = @(
 if ($Generator -like 'Visual Studio *' -and $Architecture) {
     $configureArgs += @('-A', $Architecture)
 }
+if ($Generator -notlike 'Visual Studio *') {
+    $configureArgs += "-DCMAKE_BUILD_TYPE=$Configuration"
+}
 if ($env:CMAKE_C_COMPILER_LAUNCHER) {
     $configureArgs += "-DCMAKE_C_COMPILER_LAUNCHER=$($env:CMAKE_C_COMPILER_LAUNCHER)"
 }

@@ -9,7 +9,8 @@ mod rig;
 mod score_watch;
 mod state;
 
-pub(crate) use riffra_engine::{HostEvent, HostEventHub, SharedHostEventSink};
+pub(crate) use crate::events::HostEventHub;
+pub(crate) use riffra_engine::{HostEvent, SharedHostEventSink};
 
 pub(crate) use control::PublishOptions;
 

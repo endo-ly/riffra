@@ -41,13 +41,10 @@ jobs:
               - 'knip.json'
               - 'stylelint.config.js'
               - '.github/workflows/ci.yml'
-              - '**/*.{css,js,json,mjs,ts,tsx,yaml,yml}'
-              - 'apps/desktop/package.json'
-              - 'apps/desktop/index.html'
-              - 'apps/desktop/public/**'
-              - 'apps/desktop/src/**'
-              - 'apps/desktop/tsconfig*.json'
-              - 'apps/desktop/vite.config.ts'
+              - 'apps/desktop/**'
+              - '!apps/desktop/src-tauri/**'
+              - 'packages/**'
+              - 'scripts/**'
             rust:
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -59,30 +56,32 @@ jobs:
             tauri:
               - 'Cargo.toml'
               - 'Cargo.lock'
-              - 'crates/**'
+              - 'crates/riffra-api/**'
+              - 'crates/riffra-control/**'
+              - 'crates/riffra-core/**'
+              - 'crates/riffra-engine/**'
+              - 'crates/riffra-runtime/**'
               - 'apps/desktop/src-tauri/**'
               - '.github/workflows/ci.yml'
-            native:
-              - 'Cargo.toml'
-              - 'Cargo.lock'
+            native-cpp:
               - 'native/audio-engine/**'
               - 'contracts/**'
-              - 'crates/riffra-runtime/src/audio/**'
-              - 'crates/riffra-runtime/src/binaries.rs'
+              - '.github/workflows/ci.yml'
+            native-windows:
+              - 'native/audio-engine/**'
+              - 'contracts/**'
+              - 'crates/riffra-engine/**'
               - 'crates/riffra-runtime/src/host/audio.rs'
               - 'crates/riffra-runtime/src/host/lifecycle.rs'
-              - 'crates/riffra-runtime/src/startup.rs'
               - 'apps/cli/tests/**'
-              - 'apps/desktop/src-tauri/tauri.conf.json'
-              - 'apps/desktop/src-tauri/binaries/**'
-              - 'apps/desktop/src-tauri/resources/**'
               - '.github/workflows/ci.yml'
 
     outputs:
       node: ${{ steps.filter.outputs.node }}
       rust: ${{ steps.filter.outputs.rust }}
       tauri: ${{ steps.filter.outputs.tauri }}
-      native: ${{ steps.filter.outputs.native }}
+      native-cpp: ${{ steps.filter.outputs.native-cpp }}
+      native-windows: ${{ steps.filter.outputs.native-windows }}
 
   node:
     name: Node
@@ -123,15 +122,7 @@ jobs:
         with:
           node-version: 24
 
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-host-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-host-
+      - uses: Swatinem/rust-cache@v2
 
       - run: cargo fmt --manifest-path Cargo.toml --all --check
       - run: node scripts/check-crate-deps.mjs
@@ -150,19 +141,7 @@ jobs:
         with:
           components: clippy
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-tauri-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-tauri-
+      - uses: Swatinem/rust-cache@v2
 
       # Tauri's build script validates bundle inputs even for lint and tests.
       # Packaging and sidecar execution are covered by the native jobs, so
@@ -179,18 +158,12 @@ jobs:
   native-linux:
     name: Native audio engine (Linux)
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.native == 'true'
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs['native-cpp'] == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
 
       - uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -200,7 +173,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             clang-format \
-            ffmpeg \
             libasound2-dev \
             libegl-dev \
             libfontconfig1-dev \
@@ -215,12 +187,23 @@ jobs:
             libxrandr-dev \
             libxrender-dev \
             mesa-common-dev \
+            ninja-build \
             pkg-config
 
       - uses: actions/cache@v6
         with:
-          path: native/audio-engine/build/_deps
-          key: ${{ runner.os }}-native-deps-${{ hashFiles('native/audio-engine/CMakeLists.txt') }}
+          path: native/audio-engine/build-tsan/_deps
+          key: ${{ runner.os }}-native-tsan-deps-${{ hashFiles('native/audio-engine/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-native-tsan-deps-
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            native/audio-engine/build-tsan/sonalloy-cargo-target
+            native/audio-engine/build-tsan/sonalloy-capi
+            native/audio-engine/build-tsan/sonalloy-cli
+          key: ${{ runner.os }}-native-tsan-sonalloy-2026.12.12-v1
 
       - uses: actions/cache@v6
         with:
@@ -232,7 +215,7 @@ jobs:
             ${{ runner.os }}-native-cargo-
 
       - name: Check generated contract codecs
-        run: npm run check:contracts
+        run: python3 contracts/codegen/generate_cpp.py --check
 
       - name: Check clang-format
         shell: bash
@@ -258,26 +241,13 @@ jobs:
           printf 'Checking clang-format for %d changed C/C++ files.\n' "${#files[@]}"
           clang-format --style=file --dry-run --Werror "${files[@]}"
 
-      - name: Build and test on Linux
-        shell: bash
-        env:
-          CMAKE_BUILD_PARALLEL_LEVEL: 4
-          CTEST_PARALLEL_LEVEL: 4
-          CMAKE_C_COMPILER_LAUNCHER: sccache
-          CMAKE_CXX_COMPILER_LAUNCHER: sccache
-          SKIP_TESTS: '1'
-          RUSTC_WRAPPER: sccache
-          SCCACHE_GHA_ENABLED: 'true'
-        run: |
-          sudo prlimit --pid "$$" --rtprio=99:99
-          ./native/audio-engine/build.sh Debug
-
       # ThreadSanitizer cannot map its shadow memory with the runner's default
       # address-space randomization. Clang's runtime also intercepts the
       # condition-variable waits of libstdc++, which older GCC runtimes miss.
       - name: Check realtime concurrency with ThreadSanitizer
         shell: bash
         env:
+          CARGO_INCREMENTAL: '0'
           CMAKE_BUILD_PARALLEL_LEVEL: 4
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: 'true'
@@ -285,7 +255,7 @@ jobs:
         run: |
           sudo sysctl vm.mmap_rnd_bits=28
           sudo prlimit --pid "$$" --rtprio=99:99
-          cmake -S native/audio-engine -B native/audio-engine/build-tsan \
+          cmake -S native/audio-engine -B native/audio-engine/build-tsan -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
             -DBUILD_TESTING=ON \
             -DRIFFRA_SANITIZER=thread \
@@ -297,19 +267,26 @@ jobs:
           ctest --test-dir native/audio-engine/build-tsan --output-on-failure \
             -R '^(BoundedMpmcQueueTest\..*|RealtimeCommandQueueTest\..*|SeqLockFrameTest\..*|TrackProcessingPoolTest\..*|RecordingCaptureRuntimeTest\..*|TimelineRealtimeTest\..*|PreviewEngineTest\..*|TimelineEngineTest\.(KeepsAudioCaptureOpenForTheWholeAudioCallback|StreamsOfflineProcessingForASingleLongRecordingSegment|ProcessesAnInstrumentRuntimeOncePerTransportChunk|ProcessesAnAudioEffectChainOncePerTransportChunk|KeepsCanonicalTrackStateWhenDeviceRuntimeIsReused|SendsEmergencyPanicToTheInstrumentRuntime)|AudioRenderPipelineTest\.(EmergencyMutePanicsAuditionedInstrumentBeforeUnmuting|PreviewControlUpdateKeepsAudioCallbackAvailable|ConsumesPreviewCommandsUnderEverySafetyMute)|AudioProtocolTest\.ControlOutputDiscardsQueuedTelemetry)$'
 
+      - name: Show sccache stats
+        if: always()
+        shell: bash
+        run: sccache --show-stats
+
   native-windows:
     name: Native audio engine (Windows)
     needs: changes
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.native == 'true'
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs['native-windows'] == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: actions/setup-node@v7
+      - uses: ilammy/msvc-dev-cmd@v1
         with:
-          node-version: 24
+          arch: x64
+
+      - uses: seanmiddleditch/gha-setup-ninja@v6
 
       - uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -321,6 +298,16 @@ jobs:
         with:
           path: native/audio-engine/build/_deps
           key: ${{ runner.os }}-native-deps-${{ hashFiles('native/audio-engine/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-native-deps-
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            native/audio-engine/build/sonalloy-cargo-target
+            native/audio-engine/build/sonalloy-capi
+            native/audio-engine/build/sonalloy-cli
+          key: ${{ runner.os }}-native-sonalloy-2026.12.12-v1
 
       - uses: actions/cache@v6
         with:
@@ -334,21 +321,33 @@ jobs:
       - name: Build and test on Windows
         shell: pwsh
         env:
+          CARGO_INCREMENTAL: '0'
           CMAKE_BUILD_PARALLEL_LEVEL: 4
           CTEST_PARALLEL_LEVEL: 4
           CMAKE_C_COMPILER_LAUNCHER: sccache
           CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          RIFFRA_NATIVE_CPP: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs['native-cpp'] == 'true' }}
           RIFFRA_RUN_SLOW_TESTS: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: 'true'
         run: |
           sccache --start-server
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\native\audio-engine\build.ps1 -Configuration Debug
+          if ($env:RIFFRA_NATIVE_CPP -eq 'true') {
+            .\native\audio-engine\build.ps1 -Generator Ninja -Configuration Debug
+          } else {
+            .\native\audio-engine\build.ps1 -Generator Ninja -Configuration Debug -SkipTests -SidecarsOnly
+          }
+
+      - name: Show sccache stats
+        if: always()
+        shell: pwsh
+        run: sccache --show-stats
 
       - name: Exercise native Headless Host contract
         shell: pwsh
         env:
+          CARGO_INCREMENTAL: '0'
           RIFFRA_HEADLESS_SAFE_MODE: '0'
           RUSTC_WRAPPER: sccache
           SCCACHE_GHA_ENABLED: 'true'

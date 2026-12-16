@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.22)
 
+if(POLICY CMP0141)
+  cmake_policy(SET CMP0141 NEW)
+  set(CMAKE_POLICY_DEFAULT_CMP0141 NEW CACHE STRING "" FORCE)
+endif()
+if(NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
+  set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT
+    "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>" CACHE STRING "" FORCE)
+endif()
+
 project(riffra_audio VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -691,11 +700,12 @@ if(BUILD_TESTING)
     target_compile_options(riffra-audio-tests PRIVATE ${RIFFRA_MSVC_WARNINGS})
   endif()
 
-  include(GoogleTest)
-  gtest_discover_tests(
-    riffra-audio-tests
-    TEST_FILTER
-      "-SonalloyInstrumentRuntimeTest.CompilesAndPlaysEveryReleasedPreset:TimelineEngineTest.StreamsALongLoopRecordingWithoutPreallocatingRam")
+  # Run the suite in one process instead of launching the executable once per
+  # test; process startup cost dominates on Windows.
+  add_test(
+    NAME riffra-audio-tests
+    COMMAND riffra-audio-tests
+      --gtest_filter=-SonalloyInstrumentRuntimeTest.CompilesAndPlaysEveryReleasedPreset:TimelineEngineTest.StreamsALongLoopRecordingWithoutPreallocatingRam)
   add_test(
     NAME SonalloyInstrumentRuntimeTest.CompilesAndPlaysEveryReleasedPreset
     COMMAND riffra-audio-tests

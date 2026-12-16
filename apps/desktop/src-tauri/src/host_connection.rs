@@ -453,7 +453,7 @@ impl DesktopEventRouter {
     }
 
     fn emit_host_event(&self, generation: u64, event: HostEvent) {
-        match event.to_control_frame() {
+        match riffra_runtime::host_event_to_control_frame(&event) {
             Ok(frame) => self.receive(generation, frame),
             Err(error) => tracing::error!(%error, "Host event could not be encoded"),
         }

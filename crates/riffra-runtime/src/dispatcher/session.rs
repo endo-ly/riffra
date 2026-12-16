@@ -1,10 +1,9 @@
 //! Atomic edits prepared against an isolated candidate session.
 
-use super::{DispatchError, HostDispatcher};
+use super::{DispatchError, HostDispatcher, ScratchStorage};
 use crate::dispatcher::instrument::{
     OwnedProjectInstrumentSnapshot, cleanup_project_instrument_snapshots, with_snapshot_cleanup,
 };
-use crate::session::context::ScratchStorage;
 use riffra_api::output::BatchMutationResult;
 use riffra_api::params::{BatchOperation, SessionApplyParams};
 use riffra_api::{
