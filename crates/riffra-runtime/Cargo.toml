@@ -19,7 +19,6 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.10"
 thiserror = "2"
 tracing = "0.1"
-rusqlite = { version = "0.40", features = ["bundled"] }
 uuid = { version = "1.23", features = ["v7"] }
 
 
@@ -27,3 +26,4 @@ uuid = { version = "1.23", features = ["v7"] }
 
 [dev-dependencies]
 riffra-engine = { path = "../riffra-engine", features = ["test-support"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
