@@ -1,6 +1,16 @@
 cmake_minimum_required(VERSION 3.22)
 
+if(POLICY CMP0141)
+  cmake_policy(SET CMP0141 NEW)
+  set(CMAKE_POLICY_DEFAULT_CMP0141 NEW)
+endif()
+
 project(riffra_audio VERSION 0.1.0 LANGUAGES C CXX)
+
+if(MSVC)
+  set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT
+    "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
