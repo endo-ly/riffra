@@ -1,4 +1,5 @@
 import { npmCommand, run, runStep, tauriEnv, tryRun } from '../lib/exec.mjs';
+import { verifyCppDeps } from './cpp-deps.mjs';
 import { verifyCrateDeps } from './crate-deps.mjs';
 import { parseCppFormatArgs, verifyCppFormat } from './cpp-format.mjs';
 
@@ -134,6 +135,7 @@ function verifyFast() {
     run('cargo', ['fmt', '--all', '--check']);
   });
   runStep('Check crate dependencies', verifyCrateDeps);
+  runStep('Check C++ include layers', verifyCppDeps);
   runStep('cargo machete', runCargoMachete);
 }
 
@@ -157,6 +159,7 @@ function verifyCpp(args) {
   }
   runStep('Check clang-format', () => verifyCppFormat(base));
   if (formatOnly) return;
+  runStep('Check C++ include layers', verifyCppDeps);
   runStep('Build and test native audio engine', () => {
     if (process.platform === 'win32') {
       run('powershell.exe', [

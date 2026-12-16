@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Origin, ScoreSyncState } from '@/model/generated';
 import { defaultHistory } from '@/native/preview/fixtures';
-import { UNREFLECTED_ROW_ID } from '@/features/history/model/revision-rows';
+import { UNREFLECTED_ROW_ID } from '@/model/revision-rows';
 import { ScoreSyncNotice } from '@/features/project/ScoreSyncNotice';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';

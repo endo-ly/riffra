@@ -6,6 +6,63 @@ import unusedImports from 'eslint-plugin-unused-imports';
 import globals from 'globals';
 import prettier from 'eslint-config-prettier';
 
+const TAURI_RESTRICTED_PATHS = [
+  {
+    name: '@tauri-apps/api/core',
+    message: 'Import Tauri commands through src/native.',
+  },
+  {
+    name: '@tauri-apps/api/event',
+    message: 'Import Tauri events through src/native.',
+  },
+  {
+    name: '@tauri-apps/api/window',
+    message: 'Import Tauri window APIs through src/native.',
+  },
+  {
+    name: '@tauri-apps/plugin-dialog',
+    message: 'Import Tauri dialogs through src/native.',
+  },
+];
+
+const LAYER_FORBIDDEN_IMPORTS = {
+  app: [],
+  features: ['app'],
+  session: ['app', 'features', 'styles'],
+  native: ['app', 'features', 'session', 'shared'],
+  shared: ['app', 'features', 'session', 'native'],
+  model: ['app', 'features', 'session', 'native', 'shared', 'styles'],
+};
+
+function layerImportPatterns(fromLayer, forbiddenLayers) {
+  return forbiddenLayers.map((layer) => ({
+    group: [
+      `@/${layer}`,
+      `@/${layer}/**`,
+      `../${layer}`,
+      `../${layer}/**`,
+      `**/../${layer}`,
+      `**/../${layer}/**`,
+    ],
+    message: `${fromLayer} must not import from ${layer}; dependencies flow only to lower layers.`,
+  }));
+}
+
+function desktopLayerConfig(layer) {
+  const restrictedImports = {
+    patterns: layerImportPatterns(layer, LAYER_FORBIDDEN_IMPORTS[layer]),
+  };
+  if (layer !== 'native') {
+    restrictedImports.paths = TAURI_RESTRICTED_PATHS;
+  }
+  return {
+    files: [`apps/desktop/src/${layer}/**/*.{ts,tsx}`],
+    rules: {
+      'no-restricted-imports': ['error', restrictedImports],
+    },
+  };
+}
+
 export default tseslint.config(
   {
     ignores: [
@@ -61,32 +118,21 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: '@tauri-apps/api/core',
-              message: 'Import Tauri commands through src/native.',
-            },
-            {
-              name: '@tauri-apps/api/event',
-              message: 'Import Tauri events through src/native.',
-            },
-            {
-              name: '@tauri-apps/api/window',
-              message: 'Import Tauri window APIs through src/native.',
-            },
-            {
-              name: '@tauri-apps/plugin-dialog',
-              message: 'Import Tauri dialogs through src/native.',
-            },
-          ],
+          paths: TAURI_RESTRICTED_PATHS,
         },
       ],
     },
   },
+  ...['app', 'features', 'session', 'native', 'shared', 'model'].map(desktopLayerConfig),
   {
-    files: ['apps/desktop/src/native/**/*.{ts,tsx}'],
+    files: ['apps/desktop/src/test/**/*.{ts,tsx}'],
     rules: {
-      'no-restricted-imports': 'off',
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: TAURI_RESTRICTED_PATHS,
+        },
+      ],
     },
   },
   {
@@ -95,6 +141,7 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         {
+          paths: TAURI_RESTRICTED_PATHS,
           patterns: [
             {
               group: ['react', 'react/*', 'react-dom', 'react-dom/*', '@tauri-apps/*', '@/*'],

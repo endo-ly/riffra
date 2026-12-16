@@ -17,7 +17,7 @@
 
 #include "effects/InternalEffectRuntime.h"
 #include "plugins/PluginTransportPosition.h"
-#include "timeline/TimelineTimebase.h"
+#include "plugins/TimelineTimebase.h"
 
 namespace riffra::effects::test {
 

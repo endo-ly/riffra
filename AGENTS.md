@@ -21,7 +21,8 @@
 - `scripts/` — `lib/`（共通実行）、`gen/`（型・契約生成）、`verify/`（検証）、`dev/`・`release/`（開発・リリース補助）
 - `docs/` — 確定した全体仕様（`architecture.md` 起点）。`design/` — 領域別の設計メモ
 - Rust のクレート層は `riffra-core` / `riffra-control` を最下層とし、`riffra-runtime` が composition root。許可依存の正本は `scripts/verify/crate-deps.mjs`
-- フロントエンドは `app` → `features` → `session` → `native` → `model` の片方向依存で、`shared` は `model` のみに依存する
+- フロントエンドは `app` → `features` → `session` → `native` → `model` の片方向依存で、`shared` は `model`・`styles` のみ、`model` は葉に依存する。層制約は `eslint.config.js` の `no-restricted-imports` で強制し、CI の `npm run verify:fast` / `npm run verify:node` で検証する
+- C++ 音声エンジンは 5 層（L0 `contract`・`concurrency`・`automation`、L1 `protocol`・`recording`、L2 `effects`・`plugins`・`instruments`・`rig`・`preview`、L3 `timeline`・`pipeline`・`render`・`device`、L4 `app`）の自層以下へのみ `#include` できる。層制約は `scripts/verify/cpp-deps.mjs` で強制し、CI の `npm run verify:fast` / `npm run verify:cpp` で検証する
 - 詳細は `docs/architecture.md`を参照する
 
 ### 開発・検証コマンド

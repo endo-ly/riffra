@@ -11,9 +11,9 @@
 #include "MetronomeClicks.h"
 #include "MixerRuntime.h"
 #include "TimelineReadAheadSource.h"
-#include "TimelineTimebase.h"
 #include "TrackRuntime.h"
 #include "contract/ExecutionGraph.h"
+#include "plugins/TimelineTimebase.h"
 
 namespace riffra {
 

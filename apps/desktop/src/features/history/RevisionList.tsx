@@ -1,7 +1,7 @@
 import controls from '@/shared/ui/controls.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import styles from './History.module.css';
-import { originLabel, type HistoryRow } from './model/revision-rows';
+import { originLabel, type HistoryRow } from '@/model/revision-rows';
 
 interface RevisionListProps {
   rows: HistoryRow[];

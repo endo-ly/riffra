@@ -236,7 +236,7 @@ target_sources(riffra-engine-core PRIVATE
   src/timeline/TimelineReadAheadSource.h
   src/timeline/TimelineSnapshotBuilder.cpp
   src/timeline/TimelineSnapshotBuilder.h
-  src/timeline/TimelineTimebase.h
+  src/plugins/TimelineTimebase.h
   src/timeline/TrackProcessingPool.cpp
   src/timeline/TrackProcessingPool.h
   src/timeline/TrackRuntime.h
