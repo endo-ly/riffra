@@ -4,10 +4,10 @@
 // dev-dependency exceptions below):
 //
 //   riffra-core, riffra-control        leaves: domain types / host protocol
+//   riffra-api                         -> control, core (the command contract)
 //   riffra-host                        -> core
-//   riffra-catalog                     -> control, core, host
-//   riffra-score                       -> catalog, core, host
-//   riffra-api                         -> catalog, control, core, host, score
+//   riffra-catalog                     -> api, control, core, host
+//   riffra-score                       -> api, catalog, core, host
 //   riffra-runtime (composition root)  -> api, catalog, control, core, host, score
 //   apps                               -> runtime/api as needed
 //
@@ -24,12 +24,9 @@ const ALLOWED = new Map([
   ['riffra-core', []],
   ['riffra-control', []],
   ['riffra-host', ['riffra-core']],
-  ['riffra-catalog', ['riffra-control', 'riffra-core', 'riffra-host']],
-  ['riffra-score', ['riffra-catalog', 'riffra-core', 'riffra-host']],
-  [
-    'riffra-api',
-    ['riffra-catalog', 'riffra-control', 'riffra-core', 'riffra-host', 'riffra-score'],
-  ],
+  ['riffra-api', ['riffra-control', 'riffra-core']],
+  ['riffra-catalog', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-host']],
+  ['riffra-score', ['riffra-api', 'riffra-catalog', 'riffra-core', 'riffra-host']],
   [
     'riffra-runtime',
     [
@@ -53,10 +50,7 @@ const ALLOWED = new Map([
     ],
   ],
   ['riffra-mcp', ['riffra-api', 'riffra-control']],
-  [
-    'riffra-desktop',
-    ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-host', 'riffra-runtime'],
-  ],
+  ['riffra-desktop', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime']],
 ]);
 
 // Dev-dependency edges beyond the normal layer rule. The MCP server talks to

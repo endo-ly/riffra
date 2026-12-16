@@ -98,14 +98,13 @@ flowchart TD
     RUN --> CORE["crates/riffra-core"]
     RUN --> CAT["crates/riffra-catalog"]
     RUN --> SCORE["crates/riffra-score"]
-    API --> SCORE
-    API --> CAT
-    API --> HOSTC
     API --> CORE
     API --> CTRL
+    SCORE --> API
     SCORE --> CAT
     SCORE --> HOSTC
     SCORE --> CORE
+    CAT --> API
     CAT --> HOSTC
     HOSTC --> CORE
 ```
