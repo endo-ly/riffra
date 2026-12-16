@@ -246,8 +246,10 @@ mod tests {
 
     impl TempRoot {
         fn new(label: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("riffra-rig-store-{label}-{}", crate::now_ms()));
+            let path = std::env::temp_dir().join(format!(
+                "riffra-rig-store-{label}-{}",
+                riffra_core::now_ms()
+            ));
             fs::create_dir_all(&path).unwrap();
             Self(path)
         }

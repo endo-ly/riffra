@@ -205,7 +205,7 @@ pub fn index_plugins(data_root: &Path, plugins: &[PluginRecord]) -> Result<(), S
 }
 
 pub fn sync_recordings(data_root: &Path, recordings: &[RecordingAsset]) -> Result<(), String> {
-    let indexed_at = crate::now_ms();
+    let indexed_at = riffra_core::now_ms();
     with_upsert_transaction(data_root, |statement| {
         for recording in recordings {
             // RecordingCapture is a Capture Domain State, not a Canonical Asset.
@@ -314,7 +314,7 @@ pub fn update_metadata(
     let changed = connection
         .execute(
             "UPDATE library_entries SET tag = ?1, note = ?2, updated_at_ms = ?3 WHERE id = ?4",
-            params![tag, note, crate::now_ms() as i64, id],
+            params![tag, note, riffra_core::now_ms() as i64, id],
         )
         .map_err(|error| format!("Library metadata could not be updated: {error}"))?;
     if changed == 0 {
@@ -637,7 +637,11 @@ pub fn set_instrument_favorite(
              ON CONFLICT(instrument_id) DO UPDATE SET
                  favorite = excluded.favorite,
                  updated_at_ms = excluded.updated_at_ms",
-            params![instrument_id, i64::from(favorite), crate::now_ms() as i64],
+            params![
+                instrument_id,
+                i64::from(favorite),
+                riffra_core::now_ms() as i64
+            ],
         )
         .map_err(|error| format!("instrument favorite could not be saved: {error}"))?;
     Ok(())
@@ -657,7 +661,7 @@ pub fn set_instrument_category_override(
              ON CONFLICT(instrument_id) DO UPDATE SET
                  category_override = excluded.category_override,
                  updated_at_ms = excluded.updated_at_ms",
-            params![instrument_id, category, crate::now_ms() as i64],
+            params![instrument_id, category, riffra_core::now_ms() as i64],
         )
         .map_err(|error| format!("instrument category could not be saved: {error}"))?;
     Ok(())
@@ -728,7 +732,7 @@ pub fn create_instrument_collection(
 ) -> Result<InstrumentCollection, String> {
     let name = crate::library::normalize_collection_name(name)?;
     let connection = open(data_root)?;
-    let timestamp = crate::now_ms() as i64;
+    let timestamp = riffra_core::now_ms() as i64;
     connection
         .execute(
             "INSERT INTO instrument_collections (name, created_at_ms, updated_at_ms)
@@ -751,7 +755,7 @@ pub fn rename_instrument_collection(
     let changed = connection
         .execute(
             "UPDATE instrument_collections SET name = ?1, updated_at_ms = ?2 WHERE id = ?3",
-            params![name, crate::now_ms() as i64, id],
+            params![name, riffra_core::now_ms() as i64, id],
         )
         .map_err(|error| map_collection_write_error("rename", error))?;
     if changed == 0 {
@@ -858,14 +862,14 @@ mod tests {
     const TEST_PROJECT_ID: &str = "01900000-0000-7000-8000-000000000001";
 
     fn root(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("riffra-library-{name}-{}", crate::now_ms()))
+        std::env::temp_dir().join(format!("riffra-library-{name}-{}", riffra_core::now_ms()))
     }
 
     #[test]
     fn indexes_session_and_finds_assets_across_kinds() {
         // Arrange
         let directory = root("search");
-        let mut session = CreativeSession::new(crate::now_ms());
+        let mut session = CreativeSession::new(riffra_core::now_ms());
         sync_session(
             &directory,
             TEST_PROJECT_ID,
@@ -968,7 +972,7 @@ mod tests {
         )
         .unwrap();
         // Library Read Model entry that happens to share a search token.
-        let session = CreativeSession::new(crate::now_ms());
+        let session = CreativeSession::new(riffra_core::now_ms());
         sync_session(
             &directory,
             TEST_PROJECT_ID,

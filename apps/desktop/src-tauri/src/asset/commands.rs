@@ -2,7 +2,7 @@
 
 use riffra_api::params::AssetImportParams;
 use riffra_api::{CanonicalCommand, ControlOutput};
-use riffra_control::new_instance_id;
+use riffra_core::new_instance_id;
 use std::io::Write;
 use tauri::{AppHandle, Manager};
 

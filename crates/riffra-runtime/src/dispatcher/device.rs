@@ -488,7 +488,7 @@ mod tests {
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command as request, mutated_session};
     use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
-    use riffra_host::now_ms;
+    use riffra_core::now_ms;
     use serde_json::json;
     use std::fs;
 

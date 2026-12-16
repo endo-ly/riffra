@@ -17,6 +17,21 @@ pub use domain::*;
 pub use errors::{ApplicationError, DomainError, InputLocation};
 pub use ports::{LoadedProject, PortError, ProjectStorage, ProjectionKey};
 
+/// Returns the current Unix timestamp in milliseconds.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
+/// Generates a new unique identifier.
+pub fn new_instance_id() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
 impl AppCore {
     /// Creates an application facade over the canonical Core state.
     pub fn application<'a, S: ProjectStorage + ?Sized>(

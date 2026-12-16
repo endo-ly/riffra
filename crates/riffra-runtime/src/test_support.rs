@@ -23,7 +23,7 @@ pub(crate) fn empty_built_in_catalog() -> &'static BuiltInInstrumentCatalog {
         let root = std::env::temp_dir().join(format!(
             "riffra-runtime-empty-builtins-{}-{}",
             std::process::id(),
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         prepare_empty_built_in_resource_root(&root);
         BuiltInInstrumentCatalog::load(root).unwrap()

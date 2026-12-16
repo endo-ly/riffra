@@ -769,7 +769,7 @@ pub(crate) fn delete_render(
     let render_root = directory
         .parent()
         .expect("managed render directory has a parent");
-    let nonce = riffra_control::new_instance_id();
+    let nonce = riffra_core::new_instance_id();
     let tombstone = render_root.join(format!(".deleting-{render_id}-{nonce}"));
     let marker_path = render_root.join(format!(".deleting-{render_id}-{nonce}.json"));
     let marker = RenderDeletionMarker {
@@ -1409,7 +1409,7 @@ mod tests {
     fn render_history_lists_integrity_and_clean_removes_only_managed_files() {
         let root = std::env::temp_dir().join(format!(
             "riffra-render-clean-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let output = root.join("exports").join("mix.wav");
         fs::create_dir_all(output.parent().unwrap()).unwrap();
@@ -1531,7 +1531,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-render-referenced-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let render = create_managed_render(&root, &session_with_clips(), 41);
         let render_id = Path::new(&render.path)
@@ -1640,7 +1640,7 @@ mod tests {
     fn render_clean_rejects_recording_and_provenance_references() {
         let root = std::env::temp_dir().join(format!(
             "riffra-render-dependent-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let render = create_managed_render(&root, &session_with_clips(), 51);
         let render_id = Path::new(&render.path)
@@ -1705,7 +1705,7 @@ mod tests {
     fn render_clean_recovers_interrupted_file_and_asset_removal() {
         let root = std::env::temp_dir().join(format!(
             "riffra-render-clean-retry-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let store = riffra_host::ProjectStore::new(&root);
         let project = store.initialize().unwrap();

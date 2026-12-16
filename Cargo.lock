@@ -3193,7 +3193,6 @@ dependencies = [
  "riffra-api",
  "riffra-control",
  "riffra-core",
- "riffra-host",
  "riffra-runtime",
  "rusqlite",
  "serde",

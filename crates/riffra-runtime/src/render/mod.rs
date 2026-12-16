@@ -1064,7 +1064,7 @@ fn render_stems_pending(
     }
     let directory = data_root.join("renders").join(format!(
         "render-{created_at_ms}-{}",
-        riffra_control::new_instance_id()
+        riffra_core::new_instance_id()
     ));
     let selected_tracks = selection
         .track_ids
@@ -1568,7 +1568,7 @@ fn build_render_plan_with_required(
             .join("renders")
             .join(format!(
                 "render-{created_at_ms}-{}",
-                riffra_control::new_instance_id()
+                riffra_core::new_instance_id()
             ))
             .join("timeline.wav"),
     })
@@ -1992,10 +1992,8 @@ pub(super) mod tests {
 
     #[test]
     fn capture_preserves_mute_and_solo_and_registers_one_aligned_render() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-capture-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("riffra-capture-{}", riffra_core::new_instance_id()));
         let session = session_with_clips();
         let mut work = WorkState::for_song(&session);
         work.track_mut(&"instrument".try_into().unwrap()).muted = true;
@@ -2287,7 +2285,7 @@ pub(super) mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-missing-effect-render-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = session_with_clips();
         session.arrangement.tracks[0].effects.push(
@@ -2359,7 +2357,7 @@ pub(super) mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-sidechain-stem-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let source = register_source(&root, "source", 48_000, 48_000);
         let mut session = CreativeSession::new(1);
@@ -2483,7 +2481,7 @@ pub(super) mod tests {
     fn stem_for_a_track_under_a_muted_group_bus_keeps_its_clips() {
         let root = std::env::temp_dir().join(format!(
             "riffra-muted-bus-stem-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let source = register_source(&root, "target", 48_000, 48_000);
         let mut session = CreativeSession::new(1);
@@ -2607,7 +2605,7 @@ pub(super) mod tests {
     fn stem_wavs_share_mixdown_conditions_and_cancelled_jobs_clean_outputs() {
         let root = std::env::temp_dir().join(format!(
             "riffra-stems-aligned-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = CreativeSession::new(1);
         session.arrangement.tracks = vec![
@@ -2821,7 +2819,7 @@ pub(super) mod tests {
     fn native_renderer_outputs_aligned_audio_and_midi_stems() {
         let root = std::env::temp_dir().join(format!(
             "riffra-native-stems-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let executable = std::env::var_os("RIFFRA_RENDER_WORKER")
             .expect("RIFFRA_RENDER_WORKER must point to riffra-render");
@@ -3247,7 +3245,7 @@ pub(super) mod tests {
     fn stems_with_different_frame_counts_fail_before_asset_registration() {
         let root = std::env::temp_dir().join(format!(
             "riffra-stems-failed-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = session_with_clips();
         session
@@ -3307,7 +3305,7 @@ pub(super) mod tests {
     fn failed_stem_asset_registration_removes_prior_assets_and_wavs() {
         let root = std::env::temp_dir().join(format!(
             "riffra-stems-registration-failed-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let first_asset = register_source(&root, "first", 48_000, 48_000);
         let second_asset = register_source(&root, "second", 48_000, 48_000);
@@ -3399,7 +3397,7 @@ pub(super) mod tests {
     fn failed_stem_asset_cleanup_preserves_output_files() {
         let root = std::env::temp_dir().join(format!(
             "riffra-stems-cleanup-failed-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let source_asset = register_source(&root, "source", 48_000, 48_000);
         let directory = root.join("renders").join("stem-output");
@@ -3595,7 +3593,7 @@ pub(super) mod tests {
     fn section_render_records_its_range_and_score_occurrence() {
         let root = std::env::temp_dir().join(format!(
             "riffra-section-render-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = session_with_clips();
         session.score_source = Some(riffra_core::ScoreSource {
@@ -3692,7 +3690,7 @@ pub(super) mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-render-pacing-plan-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let vocal_synth = root.join("Vocal Synth.vst3").to_string_lossy().into_owned();
         crate::plugins::save(
@@ -3787,7 +3785,7 @@ pub(super) mod tests {
     fn track_render_loads_only_the_plugins_on_the_selected_signal_path() {
         let root = std::env::temp_dir().join(format!(
             "riffra-track-render-plan-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         fs::create_dir_all(&root).unwrap();
         let plugin = root.join("effect.vst3");
@@ -3862,7 +3860,7 @@ pub(super) mod tests {
     fn failed_render_removes_empty_output_directory() {
         let root = std::env::temp_dir().join(format!(
             "riffra-failed-render-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let catalog = empty_catalog();
         for failure in 0..3 {
@@ -3922,7 +3920,7 @@ pub(super) mod tests {
     fn render_outputs_and_exports_never_clobber_and_roll_back_partial_copies() {
         let root = std::env::temp_dir().join(format!(
             "riffra-render-export-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let exports = root.join("exports");
         fs::create_dir_all(&exports).unwrap();

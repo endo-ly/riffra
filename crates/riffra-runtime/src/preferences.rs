@@ -220,7 +220,7 @@ mod tests {
     fn preferences_round_trip_through_the_store() {
         let root = std::env::temp_dir().join(format!(
             "riffra-runtime-preferences-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         let store = AudioPreferencesStore::new(&root);
         let preferences = AudioPreferences {

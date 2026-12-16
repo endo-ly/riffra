@@ -216,10 +216,8 @@ mod tests {
 
     #[test]
     fn saved_timebase_controls_grid_and_stereo_levels_without_tail() {
-        let root = std::env::temp_dir().join(format!(
-            "riffra-levels-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("riffra-levels-{}", riffra_core::new_instance_id()));
         let directory = root.join("renders/render-test");
         fs::create_dir_all(&directory).unwrap();
         let path = directory.join("master.wav");

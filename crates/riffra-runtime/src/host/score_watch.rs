@@ -336,7 +336,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!(
             "riffra-score-watch-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let score_path = root.join("score.yaml");

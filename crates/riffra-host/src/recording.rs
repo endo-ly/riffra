@@ -336,11 +336,11 @@ fn recover_interrupted_manifest(directory: &Path, manifest: &mut RecordingManife
         RecordingCapture::start(
             format!("capture:{}", directory.to_string_lossy()),
             "unknown",
-            crate::now_ms(),
+            riffra_core::now_ms(),
         )
     });
     if capture.status == RecordingCaptureStatus::Recording {
-        let _ = capture.transition(RecordingCaptureStatus::Recoverable, crate::now_ms());
+        let _ = capture.transition(RecordingCaptureStatus::Recoverable, riffra_core::now_ms());
     }
     if capture.sample_rate.is_none() {
         capture.sample_rate = manifest.sample_rate.and_then(normalize_sample_rate);
@@ -849,11 +849,11 @@ pub fn save_asset_ids(
             RecordingCapture::start(
                 format!("capture:{}", directory.to_string_lossy()),
                 "unknown",
-                crate::now_ms(),
+                riffra_core::now_ms(),
             )
         });
         if capture.status == RecordingCaptureStatus::Recording {
-            let _ = capture.transition(RecordingCaptureStatus::Completing, crate::now_ms());
+            let _ = capture.transition(RecordingCaptureStatus::Completing, riffra_core::now_ms());
         }
         let target = if manifest.state.as_deref() == Some("recoverable") {
             RecordingCaptureStatus::Recoverable
@@ -863,7 +863,7 @@ pub fn save_asset_ids(
             RecordingCaptureStatus::Completed
         };
         if capture.status == RecordingCaptureStatus::Completing {
-            let _ = capture.transition(target, crate::now_ms());
+            let _ = capture.transition(target, riffra_core::now_ms());
         }
         capture.sample_rate = manifest.sample_rate.and_then(normalize_sample_rate);
         capture.raw_audio_asset_id = raw_asset_id;
@@ -923,11 +923,11 @@ pub fn save_capture_completing(directory: &Path) -> std::io::Result<()> {
             RecordingCapture::start(
                 format!("capture:{}", directory.to_string_lossy()),
                 "unknown",
-                crate::now_ms(),
+                riffra_core::now_ms(),
             )
         });
         if capture.status == RecordingCaptureStatus::Recording {
-            let _ = capture.transition(RecordingCaptureStatus::Completing, crate::now_ms());
+            let _ = capture.transition(RecordingCaptureStatus::Completing, riffra_core::now_ms());
         }
         object.insert(
             "capture".into(),
@@ -960,7 +960,7 @@ pub fn save_capture_finalization_failure(directory: &Path, message: &str) -> std
                 RecordingCapture::start(
                     format!("capture:{}", directory.to_string_lossy()),
                     "unknown",
-                    crate::now_ms(),
+                    riffra_core::now_ms(),
                 )
             });
         if matches!(
@@ -968,7 +968,7 @@ pub fn save_capture_finalization_failure(directory: &Path, message: &str) -> std
             RecordingCaptureStatus::Recording | RecordingCaptureStatus::Completing
         ) {
             capture
-                .transition(target, crate::now_ms())
+                .transition(target, riffra_core::now_ms())
                 .map_err(std::io::Error::other)?;
         }
         let state = capture.status.as_str();

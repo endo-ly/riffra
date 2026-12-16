@@ -844,7 +844,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-candidate-rejected-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let session = plugin_base_session();
@@ -878,7 +878,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-candidate-conflict-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let session = plugin_base_session();
@@ -923,7 +923,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-candidate-stale-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
@@ -961,7 +961,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-candidate-persistence-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         let session = plugin_base_session();
         let driver = Arc::new(CandidateRuntimeDriver::new(false));
@@ -993,7 +993,7 @@ mod tests {
     fn plugin_editor_state_survives_canonical_session_round_trip() {
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-state-round-trip-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         let mut session = CreativeSession::new(1);
         let mut track = Track::audio("track:guitar".try_into().unwrap(), "Guitar".into());
@@ -1102,7 +1102,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-device-bypass-adapter-{}",
-            riffra_host::now_ms()
+            riffra_core::now_ms()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let mut session = CreativeSession::new(1);

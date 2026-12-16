@@ -6,8 +6,8 @@ use riffra_api::output::{
 };
 use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_core::application::SessionSettingsPatch;
+use riffra_core::now_ms;
 use riffra_core::{CommitSource, Origin};
-use riffra_host::now_ms;
 use riffra_host::open_project::{Committed, OpenProject, ProjectWriter};
 use std::path::Path;
 
@@ -550,7 +550,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!(
             "riffra-score-export-link-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -597,7 +597,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!(
             "riffra-score-export-plain-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -621,7 +621,7 @@ mod tests {
     fn export_score_reports_unrepresentable_performance_and_refuses_link() {
         let root = std::env::temp_dir().join(format!(
             "riffra-score-export-keyswitch-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let resources = root.join("resources");
         std::fs::create_dir_all(resources.join("01-keys")).unwrap();
@@ -719,7 +719,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!(
             "riffra-score-export-{label}-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let plugin = root.join("Drums.vst3");
@@ -892,7 +892,7 @@ mod tests {
         use crate::test_support::mutated_session;
         let root = std::env::temp_dir().join(format!(
             "riffra-midi-export-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -969,7 +969,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-visual-export-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let resources = root.join("resources");
         std::fs::create_dir_all(resources.join("01-keys")).unwrap();
@@ -1077,7 +1077,7 @@ mod tests {
     fn project_commands_keep_containers_independent_and_switch_the_active_session() {
         let root = std::env::temp_dir().join(format!(
             "riffra-dispatcher-projects-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -1134,7 +1134,7 @@ mod tests {
     fn import_creates_a_new_container_and_export_uses_the_requested_path() {
         let root = std::env::temp_dir().join(format!(
             "riffra-dispatcher-import-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),
@@ -1212,7 +1212,7 @@ mod tests {
     fn project_activation_returns_recovery_for_the_target_project_only() {
         let root = std::env::temp_dir().join(format!(
             "riffra-dispatcher-recovery-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),

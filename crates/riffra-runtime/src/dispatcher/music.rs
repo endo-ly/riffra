@@ -66,7 +66,7 @@ mod tests {
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command as request, mutated_session, output_type, output_value};
     use riffra_control::{ControlRequest, RequestOrigin};
-    use riffra_host::now_ms;
+    use riffra_core::now_ms;
     use serde_json::json;
     use std::fs;
 

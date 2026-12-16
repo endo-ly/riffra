@@ -15,8 +15,8 @@
 //! [`AssetId`]. A failure at any step leaves already-written metadata and files
 //! intact.
 
-use crate::now_ms;
 use riffra_core::CreativeSession;
+use riffra_core::now_ms;
 use riffra_core::{Asset, AssetId, AssetKind, Provenance, ProvenanceOperation};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use std::collections::HashMap;

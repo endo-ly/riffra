@@ -802,7 +802,7 @@ mod tests {
     fn plugin_host() -> (std::path::PathBuf, Arc<HostState>) {
         let root = std::env::temp_dir().join(format!(
             "riffra-plugin-writer-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = riffra_core::CreativeSession::new(1);
         let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());

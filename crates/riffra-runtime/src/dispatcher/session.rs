@@ -588,8 +588,9 @@ mod tests {
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command, mutated_session, output_type, output_value};
     use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
-    use riffra_control::{ErrorCode, new_instance_id};
-    use riffra_host::now_ms;
+    use riffra_control::ErrorCode;
+    use riffra_core::new_instance_id;
+    use riffra_core::now_ms;
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::fs;

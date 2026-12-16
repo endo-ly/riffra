@@ -613,7 +613,7 @@ mod tests {
     fn host(label: &str, safe_mode: bool) -> (std::path::PathBuf, Arc<HostState>) {
         let root = std::env::temp_dir().join(format!(
             "riffra-rig-host-{label}-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let state = HostState::for_test(
             &root,

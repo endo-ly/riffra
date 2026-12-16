@@ -1367,7 +1367,7 @@ mod rig_tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-rig-projection-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let existing = root.join("effect.vst3");

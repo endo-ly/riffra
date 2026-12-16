@@ -1703,7 +1703,7 @@ impl HostState {
                     session: &session,
                     work: &work,
                     project_id: Some(&project_id),
-                    created_at_ms: riffra_host::now_ms(),
+                    created_at_ms: riffra_core::now_ms(),
                     options,
                     conditions: None,
                 },
@@ -1832,7 +1832,7 @@ impl HostState {
                 &data_root,
                 built_in_instruments.as_ref(),
                 &project_id,
-                riffra_host::now_ms(),
+                riffra_core::now_ms(),
                 cancelled.as_ref(),
             ) {
                 Ok(pending) => match serde_json::to_value(&pending.result) {
@@ -1885,7 +1885,7 @@ impl HostState {
                     work: &current.work,
                     project_id: &current.project_id,
                     source_sequence: current.sequence,
-                    created_at_ms: riffra_host::now_ms(),
+                    created_at_ms: riffra_core::now_ms(),
                     params,
                 },
                 cancelled.as_ref(),
@@ -1945,7 +1945,7 @@ impl HostState {
                     work: &current.work,
                     project_id: &current.project_id,
                     source_sequence: current.sequence,
-                    created_at_ms: riffra_host::now_ms(),
+                    created_at_ms: riffra_core::now_ms(),
                     selection,
                     range: params.range,
                     output_directory: params.output_directory,
@@ -2381,8 +2381,9 @@ mod tests {
     use riffra_api::output::HostBootstrap;
     use riffra_control::{
         HelloRequest, HelloResponse, LocalHostClient, LocalHostRegistry, RequestOrigin,
-        endpoint_path, new_instance_id, read_endpoint, transport,
+        endpoint_path, read_endpoint, transport,
     };
+    use riffra_core::new_instance_id;
 
     #[test]
     fn resolves_builtin_and_user_previews_with_their_resource_base_directories() {

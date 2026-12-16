@@ -208,7 +208,7 @@ pub fn remove_endpoint_if_matches(data_root: &Path, instance_id: &str) -> Result
 }
 
 /// Generates a new process-instance identifier.
-pub fn new_instance_id() -> String {
+pub(crate) fn new_instance_id() -> String {
     Uuid::now_v7().to_string()
 }
 

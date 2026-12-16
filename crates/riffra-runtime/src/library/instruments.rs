@@ -334,7 +334,7 @@ fn validate_text(value: &str, max_chars: usize, label: &str) -> Result<(), Strin
 mod tests {
     use super::*;
     use crate::instrument::BuiltInInstrumentCatalog;
-    use riffra_control::new_instance_id;
+    use riffra_core::new_instance_id;
     use riffra_host::library::open_library as open;
     use rusqlite::params;
     use std::fs;

@@ -241,10 +241,8 @@ mod tests {
     #[test]
     fn remix_plays_the_stems_in_place_of_their_tracks_with_the_requested_gain() {
         // Arrange
-        let root = std::env::temp_dir().join(format!(
-            "riffra-remix-{}",
-            riffra_control::new_instance_id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("riffra-remix-{}", riffra_core::new_instance_id()));
         let mut session = session_with_clips();
         session.arrangement.tracks[0].gain_db = -4.0;
         let mut pending = render_stems_pending(

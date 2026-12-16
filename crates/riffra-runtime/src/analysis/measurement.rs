@@ -395,7 +395,7 @@ fn measure_with_runner(
     bands.finish(&mut sections);
     let sample_peak_dbfs = (peak > 0.0).then(|| 20.0 * peak.log10());
     let directory =
-        std::env::temp_dir().join(format!("measure-{}", riffra_control::new_instance_id()));
+        std::env::temp_dir().join(format!("measure-{}", riffra_core::new_instance_id()));
     let temporary = match fs::create_dir(&directory) {
         Ok(()) => Ok(TemporaryDirectory(directory)),
         Err(error) => Err(format!(
@@ -578,7 +578,7 @@ mod tests {
     fn optional_section_failure_preserves_pcm_and_whole_file_measurements() {
         let path = std::env::temp_dir().join(format!(
             "riffra-measure-failure-{}.wav",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let samples = vec![1000_i16; 48_000];
         let mut bytes = Vec::new();

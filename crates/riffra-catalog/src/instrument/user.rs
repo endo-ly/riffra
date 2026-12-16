@@ -1,7 +1,7 @@
 //! Durable User Instrument packages owned by a Riffra Data Root.
 
-use riffra_control::new_instance_id;
-use riffra_host::now_ms;
+use riffra_core::new_instance_id;
+use riffra_core::now_ms;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;

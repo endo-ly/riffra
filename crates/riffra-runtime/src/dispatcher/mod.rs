@@ -576,14 +576,14 @@ mod tests {
     use crate::test_support::{command, mutated_session, output_value};
     use riffra_api::{CanonicalAccess, CommandExecutor, ControlCommand};
     use riffra_control::{ControlRequest, ErrorCode, RequestOrigin};
-    use riffra_host::now_ms;
+    use riffra_core::now_ms;
     use serde_json::json;
     use std::fs;
 
     fn open(label: &str) -> (Dispatcher, std::path::PathBuf) {
         let root = std::env::temp_dir().join(format!(
             "riffra-dispatcher-{label}-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = Dispatcher::open(
             root.clone(),

@@ -45,7 +45,8 @@ use riffra_control::{
     ControlRequest, ControlResponse, ErrorCode, HostIdentity, ProtocolError, RequestOrigin,
 };
 use riffra_core::CanonicalState;
-use riffra_host::{DataRootLease, ProjectStore, now_ms};
+use riffra_core::now_ms;
+use riffra_host::{DataRootLease, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};

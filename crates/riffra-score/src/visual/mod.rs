@@ -1100,7 +1100,7 @@ mod tests {
     fn temp_dir(label: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "riffra-visual-{label}-{}",
-            riffra_host::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir

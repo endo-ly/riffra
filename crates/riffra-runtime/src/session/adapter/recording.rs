@@ -214,7 +214,7 @@ mod tests {
                 pass_ids: vec!["pass:1".into()],
             });
         let root =
-            std::env::temp_dir().join(format!("riffra-take-variant-{}", riffra_host::now_ms()));
+            std::env::temp_dir().join(format!("riffra-take-variant-{}", riffra_core::now_ms()));
         let mut core = crate::test_support::app_core("project:test", session, 0);
         let store = crate::session::context::ScratchStorage;
         let changed = core

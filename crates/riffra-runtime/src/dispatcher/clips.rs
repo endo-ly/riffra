@@ -93,7 +93,7 @@ impl HostDispatcher<'_> {
 mod tests {
     use crate::dispatcher::Dispatcher;
     use crate::test_support::{command, mutated_session, output_value};
-    use riffra_host::now_ms;
+    use riffra_core::now_ms;
     use serde_json::json;
     use std::fs;
 
@@ -101,7 +101,7 @@ mod tests {
     fn imports_midi_with_invalid_lyrics_using_project_ppq() {
         let root = std::env::temp_dir().join(format!(
             "riffra-midi-ppq-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let mut session = riffra_core::CreativeSession::new(1);
         session.arrangement.timebase.ppq = 3360;

@@ -912,8 +912,8 @@ fn referenced_asset_kind(session: &CreativeSession, asset_id: &AssetId) -> Asset
 mod tests {
     use super::*;
     use crate::midi_file::parse_smf;
-    use crate::now_ms;
     use crate::test_support::{clip_id, device_id, track_id};
+    use riffra_core::now_ms;
     use riffra_core::{AssetId, AssetKind, TrackInstrument, mint_asset_id};
     use riffra_core::{AudioClip, CreativeSession, MidiClip, TimelineTick, Track};
 

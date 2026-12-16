@@ -55,7 +55,7 @@ pub(super) fn dispatch(
                     &state.data_root,
                     &current.session,
                     &current.work,
-                    riffra_host::now_ms(),
+                    riffra_core::now_ms(),
                     &params.output,
                 )
                 .map_err(command_error)?,
@@ -783,7 +783,8 @@ fn command_error(message: impl Into<String>) -> ProtocolError {
 #[cfg(test)]
 mod tests {
     use crate::{DawHost, HostConfig, NoopHostEventSink, RuntimeBinaries};
-    use riffra_control::{ControlRequest, ErrorCode, RequestOrigin, new_instance_id};
+    use riffra_control::{ControlRequest, ErrorCode, RequestOrigin};
+    use riffra_core::new_instance_id;
     use serde_json::json;
     use std::path::PathBuf;
     use std::sync::Arc;

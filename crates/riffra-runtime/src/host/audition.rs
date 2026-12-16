@@ -634,7 +634,8 @@ fn invalid_audition(message: impl Into<String>) -> ProtocolError {
 mod tests {
     use super::*;
     use riffra_api::output::{ControlOutput, JobState};
-    use riffra_control::{ControlRequest, RequestOrigin, new_instance_id};
+    use riffra_control::{ControlRequest, RequestOrigin};
+    use riffra_core::new_instance_id;
     use riffra_core::{EffectDevice, TimelineLoopRange, Track, TrackInstrument};
     use std::fs;
     use std::path::PathBuf;

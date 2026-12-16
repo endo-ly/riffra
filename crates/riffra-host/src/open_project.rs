@@ -214,7 +214,7 @@ pub struct Committed<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::new_instance_id;
+    use riffra_core::new_instance_id;
     use riffra_core::{CreativeSession, TrackKind, WorkState};
 
     fn commit_source() -> CommitSource {

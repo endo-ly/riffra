@@ -19,7 +19,7 @@ pub(super) fn master(
     let directory = input
         .parent()
         .ok_or("mastering input has no parent directory")?
-        .join(format!("mastering-{}", riffra_control::new_instance_id()));
+        .join(format!("mastering-{}", riffra_core::new_instance_id()));
     fs::create_dir(&directory)
         .map_err(|error| format!("mastering temporary directory could not be created: {error}"))?;
     let temporary = TemporaryDirectory(directory);
@@ -320,7 +320,7 @@ mod tests {
     fn measures_float_samples_above_full_scale_and_reports_loudness_availability() {
         let root = std::env::temp_dir().join(format!(
             "riffra-output-measurement-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         fs::create_dir(&root).unwrap();
         let path = root.join("output.wav");
@@ -417,7 +417,7 @@ mod tests {
     fn measures_score_section_occurrences_without_marker_regression() {
         let root = std::env::temp_dir().join(format!(
             "riffra-mastering-score-sections-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         fs::create_dir(&root).unwrap();
         let path = root.join("output.wav");
@@ -506,7 +506,7 @@ mod tests {
     fn measures_relative_segment_levels_and_overlapping_analysis_ranges() {
         let root = std::env::temp_dir().join(format!(
             "riffra-mastering-ratio-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         fs::create_dir(&root).unwrap();
         let path = root.join("output.wav");

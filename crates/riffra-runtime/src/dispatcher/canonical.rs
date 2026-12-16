@@ -400,7 +400,7 @@ impl HostDispatcher<'_> {
                                 DispatchError::invalid_request("instrument event order overflow")
                             })?;
                         events.push(riffra_core::InstrumentControlEvent {
-                            id: riffra_control::new_instance_id(),
+                            id: riffra_core::new_instance_id(),
                             tick: TimelineTick(params.tick),
                             source_order,
                             kind: params.kind,
@@ -1300,7 +1300,7 @@ mod tests {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-history-diff-{}",
-            riffra_control::new_instance_id()
+            riffra_core::new_instance_id()
         ));
         let dispatcher = crate::Dispatcher::open(
             root.clone(),

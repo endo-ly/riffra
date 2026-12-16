@@ -97,7 +97,7 @@ fn start_recording_in_session(
     std::fs::create_dir_all(&inbox).map_err(|error| {
         format!("Recording Inbox could not be created; no audio was started: {error}")
     })?;
-    let directory = inbox.join(format!("take-{}", riffra_host::now_ms()));
+    let directory = inbox.join(format!("take-{}", riffra_core::now_ms()));
     let projection = context.host.project.read();
     let projection = &projection.canonical;
     let session = &projection.session;
@@ -175,7 +175,7 @@ fn build_startup_capture(
     let mut capture = RecordingCapture::start(
         format!("capture:{}", directory.to_string_lossy()),
         session.session_id.clone(),
-        riffra_host::now_ms(),
+        riffra_core::now_ms(),
     );
     capture.sample_rate = status.sample_rate;
     capture.input_device = status.input_device.clone();
