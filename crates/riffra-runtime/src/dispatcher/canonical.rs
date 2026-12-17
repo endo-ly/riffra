@@ -184,7 +184,7 @@ impl HostDispatcher<'_> {
                     &params.bindings,
                     self.library(),
                     &self.built_in_instruments,
-                    &self.plugin_scan,
+                    &self.engine,
                     &self.sonalloy,
                 ),
             )),
@@ -195,7 +195,7 @@ impl HostDispatcher<'_> {
                     params.events,
                     self.library(),
                     &self.built_in_instruments,
-                    &self.plugin_scan,
+                    &self.engine,
                     &self.sonalloy,
                 )
                 .map_err(|error| {
@@ -226,7 +226,7 @@ impl HostDispatcher<'_> {
             return Ok(inspection.capabilities.sidechain);
         }
         riffra_catalog::plugins::validation::probe_sidechain_capability(
-            &self.plugin_scan,
+            &self.engine,
             std::path::Path::new(plugin_path),
         )
         .map_err(|error| {

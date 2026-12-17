@@ -273,7 +273,7 @@ pub struct HostDispatcher<'a> {
     core: CoreRef<'a>,
     project_store: ProjectStoreRef<'a>,
     data_root: PathBuf,
-    plugin_scan: PathBuf,
+    engine: PathBuf,
     sonalloy: PathBuf,
     built_in_instruments: Arc<BuiltInInstrumentCatalog>,
     showcase_resources_root: PathBuf,
@@ -333,7 +333,7 @@ impl HostDispatcher<'static> {
             core: CoreRef::Owned(Box::new(project)),
             project_store: ProjectStoreRef::Owned(project_store),
             data_root,
-            plugin_scan: binaries.plugin_scan,
+            engine: binaries.engine,
             sonalloy: binaries.sonalloy,
             built_in_instruments,
             showcase_resources_root,
@@ -448,7 +448,7 @@ impl<'a> HostDispatcher<'a> {
         project: &'a riffra_host::open_project::ProjectCell,
         project_store: &'a ProjectStore,
         data_root: &'a Path,
-        plugin_scan: &'a Path,
+        engine: &'a Path,
         sonalloy: &'a Path,
         built_in_instruments: &'a Arc<BuiltInInstrumentCatalog>,
         showcase_resources_root: &'a Path,
@@ -458,7 +458,7 @@ impl<'a> HostDispatcher<'a> {
             core: CoreRef::Borrowed(project),
             project_store: ProjectStoreRef::Borrowed(project_store),
             data_root: data_root.to_path_buf(),
-            plugin_scan: plugin_scan.to_path_buf(),
+            engine: engine.to_path_buf(),
             sonalloy: sonalloy.to_path_buf(),
             built_in_instruments: Arc::clone(built_in_instruments),
             showcase_resources_root: showcase_resources_root.to_path_buf(),
@@ -965,7 +965,7 @@ mod tests {
             riffra_host::open_project::OpenProject::initialized(initialized),
         );
         let sonalloy = std::path::PathBuf::new();
-        let plugin_scan = root.join("riffra-plugin-scan");
+        let engine = root.join("riffra-engine");
         let plugin_path = root.join("VST3/Synth.vst3");
         fs::create_dir_all(&plugin_path).unwrap();
         riffra_catalog::plugins::save(
@@ -997,7 +997,7 @@ mod tests {
             &project,
             &project_store,
             &root,
-            &plugin_scan,
+            &engine,
             &sonalloy,
             &built_in_instruments,
             &root,

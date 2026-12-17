@@ -11,7 +11,7 @@ impl HostState {
         let mut report = plugins::discover(&root);
         let fingerprints = plugins::fingerprints(&report);
         plugins::reuse_cached_scan_results(&self.data_root, &mut report, &fingerprints);
-        let mut report = plugins::validate_report(report, &self.binaries.plugin_scan)?;
+        let mut report = plugins::validate_report(report, &self.binaries.engine)?;
         report.finished_at_ms = now_ms();
         plugins::carry_marks(&self.data_root, &mut report)?;
         plugins::save(&self.data_root, &report)
@@ -31,7 +31,7 @@ impl HostState {
         let registry = self.jobs.clone();
         let data_root = self.data_root.clone();
         let library_db = self.library_db.clone();
-        let scanner = self.binaries.plugin_scan.clone();
+        let scanner = self.binaries.engine.clone();
         let Some(cancelled) = registry.cancellation_flag(&id) else {
             return Err("plugin scan job could not be registered".into());
         };

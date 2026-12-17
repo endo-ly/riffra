@@ -122,7 +122,7 @@ pub(super) fn dispatch(
                 &params,
                 &state.library_db,
                 &state.built_in_instruments,
-                &state.binaries.plugin_scan,
+                &state.binaries.engine,
                 &state.binaries.sonalloy,
             )
             .map_err(|error| command_error(error.message).with_details(error.details))?;
@@ -157,7 +157,7 @@ pub(super) fn dispatch(
                 writer,
                 &state.library_db,
                 &state.built_in_instruments,
-                &state.binaries.plugin_scan,
+                &state.binaries.engine,
                 &state.binaries.sonalloy,
             )
             .map_err(|error| error.protocol_error())?;
@@ -252,7 +252,7 @@ pub(super) fn dispatch_staged(
                 &params.path,
                 &state.library_db,
                 &state.built_in_instruments,
-                &state.binaries.plugin_scan,
+                &state.binaries.engine,
             )
             .map_err(export_error)?;
             if !params.link {
@@ -564,7 +564,7 @@ fn rebuild_score_for(
             params.path.as_deref().expect("linking names a Score file"),
             &state.library_db,
             &state.built_in_instruments,
-            &state.binaries.plugin_scan,
+            &state.binaries.engine,
             &state.binaries.sonalloy,
         )
     } else {
@@ -574,7 +574,7 @@ fn rebuild_score_for(
             &params.bindings,
             &state.library_db,
             &state.built_in_instruments,
-            &state.binaries.plugin_scan,
+            &state.binaries.engine,
             &state.binaries.sonalloy,
         )
     }
@@ -868,9 +868,7 @@ mod tests {
                 ),
                 safe_mode: true,
                 binaries: RuntimeBinaries::new(
-                    data_root.join("riffra-audio"),
-                    data_root.join("riffra-plugin-scan"),
-                    data_root.join("riffra-render"),
+                    data_root.join("riffra-engine"),
                     data_root.join("sonalloy"),
                 ),
             },

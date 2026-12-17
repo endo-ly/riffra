@@ -1,4 +1,4 @@
-//! Commands sent to `riffra-audio` and the request sent to `riffra-render`.
+//! Commands sent to `riffra-engine --serve` and the request sent to `riffra-engine --render`.
 
 use crate::execution::{GraphPluginState, OfflineRenderRequest, RigProjection, TimelineSnapshot};
 use riffra_api::output::InstrumentPreviewDefinition;
@@ -298,7 +298,7 @@ impl SidecarCommand {
     }
 }
 
-/// The one request line accepted by `riffra-render`.
+/// The one request line accepted by `riffra-engine --render`.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(

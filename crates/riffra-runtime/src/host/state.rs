@@ -198,12 +198,8 @@ mod tests {
             let project_store = ProjectStore::new(library_db.clone());
             let initialized = project_store.initialize().unwrap();
             let lease = DataRootLease::acquire(data_root).unwrap();
-            let binaries = RuntimeBinaries::new(
-                data_root.join("audio"),
-                data_root.join("scan"),
-                data_root.join("render"),
-                data_root.join("sonalloy"),
-            );
+            let binaries =
+                RuntimeBinaries::new(data_root.join("riffra-engine"), data_root.join("sonalloy"));
             let event_hub = HostEventHub::new(Arc::new(crate::NoopHostEventSink));
             let events: SharedHostEventSink = event_hub.clone();
             let runtime = Arc::new(
@@ -238,7 +234,7 @@ mod tests {
                 showcase_resources_root: data_root.to_path_buf(),
                 events,
                 event_hub,
-                render_worker: render::RenderWorker::new(binaries.render.clone()),
+                render_worker: render::RenderWorker::new(binaries.engine.clone()),
                 binaries,
                 jobs: JobRegistry::default(),
                 audio_preferences: Mutex::new(AudioPreferences::default()),

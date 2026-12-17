@@ -74,7 +74,7 @@ impl HostDispatcher<'_> {
                     &params,
                     self.library(),
                     &self.built_in_instruments,
-                    &self.plugin_scan,
+                    &self.engine,
                     &self.sonalloy,
                 )
                 .map_err(|error| {
@@ -121,7 +121,7 @@ impl HostDispatcher<'_> {
                     &params.bindings,
                     self.library(),
                     &self.built_in_instruments,
-                    &self.plugin_scan,
+                    &self.engine,
                     &self.sonalloy,
                 )
                 .map_err(|error| {
@@ -134,7 +134,7 @@ impl HostDispatcher<'_> {
                     writer,
                     self.library(),
                     &self.built_in_instruments,
-                    &self.plugin_scan,
+                    &self.engine,
                     &self.sonalloy,
                 )?;
                 let Committed { snapshot, value } = committed;
@@ -158,7 +158,7 @@ impl HostDispatcher<'_> {
                     &params.path,
                     self.library(),
                     &self.built_in_instruments,
-                    &self.plugin_scan,
+                    &self.engine,
                 )
                 .map_err(export_error)?;
                 if !params.link {
@@ -182,7 +182,7 @@ impl HostDispatcher<'_> {
                     &path,
                     self.library(),
                     &self.built_in_instruments,
-                    &self.plugin_scan,
+                    &self.engine,
                     &self.sonalloy,
                 )
                 .map_err(|error| {
@@ -387,7 +387,7 @@ pub(crate) fn restore_score(
     writer: &mut ProjectWriter<'_>,
     library_db: &riffra_host::LibraryDb,
     built_in_instruments: &BuiltInInstrumentCatalog,
-    plugin_scan: &Path,
+    engine: &Path,
     sonalloy: &Path,
 ) -> Result<Committed<ScoreRestoreOutcome>, DispatchError> {
     let (current, score_base_yaml) = {
@@ -447,7 +447,7 @@ pub(crate) fn restore_score(
         yaml,
         library_db,
         built_in_instruments,
-        plugin_scan,
+        engine,
         sonalloy,
     )
     .map_err(|error| DispatchError::invalid_request_with_details(error.message, error.details))?;

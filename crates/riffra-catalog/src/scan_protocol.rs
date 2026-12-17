@@ -1,7 +1,7 @@
 //! Standalone plugin-scanner responses, decoded independently of plugin output.
 //!
 //! These types are the wire contract between the Host and the isolated
-//! `riffra-plugin-scan` binary.
+//! `riffra-engine --scan` mode.
 
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};

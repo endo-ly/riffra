@@ -131,16 +131,16 @@ fn excerpt(bytes: &[u8]) -> String {
     trimmed[start..].to_owned()
 }
 
-/// Launches one `riffra-render` process for each offline render request.
+/// Launches one `riffra-engine --render` process for each offline render request.
 #[derive(Clone)]
 pub(crate) struct RenderWorker {
-    executable: PathBuf,
+    engine: PathBuf,
 }
 
 impl RenderWorker {
-    /// Creates an adapter for an explicit worker executable.
-    pub(crate) fn new(executable: PathBuf) -> Self {
-        Self { executable }
+    /// Creates an adapter for an explicit engine executable.
+    pub(crate) fn new(engine: PathBuf) -> Self {
+        Self { engine }
     }
 
     fn render_with_cancellation(
@@ -190,8 +190,9 @@ impl RenderWorker {
         };
         let encoded = serde_json::to_vec(&payload).map_err(RenderWorkerError::Encode)?;
         tracing::info!("starting offline render worker");
-        let mut command = std::process::Command::new(&self.executable);
+        let mut command = std::process::Command::new(&self.engine);
         command
+            .arg("--render")
             .arg("--parent-pid")
             .arg(std::process::id().to_string())
             .stdout(Stdio::piped())
@@ -370,13 +371,13 @@ mod tests {
     fn explicit_worker_path_is_preserved() {
         // Arrange
         let path =
-            PathBuf::from("workers").join(format!("riffra-render{}", std::env::consts::EXE_SUFFIX));
+            PathBuf::from("workers").join(format!("riffra-engine{}", std::env::consts::EXE_SUFFIX));
 
         // Act
         let worker = RenderWorker::new(path.clone());
 
         // Assert
-        assert_eq!(worker.executable, path);
+        assert_eq!(worker.engine, path);
     }
 
     #[test]
@@ -413,11 +414,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a built riffra-render executable"]
+    #[ignore = "requires a built riffra-engine executable"]
     fn renders_wave_without_an_audio_device() {
         // Arrange
         let executable =
-            std::env::var_os("RIFFRA_RENDER_WORKER").expect("RIFFRA_RENDER_WORKER must be set");
+            std::env::var_os("RIFFRA_ENGINE_BINARY").expect("RIFFRA_ENGINE_BINARY must be set");
         let destination = std::env::temp_dir().join(format!(
             "riffra-native-worker-render-{}.wav",
             std::process::id()

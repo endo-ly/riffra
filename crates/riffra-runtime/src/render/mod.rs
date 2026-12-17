@@ -2832,14 +2832,14 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "requires built riffra-render and built-in instrument resources"]
+    #[ignore = "requires built riffra-engine and built-in instrument resources"]
     fn native_renderer_outputs_aligned_audio_and_midi_stems() {
         let root = std::env::temp_dir().join(format!(
             "riffra-native-stems-{}",
             riffra_core::new_instance_id()
         ));
-        let executable = std::env::var_os("RIFFRA_RENDER_WORKER")
-            .expect("RIFFRA_RENDER_WORKER must point to riffra-render");
+        let executable = std::env::var_os("RIFFRA_ENGINE_BINARY")
+            .expect("RIFFRA_ENGINE_BINARY must point to riffra-engine");
         let instruments_root = std::env::var_os("RIFFRA_BUILTIN_INSTRUMENTS_ROOT")
             .expect("RIFFRA_BUILTIN_INSTRUMENTS_ROOT must point to built-in resources");
         let catalog = BuiltInInstrumentCatalog::load(instruments_root).unwrap();

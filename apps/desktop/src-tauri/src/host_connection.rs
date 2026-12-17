@@ -1453,12 +1453,7 @@ mod tests {
     }
 
     fn offline_binaries(root: &Path) -> RuntimeBinaries {
-        RuntimeBinaries::new(
-            root.join("riffra-audio"),
-            root.join("riffra-plugin-scan"),
-            root.join("riffra-render"),
-            root.join("sonalloy"),
-        )
+        RuntimeBinaries::new(root.join("riffra-engine"), root.join("sonalloy"))
     }
 
     fn prepare_built_in_resource_root(root: &Path) {

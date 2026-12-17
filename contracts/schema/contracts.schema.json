@@ -2001,7 +2001,7 @@
           ]
         }
       ],
-      "description": "The one request line accepted by `riffra-render`."
+      "description": "The one request line accepted by `riffra-engine --render`."
     },
     "OfflineRenderOutput": {
       "oneOf": [
@@ -2120,7 +2120,7 @@
         "normalize",
         "renderMode"
       ],
-      "description": "A request sent to the offline `riffra-render` process."
+      "description": "A request sent to `riffra-engine --render`."
     },
     "OfflineStemOutput": {
       "type": "object",
@@ -2747,7 +2747,7 @@
           "description": "A structured sidecar failure."
         }
       ],
-      "description": "The one line written by `riffra-render`."
+      "description": "The one line written by `riffra-engine --render`."
     },
     "RenderMode": {
       "oneOf": [

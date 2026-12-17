@@ -3,25 +3,16 @@ use std::path::{Path, PathBuf};
 /// Explicit native executable paths required by a live Host.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RuntimeBinaries {
-    /// Isolated real-time audio engine.
-    pub audio: PathBuf,
-    /// Isolated VST3 scanner.
-    pub plugin_scan: PathBuf,
-    /// Isolated offline renderer.
-    pub render: PathBuf,
+    /// Isolated native engine executable selected by mode argument.
+    pub engine: PathBuf,
     /// Bundled Sonalloy CLI used by instrument authoring commands.
     pub sonalloy: PathBuf,
 }
 
 impl RuntimeBinaries {
     /// Creates explicit binary paths.
-    pub fn new(audio: PathBuf, plugin_scan: PathBuf, render: PathBuf, sonalloy: PathBuf) -> Self {
-        Self {
-            audio,
-            plugin_scan,
-            render,
-            sonalloy,
-        }
+    pub fn new(engine: PathBuf, sonalloy: PathBuf) -> Self {
+        Self { engine, sonalloy }
     }
 
     /// Resolves the runtime executables beside a distribution binary.
@@ -29,13 +20,13 @@ impl RuntimeBinaries {
         let directory = executable
             .parent()
             .ok_or_else(|| "runtime executable has no parent directory".to_string())?;
+        let engine = std::env::var_os("RIFFRA_ENGINE_BINARY")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                directory.join(format!("riffra-engine{}", std::env::consts::EXE_SUFFIX))
+            });
         Ok(Self::new(
-            directory.join(format!("riffra-audio{}", std::env::consts::EXE_SUFFIX)),
-            directory.join(format!(
-                "riffra-plugin-scan{}",
-                std::env::consts::EXE_SUFFIX
-            )),
-            directory.join(format!("riffra-render{}", std::env::consts::EXE_SUFFIX)),
+            engine,
             directory.join(format!("sonalloy{}", std::env::consts::EXE_SUFFIX)),
         ))
     }
