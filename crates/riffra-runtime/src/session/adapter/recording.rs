@@ -30,9 +30,9 @@ pub fn start_take_comparison(
         .processed_audio
         .as_ref()
         .ok_or_else(|| "Take comparison requires a Processed Asset.".to_string())?;
-    let raw = riffra_host::load(context.data_root, &raw_source.asset_id)?
+    let raw = riffra_host::load(&context.library_db, &raw_source.asset_id)?
         .ok_or_else(|| "Take Raw Asset is unavailable.".to_string())?;
-    let processed = riffra_host::load(context.data_root, &processed_source.asset_id)?
+    let processed = riffra_host::load(&context.library_db, &processed_source.asset_id)?
         .ok_or_else(|| "Take Processed Asset is unavailable.".to_string())?;
     let raw_start_frame = raw_source.source_start_sample;
     let raw_end_frame = raw_source.source_end_sample;
@@ -89,7 +89,7 @@ pub fn activate_take(
         .is_some()
         .then(|| {
             crate::recording::midi_clip_for_take(
-                context.data_root,
+                &context.library_db,
                 &target_take,
                 &session.arrangement.timebase,
                 pending_clip_id,
@@ -119,7 +119,7 @@ pub fn place_take_as_separate_clip(
         .is_some()
         .then(|| {
             crate::recording::midi_clip_for_take(
-                context.data_root,
+                &context.library_db,
                 &take,
                 &session.arrangement.timebase,
                 pending_clip_id,

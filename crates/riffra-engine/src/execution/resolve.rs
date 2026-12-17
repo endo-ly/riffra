@@ -4,6 +4,7 @@ use riffra_core::{
     AssetId, AudioClip, CreativeSession, ProjectTimebase, TickRange, TimelineTick, Track,
     TrackInstrument, WorkState,
 };
+use riffra_host::LibraryDb;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -58,10 +59,11 @@ fn record_existing_plugin(existing: &mut HashSet<String>, plugin: &riffra_core::
 
 /// Resolves only resources referenced by the current session.
 pub fn resolve(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     session: &CreativeSession,
 ) -> Result<ResolvedResources, String> {
+    let data_root = db.data_root();
     let mut audio_paths = HashMap::new();
     if !session.arrangement.audio_clips.is_empty() {
         let ids = session
@@ -70,7 +72,7 @@ pub fn resolve(
             .iter()
             .map(|clip| clip.asset_id.clone())
             .collect();
-        for (id, path) in riffra_host::resolve_content_locations(data_root, &ids)? {
+        for (id, path) in riffra_host::resolve_content_locations(db, &ids)? {
             let path = PathBuf::from(path);
             if path.is_file() {
                 audio_paths.insert(id, path);
@@ -251,8 +253,9 @@ mod tests {
         fs::write(&missing_audio, b"wave").unwrap();
         fs::write(&plugin, b"plugin").unwrap();
         fs::create_dir_all(&preset_root).unwrap();
+        let db = riffra_host::LibraryDb::open(&root.0).unwrap();
         let asset_id = riffra_host::register(
-            &root.0,
+            &db,
             riffra_core::AssetKind::Audio,
             "audio",
             audio.to_str().unwrap(),
@@ -260,7 +263,7 @@ mod tests {
         )
         .unwrap();
         let missing_asset_id = riffra_host::register(
-            &root.0,
+            &db,
             riffra_core::AssetKind::Audio,
             "missing audio",
             missing_audio.to_str().unwrap(),
@@ -316,7 +319,7 @@ mod tests {
             ));
 
         let catalog = test_catalog(&root.0, &preset_root);
-        let resources = resolve(&root.0, &catalog, &session).unwrap();
+        let resources = resolve(&db, &catalog, &session).unwrap();
 
         assert_eq!(resources.audio_paths.get(&asset_id), Some(&audio));
         assert!(!resources.audio_paths.contains_key(&missing_asset_id));
@@ -331,13 +334,14 @@ mod tests {
         );
         fs::create_dir_all(root.0.join("plugins")).unwrap();
         fs::write(root.0.join("plugins/catalog.json"), b"not a catalog").unwrap();
-        let Err(error) = resolve(&root.0, &catalog, &session) else {
+        let Err(error) = resolve(&db, &catalog, &session) else {
             panic!("a broken plugin catalog must fail the resolution");
         };
         assert!(error.contains("plugin catalog could not be read"));
+        drop(db);
         fs::remove_dir_all(root.0.join("library")).unwrap();
         fs::write(root.0.join("library"), b"not a directory").unwrap();
-        assert!(resolve(&root.0, &catalog, &session).is_err());
+        assert!(riffra_host::LibraryDb::open(&root.0).is_err());
     }
 
     fn test_catalog(root: &Path, preset_root: &Path) -> BuiltInInstrumentCatalog {

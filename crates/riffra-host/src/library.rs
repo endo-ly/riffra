@@ -1,70 +1,12 @@
 use crate::asset;
+use crate::library_db::LibraryDb;
 use riffra_core::{
     AssetId, CreativeSession, InstrumentCollection, LibraryAsset, RecordingAsset, WorkState,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 const SEARCH_LIMIT: i64 = 200;
-
-fn database_path(data_root: &Path) -> PathBuf {
-    data_root.join("library").join("riffra.db")
-}
-
-fn open(data_root: &Path) -> Result<Connection, String> {
-    let directory = data_root.join("library");
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("Library directory could not be created: {error}"))?;
-    let connection = Connection::open(database_path(data_root))
-        .map_err(|error| format!("Library database could not be opened: {error}"))?;
-    ensure_schema(&connection)?;
-    Ok(connection)
-}
-
-/// Final schema for the Library Read Model store.
-///
-/// Canonical Production Assets (`audio`/`midi`/`sample`/`generationDefinition`) are owned by the shared `assets` store, whose schema
-/// is defined once in `asset::ensure_assets_schema`. Library Read
-/// Model entries (project/plugin/recording-capture) live in `library_entries`.
-/// Provenance relations between canonical Assets use `asset_relations`.
-fn ensure_schema(connection: &Connection) -> Result<(), String> {
-    if crate::library_schema_is_current(connection)? {
-        return Ok(());
-    }
-    connection
-        .execute_batch("PRAGMA journal_mode = WAL;")
-        .map_err(|error| format!("Library schema could not be prepared: {error}"))?;
-    crate::asset::ensure_assets_schema(connection)?;
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS asset_relations (
-                 asset_id TEXT NOT NULL,
-                 related_asset_id TEXT NOT NULL,
-                 relation TEXT NOT NULL,
-                 PRIMARY KEY (asset_id, related_asset_id, relation)
-             );
-             CREATE TABLE IF NOT EXISTS library_entries (
-                 id TEXT PRIMARY KEY,
-                 name TEXT NOT NULL,
-                 kind TEXT NOT NULL,
-                 path TEXT,
-                 tag TEXT,
-                 note TEXT,
-                 created_at_ms INTEGER,
-                 updated_at_ms INTEGER,
-                 stability TEXT NOT NULL DEFAULT 'unknown'
-             );
-             CREATE INDEX IF NOT EXISTS idx_library_entries_updated
-                 ON library_entries(updated_at_ms DESC);
-             CREATE INDEX IF NOT EXISTS idx_library_entries_kind ON library_entries(kind);",
-        )
-        .map_err(|error| format!("Library schema could not be prepared: {error}"))?;
-    ensure_instrument_schema(connection)?;
-    crate::mark_library_schema_current(connection)
-}
 
 #[derive(Clone, Copy)]
 enum MetadataUpdate {
@@ -118,19 +60,25 @@ fn upsert_entry(
 }
 
 pub fn sync_session(
-    data_root: &Path,
+    db: &LibraryDb,
     project_id: &str,
     session: &CreativeSession,
     work: &WorkState,
 ) -> Result<(), String> {
-    let connection = open(data_root)?;
-    let library_project_id = format!("project:{project_id}");
+    db.sync_session(project_id, session, work)
+}
+
+pub(crate) fn write_project_entry(
+    connection: &Connection,
+    data_root: &Path,
+    project_id: &str,
+    project_name: Option<&str>,
+    note: Option<&str>,
+    updated_at_ms: u64,
+) -> Result<(), String> {
     let project = LibraryAsset {
-        id: library_project_id,
-        name: session
-            .project_name
-            .clone()
-            .unwrap_or_else(|| "Untitled Project".into()),
+        id: format!("project:{project_id}"),
+        name: project_name.unwrap_or("Untitled Project").to_owned(),
         kind: "project".into(),
         path: Some(
             data_root
@@ -140,19 +88,19 @@ pub fn sync_session(
                 .into_owned(),
         ),
         tag: None,
-        note: (!work.note.is_empty()).then(|| work.note.clone()),
-        created_at_ms: Some(session.updated_at_ms),
-        updated_at_ms: Some(session.updated_at_ms),
+        note: note.map(str::to_owned),
+        created_at_ms: Some(updated_at_ms),
+        updated_at_ms: Some(updated_at_ms),
         stability: "saved".into(),
     };
-    upsert_entry(&connection, &project, MetadataUpdate::Replace)
+    upsert_entry(connection, &project, MetadataUpdate::Replace)
 }
 
 fn with_upsert_transaction(
-    data_root: &Path,
+    db: &LibraryDb,
     write: impl FnOnce(&mut rusqlite::Statement<'_>) -> Result<(), String>,
 ) -> Result<(), String> {
-    let mut connection = open(data_root)?;
+    let mut connection = db.lock()?;
     let transaction = connection
         .transaction()
         .map_err(|error| format!("Library index transaction could not start: {error}"))?;
@@ -180,8 +128,8 @@ pub struct PluginRecord {
 }
 
 /// Indexes plugins by their catalog entries.
-pub fn index_plugins(data_root: &Path, plugins: &[PluginRecord]) -> Result<(), String> {
-    with_upsert_transaction(data_root, |statement| {
+pub fn index_plugins(db: &LibraryDb, plugins: &[PluginRecord]) -> Result<(), String> {
+    with_upsert_transaction(db, |statement| {
         for plugin in plugins {
             upsert_library_entry(
                 statement,
@@ -203,9 +151,9 @@ pub fn index_plugins(data_root: &Path, plugins: &[PluginRecord]) -> Result<(), S
     })
 }
 
-pub fn sync_recordings(data_root: &Path, recordings: &[RecordingAsset]) -> Result<(), String> {
+pub fn sync_recordings(db: &LibraryDb, recordings: &[RecordingAsset]) -> Result<(), String> {
     let indexed_at = riffra_core::now_ms();
-    with_upsert_transaction(data_root, |statement| {
+    with_upsert_transaction(db, |statement| {
         for recording in recordings {
             // RecordingCapture is a Capture Domain State, not a Canonical Asset.
             // Its Library row is a Read Model pointing at the capture; the
@@ -238,8 +186,8 @@ pub fn sync_recordings(data_root: &Path, recordings: &[RecordingAsset]) -> Resul
     })
 }
 
-pub fn search(data_root: &Path, query: &str) -> Result<Vec<LibraryAsset>, String> {
-    let connection = open(data_root)?;
+pub fn search(db: &LibraryDb, query: &str) -> Result<Vec<LibraryAsset>, String> {
+    let connection = db.lock()?;
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
@@ -276,7 +224,7 @@ pub fn search(data_root: &Path, query: &str) -> Result<Vec<LibraryAsset>, String
 }
 
 pub fn update_metadata(
-    data_root: &Path,
+    db: &LibraryDb,
     id: &str,
     tag: Option<String>,
     note: Option<String>,
@@ -294,10 +242,10 @@ pub fn update_metadata(
     // Read Model entry. The metadata is written to whichever store owns the
     // row; nothing is mirrored across the two.
     if let Ok(asset_id) = AssetId::from_normalized(id)
-        && asset::load(data_root, &asset_id)?.is_some()
+        && asset::load(db, &asset_id)?.is_some()
     {
-        asset::update_metadata(data_root, &asset_id, tag.clone(), note.clone())?;
-        let connection = open(data_root)?;
+        asset::update_metadata(db, &asset_id, tag.clone(), note.clone())?;
+        let connection = db.lock()?;
         return connection
             .query_row(
                 "SELECT id, name, kind, content_location AS path, tag, note,
@@ -309,7 +257,7 @@ pub fn update_metadata(
             )
             .map_err(|error| format!("Library asset could not be read after update: {error}"));
     }
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let changed = connection
         .execute(
             "UPDATE library_entries SET tag = ?1, note = ?2, updated_at_ms = ?3 WHERE id = ?4",
@@ -342,9 +290,9 @@ fn recording_key(id: &str) -> &str {
     id.strip_prefix("recording:").unwrap_or(id)
 }
 
-pub fn remove_recording_assets(data_root: &Path, id: &str) -> Result<(), String> {
+pub fn remove_recording_assets(db: &LibraryDb, id: &str) -> Result<(), String> {
     let key = recording_key(id);
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let transaction = connection
         .unchecked_transaction()
         .map_err(|error| format!("Library cleanup transaction could not start: {error}"))?;
@@ -362,7 +310,7 @@ pub fn remove_recording_assets(data_root: &Path, id: &str) -> Result<(), String>
 }
 
 pub fn relocate_recording(
-    data_root: &Path,
+    db: &LibraryDb,
     old_id: &str,
     new_id: &str,
     audio_path: Option<&str>,
@@ -378,7 +326,7 @@ pub fn relocate_recording(
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or_else(|| "Recording name could not be derived during relocation.".to_string())?;
-    let mut connection = open(data_root)?;
+    let mut connection = db.lock()?;
     let transaction = connection
         .transaction()
         .map_err(|error| format!("Library relocation transaction could not start: {error}"))?;
@@ -396,8 +344,8 @@ pub fn relocate_recording(
         .map_err(|error| format!("Library relocation could not be committed: {error}"))
 }
 
-pub fn related(data_root: &Path, id: &str) -> Result<Vec<LibraryAsset>, String> {
-    let connection = open(data_root)?;
+pub fn related(db: &LibraryDb, id: &str) -> Result<Vec<LibraryAsset>, String> {
+    let connection = db.lock()?;
     // Related entries are resolved through Canonical Asset Provenance.
     let mut statement = connection
         .prepare(
@@ -439,15 +387,10 @@ fn row_to_asset(row: &Row<'_>) -> rusqlite::Result<LibraryAsset> {
 }
 
 /// Refreshes the derived Library read model after a canonical commit.
-pub fn refresh(data_root: &Path, project_id: &str, session: &CreativeSession, work: &WorkState) {
-    if let Err(error) = sync_session(data_root, project_id, session, work) {
+pub fn refresh(db: &LibraryDb, project_id: &str, session: &CreativeSession, work: &WorkState) {
+    if let Err(error) = sync_session(db, project_id, session, work) {
         tracing::warn!(error = %error, "library read model refresh failed");
     }
-}
-
-/// Opens the shared library database, creating its schema when needed.
-pub fn open_library(data_root: &Path) -> Result<Connection, String> {
-    open(data_root)
 }
 
 /// Persisted library preferences and memberships of one instrument.
@@ -458,35 +401,6 @@ pub struct InstrumentPreferences {
     pub category_override: Option<String>,
     pub user_tags: Vec<String>,
     pub collection_ids: Vec<i64>,
-}
-
-fn ensure_instrument_schema(connection: &Connection) -> Result<(), String> {
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS instrument_preferences (
-                 instrument_id TEXT PRIMARY KEY,
-                 favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
-                 category_override TEXT,
-                 updated_at_ms INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS instrument_user_tags (
-                 instrument_id TEXT NOT NULL,
-                 tag TEXT NOT NULL COLLATE NOCASE,
-                 PRIMARY KEY (instrument_id, tag)
-             );
-             CREATE TABLE IF NOT EXISTS instrument_collections (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                 created_at_ms INTEGER NOT NULL,
-                 updated_at_ms INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS instrument_collection_items (
-                 collection_id INTEGER NOT NULL,
-                 instrument_id TEXT NOT NULL,
-                 PRIMARY KEY (collection_id, instrument_id)
-             );",
-        )
-        .map_err(|error| format!("instrument library schema could not be prepared: {error}"))
 }
 
 fn read_preferences(
@@ -553,18 +467,18 @@ fn preferences_for(
 
 /// Reads one instrument's persisted preferences and memberships.
 pub fn instrument_preferences_for(
-    data_root: &Path,
+    db: &LibraryDb,
     instrument_id: &str,
 ) -> Result<InstrumentPreferences, String> {
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     preferences_for(&connection, instrument_id)
 }
 
 /// Reads every instrument's persisted preferences and memberships by instrument ID.
 pub fn all_instrument_preferences(
-    data_root: &Path,
+    db: &LibraryDb,
 ) -> Result<std::collections::HashMap<String, InstrumentPreferences>, String> {
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let mut statement = connection
         .prepare("SELECT instrument_id FROM instrument_preferences")
         .map_err(|error| format!("instrument preferences query could not be prepared: {error}"))?;
@@ -601,11 +515,11 @@ pub fn all_instrument_preferences(
 
 /// Sets the favorite flag for an instrument.
 pub fn set_instrument_favorite(
-    data_root: &Path,
+    db: &LibraryDb,
     instrument_id: &str,
     favorite: bool,
 ) -> Result<(), String> {
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     connection
         .execute(
             "INSERT INTO instrument_preferences (instrument_id, favorite, updated_at_ms)
@@ -625,11 +539,11 @@ pub fn set_instrument_favorite(
 
 /// Sets or clears the category override for an instrument.
 pub fn set_instrument_category_override(
-    data_root: &Path,
+    db: &LibraryDb,
     instrument_id: &str,
     category: Option<String>,
 ) -> Result<(), String> {
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     connection
         .execute(
             "INSERT INTO instrument_preferences (instrument_id, category_override, updated_at_ms)
@@ -645,11 +559,11 @@ pub fn set_instrument_category_override(
 
 /// Replaces the user tags of an instrument.
 pub fn set_instrument_user_tags(
-    data_root: &Path,
+    db: &LibraryDb,
     instrument_id: &str,
     tags: &[String],
 ) -> Result<(), String> {
-    let mut connection = open(data_root)?;
+    let mut connection = db.lock()?;
     let transaction = connection
         .transaction()
         .map_err(|error| format!("instrument tags transaction could not start: {error}"))?;
@@ -680,8 +594,8 @@ fn map_collection_write_error(operation: &str, error: rusqlite::Error) -> String
 }
 
 /// Lists collections in stable case-insensitive name order.
-pub fn list_instrument_collections(data_root: &Path) -> Result<Vec<InstrumentCollection>, String> {
-    let connection = open(data_root)?;
+pub fn list_instrument_collections(db: &LibraryDb) -> Result<Vec<InstrumentCollection>, String> {
+    let connection = db.lock()?;
     let mut statement = connection
         .prepare(
             "SELECT id, name
@@ -703,11 +617,11 @@ pub fn list_instrument_collections(data_root: &Path) -> Result<Vec<InstrumentCol
 
 /// Creates a collection and returns its persisted identity.
 pub fn create_instrument_collection(
-    data_root: &Path,
+    db: &LibraryDb,
     name: String,
 ) -> Result<InstrumentCollection, String> {
     let name = crate::library::normalize_collection_name(name)?;
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let timestamp = riffra_core::now_ms() as i64;
     connection
         .execute(
@@ -722,12 +636,12 @@ pub fn create_instrument_collection(
 
 /// Renames an existing collection.
 pub fn rename_instrument_collection(
-    data_root: &Path,
+    db: &LibraryDb,
     id: i64,
     name: String,
 ) -> Result<InstrumentCollection, String> {
     let name = crate::library::normalize_collection_name(name)?;
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let changed = connection
         .execute(
             "UPDATE instrument_collections SET name = ?1, updated_at_ms = ?2 WHERE id = ?3",
@@ -741,8 +655,8 @@ pub fn rename_instrument_collection(
 }
 
 /// Deletes a collection and its membership rows atomically.
-pub fn delete_instrument_collection(data_root: &Path, id: i64) -> Result<(), String> {
-    let mut connection = open(data_root)?;
+pub fn delete_instrument_collection(db: &LibraryDb, id: i64) -> Result<(), String> {
+    let mut connection = db.lock()?;
     let transaction = connection.transaction().map_err(|error| {
         format!("instrument collection delete transaction could not start: {error}")
     })?;
@@ -770,12 +684,12 @@ pub fn delete_instrument_collection(data_root: &Path, id: i64) -> Result<(), Str
 
 /// Adds or removes an instrument from a collection.
 pub fn set_instrument_collection_membership(
-    data_root: &Path,
+    db: &LibraryDb,
     collection_id: i64,
     instrument_id: &str,
     included: bool,
 ) -> Result<(), String> {
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let exists: Option<i64> = connection
         .query_row(
             "SELECT id FROM instrument_collections WHERE id = ?1",
@@ -831,14 +745,17 @@ fn validate_instrument_text(value: &str, max_chars: usize, label: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_core::{AssetKind, Provenance};
-
-    use riffra_core::CreativeSession;
+    use riffra_core::{AssetKind, CreativeSession, Provenance};
+    use std::{fs, path::PathBuf};
 
     const TEST_PROJECT_ID: &str = "01900000-0000-7000-8000-000000000001";
 
     fn root(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("riffra-library-{name}-{}", riffra_core::now_ms()))
+    }
+
+    fn open_db(path: &std::path::Path) -> LibraryDb {
+        LibraryDb::open(path).unwrap()
     }
 
     #[test]
@@ -847,7 +764,7 @@ mod tests {
         let directory = root("search");
         let mut session = CreativeSession::new(riffra_core::now_ms());
         sync_session(
-            &directory,
+            &open_db(&directory),
             TEST_PROJECT_ID,
             &session,
             &WorkState::for_song(&session),
@@ -855,7 +772,7 @@ mod tests {
         .unwrap();
 
         // Act
-        let results = search(&directory, "project").unwrap();
+        let results = search(&open_db(&directory), "project").unwrap();
 
         // Assert
         assert_eq!(results.len(), 1);
@@ -864,13 +781,13 @@ mod tests {
         // A renamed Project is re-indexed even though the row already exists.
         session.project_name = Some("Renamed Song".into());
         sync_session(
-            &directory,
+            &open_db(&directory),
             TEST_PROJECT_ID,
             &session,
             &WorkState::for_song(&session),
         )
         .unwrap();
-        let renamed = search(&directory, "Renamed").unwrap();
+        let renamed = search(&open_db(&directory), "Renamed").unwrap();
         assert_eq!(renamed.len(), 1);
         assert_eq!(renamed[0].name, "Renamed Song");
         let _ = fs::remove_dir_all(directory);
@@ -883,7 +800,7 @@ mod tests {
         let wav = directory.join("source.wav");
         fs::write(&wav, b"RIFF\0\0\0\0WAVE").unwrap();
         let source_id = crate::asset::register(
-            &directory,
+            &open_db(&directory),
             AssetKind::Audio,
             "Source Take",
             &wav.to_string_lossy(),
@@ -893,7 +810,7 @@ mod tests {
         let derived_wav = directory.join("derived.wav");
         fs::write(&derived_wav, b"RIFF\0\0\0\0WAVE").unwrap();
         let _derived_id = crate::asset::register(
-            &directory,
+            &open_db(&directory),
             AssetKind::Audio,
             "Derived Take",
             &derived_wav.to_string_lossy(),
@@ -905,14 +822,14 @@ mod tests {
         )
         .unwrap();
         let updated = update_metadata(
-            &directory,
+            &open_db(&directory),
             source_id.as_str(),
             Some("idea, guitar".into()),
             Some("keep this take".into()),
         )
         .unwrap();
         assert_eq!(updated.tag.as_deref(), Some("idea, guitar"));
-        let related_assets = related(&directory, source_id.as_str()).unwrap();
+        let related_assets = related(&open_db(&directory), source_id.as_str()).unwrap();
         assert_eq!(related_assets.len(), 1);
         assert_eq!(related_assets[0].kind, "audio");
         let _ = fs::remove_dir_all(directory);
@@ -921,7 +838,8 @@ mod tests {
     #[test]
     fn fresh_environment_creates_empty_library_entries_table() {
         let directory = root("fresh");
-        let connection = open(&directory).unwrap();
+        let db = LibraryDb::open(&directory).unwrap();
+        let connection = db.lock().unwrap();
         let entry_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM library_entries", [], |row| row.get(0))
             .unwrap();
@@ -940,7 +858,7 @@ mod tests {
         let wav = directory.join("take.wav");
         fs::write(&wav, b"RIFF\0\0\0\0WAVE").unwrap();
         let canonical_id = crate::asset::register(
-            &directory,
+            &open_db(&directory),
             AssetKind::Audio,
             "Important take",
             &wav.to_string_lossy(),
@@ -950,14 +868,14 @@ mod tests {
         // Library Read Model entry that happens to share a search token.
         let session = CreativeSession::new(riffra_core::now_ms());
         sync_session(
-            &directory,
+            &open_db(&directory),
             TEST_PROJECT_ID,
             &session,
             &WorkState::for_song(&session),
         )
         .unwrap();
 
-        let results = search(&directory, "important").unwrap();
+        let results = search(&open_db(&directory), "important").unwrap();
         let canonical_match = results
             .iter()
             .find(|asset| asset.id == canonical_id.as_str());

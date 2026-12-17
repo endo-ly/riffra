@@ -70,7 +70,9 @@ impl DawHost {
             }
         })?;
         crate::render::clear_audition_cache(&config.data_root);
-        let project_store = ProjectStore::new(&config.data_root);
+        let library_db =
+            riffra_host::LibraryDb::open(&config.data_root).map_err(HostError::State)?;
+        let project_store = ProjectStore::new(library_db.clone());
         let built_in_instruments = riffra_catalog::instrument::BuiltInInstrumentCatalog::load(
             &config.built_in_instruments_root,
         )
@@ -130,6 +132,7 @@ impl DawHost {
             audio: (*audio).clone(),
             safe_mode: config.safe_mode,
             project_store,
+            library_db,
             runtime,
             built_in_instruments: Arc::new(built_in_instruments),
             showcase_resources_root: config.showcase_resources_root.clone(),
@@ -172,7 +175,7 @@ impl DawHost {
         }
         if let Ok(canonical) = state.canonical() {
             library::index::refresh(
-                &state.data_root,
+                &state.library_db,
                 &canonical.project_id,
                 &canonical.session,
                 &canonical.work,
@@ -258,6 +261,12 @@ impl DawHost {
         {
             completed &= control.shutdown();
         }
+        if let Err(error) = self.state.library_db.shutdown() {
+            tracing::warn!(%error, "library session index could not be flushed during shutdown");
+        }
+        if let Err(error) = self.state.library_db.checkpoint_truncate() {
+            tracing::warn!(%error, "library database checkpoint could not be completed during shutdown");
+        }
         if completed {
             self.state.release_data_root_lease();
         } else {
@@ -329,7 +338,7 @@ fn queue_runtime_startup(
             let initialized = startup::initialize_runtime(
                 &state.audio,
                 &state.runtime,
-                &state.data_root,
+                &state.library_db,
                 &state.built_in_instruments,
                 || state.capture_startup_target(),
                 &state.lifecycle.shutting_down,

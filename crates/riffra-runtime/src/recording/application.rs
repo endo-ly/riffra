@@ -46,6 +46,7 @@ use riffra_engine::RecordingFinalized;
 use riffra_engine::audio::AudioSupervisor;
 use riffra_engine::execution::project_session;
 use riffra_engine::runtime::RuntimeReconciler;
+use riffra_host::LibraryDb;
 
 /// Concrete dependencies a Recording Application Operation needs. Bundling them
 /// keeps the operation signatures small without pulling in `tauri::State`.
@@ -124,7 +125,7 @@ fn start_recording_in_session(
         .map_err(|error| error.to_string())?;
     context.runtime.apply_and_wait(
         Arc::new(project_session(
-            &context.data_root,
+            &context.host.library_db,
             context.built_in_instruments.as_ref(),
             &project_id,
             session,
@@ -266,7 +267,7 @@ fn finalize_stopped_recording(
 ) -> Result<Option<ArrangementMutationResult>, String> {
     match native_arrange_manifest(directory)? {
         Some(manifest) => finalize_arrange_recording(context, directory, &manifest).map(Some),
-        None => register_recording_outputs(&context.data_root, directory)
+        None => register_recording_outputs(&context.host.library_db, directory)
             .and_then(|outputs| place_recording_on_timeline(context, directory, outputs)),
     }
 }
@@ -650,7 +651,7 @@ fn prepare_arrange_finalization(
         .record_start_timeline_sample
         .map(sample_to_ticks)
         .unwrap_or(manifest.timeline_start_tick);
-    let listed = riffra_host::recording::list(&context.data_root, None)?
+    let listed = riffra_host::recording::list(&context.host.library_db, None)?
         .into_iter()
         .find(|recording| recording.path == directory.to_string_lossy());
     let recording_id = match listed
@@ -728,7 +729,7 @@ fn prepare_arrange_finalization(
 }
 
 fn register_track_outputs(
-    data_root: &Path,
+    library_db: &LibraryDb,
     directory: &Path,
     manifest: &NativeArrangeManifest,
     preflight: &[TrackOutputPreflight],
@@ -740,7 +741,7 @@ fn register_track_outputs(
             .as_deref()
             .map(|path| {
                 riffra_host::register(
-                    data_root,
+                    library_db,
                     AssetKind::Audio,
                     &format!("{} Raw", track.track_id),
                     path.to_string_lossy().as_ref(),
@@ -754,7 +755,7 @@ fn register_track_outputs(
             .map(|path| {
                 if let Some(source) = raw_asset_id.as_ref() {
                     riffra_host::register_derived(
-                        data_root,
+                        library_db,
                         std::slice::from_ref(source),
                         AssetKind::Audio,
                         &format!("{} Processed", track.track_id),
@@ -764,7 +765,7 @@ fn register_track_outputs(
                     )
                 } else {
                     riffra_host::register(
-                        data_root,
+                        library_db,
                         AssetKind::Audio,
                         &format!("{} Processed", track.track_id),
                         path.to_string_lossy().as_ref(),
@@ -778,7 +779,7 @@ fn register_track_outputs(
             .as_deref()
             .map(|path| {
                 riffra_host::register(
-                    data_root,
+                    library_db,
                     AssetKind::Midi,
                     &format!("{} MIDI", track.track_id),
                     path.to_string_lossy().as_ref(),
@@ -1186,7 +1187,7 @@ fn finalize_arrange_recording(
 ) -> Result<ArrangementMutationResult, String> {
     let prepared = prepare_arrange_finalization(context, directory, manifest)?;
     let outputs = register_track_outputs(
-        &context.data_root,
+        &context.host.library_db,
         directory,
         &prepared.manifest,
         &prepared.files,
@@ -1276,7 +1277,7 @@ fn attach_take_to_pass(
 type RecordingOutputs = (Option<AssetId>, Option<AssetId>, Option<AssetId>);
 
 fn register_recording_outputs(
-    data_root: &Path,
+    library_db: &LibraryDb,
     directory: &Path,
 ) -> Result<RecordingOutputs, String> {
     let (raw_path, processed_path, midi_path) =
@@ -1294,7 +1295,7 @@ fn register_recording_outputs(
         .as_deref()
         .map(|path| {
             riffra_host::register(
-                data_root,
+                library_db,
                 AssetKind::Audio,
                 "Raw recording",
                 path,
@@ -1307,7 +1308,7 @@ fn register_recording_outputs(
         .map(|path| {
             if let Some(source) = raw_asset_id.as_ref() {
                 riffra_host::register_derived(
-                    data_root,
+                    library_db,
                     std::slice::from_ref(source),
                     AssetKind::Audio,
                     "Processed recording",
@@ -1317,7 +1318,7 @@ fn register_recording_outputs(
                 )
             } else {
                 riffra_host::register(
-                    data_root,
+                    library_db,
                     AssetKind::Audio,
                     "Processed recording",
                     path,
@@ -1330,7 +1331,7 @@ fn register_recording_outputs(
         .as_deref()
         .map(|path| {
             riffra_host::register(
-                data_root,
+                library_db,
                 AssetKind::Midi,
                 "Recording MIDI",
                 path,
@@ -1354,7 +1355,7 @@ fn place_recording_on_timeline(
     outputs: (Option<AssetId>, Option<AssetId>, Option<AssetId>),
 ) -> Result<Option<ArrangementMutationResult>, String> {
     let (raw_asset_id, processed_asset_id, midi_asset_id) = outputs;
-    let listed = riffra_host::recording::list(&context.data_root, None)?
+    let listed = riffra_host::recording::list(&context.host.library_db, None)?
         .into_iter()
         .find(|recording| recording.path == directory.to_string_lossy());
     let armed_track_ids = listed
@@ -1398,7 +1399,7 @@ fn place_recording_on_timeline(
     let audio_path = processed_asset_id
         .as_ref()
         .or(raw_asset_id.as_ref())
-        .map(|asset_id| riffra_host::load(&context.data_root, asset_id))
+        .map(|asset_id| riffra_host::load(&context.host.library_db, asset_id))
         .transpose()?
         .flatten()
         .map(|asset| asset.content_location);
@@ -1682,8 +1683,8 @@ pub fn list_recordings(
     context: &RecordingContext,
     query: Option<&str>,
 ) -> Result<Vec<RecordingAsset>, String> {
-    let assets = riffra_host::recording::list(&context.data_root, query)?;
-    library::sync_recordings(&context.data_root, &assets)?;
+    let assets = riffra_host::recording::list(&context.host.library_db, query)?;
+    library::sync_recordings(&context.host.library_db, &assets)?;
     Ok(assets)
 }
 
@@ -1694,7 +1695,7 @@ pub fn rename_recording(
     id: &str,
     new_name: &str,
 ) -> Result<String, String> {
-    let new_id = riffra_host::recording::rename(&context.data_root, id, new_name)?;
+    let new_id = riffra_host::recording::rename(&context.host.library_db, id, new_name)?;
     relocate_take(context, id, &new_id)?;
     Ok(new_id)
 }
@@ -1703,15 +1704,15 @@ pub fn rename_recording(
 /// Model rows. Canonical Asset rows are left in place so takes that have
 /// already been promoted into the session (clips, pads) keep their references.
 pub fn delete_recording(context: &RecordingContext, id: &str) -> Result<(), String> {
-    riffra_host::recording::delete(&context.data_root, id)?;
-    library::remove_recording_assets(&context.data_root, id)?;
+    riffra_host::recording::delete(&context.host.library_db, id)?;
+    library::remove_recording_assets(&context.host.library_db, id)?;
     Ok(())
 }
 
 /// Moves an Inbox take into the archive directory, then updates the Asset and
 /// Library Read Model to follow the new location.
 pub fn archive_recording(context: &RecordingContext, id: &str) -> Result<String, String> {
-    let new_id = riffra_host::recording::archive(&context.data_root, id)?;
+    let new_id = riffra_host::recording::archive(&context.host.library_db, id)?;
     relocate_take(context, id, &new_id)?;
     Ok(new_id)
 }
@@ -1719,7 +1720,7 @@ pub fn archive_recording(context: &RecordingContext, id: &str) -> Result<String,
 /// Promotes an Inbox take into the library directory, then updates the Asset
 /// and Library Read Model to follow the new location.
 pub fn promote_recording(context: &RecordingContext, id: &str) -> Result<String, String> {
-    let new_id = riffra_host::recording::promote(&context.data_root, id)?;
+    let new_id = riffra_host::recording::promote(&context.host.library_db, id)?;
     relocate_take(context, id, &new_id)?;
     Ok(new_id)
 }
@@ -1732,7 +1733,7 @@ pub fn tag_recording(
     note: Option<String>,
 ) -> Result<LibraryAsset, String> {
     library::update_metadata(
-        &context.data_root,
+        &context.host.library_db,
         &library::recording_asset_id(id),
         tag,
         note,
@@ -1741,7 +1742,7 @@ pub fn tag_recording(
 
 /// Groups Inbox takes by identical primary audio content.
 pub fn detect_duplicate_recordings(context: &RecordingContext) -> Result<Vec<Vec<String>>, String> {
-    riffra_host::recording::detect_duplicates(&context.data_root)
+    riffra_host::recording::detect_duplicates(&context.host.library_db)
 }
 
 /// Shared helper for the rename/archive/promote flows: after the on-disk take
@@ -1749,10 +1750,15 @@ pub fn detect_duplicate_recordings(context: &RecordingContext) -> Result<Vec<Vec
 /// canonical Asset content-location so the index never points at a stale path.
 fn relocate_take(context: &RecordingContext, old_id: &str, new_id: &str) -> Result<(), String> {
     let (audio_path, _midi_path) = riffra_host::recording::media_paths(new_id)?;
-    library::relocate_recording(&context.data_root, old_id, new_id, audio_path.as_deref())?;
+    library::relocate_recording(
+        &context.host.library_db,
+        old_id,
+        new_id,
+        audio_path.as_deref(),
+    )?;
     let old_directory = old_id.strip_prefix("recording:").unwrap_or(old_id);
     let new_directory = new_id.strip_prefix("recording:").unwrap_or(new_id);
-    riffra_host::relocate_content_location(&context.data_root, old_directory, new_directory)?;
+    riffra_host::relocate_content_location(&context.host.library_db, old_directory, new_directory)?;
     Ok(())
 }
 
@@ -1766,6 +1772,10 @@ mod tests {
         path::{Path, PathBuf},
         sync::Arc,
     };
+
+    fn open_db(root: &Path) -> LibraryDb {
+        LibraryDb::open(root).unwrap()
+    }
 
     fn temp_root(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -1785,7 +1795,7 @@ mod tests {
         .unwrap();
         fs::write(take.join("raw.wav"), b"raw").unwrap();
         fs::write(take.join("processed.wav"), processed).unwrap();
-        riffra_host::recording::list(data_root, Some(name))
+        riffra_host::recording::list(&open_db(data_root), Some(name))
             .unwrap()
             .into_iter()
             .find(|recording| recording.name == name)
@@ -1822,7 +1832,10 @@ mod tests {
     #[test]
     fn recording_merge_preserves_unrelated_session_edits() {
         let root = temp_root("recording-merge");
-        let storage = riffra_host::ProjectFiles::new(&root, "01900000-0000-7000-8000-000000000001");
+        let db = open_db(&root);
+        let storage = riffra_host::ProjectStore::new(db)
+            .project_files("01900000-0000-7000-8000-000000000001")
+            .unwrap();
         let base = CreativeSession::new(1);
         let mut candidate = base.clone();
         candidate
@@ -1866,8 +1879,8 @@ mod tests {
         let id = seed_take(&root, "take-a", b"processed");
         // Relocation requires the Library Read Model row to already exist, so
         // sync the Inbox before any rename/archive/promote just like production.
-        library::sync_recordings(&root, &riffra_host::recording::list(&root, None).unwrap())
-            .unwrap();
+        let db = open_db(&root);
+        library::sync_recordings(&db, &riffra_host::recording::list(&db, None).unwrap()).unwrap();
         let ctx = context_for(&root, &audio, false);
         let new_id = rename_recording(&ctx, &id, "renamed").unwrap();
         assert!(new_id.ends_with("renamed"));
@@ -1892,8 +1905,8 @@ mod tests {
         let root = temp_root("relocate");
         let audio = AudioSupervisor::offline("test");
         let archive_id = seed_take(&root, "take-archive", b"a");
-        library::sync_recordings(&root, &riffra_host::recording::list(&root, None).unwrap())
-            .unwrap();
+        let db = open_db(&root);
+        library::sync_recordings(&db, &riffra_host::recording::list(&db, None).unwrap()).unwrap();
         let ctx = context_for(&root, &audio, false);
         let _ = archive_recording(&ctx, &archive_id).unwrap();
         assert!(root.join("recordings/archive/take-archive").is_dir());
@@ -1928,7 +1941,7 @@ mod tests {
                 let source = root.join("source.wav");
                 fs::write(&source, b"audio").unwrap();
                 let asset_id = riffra_host::register(
-                    &root,
+                    &open_db(&root),
                     AssetKind::Audio,
                     "Source",
                     &source.to_string_lossy(),
@@ -1944,9 +1957,9 @@ mod tests {
                     48_000,
                     48_000,
                 ));
-                let database = root.join("library/riffra.db");
-                fs::remove_file(&database).unwrap();
-                fs::create_dir(database).unwrap();
+                let db = LibraryDb::open(&root).unwrap();
+                let connection = db.lock().unwrap();
+                connection.execute_batch("DROP TABLE assets;").unwrap();
             }
             let project_id = ctx.host.project.read().canonical.project_id.clone();
             ctx.host
@@ -1963,10 +1976,7 @@ mod tests {
 
             // Assert
             if armed {
-                assert!(
-                    error.starts_with("Library database could not be opened:"),
-                    "{error}"
-                );
+                assert!(error.contains("no such table: assets"), "{error}");
             } else {
                 assert_eq!(error, "No tracks are armed for recording.");
             }
@@ -2210,7 +2220,7 @@ mod tests {
         )
         .unwrap();
         let asset_id = riffra_host::register(
-            &root,
+            &open_db(&root),
             AssetKind::Midi,
             "Recorded MIDI",
             &midi_path.to_string_lossy(),
@@ -2232,7 +2242,7 @@ mod tests {
         };
 
         let clip = materialize::midi_clip_for_take(
-            &root,
+            &open_db(&root),
             &take,
             &riffra_core::ProjectTimebase::default(),
             "midi-clip:slot".try_into().unwrap(),

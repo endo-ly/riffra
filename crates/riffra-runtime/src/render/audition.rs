@@ -14,6 +14,7 @@ use super::{
 use riffra_api::params::RenderOptions;
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{BusWork, CreativeSession, RevisionNumber, TickRange, TrackWork, WorkState};
+use riffra_host::LibraryDb;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io;
@@ -29,7 +30,7 @@ const STAGING_PREFIX: &str = ".riffra-audition-";
 
 /// The inputs of one rendered audition.
 pub(crate) struct AuditionRenderContext<'a> {
-    pub(crate) data_root: &'a Path,
+    pub(crate) library_db: LibraryDb,
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
     /// Song content of the auditioned revision.
     pub(crate) session: &'a CreativeSession,
@@ -65,7 +66,7 @@ fn render_audition_with(
     render: impl FnOnce(OfflineRenderRequest) -> Result<Vec<String>, String>,
 ) -> Result<(), String> {
     let AuditionRenderContext {
-        data_root,
+        library_db,
         built_in_instruments,
         session,
         work,
@@ -79,7 +80,7 @@ fn render_audition_with(
         work.render.tail_seconds,
     )?;
     let plan = build_render_plan(
-        data_root,
+        &library_db,
         built_in_instruments,
         session,
         work,
@@ -314,7 +315,7 @@ mod tests {
         fs::create_dir_all(source.parent().unwrap()).unwrap();
         fs::write(&source, crate::render::tests::wav(48_000, 48_000)).unwrap();
         let asset = riffra_host::register(
-            root,
+            &LibraryDb::open(root).unwrap(),
             AssetKind::Audio,
             "Take",
             &source.to_string_lossy(),
@@ -339,13 +340,13 @@ mod tests {
     }
 
     fn render_context<'a>(
-        root: &'a Path,
+        root: &Path,
         session: &'a CreativeSession,
         work: &'a WorkState,
         range: TickRange,
     ) -> AuditionRenderContext<'a> {
         AuditionRenderContext {
-            data_root: root,
+            library_db: LibraryDb::open(root).unwrap(),
             built_in_instruments: crate::test_support::empty_built_in_catalog(),
             session,
             work,
@@ -440,7 +441,11 @@ mod tests {
         assert!(output.is_file());
         assert_only_cache_file(&output);
         assert!(!root.0.join("renders").exists());
-        assert!(crate::render::list_renders(&root.0).unwrap().is_empty());
+        assert!(
+            crate::render::list_renders(&LibraryDb::open(&root.0).unwrap())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

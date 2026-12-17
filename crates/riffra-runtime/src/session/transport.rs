@@ -15,7 +15,7 @@ pub fn sync_arrangement_runtime<D: RuntimeDriver>(
         .runtime
         .apply_and_wait(
             Arc::new(project_session(
-                context.data_root,
+                &context.library_db,
                 context.built_in_instruments,
                 &canonical.project_id,
                 &canonical.session,
@@ -56,7 +56,7 @@ pub fn prepare_arrangement_candidate<D: RuntimeDriver>(
         .runtime
         .apply_candidate_and_wait(
             Arc::new(project_session(
-                context.data_root,
+                &context.library_db,
                 context.built_in_instruments,
                 &context.snapshot.project_id,
                 candidate,
@@ -101,8 +101,9 @@ mod tests {
         let catalog =
             riffra_catalog::instrument::BuiltInInstrumentCatalog::load(&resource_root).unwrap();
         let work = WorkState::for_song(&session);
+        let library_db = riffra_host::LibraryDb::open(&resource_root).unwrap();
         let projection =
-            project_session(&resource_root, &catalog, "project", &session, &work, &[]).unwrap();
+            project_session(&library_db, &catalog, "project", &session, &work, &[]).unwrap();
 
         assert_eq!(
             projection

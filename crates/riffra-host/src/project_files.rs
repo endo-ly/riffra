@@ -10,6 +10,7 @@
 
 use crate::atomic_io::write_atomic;
 use crate::blob_store::{BlobCache, BlobStore, blob_references};
+use crate::library_db::LibraryDb;
 use riffra_core::{
     CommitSource, CreativeSession, HISTORY_LIMIT, HistoryIndex, LoadedProject, PortError,
     ProjectStorage, RevisionMeta, RevisionNumber, RevisionRefs, WorkState, deserialize_history,
@@ -57,16 +58,18 @@ pub struct ProjectFiles {
     refs: Arc<Mutex<Option<BTreeMap<RevisionNumber, RevisionRefs>>>>,
     /// The blobs and value hashes this Project already stored.
     blobs: BlobCache,
+    library: LibraryDb,
 }
 
 impl ProjectFiles {
     /// Addresses the files of one Project container.
-    pub fn new(data_root: &Path, project_id: &str) -> Self {
+    pub(crate) fn new(data_root: &Path, project_id: &str, library: LibraryDb) -> Self {
         Self {
             data_root: data_root.to_path_buf(),
             project_id: project_id.to_owned(),
             refs: Arc::default(),
             blobs: BlobCache::default(),
+            library,
         }
     }
 
@@ -476,7 +479,7 @@ impl ProjectStorage for ProjectFiles {
         previous: &CreativeSession,
         candidate: &CreativeSession,
     ) -> Result<(), PortError> {
-        crate::asset::validate_new_references(&self.data_root, previous, candidate)
+        crate::asset::validate_new_references(&self.library, previous, candidate)
             .map_err(PortError::Storage)
     }
 }
@@ -650,7 +653,7 @@ mod tests {
     }
 
     fn files(root: &Path) -> ProjectFiles {
-        ProjectFiles::new(root, PROJECT_ID)
+        ProjectFiles::new(root, PROJECT_ID, LibraryDb::open(root).unwrap())
     }
 
     fn source(action: &str) -> CommitSource {

@@ -12,7 +12,7 @@ use riffra_engine::RuntimeBinaries;
 use riffra_engine::SharedHostEventSink;
 use riffra_engine::audio::AudioSupervisor;
 use riffra_engine::runtime::RuntimeReconciler;
-use riffra_host::{DataRootLease, ProjectStore};
+use riffra_host::{DataRootLease, LibraryDb, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, Weak};
@@ -27,6 +27,7 @@ pub(crate) struct HostState {
     pub(crate) audio: AudioSupervisor,
     pub(crate) safe_mode: bool,
     pub(super) project_store: ProjectStore,
+    pub(crate) library_db: LibraryDb,
     pub(crate) runtime: Arc<RuntimeReconciler<AudioSupervisor>>,
     pub(crate) built_in_instruments: Arc<BuiltInInstrumentCatalog>,
     pub(super) showcase_resources_root: PathBuf,
@@ -184,7 +185,8 @@ mod tests {
             audio: AudioSupervisor,
             safe_mode: bool,
         ) -> Arc<Self> {
-            let project_store = ProjectStore::new(data_root);
+            let library_db = LibraryDb::open(data_root).unwrap();
+            let project_store = ProjectStore::new(library_db.clone());
             let initialized = project_store.initialize().unwrap();
             let lease = DataRootLease::acquire(data_root).unwrap();
             let binaries = RuntimeBinaries::new(
@@ -218,6 +220,7 @@ mod tests {
                 audio,
                 safe_mode,
                 project_store,
+                library_db,
                 runtime,
                 built_in_instruments: Arc::new(
                     crate::test_support::empty_built_in_catalog().clone(),

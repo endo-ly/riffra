@@ -1,4 +1,5 @@
 use crate::asset;
+use crate::library_db::LibraryDb;
 use riffra_core::{
     AssetId, AssetKind, CreativeSession, Provenance, WorkState, deserialize_package_session,
     serialize_package_session,
@@ -105,16 +106,17 @@ fn referenced_asset_ids(session: &CreativeSession) -> Vec<AssetId> {
 /// Returns an error when the output archive, Asset content, or manifest cannot
 /// be written.
 pub fn export(
-    data_root: &Path,
+    db: &LibraryDb,
     session: &CreativeSession,
     work: &WorkState,
     exported_at_ms: u64,
     output: &Path,
 ) -> Result<ProjectExport, String> {
+    let data_root = db.data_root();
     let mut assets = Vec::new();
     let mut asset_sources = Vec::new();
     for (index, asset_id) in referenced_asset_ids(session).into_iter().enumerate() {
-        let Some(canonical) = asset::load(data_root, &asset_id)? else {
+        let Some(canonical) = asset::load(db, &asset_id)? else {
             assets.push(PackagedAsset {
                 asset_id: asset_id.clone(),
                 name: "missing".into(),
@@ -269,7 +271,8 @@ pub fn export(
 /// # Errors
 /// Returns an error when the manifest, packaged paths, or Asset conflicts are
 /// invalid.
-pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkState), String> {
+pub fn import(db: &LibraryDb, path: &Path) -> Result<(CreativeSession, WorkState), String> {
+    let data_root = db.data_root();
     if path.extension().and_then(|extension| extension.to_str()) != Some("riffra") {
         return Err("Project package must use the .riffra extension.".into());
     }
@@ -388,10 +391,10 @@ pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkSta
             &snapshot_staging_dir,
         )?;
         for (asset, staging_path) in &staged_assets {
-            import_packaged_asset(data_root, asset, staging_path)?;
+            import_packaged_asset(db, asset, staging_path)?;
         }
         for asset in &missing_assets {
-            import_missing_asset(data_root, asset)?;
+            import_missing_asset(db, asset)?;
         }
         install_instrument_snapshots(
             data_root,
@@ -409,17 +412,18 @@ pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkSta
 /// existing content differs is rejected so import never silently overwrites
 /// different production content.
 fn import_packaged_asset(
-    data_root: &Path,
+    db: &LibraryDb,
     asset: &PackagedAsset,
     staging_path: &Path,
 ) -> Result<(), String> {
+    let data_root = db.data_root();
     AssetId::from_normalized(asset.asset_id.as_str()).map_err(|_| {
         format!(
             "Project references a non-canonical AssetId: {}.",
             asset.asset_id
         )
     })?;
-    if let Some(existing) = asset::load(data_root, &asset.asset_id)? {
+    if let Some(existing) = asset::load(db, &asset.asset_id)? {
         if Path::new(&existing.content_location).is_file() {
             if !files_equal(Path::new(&existing.content_location), staging_path)? {
                 return Err(format!(
@@ -438,7 +442,7 @@ fn import_packaged_asset(
         )?;
         install_staged_asset(staging_path, &destination)?;
         if let Err(error) = asset::register_with_id(
-            data_root,
+            db,
             &asset.asset_id,
             asset.asset_kind,
             &asset.name,
@@ -454,7 +458,7 @@ fn import_packaged_asset(
         asset::unique_import_destination(data_root, &asset.name, Path::new(&asset.package_path))?;
     install_staged_asset(staging_path, &destination)?;
     if let Err(error) = asset::register_with_id(
-        data_root,
+        db,
         &asset.asset_id,
         asset.asset_kind,
         &asset.name,
@@ -467,13 +471,14 @@ fn import_packaged_asset(
     Ok(())
 }
 
-fn import_missing_asset(data_root: &Path, asset: &PackagedAsset) -> Result<(), String> {
-    if asset::load(data_root, &asset.asset_id)?.is_some() {
+fn import_missing_asset(db: &LibraryDb, asset: &PackagedAsset) -> Result<(), String> {
+    if asset::load(db, &asset.asset_id)?.is_some() {
         return Ok(());
     }
-    let location = asset::unique_import_destination_with_ext(data_root, &asset.name, "missing")?;
+    let location =
+        asset::unique_import_destination_with_ext(db.data_root(), &asset.name, "missing")?;
     asset::register_missing_with_id(
-        data_root,
+        db,
         &asset.asset_id,
         asset.asset_kind,
         &asset.name,
@@ -911,6 +916,85 @@ fn referenced_asset_kind(session: &CreativeSession, asset_id: &AssetId) -> Asset
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn open_db(path: &Path) -> LibraryDb {
+        LibraryDb::open(path).unwrap()
+    }
+
+    fn export(
+        data_root: &Path,
+        session: &CreativeSession,
+        work: &WorkState,
+        exported_at_ms: u64,
+        output: &Path,
+    ) -> Result<ProjectExport, String> {
+        super::export(&open_db(data_root), session, work, exported_at_ms, output)
+    }
+
+    fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkState), String> {
+        super::import(&open_db(data_root), path)
+    }
+
+    mod asset {
+        use super::*;
+
+        pub(super) fn register(
+            data_root: &Path,
+            kind: AssetKind,
+            name: &str,
+            content_location: &str,
+            provenance: Option<riffra_core::Provenance>,
+        ) -> Result<AssetId, String> {
+            crate::asset::register(
+                &open_db(data_root),
+                kind,
+                name,
+                content_location,
+                provenance,
+            )
+        }
+
+        pub(super) fn register_with_id(
+            data_root: &Path,
+            id: &AssetId,
+            kind: AssetKind,
+            name: &str,
+            content_location: &str,
+            provenance: Option<riffra_core::Provenance>,
+        ) -> Result<(), String> {
+            crate::asset::register_with_id(
+                &open_db(data_root),
+                id,
+                kind,
+                name,
+                content_location,
+                provenance,
+            )
+        }
+
+        pub(super) fn load(
+            data_root: &Path,
+            id: &AssetId,
+        ) -> Result<Option<riffra_core::Asset>, String> {
+            crate::asset::load(&open_db(data_root), id)
+        }
+
+        pub(super) fn resolve_content_location(
+            data_root: &Path,
+            id: &AssetId,
+        ) -> Result<Option<String>, String> {
+            crate::asset::resolve_content_location(&open_db(data_root), id)
+        }
+
+        pub(super) fn validate_new_references(
+            data_root: &Path,
+            previous: &CreativeSession,
+            candidate: &CreativeSession,
+        ) -> Result<(), String> {
+            crate::asset::validate_new_references(&open_db(data_root), previous, candidate)
+        }
+    }
+
     use crate::midi_file::parse_smf;
     use crate::test_support::{clip_id, device_id, track_id};
     use riffra_core::now_ms;
@@ -1036,13 +1120,15 @@ mod tests {
         let exported = export_session(&root, &session, 42, &output).unwrap();
         let manifest = read_manifest(Path::new(&exported.path));
         assert_eq!(manifest["assets"][0]["state"], "missing");
-        let connection = rusqlite::Connection::open(root.join("library/riffra.db")).unwrap();
-        connection.execute("DROP TABLE assets", []).unwrap();
-        connection
-            .execute("CREATE TABLE assets (id TEXT)", [])
-            .unwrap();
+        {
+            let db = LibraryDb::open(&root).unwrap();
+            let connection = db.lock().unwrap();
+            connection.execute("DROP TABLE assets", []).unwrap();
+            connection
+                .execute("CREATE TABLE assets (id TEXT)", [])
+                .unwrap();
+        }
         assert!(export_session(&root, &session, 42, &output).is_err());
-        drop(connection);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -4,6 +4,7 @@ use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{AppCore, CreativeSession};
 use riffra_engine::execution::project_session;
 use riffra_engine::{AudioSupervisor, RuntimeDriver, RuntimeReconciler};
+use riffra_host::LibraryDb;
 use riffra_host::ProjectFiles;
 use riffra_host::open_project::{Committed, ProjectCell, ProjectWriter};
 use std::path::Path;
@@ -19,6 +20,7 @@ pub(crate) struct SessionContext<'a, D: RuntimeDriver = AudioSupervisor> {
     pub(crate) runtime: &'a RuntimeReconciler<D>,
     pub(crate) storage: ProjectFiles,
     pub(crate) data_root: &'a Path,
+    pub(crate) library_db: LibraryDb,
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
     pub(crate) safe_mode: bool,
     pub(crate) publish: &'a dyn Fn(&ProjectWriter<'_>, Committed<()>) -> ArrangementMutationResult,
@@ -111,7 +113,7 @@ pub(crate) fn current_session<D: RuntimeDriver>(
 pub(crate) fn project_committed<D: RuntimeDriver>(
     canonical: riffra_core::CanonicalState,
     runtime: &RuntimeReconciler<D>,
-    data_root: &Path,
+    library_db: &LibraryDb,
     built_in_instruments: &BuiltInInstrumentCatalog,
     quarantined_plugin_paths: &[String],
     safe_mode: bool,
@@ -129,7 +131,7 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
         session_revision: canonical.session.arrangement.revision,
     };
     let projected = match project_session(
-        data_root,
+        library_db,
         built_in_instruments,
         &canonical.project_id,
         &canonical.session,

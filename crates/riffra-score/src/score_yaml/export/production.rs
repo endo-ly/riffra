@@ -1339,6 +1339,17 @@ mod tests {
     use super::*;
     use riffra_core::{CreativeSession, Track, TrackInstrument};
 
+    fn test_db() -> &'static riffra_host::LibraryDb {
+        static DB: std::sync::OnceLock<riffra_host::LibraryDb> = std::sync::OnceLock::new();
+        DB.get_or_init(|| {
+            let root = std::env::temp_dir().join(format!(
+                "riffra-score-production-db-{}",
+                uuid::Uuid::now_v7()
+            ));
+            riffra_host::LibraryDb::open(&root).unwrap()
+        })
+    }
+
     fn export<'a>(
         session: &'a CreativeSession,
         sections: Vec<super::super::SongSection>,
@@ -1346,6 +1357,7 @@ mod tests {
     ) -> Export<'a> {
         Export {
             session,
+            db: test_db(),
             data_root: std::path::Path::new("."),
             catalog: crate::test_support::empty_built_in_catalog(),
             scanner: std::path::Path::new("unused"),

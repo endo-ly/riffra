@@ -3,6 +3,7 @@
 
 use riffra_api::output::{InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin};
 use riffra_catalog::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
+use riffra_host::LibraryDb;
 use riffra_host::library::InstrumentPreferences;
 use std::collections::HashSet;
 use std::path::Path;
@@ -37,17 +38,17 @@ fn matching_category(categories: &[String], name: &str) -> Option<String> {
 
 /// Lists built-in and User Instruments, merging persisted preferences and memberships.
 pub fn list(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
 ) -> Result<Vec<InstrumentLibraryItem>, String> {
-    let all = riffra_host::library::all_instrument_preferences(data_root)?;
+    let all = riffra_host::library::all_instrument_preferences(db)?;
     let empty = InstrumentPreferences::default();
     let mut items = catalog
         .summaries()
         .into_iter()
         .map(|summary| {
             read_item_with_preferences(
-                data_root,
+                db,
                 catalog,
                 &format!("{BUILT_IN_ID_PREFIX}{}", summary.id),
                 all.get(&format!("{BUILT_IN_ID_PREFIX}{}", summary.id))
@@ -55,7 +56,7 @@ pub fn list(
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let user_store = UserInstrumentStore::new(data_root, Path::new(""));
+    let user_store = UserInstrumentStore::new(db.data_root(), Path::new(""));
     let categories = categories(catalog);
     items.extend(
         user_store
@@ -86,29 +87,29 @@ pub fn list(
 
 /// Returns one built-in or User Instrument by its common library ID.
 pub fn get(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     instrument_id: &str,
 ) -> Result<InstrumentLibraryItem, String> {
-    read_item(data_root, catalog, instrument_id)
+    read_item(db, catalog, instrument_id)
 }
 
 /// Sets the favorite flag for a catalog-backed instrument.
 pub fn set_favorite(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     instrument_id: &str,
     favorite: bool,
 ) -> Result<InstrumentLibraryItem, String> {
-    resolve_library_id(data_root, catalog, instrument_id)?;
-    riffra_host::library::set_instrument_favorite(data_root, instrument_id, favorite)?;
-    read_item(data_root, catalog, instrument_id)
+    resolve_library_id(db, catalog, instrument_id)?;
+    riffra_host::library::set_instrument_favorite(db, instrument_id, favorite)?;
+    read_item(db, catalog, instrument_id)
 }
 
 /// Files a User Instrument under a category, or restores the category its
 /// definition declares. Built-in instrument categories are fixed.
 pub fn set_category_override(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     instrument_id: &str,
     category: Option<String>,
@@ -116,7 +117,7 @@ pub fn set_category_override(
     if instrument_id.starts_with(BUILT_IN_ID_PREFIX) {
         return Err("built-in instrument categories are fixed".into());
     }
-    resolve_library_id(data_root, catalog, instrument_id)?;
+    resolve_library_id(db, catalog, instrument_id)?;
     let category = category
         .map(|category| {
             matching_category(&categories(catalog), &category).ok_or_else(|| {
@@ -124,67 +125,67 @@ pub fn set_category_override(
             })
         })
         .transpose()?;
-    riffra_host::library::set_instrument_category_override(data_root, instrument_id, category)?;
-    read_item(data_root, catalog, instrument_id)
+    riffra_host::library::set_instrument_category_override(db, instrument_id, category)?;
+    read_item(db, catalog, instrument_id)
 }
 
 /// Replaces user tags for an instrument after validating and deduplicating them.
 pub fn set_user_tags(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     instrument_id: &str,
     tags: Vec<String>,
 ) -> Result<InstrumentLibraryItem, String> {
-    resolve_library_id(data_root, catalog, instrument_id)?;
+    resolve_library_id(db, catalog, instrument_id)?;
     let tags = normalize_user_tags(tags)?;
-    riffra_host::library::set_instrument_user_tags(data_root, instrument_id, &tags)?;
-    read_item(data_root, catalog, instrument_id)
+    riffra_host::library::set_instrument_user_tags(db, instrument_id, &tags)?;
+    read_item(db, catalog, instrument_id)
 }
 
 /// Lists collections in stable case-insensitive name order.
-pub fn list_collections(data_root: &Path) -> Result<Vec<InstrumentCollection>, String> {
-    riffra_host::library::list_instrument_collections(data_root)
+pub fn list_collections(db: &LibraryDb) -> Result<Vec<InstrumentCollection>, String> {
+    riffra_host::library::list_instrument_collections(db)
 }
 
 /// Creates a collection and returns its persisted identity.
-pub fn create_collection(data_root: &Path, name: String) -> Result<InstrumentCollection, String> {
-    riffra_host::library::create_instrument_collection(data_root, name)
+pub fn create_collection(db: &LibraryDb, name: String) -> Result<InstrumentCollection, String> {
+    riffra_host::library::create_instrument_collection(db, name)
 }
 
 /// Renames an existing collection.
 pub fn rename_collection(
-    data_root: &Path,
+    db: &LibraryDb,
     id: i64,
     name: String,
 ) -> Result<InstrumentCollection, String> {
-    riffra_host::library::rename_instrument_collection(data_root, id, name)
+    riffra_host::library::rename_instrument_collection(db, id, name)
 }
 
 /// Deletes a collection and its membership rows atomically.
-pub fn delete_collection(data_root: &Path, id: i64) -> Result<(), String> {
-    riffra_host::library::delete_instrument_collection(data_root, id)
+pub fn delete_collection(db: &LibraryDb, id: i64) -> Result<(), String> {
+    riffra_host::library::delete_instrument_collection(db, id)
 }
 
 /// Adds or removes an instrument from a collection.
 pub fn set_collection_membership(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     collection_id: i64,
     instrument_id: &str,
     included: bool,
 ) -> Result<InstrumentLibraryItem, String> {
-    resolve_library_id(data_root, catalog, instrument_id)?;
+    resolve_library_id(db, catalog, instrument_id)?;
     riffra_host::library::set_instrument_collection_membership(
-        data_root,
+        db,
         collection_id,
         instrument_id,
         included,
     )?;
-    read_item(data_root, catalog, instrument_id)
+    read_item(db, catalog, instrument_id)
 }
 
 fn resolve_library_id(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     instrument_id: &str,
 ) -> Result<(), String> {
@@ -198,7 +199,7 @@ fn resolve_library_id(
         return Ok(());
     }
     if instrument_id.starts_with("user:") {
-        UserInstrumentStore::new(data_root, Path::new(""))
+        UserInstrumentStore::new(db.data_root(), Path::new(""))
             .resolve(instrument_id)
             .map(|_| ())?;
         return Ok(());
@@ -207,16 +208,16 @@ fn resolve_library_id(
 }
 
 fn read_item(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     instrument_id: &str,
 ) -> Result<InstrumentLibraryItem, String> {
-    let prefs = riffra_host::library::instrument_preferences_for(data_root, instrument_id)?;
-    read_item_with_preferences(data_root, catalog, instrument_id, &prefs)
+    let prefs = riffra_host::library::instrument_preferences_for(db, instrument_id)?;
+    read_item_with_preferences(db, catalog, instrument_id, &prefs)
 }
 
 fn read_item_with_preferences(
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     instrument_id: &str,
     prefs: &InstrumentPreferences,
@@ -246,7 +247,7 @@ fn read_item_with_preferences(
     }
     if instrument_id.starts_with("user:") {
         let instrument =
-            UserInstrumentStore::new(data_root, Path::new("")).resolve(instrument_id)?;
+            UserInstrumentStore::new(db.data_root(), Path::new("")).resolve(instrument_id)?;
         return Ok(read_user_item_with_preferences(
             instrument,
             &categories(catalog),
@@ -335,7 +336,6 @@ mod tests {
     use super::*;
     use riffra_catalog::instrument::BuiltInInstrumentCatalog;
     use riffra_core::new_instance_id;
-    use riffra_host::library::open_library as open;
     use rusqlite::params;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -360,6 +360,10 @@ mod tests {
         }
     }
 
+    fn open_db(root: &Path) -> LibraryDb {
+        LibraryDb::open(root).unwrap()
+    }
+
     fn catalog(root: &Path) -> BuiltInInstrumentCatalog {
         let definition = root.join("01-bass/definition.json");
         fs::create_dir_all(definition.parent().unwrap()).unwrap();
@@ -378,13 +382,19 @@ mod tests {
         let catalog = catalog(&root.0);
 
         // Arrange: a favorite and a collection that holds the same instrument.
-        set_favorite(&root.0, &catalog, "builtin:01-bass", true).unwrap();
-        let collection = create_collection(&root.0, "Favorites".into()).unwrap();
-        set_collection_membership(&root.0, &catalog, collection.id, "builtin:01-bass", true)
-            .unwrap();
+        set_favorite(&open_db(&root.0), &catalog, "builtin:01-bass", true).unwrap();
+        let collection = create_collection(&open_db(&root.0), "Favorites".into()).unwrap();
+        set_collection_membership(
+            &open_db(&root.0),
+            &catalog,
+            collection.id,
+            "builtin:01-bass",
+            true,
+        )
+        .unwrap();
 
         // Act
-        let listed = list(&root.0, &catalog).unwrap();
+        let listed = list(&open_db(&root.0), &catalog).unwrap();
 
         // Assert
         assert!(listed[0].favorite);
@@ -392,7 +402,7 @@ mod tests {
 
         // Act: user tags merge with the catalog without changing its metadata.
         let tagged = set_user_tags(
-            &root.0,
+            &open_db(&root.0),
             &catalog,
             "builtin:01-bass",
             vec!["Warm".into(), "warm".into()],
@@ -402,18 +412,23 @@ mod tests {
         assert_eq!(tagged.user_tags, ["Warm"]);
         assert_eq!(tagged.tags, ["Low", "Warm"]);
         assert_eq!(
-            set_category_override(&root.0, &catalog, "builtin:01-bass", Some("Bass".into()))
-                .unwrap_err(),
+            set_category_override(
+                &open_db(&root.0),
+                &catalog,
+                "builtin:01-bass",
+                Some("Bass".into())
+            )
+            .unwrap_err(),
             "built-in instrument categories are fixed"
         );
 
         // Act: deleting a collection removes its membership.
-        delete_collection(&root.0, collection.id).unwrap();
+        delete_collection(&open_db(&root.0), collection.id).unwrap();
 
         // Assert
-        assert!(list_collections(&root.0).unwrap().is_empty());
+        assert!(list_collections(&open_db(&root.0)).unwrap().is_empty());
         assert!(
-            list(&root.0, &catalog).unwrap()[0]
+            list(&open_db(&root.0), &catalog).unwrap()[0]
                 .collection_ids
                 .is_empty()
         );
@@ -423,18 +438,21 @@ mod tests {
     fn missing_catalog_rows_are_hidden_without_cleanup() {
         let root = TempRoot::new();
         let catalog = catalog(&root.0);
-        let connection = open(&root.0).unwrap();
-        connection
-            .execute(
-                "INSERT INTO instrument_preferences (instrument_id, favorite, updated_at_ms)
-                 VALUES (?1, 1, 1)",
-                params!["builtin:removed-instrument"],
-            )
-            .unwrap();
+        let db = open_db(&root.0);
+        {
+            let connection = db.lock().unwrap();
+            connection
+                .execute(
+                    "INSERT INTO instrument_preferences (instrument_id, favorite, updated_at_ms)
+                     VALUES (?1, 1, 1)",
+                    params!["builtin:removed-instrument"],
+                )
+                .unwrap();
+        }
 
-        assert_eq!(list(&root.0, &catalog).unwrap().len(), 1);
+        assert_eq!(list(&db, &catalog).unwrap().len(), 1);
 
-        let connection = open(&root.0).unwrap();
+        let connection = db.lock().unwrap();
         let persisted: i64 = connection
             .query_row(
                 "SELECT COUNT(*) FROM instrument_preferences WHERE instrument_id = ?1",
@@ -494,7 +512,7 @@ mod tests {
         )
         .unwrap();
 
-        let listed = list(&root.0, &catalog).unwrap();
+        let listed = list(&open_db(&root.0), &catalog).unwrap();
         assert_eq!(listed.len(), catalog.summaries().len() + 1);
         assert_eq!(
             listed
@@ -505,7 +523,7 @@ mod tests {
         );
         assert!(!listed.iter().any(|item| item.id == invalid_id));
         assert!(
-            get(&root.0, &catalog, &invalid_id)
+            get(&open_db(&root.0), &catalog, &invalid_id)
                 .unwrap_err()
                 .contains("unsafe relative path")
         );
@@ -520,18 +538,42 @@ mod tests {
         assert_eq!(user.recommended_range.as_ref().unwrap().max_midi, 96);
         assert_eq!(user.preview.as_ref().unwrap().tempo_bpm, 100.0);
 
-        set_favorite(&root.0, &catalog, &instrument_id, true).unwrap();
-        let unknown = set_category_override(&root.0, &catalog, &instrument_id, Some("Pad".into()));
+        set_favorite(&open_db(&root.0), &catalog, &instrument_id, true).unwrap();
+        let unknown = set_category_override(
+            &open_db(&root.0),
+            &catalog,
+            &instrument_id,
+            Some("Pad".into()),
+        );
         assert_eq!(
             unknown.unwrap_err(),
             "instrument category 'Pad' is not a library category"
         );
-        set_category_override(&root.0, &catalog, &instrument_id, Some(" bass ".into())).unwrap();
-        set_user_tags(&root.0, &catalog, &instrument_id, vec!["Cool".into()]).unwrap();
-        let collection = create_collection(&root.0, "My Instruments".into()).unwrap();
-        set_collection_membership(&root.0, &catalog, collection.id, &instrument_id, true).unwrap();
+        set_category_override(
+            &open_db(&root.0),
+            &catalog,
+            &instrument_id,
+            Some(" bass ".into()),
+        )
+        .unwrap();
+        set_user_tags(
+            &open_db(&root.0),
+            &catalog,
+            &instrument_id,
+            vec!["Cool".into()],
+        )
+        .unwrap();
+        let collection = create_collection(&open_db(&root.0), "My Instruments".into()).unwrap();
+        set_collection_membership(
+            &open_db(&root.0),
+            &catalog,
+            collection.id,
+            &instrument_id,
+            true,
+        )
+        .unwrap();
 
-        let user = list(&root.0, &catalog)
+        let user = list(&open_db(&root.0), &catalog)
             .unwrap()
             .into_iter()
             .find(|item| item.id == instrument_id)
@@ -542,7 +584,8 @@ mod tests {
         assert_eq!(user.collection_ids, [collection.id]);
         assert_eq!(user.tags, ["warm", "Cool"]);
 
-        let restored = set_category_override(&root.0, &catalog, &instrument_id, None).unwrap();
+        let restored =
+            set_category_override(&open_db(&root.0), &catalog, &instrument_id, None).unwrap();
         assert_eq!(restored.category, "Other");
     }
 

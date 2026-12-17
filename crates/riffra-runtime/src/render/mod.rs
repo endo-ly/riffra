@@ -6,6 +6,7 @@ use riffra_api::params::{CaptureTarget, RenderOptions, RenderRange};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{AssetId, CreativeSession, TrackId, WorkState};
 use riffra_engine::execution::{ExecutionGraph, project_graph, resolve};
+use riffra_host::LibraryDb;
 use std::{
     collections::BTreeSet,
     fs,
@@ -101,7 +102,7 @@ struct RenderRequirements<'a> {
 
 /// Immutable inputs captured for one timeline render job.
 pub(crate) struct TimelineRenderContext<'a> {
-    pub(crate) data_root: &'a Path,
+    pub(crate) library_db: LibraryDb,
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
     pub(crate) session: &'a CreativeSession,
     pub(crate) work: &'a WorkState,
@@ -124,6 +125,7 @@ pub(crate) struct StemSelection {
 pub(crate) struct StemRenderContext<'a> {
     /// Host data root where WAVs and Assets are stored.
     pub(crate) data_root: &'a Path,
+    pub(crate) library_db: LibraryDb,
     /// Instrument resources used to prepare each execution graph.
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
     /// Canonical session snapshot rendered by the job.
@@ -158,7 +160,7 @@ pub(crate) struct PendingRenderCapture {
 
 /// Immutable inputs for a single multi-output capture job.
 pub(crate) struct CaptureRenderContext<'a> {
-    pub(crate) data_root: &'a Path,
+    pub(crate) library_db: LibraryDb,
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
     pub(crate) session: &'a CreativeSession,
     pub(crate) work: &'a WorkState,
@@ -176,7 +178,7 @@ pub(crate) struct PendingRenderTimeline {
 
 /// Holds generated files and Asset registrations until the owning job completes.
 pub(crate) struct PendingRenderOutput {
-    data_root: PathBuf,
+    library_db: LibraryDb,
     directory: PathBuf,
     registrations: Vec<(AssetId, PathBuf)>,
     external_files: Vec<PathBuf>,
@@ -209,7 +211,7 @@ impl Drop for PendingRenderOutput {
         let mut registrations_removed = true;
         for (id, path) in &self.registrations {
             if let Err(error) = riffra_host::discard_output_registration(
-                &self.data_root,
+                &self.library_db,
                 id,
                 &path.to_string_lossy(),
             ) {
@@ -312,7 +314,7 @@ fn render_timeline_pending(
     cancelled: Option<&AtomicBool>,
 ) -> Result<PendingRenderTimeline, String> {
     let TimelineRenderContext {
-        data_root,
+        library_db,
         built_in_instruments,
         session,
         work,
@@ -327,7 +329,7 @@ fn render_timeline_pending(
         .map(history::validate_output_file_path)
         .transpose()?;
     let plan = build_render_plan(
-        data_root,
+        &library_db,
         built_in_instruments,
         session,
         work,
@@ -343,7 +345,7 @@ fn render_timeline_pending(
         .and_then(|()| fs::create_dir(directory))
         .map_err(|error| format!("render output folder could not be created: {error}"))?;
     let mut pending = PendingRenderOutput {
-        data_root: data_root.to_owned(),
+        library_db: library_db.clone(),
         directory: directory.to_owned(),
         registrations: Vec::new(),
         external_files: Vec::new(),
@@ -418,7 +420,7 @@ fn render_timeline_pending(
         // Piano-roll MIDI may be canonical session data without a backing Asset.
         // Register the WAV without inventing a false source relationship.
         riffra_host::register(
-            data_root,
+            &library_db,
             riffra_core::AssetKind::Audio,
             "Timeline render",
             &plan.output_path.to_string_lossy(),
@@ -426,7 +428,7 @@ fn render_timeline_pending(
         )?
     } else {
         riffra_host::register_derived(
-            data_root,
+            &library_db,
             &plan.source_ids,
             riffra_core::AssetKind::Audio,
             "Timeline render",
@@ -758,7 +760,7 @@ fn render_capture_pending(
     mut progress: impl FnMut(f32, String),
 ) -> Result<PendingRenderCapture, String> {
     let CaptureRenderContext {
-        data_root,
+        library_db,
         built_in_instruments,
         session,
         work,
@@ -790,7 +792,7 @@ fn render_capture_pending(
         output_path: None,
     };
     let plan = build_render_plan_with_required(
-        data_root,
+        &library_db,
         built_in_instruments,
         session,
         work,
@@ -811,7 +813,7 @@ fn render_capture_pending(
         .and_then(|()| fs::create_dir(&directory))
         .map_err(|error| format!("render output folder could not be created: {error}"))?;
     let mut pending = PendingRenderOutput {
-        data_root: data_root.to_owned(),
+        library_db: library_db.clone(),
         directory: directory.clone(),
         registrations: Vec::new(),
         external_files: Vec::new(),
@@ -917,7 +919,7 @@ fn render_capture_pending(
         ]);
         let asset_id = if plan.source_ids.is_empty() {
             riffra_host::register(
-                data_root,
+                &library_db,
                 riffra_core::AssetKind::Audio,
                 &format!("{name} capture"),
                 &path.to_string_lossy(),
@@ -925,7 +927,7 @@ fn render_capture_pending(
             )?
         } else {
             riffra_host::register_derived(
-                data_root,
+                &library_db,
                 &plan.source_ids,
                 riffra_core::AssetKind::Audio,
                 &format!("{name} capture"),
@@ -1044,6 +1046,7 @@ fn render_stems_pending(
 ) -> Result<PendingRenderStems, String> {
     let StemRenderContext {
         data_root,
+        library_db,
         built_in_instruments,
         session,
         work,
@@ -1092,7 +1095,7 @@ fn render_stems_pending(
         .and_then(|()| fs::create_dir(&directory))
         .map_err(|error| format!("render output folder could not be created: {error}"))?;
     let mut pending = PendingRenderOutput {
-        data_root: data_root.to_owned(),
+        library_db: library_db.clone(),
         directory: directory.clone(),
         registrations: Vec::with_capacity(selected_tracks.len()),
         external_files: Vec::new(),
@@ -1114,7 +1117,7 @@ fn render_stems_pending(
         output_path: None,
     };
     let plan = build_render_plan_with_required(
-        data_root,
+        &library_db,
         built_in_instruments,
         session,
         &render_work,
@@ -1272,7 +1275,7 @@ fn render_stems_pending(
         }
         let asset_id = if source_ids.is_empty() {
             riffra_host::register(
-                data_root,
+                &library_db,
                 riffra_core::AssetKind::Audio,
                 &format!("{} stem", track.name),
                 &output_path.to_string_lossy(),
@@ -1280,7 +1283,7 @@ fn render_stems_pending(
             )?
         } else {
             riffra_host::register_derived(
-                data_root,
+                &library_db,
                 &source_ids,
                 riffra_core::AssetKind::Audio,
                 &format!("{} stem", track.name),
@@ -1398,7 +1401,7 @@ fn stem_source_ids(
 }
 
 fn build_render_plan(
-    data_root: &Path,
+    library_db: &LibraryDb,
     built_in_instruments: &BuiltInInstrumentCatalog,
     session: &CreativeSession,
     work: &WorkState,
@@ -1407,7 +1410,7 @@ fn build_render_plan(
     shared_conditions: Option<&SharedRenderConditions>,
 ) -> Result<RenderPlan, String> {
     build_render_plan_with_required(
-        data_root,
+        library_db,
         built_in_instruments,
         session,
         work,
@@ -1422,7 +1425,7 @@ fn build_render_plan(
 }
 
 fn build_render_plan_with_required(
-    data_root: &Path,
+    library_db: &LibraryDb,
     built_in_instruments: &BuiltInInstrumentCatalog,
     session: &CreativeSession,
     work: &WorkState,
@@ -1430,6 +1433,7 @@ fn build_render_plan_with_required(
     options: &RenderOptions,
     requirements: RenderRequirements<'_>,
 ) -> Result<RenderPlan, String> {
+    let data_root = library_db.data_root();
     let RenderRequirements {
         tracks: required_tracks,
         allow_silent,
@@ -1542,13 +1546,13 @@ fn build_render_plan_with_required(
         .into_iter()
         .collect::<Vec<_>>();
     for asset_id in &source_ids {
-        if riffra_host::load(data_root, asset_id)?.is_none() {
+        if riffra_host::load(library_db, asset_id)?.is_none() {
             return Err(format!(
                 "Offline Render source asset is not registered: {asset_id}"
             ));
         }
     }
-    let resources = resolve(data_root, built_in_instruments, &render_session)?;
+    let resources = resolve(library_db, built_in_instruments, &render_session)?;
     let (mut graph, diagnostics) = project_graph(&render_session, &render_work, &resources);
     graph.mixdown.plugin_warm_up_seconds = pacing.plugin_warm_up_seconds;
     let dependency_warnings =
@@ -1874,6 +1878,10 @@ pub(super) mod tests {
         AudioClip, EffectDevice, MidiClip, TimelineLoopRange, TimelineTick, Track, TrackInstrument,
     };
 
+    fn test_db(root: &Path) -> LibraryDb {
+        LibraryDb::open(root).unwrap()
+    }
+
     impl OfflineRenderRequest {
         pub(crate) fn destination(&self) -> &Path {
             match &self.output {
@@ -1938,7 +1946,7 @@ pub(super) mod tests {
         options: RenderOptions,
     ) -> TimelineRenderContext<'a> {
         TimelineRenderContext {
-            data_root,
+            library_db: test_db(data_root),
             built_in_instruments,
             session,
             work,
@@ -2025,7 +2033,7 @@ pub(super) mod tests {
         let mut calls = 0;
         let pending = render_capture_pending(
             CaptureRenderContext {
-                data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
                 work: &work,
@@ -2055,7 +2063,7 @@ pub(super) mod tests {
         assert_eq!(pending.result.source_sequence, 42);
         assert_eq!(pending.result.captures.len(), 2);
         assert_eq!(pending.result.frames, 128);
-        let entries = history::list_renders(&root).unwrap();
+        let entries = history::list_renders(&test_db(&root)).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].kind, riffra_api::output::RenderKind::Capture);
         assert_eq!(entries[0].file_count, 2);
@@ -2095,12 +2103,12 @@ pub(super) mod tests {
         assert!(directory.is_dir());
         assert!(
             ids.iter()
-                .all(|id| riffra_host::load(&root, id).unwrap().is_some())
+                .all(|id| riffra_host::load(&test_db(&root), id).unwrap().is_some())
         );
-        let store = riffra_host::ProjectStore::new(&root);
+        let store = riffra_host::ProjectStore::new(test_db(&root));
         let project = store.initialize().unwrap();
         let deleted = history::delete_render(
-            &root,
+            &test_db(&root),
             &store,
             &project.project_id,
             &project.loaded.head,
@@ -2112,11 +2120,11 @@ pub(super) mod tests {
         assert!(!directory.exists());
         assert!(
             ids.iter()
-                .all(|id| riffra_host::load(&root, id).unwrap().is_none())
+                .all(|id| riffra_host::load(&test_db(&root), id).unwrap().is_none())
         );
         let failure = render_capture_pending(
             CaptureRenderContext {
-                data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
                 work: &work,
@@ -2153,13 +2161,13 @@ pub(super) mod tests {
         assert!(failure.is_err());
         assert_eq!(fs::read_dir(root.join("renders")).unwrap().count(), 0);
         assert!(
-            crate::library::search(&root, "Instrument capture")
+            crate::library::search(&test_db(&root), "Instrument capture")
                 .unwrap()
                 .is_empty()
         );
         let silent = render_capture_pending(
             CaptureRenderContext {
-                data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
                 work: &work,
@@ -2186,6 +2194,8 @@ pub(super) mod tests {
         .unwrap();
         assert_eq!(silent.result.captures.len(), 1);
         drop(silent);
+        drop(project);
+        drop(store);
         assert_eq!(fs::read_dir(root.join("renders")).unwrap().count(), 0);
         fs::remove_dir_all(root).unwrap();
     }
@@ -2318,6 +2328,7 @@ pub(super) mod tests {
         let mut pending_stems = render_stems_pending(
             StemRenderContext {
                 data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
                 work: &WorkState::for_song(&session),
@@ -2349,6 +2360,7 @@ pub(super) mod tests {
                 .any(|item| item == warning)
         );
         pending_stems.output.commit();
+        drop(pending_stems);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2402,7 +2414,7 @@ pub(super) mod tests {
 
         // Act
         let plan = build_render_plan(
-            &root,
+            &test_db(&root),
             empty_catalog(),
             &session,
             &work,
@@ -2433,7 +2445,7 @@ pub(super) mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, wav(sample_rate, frames)).unwrap();
         riffra_host::register(
-            root,
+            &test_db(root),
             riffra_core::AssetKind::Audio,
             name,
             &path.to_string_lossy(),
@@ -2520,6 +2532,7 @@ pub(super) mod tests {
         let mut pending = render_stems_pending(
             StemRenderContext {
                 data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
                 work: &work,
@@ -2546,6 +2559,7 @@ pub(super) mod tests {
 
         assert_eq!(pending.result.stems.len(), 1);
         pending.output.commit();
+        drop(pending);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2664,6 +2678,7 @@ pub(super) mod tests {
         let pending = render_stems_pending(
             StemRenderContext {
                 data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
                 work: &work,
@@ -2746,7 +2761,9 @@ pub(super) mod tests {
             assert_eq!(metadata.channels, 2);
             assert_eq!(metadata.sample_rate, pending.result.sample_rate);
             assert_eq!(metadata.frame_count, pending.result.frames);
-            let registered = riffra_host::load(&root, &stem.asset_id).unwrap().unwrap();
+            let registered = riffra_host::load(&test_db(&root), &stem.asset_id)
+                .unwrap()
+                .unwrap();
             assert_eq!(registered.content_location, stem.path);
         }
         let manifest: serde_json::Value = serde_json::from_slice(
@@ -2809,7 +2826,7 @@ pub(super) mod tests {
         assert!(
             asset_ids
                 .iter()
-                .all(|id| riffra_host::load(&root, id).unwrap().is_none())
+                .all(|id| riffra_host::load(&test_db(&root), id).unwrap().is_none())
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -2868,7 +2885,7 @@ pub(super) mod tests {
         fs::create_dir_all(audio_source_path.parent().unwrap()).unwrap();
         fs::write(&audio_source_path, tone_wav(44_100, 33_075)).unwrap();
         let audio_asset = riffra_host::register(
-            &root,
+            &test_db(&root),
             riffra_core::AssetKind::Audio,
             "Audio source",
             &audio_source_path.to_string_lossy(),
@@ -3032,6 +3049,7 @@ pub(super) mod tests {
             &worker,
             StemRenderContext {
                 data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: &catalog,
                 session: &session,
                 work: &WorkState::for_song(&session),
@@ -3170,7 +3188,7 @@ pub(super) mod tests {
         let capture = render_capture_with_cancellation(
             &worker,
             CaptureRenderContext {
-                data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: &catalog,
                 session: &session,
                 work: &WorkState::for_song(&session),
@@ -3261,6 +3279,7 @@ pub(super) mod tests {
         let result = render_stems_pending(
             StemRenderContext {
                 data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
                 work: &WorkState::for_song(&session),
@@ -3294,7 +3313,7 @@ pub(super) mod tests {
         assert_eq!(calls, 1);
         assert_eq!(fs::read_dir(root.join("renders")).unwrap().count(), 0);
         assert!(
-            crate::library::search(&root, "Instrument stem")
+            crate::library::search(&test_db(&root), "Instrument stem")
                 .unwrap()
                 .is_empty()
         );
@@ -3345,6 +3364,7 @@ pub(super) mod tests {
         let result = render_stems_pending(
             StemRenderContext {
                 data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
                 work: &WorkState::for_song(&session),
@@ -3361,7 +3381,7 @@ pub(super) mod tests {
                 }
                 {
                     riffra_host::discard_output_registration(
-                        &root,
+                        &test_db(&root),
                         &second_asset,
                         &second_source_path.to_string_lossy(),
                     )
@@ -3378,15 +3398,23 @@ pub(super) mod tests {
             Err(error) if error == format!("Source asset is not registered: {second_asset}")
         ));
         assert_eq!(fs::read_dir(root.join("renders")).unwrap().count(), 0);
-        assert!(riffra_host::load(&root, &first_asset).unwrap().is_some());
-        assert!(riffra_host::load(&root, &second_asset).unwrap().is_none());
         assert!(
-            crate::library::search(&root, "First stem")
+            riffra_host::load(&test_db(&root), &first_asset)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            riffra_host::load(&test_db(&root), &second_asset)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            crate::library::search(&test_db(&root), "First stem")
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            crate::library::search(&root, "Second stem")
+            crate::library::search(&test_db(&root), "Second stem")
                 .unwrap()
                 .is_empty()
         );
@@ -3405,7 +3433,7 @@ pub(super) mod tests {
         let output_path = directory.join("stem.wav");
         fs::write(&output_path, wav(48_000, 128)).unwrap();
         let output_asset = riffra_host::register_derived(
-            &root,
+            &test_db(&root),
             &[source_asset],
             riffra_core::AssetKind::Audio,
             "Instrument stem",
@@ -3417,7 +3445,7 @@ pub(super) mod tests {
         let dependent_path = root.join("renders").join("dependent.wav");
         fs::write(&dependent_path, wav(48_000, 128)).unwrap();
         let dependent_asset = riffra_host::register_derived(
-            &root,
+            &test_db(&root),
             std::slice::from_ref(&output_asset),
             riffra_core::AssetKind::Audio,
             "Dependent render",
@@ -3427,7 +3455,7 @@ pub(super) mod tests {
         )
         .unwrap();
         let pending = PendingRenderOutput {
-            data_root: root.clone(),
+            library_db: test_db(&root),
             directory: directory.clone(),
             registrations: vec![(output_asset.clone(), output_path.clone())],
             external_files: Vec::new(),
@@ -3438,9 +3466,13 @@ pub(super) mod tests {
 
         assert!(directory.exists());
         assert!(output_path.exists());
-        assert!(riffra_host::load(&root, &output_asset).unwrap().is_some());
         assert!(
-            riffra_host::load(&root, &dependent_asset)
+            riffra_host::load(&test_db(&root), &output_asset)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            riffra_host::load(&test_db(&root), &dependent_asset)
                 .unwrap()
                 .is_some()
         );
@@ -3649,7 +3681,7 @@ pub(super) mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let history = super::history::list_renders(&root).unwrap();
+        let history = super::history::list_renders(&test_db(&root)).unwrap();
         let entry = history
             .iter()
             .find(|entry| entry.render_id == render_id)
@@ -3665,7 +3697,7 @@ pub(super) mod tests {
         let root = std::env::temp_dir().join("riffra-midi-render-plan");
         let catalog = empty_catalog();
         let plan = build_render_plan(
-            &root,
+            &test_db(&root),
             catalog,
             &session_with_clips(),
             &WorkState::for_song(&session_with_clips()),
@@ -3740,7 +3772,7 @@ pub(super) mod tests {
         });
         let plan = |options: RenderOptions| {
             build_render_plan(
-                &root,
+                &test_db(&root),
                 empty_catalog(),
                 &session,
                 &WorkState::for_song(&session),
@@ -3828,7 +3860,7 @@ pub(super) mod tests {
             });
         let catalog = empty_catalog();
         let plan = build_render_plan(
-            &root,
+            &test_db(&root),
             catalog,
             &session,
             &WorkState::for_song(&session),
@@ -4009,7 +4041,7 @@ pub(super) mod tests {
         assert!(!cancelled_internal.exists());
         assert!(!cancelled_output.exists());
         assert!(
-            riffra_host::load(&root, &cancelled_asset)
+            riffra_host::load(&test_db(&root), &cancelled_asset)
                 .unwrap()
                 .is_none()
         );
@@ -4073,6 +4105,7 @@ pub(super) mod tests {
         let mut stems = render_stems_pending(
             StemRenderContext {
                 data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: catalog,
                 session: &session,
                 work: &WorkState::for_song(&session),
@@ -4094,7 +4127,7 @@ pub(super) mod tests {
         )
         .unwrap();
         assert_eq!(
-            PathBuf::from(stems.result.exported_directory.unwrap())
+            PathBuf::from(stems.result.exported_directory.as_ref().unwrap())
                 .canonicalize()
                 .unwrap(),
             stem_directory.canonicalize().unwrap()
@@ -4127,6 +4160,7 @@ pub(super) mod tests {
         let failed = render_stems_pending(
             StemRenderContext {
                 data_root: &root,
+                library_db: test_db(&root),
                 built_in_instruments: catalog,
                 session: &multi,
                 work: &WorkState::for_song(&multi),
@@ -4152,15 +4186,16 @@ pub(super) mod tests {
                 .starts_with("render-5-")
         }));
         assert!(
-            crate::library::search(&root, "First vocal stem")
+            crate::library::search(&test_db(&root), "First vocal stem")
                 .unwrap()
                 .is_empty()
         );
         assert!(
-            crate::library::search(&root, "Second vocal stem")
+            crate::library::search(&test_db(&root), "Second vocal stem")
                 .unwrap()
                 .is_empty()
         );
+        drop(stems);
         fs::remove_dir_all(root).unwrap();
     }
 }

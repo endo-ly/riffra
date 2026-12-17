@@ -9,7 +9,7 @@ use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
 use riffra_core::application::{ApplicationMutation, CreatedEntityIds};
 use riffra_core::ports::ProjectStorage;
 use riffra_core::{ApplicationError, AssetId, CommitSource, CreativeSession, Origin};
-use riffra_host::{DataRootLease, ProjectStore};
+use riffra_host::{DataRootLease, LibraryDb, ProjectStore};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -319,7 +319,8 @@ impl HostDispatcher<'static> {
             .map_err(|error| format!("data root could not be opened: {error}"))?;
         let built_in_instruments =
             Arc::new(BuiltInInstrumentCatalog::load(built_in_instruments_root)?);
-        let project_store = ProjectStore::new(&data_root);
+        let library_db = LibraryDb::open(&data_root)?;
+        let project_store = ProjectStore::new(library_db);
         let initialized = project_store
             .initialize()
             .map_err(|error| error.to_string())?;
@@ -520,9 +521,13 @@ impl<'a> HostDispatcher<'a> {
             .map_err(DispatchError::CommandFailed)
     }
 
+    fn library(&self) -> &LibraryDb {
+        self.project_store.as_ref().library()
+    }
+
     fn publish_standalone<T>(&self, committed: riffra_host::open_project::Committed<T>) {
         crate::library::index::refresh(
-            &self.data_root,
+            self.library(),
             &committed.snapshot.canonical.project_id,
             &committed.snapshot.canonical.session,
             &committed.snapshot.canonical.work,
@@ -953,7 +958,8 @@ mod tests {
         let built_in_instruments = std::sync::Arc::new(
             riffra_catalog::instrument::BuiltInInstrumentCatalog::load(built_in_root).unwrap(),
         );
-        let project_store = riffra_host::ProjectStore::new(&root);
+        let project_store =
+            riffra_host::ProjectStore::new(riffra_host::LibraryDb::open(&root).unwrap());
         let initialized = project_store.initialize().unwrap();
         let project = riffra_host::open_project::ProjectCell::new(
             riffra_host::open_project::OpenProject::initialized(initialized),

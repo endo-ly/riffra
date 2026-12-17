@@ -9,6 +9,7 @@ use crate::score_yaml::export::{PluginStateWriteError, write_plugin_state_file};
 use riffra_api::output::{ScoreAudioWritten, ScoreFileWritten};
 use riffra_api::params::{ScoreWriteAudioParams, ScoreWritePluginStateParams};
 use riffra_core::CreativeSession;
+use riffra_host::LibraryDb;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -29,9 +30,10 @@ const AUDIO_EXTENSION: &str = "wav";
 /// a catalog identifier, or the file cannot be written.
 pub fn write_plugin_state(
     session: &CreativeSession,
-    data_root: &Path,
+    db: &LibraryDb,
     params: &ScoreWritePluginStateParams,
 ) -> Result<ScoreFileWritten, SongFileError> {
+    let data_root = db.data_root();
     let file = song_file(session, &params.path, STATE_EXTENSION)?;
     let device = session
         .arrangement
@@ -58,7 +60,7 @@ pub fn write_plugin_state(
 /// missing, or the file cannot be written.
 pub fn write_audio(
     session: &CreativeSession,
-    data_root: &Path,
+    db: &LibraryDb,
     params: &ScoreWriteAudioParams,
 ) -> Result<ScoreAudioWritten, SongFileError> {
     let file = song_file(session, &params.path, AUDIO_EXTENSION)?;
@@ -70,7 +72,7 @@ pub fn write_audio(
         .ok_or_else(|| SongFileError::Clip {
             clip_id: params.clip_id.to_string(),
         })?;
-    let source = riffra_host::resolve_content_location(data_root, &clip.asset_id)
+    let source = riffra_host::resolve_content_location(db, &clip.asset_id)
         .map_err(|error| {
             SongFileError::Read(format!(
                 "the clip \"{}\" could not be resolved: {error}",

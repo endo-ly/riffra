@@ -18,6 +18,7 @@ use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     CreativeSession, DeviceId, MidiClip, PanLaw, Track, TrackId, TrackInstrument, TrackKind,
 };
+use riffra_host::LibraryDb;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -174,6 +175,7 @@ pub(super) struct KitMember {
 
 pub(super) struct Export<'a> {
     pub(super) session: &'a CreativeSession,
+    pub(super) db: &'a LibraryDb,
     pub(super) data_root: &'a Path,
     pub(super) catalog: &'a BuiltInInstrumentCatalog,
     pub(super) scanner: &'a Path,
@@ -246,10 +248,11 @@ impl ExportPlan {
 pub fn plan(
     session: &CreativeSession,
     path: &Path,
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     scanner: &Path,
 ) -> Result<ExportPlan, ExportError> {
+    let data_root = db.data_root();
     if path.exists() {
         return Err(ExportError::new(format!(
             "the destination already exists: {}",
@@ -265,6 +268,7 @@ pub fn plan(
     let (tracks, mut used) = resolve_tracks(session, &mut omissions);
     let mut export = Export {
         session,
+        db,
         data_root,
         catalog,
         scanner,
@@ -969,6 +973,17 @@ pub(super) fn instrument_of(track: &Track) -> Option<&TrackInstrument> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plan(
+        session: &CreativeSession,
+        path: &Path,
+        data_root: &Path,
+        catalog: &BuiltInInstrumentCatalog,
+        scanner: &Path,
+    ) -> Result<ExportPlan, ExportError> {
+        let db = riffra_host::LibraryDb::open(data_root).unwrap();
+        super::plan(session, path, &db, catalog, scanner)
+    }
     use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use riffra_core::{
         CreativeSession, InstrumentControlEventKind, MidiClip, MidiNote, MixBusKind, TimelineTick,
@@ -2817,8 +2832,9 @@ mix:
         );
         let destination = root.join("song");
         let plan = plan(&session, &destination, &root, catalog, Path::new("unused")).expect("plan");
+        let db = riffra_host::LibraryDb::open(&root).unwrap();
         let location = riffra_host::resolve_content_location(
-            &root,
+            &db,
             &session.arrangement.audio_clips[0].asset_id,
         )
         .unwrap()

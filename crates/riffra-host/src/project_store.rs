@@ -1,4 +1,5 @@
 use crate::atomic_io::write_atomic;
+use crate::library_db::LibraryDb;
 use crate::{ProjectFiles, ProjectLoadError};
 use riffra_core::{CommitSource, CreativeSession, LoadedProject, Origin, WorkState};
 use serde::{Deserialize, Serialize};
@@ -49,15 +50,24 @@ pub struct ProjectInitialization {
 pub struct ProjectStore {
     data_root: PathBuf,
     projects_dir: PathBuf,
+    library: LibraryDb,
 }
 
 impl ProjectStore {
-    /// Creates a ProjectStore for one DataRoot.
-    pub fn new(data_root: &Path) -> Self {
+    /// Creates a ProjectStore for the DataRoot of `library`.
+    pub fn new(library: LibraryDb) -> Self {
+        let data_root = library.data_root().to_path_buf();
+        let projects_dir = data_root.join(PROJECTS_DIRECTORY);
         Self {
-            data_root: data_root.to_path_buf(),
-            projects_dir: data_root.join(PROJECTS_DIRECTORY),
+            data_root,
+            projects_dir,
+            library,
         }
+    }
+
+    /// Returns the Library database shared by this store's Projects.
+    pub fn library(&self) -> &LibraryDb {
+        &self.library
     }
 
     /// Creates the new layout or opens the last active Project.
@@ -157,14 +167,11 @@ impl ProjectStore {
     ) -> io::Result<ProjectSummary> {
         let project_id = new_project_id();
         let storage = self.project_files(&project_id).map_err(invalid_data)?;
-        let result = crate::asset::validate_new_references(
-            &self.data_root,
-            &CreativeSession::new(0),
-            session,
-        )
-        .map_err(invalid_data)
-        .and_then(|()| storage.create(source, session, work))
-        .and_then(|()| storage.summary());
+        let result =
+            crate::asset::validate_new_references(&self.library, &CreativeSession::new(0), session)
+                .map_err(invalid_data)
+                .and_then(|()| storage.create(source, session, work))
+                .and_then(|()| storage.summary());
         if result.is_err() {
             let directory = self.projects_dir.join(&project_id);
             if directory.exists() {
@@ -208,7 +215,11 @@ impl ProjectStore {
     /// revisions it loaded refer to.
     pub fn project_files(&self, project_id: &str) -> io::Result<ProjectFiles> {
         validate_project_id(project_id).map_err(invalid_data)?;
-        Ok(ProjectFiles::new(&self.data_root, project_id))
+        Ok(ProjectFiles::new(
+            &self.data_root,
+            project_id,
+            self.library.clone(),
+        ))
     }
 
     fn project_directories(&self) -> io::Result<Vec<String>> {
@@ -332,7 +343,7 @@ mod tests {
     #[test]
     fn initializes_lists_and_restores_the_active_project() {
         let root = root("active");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let first_id = store.initialize().unwrap().project_id;
         assert!(root.join("renders").is_dir());
         assert!(!root.join("exports").exists());
@@ -372,7 +383,7 @@ mod tests {
         store.write_workspace(&second.project_id).unwrap();
         drop(store);
 
-        let reopened = ProjectStore::new(&root);
+        let reopened = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         assert_eq!(reopened.initialize().unwrap().project_id, second.project_id);
         let restored = reopened
             .project_files(&second.project_id)
@@ -411,11 +422,11 @@ mod tests {
     #[test]
     fn rejects_a_malformed_workspace_without_changing_existing_projects() {
         let root = root("malformed-workspace");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let project_id = store.initialize().unwrap().project_id;
         fs::write(root.join(WORKSPACE_FILE), b"not-json").unwrap();
 
-        let reopened = ProjectStore::new(&root);
+        let reopened = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let error = reopened.initialize().unwrap_err();
 
         assert_eq!(error.0.kind(), io::ErrorKind::InvalidData);
@@ -432,7 +443,7 @@ mod tests {
     #[test]
     fn rejects_a_workspace_that_points_to_a_missing_project() {
         let root = root("missing-workspace-project");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         store.initialize().unwrap();
         let payload = serde_json::json!({
             "activeProjectId": "01900000-0000-7000-8000-000000000099"
@@ -443,7 +454,7 @@ mod tests {
         )
         .unwrap();
 
-        let reopened = ProjectStore::new(&root);
+        let reopened = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let error = reopened.initialize().unwrap_err();
 
         assert_eq!(error.0.kind(), io::ErrorKind::NotFound);
@@ -454,7 +465,7 @@ mod tests {
     #[test]
     fn keeps_an_unreadable_project_in_the_listing() {
         let root = root("unreadable");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         store.initialize().unwrap();
         let broken = store.create(Some("Broken".into()), &source()).unwrap();
         break_project(&root.join(PROJECTS_DIRECTORY).join(&broken.project_id));
@@ -474,7 +485,7 @@ mod tests {
     fn deletes_any_project_except_the_active_one() {
         // Arrange
         let root = root("delete");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let active = store.initialize().unwrap().project_id;
         let broken = store.create(Some("Broken".into()), &source()).unwrap();
         break_project(&root.join(PROJECTS_DIRECTORY).join(&broken.project_id));
@@ -518,14 +529,14 @@ mod tests {
     fn opens_a_new_project_when_the_active_project_is_unreadable() {
         // Arrange
         let root = root("unreadable-active");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let unreadable_id = store.initialize().unwrap().project_id;
         let unreadable_dir = root.join(PROJECTS_DIRECTORY).join(&unreadable_id);
         break_project(&unreadable_dir);
         let before = directory_snapshot(&unreadable_dir);
 
         // Act
-        let reopened = ProjectStore::new(&root);
+        let reopened = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let initialized = reopened.initialize().unwrap();
 
         // Assert

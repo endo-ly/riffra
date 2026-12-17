@@ -121,6 +121,7 @@ impl HostState {
             runtime: self.runtime.as_ref(),
             storage,
             data_root: &self.data_root,
+            library_db: self.library_db.clone(),
             built_in_instruments: self.built_in_instruments.as_ref(),
             safe_mode: self.safe_mode,
             publish,
@@ -717,7 +718,7 @@ impl HostState {
                     context::project_committed(
                         current.clone(),
                         self.runtime.as_ref(),
-                        &self.data_root,
+                        &self.library_db,
                         self.built_in_instruments.as_ref(),
                         &self.audio.quarantined_plugin_paths(),
                         self.safe_mode,
@@ -938,7 +939,7 @@ impl HostState {
                     crate::asset::application::preview_asset(
                         &AssetPreviewContext {
                             audio: &self.audio,
-                            data_root: &self.data_root,
+                            library_db: &self.library_db,
                             safe_mode: false,
                         },
                         asset_id,
@@ -1325,7 +1326,7 @@ impl HostState {
             }
 
             RuntimeCommand::MissingList(_) => ControlOutput::Missing(
-                missing::collect_missing(&self.data_root, &current.session)
+                missing::collect_missing(&self.library_db, &current.session)
                     .map_err(command_error)?,
             ),
 
@@ -1476,13 +1477,13 @@ impl HostState {
                     .map_err(command_error)?,
             ),
             RuntimeCommand::RenderList(_) => ControlOutput::RenderList(
-                render::list_renders(&self.data_root).map_err(command_error)?,
+                render::list_renders(&self.library_db).map_err(command_error)?,
             ),
             RuntimeCommand::RenderDelete(params) => {
                 let _render_access = self.jobs.lock_render_access().map_err(command_error)?;
                 ControlOutput::RenderDelete(
                     render::delete_render(
-                        &self.data_root,
+                        &self.library_db,
                         &self.project_store,
                         &current.project_id,
                         &current.session,
@@ -1518,7 +1519,7 @@ impl HostState {
                         ProtocolError::new(ErrorCode::InvalidRequest, error.to_string())
                     })?;
                     PathBuf::from(
-                        riffra_host::resolve_content_location(&self.data_root, &id)
+                        riffra_host::resolve_content_location(&self.library_db, &id)
                             .map_err(command_error)?
                             .ok_or_else(|| {
                                 command_error(format!("asset is not available: {id}"))
@@ -1536,23 +1537,23 @@ impl HostState {
             }
 
             RuntimeCommand::LibrarySearch(params) => ControlOutput::Library(
-                library::search(&self.data_root, &params.query).map_err(command_error)?,
+                library::search(&self.library_db, &params.query).map_err(command_error)?,
             ),
             RuntimeCommand::LibraryAssetUpdate(params) => ControlOutput::LibraryAsset(
-                library::update_metadata(&self.data_root, &params.id, params.tag, params.note)
+                library::update_metadata(&self.library_db, &params.id, params.tag, params.note)
                     .map_err(command_error)?,
             ),
             RuntimeCommand::LibraryRelated(params) => ControlOutput::Library(
-                library::related(&self.data_root, &params.id).map_err(command_error)?,
+                library::related(&self.library_db, &params.id).map_err(command_error)?,
             ),
             RuntimeCommand::LibraryInstrumentList(_) => ControlOutput::InstrumentLibrary(
-                library::instruments::list(&self.data_root, self.built_in_instruments.as_ref())
+                library::instruments::list(&self.library_db, self.built_in_instruments.as_ref())
                     .map_err(command_error)?,
             ),
             RuntimeCommand::LibraryInstrumentFavoriteSet(params) => {
                 ControlOutput::InstrumentLibraryItem(
                     library::instruments::set_favorite(
-                        &self.data_root,
+                        &self.library_db,
                         self.built_in_instruments.as_ref(),
                         &params.instrument_id,
                         params.favorite,
@@ -1568,7 +1569,7 @@ impl HostState {
             RuntimeCommand::LibraryInstrumentCategorySet(params) => {
                 ControlOutput::InstrumentLibraryItem(
                     library::instruments::set_category_override(
-                        &self.data_root,
+                        &self.library_db,
                         self.built_in_instruments.as_ref(),
                         &params.instrument_id,
                         params.category,
@@ -1579,7 +1580,7 @@ impl HostState {
             RuntimeCommand::LibraryInstrumentTagsSet(params) => {
                 ControlOutput::InstrumentLibraryItem(
                     library::instruments::set_user_tags(
-                        &self.data_root,
+                        &self.library_db,
                         self.built_in_instruments.as_ref(),
                         &params.instrument_id,
                         params.tags,
@@ -1589,20 +1590,20 @@ impl HostState {
             }
             RuntimeCommand::LibraryInstrumentCollectionList(_) => {
                 ControlOutput::InstrumentCollections(
-                    library::instruments::list_collections(&self.data_root)
+                    library::instruments::list_collections(&self.library_db)
                         .map_err(command_error)?,
                 )
             }
             RuntimeCommand::LibraryInstrumentCollectionCreate(params) => {
                 ControlOutput::InstrumentCollection(
-                    library::instruments::create_collection(&self.data_root, params.name)
+                    library::instruments::create_collection(&self.library_db, params.name)
                         .map_err(command_error)?,
                 )
             }
             RuntimeCommand::LibraryInstrumentCollectionRename(params) => {
                 ControlOutput::InstrumentCollection(
                     library::instruments::rename_collection(
-                        &self.data_root,
+                        &self.library_db,
                         params.id,
                         params.name,
                     )
@@ -1610,14 +1611,14 @@ impl HostState {
                 )
             }
             RuntimeCommand::LibraryInstrumentCollectionDelete(params) => {
-                library::instruments::delete_collection(&self.data_root, params.id)
+                library::instruments::delete_collection(&self.library_db, params.id)
                     .map_err(command_error)?;
                 ControlOutput::Ok(())
             }
             RuntimeCommand::LibraryInstrumentCollectionMembershipSet(params) => {
                 ControlOutput::InstrumentLibraryItem(
                     library::instruments::set_collection_membership(
-                        &self.data_root,
+                        &self.library_db,
                         self.built_in_instruments.as_ref(),
                         params.collection_id,
                         &params.instrument_id,
@@ -1692,6 +1693,7 @@ impl HostState {
         let project_id = current.project_id;
         let options = options.unwrap_or_default();
         let data_root = self.data_root.clone();
+        let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
         let jobs = self.jobs.clone();
@@ -1706,7 +1708,7 @@ impl HostState {
             match render::render_timeline_with_project_cancellation(
                 &worker,
                 render::TimelineRenderContext {
-                    data_root: &data_root,
+                    library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &session,
                     work: &work,
@@ -1827,6 +1829,7 @@ impl HostState {
             return Err(command_error("remix job could not be registered"));
         };
         let data_root = self.data_root.clone();
+        let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
         let project_id = current.project_id;
@@ -1837,7 +1840,7 @@ impl HostState {
             match render::render_remix_with_cancellation(
                 &worker,
                 &prepared,
-                &data_root,
+                &library_db,
                 built_in_instruments.as_ref(),
                 &project_id,
                 riffra_core::now_ms(),
@@ -1873,6 +1876,7 @@ impl HostState {
         render::validate_capture_params(&current.session, &current.work, &params)
             .map_err(|error| ProtocolError::new(ErrorCode::InvalidRequest, error))?;
         let data_root = self.data_root.clone();
+        let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
         let jobs = self.jobs.clone();
@@ -1887,7 +1891,7 @@ impl HostState {
             match render::render_capture_with_cancellation(
                 &worker,
                 render::CaptureRenderContext {
-                    data_root: &data_root,
+                    library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &current.session,
                     work: &current.work,
@@ -1930,6 +1934,7 @@ impl HostState {
             render::select_stem_tracks(&current.session, params.all_tracks, &params.track_ids)
                 .map_err(command_error)?;
         let data_root = self.data_root.clone();
+        let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
         let jobs = self.jobs.clone();
@@ -1948,6 +1953,7 @@ impl HostState {
                 &worker,
                 render::StemRenderContext {
                     data_root: &data_root,
+                    library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &current.session,
                     work: &current.work,
@@ -1990,7 +1996,7 @@ impl HostState {
     ) -> (ArrangementMutationResult, T) {
         let canonical = committed.snapshot.canonical.clone();
         library::index::refresh(
-            &self.data_root,
+            &self.library_db,
             &canonical.project_id,
             &canonical.session,
             &canonical.work,
@@ -2005,7 +2011,7 @@ impl HostState {
             context::project_committed(
                 canonical,
                 self.runtime.as_ref(),
-                &self.data_root,
+                &self.library_db,
                 self.built_in_instruments.as_ref(),
                 &self.audio.quarantined_plugin_paths(),
                 self.safe_mode,

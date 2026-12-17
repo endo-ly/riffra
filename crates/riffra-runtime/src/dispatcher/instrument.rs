@@ -70,7 +70,7 @@ pub(super) fn with_snapshot_cleanup(
 impl HostDispatcher<'_> {
     pub(super) fn list_instruments(&self) -> Result<ControlOutput, DispatchError> {
         Ok(ControlOutput::InstrumentLibrary(
-            library::instruments::list(&self.data_root, self.built_in_instruments.as_ref())
+            library::instruments::list(self.library(), self.built_in_instruments.as_ref())
                 .map_err(DispatchError::CommandFailed)?,
         ))
     }
@@ -85,7 +85,7 @@ impl HostDispatcher<'_> {
             .map_err(DispatchError::CommandFailed)?;
         Ok(ControlOutput::InstrumentLibraryItem(
             library::instruments::get(
-                &self.data_root,
+                self.library(),
                 self.built_in_instruments.as_ref(),
                 &saved.manifest.instrument_id,
             )

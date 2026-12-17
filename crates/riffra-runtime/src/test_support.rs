@@ -52,7 +52,9 @@ pub(crate) fn open_project(
     session: riffra_core::CreativeSession,
     sequence: u64,
 ) -> riffra_host::open_project::OpenProject {
-    let files = riffra_host::ProjectFiles::new(root, project_id);
+    let files = riffra_host::ProjectStore::new(riffra_host::LibraryDb::open(root).unwrap())
+        .project_files(project_id)
+        .unwrap();
     let work = riffra_core::WorkState::for_song(&session);
     files.create(&commit_source(), &session, &work).unwrap();
     riffra_host::open_project::OpenProject {
@@ -72,7 +74,7 @@ pub(crate) fn break_revision_storage(root: &Path, project_id: &str) {
 /// Makes `session` the only Project of the data root at `root`, and the one
 /// a Host opens.
 pub(crate) fn prepare_active_project(root: &Path, session: &riffra_core::CreativeSession) {
-    let store = riffra_host::ProjectStore::new(root);
+    let store = riffra_host::ProjectStore::new(riffra_host::LibraryDb::open(root).unwrap());
     let work = riffra_core::WorkState::for_song(session);
     let summary = store
         .create_from_session(session, &work, &commit_source())

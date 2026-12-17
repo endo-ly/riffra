@@ -653,12 +653,13 @@ mod tests {
         std::fs::create_dir_all(score_path.parent().unwrap()).unwrap();
         std::fs::write(score_path, yaml).unwrap();
         register_bass_plugin(root);
+        let library_db = riffra_host::LibraryDb::open(root).unwrap();
         let imported = riffra_score::score_yaml::import::import(
             &riffra_api::params::ProjectImportScoreParams {
                 path: score_path.to_path_buf(),
                 bindings: Default::default(),
             },
-            root,
+            &library_db,
             crate::test_support::empty_built_in_catalog(),
             Path::new("unused"),
             Path::new("unused"),

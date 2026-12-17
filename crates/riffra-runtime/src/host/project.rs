@@ -52,7 +52,7 @@ pub(super) fn dispatch(
         ProjectCommand::ProjectExport(params) => Ok((
             ControlOutput::ProjectExport(
                 projects::export(
-                    &state.data_root,
+                    &state.library_db,
                     &current.session,
                     &current.work,
                     riffra_core::now_ms(),
@@ -120,7 +120,7 @@ pub(super) fn dispatch(
             state.take_pending_plugin_changes(writer)?;
             let mut imported = riffra_score::score_yaml::import::import(
                 &params,
-                &state.data_root,
+                &state.library_db,
                 &state.built_in_instruments,
                 &state.binaries.plugin_scan,
                 &state.binaries.sonalloy,
@@ -155,7 +155,7 @@ pub(super) fn dispatch(
             ensure_recording_idle(state)?;
             let restored = crate::dispatcher::project::restore_score(
                 writer,
-                &state.data_root,
+                &state.library_db,
                 &state.built_in_instruments,
                 &state.binaries.plugin_scan,
                 &state.binaries.sonalloy,
@@ -177,7 +177,7 @@ pub(super) fn dispatch(
             ControlOutput::ScoreFileWritten(
                 riffra_score::score_yaml::song_folder::write_plugin_state(
                     &current.session,
-                    &state.data_root,
+                    &state.library_db,
                     &params,
                 )
                 .map_err(song_file_error)?,
@@ -188,7 +188,7 @@ pub(super) fn dispatch(
             ControlOutput::ScoreAudioWritten(
                 riffra_score::score_yaml::song_folder::write_audio(
                     &current.session,
-                    &state.data_root,
+                    &state.library_db,
                     &params,
                 )
                 .map_err(song_file_error)?,
@@ -200,7 +200,7 @@ pub(super) fn dispatch(
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
             let (session, work) =
-                projects::import(&state.data_root, &params.path).map_err(command_error)?;
+                projects::import(&state.library_db, &params.path).map_err(command_error)?;
             let summary = state
                 .project_store
                 .create_from_session(&session, &work, writer.source())
@@ -250,7 +250,7 @@ pub(super) fn dispatch_staged(
             let plan = riffra_score::score_yaml::export::plan(
                 &current.session,
                 &params.path,
-                &state.data_root,
+                &state.library_db,
                 &state.built_in_instruments,
                 &state.binaries.plugin_scan,
             )
@@ -409,7 +409,7 @@ fn apply_project_runtime_candidate(
         .apply_candidate_and_wait(
             Arc::new(
                 project_session(
-                    &state.data_root,
+                    &state.library_db,
                     state.built_in_instruments.as_ref(),
                     project_id,
                     session,
@@ -557,7 +557,7 @@ fn rebuild_score_for(
         riffra_score::score_yaml::import::link(
             previous,
             params.path.as_deref().expect("linking names a Score file"),
-            &state.data_root,
+            &state.library_db,
             &state.built_in_instruments,
             &state.binaries.plugin_scan,
             &state.binaries.sonalloy,
@@ -567,7 +567,7 @@ fn rebuild_score_for(
             previous,
             params.path.as_deref(),
             &params.bindings,
-            &state.data_root,
+            &state.library_db,
             &state.built_in_instruments,
             &state.binaries.plugin_scan,
             &state.binaries.sonalloy,
@@ -712,7 +712,7 @@ pub(super) fn apply_project_runtime_transition(
         .apply_and_wait(
             Arc::new(
                 project_session(
-                    &state.data_root,
+                    &state.library_db,
                     state.built_in_instruments.as_ref(),
                     project_id,
                     &canonical.session,
@@ -1163,8 +1163,9 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         std::fs::create_dir_all(root.join("media")).unwrap();
         let wav = root.join("media/rain.wav");
         std::fs::write(&wav, b"RIFF").unwrap();
+        let library_db = riffra_host::LibraryDb::open(&root).unwrap();
         let asset = riffra_host::register(
-            &root,
+            &library_db,
             riffra_core::AssetKind::Audio,
             "Rain",
             wav.to_str().unwrap(),
@@ -1730,7 +1731,8 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         request("project.import-score", json!({"path": score}));
         let imported = host.canonical_state().unwrap();
         let clip = imported.session.arrangement.audio_clips[0].clone();
-        let source = riffra_host::resolve_content_location(&data_root, &clip.asset_id)
+        let library_db = riffra_host::LibraryDb::open(&data_root).unwrap();
+        let source = riffra_host::resolve_content_location(&library_db, &clip.asset_id)
             .unwrap()
             .unwrap();
 

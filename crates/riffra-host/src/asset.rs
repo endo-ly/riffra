@@ -15,6 +15,7 @@
 //! [`AssetId`]. A failure at any step leaves already-written metadata and files
 //! intact.
 
+use crate::library_db::LibraryDb;
 use riffra_core::CreativeSession;
 use riffra_core::now_ms;
 use riffra_core::{Asset, AssetId, AssetKind, Provenance, ProvenanceOperation};
@@ -23,7 +24,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 const DERIVED_FROM: &str = "derived-from";
 
@@ -32,23 +32,6 @@ const CONTENT_COMPARE_CHUNK: usize = 64 * 1024;
 
 /// Most Asset ids one content-location query binds at a time.
 const ASSET_LOOKUP_CHUNK: usize = 512;
-
-fn database_path(data_root: &Path) -> PathBuf {
-    data_root.join("library").join("riffra.db")
-}
-
-fn open(data_root: &Path) -> Result<Connection, String> {
-    let directory = data_root.join("library");
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| format!("Library directory could not be created: {error}"))?;
-    let connection = Connection::open(database_path(data_root))
-        .map_err(|error| format!("Library database could not be opened: {error}"))?;
-    connection
-        .busy_timeout(Duration::from_secs(5))
-        .map_err(|error| format!("Library database busy timeout could not be set: {error}"))?;
-    ensure_schema(&connection)?;
-    Ok(connection)
-}
 
 /// Ensures the canonical Asset tables exist. The full column set is declared
 /// up front in the single `CREATE TABLE` so no `ALTER TABLE` introspection is
@@ -103,27 +86,6 @@ pub fn mark_library_schema_current(connection: &Connection) -> Result<(), String
         .map_err(|error| format!("Library schema version could not be stored: {error}"))
 }
 
-fn ensure_schema(connection: &Connection) -> Result<(), String> {
-    if library_schema_is_current(connection)? {
-        return Ok(());
-    }
-    connection
-        .execute_batch("PRAGMA journal_mode = WAL;")
-        .map_err(|error| format!("Asset schema could not be prepared: {error}"))?;
-    ensure_assets_schema(connection)?;
-    connection
-        .execute_batch(
-            "CREATE TABLE IF NOT EXISTS asset_relations (
-                 asset_id TEXT NOT NULL,
-                 related_asset_id TEXT NOT NULL,
-                 relation TEXT NOT NULL,
-                 PRIMARY KEY (asset_id, related_asset_id, relation)
-             );",
-        )
-        .map_err(|error| format!("Asset schema could not be prepared: {error}"))?;
-    Ok(())
-}
-
 fn kind_to_db(kind: AssetKind) -> &'static str {
     match kind {
         AssetKind::Audio => "audio",
@@ -166,7 +128,7 @@ fn operation_from_db(value: &str) -> Option<ProvenanceOperation> {
 /// could not be persisted. Existing metadata and files are never deleted on
 /// failure.
 pub fn register(
-    data_root: &Path,
+    db: &LibraryDb,
     kind: AssetKind,
     name: &str,
     content_location: &str,
@@ -174,7 +136,7 @@ pub fn register(
 ) -> Result<AssetId, String> {
     let asset = Asset::register(kind, name, content_location, provenance, now_ms());
     register_with_id(
-        data_root,
+        db,
         &asset.id,
         asset.kind,
         &asset.name,
@@ -192,46 +154,30 @@ pub fn register(
 /// Returns a string error when the content file is missing or the metadata
 /// could not be persisted.
 pub(crate) fn register_with_id(
-    data_root: &Path,
+    db: &LibraryDb,
     id: &AssetId,
     kind: AssetKind,
     name: &str,
     content_location: &str,
     provenance: Option<Provenance>,
 ) -> Result<(), String> {
-    register_with_id_impl(
-        data_root,
-        id,
-        kind,
-        name,
-        content_location,
-        provenance,
-        true,
-    )
+    register_with_id_impl(db, id, kind, name, content_location, provenance, true)
 }
 
 /// Registers canonical metadata for an Asset whose source content is missing.
 pub(crate) fn register_missing_with_id(
-    data_root: &Path,
+    db: &LibraryDb,
     id: &AssetId,
     kind: AssetKind,
     name: &str,
     content_location: &str,
     provenance: Option<Provenance>,
 ) -> Result<(), String> {
-    register_with_id_impl(
-        data_root,
-        id,
-        kind,
-        name,
-        content_location,
-        provenance,
-        false,
-    )
+    register_with_id_impl(db, id, kind, name, content_location, provenance, false)
 }
 
 fn register_with_id_impl(
-    data_root: &Path,
+    db: &LibraryDb,
     id: &AssetId,
     kind: AssetKind,
     name: &str,
@@ -250,7 +196,7 @@ fn register_with_id_impl(
             "Asset content file does not exist: {content_location}"
         ));
     }
-    if let Some(existing) = load(data_root, id)? {
+    if let Some(existing) = load(db, id)? {
         let content_missing = !Path::new(&existing.content_location).is_file();
         if existing.kind != kind
             || (!content_missing && !same_content(&existing.content_location, content_location))
@@ -262,7 +208,7 @@ fn register_with_id_impl(
         }
     }
     let now = now_ms();
-    let mut connection = open(data_root)?;
+    let mut connection = db.lock()?;
     let transaction = connection
         .transaction()
         .map_err(|error| format!("Asset registration transaction could not start: {error}"))?;
@@ -317,7 +263,7 @@ fn same_content(existing: &str, incoming: &str) -> bool {
 /// Registers a new production asset derived from canonical source assets.
 /// Production output receives a fresh id and persisted source relations.
 pub fn register_derived(
-    data_root: &Path,
+    db: &LibraryDb,
     source_ids: &[AssetId],
     kind: AssetKind,
     name: &str,
@@ -327,9 +273,7 @@ pub fn register_derived(
 ) -> Result<AssetId, String> {
     let sources = source_ids
         .iter()
-        .map(|id| {
-            load(data_root, id)?.ok_or_else(|| format!("Source asset is not registered: {id}"))
-        })
+        .map(|id| load(db, id)?.ok_or_else(|| format!("Source asset is not registered: {id}")))
         .collect::<Result<Vec<_>, _>>()?;
     let source_refs = sources.iter().collect::<Vec<_>>();
     let asset = Asset::derive(
@@ -343,7 +287,7 @@ pub fn register_derived(
     )
     .map_err(|error| error.to_string())?;
     register_with_id(
-        data_root,
+        db,
         &asset.id,
         asset.kind,
         &asset.name,
@@ -359,11 +303,11 @@ pub fn register_derived(
 /// Returns an error if the location changed, another Asset depends on the output,
 /// or the metadata transaction fails. This operation never removes content files.
 pub fn discard_output_registration(
-    data_root: &Path,
+    db: &LibraryDb,
     id: &AssetId,
     content_location: &str,
 ) -> Result<(), String> {
-    let mut connection = open(data_root)?;
+    let mut connection = db.lock()?;
     let transaction = connection
         .transaction()
         .map_err(|error| error.to_string())?;
@@ -394,12 +338,12 @@ pub fn discard_output_registration(
 /// # Errors
 /// Returns an error when an Asset is missing, its location changed, another
 /// Asset depends on it, or the deletion transaction fails.
-pub fn remove_render_assets(data_root: &Path, assets: &[(AssetId, String)]) -> Result<(), String> {
+pub fn remove_render_assets(db: &LibraryDb, assets: &[(AssetId, String)]) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     if assets.iter().any(|(id, _)| !seen.insert(id.as_str())) {
         return Err("render manifest contains a duplicate Asset ID".into());
     }
-    let mut connection = open(data_root)?;
+    let mut connection = db.lock()?;
     let transaction = connection
         .transaction()
         .map_err(|error| format!("render Asset deletion transaction could not start: {error}"))?;
@@ -472,8 +416,8 @@ pub fn remove_render_assets(data_root: &Path, assets: &[(AssetId, String)]) -> R
 ///
 /// # Errors
 /// Returns an error when the Asset store cannot be inspected.
-pub fn registered_render_asset_count(data_root: &Path, ids: &[AssetId]) -> Result<usize, String> {
-    let connection = open(data_root)?;
+pub fn registered_render_asset_count(db: &LibraryDb, ids: &[AssetId]) -> Result<usize, String> {
+    let connection = db.lock()?;
     let mut statement = connection
         .prepare("SELECT 1 FROM assets WHERE id = ?1")
         .map_err(|error| format!("render Asset lookup could not be prepared: {error}"))?;
@@ -494,10 +438,10 @@ pub fn registered_render_asset_count(data_root: &Path, ids: &[AssetId]) -> Resul
 /// # Errors
 /// Returns an error when the Asset store cannot be inspected.
 pub fn render_asset_dependents(
-    data_root: &Path,
+    db: &LibraryDb,
     ids: &[AssetId],
 ) -> Result<Vec<(AssetId, AssetId)>, String> {
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let mut statement = connection
         .prepare("SELECT asset_id FROM asset_relations WHERE related_asset_id = ?1")
         .map_err(|error| format!("render Asset reference lookup could not be prepared: {error}"))?;
@@ -526,10 +470,10 @@ pub fn render_asset_dependents(
 /// # Errors
 /// Returns an error when the Asset store or one of its matching rows cannot be read.
 pub fn render_asset_location_owners(
-    data_root: &Path,
+    db: &LibraryDb,
     locations: &[String],
 ) -> Result<Vec<(AssetId, String)>, String> {
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let mut statement = connection
         .prepare("SELECT id FROM assets WHERE content_location = ?1")
         .map_err(|error| format!("render Asset location lookup could not be prepared: {error}"))?;
@@ -551,14 +495,14 @@ pub fn render_asset_location_owners(
 
 /// Updates management metadata without changing the production content or id.
 pub fn update_metadata(
-    data_root: &Path,
+    db: &LibraryDb,
     id: &AssetId,
     tag: Option<String>,
     note: Option<String>,
 ) -> Result<(), String> {
-    let asset = load(data_root, id)?.ok_or_else(|| "Asset was not found.".to_string())?;
+    let asset = load(db, id)?.ok_or_else(|| "Asset was not found.".to_string())?;
     let updated = asset.update_metadata(None, Some(tag), Some(note), None, now_ms());
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     connection
         .execute(
             "UPDATE assets SET name = ?1, tag = ?2, note = ?3, favorite = ?4, updated_at_ms = ?5 WHERE id = ?6",
@@ -578,14 +522,14 @@ pub fn update_metadata(
 /// Updates canonical file locations after a filesystem move while retaining
 /// the same Asset IDs and production content.
 pub fn relocate_content_location(
-    data_root: &Path,
+    db: &LibraryDb,
     old_prefix: &str,
     new_prefix: &str,
 ) -> Result<(), String> {
     if old_prefix.trim().is_empty() || new_prefix.trim().is_empty() {
         return Ok(());
     }
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let old_prefix = old_prefix.trim_end_matches(['\\', '/']);
     let new_prefix = new_prefix.trim_end_matches(['\\', '/']);
     connection
@@ -682,8 +626,8 @@ fn set_source_relations(
 ///
 /// # Errors
 /// Returns an error when the database or saved location cannot be read.
-pub fn resolve_content_location(data_root: &Path, id: &AssetId) -> Result<Option<String>, String> {
-    let connection = open(data_root)?;
+pub fn resolve_content_location(db: &LibraryDb, id: &AssetId) -> Result<Option<String>, String> {
+    let connection = db.lock()?;
     let location: Option<String> = connection
         .query_row(
             "SELECT content_location FROM assets WHERE id = ?1",
@@ -703,13 +647,13 @@ pub fn resolve_content_location(data_root: &Path, id: &AssetId) -> Result<Option
 /// # Errors
 /// Returns an error if the database or a saved location cannot be read.
 pub fn resolve_content_locations(
-    data_root: &Path,
+    db: &LibraryDb,
     ids: &std::collections::HashSet<AssetId>,
 ) -> Result<HashMap<AssetId, String>, String> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let connection = open(data_root)?;
+    let connection = db.lock()?;
     let ids = ids.iter().collect::<Vec<_>>();
     let mut result = HashMap::with_capacity(ids.len());
     for chunk in ids.chunks(ASSET_LOOKUP_CHUNK) {
@@ -753,7 +697,7 @@ pub fn resolve_content_locations(
 /// still a valid session reference and is surfaced separately as a missing
 /// dependency by the missing-dependency workflow.
 pub(crate) fn validate_new_references(
-    data_root: &Path,
+    db: &LibraryDb,
     previous: &CreativeSession,
     candidate: &CreativeSession,
 ) -> Result<(), String> {
@@ -769,8 +713,7 @@ pub(crate) fn validate_new_references(
         return Ok(());
     }
 
-    let connection = open(data_root)
-        .map_err(|error| format!("Session Asset validation could not open the Library: {error}"))?;
+    let connection = db.lock()?;
     let mut lookup = connection
         .prepare("SELECT id, kind, name, content_location FROM assets WHERE id = ?1")
         .map_err(|error| format!("Session Asset validation could not prepare a lookup: {error}"))?;
@@ -895,18 +838,18 @@ pub(crate) fn unique_import_destination_with_ext(
 /// Returns an error when the source cannot be copied or registration fails. A
 /// failed registration removes the copied file again.
 pub fn stage_audio_import(
-    data_root: &Path,
+    db: &LibraryDb,
     source: &Path,
     name: &str,
 ) -> Result<(AssetId, String), String> {
-    let destination = unique_import_destination(data_root, name, source)?;
+    let destination = unique_import_destination(db.data_root(), name, source)?;
     if let Err(error) = fs::copy(source, &destination) {
         let _ = fs::remove_file(&destination);
         return Err(format!("audio file could not be imported: {error}"));
     }
     let location = destination.to_string_lossy().into_owned();
     match register(
-        data_root,
+        db,
         AssetKind::Audio,
         name,
         &location,
@@ -928,11 +871,11 @@ pub fn stage_audio_import(
 /// Returns an error when the registration cannot be discarded. A missing file
 /// is treated as already removed.
 pub fn discard_staged_audio_import(
-    data_root: &Path,
+    db: &LibraryDb,
     id: &AssetId,
     content_location: &str,
 ) -> Result<(), String> {
-    discard_output_registration(data_root, id, content_location)?;
+    discard_output_registration(db, id, content_location)?;
     match fs::remove_file(content_location) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -944,7 +887,7 @@ pub fn discard_staged_audio_import(
 
 /// Imports a Standard MIDI File as an immutable canonical Asset.
 pub fn import_midi_asset(
-    data_root: &Path,
+    db: &LibraryDb,
     source_path: &str,
     name: Option<&str>,
 ) -> Result<AssetId, String> {
@@ -967,20 +910,20 @@ pub fn import_midi_asset(
     let display_name = name
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(stem);
-    import_midi_bytes(data_root, display_name, &bytes)
+    import_midi_bytes(db, display_name, &bytes)
 }
 
 /// Imports validated Standard MIDI File bytes as an immutable canonical Asset.
-pub fn import_midi_bytes(data_root: &Path, name: &str, bytes: &[u8]) -> Result<AssetId, String> {
+pub fn import_midi_bytes(db: &LibraryDb, name: &str, bytes: &[u8]) -> Result<AssetId, String> {
     if name.trim().is_empty() {
         return Err("MIDI asset name must not be empty.".into());
     }
     crate::midi_file::parse_smf(bytes, None)?;
-    let destination = unique_import_destination_with_ext(data_root, name, "mid")?;
+    let destination = unique_import_destination_with_ext(db.data_root(), name, "mid")?;
     crate::atomic_io::write_atomic(&destination, bytes)
         .map_err(|error| format!("MIDI file could not be imported: {error}"))?;
     match register(
-        data_root,
+        db,
         AssetKind::Midi,
         name,
         &destination.to_string_lossy(),
@@ -998,8 +941,8 @@ pub fn import_midi_bytes(data_root: &Path, name: &str, bytes: &[u8]) -> Result<A
 ///
 /// # Errors
 /// Returns an error when the database or stored asset metadata cannot be read.
-pub fn load(data_root: &Path, id: &AssetId) -> Result<Option<Asset>, String> {
-    let connection = open(data_root)?;
+pub fn load(db: &LibraryDb, id: &AssetId) -> Result<Option<Asset>, String> {
+    let connection = db.lock()?;
     let row = connection
         .query_row(
             "SELECT id, kind, name, content_location,
@@ -1134,6 +1077,7 @@ pub(crate) fn safe_name(value: &str, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::test_support::{clip_id, track_id};
     use riffra_core::{AudioClip, MidiClip, TimelineTick, Track};
     use riffra_core::{ProvenanceOperation, mint_asset_id};
@@ -1155,16 +1099,17 @@ mod tests {
     fn load_distinguishes_missing_assets_from_database_and_record_errors() {
         // Arrange
         let root = root("load-errors");
+        let db = LibraryDb::open(&root).unwrap();
         let id = mint_asset_id();
         let location = root.join("source.wav");
         fs::create_dir_all(&root).unwrap();
         fs::write(&location, b"audio").unwrap();
 
         // Act / Assert
-        assert!(load(&root, &id).unwrap().is_none());
-        assert!(resolve_content_location(&root, &id).unwrap().is_none());
+        assert!(load(&db, &id).unwrap().is_none());
+        assert!(resolve_content_location(&db, &id).unwrap().is_none());
         register_with_id(
-            &root,
+            &db,
             &id,
             AssetKind::Audio,
             "Source",
@@ -1172,68 +1117,84 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(load(&root, &id).unwrap().unwrap().provenance.is_none());
+        assert!(load(&db, &id).unwrap().unwrap().provenance.is_none());
         let missing = mint_asset_id();
         let ids = [id.clone(), missing].into_iter().collect();
-        let locations = resolve_content_locations(&root, &ids).unwrap();
+        let locations = resolve_content_locations(&db, &ids).unwrap();
         assert_eq!(locations.len(), 1);
         assert_eq!(
             locations.get(&id),
             Some(&location.to_string_lossy().into_owned())
         );
-        let connection = open(&root).unwrap();
-        connection
-            .execute("UPDATE assets SET content_location = ''", [])
-            .unwrap();
-        assert!(resolve_content_locations(&root, &ids).is_err());
-        connection
-            .execute(
-                "UPDATE assets SET content_location = ?1",
-                [location.to_string_lossy().as_ref()],
-            )
-            .unwrap();
+        {
+            let connection = db.lock().unwrap();
+            connection
+                .execute("UPDATE assets SET content_location = ''", [])
+                .unwrap();
+        }
+        assert!(resolve_content_locations(&db, &ids).is_err());
+        {
+            let connection = db.lock().unwrap();
+            connection
+                .execute(
+                    "UPDATE assets SET content_location = ?1",
+                    [location.to_string_lossy().as_ref()],
+                )
+                .unwrap();
+        }
         for (column, value) in [
             ("kind", "invalid"),
             ("provenance_operation", "invalid"),
             ("provenance_parameters", "invalid"),
         ] {
-            connection.execute("UPDATE assets SET kind = 'audio', provenance_operation = 'imported', provenance_parameters = '{}'", []).unwrap();
-            connection
-                .execute(&format!("UPDATE assets SET {column} = ?1"), [value])
-                .unwrap();
-            assert!(load(&root, &id).is_err(), "{column}");
+            {
+                let connection = db.lock().unwrap();
+                connection.execute("UPDATE assets SET kind = 'audio', provenance_operation = 'imported', provenance_parameters = '{}'", []).unwrap();
+                connection
+                    .execute(&format!("UPDATE assets SET {column} = ?1"), [value])
+                    .unwrap();
+            }
+            assert!(load(&db, &id).is_err(), "{column}");
         }
-        connection
-            .execute("UPDATE assets SET provenance_parameters = '{}'", [])
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO asset_relations VALUES (?1, 'invalid', 'derived-from')",
-                [id.as_str()],
-            )
-            .unwrap();
-        assert!(load(&root, &id).is_err());
-        connection.execute("DROP TABLE assets", []).unwrap();
-        connection
-            .execute("CREATE TABLE assets (id TEXT)", [])
-            .unwrap();
-        assert!(load(&root, &id).is_err());
-        assert!(resolve_content_location(&root, &id).is_err());
-        drop(connection);
+        {
+            let connection = db.lock().unwrap();
+            connection
+                .execute("UPDATE assets SET provenance_parameters = '{}'", [])
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO asset_relations VALUES (?1, 'invalid', 'derived-from')",
+                    [id.as_str()],
+                )
+                .unwrap();
+        }
+        assert!(load(&db, &id).is_err());
+        {
+            let connection = db.lock().unwrap();
+            connection.execute("DROP TABLE assets", []).unwrap();
+            connection
+                .execute("CREATE TABLE assets (id TEXT)", [])
+                .unwrap();
+        }
+        assert!(load(&db, &id).is_err());
+        assert!(resolve_content_location(&db, &id).is_err());
+        drop(db);
         fs::remove_dir_all(&root).unwrap();
         fs::create_dir_all(root.join("library/riffra.db")).unwrap();
-        assert!(load(&root, &id).is_err());
-        assert!(resolve_content_location(&root, &id).is_err());
+        let broken = LibraryDb::open(&root);
+        assert!(broken.is_err());
+        assert!(!root.join("library/riffra.db/").join("missing").exists());
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn register_mints_a_fresh_id_and_resolves_back_to_the_content_file() {
         let root = root("register");
+        let db = LibraryDb::open(&root).unwrap();
         let wav = root.join("take.wav");
         write_wav(&wav);
         let id = register(
-            &root,
+            &db,
             AssetKind::Audio,
             "take",
             &wav.to_string_lossy(),
@@ -1241,7 +1202,7 @@ mod tests {
         )
         .unwrap();
         assert!(id.as_str().starts_with("asset:"));
-        let resolved = resolve_content_location(&root, &id).unwrap().unwrap();
+        let resolved = resolve_content_location(&db, &id).unwrap().unwrap();
         assert_eq!(resolved, wav.to_string_lossy());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1249,8 +1210,9 @@ mod tests {
     #[test]
     fn register_refuses_a_missing_content_file() {
         let root = root("missing");
+        let db = LibraryDb::open(&root).unwrap();
         let error = register(
-            &root,
+            &db,
             AssetKind::Audio,
             "ghost",
             &root.join("nope.wav").to_string_lossy(),
@@ -1264,12 +1226,13 @@ mod tests {
     #[test]
     fn load_round_trips_asset_and_provenance_sources() {
         let root = root("load");
+        let db = LibraryDb::open(&root).unwrap();
         let source_wav = root.join("raw.wav");
         let processed_wav = root.join("processed.wav");
         write_wav(&source_wav);
         write_wav(&processed_wav);
         let source = register(
-            &root,
+            &db,
             AssetKind::Audio,
             "raw",
             &source_wav.to_string_lossy(),
@@ -1277,7 +1240,7 @@ mod tests {
         )
         .unwrap();
         let processed = register(
-            &root,
+            &db,
             AssetKind::Audio,
             "processed",
             &processed_wav.to_string_lossy(),
@@ -1288,7 +1251,7 @@ mod tests {
             }),
         )
         .unwrap();
-        let loaded = load(&root, &processed).unwrap().unwrap();
+        let loaded = load(&db, &processed).unwrap().unwrap();
         assert_eq!(loaded.id, processed);
         assert_eq!(loaded.kind, AssetKind::Audio);
         assert_eq!(loaded.content_location, processed_wav.to_string_lossy());
@@ -1301,14 +1264,16 @@ mod tests {
     #[test]
     fn resolve_returns_none_when_no_canonical_record_exists() {
         let root = root("none");
+        let db = LibraryDb::open(&root).unwrap();
         let orphan = mint_asset_id();
-        assert!(resolve_content_location(&root, &orphan).unwrap().is_none());
+        assert!(resolve_content_location(&db, &orphan).unwrap().is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn reference_validation_rejects_unknown_arrangement_asset() {
         let root = root("validate-clip");
+        let db = LibraryDb::open(&root).unwrap();
         let asset_id = mint_asset_id();
         let mut session = CreativeSession::new(1_000);
         session
@@ -1325,7 +1290,7 @@ mod tests {
             4_800,
         ));
 
-        let error = validate_new_references(&root, &CreativeSession::new(0), &session).unwrap_err();
+        let error = validate_new_references(&db, &CreativeSession::new(0), &session).unwrap_err();
         assert!(error.contains("arrangement audio clip 'clip:unknown'"));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1333,6 +1298,7 @@ mod tests {
     #[test]
     fn reference_validation_rejects_unknown_midi_asset() {
         let root = root("validate-midi-clip");
+        let db = LibraryDb::open(&root).unwrap();
         let asset_id = mint_asset_id();
         let mut session = CreativeSession::new(1_000);
         session.arrangement.tracks.push(Track::instrument(
@@ -1354,7 +1320,7 @@ mod tests {
             recording_take_id: None,
         });
 
-        let error = validate_new_references(&root, &CreativeSession::new(0), &session).unwrap_err();
+        let error = validate_new_references(&db, &CreativeSession::new(0), &session).unwrap_err();
         assert!(error.contains("arrangement MIDI clip 'midi-clip:unknown'"));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1363,17 +1329,11 @@ mod tests {
     fn reference_validation_rejects_an_asset_of_the_wrong_kind() {
         // Arrange
         let root = root("validate-kind");
+        let db = LibraryDb::open(&root).unwrap();
         std::fs::create_dir_all(&root).unwrap();
         let wav = root.join("audio.wav");
         std::fs::write(&wav, b"audio").unwrap();
-        let audio = register(
-            &root,
-            AssetKind::Audio,
-            "audio",
-            &wav.to_string_lossy(),
-            None,
-        )
-        .unwrap();
+        let audio = register(&db, AssetKind::Audio, "audio", &wav.to_string_lossy(), None).unwrap();
         let mut session = CreativeSession::new(1_000);
         session.arrangement.tracks.push(Track::instrument(
             track_id("instrument"),
@@ -1395,7 +1355,7 @@ mod tests {
         });
 
         // Act
-        let error = validate_new_references(&root, &CreativeSession::new(0), &session).unwrap_err();
+        let error = validate_new_references(&db, &CreativeSession::new(0), &session).unwrap_err();
 
         // Assert
         assert!(error.contains("different kind"), "{error}");
@@ -1406,6 +1366,7 @@ mod tests {
     fn relocating_content_locations_matches_only_a_complete_path_prefix() {
         // Arrange
         let root = root("relocate-prefix");
+        let db = LibraryDb::open(&root).unwrap();
         let old = root.join("a_b");
         let sibling_root = root.join("axb");
         std::fs::create_dir_all(&old).unwrap();
@@ -1415,7 +1376,7 @@ mod tests {
         std::fs::write(&inside, b"inside").unwrap();
         std::fs::write(&sibling, b"sibling").unwrap();
         let inside_id = register(
-            &root,
+            &db,
             AssetKind::Audio,
             "inside",
             &inside.to_string_lossy(),
@@ -1423,7 +1384,7 @@ mod tests {
         )
         .unwrap();
         let sibling_id = register(
-            &root,
+            &db,
             AssetKind::Audio,
             "sibling",
             &sibling.to_string_lossy(),
@@ -1433,15 +1394,15 @@ mod tests {
         let new = root.join("new");
 
         // Act
-        relocate_content_location(&root, &old.to_string_lossy(), &new.to_string_lossy()).unwrap();
+        relocate_content_location(&db, &old.to_string_lossy(), &new.to_string_lossy()).unwrap();
 
         // Assert
         assert_eq!(
-            load(&root, &inside_id).unwrap().unwrap().content_location,
+            load(&db, &inside_id).unwrap().unwrap().content_location,
             new.join("a.wav").to_string_lossy()
         );
         assert_eq!(
-            load(&root, &sibling_id).unwrap().unwrap().content_location,
+            load(&db, &sibling_id).unwrap().unwrap().content_location,
             sibling.to_string_lossy()
         );
         let _ = std::fs::remove_dir_all(root);
@@ -1451,6 +1412,7 @@ mod tests {
     fn reference_validation_skips_the_database_without_new_references() {
         // Arrange
         let root = root("validate-no-new");
+        let db = LibraryDb::open(&root).unwrap();
         let mut previous = CreativeSession::new(1_000);
         previous
             .arrangement
@@ -1472,17 +1434,17 @@ mod tests {
         candidate.project_name = Some("Renamed".into());
 
         // Act
-        let result = validate_new_references(&root, &previous, &candidate);
+        let result = validate_new_references(&db, &previous, &candidate);
 
         // Assert
         assert!(result.is_ok());
-        assert!(!root.join("library/riffra.db").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn import_midi_bytes_registers_the_payload_and_rejects_an_empty_name() {
         let root = root("midi-bytes");
+        let db = LibraryDb::open(&root).unwrap();
         let mut track = Vec::new();
         track.extend_from_slice(&[0, 0x90, 60, 100, 0x83, 0x60, 0x80, 60, 0, 0, 0xff, 0x2f, 0]);
         let mut bytes = Vec::new();
@@ -1492,8 +1454,8 @@ mod tests {
         bytes.extend_from_slice(&(track.len() as u32).to_be_bytes());
         bytes.extend_from_slice(&track);
 
-        let id = import_midi_bytes(&root, "dropped", &bytes).unwrap();
-        let asset = load(&root, &id).unwrap().unwrap();
+        let id = import_midi_bytes(&db, "dropped", &bytes).unwrap();
+        let asset = load(&db, &id).unwrap().unwrap();
         assert_eq!(asset.kind, AssetKind::Midi);
         assert_eq!(asset.name, "dropped");
         assert_eq!(
@@ -1508,7 +1470,7 @@ mod tests {
         );
         assert_eq!(std::fs::read(destination).unwrap(), bytes);
         assert!(
-            import_midi_bytes(&root, "   ", &bytes)
+            import_midi_bytes(&db, "   ", &bytes)
                 .unwrap_err()
                 .contains("must not be empty")
         );
@@ -1517,6 +1479,7 @@ mod tests {
     #[test]
     fn reference_validation_rejects_unknown_take_asset() {
         let root = root("validate-take");
+        let db = LibraryDb::open(&root).unwrap();
         let asset_id = mint_asset_id();
         let mut session = CreativeSession::new(1_000);
         let track_id = track_id("main");
@@ -1589,7 +1552,7 @@ mod tests {
                 midi_asset_id: None,
             });
 
-        let error = validate_new_references(&root, &previous, &session).unwrap_err();
+        let error = validate_new_references(&db, &previous, &session).unwrap_err();
         assert!(error.contains("recording take 'take:1'"), "{error}");
         let _ = std::fs::remove_dir_all(root);
     }
