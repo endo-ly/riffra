@@ -730,26 +730,13 @@ fn available_space(directory: &Path) -> io::Result<Option<u64>> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn available_space(directory: &Path) -> io::Result<Option<u64>> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-
-    let path = CString::new(directory.as_os_str().as_bytes()).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "path contains a null character",
-        )
-    })?;
-    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let stats = unsafe { stats.assume_init() };
-    let available = (stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64);
-    Ok(Some(available))
+    let stats = rustix::fs::statvfs(directory)?;
+    Ok(Some(stats.f_bavail.saturating_mul(stats.f_frsize)))
 }
 
-#[cfg(not(any(windows, unix)))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn available_space(_directory: &Path) -> io::Result<Option<u64>> {
     Ok(None)
 }
