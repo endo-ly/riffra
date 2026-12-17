@@ -19,6 +19,7 @@ use riffra_api::params::ProjectImportScoreParams;
 use riffra_catalog::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use riffra_catalog::plugins::validation::{DisplayRequest, ParameterDescription};
 use riffra_core::*;
+use riffra_host::LibraryDb;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1253,11 +1254,12 @@ impl ScoreOutcome {
 /// Returns structured diagnostics for Score, source, and instrument failures.
 pub fn import(
     params: &ProjectImportScoreParams,
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     scanner: &Path,
     sonalloy: &Path,
 ) -> Result<ScoreOutcome, ImportError> {
+    let data_root = db.data_root();
     let mut document = read(ReadInput {
         path: &params.path,
         bindings: &params.bindings,
@@ -1269,7 +1271,7 @@ pub fn import(
         previous: None,
     })?;
     let store = UserInstrumentStore::new(data_root, sonalloy);
-    let mut staged = StagedResources::new(data_root);
+    let mut staged = StagedResources::new(db);
     let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage)?;
     Ok(ScoreOutcome {
         session,
@@ -1294,7 +1296,7 @@ pub fn rebuild(
     previous: &CreativeSession,
     path: Option<&Path>,
     bindings: &BTreeMap<String, PathBuf>,
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     scanner: &Path,
     sonalloy: &Path,
@@ -1304,7 +1306,7 @@ pub fn rebuild(
         path,
         bindings,
         text: None,
-        data_root,
+        db,
         catalog,
         scanner,
         sonalloy,
@@ -1322,7 +1324,7 @@ pub fn rebuild(
 pub fn rebuild_from_text(
     previous: &CreativeSession,
     text: &str,
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     scanner: &Path,
     sonalloy: &Path,
@@ -1333,7 +1335,7 @@ pub fn rebuild_from_text(
         path: None,
         bindings: &bindings,
         text: Some(text),
-        data_root,
+        db,
         catalog,
         scanner,
         sonalloy,
@@ -1351,7 +1353,7 @@ pub fn rebuild_from_text(
 pub fn link(
     previous: &CreativeSession,
     path: &Path,
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     scanner: &Path,
     sonalloy: &Path,
@@ -1371,7 +1373,7 @@ pub fn link(
         path: Some(path),
         bindings: &bindings,
         text: None,
-        data_root,
+        db,
         catalog,
         scanner,
         sonalloy,
@@ -1392,7 +1394,7 @@ struct RebuildInput<'a> {
     bindings: &'a BTreeMap<String, PathBuf>,
     /// Score body to parse instead of the file at `path`.
     text: Option<&'a str>,
-    data_root: &'a Path,
+    db: &'a LibraryDb,
     catalog: &'a BuiltInInstrumentCatalog,
     scanner: &'a Path,
     sonalloy: &'a Path,
@@ -1408,12 +1410,13 @@ fn rebuild_with_probe(
         path,
         bindings,
         text,
-        data_root,
+        db,
         catalog,
         scanner,
         sonalloy,
         allow_unlinked,
     } = input;
+    let data_root = db.data_root();
     let source = match previous.score_source.as_ref() {
         Some(source) => Some(source),
         None if allow_unlinked => None,
@@ -1461,7 +1464,7 @@ fn rebuild_with_probe(
         &|definition| inspect_definition(sonalloy, definition),
     )?;
     let store = UserInstrumentStore::new(data_root, sonalloy);
-    let mut staged = StagedResources::new(data_root);
+    let mut staged = StagedResources::new(db);
     let session = build(
         &mut document,
         Some(previous),
@@ -1507,11 +1510,12 @@ fn link_changed(previous: &CreativeSession, next: &CreativeSession) -> bool {
 pub fn validate(
     path: &Path,
     bindings: &BTreeMap<String, PathBuf>,
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     scanner: &Path,
     sonalloy: &Path,
 ) -> ScoreValidation {
+    let data_root = db.data_root();
     let mut document = match read(ReadInput {
         path,
         bindings,
@@ -1532,7 +1536,7 @@ pub fn validate(
         }
     };
     let store = UserInstrumentStore::new(data_root, sonalloy);
-    let mut staged = StagedResources::new(data_root);
+    let mut staged = StagedResources::new(db);
     match build(
         &mut document,
         None,
@@ -1561,11 +1565,12 @@ pub fn inspect(
     path: &Path,
     bindings: &BTreeMap<String, PathBuf>,
     events: bool,
-    data_root: &Path,
+    db: &LibraryDb,
     catalog: &BuiltInInstrumentCatalog,
     scanner: &Path,
     sonalloy: &Path,
 ) -> Result<ScoreInspection, ImportError> {
+    let data_root = db.data_root();
     let mut document = read(ReadInput {
         path,
         bindings,
@@ -1577,7 +1582,7 @@ pub fn inspect(
         previous: None,
     })?;
     let store = UserInstrumentStore::new(data_root, sonalloy);
-    let mut staged = StagedResources::new(data_root);
+    let mut staged = StagedResources::new(db);
     let session = build(
         &mut document,
         None,
@@ -2429,15 +2434,15 @@ enum BuildMode {
 
 /// Snapshots staged for a candidate and discarded unless it is accepted.
 struct StagedResources {
-    data_root: PathBuf,
+    library: LibraryDb,
     snapshots: BTreeSet<PathBuf>,
     assets: Vec<(AssetId, String)>,
 }
 
 impl StagedResources {
-    fn new(data_root: &Path) -> Self {
+    fn new(db: &LibraryDb) -> Self {
         Self {
-            data_root: data_root.to_path_buf(),
+            library: db.clone(),
             snapshots: BTreeSet::new(),
             assets: Vec::new(),
         }
@@ -2458,7 +2463,7 @@ impl Drop for StagedResources {
         }
         for (id, location) in &self.assets {
             if let Err(error) =
-                riffra_host::discard_staged_audio_import(&self.data_root, id, location)
+                riffra_host::discard_staged_audio_import(&self.library, id, location)
             {
                 tracing::warn!(%error, %id, "score audio asset cleanup failed");
             }
@@ -3084,7 +3089,7 @@ fn build_audio_clips(
             for asset_id in &previous_assets {
                 let previous_digest =
                     previous_digests.entry(asset_id.clone()).or_insert_with(|| {
-                        riffra_host::load(&staged.data_root, asset_id)
+                        riffra_host::load(&staged.library, asset_id)
                             .ok()
                             .flatten()
                             .filter(|asset| asset.kind == AssetKind::Audio)
@@ -3100,7 +3105,7 @@ fn build_audio_clips(
         if mode == BuildMode::Validate {
             return Ok(mint_asset_id());
         }
-        let (asset_id, location) = riffra_host::stage_audio_import(&staged.data_root, file, name)?;
+        let (asset_id, location) = riffra_host::stage_audio_import(&staged.library, file, name)?;
         staged.assets.push((asset_id.clone(), location));
         imported.insert(file.to_path_buf(), asset_id.clone());
         if let Some(digest) = digest {
@@ -4536,11 +4541,15 @@ fn package_matches(source: &Path, builtin: &Path) -> bool {
 }
 
 fn inspect_definition(sonalloy: &Path, definition: &Path) -> Result<Value, String> {
-    let output = riffra_host::sidecar_command(sonalloy)
+    let mut command = std::process::Command::new(sonalloy);
+    command
         .args(["instrument", "inspect"])
         .arg(definition)
         .arg("--json")
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let output = riffra_host::spawn_managed_sidecar(command)
+        .and_then(|child| child.wait_with_output())
         .map_err(|error| format!("instrument inspection could not start: {error}"))?;
     if !output.status.success() {
         return Err(riffra_catalog::instrument::format_sonalloy_failure(
@@ -4607,6 +4616,57 @@ pub(super) fn validate_parameter(report: &Value, id: &str, values: &[f32]) -> Re
 pub(crate) mod tests {
     use super::*;
 
+    fn new_staged(root: &Path) -> StagedResources {
+        static EMPTY_ROOT_DB: std::sync::OnceLock<LibraryDb> = std::sync::OnceLock::new();
+        if root.as_os_str().is_empty() {
+            let db = EMPTY_ROOT_DB.get_or_init(|| {
+                let root = std::env::temp_dir()
+                    .join(format!("riffra-score-staged-db-{}", uuid::Uuid::now_v7()));
+                LibraryDb::open(&root).unwrap()
+            });
+            return StagedResources::new(db);
+        }
+        StagedResources::new(&LibraryDb::open(root).unwrap())
+    }
+
+    fn rebuild(
+        previous: &CreativeSession,
+        path: Option<&Path>,
+        bindings: &BTreeMap<String, PathBuf>,
+        data_root: &Path,
+        catalog: &BuiltInInstrumentCatalog,
+        scanner: &Path,
+        sonalloy: &Path,
+    ) -> Result<ScoreOutcome, ImportError> {
+        let db = LibraryDb::open(data_root).unwrap();
+        super::rebuild(previous, path, bindings, &db, catalog, scanner, sonalloy)
+    }
+
+    fn validate(
+        path: &Path,
+        bindings: &BTreeMap<String, PathBuf>,
+        data_root: &Path,
+        catalog: &BuiltInInstrumentCatalog,
+        scanner: &Path,
+        sonalloy: &Path,
+    ) -> ScoreValidation {
+        let db = LibraryDb::open(data_root).unwrap();
+        super::validate(path, bindings, &db, catalog, scanner, sonalloy)
+    }
+
+    fn inspect(
+        path: &Path,
+        bindings: &BTreeMap<String, PathBuf>,
+        events: bool,
+        data_root: &Path,
+        catalog: &BuiltInInstrumentCatalog,
+        scanner: &Path,
+        sonalloy: &Path,
+    ) -> Result<ScoreInspection, ImportError> {
+        let db = LibraryDb::open(data_root).unwrap();
+        super::inspect(path, bindings, events, &db, catalog, scanner, sonalloy)
+    }
+
     /// Builds a Session from a Score file for tests that do not probe plugins.
     pub(crate) fn session_from_score(
         yaml: &str,
@@ -4648,7 +4708,8 @@ pub(crate) mod tests {
         )
         .unwrap();
         let store = UserInstrumentStore::new(data_root, Path::new("unused"));
-        let mut staged = StagedResources::new(data_root);
+        let db = LibraryDb::open(data_root).unwrap();
+        let mut staged = StagedResources::new(&db);
         let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage).unwrap();
         staged.clear();
         session
@@ -4817,7 +4878,7 @@ pub(crate) mod tests {
         let root =
             std::env::temp_dir().join(format!("riffra-score-input-{}", uuid::Uuid::now_v7()));
         let store = store(&root);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         for (sender, receiver) in [("a", "z"), ("z", "a")] {
             let mut score: Value = serde_json::from_str(SCORE).unwrap();
             score["instruments"] = json!({
@@ -5345,7 +5406,7 @@ pub(crate) mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         let store = store(&root);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let score = json!({
             "meta":{"title":"Sketch","bpm":120,"meter":"4/4","tuning":"12edo","reference_octave":4,"gate":1},
             "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
@@ -5384,6 +5445,7 @@ pub(crate) mod tests {
         .expect_err("missing trigger note");
         assert!(error.message.contains("instruments.kick.trigger_note_midi"));
         assert!(error.message.contains("score quarter 0"));
+        drop(staged);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -5667,7 +5729,7 @@ pub(crate) mod tests {
             "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]}
         }"#;
         let mut document = production_document(score);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage)
             .expect("production build");
 
@@ -5865,7 +5927,7 @@ pub(crate) mod tests {
         ));
         let store = store(&root);
         let mut document = document(&score.to_string());
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage)
             .expect("built-in build");
         let clip = &session.arrangement.midi_clips[0];
@@ -5894,7 +5956,7 @@ pub(crate) mod tests {
         ));
         let store = store(&root);
         let mut document = production_document(PRODUCTION);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage)
             .expect("production build");
 
@@ -6008,7 +6070,7 @@ pub(crate) mod tests {
         ));
         let store = store(&root);
         let mut document = production_document(KIT_SEND);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage)
             .expect("kit send build");
 
@@ -6163,7 +6225,7 @@ pub(crate) mod tests {
         ));
         let store = store(&root);
         let mut first = production_document(PRODUCTION);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session = build(&mut first, None, &store, &mut staged, BuildMode::Stage)
             .expect("initial production build");
         let track_ids = session
@@ -6435,7 +6497,7 @@ pub(crate) mod tests {
         let explicit = BTreeSet::new();
         let catalog = crate::test_support::empty_built_in_catalog();
         let store = store(&root);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let mut document = read_with_probe(
             ReadInput {
                 path: &score_path,
@@ -6490,7 +6552,7 @@ pub(crate) mod tests {
                 path: None,
                 bindings: &bindings,
                 text: None,
-                data_root: &root,
+                db: &LibraryDb::open(&root).unwrap(),
                 catalog,
                 scanner: Path::new("unused"),
                 sonalloy: Path::new("unused"),
@@ -6695,7 +6757,7 @@ pub(crate) mod tests {
         assert_eq!(document.automation[&1].values, [0.4]);
 
         let store = store(&root);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let mut session = build(
             &mut document,
             Some(&previous),
@@ -6855,7 +6917,7 @@ pub(crate) mod tests {
         let mut document = production_document(&yaml);
         document.path = score_path.clone();
         validate_audio(&document.plan, &score_dir, &mut document.dependencies).unwrap();
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session =
             build(&mut document, None, &store, &mut staged, BuildMode::Stage).expect("audio build");
 
@@ -6895,13 +6957,21 @@ pub(crate) mod tests {
         assert_eq!(staged.assets.len(), 2);
         let rain_asset = rain.asset_id.clone();
         let thunder_asset = thunder.asset_id.clone();
-        assert!(riffra_host::load(&root, &rain_asset).unwrap().is_some());
-        assert!(riffra_host::load(&root, &thunder_asset).unwrap().is_some());
+        assert!(
+            riffra_host::load(&LibraryDb::open(&root).unwrap(), &rain_asset)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            riffra_host::load(&LibraryDb::open(&root).unwrap(), &thunder_asset)
+                .unwrap()
+                .is_some()
+        );
 
         let mut second = production_document(&yaml);
         second.path = score_path.clone();
         validate_audio(&second.plan, &score_dir, &mut second.dependencies).unwrap();
-        let mut unchanged = StagedResources::new(&root);
+        let mut unchanged = new_staged(&root);
         let rebuilt = build(
             &mut second,
             Some(&session),
@@ -6932,7 +7002,7 @@ pub(crate) mod tests {
         let mut renamed = production_document(&renamed_yaml);
         renamed.path = score_path.clone();
         validate_audio(&renamed.plan, &score_dir, &mut renamed.dependencies).unwrap();
-        let mut renamed_staged = StagedResources::new(&root);
+        let mut renamed_staged = new_staged(&root);
         let rebuilt = build(
             &mut renamed,
             Some(&rebuilt),
@@ -6964,7 +7034,7 @@ pub(crate) mod tests {
         let mut third = production_document(&yaml);
         third.path = score_path.clone();
         validate_audio(&third.plan, &score_dir, &mut third.dependencies).unwrap();
-        let mut replaced = StagedResources::new(&root);
+        let mut replaced = new_staged(&root);
         let rebuilt = build(
             &mut third,
             Some(&rebuilt),
@@ -6989,12 +7059,16 @@ pub(crate) mod tests {
             .find(|clip| clip.name == "thunder")
             .expect("unchanged thunder");
         assert_eq!(replaced_thunder.asset_id, thunder_asset);
-        assert!(riffra_host::load(&root, &rain_asset).unwrap().is_some());
+        assert!(
+            riffra_host::load(&LibraryDb::open(&root).unwrap(), &rain_asset)
+                .unwrap()
+                .is_some()
+        );
 
         let mut validated = production_document(&yaml);
         validated.path = score_path;
         validate_audio(&validated.plan, &score_dir, &mut validated.dependencies).unwrap();
-        let mut dry = StagedResources::new(&root);
+        let mut dry = new_staged(&root);
         build(&mut validated, None, &store, &mut dry, BuildMode::Validate)
             .expect("audio validation");
         assert!(dry.assets.is_empty(), "validation stages no asset");
@@ -7029,7 +7103,7 @@ pub(crate) mod tests {
         let store = store(&root);
         let yaml = with_automation(PRODUCTION);
         let mut document = production_document(&yaml);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session = build(&mut document, None, &store, &mut staged, BuildMode::Stage)
             .expect("automation build");
 
@@ -7136,7 +7210,7 @@ pub(crate) mod tests {
         ));
         let store = store(&root);
         let mut base = production_document(PRODUCTION);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session =
             build(&mut base, None, &store, &mut staged, BuildMode::Stage).expect("base build");
         let yaml = PRODUCTION.replace(
@@ -7236,7 +7310,7 @@ pub(crate) mod tests {
         ));
         let store = store(&root);
         let mut first = document(SCORE);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session =
             build(&mut first, None, &store, &mut staged, BuildMode::Stage).expect("initial build");
         let session_id = session.session_id.clone();
@@ -7285,7 +7359,7 @@ pub(crate) mod tests {
         ));
         let store = store(&root);
         let mut first = document(SCORE);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session =
             build(&mut first, None, &store, &mut staged, BuildMode::Stage).expect("initial build");
 
@@ -7323,7 +7397,7 @@ pub(crate) mod tests {
             r#""instruments":{"lead":{"preset":"TEST/001-lead"},"pad":{"preset":"TEST/002-pad"}}"#,
         );
         let mut first = document(&yaml);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let session =
             build(&mut first, None, &store, &mut staged, BuildMode::Stage).expect("initial build");
         let lead = session
@@ -7409,7 +7483,7 @@ pub(crate) mod tests {
         std::fs::write(snapshot.join("definition.json"), r#"{"name":"Lead"}"#).unwrap();
         let store = store(&root);
         let mut first = document(SCORE);
-        let mut staged = StagedResources::new(&root);
+        let mut staged = new_staged(&root);
         let mut session =
             build(&mut first, None, &store, &mut staged, BuildMode::Stage).expect("initial build");
         let snapshot_name = snapshot_id.clone();
@@ -7490,7 +7564,7 @@ pub(crate) mod tests {
             inputs_changed: false,
             diagnostics: Vec::new(),
             dependencies,
-            staged: StagedResources::new(&root),
+            staged: new_staged(&root),
         };
         assert!(!outcome.source_changed());
         std::fs::write(&library, "two").unwrap();
@@ -7520,7 +7594,7 @@ pub(crate) mod tests {
             inputs_changed: false,
             diagnostics: Vec::new(),
             dependencies: Dependencies::new(),
-            staged: StagedResources::new(Path::new("")),
+            staged: new_staged(Path::new("")),
         };
         assert!(unchanged.candidate(&session).is_none());
 
@@ -7536,7 +7610,7 @@ pub(crate) mod tests {
             inputs_changed: false,
             diagnostics: Vec::new(),
             dependencies: Dependencies::new(),
-            staged: StagedResources::new(Path::new("")),
+            staged: new_staged(Path::new("")),
         };
         let candidate = outcome.candidate(&session).expect("a link change commits");
         assert_eq!(candidate.arrangement.revision, session.arrangement.revision);
@@ -7568,7 +7642,7 @@ pub(crate) mod tests {
             inputs_changed: true,
             diagnostics: Vec::new(),
             dependencies: Dependencies::new(),
-            staged: StagedResources::new(Path::new("")),
+            staged: new_staged(Path::new("")),
         };
         let candidate = outcome
             .candidate(&session)

@@ -185,7 +185,7 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
     setRefreshing(true);
     setError(null);
     try {
-      const nextProbe = await onRefresh();
+      const nextProbe = await onRefresh(true);
       const effectiveProbe = mergeAudioStatusChannels(nextProbe, audioRef.current);
       setAvailableProbe(effectiveProbe);
       setDraft((current) => normalizeAudioSettingsDraft(current, effectiveProbe));

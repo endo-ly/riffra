@@ -1,6 +1,6 @@
 use riffra_api::output::{ProjectExport, ProjectState, ProjectSummary};
 use riffra_core::{CreativeSession, LoadedProject, WorkState};
-use riffra_host::{ProjectFiles, ProjectStore};
+use riffra_host::{LibraryDb, ProjectFiles, ProjectStore};
 use std::path::Path;
 
 pub(crate) fn state(
@@ -46,13 +46,13 @@ pub(crate) fn prepare(
 }
 
 pub fn export(
-    data_root: &Path,
+    db: &LibraryDb,
     session: &CreativeSession,
     work: &WorkState,
     exported_at_ms: u64,
     output: &Path,
 ) -> Result<ProjectExport, String> {
-    riffra_host::export_project(data_root, session, work, exported_at_ms, output).map(|result| {
+    riffra_host::export_project(db, session, work, exported_at_ms, output).map(|result| {
         ProjectExport {
             path: result.path,
             session_id: result.session_id,
@@ -62,8 +62,8 @@ pub fn export(
     })
 }
 
-pub fn import(data_root: &Path, path: &Path) -> Result<(CreativeSession, WorkState), String> {
-    riffra_host::import_project(data_root, path)
+pub fn import(db: &LibraryDb, path: &Path) -> Result<(CreativeSession, WorkState), String> {
+    riffra_host::import_project(db, path)
 }
 
 pub(crate) fn export_midi(

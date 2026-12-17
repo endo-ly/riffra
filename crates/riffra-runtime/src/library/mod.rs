@@ -4,8 +4,8 @@
 pub(crate) mod instruments;
 
 use riffra_api::output::PluginEntry;
+use riffra_host::LibraryDb;
 use riffra_host::library::PluginRecord;
-use std::path::Path;
 
 pub use riffra_host::library::{
     recording_asset_id, related, relocate_recording, remove_recording_assets, search,
@@ -15,20 +15,15 @@ pub use riffra_host::library::{
 /// Refreshes the derived Library read model after a canonical commit.
 pub(crate) mod index {
     use riffra_core::{CreativeSession, WorkState};
-    use std::path::Path;
+    use riffra_host::LibraryDb;
 
-    pub fn refresh(
-        data_root: &Path,
-        project_id: &str,
-        session: &CreativeSession,
-        work: &WorkState,
-    ) {
-        riffra_host::library::refresh(data_root, project_id, session, work);
+    pub fn refresh(db: &LibraryDb, project_id: &str, session: &CreativeSession, work: &WorkState) {
+        riffra_host::library::refresh(db, project_id, session, work);
     }
 }
 
 /// Indexes the current plugin scan report.
-pub fn sync_plugins(data_root: &Path, plugins: &[PluginEntry]) -> Result<(), String> {
+pub fn sync_plugins(db: &LibraryDb, plugins: &[PluginEntry]) -> Result<(), String> {
     let records: Vec<PluginRecord> = plugins
         .iter()
         .map(|plugin| PluginRecord {
@@ -41,5 +36,5 @@ pub fn sync_plugins(data_root: &Path, plugins: &[PluginEntry]) -> Result<(), Str
             stability: plugin.scan_state.as_str().to_owned(),
         })
         .collect();
-    riffra_host::library::index_plugins(data_root, &records)
+    riffra_host::library::index_plugins(db, &records)
 }

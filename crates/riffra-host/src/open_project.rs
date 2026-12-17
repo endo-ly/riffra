@@ -223,7 +223,9 @@ mod tests {
 
     fn project(root: &std::path::Path, id: &str, sequence: u64) -> OpenProject {
         let session = CreativeSession::new(1);
-        let files = ProjectFiles::new(root, id);
+        let files = crate::ProjectStore::new(crate::LibraryDb::open(root).unwrap())
+            .project_files(id)
+            .unwrap();
         files
             .create(&commit_source(), &session, &WorkState::for_song(&session))
             .unwrap();

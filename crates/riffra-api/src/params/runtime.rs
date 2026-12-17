@@ -148,6 +148,14 @@ pub struct PluginOwnScoreParams {
     pub plays_own_score: bool,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct AudioProbeParams {
+    /// Forces a fresh device probe instead of returning a cached result.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct AudioChannelsProbeParams {

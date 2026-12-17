@@ -190,13 +190,14 @@ impl RenderWorker {
         };
         let encoded = serde_json::to_vec(&payload).map_err(RenderWorkerError::Encode)?;
         tracing::info!("starting offline render worker");
+        let mut command = std::process::Command::new(&self.executable);
+        command
+            .arg("--parent-pid")
+            .arg(std::process::id().to_string())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let mut child = ChildGuard::new(
-            riffra_host::sidecar_command(&self.executable)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(RenderWorkerError::Spawn)?,
+            riffra_host::spawn_managed_sidecar(command).map_err(RenderWorkerError::Spawn)?,
         );
         let process = child.child().ok_or_else(|| {
             RenderWorkerError::Wait(std::io::Error::other("render worker is unavailable"))

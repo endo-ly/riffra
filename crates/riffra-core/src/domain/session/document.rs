@@ -151,16 +151,16 @@ pub fn deserialize_revision(
     Ok((document.meta, document.session))
 }
 
-/// Encodes one revision whose session is already a JSON value.
+/// Encodes one revision with a caller-provided session representation.
 ///
 /// # Errors
 ///
 /// Returns a JSON error when the document cannot be encoded.
-pub fn serialize_revision_json(
+pub fn serialize_revision_json<S: Serialize + ?Sized>(
     meta: &RevisionMeta,
-    session: &serde_json::Value,
+    session: &S,
 ) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec_pretty(&RevisionDocument {
+    serde_json::to_vec(&RevisionDocument {
         schema_version: DOCUMENT_SCHEMA_VERSION,
         meta,
         session,
@@ -218,7 +218,7 @@ pub fn serialize_history(
     history: &HistoryIndex,
     revisions: &BTreeMap<RevisionNumber, RevisionRefs>,
 ) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec_pretty(&HistoryDocument {
+    serde_json::to_vec(&HistoryDocument {
         schema_version: DOCUMENT_SCHEMA_VERSION,
         history,
         revisions,
@@ -299,13 +299,17 @@ mod tests {
 
         // Act
         let revision = deserialize_revision(&serialize_revision(&meta(), &session).unwrap());
+        let compact_revision = serialize_revision_json(&meta(), &session).unwrap();
         let loaded_work = deserialize_work(&serialize_work(&work).unwrap());
-        let loaded_history = deserialize_history(&serialize_history(&history, &revisions).unwrap());
+        let history_payload = serialize_history(&history, &revisions).unwrap();
+        let loaded_history = deserialize_history(&history_payload);
         let package =
             deserialize_package_session(&serialize_package_session(&session, &work).unwrap());
 
         // Assert
         assert_eq!(revision.unwrap(), (meta(), session.clone()));
+        assert!(!compact_revision.contains(&b'\n'));
+        assert!(!history_payload.contains(&b'\n'));
         assert_eq!(loaded_work.unwrap(), work);
         assert_eq!(loaded_history.unwrap(), (history, revisions));
         assert_eq!(package.unwrap(), (session, work));

@@ -3,6 +3,7 @@ use riffra_api::output::{
     RenderHistoryEntry, RenderKind,
 };
 use riffra_core::{AssetId, CreativeSession, TrackId};
+use riffra_host::LibraryDb;
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -423,7 +424,8 @@ pub(crate) fn resolve_levels_render(
     })
 }
 
-pub(crate) fn list_renders(data_root: &Path) -> Result<Vec<RenderHistoryEntry>, String> {
+pub(crate) fn list_renders(db: &LibraryDb) -> Result<Vec<RenderHistoryEntry>, String> {
+    let data_root = db.data_root();
     let Some(root) = render_store_root(data_root)? else {
         return Ok(Vec::new());
     };
@@ -450,11 +452,7 @@ pub(crate) fn list_renders(data_root: &Path) -> Result<Vec<RenderHistoryEntry>, 
         if !file_type.is_dir() {
             continue;
         }
-        renders.push(read_render_history_entry(
-            data_root,
-            &entry.path(),
-            &render_id,
-        ));
+        renders.push(read_render_history_entry(db, &entry.path(), &render_id));
     }
     renders.sort_by(|left, right| {
         right
@@ -485,7 +483,7 @@ fn damaged_render_history_entry(render_id: &str, diagnostic: &str) -> RenderHist
 }
 
 fn read_render_history_entry(
-    data_root: &Path,
+    db: &LibraryDb,
     directory: &Path,
     render_id: &str,
 ) -> RenderHistoryEntry {
@@ -599,7 +597,7 @@ fn read_render_history_entry(
     }
     for (stored_path, asset_id) in file_assets {
         entry.files.push(render_file_status(
-            data_root,
+            db,
             directory,
             &stored_path,
             asset_id,
@@ -614,7 +612,7 @@ fn read_render_history_entry(
 }
 
 fn render_file_status(
-    data_root: &Path,
+    db: &LibraryDb,
     directory: &Path,
     stored_path: &str,
     asset_id: AssetId,
@@ -634,7 +632,7 @@ fn render_file_status(
         .ok()
         .and_then(|path| fs::metadata(path).ok())
         .map(|metadata| metadata.len());
-    let asset_registered = match riffra_host::load(data_root, &asset_id) {
+    let asset_registered = match riffra_host::load(db, &asset_id) {
         Ok(asset) => asset.is_some_and(|asset| {
             asset.kind == riffra_core::AssetKind::Audio && asset.content_location == stored_path
         }),
@@ -667,13 +665,14 @@ fn render_timestamp(render_id: &str) -> Option<u64> {
 }
 
 pub(crate) fn delete_render(
-    data_root: &Path,
+    db: &LibraryDb,
     project_store: &riffra_host::ProjectStore,
     active_project_id: &str,
     active_session: &CreativeSession,
     active_jobs: impl FnOnce(&str) -> Result<Vec<String>, String>,
     render_id: &str,
 ) -> Result<RenderDeleteResult, String> {
+    let data_root = db.data_root();
     let active_jobs = active_jobs(render_id)?;
     if !active_jobs.is_empty() {
         return Err(format!(
@@ -683,7 +682,7 @@ pub(crate) fn delete_render(
     }
     let _ = render_store_root(data_root)?;
     let directory = render_directory_path(data_root, render_id)?;
-    if let Some(result) = finish_interrupted_render_deletion(data_root, render_id)? {
+    if let Some(result) = finish_interrupted_render_deletion(db, render_id)? {
         return Ok(result);
     }
     if !directory.is_dir() {
@@ -692,7 +691,7 @@ pub(crate) fn delete_render(
     let manifest_path = directory.join(MANIFEST);
     let manifest = read_render_manifest(&manifest_path)?;
     let file_assets = manifest_file_assets(manifest);
-    let files = verify_owned_render_directory(data_root, &directory, &manifest_path, &file_assets)?;
+    let files = verify_owned_render_directory(db, &directory, &manifest_path, &file_assets)?;
     let asset_ids = file_assets
         .iter()
         .map(|(id, _)| id.clone())
@@ -749,14 +748,14 @@ pub(crate) fn delete_render(
             ));
         }
     }
-    for (reference, asset_id) in riffra_host::recording::referenced_asset_ids(data_root)? {
+    for (reference, asset_id) in riffra_host::recording::referenced_asset_ids(db)? {
         if asset_set.contains(asset_id.as_str()) {
             return Err(format!(
                 "render deletion is blocked by {reference} ({asset_id})"
             ));
         }
     }
-    if let Some((dependent, source)) = riffra_host::render_asset_dependents(data_root, &asset_ids)?
+    if let Some((dependent, source)) = riffra_host::render_asset_dependents(db, &asset_ids)?
         .into_iter()
         .next()
     {
@@ -780,7 +779,7 @@ pub(crate) fn delete_render(
         let _ = fs::remove_file(&marker_path);
         format!("render directory could not be moved to its deletion area: {error}")
     })?;
-    if let Err(error) = riffra_host::remove_render_assets(data_root, &file_assets) {
+    if let Err(error) = riffra_host::remove_render_assets(db, &file_assets) {
         return match fs::rename(&tombstone, &directory) {
             Ok(()) => {
                 let _ = fs::remove_file(&marker_path);
@@ -860,7 +859,7 @@ fn manifest_file_assets(manifest: StoredRender) -> Vec<(AssetId, String)> {
 }
 
 fn verify_owned_render_directory(
-    data_root: &Path,
+    db: &LibraryDb,
     directory: &Path,
     manifest_path: &Path,
     file_assets: &[(AssetId, String)],
@@ -895,7 +894,7 @@ fn verify_owned_render_directory(
         if !path.is_file() {
             return Err(format!("render WAV is missing: {}", path.display()));
         }
-        let asset = riffra_host::load(data_root, id)?
+        let asset = riffra_host::load(db, id)?
             .ok_or_else(|| format!("render Asset is not registered: {id}"))?;
         if asset.kind != riffra_core::AssetKind::Audio || asset.content_location != *stored_path {
             return Err(format!(
@@ -910,7 +909,7 @@ fn verify_owned_render_directory(
         .iter()
         .map(|(_, path)| path.clone())
         .collect::<Vec<_>>();
-    let owners = riffra_host::render_asset_location_owners(data_root, &locations)?;
+    let owners = riffra_host::render_asset_location_owners(db, &locations)?;
     if owners.len() != file_assets.len()
         || owners.iter().any(|(id, path)| {
             !file_assets
@@ -1015,9 +1014,10 @@ pub(super) fn write_deletion_marker(
 }
 
 fn finish_interrupted_render_deletion(
-    data_root: &Path,
+    db: &LibraryDb,
     render_id: &str,
 ) -> Result<Option<RenderDeleteResult>, String> {
+    let data_root = db.data_root();
     let render_root = data_root.join("renders");
     if !render_root.is_dir() {
         return Ok(None);
@@ -1058,7 +1058,7 @@ fn finish_interrupted_render_deletion(
             .file_stem()
             .ok_or_else(|| "render deletion marker has no file name".to_string())?;
         let tombstone = render_root.join(tombstone_name);
-        let registered = riffra_host::registered_render_asset_count(data_root, &marker.asset_ids)?;
+        let registered = riffra_host::registered_render_asset_count(db, &marker.asset_ids)?;
         if !tombstone.exists() && original.is_dir() && registered == marker.asset_ids.len() {
             fs::remove_file(&marker_path).map_err(|error| {
                 format!("stale render deletion marker could not be removed: {error}")
@@ -1437,7 +1437,7 @@ mod tests {
         );
         export_render(&root, &render_id, output.to_str().unwrap()).unwrap();
 
-        let listed = list_renders(&root).unwrap();
+        let listed = list_renders(&LibraryDb::open(&root).unwrap()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].render_id, render_id);
         assert_eq!(listed[0].kind, RenderKind::Timeline);
@@ -1455,7 +1455,7 @@ mod tests {
             .unwrap()
             .remove("sections");
         fs::write(&manifest_path, serde_json::to_vec(&earlier_format).unwrap()).unwrap();
-        let listed = list_renders(&root).unwrap();
+        let listed = list_renders(&LibraryDb::open(&root).unwrap()).unwrap();
         assert_eq!(listed[0].kind, RenderKind::Timeline);
         assert!(listed[0].files[0].asset_registered);
         assert!(listed[0].measurements.is_empty());
@@ -1466,7 +1466,7 @@ mod tests {
         let (analysis_id, _) = jobs.start_analysis_measure(Some(render_id.clone()));
         let _ = jobs.start_analysis_measure(None);
         let _ = jobs.start_analysis_measure(Some("render-unrelated".into()));
-        let store = riffra_host::ProjectStore::new(&root);
+        let store = riffra_host::ProjectStore::new(LibraryDb::open(&root).unwrap());
         let project = store.initialize().unwrap();
         for phase in 0..3 {
             if phase == 1 {
@@ -1476,7 +1476,7 @@ mod tests {
                 jobs.cancel(&analysis_id).unwrap();
             }
             let error = delete_render(
-                &root,
+                &LibraryDb::open(&root).unwrap(),
                 &store,
                 &project.project_id,
                 &CreativeSession::new(1),
@@ -1491,7 +1491,7 @@ mod tests {
         let malformed_directory = root.join("renders").join("render-32-damaged");
         fs::create_dir(&malformed_directory).unwrap();
         fs::write(malformed_directory.join(MANIFEST), b"not a render manifest").unwrap();
-        let listed = list_renders(&root).unwrap();
+        let listed = list_renders(&LibraryDb::open(&root).unwrap()).unwrap();
         let damaged = listed
             .iter()
             .find(|item| item.render_id == "render-32-damaged")
@@ -1506,12 +1506,16 @@ mod tests {
 
         fs::remove_dir_all(malformed_directory).unwrap();
 
-        let project = riffra_host::ProjectStore::new(&root).initialize().unwrap();
+        drop(project);
+        drop(store);
+        let deletion_project = riffra_host::ProjectStore::new(LibraryDb::open(&root).unwrap())
+            .initialize()
+            .unwrap();
         let deleted = delete_render(
-            &root,
-            &riffra_host::ProjectStore::new(&root),
-            &project.project_id,
-            &project.loaded.head,
+            &LibraryDb::open(&root).unwrap(),
+            &riffra_host::ProjectStore::new(LibraryDb::open(&root).unwrap()),
+            &deletion_project.project_id,
+            &deletion_project.loaded.head,
             |render_id| jobs.render_deletion_blockers(render_id),
             &render_id,
         )
@@ -1520,11 +1524,16 @@ mod tests {
         assert!(!Path::new(&render.path).exists());
         assert!(output.is_file());
         assert!(
-            riffra_host::load(&root, &render.asset_id)
+            riffra_host::load(&LibraryDb::open(&root).unwrap(), &render.asset_id)
                 .unwrap()
                 .is_none()
         );
-        assert!(list_renders(&root).unwrap().is_empty());
+        assert!(
+            list_renders(&LibraryDb::open(&root).unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        drop(deletion_project);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1543,7 +1552,7 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let store = riffra_host::ProjectStore::new(&root);
+        let store = riffra_host::ProjectStore::new(LibraryDb::open(&root).unwrap());
         let project = store.initialize().unwrap();
         let jobs = crate::jobs::JobRegistry::default();
         let mut referenced = session_with_clips();
@@ -1569,7 +1578,7 @@ mod tests {
         let active_jobs = crate::jobs::JobRegistry::default();
         let _ = active_jobs.start(riffra_api::output::JobKind::Render);
         let active_job_error = delete_render(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &store,
             &project.project_id,
             &CreativeSession::new(41),
@@ -1579,7 +1588,7 @@ mod tests {
         .unwrap_err();
         assert!(active_job_error.contains("active jobs"));
         let current_error = delete_render(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &store,
             &project.project_id,
             &referenced,
@@ -1598,7 +1607,7 @@ mod tests {
             )
             .unwrap();
         let other_error = delete_render(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &store,
             &project.project_id,
             &CreativeSession::new(42),
@@ -1624,7 +1633,7 @@ mod tests {
         index.next_number += 1;
         other_files.write_history(&index).unwrap();
         let deleted = delete_render(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &store,
             &project.project_id,
             &CreativeSession::new(42),
@@ -1635,6 +1644,9 @@ mod tests {
         // Assert
         assert!(deleted.is_ok(), "{deleted:?}");
         assert!(!Path::new(&render.path).exists());
+        drop(other_files);
+        drop(project);
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1652,13 +1664,13 @@ mod tests {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let store = riffra_host::ProjectStore::new(&root);
+        let store = riffra_host::ProjectStore::new(LibraryDb::open(&root).unwrap());
         let project = store.initialize().unwrap();
         let jobs = crate::jobs::JobRegistry::default();
         let child_path = root.join("derived.wav");
         fs::write(&child_path, wav(48_000, 128)).unwrap();
         let child_id = riffra_host::register_derived(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             std::slice::from_ref(&render.asset_id),
             riffra_core::AssetKind::Audio,
             "Derived Render",
@@ -1668,7 +1680,7 @@ mod tests {
         )
         .unwrap();
         let dependency_error = delete_render(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &store,
             &project.project_id,
             &CreativeSession::new(52),
@@ -1688,7 +1700,7 @@ mod tests {
         )
         .unwrap();
         let recording_error = delete_render(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &store,
             &project.project_id,
             &CreativeSession::new(52),
@@ -1700,10 +1712,12 @@ mod tests {
         assert!(recording_error.contains("raw audio"));
         assert!(Path::new(&render.path).is_file());
         assert!(
-            riffra_host::load(&root, &render.asset_id)
+            riffra_host::load(&LibraryDb::open(&root).unwrap(), &render.asset_id)
                 .unwrap()
                 .is_some()
         );
+        drop(project);
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1713,7 +1727,7 @@ mod tests {
             "riffra-render-clean-retry-{}",
             riffra_core::new_instance_id()
         ));
-        let store = riffra_host::ProjectStore::new(&root);
+        let store = riffra_host::ProjectStore::new(LibraryDb::open(&root).unwrap());
         let project = store.initialize().unwrap();
         let session = CreativeSession::new(61);
         let jobs = crate::jobs::JobRegistry::default();
@@ -1737,7 +1751,7 @@ mod tests {
         fs::rename(&directory, &tombstone).unwrap();
         write_deletion_marker(&marker_path, &marker).unwrap();
         let restored = delete_render(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &store,
             &project.project_id,
             &session,
@@ -1748,12 +1762,12 @@ mod tests {
         assert!(restored.contains("was restored"));
         assert!(directory.is_dir());
         assert!(
-            riffra_host::load(&root, &render.asset_id)
+            riffra_host::load(&LibraryDb::open(&root).unwrap(), &render.asset_id)
                 .unwrap()
                 .is_some()
         );
         delete_render(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &store,
             &project.project_id,
             &session,
@@ -1792,12 +1806,12 @@ mod tests {
         )
         .unwrap();
         riffra_host::remove_render_assets(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &[(second_render.asset_id.clone(), second_render.path.clone())],
         )
         .unwrap();
         let completed = delete_render(
-            &root,
+            &LibraryDb::open(&root).unwrap(),
             &store,
             &project.project_id,
             &session,
@@ -1808,6 +1822,8 @@ mod tests {
         assert_eq!(completed.deleted_file_count, 2);
         assert!(!second_tombstone.exists());
         assert!(!second_marker_path.exists());
+        drop(project);
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 }

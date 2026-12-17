@@ -358,11 +358,15 @@ impl UserInstrumentStore {
         if self.sonalloy.as_os_str().is_empty() {
             return Err("bundled Sonalloy binary path is not configured".into());
         }
-        let output = riffra_host::sidecar_command(&self.sonalloy)
+        let mut command = std::process::Command::new(&self.sonalloy);
+        command
             .args(["instrument", "inspect"])
             .arg(definition_path)
             .arg("--json")
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let output = riffra_host::spawn_managed_sidecar(command)
+            .and_then(|child| child.wait_with_output())
             .map_err(|error| format!("Sonalloy inspect could not be started: {error}"))?;
         if !output.status.success() {
             return Err(format_sonalloy_failure("inspect", &output));

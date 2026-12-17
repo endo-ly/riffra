@@ -171,7 +171,7 @@ impl HostState {
         self.runtime
             .apply_and_wait(
                 Arc::new(riffra_engine::execution::project_session(
-                    &self.data_root,
+                    &self.library_db,
                     self.built_in_instruments.as_ref(),
                     &project_id,
                     &snapshot.session,
@@ -280,7 +280,7 @@ impl HostState {
         let initialized = startup::initialize_runtime(
             &self.audio,
             &self.runtime,
-            &self.data_root,
+            &self.library_db,
             self.built_in_instruments.as_ref(),
             || self.capture_startup_target(),
             &self.lifecycle.shutting_down,

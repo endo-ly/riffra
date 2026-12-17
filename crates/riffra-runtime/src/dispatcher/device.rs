@@ -394,7 +394,7 @@ impl HostDispatcher<'_> {
             .filter(|name| !name.is_empty())
             .unwrap_or("audio");
         let new_id = riffra_host::register(
-            &self.data_root,
+            self.library(),
             AssetKind::Audio,
             name,
             &path.to_string_lossy(),

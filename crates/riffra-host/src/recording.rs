@@ -1,6 +1,7 @@
 //! Durable recording captures: manifests, media files, and take assets.
 
 use crate::asset;
+use crate::library_db::LibraryDb;
 use riffra_core::{
     AssetId, DropoutInformation, RecordingAsset, RecordingCapture, RecordingCaptureStatus,
 };
@@ -107,14 +108,14 @@ fn current_dropout_information(manifest: &RecordingManifest) -> DropoutInformati
     capture.dropout_information.clone()
 }
 
-fn canonical_asset_location(data_root: &Path, id: &AssetId, label: &str) -> Result<String, String> {
-    asset::load(data_root, id)?
+fn canonical_asset_location(db: &LibraryDb, id: &AssetId, label: &str) -> Result<String, String> {
+    asset::load(db, id)?
         .map(|asset| asset.content_location)
         .ok_or_else(|| format!("Completed recording references an unknown {label} Asset {id}."))
 }
 
 fn validate_completed_capture_assets(
-    data_root: &Path,
+    db: &LibraryDb,
     raw_asset_id: Option<&AssetId>,
     processed_asset_id: Option<&AssetId>,
     midi_asset_id: Option<&AssetId>,
@@ -124,19 +125,19 @@ fn validate_completed_capture_assets(
         let midi_asset_id = midi_asset_id.ok_or_else(|| {
             "Completed recording has no canonical Audio or MIDI Asset ID.".to_string()
         })?;
-        let _ = canonical_asset_location(data_root, midi_asset_id, "MIDI")?;
+        let _ = canonical_asset_location(db, midi_asset_id, "MIDI")?;
         return Ok(());
     }
     let raw_asset_id = raw_asset_id
         .ok_or_else(|| "Completed recording has no canonical raw audio Asset ID.".to_string())?;
-    let _ = canonical_asset_location(data_root, raw_asset_id, "raw audio")?;
+    let _ = canonical_asset_location(db, raw_asset_id, "raw audio")?;
     if let Some(processed_asset_id) = processed_asset_id {
-        let _ = canonical_asset_location(data_root, processed_asset_id, "processed audio")?;
+        let _ = canonical_asset_location(db, processed_asset_id, "processed audio")?;
     } else if !processed_unavailable {
         return Err("Completed recording has no canonical processed audio Asset ID.".into());
     }
     if let Some(midi_asset_id) = midi_asset_id {
-        let _ = canonical_asset_location(data_root, midi_asset_id, "MIDI")?;
+        let _ = canonical_asset_location(db, midi_asset_id, "MIDI")?;
     }
     Ok(())
 }
@@ -430,7 +431,8 @@ fn manifest_audio_paths(
     Ok((raw, processed))
 }
 
-pub fn list(data_root: &Path, query: Option<&str>) -> Result<Vec<RecordingAsset>, String> {
+pub fn list(db: &LibraryDb, query: Option<&str>) -> Result<Vec<RecordingAsset>, String> {
+    let data_root = db.data_root();
     let inbox = data_root.join("recordings").join("inbox");
     if !inbox.exists() {
         return Ok(Vec::new());
@@ -482,7 +484,7 @@ pub fn list(data_root: &Path, query: Option<&str>) -> Result<Vec<RecordingAsset>
         let processed_unavailable_reason = processed_unavailable_reason(&manifest);
         if canonical_capture
             && let Err(error) = validate_completed_capture_assets(
-                data_root,
+                db,
                 raw_asset_id.as_ref(),
                 processed_asset_id.as_ref(),
                 midi_asset_id.as_ref(),
@@ -508,10 +510,10 @@ pub fn list(data_root: &Path, query: Option<&str>) -> Result<Vec<RecordingAsset>
             (
                 raw_asset_id
                     .as_ref()
-                    .and_then(|id| canonical_asset_location(data_root, id, "raw audio").ok()),
+                    .and_then(|id| canonical_asset_location(db, id, "raw audio").ok()),
                 processed_asset_id
                     .as_ref()
-                    .and_then(|id| canonical_asset_location(data_root, id, "processed audio").ok()),
+                    .and_then(|id| canonical_asset_location(db, id, "processed audio").ok()),
             )
         } else {
             validated_paths
@@ -595,8 +597,8 @@ pub fn list(data_root: &Path, query: Option<&str>) -> Result<Vec<RecordingAsset>
     Ok(assets)
 }
 
-pub fn referenced_asset_ids(data_root: &Path) -> Result<Vec<(String, AssetId)>, String> {
-    let root = data_root.join("recordings");
+pub fn referenced_asset_ids(db: &LibraryDb) -> Result<Vec<(String, AssetId)>, String> {
+    let root = db.data_root().join("recordings");
     match fs::symlink_metadata(&root) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err("recording references cannot be checked through a symbolic link".into());
@@ -922,7 +924,8 @@ fn move_take(take_dir: &Path, destination: &Path) -> Result<(), String> {
         .map_err(|error| format!("Recording could not be moved: {error}"))
 }
 
-pub fn rename(data_root: &Path, take_id: &str, new_name: &str) -> Result<String, String> {
+pub fn rename(db: &LibraryDb, take_id: &str, new_name: &str) -> Result<String, String> {
+    let data_root = db.data_root();
     let take_dir = inbox_take_dir(data_root, take_id)?;
     let name = new_name.trim();
     if name.is_empty() || name == "." || name == ".." || Path::new(name).components().count() != 1 {
@@ -936,13 +939,15 @@ pub fn rename(data_root: &Path, take_id: &str, new_name: &str) -> Result<String,
     Ok(format!("recording:{}", display_path(&destination)))
 }
 
-pub fn delete(data_root: &Path, take_id: &str) -> Result<(), String> {
+pub fn delete(db: &LibraryDb, take_id: &str) -> Result<(), String> {
+    let data_root = db.data_root();
     let take_dir = inbox_take_dir(data_root, take_id)?;
     fs::remove_dir_all(&take_dir)
         .map_err(|error| format!("Recording could not be deleted: {error}"))
 }
 
-pub fn archive(data_root: &Path, take_id: &str) -> Result<String, String> {
+pub fn archive(db: &LibraryDb, take_id: &str) -> Result<String, String> {
+    let data_root = db.data_root();
     let take_dir = inbox_take_dir(data_root, take_id)?;
     let destination = data_root
         .join("recordings")
@@ -952,7 +957,8 @@ pub fn archive(data_root: &Path, take_id: &str) -> Result<String, String> {
     Ok(format!("recording:{}", display_path(&destination)))
 }
 
-pub fn promote(data_root: &Path, take_id: &str) -> Result<String, String> {
+pub fn promote(db: &LibraryDb, take_id: &str) -> Result<String, String> {
+    let data_root = db.data_root();
     let take_dir = inbox_take_dir(data_root, take_id)?;
     let destination = data_root
         .join("recordings")
@@ -987,9 +993,9 @@ fn hash_file(path: &Path) -> Result<u64, String> {
 /// Group Inbox takes that share identical primary audio content. The primary
 /// file is the processed WAV when present, otherwise the raw WAV. Returns only
 /// groups with more than one member (LIB-003 Duplicate Detection).
-pub fn detect_duplicates(data_root: &Path) -> Result<Vec<Vec<String>>, String> {
+pub fn detect_duplicates(db: &LibraryDb) -> Result<Vec<Vec<String>>, String> {
     use std::collections::HashMap;
-    let inbox = data_root.join("recordings").join("inbox");
+    let inbox = db.data_root().join("recordings").join("inbox");
     if !inbox.exists() {
         return Ok(Vec::new());
     }
@@ -1037,7 +1043,55 @@ pub fn detect_duplicates(data_root: &Path) -> Result<Vec<Vec<String>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::asset;
+
+    fn open_db(path: &Path) -> LibraryDb {
+        LibraryDb::open(path).unwrap()
+    }
+
+    mod local_asset {
+        use super::*;
+
+        pub(super) fn register(
+            data_root: &Path,
+            kind: riffra_core::AssetKind,
+            name: &str,
+            content_location: &str,
+            provenance: Option<riffra_core::Provenance>,
+        ) -> Result<AssetId, String> {
+            crate::asset::register(
+                &open_db(data_root),
+                kind,
+                name,
+                content_location,
+                provenance,
+            )
+        }
+    }
+
+    fn list(data_root: &Path, query: Option<&str>) -> Result<Vec<RecordingAsset>, String> {
+        super::list(&open_db(data_root), query)
+    }
+
+    fn rename(data_root: &Path, take_id: &str, new_name: &str) -> Result<String, String> {
+        super::rename(&open_db(data_root), take_id, new_name)
+    }
+
+    fn delete(data_root: &Path, take_id: &str) -> Result<(), String> {
+        super::delete(&open_db(data_root), take_id)
+    }
+
+    fn archive(data_root: &Path, take_id: &str) -> Result<String, String> {
+        super::archive(&open_db(data_root), take_id)
+    }
+
+    fn promote(data_root: &Path, take_id: &str) -> Result<String, String> {
+        super::promote(&open_db(data_root), take_id)
+    }
+
+    fn detect_duplicates(data_root: &Path) -> Result<Vec<Vec<String>>, String> {
+        super::detect_duplicates(&open_db(data_root))
+    }
+
     use riffra_core::{AssetKind, Provenance};
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1077,7 +1131,7 @@ mod tests {
             let processed = take.join("processed.wav");
             fs::write(&raw, b"raw audio").unwrap();
             fs::write(&processed, b"processed audio").unwrap();
-            let raw_id = asset::register(
+            let raw_id = local_asset::register(
                 &root,
                 AssetKind::Audio,
                 "Raw recording",
@@ -1085,7 +1139,7 @@ mod tests {
                 Some(Provenance::recorded_root()),
             )
             .unwrap();
-            let processed_id = asset::register(
+            let processed_id = local_asset::register(
                 &root,
                 AssetKind::Audio,
                 "Processed recording",
@@ -1142,7 +1196,7 @@ mod tests {
         fs::create_dir_all(&take).unwrap();
         let raw = take.join("raw.wav");
         fs::write(&raw, b"raw audio").unwrap();
-        let raw_id = asset::register(
+        let raw_id = local_asset::register(
             &root,
             AssetKind::Audio,
             "Raw recording",
@@ -1237,7 +1291,7 @@ mod tests {
         let processed = take.join("processed.wav");
         fs::write(&raw, b"raw audio").unwrap();
         fs::write(&processed, b"processed audio").unwrap();
-        let raw_id = asset::register(
+        let raw_id = local_asset::register(
             &root,
             AssetKind::Audio,
             "Raw recording",
@@ -1245,7 +1299,7 @@ mod tests {
             Some(Provenance::recorded_root()),
         )
         .unwrap();
-        let processed_id = asset::register(
+        let processed_id = local_asset::register(
             &root,
             AssetKind::Audio,
             "Processed recording",
@@ -1462,7 +1516,7 @@ mod tests {
         let processed = take.join("processed.wav");
         fs::write(&raw, b"raw audio").unwrap();
         fs::write(&processed, b"processed audio").unwrap();
-        let raw_id = asset::register(
+        let raw_id = local_asset::register(
             &root,
             AssetKind::Audio,
             "Raw recording",
@@ -1470,7 +1524,7 @@ mod tests {
             Some(Provenance::recorded_root()),
         )
         .unwrap();
-        let processed_id = asset::register(
+        let processed_id = local_asset::register(
             &root,
             AssetKind::Audio,
             "Processed recording",
@@ -1535,7 +1589,7 @@ mod tests {
         fs::create_dir_all(&take).unwrap();
         let midi = take.join("midi.json");
         fs::write(&midi, br#"{"version":2,"sampleRate":48000,"events":[]}"#).unwrap();
-        let midi_id = asset::register(
+        let midi_id = local_asset::register(
             &root,
             AssetKind::Midi,
             "MIDI recording",

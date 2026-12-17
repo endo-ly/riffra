@@ -12,20 +12,23 @@ use riffra_engine::RuntimeBinaries;
 use riffra_engine::SharedHostEventSink;
 use riffra_engine::audio::AudioSupervisor;
 use riffra_engine::runtime::RuntimeReconciler;
-use riffra_host::{DataRootLease, ProjectStore};
+use riffra_host::{DataRootLease, LibraryDb, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, Weak};
 
 pub(crate) struct HostState {
     pub(super) score_sync: Mutex<riffra_api::output::ScoreSyncStatus>,
+    pub(super) score_watch_handle: Mutex<Option<super::score_watch::ScoreWatchHandle>>,
     pub(super) lease: Mutex<Option<DataRootLease>>,
+    pub(super) audition_cache_cleanup: Mutex<Option<render::AuditionCacheCleanup>>,
     pub(super) identity: HostIdentity,
     pub(crate) data_root: PathBuf,
     pub(crate) project: riffra_host::open_project::ProjectCell,
     pub(crate) audio: AudioSupervisor,
     pub(crate) safe_mode: bool,
     pub(super) project_store: ProjectStore,
+    pub(crate) library_db: LibraryDb,
     pub(crate) runtime: Arc<RuntimeReconciler<AudioSupervisor>>,
     pub(crate) built_in_instruments: Arc<BuiltInInstrumentCatalog>,
     pub(super) showcase_resources_root: PathBuf,
@@ -119,6 +122,14 @@ impl HostState {
         self.owner_weak.upgrade()
     }
 
+    /// Takes ownership of the Data Root lease for the Host lifetime.
+    pub(super) fn adopt_data_root_lease(&self, lease: DataRootLease) {
+        *self
+            .lease
+            .lock()
+            .expect("Host data root lease lock was poisoned") = Some(lease);
+    }
+
     /// Releases the Data Root lease so another Host can open the root even
     /// while background owners still hold a state reference.
     pub(super) fn release_data_root_lease(&self) {
@@ -183,7 +194,8 @@ mod tests {
             audio: AudioSupervisor,
             safe_mode: bool,
         ) -> Arc<Self> {
-            let project_store = ProjectStore::new(data_root);
+            let library_db = LibraryDb::open(data_root).unwrap();
+            let project_store = ProjectStore::new(library_db.clone());
             let initialized = project_store.initialize().unwrap();
             let lease = DataRootLease::acquire(data_root).unwrap();
             let binaries = RuntimeBinaries::new(
@@ -201,9 +213,11 @@ mod tests {
             Arc::new_cyclic(|owner| Self {
                 owner_weak: owner.clone(),
                 lease: Mutex::new(Some(lease)),
+                audition_cache_cleanup: Mutex::new(None),
                 score_sync: Mutex::new(initial_score_sync(
                     &crate::test_support::app_core("", session.clone(), 0).canonical_state(),
                 )),
+                score_watch_handle: Mutex::new(None),
                 identity: HostIdentity::new(),
                 data_root: data_root.to_path_buf(),
                 project: riffra_host::open_project::ProjectCell::new(
@@ -216,6 +230,7 @@ mod tests {
                 audio,
                 safe_mode,
                 project_store,
+                library_db,
                 runtime,
                 built_in_instruments: Arc::new(
                     crate::test_support::empty_built_in_catalog().clone(),

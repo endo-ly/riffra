@@ -3,6 +3,7 @@
 //! File decoding is kept at this leaf boundary; clip and segment calculations
 //! do not depend on the session adapter or application orchestration.
 
+use riffra_host::LibraryDb;
 use std::path::Path;
 
 use riffra_core::{
@@ -267,7 +268,7 @@ pub(super) fn slice_recorded_midi(
 }
 
 pub fn midi_clip_for_take(
-    data_root: &Path,
+    library_db: &LibraryDb,
     take: &RecordingTakeRecord,
     timebase: &ProjectTimebase,
     clip_id: ClipId,
@@ -276,7 +277,7 @@ pub fn midi_clip_for_take(
         .midi_asset_id
         .as_ref()
         .ok_or_else(|| "Recording Take has no MIDI Asset.".to_string())?;
-    let asset = riffra_host::load(data_root, asset_id)?
+    let asset = riffra_host::load(library_db, asset_id)?
         .ok_or_else(|| format!("Recorded MIDI Asset is missing: {asset_id}"))?;
     let file = load_recorded_midi(Path::new(&asset.content_location))?;
     let sample_rate = file

@@ -3,12 +3,108 @@
 //! Mastering combines fixed input gain with oversampled peak limiting, then
 //! verifies integrated loudness and true peak before replacing the output.
 
+mod dsp;
+
 use super::sections::SectionPlan;
-use crate::analysis::measurement::run_ffmpeg;
-use crate::analysis::measurement::{TemporaryDirectory, loudnorm, measurement};
+use crate::analysis::measurement::{
+    DecodedWav, FloatWavWriter, LoudnessMeter, check_cancelled, measure_wav_loudness,
+};
+use dsp::MasteringPipeline;
 use riffra_api::output::{AudioMeasurements, LoudnessReadout, MasteringDeviation, MasteringReport};
 use riffra_core::LoudnessMastering;
-use std::{fs, path::Path, sync::atomic::AtomicBool};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
+
+const MASTER_CANCEL_MESSAGE: &str = "audio processing was cancelled";
+
+struct TemporaryDirectory(PathBuf);
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            tracing::error!(%error, "mastering temporary files could not be removed");
+        }
+    }
+}
+
+enum MasteringPass {
+    Limited { true_peak_db: f64 },
+    GainOnly,
+}
+
+fn write_measured(
+    samples: &mut Vec<f64>,
+    writer: &mut FloatWavWriter,
+    meter: &mut LoudnessMeter,
+) -> Result<(), String> {
+    if samples.is_empty() {
+        return Ok(());
+    }
+    for sample in samples.iter_mut() {
+        *sample = f64::from(*sample as f32);
+    }
+    writer.write_frames(samples)?;
+    meter.push_frames(samples)?;
+    samples.clear();
+    Ok(())
+}
+
+fn process_wav(
+    input: &Path,
+    output_path: &Path,
+    gain_db: f64,
+    pass: MasteringPass,
+    sample_rate: u32,
+    cancelled: Option<&AtomicBool>,
+) -> Result<riffra_api::output::LoudnessMeasurement, String> {
+    let gain = 10.0_f64.powf(gain_db / 20.0);
+    let mut reader = DecodedWav::open(input)?;
+    let metadata = reader.metadata();
+    if metadata.sample_rate != sample_rate {
+        return Err("mastering input sample rate differs from render plan".into());
+    }
+    let channels = usize::from(metadata.channels);
+    let mut writer = FloatWavWriter::create(
+        output_path,
+        metadata.channels,
+        metadata.sample_rate,
+        metadata.frame_count,
+    )?;
+    let mut meter = LoudnessMeter::new(u32::from(metadata.channels), sample_rate)?;
+    let mut pipeline = match pass {
+        MasteringPass::Limited { true_peak_db } => Some(MasteringPipeline::new(
+            channels,
+            sample_rate,
+            10.0_f64.powf(true_peak_db / 20.0),
+        )?),
+        MasteringPass::GainOnly => None,
+    };
+    let mut scaled = Vec::new();
+    let mut processed = Vec::new();
+    while let Some(samples) = reader.next_chunk(cancelled, MASTER_CANCEL_MESSAGE)? {
+        processed.clear();
+        match pipeline.as_mut() {
+            Some(pipeline) => {
+                scaled.clear();
+                scaled.extend(samples.iter().map(|sample| sample * gain));
+                pipeline.push(&scaled, &mut processed);
+            }
+            None => processed.extend(samples.iter().map(|sample| sample * gain)),
+        }
+        write_measured(&mut processed, &mut writer, &mut meter)?;
+    }
+    check_cancelled(cancelled, MASTER_CANCEL_MESSAGE)?;
+    if let Some(pipeline) = pipeline.as_mut() {
+        pipeline.flush(&mut processed);
+        write_measured(&mut processed, &mut writer, &mut meter)?;
+    }
+    writer.finish()?;
+    check_cancelled(cancelled, MASTER_CANCEL_MESSAGE)?;
+    meter.finish()?.loudness.to_measurement()
+}
 
 pub(super) fn master(
     input: &Path,
@@ -16,6 +112,15 @@ pub(super) fn master(
     sample_rate: u32,
     cancelled: Option<&AtomicBool>,
 ) -> Result<MasteringReport, String> {
+    check_cancelled(cancelled, MASTER_CANCEL_MESSAGE)?;
+    let input_summary = measure_wav_loudness(input, cancelled, MASTER_CANCEL_MESSAGE)?;
+    if !input_summary.integrated_lufs.is_finite() {
+        return Err(format!(
+            "rendered audio is silent, so it cannot be mastered to {} lufs",
+            target.integrated_lufs
+        ));
+    }
+    let input_measurement = input_summary.to_measurement()?;
     let directory = input
         .parent()
         .ok_or("mastering input has no parent directory")?
@@ -25,78 +130,36 @@ pub(super) fn master(
     let temporary = TemporaryDirectory(directory);
     let normalized = temporary.0.join("normalized.wav");
     let corrected = temporary.0.join("corrected.wav");
-    let input_report = loudnorm(
-        input,
-        None,
-        "loudnorm=print_format=json",
-        sample_rate,
-        &temporary.0,
-        cancelled,
-    )?;
-    if input_report
-        .get("input_i")
-        .and_then(serde_json::Value::as_str)
-        == Some("-inf")
-    {
-        return Err(format!(
-            "rendered audio is silent, so it cannot be mastered to {} lufs",
-            target.integrated_lufs
-        ));
-    }
-    let input_measurement = measurement(&input_report)?;
-    let oversampled_rate = sample_rate
-        .checked_mul(4)
-        .ok_or("oversampled sample rate overflows")?;
-    let limit = 10.0_f64.powf(target.true_peak_db / 20.0);
     let mut gain_db = target.integrated_lufs - input_measurement.integrated_lufs;
     for _ in 0..8 {
-        let filter = format!(
-            "volume={gain_db}dB:precision=double,aresample={oversampled_rate},alimiter=limit={limit}:attack=5:release=50:level=0:latency=1,aresample={sample_rate}"
-        );
-        run_ffmpeg(
+        check_cancelled(cancelled, MASTER_CANCEL_MESSAGE)?;
+        let mut output = process_wav(
             input,
-            Some(&normalized),
-            &filter,
-            sample_rate,
-            &temporary.0,
-            cancelled,
-            "info",
-        )?;
-        let mut output = measurement(&loudnorm(
             &normalized,
-            None,
-            "loudnorm=print_format=json",
+            gain_db,
+            MasteringPass::Limited {
+                true_peak_db: target.true_peak_db,
+            },
             sample_rate,
-            &temporary.0,
             cancelled,
-        )?)?;
+        )?;
         let mut final_path = normalized.as_path();
         let mut correction_db = 0.0;
         if output.true_peak_db >= target.true_peak_db {
-            // loudnorm reports hundredths of a decibel; reserve one quantum.
             correction_db = output.true_peak_db - target.true_peak_db + 0.01;
-            run_ffmpeg(
+            output = process_wav(
                 &normalized,
-                Some(&corrected),
-                &volume_filter(-correction_db),
-                sample_rate,
-                &temporary.0,
-                cancelled,
-                "info",
-            )?;
-            output = measurement(&loudnorm(
                 &corrected,
-                None,
-                "loudnorm=print_format=json",
+                -correction_db,
+                MasteringPass::GainOnly,
                 sample_rate,
-                &temporary.0,
                 cancelled,
-            )?)?;
+            )?;
             final_path = &corrected;
         }
         let deviation = output.integrated_lufs - target.integrated_lufs;
         if deviation.abs() <= 0.5 && output.true_peak_db <= target.true_peak_db {
-            fs::copy(final_path, input)
+            riffra_host::replace_file(final_path, input)
                 .map_err(|error| format!("mastered wav could not be saved: {error}"))?;
             return Ok(MasteringReport {
                 target: target.clone(),
@@ -259,34 +322,10 @@ pub(super) fn measure_output(
     ))
 }
 
-fn volume_filter(gain_db: f64) -> String {
-    format!("volume={gain_db}dB:precision=double")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn write_float_wav(path: &Path, sample_rate: u32, samples: &[f32]) {
-        let frames = samples.len() as u32;
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&(36 + frames * 4).to_le_bytes());
-        bytes.extend_from_slice(b"WAVEfmt ");
-        bytes.extend_from_slice(&16_u32.to_le_bytes());
-        bytes.extend_from_slice(&3_u16.to_le_bytes());
-        bytes.extend_from_slice(&1_u16.to_le_bytes());
-        bytes.extend_from_slice(&sample_rate.to_le_bytes());
-        bytes.extend_from_slice(&(sample_rate * 4).to_le_bytes());
-        bytes.extend_from_slice(&4_u16.to_le_bytes());
-        bytes.extend_from_slice(&32_u16.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&(frames * 4).to_le_bytes());
-        for sample in samples {
-            bytes.extend_from_slice(&sample.to_le_bytes());
-        }
-        fs::write(path, bytes).unwrap();
-    }
+    use crate::analysis::measurement::write_float_wav;
 
     fn segment_mean_square(
         path: &Path,
@@ -318,6 +357,7 @@ mod tests {
 
     #[test]
     fn measures_float_samples_above_full_scale_and_reports_loudness_availability() {
+        // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-output-measurement-{}",
             riffra_core::new_instance_id()
@@ -339,82 +379,107 @@ mod tests {
             };
             samples.push(sample);
         }
-        write_float_wav(&path, sample_rate, &samples);
+        write_float_wav(&path, sample_rate, 1, &samples);
 
+        // Act
         let (measurements, warnings) =
             measure_output(&path, sample_rate, None, None, &sections, None).unwrap();
 
+        // Assert
         assert!((measurements.sample_peak_dbfs.unwrap() - 20.0 * 1.25_f64.log10()).abs() < 0.0001);
         assert_eq!(warnings, ["sample peak exceeds 0 dbfs"]);
-        let loudness_measured = matches!(&measurements.loudness, LoudnessReadout::Measured { .. });
-        match &measurements.loudness {
-            LoudnessReadout::Measured { measurement } => {
-                assert!(measurement.integrated_lufs < -5.0 && measurement.integrated_lufs > -30.0);
-                assert!(measurement.true_peak_db > 0.0);
-                assert!(measurement.loudness_range_lu.is_finite());
-            }
-            LoudnessReadout::Unavailable { reason } => assert!(reason.contains("ffmpeg")),
-        }
+        let LoudnessReadout::Measured { measurement } = &measurements.loudness else {
+            panic!("loudness must be measured");
+        };
+        assert!(measurement.integrated_lufs < -5.0 && measurement.integrated_lufs > -30.0);
+        assert!(measurement.true_peak_db > 0.0);
+        assert!(measurement.loudness_range_lu.is_finite());
         let encoded = serde_json::to_vec(&measurements).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&encoded).unwrap(),
             serde_json::to_value(&measurements).unwrap()
         );
-        if loudness_measured {
-            let target = LoudnessMastering {
-                integrated_lufs: -14.0,
-                true_peak_db: -1.0,
-                loudness_range_lu: Some(11.0),
-            };
-            let report = master(&path, &target, sample_rate, None).unwrap();
-            assert!(report.deviation.true_peak_db <= 0.0);
-            assert!(report.deviation.integrated_lufs.abs() <= 0.5);
-            assert_eq!(report.normalization_type, "limited");
-            let (final_measurements, warnings) = measure_output(
-                &path,
-                sample_rate,
-                Some(&report),
-                Some(&target),
-                &sections,
-                None,
-            )
-            .unwrap();
-            assert!(final_measurements.sample_peak_dbfs.unwrap() <= 0.0);
-            let measurement = match &final_measurements.loudness {
-                LoudnessReadout::Measured { measurement } => measurement,
-                LoudnessReadout::Unavailable { reason } => panic!("reason: {reason}"),
-            };
-            assert!(
-                (measurement.integrated_lufs
-                    - target.integrated_lufs
-                    - report.deviation.integrated_lufs)
-                    .abs()
-                    < 1.0e-9
-            );
-            assert!(warnings.is_empty());
-        }
-        write_float_wav(&path, sample_rate, &vec![0.0; frames as usize]);
+
+        // Act
         let target = LoudnessMastering {
             integrated_lufs: -14.0,
             true_peak_db: -1.0,
             loudness_range_lu: Some(11.0),
         };
+        let report = master(&path, &target, sample_rate, None).unwrap();
+
+        // Assert
+        assert!(report.deviation.true_peak_db <= 0.0);
+        assert!(report.deviation.integrated_lufs.abs() <= 0.5);
+        assert_eq!(report.normalization_type, "limited");
+        let (final_measurements, warnings) = measure_output(
+            &path,
+            sample_rate,
+            Some(&report),
+            Some(&target),
+            &sections,
+            None,
+        )
+        .unwrap();
+        assert!(final_measurements.sample_peak_dbfs.unwrap() <= 0.0);
+        let LoudnessReadout::Measured { measurement } = &final_measurements.loudness else {
+            panic!("final loudness must be measured");
+        };
+        assert!(
+            (measurement.integrated_lufs
+                - target.integrated_lufs
+                - report.deviation.integrated_lufs)
+                .abs()
+                < 1.0e-9
+        );
+        assert!(warnings.is_empty());
+
+        // Arrange
+        write_float_wav(&path, sample_rate, 1, &vec![0.0; frames as usize]);
+
+        // Act
         let error =
             measure_output(&path, sample_rate, None, Some(&target), &sections, None).unwrap_err();
+        let master_error = master(&path, &target, sample_rate, None).unwrap_err();
+
+        // Assert
         assert!(error.contains("final loudness measurement failed"));
-        if loudness_measured {
-            assert!(
-                master(&path, &target, sample_rate, None)
-                    .unwrap_err()
-                    .contains("rendered audio is silent")
-            );
-        }
+        assert!(master_error.contains("rendered audio is silent"));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancelled_mastering_preserves_input_and_leaves_no_temporary_files() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-mastering-cancel-{}",
+            riffra_core::new_instance_id()
+        ));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("output.wav");
+        let samples = vec![0.25_f32; 48_000];
+        write_float_wav(&path, 48_000, 1, &samples);
+        let bytes = fs::read(&path).unwrap();
+        let target = LoudnessMastering {
+            integrated_lufs: -14.0,
+            true_peak_db: -1.0,
+            loudness_range_lu: None,
+        };
+
+        // Act
+        let error = master(&path, &target, 48_000, Some(&AtomicBool::new(true))).unwrap_err();
+
+        // Assert
+        assert!(error.contains("cancelled"));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn measures_score_section_occurrences_without_marker_regression() {
+        // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-mastering-score-sections-{}",
             riffra_core::new_instance_id()
@@ -448,12 +513,14 @@ mod tests {
                 end_tick: riffra_core::TimelineTick(11520),
             },
         ];
-        write_float_wav(&path, sample_rate, &vec![0.25; sample_rate as usize * 6]);
-
+        write_float_wav(&path, sample_rate, 1, &vec![0.25; sample_rate as usize * 6]);
         let sections = SectionPlan::new(&marker, Some(&regions), &timebase, 0, 11520, 6.0).unwrap();
+
+        // Act
         let (measurements, _) =
             measure_output(&path, sample_rate, None, None, &sections, None).unwrap();
 
+        // Assert
         assert_eq!(measurements.sections.len(), 1);
         assert_eq!(
             measurements
@@ -471,28 +538,25 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(0.0, 2.0), (2.0, 4.0), (4.0, 6.0)]
         );
-        if matches!(
+        assert!(matches!(
             measurements.section_loudness_state,
             riffra_api::output::MeasurementState::Measured
-        ) {
-            assert!(
-                measurements
-                    .score_sections
-                    .iter()
-                    .all(|section| section.loudness.is_some())
-            );
-        } else {
-            assert!(
-                measurements
-                    .score_sections
-                    .iter()
-                    .all(|section| section.loudness.is_none())
-            );
-        }
+        ));
+        assert!(
+            measurements
+                .score_sections
+                .iter()
+                .all(|section| section.loudness.is_some())
+        );
 
+        // Arrange
         let cropped = SectionPlan::new(&[], Some(&regions), &timebase, 3840, 7680, 2.0).unwrap();
+
+        // Act
         let (cropped_measurements, _) =
             measure_output(&path, sample_rate, None, None, &cropped, None).unwrap();
+
+        // Assert
         assert!(cropped_measurements.sections.is_empty());
         assert_eq!(cropped_measurements.score_sections.len(), 1);
         let section = &cropped_measurements.score_sections[0];
@@ -504,6 +568,7 @@ mod tests {
 
     #[test]
     fn measures_relative_segment_levels_and_overlapping_analysis_ranges() {
+        // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-mastering-ratio-{}",
             riffra_core::new_instance_id()
@@ -538,16 +603,23 @@ mod tests {
                 });
             }
         }
-        write_float_wav(&path, sample_rate, &samples);
+        write_float_wav(&path, sample_rate, 1, &samples);
 
+        // Act
         let pre = segment_mean_square(&path, sample_rate, 0, 2);
         let pre_ratio = pre / segment_mean_square(&path, sample_rate, 2, 2);
+
+        // Assert
         assert!(
             (pre_ratio - (0.25_f64 / 0.05_f64).powi(2)).abs() < 0.05,
             "pre {pre} ratio {pre_ratio}"
         );
+
+        // Act
         let (measurements, _) =
             measure_output(&path, sample_rate, None, None, &sections, None).unwrap();
+
+        // Assert
         assert_eq!(measurements.sections.len(), 2);
         let ranges = vec![
             riffra_api::params::MeasurementRange {
@@ -566,6 +638,8 @@ mod tests {
                 end_seconds: 3.0,
             },
         ];
+
+        // Arrange
         let copy = root.join("copy.wav");
         fs::copy(&path, &copy).unwrap();
         let params = riffra_api::params::AnalysisMeasureParams {
@@ -578,11 +652,15 @@ mod tests {
         };
         let sources = crate::analysis::measurement_sources(&root, &params).unwrap();
         let mut progress = Vec::new();
+
+        // Act
         let analyzed =
             crate::analysis::measure_sources(sources, params, &AtomicBool::new(false), |p, _| {
                 progress.push(p)
             })
             .unwrap();
+
+        // Assert
         assert_eq!(analyzed.sources.len(), 2);
         assert_eq!(Path::new(&analyzed.sources[0].path), copy);
         assert_eq!(Path::new(&analyzed.sources[1].path), path);
@@ -613,46 +691,34 @@ mod tests {
             assert_eq!(source.sections[2].name.as_deref(), Some("Overlap"));
         }
 
-        if matches!(
-            measurements.section_loudness_state,
-            riffra_api::output::MeasurementState::Unavailable { .. }
-        ) {
-            assert!(
-                measurements
-                    .sections
-                    .iter()
-                    .all(|section| section.loudness.is_none())
-            );
-        }
-        if matches!(
+        assert!(matches!(
             measurements.section_loudness_state,
             riffra_api::output::MeasurementState::Measured
-        ) {
-            let first = measurements.sections[0].loudness.as_ref().unwrap();
-            let second = measurements.sections[1].loudness.as_ref().unwrap();
-            let expected_difference = 20.0 * (0.25_f64 / 0.05).log10();
-            assert!(
-                (first.integrated_lufs.unwrap()
-                    - second.integrated_lufs.unwrap()
-                    - expected_difference)
-                    .abs()
-                    < 0.2
-            );
-            let peak = first.true_peak.as_ref().unwrap();
-            assert!(peak.seconds < 0.1);
-            assert!(
-                peak.db > second.true_peak.as_ref().unwrap().db + 13.0,
-                "first {} second {}",
-                peak.db,
-                second.true_peak.as_ref().unwrap().db
-            );
-            assert_eq!(
-                peak.position,
-                timebase
-                    .tick_to_musical_position(timebase.seconds_to_ticks(peak.seconds))
-                    .unwrap()
-            );
-        }
+        ));
+        let first = measurements.sections[0].loudness.as_ref().unwrap();
+        let second = measurements.sections[1].loudness.as_ref().unwrap();
+        let expected_difference = 20.0 * (0.25_f64 / 0.05).log10();
+        assert!(
+            (first.integrated_lufs.unwrap()
+                - second.integrated_lufs.unwrap()
+                - expected_difference)
+                .abs()
+                < 0.2
+        );
+        let peak = first.true_peak.as_ref().unwrap();
+        assert!(peak.seconds < 0.1);
+        assert!(
+            peak.db > second.true_peak.as_ref().unwrap().db + 13.0,
+            "first {} second {}",
+            peak.db,
+            second.true_peak.as_ref().unwrap().db
+        );
+        assert_eq!(
+            peak.position,
+            timebase
+                .tick_to_musical_position(timebase.seconds_to_ticks(peak.seconds))
+                .unwrap()
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

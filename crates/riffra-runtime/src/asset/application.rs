@@ -7,17 +7,18 @@
 //! exists, and asks the Audio Runtime to start the preview. React never resolves
 //! an AssetId to a path itself, so the Storage layout stays internal to Rust.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use riffra_api::output::AudioStatus;
 use riffra_core::{AssetId, AssetKind};
 use riffra_engine::audio::AudioSupervisor;
+use riffra_host::LibraryDb;
 use riffra_host::load;
 
 /// Concrete dependencies an Asset Application Operation needs.
 pub(crate) struct AssetPreviewContext<'a> {
     pub(crate) audio: &'a AudioSupervisor,
-    pub(crate) data_root: &'a Path,
+    pub(crate) library_db: &'a LibraryDb,
     pub(crate) safe_mode: bool,
 }
 
@@ -64,7 +65,7 @@ pub(crate) fn preview_asset(
     if !options.gain.is_finite() {
         return Err("Preview gain must be finite.".into());
     }
-    let asset = load(context.data_root, &asset_id)?
+    let asset = load(context.library_db, &asset_id)?
         .ok_or_else(|| format!("Preview references an unregistered asset: {asset_id}"))?;
     if !is_previewable(asset.kind) {
         return Err(format!(
@@ -103,17 +104,18 @@ pub(crate) fn preview_asset(
 /// cannot be read, the bytes are not a valid SMF, the copy cannot be written,
 /// or canonical registration fails.
 pub(crate) fn import_midi_asset(
-    data_root: &Path,
+    db: &LibraryDb,
     source_path: &str,
     name: Option<&str>,
 ) -> Result<AssetId, String> {
-    riffra_host::import_midi_asset(data_root, source_path, name)
+    riffra_host::import_midi_asset(db, source_path, name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::import_midi_asset;
     use riffra_core::{AssetKind, ProvenanceOperation};
+    use riffra_host::LibraryDb;
     use riffra_host::load;
     use std::path::PathBuf;
 
@@ -174,8 +176,15 @@ mod tests {
         bytes[18..22].copy_from_slice(&length.to_be_bytes());
         std::fs::write(&source, bytes).unwrap();
 
-        let id = import_midi_asset(&root, &source.to_string_lossy(), None).unwrap();
-        let asset = load(&root, &id).unwrap().unwrap();
+        let id = import_midi_asset(
+            &LibraryDb::open(&root).unwrap(),
+            &source.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let asset = load(&LibraryDb::open(&root).unwrap(), &id)
+            .unwrap()
+            .unwrap();
         assert_eq!(asset.kind, AssetKind::Midi);
         assert_eq!(asset.name, "take");
         let provenance = asset.provenance.unwrap();
@@ -194,8 +203,18 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(&source, minimal_smf(960)).unwrap();
 
-        let first = import_midi_asset(&root, &source.to_string_lossy(), None).unwrap();
-        let second = import_midi_asset(&root, &source.to_string_lossy(), None).unwrap();
+        let first = import_midi_asset(
+            &LibraryDb::open(&root).unwrap(),
+            &source.to_string_lossy(),
+            None,
+        )
+        .unwrap();
+        let second = import_midi_asset(
+            &LibraryDb::open(&root).unwrap(),
+            &source.to_string_lossy(),
+            None,
+        )
+        .unwrap();
         assert_ne!(first, second);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -207,7 +226,12 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(&source, b"not a midi file").unwrap();
 
-        let error = import_midi_asset(&root, &source.to_string_lossy(), None).unwrap_err();
+        let error = import_midi_asset(
+            &LibraryDb::open(&root).unwrap(),
+            &source.to_string_lossy(),
+            None,
+        )
+        .unwrap_err();
         assert!(error.contains("standard MIDI header"));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -219,7 +243,12 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(&source, b"RIFF").unwrap();
 
-        let error = import_midi_asset(&root, &source.to_string_lossy(), None).unwrap_err();
+        let error = import_midi_asset(
+            &LibraryDb::open(&root).unwrap(),
+            &source.to_string_lossy(),
+            None,
+        )
+        .unwrap_err();
         assert!(error.contains("not a Standard MIDI File"));
         let _ = std::fs::remove_dir_all(root);
     }
@@ -227,8 +256,12 @@ mod tests {
     #[test]
     fn rejects_a_missing_source_file() {
         let root = test_root("missing");
-        let error =
-            import_midi_asset(&root, &root.join("ghost.mid").to_string_lossy(), None).unwrap_err();
+        let error = import_midi_asset(
+            &LibraryDb::open(&root).unwrap(),
+            &root.join("ghost.mid").to_string_lossy(),
+            None,
+        )
+        .unwrap_err();
         assert!(error.contains("could not be read"));
         let _ = std::fs::remove_dir_all(root);
     }

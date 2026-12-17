@@ -43,6 +43,7 @@ export type { AudioInstrumentFault } from './AudioInstrumentFault';
 export type { AudioInternalEffectMeter } from './AudioInternalEffectMeter';
 export type { AudioMeasurements } from './AudioMeasurements';
 export type { AudioMeterFrame } from './AudioMeterFrame';
+export type { AudioProbeParams } from './AudioProbeParams';
 export type { AudioState } from './AudioState';
 export type { AudioStatus } from './AudioStatus';
 export type { AudioTakeVariant } from './AudioTakeVariant';

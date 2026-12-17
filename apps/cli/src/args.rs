@@ -4232,7 +4232,7 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
                 RuntimeProjectionCommand::Retry => Runtime::RuntimeProjectionRetry(empty).into(),
             },
             AudioCommand::Status => Runtime::AudioStatus(empty).into(),
-            AudioCommand::Probe => Runtime::AudioProbe(empty).into(),
+            AudioCommand::Probe => Runtime::AudioProbe(AudioProbeParams::default()).into(),
             AudioCommand::ProbeChannels(args) => {
                 Runtime::AudioChannelsProbe(AudioChannelsProbeParams {
                     driver: args.driver,

@@ -1,22 +1,64 @@
 //! File watching for the active Project's linked Score YAML.
 
 use super::HostState;
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use riffra_api::output::{ScoreDiagnostic, ScoreSyncState, ScoreSyncStatus};
 use riffra_control::ProtocolError;
 use riffra_core::{CanonicalState, CommitSource, Origin};
 use riffra_host::open_project::{ProjectWriter, ScoreLinkView};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(250);
-const SETTLE_TIME: Duration = Duration::from_millis(500);
+const SETTLE_TIME: Duration = Duration::from_millis(100);
+const RECORDING_RETRY: Duration = Duration::from_millis(200);
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+const IDLE_WAIT: Duration = Duration::from_secs(60);
+
+enum WatchSignal {
+    File(notify::Result<Event>),
+    StateChanged,
+    Shutdown,
+}
+
+#[derive(Clone)]
+pub(super) struct ScoreWatchHandle {
+    sender: Sender<WatchSignal>,
+}
+
+impl ScoreWatchHandle {
+    pub(super) fn state_changed(&self) {
+        if self.sender.send(WatchSignal::StateChanged).is_err() {
+            tracing::warn!("Score watcher control channel is closed");
+        }
+    }
+}
+
+impl HostState {
+    pub(super) fn notify_score_watch(&self) {
+        if self
+            .lifecycle
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
+        let handle = self
+            .score_watch_handle
+            .lock()
+            .expect("Score watcher handle lock was poisoned")
+            .clone();
+        if let Some(handle) = handle {
+            handle.state_changed();
+        }
+    }
+}
 
 struct Pending {
     project_id: String,
     path: String,
     yaml: String,
-    since: Instant,
 }
 
 impl Pending {
@@ -83,92 +125,305 @@ struct WatchedFile {
 }
 
 impl WatchedFile {
-    /// Returns the file's text, comparing its contents so an edit that keeps
-    /// the size and modification-time granularity is not missed.
-    fn read(&mut self, path: &str) -> Option<&str> {
-        let content = std::fs::read_to_string(path).ok();
-        if self.path != path || self.content != content {
-            self.path = path.to_owned();
-            self.content = content;
+    fn refresh(&mut self, path: &str) {
+        let content = match std::fs::read_to_string(path) {
+            Ok(content) => Some(content),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                tracing::warn!(%error, path, "linked Score file could not be read");
+                None
+            }
+        };
+        self.path = path.to_owned();
+        self.content = content;
+    }
+
+    fn content(&self, path: &str) -> Option<&str> {
+        if self.path != path {
+            return None;
         }
         self.content.as_deref()
     }
+
+    fn clear(&mut self) {
+        self.path.clear();
+        self.content = None;
+    }
 }
 
-struct WatcherState {
-    stop: Arc<AtomicBool>,
-    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+struct NativeWatch {
+    watcher: RecommendedWatcher,
+    watched_dir: Option<PathBuf>,
+}
+
+impl NativeWatch {
+    fn new(sender: Sender<WatchSignal>) -> notify::Result<Self> {
+        let watcher = notify::recommended_watcher(move |event| {
+            if sender.send(WatchSignal::File(event)).is_err() {
+                tracing::debug!("Score watcher event receiver is closed");
+            }
+        })?;
+        Ok(Self {
+            watcher,
+            watched_dir: None,
+        })
+    }
+
+    fn set_target(&mut self, directory: Option<PathBuf>) {
+        if self.watched_dir == directory {
+            return;
+        }
+        if let Some(old) = self.watched_dir.take()
+            && let Err(error) = self.watcher.unwatch(&old)
+        {
+            tracing::warn!(%error, path = %old.display(), "linked Score directory could not be unwatched");
+        }
+        let Some(new) = directory else {
+            return;
+        };
+        match self.watcher.watch(&new, RecursiveMode::NonRecursive) {
+            Ok(()) => self.watched_dir = Some(new),
+            Err(error) => {
+                tracing::warn!(%error, path = %new.display(), "linked Score directory could not be watched");
+            }
+        }
+    }
+}
+
+enum EventBackend {
+    Native(NativeWatch),
+    Poll,
+}
+
+impl EventBackend {
+    fn start(sender: Sender<WatchSignal>) -> Self {
+        match NativeWatch::new(sender) {
+            Ok(watcher) => Self::Native(watcher),
+            Err(error) => {
+                tracing::warn!(%error, "OS Score file watching could not be initialized; falling back to polling");
+                Self::Poll
+            }
+        }
+    }
+
+    fn set_target(&mut self, directory: Option<PathBuf>) {
+        if let Self::Native(watcher) = self {
+            watcher.set_target(directory);
+        }
+    }
+
+    fn polls(&self) -> bool {
+        matches!(self, Self::Poll)
+    }
 }
 
 /// Watches the one Score file the active Project links and applies changes.
 pub(super) struct ScoreWatcher {
-    state: Arc<WatcherState>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    sender: Sender<WatchSignal>,
+    host: Weak<HostState>,
 }
 
 impl ScoreWatcher {
     pub(super) fn start(state: &Arc<HostState>) -> Option<Self> {
-        let worker = Arc::new(WatcherState {
-            stop: Arc::new(AtomicBool::new(false)),
-            thread: Mutex::new(None),
-        });
+        let (sender, receiver) = mpsc::channel();
+        let backend = EventBackend::start(sender.clone());
         let shared = Arc::downgrade(state);
-        let worker_for_thread = Arc::clone(&worker);
         let thread = std::thread::Builder::new()
             .name("riffra-score-sync".into())
-            .spawn(move || run(&shared, &worker_for_thread))
+            .spawn(move || run(&shared, receiver, backend))
             .map_err(|error| tracing::warn!(%error, "Score watcher could not be started"))
             .ok()?;
-        *worker
-            .thread
+        *state
+            .score_watch_handle
             .lock()
-            .expect("Score watcher lock was poisoned") = Some(thread);
-        Some(Self { state: worker })
+            .expect("Score watcher handle lock was poisoned") = Some(ScoreWatchHandle {
+            sender: sender.clone(),
+        });
+        Some(Self {
+            thread: Mutex::new(Some(thread)),
+            sender,
+            host: Arc::downgrade(state),
+        })
     }
 
     pub(super) fn shutdown(&self) {
-        self.state.stop.store(true, Ordering::Release);
         let thread = self
-            .state
             .thread
             .lock()
             .expect("Score watcher lock was poisoned")
             .take();
-        if let Some(thread) = thread
-            && thread.join().is_err()
-        {
+        let Some(thread) = thread else {
+            return;
+        };
+        if self.sender.send(WatchSignal::Shutdown).is_err() {
+            tracing::warn!("Score watcher control channel was closed before shutdown");
+        }
+        if thread.join().is_err() {
             tracing::warn!("Score watcher thread panicked");
+        }
+        if let Some(host) = self.host.upgrade() {
+            *host
+                .score_watch_handle
+                .lock()
+                .expect("Score watcher handle lock was poisoned") = None;
         }
     }
 }
 
-fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
+impl Drop for ScoreWatcher {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn earliest(current: Option<Instant>, candidate: Instant) -> Option<Instant> {
+    Some(current.map_or(candidate, |current| current.min(candidate)))
+}
+
+fn watch_directory(path: &str) -> PathBuf {
+    let path = Path::new(path);
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
+}
+
+fn same_file_name(left: &std::ffi::OsStr, right: &std::ffi::OsStr) -> bool {
+    #[cfg(windows)]
+    {
+        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
+}
+
+fn event_touches(event: &Event, target: &str) -> bool {
+    let Some(target_name) = Path::new(target).file_name() else {
+        return false;
+    };
+    event.paths.iter().any(|path| {
+        path.file_name()
+            .is_some_and(|name| same_file_name(name, target_name))
+    })
+}
+
+fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: EventBackend) {
     let mut pending: Option<Pending> = None;
     let mut failed: Option<Pending> = None;
     let mut watched = WatchedFile::default();
-    while !worker.stop.load(Ordering::Acquire) {
-        std::thread::sleep(POLL_INTERVAL);
-        if worker.stop.load(Ordering::Acquire) {
-            break;
+    let mut target: Option<String> = None;
+    let mut dirty_since: Option<Instant> = None;
+    let mut retry_at: Option<Instant> = None;
+    let mut poll_at = Instant::now() + POLL_INTERVAL;
+    let mut evaluate = true;
+    let mut refresh_file = true;
+
+    loop {
+        if !evaluate {
+            let now = Instant::now();
+            let mut deadline: Option<Instant> = None;
+            if let Some(dirty) = dirty_since {
+                deadline = earliest(deadline, dirty + SETTLE_TIME);
+            }
+            if let Some(retry) = retry_at {
+                deadline = earliest(deadline, retry);
+            }
+            if backend.polls() {
+                deadline = earliest(deadline, poll_at);
+            }
+            let wait = deadline
+                .map(|deadline| deadline.saturating_duration_since(now))
+                .unwrap_or(IDLE_WAIT);
+            match receiver.recv_timeout(wait) {
+                Ok(WatchSignal::Shutdown) => break,
+                Ok(WatchSignal::StateChanged) => evaluate = true,
+                Ok(WatchSignal::File(result)) => match result {
+                    Ok(event) => {
+                        if target
+                            .as_deref()
+                            .is_some_and(|target| event_touches(&event, target))
+                        {
+                            dirty_since = Some(Instant::now());
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "Score file watch reported an error");
+                        dirty_since = Some(Instant::now());
+                    }
+                },
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            let now = Instant::now();
+            if dirty_since.is_some_and(|dirty| now >= dirty + SETTLE_TIME) {
+                dirty_since = None;
+                evaluate = true;
+                refresh_file = true;
+            }
+            if dirty_since.is_none() {
+                if retry_at.is_some_and(|retry| now >= retry) {
+                    retry_at = None;
+                    evaluate = true;
+                }
+                if backend.polls() && now >= poll_at {
+                    poll_at = now + POLL_INTERVAL;
+                    evaluate = true;
+                    refresh_file = true;
+                }
+            }
+            if !evaluate {
+                continue;
+            }
         }
+        evaluate = false;
+        let mut refresh = std::mem::take(&mut refresh_file);
         let Some(state) = shared.upgrade() else {
             break;
         };
-        if state.lifecycle.shutting_down.load(Ordering::Acquire) {
+        if state
+            .lifecycle
+            .shutting_down
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
             break;
         }
         let snapshot = state.project.read();
         let link = snapshot.score_link.as_ref();
-        let file = link.and_then(|link| watched.read(&link.path));
+        let next_target = link.map(|link| link.path.clone());
+        if next_target != target {
+            target = next_target;
+            backend.set_target(target.as_deref().map(watch_directory));
+            dirty_since = None;
+            pending = None;
+            failed = None;
+            refresh = true;
+        }
+        if dirty_since.is_some() && !refresh {
+            continue;
+        }
+        if refresh {
+            if let Some(link) = link {
+                watched.refresh(&link.path);
+            } else {
+                watched.clear();
+            }
+        }
+        let file = link.and_then(|link| watched.content(&link.path));
         let current = state.score_sync_status();
         let verdict = judge(link, file, current.state);
         let (Verdict::Changed, Some(link), Some(yaml)) = (&verdict, link, file) else {
             pending = None;
             failed = None;
-            let target = status_of(&snapshot.canonical, link, &verdict, &current);
-            if target != current
-                && let Some(_writer) = lock_if_unchanged(&state, &snapshot, file, &verdict)
-            {
-                state.set_score_sync(target);
+            let target_status = status_of(&snapshot.canonical, link, &verdict, &current);
+            if target_status != current {
+                if let Some(_writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) {
+                    state.set_score_sync(target_status);
+                } else {
+                    retry_at = Some(Instant::now() + RECORDING_RETRY);
+                }
             }
             continue;
         };
@@ -184,13 +439,13 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
             .is_some_and(|item| item.is(project_id, &link.path, yaml))
         {
             let Some(_writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) else {
+                retry_at = Some(Instant::now() + RECORDING_RETRY);
                 continue;
             };
             pending = Some(Pending {
                 project_id: project_id.clone(),
                 path: link.path.clone(),
                 yaml: yaml.to_owned(),
-                since: Instant::now(),
             });
             state.set_score_sync(status_of(
                 &snapshot.canonical,
@@ -198,22 +453,17 @@ fn run(shared: &std::sync::Weak<HostState>, worker: &WatcherState) {
                 &verdict,
                 &current,
             ));
-            continue;
-        }
-        if pending
-            .as_ref()
-            .is_some_and(|item| item.since.elapsed() < SETTLE_TIME)
-        {
-            continue;
         }
         if state
             .audio
             .status()
             .is_ok_and(|status| status.recording.active || status.recording.processing)
         {
+            retry_at = Some(Instant::now() + RECORDING_RETRY);
             continue;
         }
         let Some(mut writer) = lock_if_unchanged(&state, &snapshot, file, &verdict) else {
+            retry_at = Some(Instant::now() + RECORDING_RETRY);
             continue;
         };
         let item = pending.take();
@@ -326,32 +576,41 @@ fn diagnostics(error: &ProtocolError) -> Vec<ScoreDiagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use riffra_control::{ControlRequest, RequestOrigin};
     use std::path::Path;
 
-    #[test]
-    fn restoring_accepted_yaml_after_failure_recomputes_warnings() {
-        use riffra_api::output::{
-            PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
-        };
+    fn score_yaml(first_degree: &str) -> String {
+        format!(
+            r#"{{
+                "meta":{{"title":"Watched","bpm":120,"meter":"4/4","tuning":"12edo","gate":1}},
+                "form":[{{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}}],
+                "instruments":{{"bass":{{"source":{{"vst3":{{"plugin":"Bass"}}}}}}}},
+                "sections":{{"verse":{{"parts":{{"main":{{"instrument":"bass","phrase":"theme"}}}}}}}},
+                "phrases":{{"theme":["{first_degree} - - - | 3 - - - | 5 - - - | 1' - - -"]}}
+            }}"#
+        )
+    }
 
-        let root = std::env::temp_dir().join(format!(
-            "riffra-score-watch-{}",
-            riffra_core::new_instance_id()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let score_path = root.join("score.yaml");
-        let plugin_path = root.join("Bass.vst3");
-        std::fs::create_dir_all(&plugin_path).unwrap();
-        let yaml = r#"{
+    fn warning_score_yaml() -> String {
+        r#"{
             "meta":{"title":"Warnings","bpm":120,"meter":"4/4","tuning":"12edo","gate":1},
             "form":[{"section":"verse","bars":1,"tonic":"C","scale":"ionian"}],
             "instruments":{"bass":{"source":{"vst3":{"plugin":"Bass"}}}},
             "sections":{"verse":{"parts":{"main":{"instrument":"bass","phrase":"theme"}},"events":[{"kind":"dynamics","instrument":"bass","from":0,"to":100,"duration_quarters":4,"at":{"bar":1,"step":1}}]}},
             "phrases":{"theme":["1 - - - | 3 - - - | 5 - - - | 1' - - -"]}
-        }"#;
-        std::fs::write(&score_path, yaml).unwrap();
+        }"#
+        .to_owned()
+    }
+
+    fn register_bass_plugin(root: &Path) {
+        use riffra_api::output::{
+            PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport,
+        };
+
+        let plugin_path = root.join("Bass.vst3");
+        std::fs::create_dir_all(&plugin_path).unwrap();
         riffra_catalog::plugins::catalog::save(
-            &root,
+            root,
             &ScanReport {
                 root: root.to_string_lossy().into_owned(),
                 started_at_ms: 0,
@@ -375,66 +634,259 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    fn linked_watch_state(
+        root: &Path,
+        score_path: &Path,
+        yaml: &str,
+    ) -> (Arc<HostState>, Vec<ScoreDiagnostic>) {
+        linked_watch_state_with_link(root, score_path, None, yaml)
+    }
+
+    fn linked_watch_state_with_link(
+        root: &Path,
+        score_path: &Path,
+        link_path: Option<&str>,
+        yaml: &str,
+    ) -> (Arc<HostState>, Vec<ScoreDiagnostic>) {
+        std::fs::create_dir_all(score_path.parent().unwrap()).unwrap();
+        std::fs::write(score_path, yaml).unwrap();
+        register_bass_plugin(root);
+        let library_db = riffra_host::LibraryDb::open(root).unwrap();
         let imported = riffra_score::score_yaml::import::import(
             &riffra_api::params::ProjectImportScoreParams {
-                path: score_path.clone(),
+                path: score_path.to_path_buf(),
                 bindings: Default::default(),
             },
-            &root,
+            &library_db,
             crate::test_support::empty_built_in_catalog(),
             Path::new("unused"),
             Path::new("unused"),
         )
         .unwrap();
-        // The dynamics ramp pushes the last two notes past velocity 127.
-        assert_eq!(imported.diagnostics.len(), 2);
-        assert!(
-            imported
-                .diagnostics
-                .iter()
-                .all(|diagnostic| diagnostic.severity
-                    == riffra_api::output::ScoreDiagnosticSeverity::Warning)
-        );
+        let diagnostics = imported.diagnostics.clone();
+        let mut session = imported.session;
+        if let Some(link_path) = link_path {
+            session.score_source.as_mut().unwrap().path = Some(link_path.to_owned());
+        }
         let state = HostState::for_test(
-            &root,
-            imported.session.clone(),
+            root,
+            session,
             riffra_engine::AudioSupervisor::offline("test"),
             true,
         );
-        let _ = state
-            .project
-            .write(crate::test_support::commit_source())
-            .commit(|mut app| app.adopt_head_as_score_base())
-            .unwrap();
+        drop(
+            state
+                .project
+                .write(crate::test_support::commit_source())
+                .commit(|mut app| app.adopt_head_as_score_base())
+                .unwrap(),
+        );
         let canonical = state.project.read().canonical.clone();
         state.set_score_sync(super::super::state::score_sync_of(
             &canonical,
-            imported.diagnostics.clone(),
+            diagnostics.clone(),
         ));
-        let watcher = ScoreWatcher::start(&state).unwrap();
-        let wait_for = |expected| {
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                let status = state.score_sync_status();
-                if status.state == expected {
-                    break status;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "unexpected score status: {status:?}"
-                );
-                std::thread::sleep(Duration::from_millis(25));
+        (state, diagnostics)
+    }
+
+    fn wait_for_score_state(
+        state: &HostState,
+        expected: ScoreSyncState,
+        minimum_sequence: Option<u64>,
+    ) -> ScoreSyncStatus {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let status = state.score_sync_status();
+            let sequence = state.project.read().canonical.sequence;
+            if status.state == expected
+                && minimum_sequence.is_none_or(|minimum| sequence >= minimum)
+            {
+                return status;
             }
-        };
+            assert!(
+                Instant::now() < deadline,
+                "unexpected score status: {status:?}, sequence {sequence}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn restoring_accepted_yaml_after_failure_recomputes_warnings() {
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-watch-{}",
+            riffra_core::new_instance_id()
+        ));
+        let score_path = root.join("score.yaml");
+        let yaml = warning_score_yaml();
+        let (state, diagnostics) = linked_watch_state(&root, &score_path, &yaml);
+        assert_eq!(diagnostics.len(), 2);
+        assert!(diagnostics.iter().all(|diagnostic| diagnostic.severity
+            == riffra_api::output::ScoreDiagnosticSeverity::Warning));
+        let watcher = ScoreWatcher::start(&state).unwrap();
         std::fs::write(&score_path, "not: [valid").unwrap();
-        let failed = wait_for(ScoreSyncState::Failed);
+        let failed = wait_for_score_state(&state, ScoreSyncState::Failed, None);
         assert_eq!(
             failed.diagnostics[0].severity,
             riffra_api::output::ScoreDiagnosticSeverity::Error
         );
         std::fs::write(&score_path, yaml).unwrap();
-        let restored = wait_for(ScoreSyncState::Synced);
-        assert_eq!(restored.diagnostics, imported.diagnostics);
+        let restored = wait_for_score_state(&state, ScoreSyncState::Synced, None);
+        assert_eq!(restored.diagnostics, diagnostics);
+        watcher.shutdown();
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn file_change_starts_sync_within_settle_budget_and_shutdown_is_immediate() {
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-watch-timing-{}",
+            riffra_core::new_instance_id()
+        ));
+        let score_path = root.join("score.yaml");
+        let (state, _) = linked_watch_state(&root, &score_path, &score_yaml("1"));
+        let watcher = ScoreWatcher::start(&state).unwrap();
+        let subscription = state.subscribe_events().unwrap();
+        while subscription.try_recv().is_ok() {}
+        let before = state.project.read().canonical.sequence;
+
+        let saved_at = Instant::now();
+        std::fs::write(&score_path, score_yaml("2")).unwrap();
+        let started_at = loop {
+            let frame = subscription
+                .recv_timeout(Duration::from_secs(5))
+                .expect("score sync status event");
+            if frame.event != "score-sync-status-changed" {
+                continue;
+            }
+            let status: ScoreSyncStatus = serde_json::from_value(frame.payload).unwrap();
+            if status.state == ScoreSyncState::Reading {
+                break Instant::now();
+            }
+        };
+
+        assert!(
+            started_at.duration_since(saved_at) < Duration::from_millis(150),
+            "sync started after {:?}",
+            started_at.duration_since(saved_at)
+        );
+        wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 1));
+        std::thread::sleep(Duration::from_millis(20));
+        let shutdown_started = Instant::now();
+        watcher.shutdown();
+        assert!(
+            shutdown_started.elapsed() < Duration::from_millis(50),
+            "shutdown took {:?}",
+            shutdown_started.elapsed()
+        );
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn relative_link_paths_match_the_watched_file_name() {
+        let relative_root = PathBuf::from(format!(
+            ".riffra-score-watch-relative-{}",
+            riffra_core::new_instance_id()
+        ));
+        let root = std::env::current_dir().unwrap().join(&relative_root);
+        let score_path = root.join("score.yaml");
+        let relative_link = relative_root.join("score.yaml");
+        let (state, _) = linked_watch_state_with_link(
+            &root,
+            &score_path,
+            Some(&relative_link.to_string_lossy()),
+            &score_yaml("1"),
+        );
+        let watcher = ScoreWatcher::start(&state).unwrap();
+        let before = state.project.read().canonical.sequence;
+
+        std::fs::write(&score_path, score_yaml("2")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 1));
+        watcher.shutdown();
+        drop(state);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recording_holds_the_change_until_finalization_finishes() {
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-watch-recording-{}",
+            riffra_core::new_instance_id()
+        ));
+        let score_path = root.join("score.yaml");
+        let (state, _) = linked_watch_state(&root, &score_path, &score_yaml("1"));
+        let watcher = ScoreWatcher::start(&state).unwrap();
+        let before = state.project.read().canonical.sequence;
+        state
+            .audio
+            .begin_recording_finalization(Path::new("recordings/take-1"))
+            .unwrap();
+
+        std::fs::write(&score_path, score_yaml("2")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Reading, None);
+        std::thread::sleep(Duration::from_millis(350));
+        assert_eq!(state.project.read().canonical.sequence, before);
+        assert_eq!(state.score_sync_status().state, ScoreSyncState::Reading);
+
+        state.audio.finish_recording_finalization();
+        wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 1));
+        watcher.shutdown();
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn switching_projects_rewatches_the_new_linked_score_file() {
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-watch-switch-{}",
+            riffra_core::new_instance_id()
+        ));
+        let score_a = root.join("a/score.yaml");
+        let yaml_a = score_yaml("1");
+        let (state, _) = linked_watch_state(&root, &score_a, &yaml_a);
+        let watcher = ScoreWatcher::start(&state).unwrap();
+        let score_b = root.join("b/score.yaml");
+        let project_b_id = {
+            let mut session_b = state.project.read().canonical.session.clone();
+            let source = session_b.score_source.as_mut().unwrap();
+            source.path = Some(score_b.to_string_lossy().into_owned());
+            source.yaml = yaml_a.into();
+            state
+                .project_store
+                .create_from_session(
+                    &session_b,
+                    &riffra_core::WorkState::for_song(&session_b),
+                    &CommitSource::new(Origin::ScoreFile, "score.link"),
+                )
+                .unwrap()
+                .project_id
+        };
+        std::fs::create_dir_all(score_b.parent().unwrap()).unwrap();
+        std::fs::write(&score_b, score_yaml("1")).unwrap();
+        let current_project = state.project.read().canonical.project_id.clone();
+        let response = state.dispatch_request(
+            ControlRequest::new(
+                "score-watch-switch",
+                RequestOrigin::Agent,
+                "project.open",
+                serde_json::json!({"projectId": project_b_id}),
+            )
+            .with_expected_project_id(current_project),
+        );
+        assert!(response.ok, "{:?}", response.error);
+        let switched_sequence = state.project.read().canonical.sequence;
+
+        std::fs::write(&score_a, score_yaml("3")).unwrap();
+        std::thread::sleep(Duration::from_millis(350));
+        assert_eq!(state.project.read().canonical.sequence, switched_sequence);
+        assert_eq!(state.score_sync_status().state, ScoreSyncState::Synced);
+
+        std::fs::write(&score_b, score_yaml("2")).unwrap();
+        wait_for_score_state(&state, ScoreSyncState::Synced, Some(switched_sequence + 1));
         watcher.shutdown();
         drop(state);
         let _ = std::fs::remove_dir_all(root);

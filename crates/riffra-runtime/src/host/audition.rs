@@ -184,7 +184,7 @@ impl HostState {
         };
         let started = match mode {
             AuditionMode::Live => execution::project_session(
-                &self.data_root,
+                &self.library_db,
                 self.built_in_instruments.as_ref(),
                 &canonical.project_id,
                 &session,
@@ -260,7 +260,7 @@ impl HostState {
         match audition.mode {
             AuditionMode::Live => {
                 let projection = execution::project_session(
-                    &self.data_root,
+                    &self.library_db,
                     self.built_in_instruments.as_ref(),
                     &canonical.project_id,
                     &audition.session,
@@ -374,6 +374,7 @@ impl HostState {
         }
         self.install_audition(Some(audition.clone()));
         let data_root = self.data_root.clone();
+        let library_db = self.library_db.clone();
         let built_in_instruments = Arc::clone(&self.built_in_instruments);
         let worker = self.render_worker.clone();
         let jobs = self.jobs.clone();
@@ -386,7 +387,7 @@ impl HostState {
             let rendered = render::render_audition(
                 &worker,
                 render::AuditionRenderContext {
-                    data_root: &data_root,
+                    library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &audition.session,
                     work: &work,

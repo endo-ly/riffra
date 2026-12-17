@@ -7,6 +7,7 @@
 #include "plugins/PluginRack.h"
 #include "protocol/AudioProtocol.h"
 #include "protocol/ProtocolChannel.h"
+#include "protocol/SidecarWatchdog.h"
 
 namespace {
 
@@ -228,23 +229,35 @@ int main(int argc, char* argv[]) {
         writeJson(makeError({}, "Could not isolate the protocol channel on standard output."));
         return 1;
     }
+    juce::StringArray arguments;
+    for (int index = 1; index < argc; ++index) arguments.add(juce::String::fromUTF8(argv[index]));
+    std::optional<std::uint32_t> parentPid;
+    juce::String optionError;
+    if (!riffra::extractParentPidOption(arguments, parentPid, optionError)) {
+        writeJson(makeError({}, optionError));
+        return 1;
+    }
+    if (parentPid.has_value()) {
+        riffra::exitWhenParentStops(*parentPid);
+        riffra::exitWhenRequestPipeCloses();
+    }
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
-    if (argc < 2) {
+    if (arguments.isEmpty()) {
         writeJson(makeError({}, kUsage));
         return 1;
     }
-    const auto mode = juce::String(argv[1]);
+    const auto mode = arguments[0];
     if (mode == "--help" || mode == "-h") {
         writeJson(makeError({}, kUsage));
         return 0;
     }
-    if (mode == "--describe-parameters" && argc == 4)
-        return describeParameters(juce::String::fromUTF8(argv[2]), juce::String::fromUTF8(argv[3]));
-    if (argc != 3) {
+    if (mode == "--describe-parameters" && arguments.size() == 3)
+        return describeParameters(arguments[1], arguments[2]);
+    if (arguments.size() != 2) {
         writeJson(makeError({}, kUsage));
         return 1;
     }
-    const auto path = juce::String::fromUTF8(argv[2]);
+    const auto path = arguments[1];
     if (mode == "--scan") return scan(path);
     if (mode == "--validate-load") return validateLoad(path);
     if (mode == "--probe-sidechain") return probeSidechainCapability(path);

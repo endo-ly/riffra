@@ -15,7 +15,7 @@ runStep('Generate TypeScript types', () => {
       'Cargo.toml',
       '-p',
       'riffra-desktop',
-      'export_types',
+      'types::export_types',
       '--',
       '--exact',
     ],

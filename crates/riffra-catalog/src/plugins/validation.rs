@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -48,14 +48,20 @@ pub fn probe_sidechain_capability(
     })
 }
 
-fn run_scanner(scanner: &Path, args: &[&OsStr], operation: &str) -> Result<Vec<u8>, String> {
-    let mut child = riffra_host::sidecar_command(scanner)
+fn spawn_scanner(scanner: &Path, args: &[&OsStr]) -> Result<Child, String> {
+    let mut command = Command::new(scanner);
+    command
         .args(args)
-        .stdin(Stdio::null())
+        .arg("--parent-pid")
+        .arg(std::process::id().to_string())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("isolated scanner could not start: {error}"))?;
+        .stderr(Stdio::piped());
+    riffra_host::spawn_managed_sidecar(command)
+        .map_err(|error| format!("isolated scanner could not start: {error}"))
+}
+
+fn run_scanner(scanner: &Path, args: &[&OsStr], operation: &str) -> Result<Vec<u8>, String> {
+    let mut child = spawn_scanner(scanner, args)?;
     let stdout = child
         .stdout
         .take()
@@ -241,7 +247,7 @@ enum ValidationOutcome {
 
 /// Validates every discovered plugin through the isolated scanner process.
 pub fn validate_report(report: ScanReport, scanner: &Path) -> Result<ScanReport, String> {
-    validate_report_with_cancel(report, scanner, None)
+    validate_report_with_cancel(report, scanner, None, |_, _| {})
 }
 
 /// Validates discovered plugins while honoring a caller-owned cancellation flag.
@@ -249,6 +255,7 @@ pub fn validate_report_with_cancel(
     mut report: ScanReport,
     scanner: &Path,
     cancelled: Option<Arc<AtomicBool>>,
+    mut on_progress: impl FnMut(usize, usize),
 ) -> Result<ScanReport, String> {
     let candidates = report
         .plugins
@@ -256,18 +263,84 @@ pub fn validate_report_with_cancel(
         .filter(|plugin| plugin.scan_state == PluginScanState::Discovered)
         .map(|plugin| plugin.path.clone())
         .collect::<Vec<_>>();
+    let total = candidates.len();
+    let worker_count = std::thread::available_parallelism()
+        .map_or(2, |parallelism| (parallelism.get() / 2).clamp(1, 4))
+        .min(total);
+    if worker_count == 0 {
+        return Ok(report);
+    }
 
-    for path in candidates {
-        if cancelled
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::Acquire))
-        {
+    let stop = AtomicBool::new(false);
+    let next = AtomicUsize::new(0);
+    let mut outcomes = (0..total).map(|_| None).collect::<Vec<_>>();
+    let mut first_error: Option<String> = None;
+    std::thread::scope(|scope| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        for _ in 0..worker_count {
+            let sender = sender.clone();
+            let candidates = &candidates;
+            let stop = &stop;
+            let cancelled = cancelled.as_deref();
+            let next = &next;
+            scope.spawn(move || {
+                loop {
+                    if stop.load(Ordering::Acquire)
+                        || cancelled.is_some_and(|flag| flag.load(Ordering::Acquire))
+                    {
+                        break;
+                    }
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(path) = candidates.get(index) else {
+                        break;
+                    };
+                    let outcome = validate_one(scanner, path, || {
+                        stop.load(Ordering::Acquire)
+                            || cancelled.is_some_and(|flag| flag.load(Ordering::Acquire))
+                    });
+                    let failed = outcome.is_err();
+                    if sender.send((index, outcome)).is_err() {
+                        break;
+                    }
+                    if failed {
+                        stop.store(true, Ordering::Release);
+                    }
+                }
+            });
+        }
+        drop(sender);
+        let mut completed = 0usize;
+        for (index, outcome) in receiver {
+            match outcome {
+                Ok(outcome) => {
+                    outcomes[index] = Some(outcome);
+                    completed += 1;
+                    on_progress(completed, total);
+                }
+                Err(error) => {
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
+            }
+        }
+    });
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+
+    for (index, outcome) in outcomes.into_iter().enumerate() {
+        let Some(outcome) = outcome else {
             return Err(
                 "VST3 validation cancelled; the previous catalog remains unchanged.".into(),
             );
-        }
-        let outcome = validate_one(scanner, &path, cancelled.as_deref())?;
-        let Some(plugin) = report.plugins.iter_mut().find(|plugin| plugin.path == path) else {
+        };
+        let path = &candidates[index];
+        let Some(plugin) = report
+            .plugins
+            .iter_mut()
+            .find(|plugin| plugin.path == *path)
+        else {
             continue;
         };
         match outcome {
@@ -285,11 +358,17 @@ pub fn validate_report_with_cancel(
             }
             ValidationOutcome::Failed(message) => {
                 plugin.scan_state = PluginScanState::Failed;
-                report.issues.push(ScanIssue { path, message });
+                report.issues.push(ScanIssue {
+                    path: path.clone(),
+                    message,
+                });
             }
             ValidationOutcome::Quarantined(message) => {
                 plugin.scan_state = PluginScanState::Quarantined;
-                report.issues.push(ScanIssue { path, message });
+                report.issues.push(ScanIssue {
+                    path: path.clone(),
+                    message,
+                });
             }
         }
     }
@@ -299,15 +378,9 @@ pub fn validate_report_with_cancel(
 fn validate_one(
     scanner: &Path,
     path: &str,
-    cancelled: Option<&AtomicBool>,
+    cancelled: impl Fn() -> bool,
 ) -> Result<ValidationOutcome, String> {
-    let mut child = riffra_host::sidecar_command(scanner)
-        .args(["--scan", path])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("isolated scanner could not start: {error}"))?;
+    let mut child = spawn_scanner(scanner, &[OsStr::new("--scan"), OsStr::new(path)])?;
     let stdout = child
         .stdout
         .take()
@@ -320,7 +393,7 @@ fn validate_one(
     let stderr_reader = thread::spawn(move || read_to_end(stderr));
     let deadline = Instant::now() + SCANNER_TIMEOUT;
     let status = loop {
-        if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        if cancelled() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(
@@ -437,6 +510,140 @@ fn excerpt(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    fn fake_scanner(root: &Path) -> PathBuf {
+        fs::write(
+            root.join("pluginScan.result.json"),
+            include_bytes!("../../../../contracts/sidecar/messages/pluginScan.result.json"),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        let scanner = root.join("riffra-plugin-scan");
+        #[cfg(windows)]
+        let scanner = root.join("riffra-plugin-scan.cmd");
+        #[cfg(unix)]
+        let script = r#"#!/bin/sh
+case "$2" in
+  *crash*) exit 7 ;;
+  *slow*) sleep 30 ;;
+esac
+cat "$(dirname "$0")/pluginScan.result.json"
+"#;
+        #[cfg(windows)]
+        let script = "@echo off\r\necho %2 | findstr /C:\"crash\" >NUL\r\nif not errorlevel 1 exit /b 7\r\necho %2 | findstr /C:\"slow\" >NUL\r\nif not errorlevel 1 (\r\n  ping -n 30 127.0.0.1 >NUL\r\n  exit /b 0\r\n)\r\ntype \"%~dp0pluginScan.result.json\"\r\n";
+        fs::write(&scanner, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&scanner).unwrap().permissions();
+            permissions.set_mode(0o755);
+            fs::set_permissions(&scanner, permissions).unwrap();
+        }
+        scanner
+    }
+
+    #[test]
+    fn validates_candidates_in_parallel_and_quarantines_crashes() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-plugin-validation-{}",
+            riffra_core::new_instance_id()
+        ));
+        let plugins_root = root.join("VST3");
+        for name in ["alpha.vst3", "beta.vst3", "crash.vst3"] {
+            fs::create_dir_all(plugins_root.join(name)).unwrap();
+        }
+        let scanner = fake_scanner(&root);
+        let report = crate::plugins::discover(&root);
+        let expected_paths = report
+            .plugins
+            .iter()
+            .map(|plugin| plugin.path.clone())
+            .collect::<Vec<_>>();
+        let mut progress = Vec::new();
+
+        // Act
+        let validated = validate_report_with_cancel(report, &scanner, None, |completed, total| {
+            progress.push((completed, total));
+        })
+        .unwrap();
+
+        // Assert
+        assert_eq!(
+            validated
+                .plugins
+                .iter()
+                .map(|plugin| plugin.path.clone())
+                .collect::<Vec<_>>(),
+            expected_paths
+        );
+        assert_eq!(
+            validated
+                .plugins
+                .iter()
+                .map(|plugin| plugin.scan_state)
+                .collect::<Vec<_>>(),
+            [
+                PluginScanState::Validated,
+                PluginScanState::Validated,
+                PluginScanState::Quarantined,
+            ]
+        );
+        assert_eq!(validated.issues.len(), 1);
+        assert_eq!(validated.issues[0].path, expected_paths[2]);
+        assert_eq!(
+            progress
+                .iter()
+                .map(|(completed, _)| *completed)
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert!(progress.iter().all(|(_, total)| *total == 3));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cancellation_stops_parallel_plugin_validation() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-plugin-validation-cancel-{}",
+            riffra_core::new_instance_id()
+        ));
+        let plugins_root = root.join("VST3");
+        for name in ["slow-a.vst3", "slow-b.vst3"] {
+            fs::create_dir_all(plugins_root.join(name)).unwrap();
+        }
+        let scanner = fake_scanner(&root);
+        let report = crate::plugins::discover(&root);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        let started = Instant::now();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let handle = thread::spawn(move || {
+            let result = validate_report_with_cancel(report, &scanner, Some(flag), |_, _| {});
+            sender.send(result).unwrap();
+        });
+        thread::sleep(Duration::from_millis(200));
+
+        // Act
+        cancelled.store(true, Ordering::Release);
+        let result = receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("validation should stop promptly after cancellation");
+        handle.join().unwrap();
+
+        // Assert
+        assert!(
+            result
+                .expect_err("cancelled validation must fail")
+                .contains("VST3 validation cancelled")
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn interprets_successful_scanner_output() {

@@ -74,7 +74,7 @@ async function renderDialog({
   });
   const onClose = vi.fn();
   const store = createTestSessionStore(api);
-  await store.getState().audio.refreshDevices();
+  await store.getState().audio.refreshDevices(false);
   renderWithSession(<AudioSettingsDialog onClose={onClose} />, { api, store });
   return { api, store, onClose };
 }
@@ -90,6 +90,16 @@ describe('AudioSettingsDialog', () => {
 
     expect(setAudioDriver).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('requests a fresh device probe from the refresh button', async () => {
+    const { api } = await renderDialog();
+    const probeAudioDevices = vi.spyOn(api, 'probeAudioDevices');
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: 'Refresh devices' }));
+
+    await waitFor(() => expect(probeAudioDevices).toHaveBeenCalledWith(true));
   });
 
   it('shows channel choices from the selected input device before applying', async () => {
@@ -157,7 +167,7 @@ describe('AudioSettingsDialog', () => {
     // Assert: a refresh does not repeat the finished probe and reports its failure.
     expect(probeChannels).toHaveBeenCalledOnce();
     api.setResponse('probeAudioDevices', { ...passiveProbe, refreshedAtMs: 2 });
-    await act(() => store.getState().audio.refreshDevices());
+    await act(() => store.getState().audio.refreshDevices(true));
     await waitFor(() => expect(probeChannels).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('probe failed'));
     await new Promise((resolve) => window.setTimeout(resolve, 50));
@@ -165,7 +175,7 @@ describe('AudioSettingsDialog', () => {
 
     // Act: a later refresh probes the still-unknown interface again.
     api.setResponse('probeAudioDevices', { ...passiveProbe, refreshedAtMs: 3 });
-    await act(() => store.getState().audio.refreshDevices());
+    await act(() => store.getState().audio.refreshDevices(true));
 
     // Assert: the probe result fills the channel choices.
     await waitFor(() => expect(probeChannels).toHaveBeenCalledTimes(3));

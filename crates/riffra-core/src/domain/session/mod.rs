@@ -18,33 +18,25 @@ use ts_rs::TS;
 impl CreativeSession {
     /// Visits the persisted plugin of every VST3 device in the Session:
     /// Track instruments, Track effects, Bus effects, and Master effects.
-    pub fn for_each_plugin_mut(&mut self, mut visit: impl FnMut(&mut Vst3Plugin)) {
-        let mixer = &mut self.arrangement.mixer;
-        for bus in &mut mixer.buses {
-            for plugin in bus.effects.iter_mut().filter_map(EffectDevice::as_vst3_mut) {
+    pub fn for_each_plugin(&self, mut visit: impl FnMut(&Vst3Plugin)) {
+        let mixer = &self.arrangement.mixer;
+        for bus in &mixer.buses {
+            for plugin in bus.effects.iter().filter_map(EffectDevice::as_vst3) {
                 visit(plugin);
             }
         }
         for plugin in mixer
             .master_effects
-            .iter_mut()
-            .filter_map(EffectDevice::as_vst3_mut)
+            .iter()
+            .filter_map(EffectDevice::as_vst3)
         {
             visit(plugin);
         }
-        for track in &mut self.arrangement.tracks {
-            if let Some(plugin) = track
-                .instrument
-                .as_mut()
-                .and_then(TrackInstrument::as_vst3_mut)
-            {
+        for track in &self.arrangement.tracks {
+            if let Some(plugin) = track.instrument.as_ref().and_then(TrackInstrument::as_vst3) {
                 visit(plugin);
             }
-            for plugin in track
-                .effects
-                .iter_mut()
-                .filter_map(EffectDevice::as_vst3_mut)
-            {
+            for plugin in track.effects.iter().filter_map(EffectDevice::as_vst3) {
                 visit(plugin);
             }
         }

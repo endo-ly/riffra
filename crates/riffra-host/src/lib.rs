@@ -9,9 +9,12 @@ mod atomic_io;
 mod audio_file;
 mod blob_store;
 mod data_root;
+mod latest_worker;
 pub mod library;
+mod library_db;
 mod midi_file;
 pub mod open_project;
+mod process;
 mod project;
 mod project_files;
 mod project_store;
@@ -24,11 +27,13 @@ pub use asset::{
     remove_render_assets, render_asset_dependents, render_asset_location_owners,
     resolve_content_location, resolve_content_locations, stage_audio_import, update_metadata,
 };
-pub(crate) use asset::{library_schema_is_current, mark_library_schema_current};
-pub use atomic_io::{rename_without_replace, replace_file, sidecar_command, write_atomic};
+pub use atomic_io::{rename_without_replace, replace_file, write_atomic};
 pub use audio_file::{WavMetadata, parse_wav, read_wav_metadata, read_wav_structure};
 pub use data_root::DataRootLease;
+pub(crate) use latest_worker::LatestWorker;
+pub use library_db::LibraryDb;
 pub use midi_file::{encode_smf, parse_smf};
+pub use process::spawn_managed_sidecar;
 pub use project::{ProjectExport, export as export_project, import as import_project};
 pub use project_files::{ProjectFiles, ProjectLoadError};
 pub(crate) use project_store::validate_project_id;

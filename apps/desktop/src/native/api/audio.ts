@@ -16,7 +16,7 @@ import type {
 import { dispatchControl } from '@/native/invoke';
 
 export interface AudioApi {
-  probeAudioDevices(): Promise<AudioDeviceProbe>;
+  probeAudioDevices(refresh: boolean): Promise<AudioDeviceProbe>;
   probeDeviceChannels(
     driver: string,
     inputDevice: string,
@@ -40,8 +40,8 @@ export interface AudioApi {
   panicMidiTrack(trackId: string): Promise<void>;
 }
 
-async function probeAudioDevices(): Promise<AudioDeviceProbe> {
-  return dispatchControl({ command: 'audio.probe', params: {} });
+async function probeAudioDevices(refresh: boolean): Promise<AudioDeviceProbe> {
+  return dispatchControl({ command: 'audio.probe', params: { refresh } });
 }
 
 async function probeDeviceChannels(

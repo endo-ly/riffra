@@ -1217,7 +1217,7 @@ fn audio_file(export: &mut Export<'_>, clip: &AudioClip) -> Result<String, Expor
     if let Some(file) = export.audio_files.get(&clip.asset_id) {
         return Ok(file.clone());
     }
-    let Some(asset) = riffra_host::load(export.data_root, &clip.asset_id)
+    let Some(asset) = riffra_host::load(export.db, &clip.asset_id)
         .map_err(|error| ExportError::new(format!("asset could not be read: {error}")))?
     else {
         return Err(ExportError::new(format!(
@@ -1225,7 +1225,7 @@ fn audio_file(export: &mut Export<'_>, clip: &AudioClip) -> Result<String, Expor
             clip.name
         )));
     };
-    let Some(location) = riffra_host::resolve_content_location(export.data_root, &clip.asset_id)
+    let Some(location) = riffra_host::resolve_content_location(export.db, &clip.asset_id)
         .map_err(|error| ExportError::new(format!("asset could not be read: {error}")))?
     else {
         return Err(ExportError::new(format!(

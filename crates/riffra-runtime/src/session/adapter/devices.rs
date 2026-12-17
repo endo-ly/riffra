@@ -594,7 +594,7 @@ pub fn relink_missing_dependency(
         .filter(|name| !name.is_empty())
         .unwrap_or("audio");
     let new_asset_id = riffra_host::register(
-        context.data_root,
+        &context.library_db,
         AssetKind::Audio,
         name,
         &new_path.to_string_lossy(),
@@ -818,6 +818,7 @@ mod tests {
             runtime,
             storage,
             data_root: root,
+            library_db: riffra_host::LibraryDb::open(root).unwrap(),
             built_in_instruments: crate::test_support::empty_built_in_catalog(),
             safe_mode: false,
             publish: &|_writer, committed| riffra_api::output::ArrangementMutationResult {

@@ -19,7 +19,7 @@ impl HostState {
         if let Err(error) = plugins::save_fingerprints(&self.data_root, &fingerprints) {
             tracing::warn!(%error, "plugin content fingerprints could not be saved; the next scan revalidates every plugin");
         }
-        library::sync_plugins(&self.data_root, &report.plugins)?;
+        library::sync_plugins(&self.library_db, &report.plugins)?;
         Ok(report)
     }
 
@@ -30,6 +30,7 @@ impl HostState {
         let (id, status) = self.jobs.start(JobKind::Scan);
         let registry = self.jobs.clone();
         let data_root = self.data_root.clone();
+        let library_db = self.library_db.clone();
         let scanner = self.binaries.plugin_scan.clone();
         let Some(cancelled) = registry.cancellation_flag(&id) else {
             return Err("plugin scan job could not be registered".into());
@@ -55,6 +56,13 @@ impl HostState {
                     report,
                     &scanner,
                     Some(cancelled.clone()),
+                    |completed, total| {
+                        registry.set_progress(
+                            &job_id,
+                            completed as f32 / total as f32,
+                            format!("Validated {completed}/{total} VST3 plugins..."),
+                        );
+                    },
                 ) {
                     Ok(mut report) => {
                         report.finished_at_ms = now_ms();
@@ -85,7 +93,7 @@ impl HostState {
                 if let Err(error) = plugins::save_fingerprints(&data_root, &fingerprints) {
                     tracing::warn!(%error, "plugin content fingerprints could not be saved; the next scan revalidates every plugin");
                 }
-                if let Err(error) = library::sync_plugins(&data_root, &report.plugins) {
+                if let Err(error) = library::sync_plugins(&library_db, &report.plugins) {
                     jobs::fail(&registry, &data_root, &job_id, error);
                     return;
                 }

@@ -14,7 +14,7 @@ export interface AudioSlice {
   status: AudioStatus;
   probe: AudioDeviceProbe;
   setStatus(status: AudioStatus): void;
-  refreshDevices(): Promise<AudioDeviceProbe>;
+  refreshDevices(refresh: boolean): Promise<AudioDeviceProbe>;
   probeChannels(driver: string, inputDevice: string, outputDevice: string): Promise<DeviceChannels>;
   recover(): Promise<AudioStatus>;
   retryStartup(): Promise<AudioStatus>;
@@ -48,9 +48,9 @@ export function createAudioSlice(
       generation += 1;
       update(initial());
     },
-    async refreshDevices() {
+    async refreshDevices(refresh: boolean) {
       const current = generation;
-      const probe = await api.probeAudioDevices();
+      const probe = await api.probeAudioDevices(refresh);
       if (generation === current) update({ probe });
       return probe;
     },

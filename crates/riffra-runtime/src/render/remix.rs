@@ -15,6 +15,7 @@ use riffra_core::{
     AudioClip, AutomationTarget, ClipId, CreativeSession, MonitoringState, PanLaw, TimelineTick,
     TrackKind, WorkState,
 };
+use riffra_host::LibraryDb;
 use std::{collections::BTreeSet, path::Path, sync::atomic::AtomicBool};
 
 /// The engine pans every Clip with an equal-power law, which attenuates a centered Clip by
@@ -208,7 +209,7 @@ pub(crate) fn prepare_remix(
 pub(crate) fn render_remix_with_cancellation(
     renderer: &RenderWorker,
     prepared: &PreparedRemix,
-    data_root: &Path,
+    library_db: &LibraryDb,
     built_in_instruments: &BuiltInInstrumentCatalog,
     project_id: &str,
     created_at_ms: u64,
@@ -217,7 +218,7 @@ pub(crate) fn render_remix_with_cancellation(
     super::render_timeline_with_project_cancellation(
         renderer,
         TimelineRenderContext {
-            data_root,
+            library_db: library_db.clone(),
             built_in_instruments,
             session: &prepared.session,
             work: &prepared.work,
@@ -248,6 +249,7 @@ mod tests {
         let mut pending = render_stems_pending(
             StemRenderContext {
                 data_root: &root,
+                library_db: LibraryDb::open(&root).unwrap(),
                 built_in_instruments: crate::test_support::empty_built_in_catalog(),
                 session: &session,
                 work: &WorkState::for_song(&session),
@@ -314,6 +316,7 @@ mod tests {
             RenderRange::EntireArrangement
         ));
         assert!(unknown.err().unwrap().contains("missing"));
+        drop(pending);
         fs::remove_dir_all(root).unwrap();
     }
 }

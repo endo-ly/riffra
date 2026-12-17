@@ -1,10 +1,14 @@
 use crate::atomic_io::write_atomic;
+use crate::library_db::LibraryDb;
+use crate::project_files::{ProjectCleanup, SharedProjectRefs};
 use crate::{ProjectFiles, ProjectLoadError};
 use riffra_core::{CommitSource, CreativeSession, LoadedProject, Origin, WorkState};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
@@ -44,20 +48,37 @@ pub struct ProjectInitialization {
     pub loaded: LoadedProject,
 }
 
+#[derive(Debug)]
+struct ProjectSupport {
+    cleanup: Arc<ProjectCleanup>,
+    refs: SharedProjectRefs,
+}
+
 /// Owns Project containers and the DataRoot workspace reference.
 #[derive(Debug)]
 pub struct ProjectStore {
     data_root: PathBuf,
     projects_dir: PathBuf,
+    library: LibraryDb,
+    support: Mutex<HashMap<String, ProjectSupport>>,
 }
 
 impl ProjectStore {
-    /// Creates a ProjectStore for one DataRoot.
-    pub fn new(data_root: &Path) -> Self {
+    /// Creates a ProjectStore for the DataRoot of `library`.
+    pub fn new(library: LibraryDb) -> Self {
+        let data_root = library.data_root().to_path_buf();
+        let projects_dir = data_root.join(PROJECTS_DIRECTORY);
         Self {
-            data_root: data_root.to_path_buf(),
-            projects_dir: data_root.join(PROJECTS_DIRECTORY),
+            data_root,
+            projects_dir,
+            library,
+            support: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Returns the Library database shared by this store's Projects.
+    pub fn library(&self) -> &LibraryDb {
+        &self.library
     }
 
     /// Creates the new layout or opens the last active Project.
@@ -157,15 +178,15 @@ impl ProjectStore {
     ) -> io::Result<ProjectSummary> {
         let project_id = new_project_id();
         let storage = self.project_files(&project_id).map_err(invalid_data)?;
-        let result = crate::asset::validate_new_references(
-            &self.data_root,
-            &CreativeSession::new(0),
-            session,
-        )
-        .map_err(invalid_data)
-        .and_then(|()| storage.create(source, session, work))
-        .and_then(|()| storage.summary());
+        let result =
+            crate::asset::validate_new_references(&self.library, &CreativeSession::new(0), session)
+                .map_err(invalid_data)
+                .and_then(|()| storage.create(source, session, work))
+                .and_then(|()| storage.summary());
         if result.is_err() {
+            if let Err(error) = self.stop_project_cleanup(&project_id) {
+                tracing::warn!(%error, project_id = %project_id, "project cleanup worker could not stop after a failed creation");
+            }
             let directory = self.projects_dir.join(&project_id);
             if directory.exists() {
                 fs::remove_dir_all(directory)?;
@@ -191,6 +212,7 @@ impl ProjectStore {
         if workspace.is_some_and(|workspace| workspace.active_project_id == project_id) {
             return Err(invalid_data("cannot delete the active project"));
         }
+        self.stop_project_cleanup(project_id)?;
         fs::remove_dir_all(self.projects_dir.join(project_id))
     }
 
@@ -208,7 +230,64 @@ impl ProjectStore {
     /// revisions it loaded refer to.
     pub fn project_files(&self, project_id: &str) -> io::Result<ProjectFiles> {
         validate_project_id(project_id).map_err(invalid_data)?;
-        Ok(ProjectFiles::new(&self.data_root, project_id))
+        let mut support = self
+            .support
+            .lock()
+            .map_err(|_| io::Error::other("project support lock was poisoned"))?;
+        let entry = support.entry(project_id.to_owned()).or_insert_with(|| {
+            let refs: SharedProjectRefs = Arc::default();
+            let cleanup = Arc::new(ProjectCleanup::new(
+                &self.data_root,
+                project_id,
+                Arc::clone(&refs),
+            ));
+            ProjectSupport { cleanup, refs }
+        });
+        Ok(ProjectFiles::new(
+            self.library.clone(),
+            project_id,
+            Arc::clone(&entry.refs),
+            Arc::clone(&entry.cleanup),
+        ))
+    }
+
+    /// Stops and joins any background cleanup worker of one Project.
+    ///
+    /// # Errors
+    /// Returns an error when the project id is invalid or the cleanup worker
+    /// could not be joined.
+    pub fn stop_project_cleanup(&self, project_id: &str) -> io::Result<()> {
+        validate_project_id(project_id).map_err(invalid_data)?;
+        let support = self
+            .support
+            .lock()
+            .map_err(|_| io::Error::other("project support lock was poisoned"))?
+            .remove(project_id);
+        if let Some(support) = support {
+            support.cleanup.stop_and_join()?;
+        }
+        Ok(())
+    }
+
+    /// Stops and joins every background cleanup worker of this store.
+    ///
+    /// # Errors
+    /// Returns the first worker join failure after all workers have stopped.
+    pub fn shutdown_cleanup(&self) -> io::Result<()> {
+        let supports = {
+            let mut support = self
+                .support
+                .lock()
+                .map_err(|_| io::Error::other("project support lock was poisoned"))?;
+            std::mem::take(&mut *support)
+        };
+        let mut failure = None;
+        for (_, support) in supports {
+            if let Err(error) = support.cleanup.stop_and_join() {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
     }
 
     fn project_directories(&self) -> io::Result<Vec<String>> {
@@ -332,7 +411,7 @@ mod tests {
     #[test]
     fn initializes_lists_and_restores_the_active_project() {
         let root = root("active");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let first_id = store.initialize().unwrap().project_id;
         assert!(root.join("renders").is_dir());
         assert!(!root.join("exports").exists());
@@ -372,7 +451,7 @@ mod tests {
         store.write_workspace(&second.project_id).unwrap();
         drop(store);
 
-        let reopened = ProjectStore::new(&root);
+        let reopened = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         assert_eq!(reopened.initialize().unwrap().project_id, second.project_id);
         let restored = reopened
             .project_files(&second.project_id)
@@ -411,11 +490,11 @@ mod tests {
     #[test]
     fn rejects_a_malformed_workspace_without_changing_existing_projects() {
         let root = root("malformed-workspace");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let project_id = store.initialize().unwrap().project_id;
         fs::write(root.join(WORKSPACE_FILE), b"not-json").unwrap();
 
-        let reopened = ProjectStore::new(&root);
+        let reopened = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let error = reopened.initialize().unwrap_err();
 
         assert_eq!(error.0.kind(), io::ErrorKind::InvalidData);
@@ -432,7 +511,7 @@ mod tests {
     #[test]
     fn rejects_a_workspace_that_points_to_a_missing_project() {
         let root = root("missing-workspace-project");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         store.initialize().unwrap();
         let payload = serde_json::json!({
             "activeProjectId": "01900000-0000-7000-8000-000000000099"
@@ -443,7 +522,7 @@ mod tests {
         )
         .unwrap();
 
-        let reopened = ProjectStore::new(&root);
+        let reopened = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let error = reopened.initialize().unwrap_err();
 
         assert_eq!(error.0.kind(), io::ErrorKind::NotFound);
@@ -454,7 +533,7 @@ mod tests {
     #[test]
     fn keeps_an_unreadable_project_in_the_listing() {
         let root = root("unreadable");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         store.initialize().unwrap();
         let broken = store.create(Some("Broken".into()), &source()).unwrap();
         break_project(&root.join(PROJECTS_DIRECTORY).join(&broken.project_id));
@@ -474,7 +553,7 @@ mod tests {
     fn deletes_any_project_except_the_active_one() {
         // Arrange
         let root = root("delete");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let active = store.initialize().unwrap().project_id;
         let broken = store.create(Some("Broken".into()), &source()).unwrap();
         break_project(&root.join(PROJECTS_DIRECTORY).join(&broken.project_id));
@@ -518,14 +597,14 @@ mod tests {
     fn opens_a_new_project_when_the_active_project_is_unreadable() {
         // Arrange
         let root = root("unreadable-active");
-        let store = ProjectStore::new(&root);
+        let store = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let unreadable_id = store.initialize().unwrap().project_id;
         let unreadable_dir = root.join(PROJECTS_DIRECTORY).join(&unreadable_id);
         break_project(&unreadable_dir);
         let before = directory_snapshot(&unreadable_dir);
 
         // Act
-        let reopened = ProjectStore::new(&root);
+        let reopened = ProjectStore::new(crate::LibraryDb::open(&root).unwrap());
         let initialized = reopened.initialize().unwrap();
 
         // Assert

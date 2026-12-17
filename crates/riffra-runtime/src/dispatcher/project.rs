@@ -72,7 +72,7 @@ impl HostDispatcher<'_> {
             ProjectCommand::ProjectImportScore(params) => {
                 let mut imported = riffra_score::score_yaml::import::import(
                     &params,
-                    &self.data_root,
+                    self.library(),
                     &self.built_in_instruments,
                     &self.plugin_scan,
                     &self.sonalloy,
@@ -119,7 +119,7 @@ impl HostDispatcher<'_> {
                     &current.session,
                     params.path.as_deref(),
                     &params.bindings,
-                    &self.data_root,
+                    self.library(),
                     &self.built_in_instruments,
                     &self.plugin_scan,
                     &self.sonalloy,
@@ -132,7 +132,7 @@ impl HostDispatcher<'_> {
             ProjectCommand::ProjectRestoreScore(_) => {
                 let committed = restore_score(
                     writer,
-                    &self.data_root,
+                    self.library(),
                     &self.built_in_instruments,
                     &self.plugin_scan,
                     &self.sonalloy,
@@ -156,7 +156,7 @@ impl HostDispatcher<'_> {
                 let plan = riffra_score::score_yaml::export::plan(
                     &current.session,
                     &params.path,
-                    &self.data_root,
+                    self.library(),
                     &self.built_in_instruments,
                     &self.plugin_scan,
                 )
@@ -180,7 +180,7 @@ impl HostDispatcher<'_> {
                 let rebuilt = riffra_score::score_yaml::import::link(
                     &linked,
                     &path,
-                    &self.data_root,
+                    self.library(),
                     &self.built_in_instruments,
                     &self.plugin_scan,
                     &self.sonalloy,
@@ -201,7 +201,7 @@ impl HostDispatcher<'_> {
                 return Ok(result);
             }
             ProjectCommand::ProjectImport(params) => {
-                let (session, work) = crate::projects::import(&self.data_root, &params.path)?;
+                let (session, work) = crate::projects::import(self.library(), &params.path)?;
                 let summary = self
                     .project_store
                     .as_ref()
@@ -213,7 +213,7 @@ impl HostDispatcher<'_> {
                 ControlOutput::ScoreFileWritten(
                     riffra_score::score_yaml::song_folder::write_plugin_state(
                         &canonical.session,
-                        &self.data_root,
+                        self.library(),
                         &params,
                     )
                     .map_err(song_file_error)?,
@@ -222,7 +222,7 @@ impl HostDispatcher<'_> {
             ProjectCommand::ProjectScoreWriteAudio(params) => ControlOutput::ScoreAudioWritten(
                 riffra_score::score_yaml::song_folder::write_audio(
                     &canonical.session,
-                    &self.data_root,
+                    self.library(),
                     &params,
                 )
                 .map_err(song_file_error)?,
@@ -244,7 +244,7 @@ impl HostDispatcher<'_> {
             ),
             ProjectCommand::ProjectExport(params) => {
                 ControlOutput::ProjectExport(crate::projects::export(
-                    &self.data_root,
+                    self.library(),
                     &canonical.session,
                     &canonical.work,
                     now_ms(),
@@ -332,6 +332,11 @@ impl HostDispatcher<'_> {
         writer: &mut ProjectWriter<'_>,
         project_id: &str,
     ) -> Result<DispatchResult, DispatchError> {
+        let previous_project_id = writer.project().core.canonical_state().project_id;
+        self.project_store
+            .as_ref()
+            .stop_project_cleanup(&previous_project_id)
+            .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
         let prepared = crate::projects::prepare(self.project_store.as_ref(), project_id)
             .map_err(DispatchError::CommandFailed)?;
         let next = OpenProject {
@@ -380,7 +385,7 @@ pub(crate) struct ScoreRestoreOutcome {
 /// cannot judge a file that is being replaced.
 pub(crate) fn restore_score(
     writer: &mut ProjectWriter<'_>,
-    data_root: &Path,
+    library_db: &riffra_host::LibraryDb,
     built_in_instruments: &BuiltInInstrumentCatalog,
     plugin_scan: &Path,
     sonalloy: &Path,
@@ -440,7 +445,7 @@ pub(crate) fn restore_score(
     let rebuilt = riffra_score::score_yaml::import::rebuild_from_text(
         &current.session,
         yaml,
-        data_root,
+        library_db,
         built_in_instruments,
         plugin_scan,
         sonalloy,
@@ -1239,7 +1244,7 @@ mod tests {
             .unwrap()
             .to_owned();
 
-        let project_store = ProjectStore::new(&root);
+        let project_store = ProjectStore::new(riffra_host::LibraryDb::open(&root).unwrap());
         let storage = project_store.project_files(&recovered_id).unwrap();
         use riffra_core::ProjectStorage as _;
         let mut index = storage.load().unwrap().index;

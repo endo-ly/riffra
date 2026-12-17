@@ -11,7 +11,7 @@ use crate::runtime::RuntimeReconciler;
 use riffra_api::output::{AudioState, AudioStatus};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::CanonicalSnapshot;
-use std::path::Path;
+use riffra_host::LibraryDb;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -152,7 +152,7 @@ impl StartupAudioPort for AudioSupervisor {
 pub fn initialize_runtime<F>(
     audio: &AudioSupervisor,
     runtime: &RuntimeReconciler<AudioSupervisor>,
-    data_root: &Path,
+    db: &LibraryDb,
     built_in_instruments: &BuiltInInstrumentCatalog,
     capture_target: F,
     shutting_down: &AtomicBool,
@@ -202,7 +202,7 @@ where
             match restore_startup_runtime(
                 audio,
                 runtime,
-                data_root,
+                db,
                 built_in_instruments,
                 &target,
                 generation,
@@ -361,7 +361,7 @@ fn initialize_safety_generation<A: StartupAudioPort>(
 fn restore_startup_runtime(
     audio: &AudioSupervisor,
     runtime: &RuntimeReconciler<AudioSupervisor>,
-    data_root: &Path,
+    db: &LibraryDb,
     built_in_instruments: &BuiltInInstrumentCatalog,
     target: &StartupTarget,
     generation: u64,
@@ -376,7 +376,7 @@ fn restore_startup_runtime(
         .apply_and_wait(
             Arc::new(
                 project_session(
-                    data_root,
+                    db,
                     built_in_instruments,
                     &target.project_id,
                     &target.canonical.session,

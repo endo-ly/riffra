@@ -52,7 +52,7 @@ pub(super) fn dispatch(
         ProjectCommand::ProjectExport(params) => Ok((
             ControlOutput::ProjectExport(
                 projects::export(
-                    &state.data_root,
+                    &state.library_db,
                     &current.session,
                     &current.work,
                     riffra_core::now_ms(),
@@ -120,7 +120,7 @@ pub(super) fn dispatch(
             state.take_pending_plugin_changes(writer)?;
             let mut imported = riffra_score::score_yaml::import::import(
                 &params,
-                &state.data_root,
+                &state.library_db,
                 &state.built_in_instruments,
                 &state.binaries.plugin_scan,
                 &state.binaries.sonalloy,
@@ -155,7 +155,7 @@ pub(super) fn dispatch(
             ensure_recording_idle(state)?;
             let restored = crate::dispatcher::project::restore_score(
                 writer,
-                &state.data_root,
+                &state.library_db,
                 &state.built_in_instruments,
                 &state.binaries.plugin_scan,
                 &state.binaries.sonalloy,
@@ -167,6 +167,7 @@ pub(super) fn dispatch(
                 &mutation.canonical,
                 restored.diagnostics,
             ));
+            state.notify_score_watch();
             Ok((
                 ControlOutput::ScoreRestore(restored.restore),
                 mutation.canonical.sequence,
@@ -176,7 +177,7 @@ pub(super) fn dispatch(
             ControlOutput::ScoreFileWritten(
                 riffra_score::score_yaml::song_folder::write_plugin_state(
                     &current.session,
-                    &state.data_root,
+                    &state.library_db,
                     &params,
                 )
                 .map_err(song_file_error)?,
@@ -187,7 +188,7 @@ pub(super) fn dispatch(
             ControlOutput::ScoreAudioWritten(
                 riffra_score::score_yaml::song_folder::write_audio(
                     &current.session,
-                    &state.data_root,
+                    &state.library_db,
                     &params,
                 )
                 .map_err(song_file_error)?,
@@ -199,7 +200,7 @@ pub(super) fn dispatch(
             ensure_switch_allowed(state)?;
             state.take_pending_plugin_changes(writer)?;
             let (session, work) =
-                projects::import(&state.data_root, &params.path).map_err(command_error)?;
+                projects::import(&state.library_db, &params.path).map_err(command_error)?;
             let summary = state
                 .project_store
                 .create_from_session(&session, &work, writer.source())
@@ -249,7 +250,7 @@ pub(super) fn dispatch_staged(
             let plan = riffra_score::score_yaml::export::plan(
                 &current.session,
                 &params.path,
-                &state.data_root,
+                &state.library_db,
                 &state.built_in_instruments,
                 &state.binaries.plugin_scan,
             )
@@ -341,6 +342,11 @@ fn activate_project(
     {
         tracing::warn!(%error, "audio engine could not be prepared for the Project switch");
     }
+    let previous_project_id = writer.project().core.canonical_state().project_id;
+    state
+        .project_store
+        .stop_project_cleanup(&previous_project_id)
+        .map_err(|error| command_error(error.to_string()))?;
     let prepared = projects::prepare(&state.project_store, project_id).map_err(command_error)?;
     if !state.safe_mode {
         state
@@ -381,6 +387,7 @@ fn activate_project(
         .events
         .emit(crate::HostEvent::ProjectActivated(activation.clone()));
     state.set_score_sync(super::state::initial_score_sync(&activation.canonical));
+    state.notify_score_watch();
     let sequence = activation.canonical.sequence;
     Ok((ControlOutput::ProjectActivation(activation), sequence))
 }
@@ -407,7 +414,7 @@ fn apply_project_runtime_candidate(
         .apply_candidate_and_wait(
             Arc::new(
                 project_session(
-                    &state.data_root,
+                    &state.library_db,
                     state.built_in_instruments.as_ref(),
                     project_id,
                     session,
@@ -555,7 +562,7 @@ fn rebuild_score_for(
         riffra_score::score_yaml::import::link(
             previous,
             params.path.as_deref().expect("linking names a Score file"),
-            &state.data_root,
+            &state.library_db,
             &state.built_in_instruments,
             &state.binaries.plugin_scan,
             &state.binaries.sonalloy,
@@ -565,7 +572,7 @@ fn rebuild_score_for(
             previous,
             params.path.as_deref(),
             &params.bindings,
-            &state.data_root,
+            &state.library_db,
             &state.built_in_instruments,
             &state.binaries.plugin_scan,
             &state.binaries.sonalloy,
@@ -594,6 +601,7 @@ fn rebuild_score_for(
     let committed = match rebuilt.candidate(&current.session) {
         None if current.history.score_base.as_ref() == Some(&current.history.head) => {
             state.set_score_sync(super::state::score_sync_of(current, diagnostics.clone()));
+            state.notify_score_watch();
             return Ok(result(current.sequence, None));
         }
         None => write.commit(|writer| {
@@ -655,6 +663,7 @@ fn rebuild_score_for(
             .emit(crate::HostEvent::ProjectStateChanged(project_state));
     }
     state.set_score_sync(super::state::score_sync_of(&canonical, diagnostics.clone()));
+    state.notify_score_watch();
     Ok(result(sequence, residual))
 }
 
@@ -708,7 +717,7 @@ pub(super) fn apply_project_runtime_transition(
         .apply_and_wait(
             Arc::new(
                 project_session(
-                    &state.data_root,
+                    &state.library_db,
                     state.built_in_instruments.as_ref(),
                     project_id,
                     &canonical.session,
@@ -1159,8 +1168,9 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         std::fs::create_dir_all(root.join("media")).unwrap();
         let wav = root.join("media/rain.wav");
         std::fs::write(&wav, b"RIFF").unwrap();
+        let library_db = riffra_host::LibraryDb::open(&root).unwrap();
         let asset = riffra_host::register(
-            &root,
+            &library_db,
             riffra_core::AssetKind::Audio,
             "Rain",
             wav.to_str().unwrap(),
@@ -1344,6 +1354,122 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         assert_eq!(listed.projects.len(), 1);
         assert_eq!(listed.projects[0].project_id, active_project_id);
         assert!(!data_root.join("projects").join(initial_project_id).exists());
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn long_edit_history_keeps_background_cleanup_and_library_consistent() {
+        // Arrange
+        let (host, data_root) = open_safe_host("long-history");
+        let host = Arc::new(host);
+        let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let search_host = Arc::clone(&host);
+        let search_stop = Arc::clone(&stop);
+        let search_project_id = project_id.clone();
+        let search = std::thread::spawn(move || {
+            let mut searches = 0_usize;
+            while !search_stop.load(std::sync::atomic::Ordering::Acquire) {
+                let response = search_host.dispatch_control(
+                    ControlRequest::new(
+                        format!("search-{searches}"),
+                        RequestOrigin::Agent,
+                        "asset.search",
+                        json!({"query": "Take"}),
+                    )
+                    .with_expected_project_id(search_project_id.clone()),
+                );
+                assert!(response.ok, "{:?}", response.error);
+                searches += 1;
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            searches
+        });
+
+        // Act: exceed the history limit while a reader and cleanup run.
+        for index in 0..205 {
+            let response = host.dispatch_control(
+                ControlRequest::new(
+                    format!("edit-{index}"),
+                    RequestOrigin::Agent,
+                    "session.settings.update",
+                    json!({"projectName": format!("Take {index}")}),
+                )
+                .with_expected_project_id(project_id.clone()),
+            );
+            assert!(response.ok, "edit {index}: {:?}", response.error);
+        }
+        let work_only = host.dispatch_control(
+            ControlRequest::new(
+                "work-note",
+                RequestOrigin::Agent,
+                "session.settings.update",
+                json!({"note": "final note"}),
+            )
+            .with_expected_project_id(project_id.clone()),
+        );
+        assert!(work_only.ok, "{:?}", work_only.error);
+        for index in 0..5 {
+            let undo = host.dispatch_control(
+                ControlRequest::new(
+                    format!("undo-{index}"),
+                    RequestOrigin::Agent,
+                    "history.undo",
+                    json!({}),
+                )
+                .with_expected_project_id(project_id.clone()),
+            );
+            assert!(undo.ok, "{:?}", undo.error);
+            let redo = host.dispatch_control(
+                ControlRequest::new(
+                    format!("redo-{index}"),
+                    RequestOrigin::Agent,
+                    "history.redo",
+                    json!({}),
+                )
+                .with_expected_project_id(project_id.clone()),
+            );
+            assert!(redo.ok, "{:?}", redo.error);
+        }
+        let created = host.dispatch_control(
+            ControlRequest::new(
+                "create-other",
+                RequestOrigin::Agent,
+                "project.create",
+                json!({"name": "Other"}),
+            )
+            .with_expected_project_id(project_id.clone()),
+        );
+        assert!(created.ok, "{:?}", created.error);
+        let activation: riffra_api::output::ProjectActivationResult =
+            serde_json::from_value(created.result.unwrap().value).unwrap();
+        let active_project_id = activation.project_state.active_project_id;
+
+        // Assert: work state was not rolled back, and deletion completes after
+        // stopping the Project's cleanup worker.
+        let work_path = data_root
+            .join("projects")
+            .join(&project_id)
+            .join("work.json");
+        let work = std::fs::read_to_string(&work_path).unwrap();
+        assert!(work.contains("final note"), "{work}");
+        let deleted = host.dispatch_control(
+            ControlRequest::new(
+                "delete-old",
+                RequestOrigin::Agent,
+                "project.delete",
+                json!({"projectId": project_id}),
+            )
+            .with_expected_project_id(active_project_id),
+        );
+        assert!(deleted.ok, "{:?}", deleted.error);
+        assert!(!data_root.join("projects").join(&project_id).exists());
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        let searches = search.join().unwrap();
+        assert!(searches > 0);
 
         host.shutdown();
         drop(host);
@@ -1726,7 +1852,8 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         request("project.import-score", json!({"path": score}));
         let imported = host.canonical_state().unwrap();
         let clip = imported.session.arrangement.audio_clips[0].clone();
-        let source = riffra_host::resolve_content_location(&data_root, &clip.asset_id)
+        let library_db = riffra_host::LibraryDb::open(&data_root).unwrap();
+        let source = riffra_host::resolve_content_location(&library_db, &clip.asset_id)
             .unwrap()
             .unwrap();
 

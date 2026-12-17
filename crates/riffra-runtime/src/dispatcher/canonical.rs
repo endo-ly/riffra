@@ -173,7 +173,7 @@ impl HostDispatcher<'_> {
             )),
             CanonicalCommand::AssetImportMidi(params) => Ok(ControlOutput::AssetId(
                 crate::asset::application::import_midi_asset(
-                    &self.data_root,
+                    self.library(),
                     &params.path.to_string_lossy(),
                     params.name.as_deref(),
                 )?,
@@ -182,7 +182,7 @@ impl HostDispatcher<'_> {
                 riffra_score::score_yaml::import::validate(
                     &params.path,
                     &params.bindings,
-                    &self.data_root,
+                    self.library(),
                     &self.built_in_instruments,
                     &self.plugin_scan,
                     &self.sonalloy,
@@ -193,7 +193,7 @@ impl HostDispatcher<'_> {
                     &params.path,
                     &params.bindings,
                     params.events,
-                    &self.data_root,
+                    self.library(),
                     &self.built_in_instruments,
                     &self.plugin_scan,
                     &self.sonalloy,
