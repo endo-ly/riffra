@@ -8,7 +8,8 @@
 //! └─ blobs/<sha256>.bin VST3 plugin states and Score bodies
 //! ```
 
-use crate::atomic_io::write_atomic;
+use crate::LatestWorker;
+use crate::atomic_io::{temporary_file_is_stale, write_atomic};
 use crate::blob_store::{BlobCache, BlobStore, blob_references};
 use crate::library_db::LibraryDb;
 use riffra_core::{
@@ -48,6 +49,68 @@ impl std::fmt::Display for ProjectLoadError {
 
 impl std::error::Error for ProjectLoadError {}
 
+pub(crate) type SharedProjectRefs = Arc<Mutex<Option<BTreeMap<RevisionNumber, RevisionRefs>>>>;
+
+#[derive(Clone)]
+struct CleanupSnapshot {
+    live: BTreeSet<RevisionNumber>,
+    live_refs: BTreeMap<RevisionNumber, RevisionRefs>,
+    stale_before: Option<RevisionNumber>,
+}
+
+pub(crate) struct ProjectCleanup {
+    worker: LatestWorker<CleanupSnapshot>,
+}
+
+impl std::fmt::Debug for ProjectCleanup {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProjectCleanup")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProjectCleanup {
+    pub(crate) fn new(data_root: &Path, project_id: &str, refs: SharedProjectRefs) -> Self {
+        let data_root = data_root.to_path_buf();
+        let project_id = project_id.to_owned();
+        let worker = LatestWorker::new("riffra-project-cleanup", Duration::ZERO, move |snapshot| {
+            let _save = match PROJECT_SAVE_LOCK.get_or_init(|| Mutex::new(())).lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    tracing::warn!(project_id = %project_id, "project save lock was poisoned");
+                    return;
+                }
+            };
+            let current_refs = match refs.lock() {
+                Ok(guard) => guard.clone(),
+                Err(_) => {
+                    tracing::warn!(
+                        project_id = %project_id,
+                        "project references lock was poisoned; skipping cleanup"
+                    );
+                    return;
+                }
+            };
+            let project_dir = data_root.join("projects").join(&project_id);
+            if let Err(error) =
+                collect_project_files(&project_dir, &snapshot, current_refs.as_ref())
+            {
+                tracing::warn!(%error, project_id = %project_id, "project cleanup failed");
+            }
+        });
+        Self { worker }
+    }
+
+    fn submit(&self, snapshot: CleanupSnapshot) -> io::Result<()> {
+        self.worker.submit(snapshot)
+    }
+
+    pub(crate) fn stop_and_join(&self) -> io::Result<()> {
+        self.worker.stop_and_join()
+    }
+}
+
 /// The persistent files of one Project.
 #[derive(Clone, Debug)]
 pub struct ProjectFiles {
@@ -55,20 +118,26 @@ pub struct ProjectFiles {
     project_id: String,
     /// What each revision refers to, shared by the clones of one Project. It
     /// mirrors the `revisions` of `history.json` and is read on first use.
-    refs: Arc<Mutex<Option<BTreeMap<RevisionNumber, RevisionRefs>>>>,
+    refs: SharedProjectRefs,
     /// The blobs and value hashes this Project already stored.
     blobs: BlobCache,
+    cleanup: Arc<ProjectCleanup>,
     library: LibraryDb,
 }
 
 impl ProjectFiles {
-    /// Addresses the files of one Project container.
-    pub(crate) fn new(data_root: &Path, project_id: &str, library: LibraryDb) -> Self {
+    pub(crate) fn new(
+        library: LibraryDb,
+        project_id: &str,
+        refs: SharedProjectRefs,
+        cleanup: Arc<ProjectCleanup>,
+    ) -> Self {
         Self {
-            data_root: data_root.to_path_buf(),
+            data_root: library.data_root().to_path_buf(),
             project_id: project_id.to_owned(),
-            refs: Arc::default(),
+            refs,
             blobs: BlobCache::default(),
+            cleanup,
             library,
         }
     }
@@ -168,9 +237,25 @@ impl ProjectFiles {
             }
             None => None,
         };
-        let work = self.read_work(&head);
-        if let Err(error) = self.cleanup(&index, false) {
+        let mut work = self.read_work(&head);
+        let _save = self.save_guard()?;
+        let snapshot = CleanupSnapshot {
+            live: live_numbers(&index).collect(),
+            live_refs: self.live_refs(&index)?,
+            stale_before: None,
+        };
+        if let Err(error) = collect_project_files(&self.project_dir()?, &snapshot, None) {
             tracing::warn!(%error, "unreferenced project files could not be collected");
+        }
+        let ids = snapshot
+            .live_refs
+            .values()
+            .flat_map(|revision| revision.ids.iter().cloned())
+            .collect::<BTreeSet<_>>();
+        let before = work.clone();
+        work.retain_ids(&ids);
+        if work != before {
+            self.write_work_document_locked(&work)?;
         }
         Ok(LoadedProject {
             index,
@@ -312,56 +397,23 @@ impl ProjectFiles {
         Ok((index, refs))
     }
 
-    /// Removes the files no revision of `index` needs. `prune_work` also
-    /// drops the work state of Tracks and Buses no remaining revision has.
-    fn cleanup(&self, index: &HistoryIndex, prune_work: bool) -> io::Result<()> {
+    fn live_refs(
+        &self,
+        index: &HistoryIndex,
+    ) -> io::Result<BTreeMap<RevisionNumber, RevisionRefs>> {
         let live = live_numbers(index).collect::<BTreeSet<_>>();
-        let live_refs = {
-            let guard = self.refs_guard()?;
-            let refs = guard.as_ref().expect("refs are loaded by refs_guard");
-            live.iter()
-                .map(|number| {
-                    refs.get(number)
-                        .cloned()
-                        .ok_or_else(|| invalid_data("a live revision has no record of its files"))
-                })
-                .collect::<io::Result<Vec<_>>>()?
-        };
-        for entry in fs::read_dir(self.revisions_dir()?)? {
-            let path = entry?.path();
-            let stale = match revision_number(&path) {
-                Some(number) => !live.contains(&number),
-                None => path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with('.')),
-            };
-            if stale {
-                fs::remove_file(path)?;
-            }
-        }
-        self.blobs()?.remove_unreferenced(
-            &live_refs
-                .iter()
-                .flat_map(|revision| revision.blobs.iter().cloned())
-                .collect(),
-        )?;
-        if prune_work {
-            let ids = live_refs
-                .iter()
-                .flat_map(|revision| revision.ids.iter().cloned())
-                .collect::<BTreeSet<_>>();
-            if let Ok(payload) = fs::read(self.work_path()?)
-                && let Ok(mut work) = deserialize_work(&payload)
-            {
-                let before = work.clone();
-                work.retain_ids(&ids);
-                if work != before {
-                    self.write_work_document_locked(&work)?;
-                }
-            }
-        }
-        Ok(())
+        let guard = self.refs_guard()?;
+        let refs = guard
+            .as_ref()
+            .ok_or_else(|| io::Error::other("history references are unavailable"))?;
+        live.into_iter()
+            .map(|number| {
+                refs.get(&number)
+                    .cloned()
+                    .map(|revision| (number, revision))
+                    .ok_or_else(|| invalid_data("a live revision has no record of its files"))
+            })
+            .collect()
     }
 
     fn refs_guard(
@@ -423,7 +475,15 @@ impl ProjectFiles {
     }
 
     fn write_work_document_locked(&self, work: &WorkState) -> io::Result<()> {
-        let payload = serialize_work(work).map_err(invalid_data)?;
+        let mut refs_guard = self.refs_guard()?;
+        let refs = self.ensure_refs_loaded(&mut refs_guard)?;
+        let ids = refs
+            .values()
+            .flat_map(|revision| revision.ids.iter().cloned())
+            .collect::<BTreeSet<_>>();
+        let mut work = work.clone();
+        work.retain_ids(&ids);
+        let payload = serialize_work(&work).map_err(invalid_data)?;
         fs::create_dir_all(self.project_dir()?)?;
         ensure_storage_capacity(&self.project_dir()?, payload.len() as u64)?;
         write_atomic(&self.work_path()?, &payload)
@@ -431,7 +491,7 @@ impl ProjectFiles {
 
     fn write_history_document(&self, index: &HistoryIndex) -> io::Result<()> {
         let _guard = self.save_guard()?;
-        let dropped = {
+        let snapshot = {
             let mut refs_guard = self.refs_guard()?;
             let refs = self.ensure_refs_loaded(&mut refs_guard)?;
             let live = live_numbers(index).collect::<BTreeSet<_>>();
@@ -442,11 +502,19 @@ impl ProjectFiles {
             fs::create_dir_all(self.project_dir()?)?;
             ensure_storage_capacity(&self.project_dir()?, payload.len() as u64)?;
             write_atomic(&self.history_path()?, &payload)?;
-            dropped
+            dropped.then(|| CleanupSnapshot {
+                live,
+                live_refs: refs
+                    .iter()
+                    .map(|(number, revision)| (*number, revision.clone()))
+                    .collect(),
+                stale_before: Some(index.next_number),
+            })
         };
-        // Only a revision leaving the line leaves files for collection.
-        if dropped && let Err(error) = self.cleanup(index, true) {
-            tracing::warn!(%error, "unreferenced project files could not be collected");
+        if let Some(snapshot) = snapshot
+            && let Err(error) = self.cleanup.submit(snapshot)
+        {
+            tracing::warn!(%error, "unreferenced project files could not be scheduled for collection");
         }
         Ok(())
     }
@@ -486,6 +554,59 @@ impl ProjectStorage for ProjectFiles {
 
 fn storage_error(error: io::Error) -> PortError {
     PortError::Storage(error.to_string())
+}
+
+fn collect_project_files(
+    project_dir: &Path,
+    snapshot: &CleanupSnapshot,
+    current_refs: Option<&BTreeMap<RevisionNumber, RevisionRefs>>,
+) -> io::Result<()> {
+    match fs::read_dir(project_dir.join("revisions")) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                let path = entry.path();
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    if temporary_file_is_stale(&entry.metadata()?)
+                        && let Err(error) = fs::remove_file(&path)
+                        && error.kind() != io::ErrorKind::NotFound
+                    {
+                        return Err(error);
+                    }
+                    continue;
+                }
+                let Some(number) = revision_number(&path) else {
+                    continue;
+                };
+                let stale = !snapshot.live.contains(&number)
+                    && snapshot.stale_before.is_none_or(|before| number < before);
+                if stale {
+                    match fs::remove_file(&path) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut referenced = snapshot
+        .live_refs
+        .values()
+        .flat_map(|revision| revision.blobs.iter().cloned())
+        .collect::<BTreeSet<_>>();
+    if let Some(current_refs) = current_refs {
+        for revision in current_refs.values() {
+            referenced.extend(revision.blobs.iter().cloned());
+        }
+    }
+    BlobStore::new(project_dir, BlobCache::default()).remove_unreferenced(&referenced)
 }
 
 fn is_linked(session: &CreativeSession) -> bool {
@@ -653,7 +774,9 @@ mod tests {
     }
 
     fn files(root: &Path) -> ProjectFiles {
-        ProjectFiles::new(root, PROJECT_ID, LibraryDb::open(root).unwrap())
+        crate::ProjectStore::new(crate::LibraryDb::open(root).unwrap())
+            .project_files(PROJECT_ID)
+            .unwrap()
     }
 
     fn source(action: &str) -> CommitSource {
@@ -723,6 +846,23 @@ mod tests {
         fs::read_dir(root.join("projects").join(PROJECT_ID).join("blobs"))
             .unwrap()
             .count()
+    }
+
+    fn wait_until(mut condition: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(
+                Instant::now() < deadline,
+                "condition was not reached in time"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn make_old(path: &Path) {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(120))
+            .unwrap();
     }
 
     #[test]
@@ -921,17 +1061,73 @@ mod tests {
         project.write_history(&index(&next, 2, Some(0))).unwrap();
 
         // Assert
-        assert!(!directory.join("revisions/3.json").exists());
+        wait_until(|| !directory.join("revisions/3.json").exists() && blob_count(&root) == 6);
         for number in [1, 2, 4] {
             assert!(directory.join(format!("revisions/{number}.json")).is_file());
         }
-        assert_eq!(blob_count(&root), 6);
         let loaded = files(&root).load().unwrap();
         assert_eq!(loaded.score_base, Some(base));
         assert!(!loaded.work.tracks.contains_key(&tid("track:dropped")));
         assert!(loaded.work.tracks.contains_key(&tid("track:line")));
         let _ = fs::remove_dir_all(root);
     }
+    #[test]
+    fn background_cleanup_keeps_young_temporary_files_and_work_state() {
+        // Arrange
+        let root = test_root("background-cleanup");
+        let project = files(&root);
+        let directory = root.join("projects").join(PROJECT_ID);
+        let kept = song("kept-state", "track:kept");
+        let dropped = song("dropped-state", "track:dropped");
+        project
+            .create(
+                &source("project.create"),
+                &kept,
+                &WorkState::for_song(&kept),
+            )
+            .unwrap();
+        let entries = [meta(1, Origin::Agent), meta(2, Origin::Agent)];
+        project.write_revision(&entries[1], &dropped).unwrap();
+        let mut work = WorkState::for_song(&dropped);
+        work.track_mut(&tid("track:dropped")).muted = true;
+        project.write_work(&work).unwrap();
+        let live_index = HistoryIndex {
+            entries: vec![entries[0].clone()],
+            cursor: 0,
+            score_base: None,
+            next_number: 3,
+        };
+        project.write_history(&live_index).unwrap();
+        let work_before = fs::read(directory.join("work.json")).unwrap();
+        let revisions = directory.join("revisions");
+        let blobs = directory.join("blobs");
+        fs::write(revisions.join(".young.tmp"), b"young").unwrap();
+        fs::write(blobs.join(".young.tmp"), b"young").unwrap();
+        fs::write(revisions.join(".old.tmp"), b"old").unwrap();
+        fs::write(blobs.join(".old.tmp"), b"old").unwrap();
+        make_old(&revisions.join(".old.tmp"));
+        make_old(&blobs.join(".old.tmp"));
+
+        // Act: the dropped revision schedules background collection.
+        project.write_history(&live_index).unwrap();
+
+        // Assert
+        wait_until(|| {
+            !revisions.join(".old.tmp").exists()
+                && !blobs.join(".old.tmp").exists()
+                && !revisions.join("2.json").exists()
+        });
+        assert!(revisions.join(".young.tmp").is_file());
+        assert!(blobs.join(".young.tmp").is_file());
+        assert_eq!(fs::read(directory.join("work.json")).unwrap(), work_before);
+        let mut saved = WorkState::for_song(&kept);
+        saved.track_mut(&tid("track:dropped")).muted = true;
+        project.write_work(&saved).unwrap();
+        let saved = deserialize_work(&fs::read(directory.join("work.json")).unwrap()).unwrap();
+        assert!(!saved.tracks.contains_key(&tid("track:dropped")));
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[test]
     fn work_state_at_another_ppq_is_rounded_and_preserved_on_load() {
         // Arrange

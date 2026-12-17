@@ -208,7 +208,7 @@ impl BlobStore {
     }
 
     /// Removes the blobs that are not in `referenced`, and the leftovers of
-    /// interrupted stores.
+    /// interrupted stores that are old enough to be collected.
     pub(crate) fn remove_unreferenced(&self, referenced: &BTreeSet<String>) -> io::Result<()> {
         let entries = match fs::read_dir(&self.directory) {
             Ok(entries) => entries,
@@ -226,14 +226,21 @@ impl BlobStore {
             let Some(name) = file_name.to_str() else {
                 continue;
             };
-            // Blobs are named by hash; a dotfile is a store interrupted
-            // before its rename.
             if name.starts_with('.') {
-                fs::remove_file(entry.path())?;
+                if crate::atomic_io::temporary_file_is_stale(&entry.metadata()?)
+                    && let Err(error) = fs::remove_file(entry.path())
+                    && error.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(error);
+                }
             } else if let Some(hash) = name.strip_suffix(".bin")
                 && !referenced.contains(hash)
             {
-                fs::remove_file(entry.path())?;
+                match fs::remove_file(entry.path()) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
                 stored.remove(hash);
             }
         }

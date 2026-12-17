@@ -332,6 +332,11 @@ impl HostDispatcher<'_> {
         writer: &mut ProjectWriter<'_>,
         project_id: &str,
     ) -> Result<DispatchResult, DispatchError> {
+        let previous_project_id = writer.project().core.canonical_state().project_id;
+        self.project_store
+            .as_ref()
+            .stop_project_cleanup(&previous_project_id)
+            .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
         let prepared = crate::projects::prepare(self.project_store.as_ref(), project_id)
             .map_err(DispatchError::CommandFailed)?;
         let next = OpenProject {

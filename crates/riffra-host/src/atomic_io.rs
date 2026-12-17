@@ -7,9 +7,21 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime},
 };
 
 static TEMPORARY_COUNTER: AtomicU64 = AtomicU64::new(0);
+const TEMPORARY_FILE_GRACE: Duration = Duration::from_secs(60);
+
+/// Reports whether an interrupted write's temporary file is old enough to be
+/// collected without racing a live writer.
+pub(crate) fn temporary_file_is_stale(metadata: &fs::Metadata) -> bool {
+    metadata.modified().is_ok_and(|modified| {
+        SystemTime::now()
+            .duration_since(modified)
+            .is_ok_and(|age| age >= TEMPORARY_FILE_GRACE)
+    })
+}
 
 struct TemporaryFile(PathBuf);
 

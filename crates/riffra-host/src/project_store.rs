@@ -1,11 +1,14 @@
 use crate::atomic_io::write_atomic;
 use crate::library_db::LibraryDb;
+use crate::project_files::{ProjectCleanup, SharedProjectRefs};
 use crate::{ProjectFiles, ProjectLoadError};
 use riffra_core::{CommitSource, CreativeSession, LoadedProject, Origin, WorkState};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
@@ -45,12 +48,19 @@ pub struct ProjectInitialization {
     pub loaded: LoadedProject,
 }
 
+#[derive(Debug)]
+struct ProjectSupport {
+    cleanup: Arc<ProjectCleanup>,
+    refs: SharedProjectRefs,
+}
+
 /// Owns Project containers and the DataRoot workspace reference.
 #[derive(Debug)]
 pub struct ProjectStore {
     data_root: PathBuf,
     projects_dir: PathBuf,
     library: LibraryDb,
+    support: Mutex<HashMap<String, ProjectSupport>>,
 }
 
 impl ProjectStore {
@@ -62,6 +72,7 @@ impl ProjectStore {
             data_root,
             projects_dir,
             library,
+            support: Mutex::new(HashMap::new()),
         }
     }
 
@@ -173,6 +184,9 @@ impl ProjectStore {
                 .and_then(|()| storage.create(source, session, work))
                 .and_then(|()| storage.summary());
         if result.is_err() {
+            if let Err(error) = self.stop_project_cleanup(&project_id) {
+                tracing::warn!(%error, project_id = %project_id, "project cleanup worker could not stop after a failed creation");
+            }
             let directory = self.projects_dir.join(&project_id);
             if directory.exists() {
                 fs::remove_dir_all(directory)?;
@@ -198,6 +212,7 @@ impl ProjectStore {
         if workspace.is_some_and(|workspace| workspace.active_project_id == project_id) {
             return Err(invalid_data("cannot delete the active project"));
         }
+        self.stop_project_cleanup(project_id)?;
         fs::remove_dir_all(self.projects_dir.join(project_id))
     }
 
@@ -215,11 +230,64 @@ impl ProjectStore {
     /// revisions it loaded refer to.
     pub fn project_files(&self, project_id: &str) -> io::Result<ProjectFiles> {
         validate_project_id(project_id).map_err(invalid_data)?;
+        let mut support = self
+            .support
+            .lock()
+            .map_err(|_| io::Error::other("project support lock was poisoned"))?;
+        let entry = support.entry(project_id.to_owned()).or_insert_with(|| {
+            let refs: SharedProjectRefs = Arc::default();
+            let cleanup = Arc::new(ProjectCleanup::new(
+                &self.data_root,
+                project_id,
+                Arc::clone(&refs),
+            ));
+            ProjectSupport { cleanup, refs }
+        });
         Ok(ProjectFiles::new(
-            &self.data_root,
-            project_id,
             self.library.clone(),
+            project_id,
+            Arc::clone(&entry.refs),
+            Arc::clone(&entry.cleanup),
         ))
+    }
+
+    /// Stops and joins any background cleanup worker of one Project.
+    ///
+    /// # Errors
+    /// Returns an error when the project id is invalid or the cleanup worker
+    /// could not be joined.
+    pub fn stop_project_cleanup(&self, project_id: &str) -> io::Result<()> {
+        validate_project_id(project_id).map_err(invalid_data)?;
+        let support = self
+            .support
+            .lock()
+            .map_err(|_| io::Error::other("project support lock was poisoned"))?
+            .remove(project_id);
+        if let Some(support) = support {
+            support.cleanup.stop_and_join()?;
+        }
+        Ok(())
+    }
+
+    /// Stops and joins every background cleanup worker of this store.
+    ///
+    /// # Errors
+    /// Returns the first worker join failure after all workers have stopped.
+    pub fn shutdown_cleanup(&self) -> io::Result<()> {
+        let supports = {
+            let mut support = self
+                .support
+                .lock()
+                .map_err(|_| io::Error::other("project support lock was poisoned"))?;
+            std::mem::take(&mut *support)
+        };
+        let mut failure = None;
+        for (_, support) in supports {
+            if let Err(error) = support.cleanup.stop_and_join() {
+                failure.get_or_insert(error);
+            }
+        }
+        failure.map_or(Ok(()), Err)
     }
 
     fn project_directories(&self) -> io::Result<Vec<String>> {

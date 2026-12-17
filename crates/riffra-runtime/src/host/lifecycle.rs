@@ -261,6 +261,9 @@ impl DawHost {
         {
             completed &= control.shutdown();
         }
+        if let Err(error) = self.state.project_store.shutdown_cleanup() {
+            tracing::warn!(%error, "project cleanup workers could not stop during shutdown");
+        }
         if let Err(error) = self.state.library_db.shutdown() {
             tracing::warn!(%error, "library session index could not be flushed during shutdown");
         }

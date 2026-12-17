@@ -342,6 +342,11 @@ fn activate_project(
     {
         tracing::warn!(%error, "audio engine could not be prepared for the Project switch");
     }
+    let previous_project_id = writer.project().core.canonical_state().project_id;
+    state
+        .project_store
+        .stop_project_cleanup(&previous_project_id)
+        .map_err(|error| command_error(error.to_string()))?;
     let prepared = projects::prepare(&state.project_store, project_id).map_err(command_error)?;
     if !state.safe_mode {
         state
@@ -1349,6 +1354,122 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
         assert_eq!(listed.projects.len(), 1);
         assert_eq!(listed.projects[0].project_id, active_project_id);
         assert!(!data_root.join("projects").join(initial_project_id).exists());
+
+        host.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn long_edit_history_keeps_background_cleanup_and_library_consistent() {
+        // Arrange
+        let (host, data_root) = open_safe_host("long-history");
+        let host = Arc::new(host);
+        let project_id = host.bootstrap().unwrap().project_state.active_project_id;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let search_host = Arc::clone(&host);
+        let search_stop = Arc::clone(&stop);
+        let search_project_id = project_id.clone();
+        let search = std::thread::spawn(move || {
+            let mut searches = 0_usize;
+            while !search_stop.load(std::sync::atomic::Ordering::Acquire) {
+                let response = search_host.dispatch_control(
+                    ControlRequest::new(
+                        format!("search-{searches}"),
+                        RequestOrigin::Agent,
+                        "asset.search",
+                        json!({"query": "Take"}),
+                    )
+                    .with_expected_project_id(search_project_id.clone()),
+                );
+                assert!(response.ok, "{:?}", response.error);
+                searches += 1;
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            searches
+        });
+
+        // Act: exceed the history limit while a reader and cleanup run.
+        for index in 0..205 {
+            let response = host.dispatch_control(
+                ControlRequest::new(
+                    format!("edit-{index}"),
+                    RequestOrigin::Agent,
+                    "session.settings.update",
+                    json!({"projectName": format!("Take {index}")}),
+                )
+                .with_expected_project_id(project_id.clone()),
+            );
+            assert!(response.ok, "edit {index}: {:?}", response.error);
+        }
+        let work_only = host.dispatch_control(
+            ControlRequest::new(
+                "work-note",
+                RequestOrigin::Agent,
+                "session.settings.update",
+                json!({"note": "final note"}),
+            )
+            .with_expected_project_id(project_id.clone()),
+        );
+        assert!(work_only.ok, "{:?}", work_only.error);
+        for index in 0..5 {
+            let undo = host.dispatch_control(
+                ControlRequest::new(
+                    format!("undo-{index}"),
+                    RequestOrigin::Agent,
+                    "history.undo",
+                    json!({}),
+                )
+                .with_expected_project_id(project_id.clone()),
+            );
+            assert!(undo.ok, "{:?}", undo.error);
+            let redo = host.dispatch_control(
+                ControlRequest::new(
+                    format!("redo-{index}"),
+                    RequestOrigin::Agent,
+                    "history.redo",
+                    json!({}),
+                )
+                .with_expected_project_id(project_id.clone()),
+            );
+            assert!(redo.ok, "{:?}", redo.error);
+        }
+        let created = host.dispatch_control(
+            ControlRequest::new(
+                "create-other",
+                RequestOrigin::Agent,
+                "project.create",
+                json!({"name": "Other"}),
+            )
+            .with_expected_project_id(project_id.clone()),
+        );
+        assert!(created.ok, "{:?}", created.error);
+        let activation: riffra_api::output::ProjectActivationResult =
+            serde_json::from_value(created.result.unwrap().value).unwrap();
+        let active_project_id = activation.project_state.active_project_id;
+
+        // Assert: work state was not rolled back, and deletion completes after
+        // stopping the Project's cleanup worker.
+        let work_path = data_root
+            .join("projects")
+            .join(&project_id)
+            .join("work.json");
+        let work = std::fs::read_to_string(&work_path).unwrap();
+        assert!(work.contains("final note"), "{work}");
+        let deleted = host.dispatch_control(
+            ControlRequest::new(
+                "delete-old",
+                RequestOrigin::Agent,
+                "project.delete",
+                json!({"projectId": project_id}),
+            )
+            .with_expected_project_id(active_project_id),
+        );
+        assert!(deleted.ok, "{:?}", deleted.error);
+        assert!(!data_root.join("projects").join(&project_id).exists());
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        let searches = search.join().unwrap();
+        assert!(searches > 0);
 
         host.shutdown();
         drop(host);
