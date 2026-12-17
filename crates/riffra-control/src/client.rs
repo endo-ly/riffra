@@ -2,13 +2,17 @@ use crate::registry::LocalHostRegistration;
 use crate::transport::{self, ReadWrite, TransportError};
 use crate::{
     ControlRequest, ControlResponse, EndpointDescriptor, HelloRequest, HelloResponse,
-    HostEventFrame,
+    HostEventFrame, RequestTimeoutProfile,
 };
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Upper bound for the initial hello exchange of one connection.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Maximum number of handshaken command streams kept for reuse.
+const MAX_IDLE_COMMAND_CONNECTIONS: usize = 4;
 
 /// Errors raised while connecting to or using one local Host.
 #[derive(Debug, thiserror::Error)]
@@ -28,11 +32,139 @@ pub enum LocalHostClientError {
     ResponseMismatch { expected: String, actual: String },
 }
 
-/// Client for one verified local Host that opens a fresh command connection
-/// per request so long operations cannot block unrelated commands.
-#[derive(Clone, Debug)]
+/// Client for one verified local Host that reuses handshaken command streams
+/// for standard requests while opening a dedicated stream for long operations.
+#[derive(Clone)]
 pub struct LocalHostClient {
     descriptor: EndpointDescriptor,
+    pool: Arc<ConnectionPool>,
+}
+
+impl std::fmt::Debug for LocalHostClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalHostClient")
+            .field("descriptor", &self.descriptor)
+            .finish_non_exhaustive()
+    }
+}
+
+struct ConnectionPool {
+    idle: Mutex<Vec<Box<dyn ReadWrite>>>,
+}
+
+impl ConnectionPool {
+    fn new() -> Self {
+        Self {
+            idle: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn pop(&self) -> Option<Box<dyn ReadWrite>> {
+        self.idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop()
+    }
+
+    fn push(&self, stream: Box<dyn ReadWrite>) {
+        let mut idle = self
+            .idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if idle.len() < MAX_IDLE_COMMAND_CONNECTIONS {
+            idle.push(stream);
+        }
+    }
+}
+
+struct CommandConnection {
+    stream: Option<Box<dyn ReadWrite>>,
+    pool: Option<Arc<ConnectionPool>>,
+}
+
+impl CommandConnection {
+    fn pooled(stream: Box<dyn ReadWrite>, pool: Arc<ConnectionPool>) -> Self {
+        Self {
+            stream: Some(stream),
+            pool: Some(pool),
+        }
+    }
+
+    fn dedicated(stream: Box<dyn ReadWrite>) -> Self {
+        Self {
+            stream: Some(stream),
+            pool: None,
+        }
+    }
+
+    fn stream_mut(&mut self) -> &mut Box<dyn ReadWrite> {
+        self.stream
+            .as_mut()
+            .expect("command connection stream is present until finished")
+    }
+
+    fn return_to_pool(mut self) {
+        if let Some(pool) = self.pool.take()
+            && let Some(stream) = self.stream.take()
+        {
+            pool.push(stream);
+        }
+    }
+}
+
+impl Drop for CommandConnection {
+    fn drop(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            stream.close_stream();
+        }
+    }
+}
+
+enum CommandExchangeError {
+    Transport(TransportError),
+    ResponseMismatch { expected: String, actual: String },
+}
+
+impl From<TransportError> for CommandExchangeError {
+    fn from(error: TransportError) -> Self {
+        Self::Transport(error)
+    }
+}
+
+impl CommandExchangeError {
+    fn is_immediate_disconnect(&self) -> bool {
+        matches!(
+            self,
+            Self::Transport(TransportError::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                        | std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                )
+        )
+    }
+
+    fn into_client_error(self, command: &str, timeout: Duration) -> LocalHostClientError {
+        match self {
+            Self::Transport(TransportError::Io(error)) => {
+                if error.kind() == std::io::ErrorKind::TimedOut {
+                    LocalHostClientError::Unanswered {
+                        command: command.to_owned(),
+                        seconds: timeout.as_secs(),
+                    }
+                } else {
+                    LocalHostClientError::Transport(TransportError::Io(error))
+                }
+            }
+            Self::Transport(error) => LocalHostClientError::Transport(error),
+            Self::ResponseMismatch { expected, actual } => {
+                LocalHostClientError::ResponseMismatch { expected, actual }
+            }
+        }
+    }
 }
 
 impl LocalHostClient {
@@ -40,13 +172,18 @@ impl LocalHostClient {
     pub fn connect_data_root(data_root: &Path) -> Result<Self, LocalHostClientError> {
         let descriptor =
             crate::read_endpoint(data_root).map_err(LocalHostClientError::Discovery)?;
-        Ok(Self { descriptor })
+        Ok(Self::from_descriptor(descriptor))
     }
 
     /// Targets a registry entry and verifies its instance identity per request.
     pub fn connect_registration(registration: &LocalHostRegistration) -> Self {
+        Self::from_descriptor(registration.descriptor())
+    }
+
+    fn from_descriptor(descriptor: EndpointDescriptor) -> Self {
         Self {
-            descriptor: registration.descriptor(),
+            descriptor,
+            pool: Arc::new(ConnectionPool::new()),
         }
     }
 
@@ -55,7 +192,8 @@ impl LocalHostClient {
         &self.descriptor
     }
 
-    /// Sends one command over its own connection and waits for its response.
+    /// Sends one command and waits for its response, reusing pooled streams
+    /// for standard requests and using a dedicated stream for long operations.
     ///
     /// # Errors
     /// Fails when the endpoint is unreachable, the handshake identity does not
@@ -67,26 +205,51 @@ impl LocalHostClient {
         request
             .validate()
             .map_err(|error| LocalHostClientError::InvalidRequest(error.message))?;
-        let mut stream = self.open_command_stream()?;
-        transport::write_frame(&mut *stream, request)?;
-        let deadline = request.timeout_profile.deadline();
-        let response: ControlResponse =
-            transport::read_frame_within(&*stream, deadline).map_err(|error| match error {
-                TransportError::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => {
-                    LocalHostClientError::Unanswered {
-                        command: request.command.clone(),
-                        seconds: deadline.as_secs(),
-                    }
-                }
-                other => other.into(),
-            })?;
-        if response.request_id != request.request_id {
-            return Err(LocalHostClientError::ResponseMismatch {
-                expected: request.request_id.clone(),
-                actual: response.request_id,
-            });
+        self.request_with_timeout(request, request.timeout_profile.deadline())
+    }
+
+    fn request_with_timeout(
+        &self,
+        request: &ControlRequest,
+        timeout: Duration,
+    ) -> Result<ControlResponse, LocalHostClientError> {
+        if request.timeout_profile == RequestTimeoutProfile::Standard {
+            self.request_pooled(request, timeout)
+        } else {
+            let mut connection = CommandConnection::dedicated(self.open_command_stream()?);
+            exchange(&mut connection, request, timeout)
+                .map_err(|error| error.into_client_error(&request.command, timeout))
         }
-        Ok(response)
+    }
+
+    fn request_pooled(
+        &self,
+        request: &ControlRequest,
+        timeout: Duration,
+    ) -> Result<ControlResponse, LocalHostClientError> {
+        let mut retry_fresh = false;
+        loop {
+            let pooled = if retry_fresh { None } else { self.pool.pop() };
+            let was_reused = pooled.is_some();
+            let mut connection = match pooled {
+                Some(stream) => CommandConnection::pooled(stream, Arc::clone(&self.pool)),
+                None => {
+                    CommandConnection::pooled(self.open_command_stream()?, Arc::clone(&self.pool))
+                }
+            };
+            match exchange(&mut connection, request, timeout) {
+                Ok(response) => {
+                    connection.return_to_pool();
+                    return Ok(response);
+                }
+                Err(error) if was_reused && error.is_immediate_disconnect() => {
+                    retry_fresh = true;
+                }
+                Err(error) => {
+                    return Err(error.into_client_error(&request.command, timeout));
+                }
+            }
+        }
     }
 
     /// Opens a separate long-lived event connection so commands and events
@@ -102,6 +265,23 @@ impl LocalHostClient {
         verify_hello(&self.descriptor, hello)?;
         Ok(stream)
     }
+}
+
+fn exchange(
+    connection: &mut CommandConnection,
+    request: &ControlRequest,
+    timeout: Duration,
+) -> Result<ControlResponse, CommandExchangeError> {
+    let stream = connection.stream_mut();
+    transport::write_frame(&mut **stream, request)?;
+    let response: ControlResponse = transport::read_frame_within(&**stream, timeout)?;
+    if response.request_id != request.request_id {
+        return Err(CommandExchangeError::ResponseMismatch {
+            expected: request.request_id.clone(),
+            actual: response.request_id,
+        });
+    }
+    Ok(response)
 }
 
 /// Server-to-client event stream for one Host connection.
@@ -187,9 +367,197 @@ fn verify_hello(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ConnectionRole, new_instance_id, transport::LocalControlListener};
+    use crate::{
+        CommandResult, ConnectionRole, RequestOrigin, new_instance_id,
+        transport::LocalControlListener,
+    };
+    use std::sync::Barrier;
     use std::thread;
     use std::time::Instant;
+
+    fn handshake(stream: &mut dyn ReadWrite, descriptor: &EndpointDescriptor) {
+        let hello: HelloRequest = transport::read_frame(stream).unwrap();
+        assert_eq!(hello.role, ConnectionRole::Command);
+        transport::write_frame(
+            stream,
+            &HelloResponse::new(descriptor.instance_id.clone(), descriptor.pid),
+        )
+        .unwrap();
+    }
+
+    fn command_stream(
+        listener: &mut LocalControlListener,
+        descriptor: &EndpointDescriptor,
+    ) -> Box<dyn ReadWrite> {
+        let mut stream = listener.accept().unwrap();
+        handshake(&mut *stream, descriptor);
+        stream
+    }
+
+    fn test_request(id: &str) -> ControlRequest {
+        ControlRequest::new(
+            id,
+            RequestOrigin::Agent,
+            "session.get",
+            serde_json::json!({}),
+        )
+    }
+
+    fn test_response(request_id: &str) -> ControlResponse {
+        ControlResponse::success(
+            request_id,
+            1,
+            CommandResult {
+                result_type: "test".into(),
+                value: serde_json::json!({}),
+            },
+        )
+    }
+
+    fn serve_one_request(stream: &mut dyn ReadWrite, expected_id: &str) {
+        let request: ControlRequest = transport::read_frame(stream).unwrap();
+        assert_eq!(request.request_id, expected_id);
+        transport::write_frame(stream, &test_response(expected_id)).unwrap();
+    }
+
+    #[test]
+    fn pooled_requests_reuse_connections_and_retry_after_server_restart() {
+        // Arrange
+        let descriptor = EndpointDescriptor::new(new_instance_id(), std::process::id());
+        let mut listener = LocalControlListener::bind(descriptor.endpoint()).unwrap();
+        let server_descriptor = descriptor.clone();
+        let first_server = thread::spawn(move || {
+            let mut stream = command_stream(&mut listener, &server_descriptor);
+            serve_one_request(&mut *stream, "request-1");
+            serve_one_request(&mut *stream, "request-2");
+        });
+        let client = LocalHostClient::from_descriptor(descriptor.clone());
+
+        // Act
+        let first = client.request(&test_request("request-1")).unwrap();
+        let second = client.request(&test_request("request-2")).unwrap();
+        first_server.join().unwrap();
+
+        // Assert
+        assert_eq!(first.request_id, "request-1");
+        assert_eq!(second.request_id, "request-2");
+
+        // Arrange a restarted server on the same endpoint.
+        let mut listener = LocalControlListener::bind(descriptor.endpoint()).unwrap();
+        let server_descriptor = descriptor.clone();
+        let second_server = thread::spawn(move || {
+            let mut stream = command_stream(&mut listener, &server_descriptor);
+            serve_one_request(&mut *stream, "request-3");
+        });
+
+        // Act
+        let third = client.request(&test_request("request-3")).unwrap();
+
+        // Assert
+        assert_eq!(third.request_id, "request-3");
+        second_server.join().unwrap();
+    }
+
+    #[test]
+    fn timed_out_connection_is_discarded_instead_of_reused() {
+        // Arrange
+        let descriptor = EndpointDescriptor::new(new_instance_id(), std::process::id());
+        let mut listener = LocalControlListener::bind(descriptor.endpoint()).unwrap();
+        let server_descriptor = descriptor.clone();
+        let server = thread::spawn(move || {
+            let mut stalled = command_stream(&mut listener, &server_descriptor);
+            let stalled_request: ControlRequest = transport::read_frame(&mut *stalled).unwrap();
+            assert_eq!(stalled_request.request_id, "stalled");
+            let delayed = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                let _ = transport::write_frame(&mut *stalled, &test_response("stalled"));
+            });
+            let mut next = command_stream(&mut listener, &server_descriptor);
+            serve_one_request(&mut *next, "next");
+            delayed.join().unwrap();
+        });
+        let client = LocalHostClient::from_descriptor(descriptor);
+
+        // Act
+        let timeout =
+            client.request_with_timeout(&test_request("stalled"), Duration::from_millis(100));
+        let response = client.request_with_timeout(&test_request("next"), Duration::from_secs(2));
+
+        // Assert
+        assert!(matches!(
+            timeout,
+            Err(LocalHostClientError::Unanswered { ref command, .. }) if command == "session.get"
+        ));
+        assert_eq!(response.unwrap().request_id, "next");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn parallel_pooled_requests_keep_responses_matched_to_request_ids() {
+        // Arrange
+        const WORKERS: usize = 4;
+        const REQUESTS_PER_WORKER: usize = 4;
+        let descriptor = EndpointDescriptor::new(new_instance_id(), std::process::id());
+        let mut listener = LocalControlListener::bind(descriptor.endpoint()).unwrap();
+        let server_descriptor = descriptor.clone();
+        let first_wave = Arc::new(Barrier::new(WORKERS));
+        let server = thread::spawn(move || {
+            let streams = (0..WORKERS)
+                .map(|_| listener.accept().unwrap())
+                .collect::<Vec<_>>();
+            let handlers = streams
+                .into_iter()
+                .map(|mut stream| {
+                    let descriptor = server_descriptor.clone();
+                    let first_wave = Arc::clone(&first_wave);
+                    thread::spawn(move || {
+                        handshake(&mut *stream, &descriptor);
+                        let first: ControlRequest = transport::read_frame(&mut *stream).unwrap();
+                        first_wave.wait();
+                        transport::write_frame(&mut *stream, &test_response(&first.request_id))
+                            .unwrap();
+                        while let Ok(request) =
+                            transport::read_frame::<_, ControlRequest>(&mut *stream)
+                        {
+                            transport::write_frame(
+                                &mut *stream,
+                                &test_response(&request.request_id),
+                            )
+                            .unwrap();
+                        }
+                    })
+                })
+                .collect::<Vec<_>>();
+            for handler in handlers {
+                handler.join().unwrap();
+            }
+        });
+        let client = LocalHostClient::from_descriptor(descriptor);
+        let start = Arc::new(Barrier::new(WORKERS));
+        let workers = (0..WORKERS)
+            .map(|worker| {
+                let client = client.clone();
+                let start = Arc::clone(&start);
+                thread::spawn(move || {
+                    start.wait();
+                    for offset in 0..REQUESTS_PER_WORKER {
+                        let id = format!("parallel-{worker}-{offset}");
+                        let response = client.request(&test_request(&id)).unwrap();
+                        assert_eq!(response.request_id, id);
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+
+        // Act
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        drop(client);
+
+        // Assert
+        server.join().unwrap();
+    }
 
     #[test]
     fn event_reader_stops_in_finite_time_when_the_connection_closes() {
