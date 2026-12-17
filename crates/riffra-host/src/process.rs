@@ -187,6 +187,7 @@ mod tests {
                 .expect("helper should spawn a managed sidecar");
             fs::write(&pid_file, child.id().to_string())
                 .expect("helper should publish the managed sidecar pid");
+            let _request_pipe = child.stdin.take();
             child
                 .wait()
                 .expect("helper should wait for its managed sidecar");
