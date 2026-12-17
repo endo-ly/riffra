@@ -56,6 +56,13 @@ impl HostState {
                     report,
                     &scanner,
                     Some(cancelled.clone()),
+                    |completed, total| {
+                        registry.set_progress(
+                            &job_id,
+                            completed as f32 / total as f32,
+                            format!("Validated {completed}/{total} VST3 plugins..."),
+                        );
+                    },
                 ) {
                     Ok(mut report) => {
                         report.finished_at_ms = now_ms();
