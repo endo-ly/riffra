@@ -39,22 +39,18 @@ export function getRustHostTriple() {
 
 /**
  * Stages the riffra CLI for the Tauri externalBin entry "binaries/riffra", which the Tauri
- * build script requires whenever the desktop crate is compiled.
- *
- * `dev` reuses an already staged binary because the desktop never launches the CLI;
- * `release` always rebuilds so distribution bundles ship the optimized CLI.
+ * build script requires whenever the desktop crate is compiled. The desktop launches the
+ * staged Host in development too, so every preparation rebuilds and replaces it.
  */
 export function stageRiffraCli({ configuration }) {
   const exeSuffix = process.platform === 'win32' ? '.exe' : '';
   const stagingPath = join(binariesRoot, `riffra-${getRustHostTriple()}${exeSuffix}`);
   const release = configuration === 'release';
-  if (!release && isRunnableFile(stagingPath)) {
-    return;
-  }
   const cargoArguments = release
     ? ['build', '-p', 'riffra-cli', '--release']
     : ['build', '-p', 'riffra-cli'];
   execFileSync('cargo', cargoArguments, { cwd: repositoryRoot, stdio: 'inherit' });
+  mkdirSync(binariesRoot, { recursive: true });
   copyFileSync(
     join(repositoryRoot, `target/${release ? 'release' : 'debug'}/riffra${exeSuffix}`),
     stagingPath,

@@ -3309,7 +3309,7 @@ dependencies = [
  "riffra-api",
  "riffra-control",
  "riffra-core",
- "riffra-runtime",
+ "riffra-engine",
  "serde",
  "serde_json",
  "tauri",

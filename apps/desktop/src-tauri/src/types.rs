@@ -7,8 +7,7 @@
 //! definitions.
 
 use crate::host_connection::{
-    HostConnectionBootstrap, HostConnectionChangedEvent, HostConnectionState, HostTarget,
-    LocalHostInfo, NativeCommandError,
+    HostConnectionBootstrap, HostConnectionChangedEvent, HostConnectionState, NativeCommandError,
 };
 use crate::model::BootstrapState;
 use riffra_api::output::VisualSnapshot;
@@ -49,7 +48,7 @@ use riffra_core::{
     ReverbMode, Rig, SaturatorMode, SessionSettings, TimelineLoopRange, TimelineRegion, Track,
     TrackKind, Vst3Plugin,
 };
-use riffra_runtime::{
+use riffra_engine::{
     AudioMeterFrame, RecordingFinalized, RecordingPhase, RuntimeRestarted, RuntimeStartupFinished,
     TrackAudioMeter, TransportState, TransportStatus,
 };
@@ -161,8 +160,6 @@ fn export_types() {
     HostConnectionState::export_all(&cfg).expect("HostConnectionState bindings");
     HostConnectionBootstrap::export_all(&cfg).expect("HostConnectionBootstrap bindings");
     HostConnectionChangedEvent::export_all(&cfg).expect("HostConnectionChangedEvent bindings");
-    HostTarget::export_all(&cfg).expect("HostTarget bindings");
-    LocalHostInfo::export_all(&cfg).expect("LocalHostInfo bindings");
     NativeCommandError::export_all(&cfg).expect("NativeCommandError bindings");
     ProjectState::export_all(&cfg).expect("ProjectState bindings");
     ProjectActivationResult::export_all(&cfg).expect("ProjectActivationResult bindings");

@@ -2,8 +2,6 @@ import type {
   HostConnectionBootstrap,
   HostConnectionChangedEvent,
   HostConnectionState,
-  HostTarget,
-  LocalHostInfo,
 } from '@/model/generated';
 import { listen } from '@tauri-apps/api/event';
 import { adoptHostConnection, HostConnectionChangedError, invoke } from '@/native/invoke';
@@ -11,8 +9,6 @@ export type { HostConnectionBootstrap, HostConnectionChangedEvent };
 
 export interface HostConnectionApi {
   getHostConnectionState(): Promise<HostConnectionState>;
-  listLocalHosts(): Promise<LocalHostInfo[]>;
-  switchHost(target: HostTarget): Promise<HostConnectionBootstrap>;
   reconnectHost(): Promise<HostConnectionBootstrap>;
   onHostConnectionChanged(
     callback: (event: HostConnectionChangedEvent) => void,
@@ -21,24 +17,6 @@ export interface HostConnectionApi {
 
 let connectionOperationSerial = 0;
 let stateRequestSerial = 0;
-
-async function changeConnection(
-  command: string,
-  args: Record<string, unknown> = {},
-): Promise<HostConnectionBootstrap> {
-  const serial = ++connectionOperationSerial;
-  ++stateRequestSerial;
-  let result: HostConnectionBootstrap;
-  try {
-    result = await invoke<HostConnectionBootstrap>(command, args);
-  } catch (error) {
-    if (serial !== connectionOperationSerial) throw new HostConnectionChangedError();
-    throw error;
-  }
-  if (serial !== connectionOperationSerial) throw new HostConnectionChangedError();
-  adoptHostConnection(result.state);
-  return result;
-}
 
 export const hostConnectionApi: HostConnectionApi = {
   async getHostConnectionState(): Promise<HostConnectionState> {
@@ -49,16 +27,19 @@ export const hostConnectionApi: HostConnectionApi = {
     return state;
   },
 
-  async listLocalHosts(): Promise<LocalHostInfo[]> {
-    return invoke<LocalHostInfo[]>('list_local_hosts');
-  },
-
-  async switchHost(target: HostTarget): Promise<HostConnectionBootstrap> {
-    return changeConnection('switch_host', { target });
-  },
-
   async reconnectHost(): Promise<HostConnectionBootstrap> {
-    return changeConnection('reconnect_host');
+    const serial = ++connectionOperationSerial;
+    ++stateRequestSerial;
+    let result: HostConnectionBootstrap;
+    try {
+      result = await invoke<HostConnectionBootstrap>('reconnect_host');
+    } catch (error) {
+      if (serial !== connectionOperationSerial) throw new HostConnectionChangedError();
+      throw error;
+    }
+    if (serial !== connectionOperationSerial) throw new HostConnectionChangedError();
+    adoptHostConnection(result.state);
+    return result;
   },
 
   async onHostConnectionChanged(

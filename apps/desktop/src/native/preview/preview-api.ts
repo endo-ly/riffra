@@ -19,7 +19,6 @@ type BrowserPreviewReads = Pick<
   | 'listHistory'
   | 'diffHistory'
   | 'getHostConnectionState'
-  | 'listLocalHosts'
   | 'onHostConnectionChanged'
   | 'onRuntimeStartupFinished'
   | 'checkForAppUpdate'
@@ -65,7 +64,6 @@ const reads: BrowserPreviewReads = {
     };
   },
   getHostConnectionState: async () => hostConnection,
-  listLocalHosts: async () => [],
   onHostConnectionChanged: async () => () => undefined,
   onRuntimeStartupFinished: async () => () => undefined,
   checkForAppUpdate: async () => null,

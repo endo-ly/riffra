@@ -1,10 +1,9 @@
 use super::*;
-use crate::host_connection::{
-    HostConnectionBootstrap, HostConnectionState, HostTarget, LocalHostInfo,
-};
+use crate::host_connection::{HostConnectionBootstrap, HostConnectionState};
 use riffra_api::params::EditorWindowAnchor;
 use riffra_api::{ControlCommand, RuntimeCommand};
 use serde_json::Value;
+use tauri::AppHandle;
 
 fn window_center_anchor(x: i32, y: i32, width: u32, height: u32) -> Option<EditorWindowAnchor> {
     let half_width = i32::try_from(width / 2).ok()?;
@@ -91,33 +90,6 @@ pub(crate) async fn get_host_connection_state(
     app: AppHandle,
 ) -> Result<HostConnectionState, NativeCommandError> {
     run_blocking(app, |state| Ok(state.host_connection()?.state())).await
-}
-
-#[tauri::command]
-pub(crate) async fn list_local_hosts(
-    app: AppHandle,
-) -> Result<Vec<LocalHostInfo>, NativeCommandError> {
-    run_blocking(app, |state| {
-        state
-            .host_connection()?
-            .list_local_hosts()
-            .map_err(NativeCommandError::host_unavailable)
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn switch_host(
-    target: HostTarget,
-    app: AppHandle,
-) -> Result<HostConnectionBootstrap, NativeCommandError> {
-    let manager = Arc::clone(app.state::<crate::AppState>().host_connection()?);
-    tauri::async_runtime::spawn_blocking(move || manager.switch(target))
-        .await
-        .map_err(|error| {
-            NativeCommandError::command_failed(format!("Host switch failed: {error}"))
-        })?
-        .map_err(NativeCommandError::host_unavailable)
 }
 
 #[tauri::command]

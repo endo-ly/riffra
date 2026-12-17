@@ -3,4 +3,4 @@
 /**
  * The kind of Host currently used by the Desktop shell.
  */
-export type HostConnectionMode = "embedded" | "attached" | "disconnected";
+export type HostConnectionMode = "attached" | "disconnected";

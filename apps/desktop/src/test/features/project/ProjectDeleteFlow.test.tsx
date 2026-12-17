@@ -9,8 +9,6 @@ import { ToastStack } from '@/shared/ui/message/ToastStack';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import { renderWithSession } from '@/test/support/session-provider';
 
-vi.mock('@/native/dialog', () => ({ openHostDataRoot: vi.fn().mockResolvedValue(null) }));
-
 beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',

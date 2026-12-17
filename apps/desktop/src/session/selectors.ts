@@ -25,7 +25,7 @@ export const selectMidiClip = (state: SessionState, id: string | null) =>
 export const selectShowcaseClean = (state: SessionState) =>
   state.workspace.viewMode === 'showcase' && state.workspace.showcaseClean;
 export const selectHostReady = (state: SessionState) =>
-  state.host.connection.mode !== 'disconnected' && !state.host.switching;
+  state.host.connection.mode !== 'disconnected' && !state.host.reconnecting;
 /**
  * Whether editing waits: Riffra is restarting to install an update, the Host
  * is not ready, a Project is opening, or the Runtime is loading devices. Edits

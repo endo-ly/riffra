@@ -1,7 +1,7 @@
 //! Tauri boundary for the application update flow.
 //!
 //! The Windows updater terminates the process right after launching the
-//! installer, so the Embedded Host shutdown is injected through the
+//! installer, so managed Host shutdown is injected through the
 //! `on_before_exit` hook; the installer restarts the application afterwards.
 //! Other platforms install in place and restart through the regular exit path.
 
@@ -31,17 +31,18 @@ pub(crate) async fn check_for_app_update(
 /// Downloads and installs the update published on the release endpoint, then
 /// restarts the application.
 ///
-/// On Windows this call does not return: the updater runs the Embedded Host
+/// On Windows this call does not return: the updater runs the managed Host
 /// shutdown hook, exits the process, and the installer applies the update and
 /// relaunches the application.
 #[tauri::command]
 pub(crate) async fn install_app_update(app: AppHandle) -> Result<(), NativeCommandError> {
     let host_connection = Arc::clone(app.state::<AppState>().host_connection()?);
+    let shutdown_host = Arc::clone(&host_connection);
     let app_handle = app.clone();
     let updater = app
         .updater_builder()
         .on_before_exit(move || {
-            host_connection.shutdown();
+            shutdown_host.shutdown();
             app_handle.cleanup_before_exit();
         })
         .build()
@@ -55,6 +56,9 @@ pub(crate) async fn install_app_update(app: AppHandle) -> Result<(), NativeComma
             "no application update is available",
         ));
     };
+    host_connection
+        .ensure_update_shutdown_safe()
+        .map_err(NativeCommandError::command_failed)?;
     update
         .download_and_install(|_, _| {}, || {})
         .await

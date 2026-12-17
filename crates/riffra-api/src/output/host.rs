@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ts_rs::TS;
 
-/// Host-owned state required to initialize an embedded or attached Desktop.
+/// Host-owned state required to initialize an attached Desktop.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HostBootstrap {

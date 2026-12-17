@@ -23,7 +23,7 @@ const mute = (muted: boolean) =>
 let generation = 0;
 function advanceHost() {
   adoptHostConnection({
-    mode: 'embedded',
+    mode: 'attached',
     generation: ++generation,
     dataRoot: null,
     instanceId: null,

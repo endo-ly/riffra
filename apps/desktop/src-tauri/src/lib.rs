@@ -11,23 +11,24 @@
 //!
 //! The Runtime crate owns the live DAW services. This crate contains only
 //! Tauri command adapters, Desktop bootstrap DTOs, resource-path resolution,
-//! and the Host event bridge that forwards active Host events to the WebView.
+//! Host process startup, and the Host event bridge that forwards active Host
+//! events to the WebView.
 
 mod asset;
 mod host_commands;
 mod host_connection;
+mod host_process;
 mod model;
 #[cfg(test)]
 mod types;
 mod update_commands;
 
 use host_commands::*;
-use host_connection::{EmbeddedHostSettings, HostConnectionManager, NativeCommandError};
+use host_connection::{DesktopHostSettings, HostConnectionManager, NativeCommandError};
 use model::BootstrapState;
-use riffra_runtime::RuntimeBinaries;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{Manager, RunEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 struct AppState {
@@ -67,34 +68,23 @@ fn safe_mode_requested() -> bool {
             .unwrap_or(false)
 }
 
-fn monitor_shutdown_request(app: AppHandle) -> Result<(), String> {
-    std::thread::Builder::new()
-        .name("riffra-desktop-shutdown".into())
-        .spawn(move || {
-            loop {
-                let requested = app.try_state::<AppState>().is_some_and(|state| {
-                    state
-                        .host_connection
-                        .as_ref()
-                        .is_some_and(|host| host.shutdown_requested())
-                });
-                if requested {
-                    if let Some(state) = app.try_state::<AppState>()
-                        && let Some(host) = state.host_connection.as_ref()
-                    {
-                        host.shutdown();
-                    }
-                    app.exit(0);
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        })
-        .map(|_| ())
-        .map_err(|error| {
-            tracing::error!(%error, "Desktop shutdown monitor thread could not start");
-            format!("Desktop shutdown monitor thread could not start: {error}")
-        })
+fn beside_executable(name: &str) -> Result<PathBuf, String> {
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("current executable could not be resolved: {error}"))?;
+    let directory = executable
+        .parent()
+        .ok_or_else(|| "current executable has no parent directory".to_string())?;
+    Ok(directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
+}
+
+fn engine_binary_path() -> Result<PathBuf, String> {
+    if let Some(configured) = std::env::var_os("RIFFRA_ENGINE_BINARY") {
+        if configured.is_empty() {
+            return Err("RIFFRA_ENGINE_BINARY must not be empty".into());
+        }
+        return Ok(PathBuf::from(configured));
+    }
+    beside_executable("riffra-engine")
 }
 
 fn open_host_connection(app: &tauri::App) -> Result<Arc<HostConnectionManager>, String> {
@@ -111,15 +101,15 @@ fn open_host_connection(app: &tauri::App) -> Result<Arc<HostConnectionManager>, 
         .join("riffra-resources");
     let built_in_instruments_root = resources_root.join("instruments").join("builtin");
     let showcase_resources_root = resources_root.join("showcase");
-    let binaries = RuntimeBinaries::beside_current_executable()?;
     HostConnectionManager::open(
         app.handle().clone(),
-        EmbeddedHostSettings {
+        DesktopHostSettings {
             data_root,
             built_in_instruments_root,
             showcase_resources_root,
             safe_mode,
-            binaries,
+            riffra_binary: beside_executable("riffra")?,
+            engine_binary: engine_binary_path()?,
         },
     )
 }
@@ -136,7 +126,7 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
         }
     };
     app.manage(AppState { host_connection });
-    monitor_shutdown_request(app.handle().clone())
+    Ok(())
 }
 
 /// Reports a startup failure to the user and exits with a non-zero status
@@ -176,10 +166,9 @@ pub fn run() {
                 && let Some(state) = window.try_state::<AppState>()
                 && let Some(host) = state.host_connection.as_ref()
             {
-                // The window is actually gone. The Host-owned persistence
-                // coordinator has already received its shutdown opportunity;
-                // attached Hosts remain alive because the manager only closes
-                // the Desktop-side event connection.
+                // The window is actually gone. A Desktop-managed Host is
+                // stopped gracefully; an external Host only loses its
+                // Desktop-side connection.
                 host.shutdown();
             }
         })
@@ -194,8 +183,6 @@ pub fn run() {
             get_bootstrap_state,
             dispatch_control,
             host_commands::get_host_connection_state,
-            host_commands::list_local_hosts,
-            host_commands::switch_host,
             host_commands::reconnect_host,
             asset::commands::import_midi_bytes,
             update_commands::check_for_app_update,
