@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 pub(crate) struct HostState {
     pub(super) score_sync: Mutex<riffra_api::output::ScoreSyncStatus>,
+    pub(super) score_watch_handle: Mutex<Option<super::score_watch::ScoreWatchHandle>>,
     pub(super) lease: Mutex<Option<DataRootLease>>,
     pub(super) identity: HostIdentity,
     pub(crate) data_root: PathBuf,
@@ -204,6 +205,7 @@ mod tests {
                 score_sync: Mutex::new(initial_score_sync(
                     &crate::test_support::app_core("", session.clone(), 0).canonical_state(),
                 )),
+                score_watch_handle: Mutex::new(None),
                 identity: HostIdentity::new(),
                 data_root: data_root.to_path_buf(),
                 project: riffra_host::open_project::ProjectCell::new(

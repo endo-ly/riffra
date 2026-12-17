@@ -2021,6 +2021,7 @@ impl HostState {
         if options.project_runtime {
             self.schedule_audition_rebuild();
         }
+        self.notify_score_watch();
         (mutation, committed.value)
     }
 

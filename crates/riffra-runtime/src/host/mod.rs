@@ -106,7 +106,7 @@ pub struct DawHost {
     control: Mutex<Option<ControlServer>>,
     startup: Mutex<Option<std::thread::JoinHandle<()>>>,
     plugin_persistence: Mutex<Option<persistence::PluginStatePersistenceCoordinator>>,
-    score_watch: Mutex<Option<score_watch::ScoreWatcher>>,
+    score_watch: Mutex<Option<Box<score_watch::ScoreWatcher>>>,
 }
 
 impl DawHost {

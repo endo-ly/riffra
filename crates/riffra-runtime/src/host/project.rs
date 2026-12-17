@@ -167,6 +167,7 @@ pub(super) fn dispatch(
                 &mutation.canonical,
                 restored.diagnostics,
             ));
+            state.notify_score_watch();
             Ok((
                 ControlOutput::ScoreRestore(restored.restore),
                 mutation.canonical.sequence,
@@ -381,6 +382,7 @@ fn activate_project(
         .events
         .emit(crate::HostEvent::ProjectActivated(activation.clone()));
     state.set_score_sync(super::state::initial_score_sync(&activation.canonical));
+    state.notify_score_watch();
     let sequence = activation.canonical.sequence;
     Ok((ControlOutput::ProjectActivation(activation), sequence))
 }
@@ -594,6 +596,7 @@ fn rebuild_score_for(
     let committed = match rebuilt.candidate(&current.session) {
         None if current.history.score_base.as_ref() == Some(&current.history.head) => {
             state.set_score_sync(super::state::score_sync_of(current, diagnostics.clone()));
+            state.notify_score_watch();
             return Ok(result(current.sequence, None));
         }
         None => write.commit(|writer| {
@@ -655,6 +658,7 @@ fn rebuild_score_for(
             .emit(crate::HostEvent::ProjectStateChanged(project_state));
     }
     state.set_score_sync(super::state::score_sync_of(&canonical, diagnostics.clone()));
+    state.notify_score_watch();
     Ok(result(sequence, residual))
 }
 

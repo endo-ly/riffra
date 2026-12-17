@@ -122,6 +122,7 @@ impl DawHost {
         let state = Arc::new_cyclic(|owner| HostState {
             owner_weak: owner.clone(),
             score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
+            score_watch_handle: Mutex::new(None),
             lease: Mutex::new(Some(lease)),
             identity: identity.clone(),
             data_root: config.data_root.clone(),
@@ -202,7 +203,7 @@ impl DawHost {
             control: Mutex::new(Some(control)),
             startup: Mutex::new(startup),
             plugin_persistence: Mutex::new(Some(plugin_persistence)),
-            score_watch: Mutex::new(score_watch),
+            score_watch: Mutex::new(score_watch.map(Box::new)),
         })
     }
 
