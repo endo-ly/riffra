@@ -13,8 +13,7 @@ use crate::blob_store::{BlobCache, BlobStore, blob_references};
 use riffra_core::{
     CommitSource, CreativeSession, HISTORY_LIMIT, HistoryIndex, LoadedProject, PortError,
     ProjectStorage, RevisionMeta, RevisionNumber, RevisionRefs, WorkState, deserialize_history,
-    deserialize_revision_json, deserialize_work, serialize_history, serialize_revision_json,
-    serialize_work,
+    deserialize_revision_json, deserialize_work, serialize_history, serialize_work,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -379,8 +378,7 @@ impl ProjectFiles {
         session: &CreativeSession,
     ) -> io::Result<()> {
         let _guard = self.save_guard()?;
-        let (externalized, blobs) = self.blobs()?.externalize(session)?;
-        let payload = serialize_revision_json(meta, &externalized).map_err(invalid_data)?;
+        let (payload, blobs) = self.blobs()?.externalize(meta, session)?;
         fs::create_dir_all(self.revisions_dir()?)?;
         ensure_storage_capacity(&self.project_dir()?, payload.len() as u64)?;
         write_atomic(&self.revision_path(meta.number)?, &payload)?;
@@ -631,6 +629,22 @@ mod tests {
         }
     }
 
+    fn stored_blob_ref_count(value: &serde_json::Value) -> usize {
+        match value {
+            serde_json::Value::Object(fields) => fields
+                .iter()
+                .map(|(key, field)| {
+                    let reference = matches!(key.as_str(), "stateData" | "yaml")
+                        && field.get("storage").and_then(|storage| storage.as_str()) == Some("ref")
+                        && field.get("sha256").is_some_and(|sha256| sha256.is_string());
+                    usize::from(reference) + stored_blob_ref_count(field)
+                })
+                .sum(),
+            serde_json::Value::Array(items) => items.iter().map(stored_blob_ref_count).sum(),
+            _ => 0,
+        }
+    }
+
     fn blob_count(root: &Path) -> usize {
         fs::read_dir(root.join("projects").join(PROJECT_ID).join("blobs"))
             .unwrap()
@@ -673,7 +687,8 @@ mod tests {
         )
         .unwrap();
         assert!(!document.contains("state-two") && !document.contains("meta: {title"));
-        assert_eq!(document.matches("\"storage\": \"ref\"").count(), 2);
+        let document: serde_json::Value = serde_json::from_str(&document).unwrap();
+        assert_eq!(stored_blob_ref_count(&document), 2);
         let _ = fs::remove_dir_all(root);
     }
 
