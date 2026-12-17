@@ -358,7 +358,7 @@ crates/riffra-runtime/src/score_yaml/locate.rs    # 新規。4章
 crates/riffra-runtime/src/dispatcher/canonical.rs # history.diff
 crates/riffra-runtime/src/api/…                   # 5章の型
 apps/cli/src/args.rs                              # history diff
-apps/mcp/src/tools.rs                             # history ツールの diff
+apps/cli/src/mcp/tools.rs                           # history ツールの diff
 apps/desktop/src/features/history/                # 6章
 apps/desktop/src/session/slices/history.ts
 ```

@@ -39,7 +39,7 @@ impl TestHost {
             let discoverable = registry
                 .discover(|registration| {
                     ControlRequest::new(
-                        format!("riffra-mcp-test-{}", registration.instance_id),
+                        format!("riffra_mcp_test-{}", registration.instance_id),
                         RequestOrigin::Agent,
                         "host.status",
                         json!({}),
@@ -74,13 +74,13 @@ struct McpProcess {
 impl McpProcess {
     fn start(instance_id: &str, stderr_path: PathBuf) -> Self {
         let stderr = fs::File::create(&stderr_path).expect("MCP stderr log should be created");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_riffra-mcp"))
-            .args(["--host", instance_id])
+        let mut child = Command::new(env!("CARGO_BIN_EXE_riffra"))
+            .args(["mcp", "--host", instance_id])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr)
             .spawn()
-            .expect("riffra-mcp should start");
+            .expect("riffra mcp should start");
         let stdin = child.stdin.take().expect("MCP stdin should be available");
         let stdout = child.stdout.take().expect("MCP stdout should be available");
         let (sender, lines) = mpsc::channel();
@@ -138,7 +138,7 @@ impl McpProcess {
             json!({
                 "protocolVersion": "2025-11-25",
                 "capabilities": {},
-                "clientInfo": {"name": "riffra-mcp-test", "version": "1"}
+                "clientInfo": {"name": "riffra_mcp_test", "version": "1"}
             }),
         );
         self.notify("notifications/initialized", json!({}));

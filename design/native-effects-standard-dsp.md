@@ -387,7 +387,7 @@ Dry (L, R) ─┬─→ Stereo Link Envelope (5 ms / 150 ms) → Ducking Gain (0
 ### 6.3 Rust / Desktop テスト
 
 - `riffra-core`：8 種すべてのカタログ一貫性・正規化往復・`from_kind_and_mode` / `kind_name` / `mode_name` 往復・`choice_values` 整合・C++ 生成ヘッダ鮮度検証。
-- `riffra-runtime` / `apps/cli` / `apps/mcp`：5 種の Score YAML import/export 往復（`slope: 24`, `stages: 6`, `note_division: 1/8d`, `routing: ping_pong` 含む）、`mix.automation` 物理値往復、`effect.native.set`、`°` フォーマット、CLI パース統一。
+- `riffra-runtime` / `apps/cli` / `apps/cli/src/mcp`：5 種の Score YAML import/export 往復（`slope: 24`, `stages: 6`, `note_division: 1/8d`, `routing: ping_pong` 含む）、`mix.automation` 物理値往復、`effect.native.set`、`°` フォーマット、CLI パース統一。
 - `apps/desktop`：`npm run typecheck` / `build` / `test`（`PluginPicker` への 5 種追加・`°` 表示確認）。
 
 ---
@@ -424,7 +424,7 @@ Dry (L, R) ─┬─→ Stereo Link Envelope (5 ms / 150 ms) → Ducking Gain (0
 | ---------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | **A1（C++）**    | `transient_shaper` ＋ `filter`   | `native/audio-engine/src/effects/{TransientShaperProcessor,FilterProcessor}.{h,cpp}`、`native/audio-engine/tests/effects/{TransientShaperProcessorTest,FilterProcessorTest}.cpp`                   | 2 プロセッサ本実装・専用 build で `ctest -R "TransientShaperProcessorTest\|FilterProcessorTest"` 全通過             |
 | **A2（C++）**    | `delay` ＋ `phaser` ＋ `flanger` | `native/audio-engine/src/effects/{DelayProcessor,PhaserProcessor,FlangerProcessor}.{h,cpp}`、`native/audio-engine/tests/effects/{DelayProcessorTest,PhaserProcessorTest,FlangerProcessorTest}.cpp` | 3 プロセッサ本実装・専用 build で `ctest -R "DelayProcessorTest\|PhaserProcessorTest\|FlangerProcessorTest"` 全通過 |
-| **B（Rust）**    | Score YAML・CLI・MCP テスト拡充  | `crates/riffra-runtime/src/score_yaml/`、`crates/riffra-runtime/src/score/production.rs`（テスト）、`apps/cli/`（テスト）、`apps/mcp/`（テスト）                                                   | 5 種 Score 往復・`mix.automation`・CLI/MCP テスト拡充、`cargo test --workspace` 全通過                              |
+| **B（Rust）**    | Score YAML・CLI・MCP テスト拡充  | `crates/riffra-runtime/src/score_yaml/`、`crates/riffra-runtime/src/score/production.rs`（テスト）、`apps/cli/`（テスト）、`apps/cli/src/mcp/`（テスト）                                           | 5 種 Score 往復・`mix.automation`・CLI/MCP テスト拡充、`cargo test --workspace` 全通過                              |
 | **C（Desktop）** | React UI・モデル                 | `apps/desktop/src/model/native-effects.ts`、`apps/desktop/src/features/devices/NativeParameterControls.tsx`、`apps/desktop/src/test/`                                                              | 5 種ピッカー追加・`°` 表示・`npm run typecheck` / `build` / `test` 通過                                             |
 
 ### 第 3 段階：統合テスト・全体検証・文書反映（直列・1 エージェント）

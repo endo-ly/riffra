@@ -1,8 +1,7 @@
 mod dispatch;
 mod tools;
 
-use crate::tools::{ToolDef, ToolSpec, build_tools};
-use clap::Parser;
+use crate::mcp::tools::{ToolDef, ToolSpec, build_tools};
 use riffra_api::client::{self, HostDiscoveryRetryPolicy, HostSessionClient};
 use riffra_control::ErrorCode;
 use riffra_control::ProtocolError;
@@ -13,21 +12,6 @@ use rmcp::model::{
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{ServerHandler, ServiceExt};
 use std::sync::Arc;
-
-#[derive(Debug, Parser)]
-#[command(
-    name = "riffra-mcp",
-    version,
-    about = "Expose a running Riffra Host through the Model Context Protocol",
-    long_about = "Expose a running Riffra Host through the Model Context Protocol.\n\n\
-Start Riffra Desktop or `riffra --data-root <path> serve` first. The server talks to exactly \
-one discovered Host over stdio and writes logs only to stderr."
-)]
-struct Cli {
-    /// Select one Host instance by its id when more than one Riffra Host is running
-    #[arg(long, value_name = "INSTANCE_ID")]
-    host: Option<String>,
-}
 
 struct RiffraMcp {
     bridge: Arc<HostSessionClient>,
@@ -114,42 +98,40 @@ impl ServerHandler for RiffraMcp {
     }
 }
 
-#[tokio::main]
-async fn main() {
+/// Runs the stdio MCP server against one discovered Riffra Host.
+///
+/// # Errors
+/// Fails when discovery fails, the tool surface cannot be prepared, or the
+/// MCP session ends abnormally.
+pub(crate) fn run(host: Option<&str>) -> Result<(), String> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_target(false)
         .without_time()
         .init();
-    let cli = Cli::parse();
-    let selected = match client::select_host(cli.host.as_deref(), HostDiscoveryRetryPolicy::NONE) {
-        Ok(selected) => selected,
-        Err(error) => {
-            eprintln!("riffra-mcp: {}", error.message);
-            std::process::exit(1);
-        }
-    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("MCP runtime could not start: {error}"))?;
+    runtime.block_on(run_session(host))
+}
+
+async fn run_session(host: Option<&str>) -> Result<(), String> {
+    let selected =
+        client::select_host(host, HostDiscoveryRetryPolicy::NONE).map_err(|error| error.message)?;
     tracing::info!(
         instance_id = selected.registration.instance_id,
         "connected to Riffra Host"
     );
     let bridge = Arc::new(HostSessionClient::from_discovery(selected));
-    let server = match RiffraMcp::new(Arc::clone(&bridge)) {
-        Ok(server) => server,
-        Err(error) => {
-            eprintln!("riffra-mcp: {error}");
-            std::process::exit(1);
-        }
-    };
-    let service = match server.serve(rmcp::transport::stdio()).await {
-        Ok(service) => service,
-        Err(error) => {
-            eprintln!("riffra-mcp: MCP session could not start: {error}");
-            std::process::exit(1);
-        }
-    };
-    if let Err(error) = service.waiting().await {
-        eprintln!("riffra-mcp: MCP session failed: {error}");
-        std::process::exit(1);
-    }
+    let server = RiffraMcp::new(Arc::clone(&bridge))?;
+    let service = server
+        .serve(rmcp::transport::stdio())
+        .await
+        .map_err(|error| format!("MCP session could not start: {error}"))?;
+    service
+        .waiting()
+        .await
+        .map_err(|error| format!("MCP session failed: {error}"))?;
+    Ok(())
 }

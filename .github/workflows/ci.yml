@@ -51,7 +51,6 @@ jobs:
               - 'package.json'
               - 'crates/**'
               - 'apps/cli/**'
-              - 'apps/mcp/**'
               - 'scripts/lib/**'
               - 'scripts/verify/**'
               - '.github/workflows/ci.yml'

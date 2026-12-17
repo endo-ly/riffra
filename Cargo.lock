@@ -3258,13 +3258,21 @@ name = "riffra-cli"
 version = "2026.12.16"
 dependencies = [
  "clap",
+ "jsonschema",
  "riffra-api",
  "riffra-control",
  "riffra-core",
  "riffra-runtime",
+ "rmcp",
+ "schemars 1.2.1",
  "serde",
  "serde_json",
  "signal-hook",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3343,26 +3351,6 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zip",
-]
-
-[[package]]
-name = "riffra-mcp"
-version = "2026.12.16"
-dependencies = [
- "clap",
- "jsonschema",
- "riffra-api",
- "riffra-control",
- "riffra-runtime",
- "rmcp",
- "schemars 1.2.1",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

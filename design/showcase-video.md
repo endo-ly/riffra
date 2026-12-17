@@ -161,17 +161,17 @@ Host と standalone の Dispatcher の両方に、必須の項目として持た
 | `apps/cli/src/serve.rs`                         | `HostConfig::new` に `resources::showcase_resources_root()?` を渡す                                                                                                                                                                        |
 | `apps/desktop/src-tauri/src/lib.rs`             | `resource_dir()/riffra-resources/showcase` を `EmbeddedHostSettings.showcase_resources_root` に入れる                                                                                                                                      |
 | `apps/desktop/src-tauri/src/host_connection.rs` | `EmbeddedHostSettings` に同名の項目を足し、`HostConfig` へ渡す                                                                                                                                                                             |
-| テストの構築箇所                                | `HostConfig` と `Dispatcher::open` を組むテスト（`riffra-runtime`・`apps/cli`・`apps/mcp/tests`・`host_connection.rs`）は一時ディレクトリを渡す。`export-visual` を確かめるテストだけが、そこへ `visual-renderer.js` を置く                |
+| テストの構築箇所                                | `HostConfig` と `Dispatcher::open` を組むテスト（`riffra-runtime`・`apps/cli`・`host_connection.rs`）は一時ディレクトリを渡す。`export-visual` を確かめるテストだけが、そこへ `visual-renderer.js` を置く                                  |
 
 - リソースが無くても Host と CLI は起動する。無いことは `project.export-visual` の実行時に §3.3 の 3 で知らせる。
 - リポジトリから `cargo run -p riffra-cli` で動かすときは、`RIFFRA_SHOWCASE_RESOURCES_ROOT` に `apps/desktop/src-tauri/resources/showcase` を指定する（§5 の準備で作られる）。
 
 ### 3.6 CLI と MCP
 
-| 箇所                    | 内容                                                                                                                                                                                                                                                                                                       |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/cli/src/args.rs`  | `ProjectExportVisualArgs` を `/// Folder to create; it must not exist.` `pub path: PathBuf`（位置引数）に置き換え、`ProjectExportVisualParams { path }` へ変換する                                                                                                                                         |
-| `apps/mcp/src/tools.rs` | `project` ツールの説明文の `export_visual writes the active Project's visual snapshot as JSON` を `export_visual writes the active Project's visual snapshot and the renderer that draws it into a new folder; render the master audio into the same folder with render start and outputPath` に置き換える |
+| 箇所                        | 内容                                                                                                                                                                                                                                                                                                       |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/cli/src/args.rs`      | `ProjectExportVisualArgs` を `/// Folder to create; it must not exist.` `pub path: PathBuf`（位置引数）に置き換え、`ProjectExportVisualParams { path }` へ変換する                                                                                                                                         |
+| `apps/cli/src/mcp/tools.rs` | `project` ツールの説明文の `export_visual writes the active Project's visual snapshot as JSON` を `export_visual writes the active Project's visual snapshot and the renderer that draws it into a new folder; render the master audio into the same folder with render start and outputPath` に置き換える |
 
 ```bash
 riffra --attach project export-visual ./my-song-visual

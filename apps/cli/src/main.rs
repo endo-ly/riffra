@@ -2,6 +2,7 @@ mod args;
 mod attached;
 mod instrument;
 mod interactive;
+mod mcp;
 mod output;
 mod resources;
 mod serve;
@@ -202,6 +203,20 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
             args.clone(),
         )
         .map_err(RunFailure::Local);
+    }
+    if let Some(CliCommand::Mcp(args)) = cli.command.as_ref() {
+        if attach {
+            return Err("mcp cannot be combined with --attach".into());
+        }
+        if data_root.is_some() {
+            return Err("mcp cannot be combined with --data-root".into());
+        }
+        if host_id.is_some() {
+            return Err(
+                "--host must be placed after `mcp`: `riffra mcp --host <instance-id>`".into(),
+            );
+        }
+        return mcp::run(args.host.as_deref()).map_err(RunFailure::Local);
     }
     if let Some((job_id, timeout_ms)) = job_wait {
         if !attach {

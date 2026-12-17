@@ -190,21 +190,22 @@ Host のレンダリングジョブは要求ごとに `riffra-render` を 1 プ�
 
 ## 8. 境界F: Local Client と Riffra Host 制御
 
-Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra-mcp`)は同じ Host Control Server 境界を使う。接続時は `hello` フレームで `command`(要求と応答)または `events`(通知購読)の役割を宣言する。
+Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)は同じ Host Control Server 境界を使う。接続時は `hello` フレームで `command`(要求と応答)または `events`(通知購読)の役割を宣言する。
 
 ```json
 {"type":"hello","role":"command"}
 {"type":"hello","role":"events"}
 ```
 
-| 項目               | 契約                                                                                                                                        |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 探索と接続切替     | current-user registry から Host を探索して接続し、切替時は新接続の準備後に世代を更新して旧接続の遅延イベントを破棄する                      |
-| タイムアウトと上限 | `command` 接続は通常 60 秒(プラグイン状態 I/O は 180 秒)でタイムアウトし、1 フレームの上限は 256 MiB の UTF-8 JSON とする                   |
-| プロジェクト固定   | Project に紐づく要求は `expectedProjectId` で対象を固定し、Live Host は欠落を `invalidRequest`、不一致を `conflict` として扱う              |
-| 軽量照会と正準取得 | `session inspect` / `track list` / `device inspect` / `music.note.*` で構造を把握し、全体取得には `session get` / `plugin.state.get` を使う |
-| 原子的な一括編集   | `session.apply` で複数操作を 1 回の変更として確定し、長時間命令中の状態競合は `conflict` で中止する                                         |
-| 非同期ジョブ       | `render.*` と `analysis.measure` は Job ID を返し、`job get` / `job cancel` で制御する。失敗時は中間生成物を破棄する                        |
+| 項目               | 契約                                                                                                                                                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 探索と接続切替     | current-user registry から Host を探索して接続し、切替時は新接続の準備後に世代を更新して旧接続の遅延イベントを破棄する                                                                                                                          |
+| タイムアウトと上限 | `command` 接続は通常 60 秒(プラグイン状態 I/O は 180 秒)でタイムアウトし、1 フレームの上限は 256 MiB の UTF-8 JSON とする                                                                                                                       |
+| 接続の再利用       | 標準タイムアウトの通常コマンドはハンドシェイク済みの `command` 接続を最大 4 本再利用し、拡張タイムアウトの長時間コマンドは専用接続を開く。失敗した接続は再利用せず破棄し、再利用接続の初回通信が即時切断された場合のみ新規接続で 1 回再試行する |
+| プロジェクト固定   | Project に紐づく要求は `expectedProjectId` で対象を固定し、Live Host は欠落を `invalidRequest`、不一致を `conflict` として扱う                                                                                                                  |
+| 軽量照会と正準取得 | `session inspect` / `track list` / `device inspect` / `music.note.*` で構造を把握し、全体取得には `session get` / `plugin.state.get` を使う                                                                                                     |
+| 原子的な一括編集   | `session.apply` で複数操作を 1 回の変更として確定し、長時間命令中の状態競合は `conflict` で中止する                                                                                                                                             |
+| 非同期ジョブ       | `render.*` と `analysis.measure` は Job ID を返し、`job get` / `job cancel` で制御する。失敗時は中間生成物を破棄する                                                                                                                            |
 
 | エラーコード         | 発生条件                                                             |
 | -------------------- | -------------------------------------------------------------------- |

@@ -1,7 +1,6 @@
 // Enforces the workspace crate dependency layers.
 //
-// Layers (a crate may only depend on crates in lower layers, plus the
-// dev-dependency exceptions below):
+// Layers (a crate may only depend on crates in lower layers):
 //
 //   riffra-core, riffra-control        leaves: domain types / host protocol
 //   riffra-api                         -> control, core (the command contract)
@@ -43,13 +42,8 @@ const ALLOWED = new Map([
     ],
   ],
   ['riffra-cli', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime']],
-  ['riffra-mcp', ['riffra-api', 'riffra-control']],
   ['riffra-desktop', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime']],
 ]);
-
-// Dev-dependency edges beyond the normal layer rule. The MCP server talks to
-// a live host through riffra-api; only its integration test embeds a host.
-const ALLOWED_DEV = new Map([['riffra-mcp', ['riffra-runtime']]]);
 
 function rustFiles(dir) {
   return readdirSync(dir).flatMap((entry) => {
@@ -85,11 +79,9 @@ export function verifyCrateDeps() {
 
   for (const pkg of packages) {
     const allowed = new Set(ALLOWED.get(pkg.name) ?? []);
-    const allowedDev = new Set([...allowed, ...(ALLOWED_DEV.get(pkg.name) ?? [])]);
     for (const dep of pkg.dependencies) {
       if (!dep.name.startsWith('riffra-')) continue;
-      const permitted = dep.kind === 'dev' ? allowedDev : allowed;
-      if (!permitted.has(dep.name)) {
+      if (!allowed.has(dep.name)) {
         errors.push(
           `${pkg.name} -> ${dep.name} (${dep.kind ?? 'normal'}): dependency is not in the allowed layer table`,
         );

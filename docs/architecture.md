@@ -50,7 +50,7 @@ flowchart TB
     SERVE["riffra serve"] -.->|"別プロセスで実行"| HOST
     SHELL -->|"Attached: Pipe / Socket"| SERVE
     CLI["riffra CLI"] -->|"Attached"| SERVE
-    MCP["riffra-mcp (stdio)"] -->|"Attached"| SERVE
+    MCP["riffra mcp (stdio)"] -->|"Attached"| SERVE
     HOST -->|"JSON Lines"| AUDIO["riffra-audio (C++/JUCE)"]
     HOST -->|"1要求1プロセス"| RENDER["riffra-render"]
     HOST -->|"1要求1プロセス"| SCAN["riffra-plugin-scan"]
@@ -64,7 +64,7 @@ flowchart TB
 | `riffra-render`      | オフラインレンダリング                             | 要求ごとに起動し、完了とともに終了する         |
 | `riffra-plugin-scan` | VST3 の列挙と検証                                  | 要求ごとに起動し、完了とともに終了する         |
 | `riffra` (CLI)       | Standalone 編集、`serve`、Attached 接続            | Standalone 時のみ DataRootLease と Core を保持 |
-| `riffra-mcp`         | stdio 経由で稼働中 Host を操作する MCP サーバー    | 接続先 Host へのクライアント状態のみ           |
+| `riffra mcp`         | stdio 経由で稼働中 Host を操作する MCP サーバー    | 接続先 Host へのクライアント状態のみ           |
 
 ネイティブ子プロセスの寿命は起動した Host に従属させる。Windows では Host 単位の Job Object に入れて Host の消滅とともに終了させ、それ以外の OS では子プロセス側が stdin の切断と `--parent-pid` で渡された親の消滅を監視して自ら終了する。
 
@@ -92,8 +92,7 @@ flowchart TD
     DESK --> VIS["packages/visual-renderer"]
     CLI["apps/cli"] --> RUN
     CLI --> API
-    MCP["apps/mcp"] --> API
-    MCP --> CTRL["crates/riffra-control"]
+    CLI --> CTRL["crates/riffra-control"]
     RUN --> API
     RUN --> HOSTC["crates/riffra-host"]
     RUN --> CTRL
@@ -118,13 +117,12 @@ flowchart TD
 
 ### 3.1 アプリケーションとパッケージ
 
-| パス                        | 役割                                                                  |
-| --------------------------- | --------------------------------------------------------------------- |
-| `apps/desktop/`             | React フロントエンドと Tauri バックエンド                             |
-| `apps/cli/`                 | Standalone 編集、`riffra serve`、`--attach` 接続を提供する CLI        |
-| `apps/mcp/`                 | 稼働中 Host を MCP(stdio)から操作するサーバー                         |
-| `packages/visual-renderer/` | Showcase と書き出し動画で共有する `VisualSnapshot` クエリと描画テーマ |
-| `native/audio-engine/`      | リアルタイム音声・オフラインレンダー・スキャンの C++/JUCE 実装        |
+| パス                        | 役割                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `apps/desktop/`             | React フロントエンドと Tauri バックエンド                                    |
+| `apps/cli/`                 | Standalone 編集、`riffra serve`、`riffra mcp`、`--attach` 接続を提供する CLI |
+| `packages/visual-renderer/` | Showcase と書き出し動画で共有する `VisualSnapshot` クエリと描画テーマ        |
+| `native/audio-engine/`      | リアルタイム音声・オフラインレンダー・スキャンの C++/JUCE 実装               |
 
 ### 3.2 Rust クレート
 

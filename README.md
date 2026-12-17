@@ -83,7 +83,7 @@ mix:
 
 ## MCP / CLI によるヘッドレス操作
 
-MCP サーバー `riffra-mcp` と CLI `riffra` は、Desktop GUI と同じ Control Command を呼び出します。
+MCP サーバー `riffra mcp` と CLI `riffra` は、Desktop GUI と同じ Control Command を呼び出します。
 
 - **セッションの把握と一括編集**: `session_read` で現在のトラック・クリップ・範囲を軽量に把握し、`session_edit` のバッチ適用で複数の変更を 1 回のトランザクションとして確定できます
 - **制作操作の網羅**: トラック追加、MIDI やオーディオのクリップ編集、和声・フレーズ操作、音源・エフェクト・VST3 設定、ミキサーのバス・Send・Sidechain、オートメーション、録音、音声解析、トランスポート制御まで一貫して扱えます
@@ -116,16 +116,17 @@ Riffra には編集画面とは別に、楽曲を観賞・録画向けに全幅�
 | 入り口           | 用途                                                                                                                         |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | **Desktop GUI**  | 演奏、低遅延監視、録音、タイムライン編集、音作り、Showcase 表示を行うメインアプリケーション                                  |
-| **MCP サーバー** | Claude や Codex などの MCP クライアントへ `riffra-mcp` を登録し、stdio 経由で起動中の Host を操作                            |
+| **MCP サーバー** | Claude や Codex などの MCP クライアントへ `riffra mcp` を登録し、stdio 経由で起動中の Host を操作                            |
 | **CLI**          | `riffra` によるワンショット操作、`--interactive` の JSON Lines 対話、ヘッドレス Host 常駐 `serve`、既存 Host 接続 `--attach` |
 
-MCP クライアントからはインストール済みの `riffra-mcp.exe` を指定して stdio 経由で接続します。`riffra-mcp` は Host を自動起動しないため、先に Desktop アプリまたは `riffra serve` を起動しておく必要があります。起動中の Host が複数ある場合は、`riffra host list` で確認した ID を `args` に `["--host", "<instance-id>"]` として指定します。
+MCP クライアントからはインストール済みの `riffra.exe` を指定し、`args` に `mcp` を渡して stdio 経由で接続します。`riffra mcp` は Host を自動起動しないため、先に Desktop アプリまたは `riffra serve` を起動しておく必要があります。起動中の Host が複数ある場合は、`riffra host list` で確認した ID を `args` に `["mcp", "--host", "<instance-id>"]` として指定します。
 
 ```json
 {
   "mcpServers": {
     "riffra": {
-      "command": "C:\\Users\\<user>\\AppData\\Local\\Riffra\\riffra-mcp.exe"
+      "command": "C:\\Users\\<user>\\AppData\\Local\\Riffra\\riffra.exe",
+      "args": ["mcp"]
     }
   }
 }

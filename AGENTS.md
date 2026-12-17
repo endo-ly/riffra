@@ -5,14 +5,14 @@
 
 ## Project
 
-- **概要**: AI と人間が同一セッション・正準状態・履歴を共有するローカル完結型の AI ファースト DAW（Desktop GUI / `riffra` CLI / `riffra-mcp` が共通 Host を操作）
+- **概要**: AI と人間が同一セッション・正準状態・履歴を共有するローカル完結型の AI ファースト DAW（Desktop GUI / `riffra` CLI / `riffra mcp` が共通 Host を操作）
 - **Score YAML**: 相対度数・音楽座標で記述する宣言的楽譜言語で、厳格な検証と DAW プロジェクトとの双方向同期に対応
 - **制作・音声基盤**: 専用音声エンジン（C++/JUCE）、60 種の内蔵音源・13 種の内蔵エフェクト・VST3、Group/Return/Sidechain、非破壊 Raw+Processed 録音・Rig を備える
 - **Visual 拡張**: Showcase モード（`Fit`/`16:9`/`9:16`）と `VisualSnapshot`/`VisualTheme` 契約による拡張、`visual.json`＋`master.wav` の映像向け書き出しに対応
 
 ### リポジトリの地図
 
-- `apps/` — `desktop`（React UI + Tauri シェル）、`cli`（Standalone / `serve` / `--attach`）、`mcp`（stdio MCP サーバー）
+- `apps/` — `desktop`（React UI + Tauri シェル）、`cli`（Standalone / `serve` / `mcp` / `--attach`）
 - `crates/` — Rust Host 群。`riffra-core`（ドメイン・正準状態）、`riffra-host`（永続化・素材）、`riffra-api` / `riffra-control`（命令契約・接続）、`riffra-catalog`（音源・プラグイン）、`riffra-score`（楽譜言語）、`riffra-engine`（実行・音声監督）、`riffra-runtime`（合成ルート）
 - `riffra-runtime/src/` — `host` が合成とライフサイクル、`dispatcher` / `session` が編集実行、`render` / `recording` / `jobs` / `analysis` が制作処理、`control` / `events` / `protocol` が Host 境界
 - `packages/visual-renderer/` — Showcase と動画書き出しで共有する描画クエリ・テーマ
@@ -47,7 +47,7 @@
   - `npm run ensure:desktop-runtime`（Desktop用sidecarとresourceを準備）
 - CLI / MCP
   - `cargo run -p riffra-cli -- --data-root ./riffra-data serve`
-  - `cargo run -p riffra-mcp -- --host <instance-id>`
+  - `cargo run -p riffra-cli -- mcp --host <instance-id>`
   - リポジトリからCLI・Headless Hostを起動する場合、resourceには `RIFFRA_BUILTIN_INSTRUMENTS_ROOT` / `RIFFRA_SHOWCASE_RESOURCES_ROOT` を指定する
 - 作業中の高速反復
   - TypeScript / Frontend: 個別テスト `npm run test -- src/<test-file>`（パスは`apps/desktop`基準）、`npm run typecheck --workspace @riffra/desktop`、`npm run build --workspace @riffra/desktop`、`npx eslint <changed TypeScript files>`、`npx prettier --check <changed TypeScript, CSS, JSON, or Markdown files>`
