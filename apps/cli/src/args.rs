@@ -219,6 +219,9 @@ pub struct ServeArgs {
     /// Keep native audio, MIDI, and external plugin processes offline; playback, recording, device probes, plugin scans, and live previews are rejected while Safe Mode is active.
     #[arg(long)]
     pub safe_mode: bool,
+    /// Shut down gracefully when the client process with this PID exits.
+    #[arg(long, value_name = "PID")]
+    pub managed_by_client_pid: Option<u32>,
 }
 
 #[derive(Clone, Debug, Args)]

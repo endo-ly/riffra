@@ -206,7 +206,7 @@ impl LocalHostRegistry {
     ) -> Result<Vec<LocalHostDiscovery>, String> {
         let mut discovered = Vec::new();
         for registration in self.entries()? {
-            if !process_exists(registration.pid) {
+            if !crate::process_is_alive(registration.pid) {
                 let _ = self.unregister(&registration.instance_id);
                 continue;
             }
@@ -310,49 +310,6 @@ fn verify_host_status(
     Ok(())
 }
 
-/// Returns whether the operating system still has a live process for `pid`.
-fn process_exists(pid: u32) -> bool {
-    if pid == 0 || pid > i32::MAX as u32 {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-
-        // SAFETY: OpenProcess only reads the pid and the access mask. The
-        // process handle is released before returning, and GetExitCodeProcess
-        // writes only to the local exit-code variable.
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if handle.is_null() {
-            false
-        } else {
-            let mut exit_code = 0;
-            let running = unsafe { GetExitCodeProcess(handle, &mut exit_code) != 0 }
-                && exit_code == STILL_ACTIVE as u32;
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-            running
-        }
-    }
-
-    #[cfg(unix)]
-    {
-        // SAFETY: kill with signal 0 only probes for process existence.
-        let exists = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
-        exists || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-    }
-
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = pid;
-        true
-    }
-}
-
 #[cfg(unix)]
 fn current_user_id() -> u32 {
     // SAFETY: geteuid has no preconditions and does not borrow memory.
@@ -434,9 +391,9 @@ mod tests {
         assert!(child.wait().unwrap().success());
         drop(child);
 
-        assert!(!process_exists(pid));
-        assert!(!process_exists(0));
-        assert!(!process_exists(u32::MAX));
+        assert!(!crate::process_is_alive(pid));
+        assert!(!crate::process_is_alive(0));
+        assert!(!crate::process_is_alive(u32::MAX));
 
         let descriptor = EndpointDescriptor::new(new_instance_id(), pid);
         let registration = LocalHostRegistration::from_descriptor(&root, &descriptor, 1);

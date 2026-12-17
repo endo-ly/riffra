@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct TestDataRoot {
     path: PathBuf,
@@ -46,6 +46,10 @@ fn prepare_safe_mode_resource_root(data_root: &Path) -> PathBuf {
 
 impl RunningHost {
     fn start(safe_mode: bool) -> Self {
+        Self::start_with_args(safe_mode, &[])
+    }
+
+    fn start_with_args(safe_mode: bool, extra_args: &[&str]) -> Self {
         let data_root = TestDataRoot::new();
         let safe_mode_resources =
             safe_mode.then(|| prepare_safe_mode_resource_root(&data_root.path));
@@ -58,6 +62,7 @@ impl RunningHost {
             .arg("--data-root")
             .arg(&data_root.path)
             .arg("serve")
+            .args(extra_args)
             .stdout(stdout)
             .stderr(stderr);
         if safe_mode {
@@ -257,6 +262,63 @@ fn standalone_one_shot_failure_returns_structured_json() {
     assert_eq!(body["ok"], false);
     assert!(body["error"]["code"].is_string());
     assert!(body["error"]["message"].is_string());
+}
+
+struct LongLivedProcess {
+    child: Child,
+}
+
+impl LongLivedProcess {
+    fn start() -> Self {
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("ping");
+            command.args(["-n", "60", "127.0.0.1"]);
+            command
+        } else {
+            let mut command = Command::new("sh");
+            command.args(["-c", "sleep 60"]);
+            command
+        };
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        Self {
+            child: command
+                .spawn()
+                .expect("long-lived client process should start"),
+        }
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    fn kill_and_reap(mut self) {
+        self.child.kill().expect("client process should be killed");
+        self.child.wait().expect("client process should be reaped");
+    }
+}
+
+impl Drop for LongLivedProcess {
+    fn drop(&mut self) {
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn discovered_instance_id(data_root: &Path) -> String {
+    let hosts = success_json(host_list(), "host list");
+    let data_root_string = data_root.to_string_lossy();
+    hosts
+        .as_array()
+        .expect("host list should return an array")
+        .iter()
+        .find(|host| {
+            host.get("dataRoot").and_then(Value::as_str) == Some(data_root_string.as_ref())
+        })
+        .and_then(|host| host.get("instanceId").and_then(Value::as_str))
+        .expect("the started Host should be discoverable")
+        .to_owned()
 }
 
 #[test]
@@ -538,4 +600,92 @@ fn assert_measurement_jobs(host: &mut RunningHost, instance_id: &str) {
     );
     assert_eq!(cancelled["ok"], true);
     assert_eq!(cancelled["result"]["value"]["state"], "cancelled");
+}
+
+#[test]
+fn managed_host_shuts_down_after_its_client_process_disappears() {
+    let client = LongLivedProcess::start();
+    let managed_pid = client.pid().to_string();
+    let mut host =
+        RunningHost::start_with_args(true, &["--managed-by-client-pid", managed_pid.as_str()]);
+    let data_root = host.data_root().to_path_buf();
+    let instance_id = discovered_instance_id(&data_root);
+
+    let session = success_json(attached(&instance_id, &["session", "get"]), "session.get");
+    assert_eq!(session["result"]["type"], "session");
+
+    client.kill_and_reap();
+    host.wait_for_shutdown();
+
+    assert!(!data_root.join("control").join("host.json").exists());
+}
+
+#[test]
+fn pre_existing_headless_host_stays_alive_after_attached_client_exits() {
+    let mut host = RunningHost::start(true);
+    let data_root = host.data_root().to_path_buf();
+    let instance_id = discovered_instance_id(&data_root);
+
+    let session = success_json(attached(&instance_id, &["session", "get"]), "session.get");
+    assert_eq!(session["result"]["type"], "session");
+    assert!(
+        host.child
+            .try_wait()
+            .expect("Host process status should be readable")
+            .is_none()
+    );
+    assert!(host_is_discoverable(&data_root));
+
+    let shutdown = success_json(
+        attached(&instance_id, &["host", "shutdown"]),
+        "host.shutdown",
+    );
+    assert_eq!(shutdown["result"]["type"], "ok");
+    host.wait_for_shutdown();
+}
+
+#[test]
+fn managed_host_rejects_a_missing_client_process() {
+    let client = LongLivedProcess::start();
+    let managed_pid = client.pid().to_string();
+    client.kill_and_reap();
+    let data_root = TestDataRoot::new();
+    let resources = prepare_safe_mode_resource_root(&data_root.path);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_riffra"))
+        .arg("--data-root")
+        .arg(&data_root.path)
+        .args([
+            "serve",
+            "--safe-mode",
+            "--managed-by-client-pid",
+            &managed_pid,
+        ])
+        .env("RIFFRA_BUILTIN_INSTRUMENTS_ROOT", &resources)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("riffra serve should start");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if child
+            .try_wait()
+            .expect("Host process status should be readable")
+            .is_some()
+        {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("riffra serve stayed running for a missing client process");
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    let output = child
+        .wait_with_output()
+        .expect("Host output should be readable");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("managed client process"), "{stderr}");
 }

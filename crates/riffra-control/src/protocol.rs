@@ -314,7 +314,7 @@ impl HelloResponse {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostEventFrame {
-    /// Stable event name shared by embedded and attached Desktop shells.
+    /// Stable event name shared by Host and Desktop shells.
     pub event: String,
     /// Event-specific payload owned by the Runtime boundary.
     pub payload: Value,
