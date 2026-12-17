@@ -66,6 +66,8 @@ flowchart TB
 | `riffra` (CLI)       | Standalone 編集、`serve`、Attached 接続            | Standalone 時のみ DataRootLease と Core を保持 |
 | `riffra-mcp`         | stdio 経由で稼働中 Host を操作する MCP サーバー    | 接続先 Host へのクライアント状態のみ           |
 
+ネイティブ子プロセスの寿命は起動した Host に従属させる。Windows では Host 単位の Job Object に入れて Host の消滅とともに終了させ、それ以外の OS では子プロセス側が stdin の切断と `--parent-pid` で渡された親の消滅を監視して自ら終了する。
+
 ### 2.2 実行モード
 
 Host は正準状態を誰が所有するかによって 4 つの形態で動作する。DataRoot の排他所有権(DataRootLease)は常に単一の Host に限られ、稼働中の Host は `<data_root>/control/host.json` とユーザー単位の Registry へ接続先を公開する(接続契約は [ipc.md](ipc.md)「境界F」参照)。
@@ -276,7 +278,7 @@ flowchart TD
 
 ### 7.2 ライブラリ索引
 
-ライブラリ(`library/riffra.db`)は素材・録音・セッション内容を検索・一覧化するための SQLite 読み取りモデルである。正準コミットごとに同期更新し、お気に入りやタグなど利用者固有の整理情報は索引側に保持して Project の正準シーケンスから分離する。
+ライブラリ(`library/riffra.db`)は素材・録音・セッション内容を検索・一覧化するための SQLite 読み取りモデルである。Host が単一の接続を保持して正準コミットに追従し(Project 名・メモの変化は即時、更新時刻だけの変化は間引いて反映)、お気に入りやタグなど利用者固有の整理情報は索引側に保持して Project の正準シーケンスから分離する。
 
 ### 7.3 バックグラウンドジョブ
 
