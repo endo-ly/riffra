@@ -1,7 +1,5 @@
 //! Atomic file replacement and process construction shared by durable host stores.
 
-use std::ffi::OsStr;
-use std::process::Command;
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -94,24 +92,6 @@ pub fn replace_file(temporary: &Path, destination: &Path) -> io::Result<()> {
 #[cfg(windows)]
 fn replace_is_retryable(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(32)
-}
-
-/// Starts building a [`Command`] for a bundled sidecar process.
-///
-/// Windows gives every console-subsystem child of a GUI-subsystem parent its
-/// own console window, and piping the standard streams does not suppress it.
-/// All sidecar stdio is piped or null, so detaching them from any console
-/// changes no observable behavior.
-pub fn sidecar_command(program: impl AsRef<OsStr>) -> Command {
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut command = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    command
 }
 
 /// Renames `source` to `destination` without replacing an existing destination.

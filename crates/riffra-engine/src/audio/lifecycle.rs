@@ -334,12 +334,12 @@ impl AudioSupervisor {
                 path.to_string_lossy().into_owned(),
             ]);
         }
-        let mut child = riffra_host::sidecar_command(&self.binaries.audio)
+        let mut command = std::process::Command::new(&self.binaries.audio);
+        command
             .args(arguments)
-            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+        let mut child = riffra_host::spawn_managed_sidecar(command)
             .map_err(|error| NativeAudioError::process(error.to_string()))?;
         let stdin = child.stdin.take().ok_or_else(|| {
             let _ = child.kill();

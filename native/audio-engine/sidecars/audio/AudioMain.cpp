@@ -10,6 +10,7 @@
 #include "device/AudioDeviceService.h"
 #include "protocol/AudioProtocol.h"
 #include "protocol/ProtocolChannel.h"
+#include "protocol/SidecarWatchdog.h"
 
 namespace {
 
@@ -40,20 +41,32 @@ int runMain(const juce::StringArray& arguments) {
         return rejectArguments("Use --probe, --probe-channels or --serve.");
     }
     const auto command = arguments[1];
+    auto options = arguments;
+    if (command != "--serve") {
+        std::optional<std::uint32_t> parentPid;
+        juce::String optionError;
+        if (!riffra::extractParentPidOption(options, parentPid, optionError)) {
+            return rejectArguments(optionError);
+        }
+        if (parentPid.has_value()) {
+            riffra::exitWhenParentStops(*parentPid);
+            riffra::exitWhenRequestPipeCloses();
+        }
+    }
     if (command == "--probe") {
         writeProbeResult(riffra::encodeAudioDeviceProbe(AudioDeviceService::discover()));
         return 0;
     }
     if (command == "--probe-channels") {
         const auto findFlag = [&](const juce::String& flag) -> int {
-            return arguments.indexOf(flag, false, 2);
+            return options.indexOf(flag, false, 2);
         };
         const auto secondDriver = findFlag("--audio-driver");
         const auto secondInput = findFlag("--input-device");
         const auto secondOutput = findFlag("--output-device");
         const auto readValue = [&](const int flagIndex) -> juce::String {
-            if (flagIndex < 2 || flagIndex + 1 >= arguments.size()) return {};
-            return arguments[flagIndex + 1];
+            if (flagIndex < 2 || flagIndex + 1 >= options.size()) return {};
+            return options[flagIndex + 1];
         };
         const auto driver = readValue(secondDriver);
         const auto inputDevice = readValue(secondInput);

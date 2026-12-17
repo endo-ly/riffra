@@ -4541,11 +4541,15 @@ fn package_matches(source: &Path, builtin: &Path) -> bool {
 }
 
 fn inspect_definition(sonalloy: &Path, definition: &Path) -> Result<Value, String> {
-    let output = riffra_host::sidecar_command(sonalloy)
+    let mut command = std::process::Command::new(sonalloy);
+    command
         .args(["instrument", "inspect"])
         .arg(definition)
         .arg("--json")
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let output = riffra_host::spawn_managed_sidecar(command)
+        .and_then(|child| child.wait_with_output())
         .map_err(|error| format!("instrument inspection could not start: {error}"))?;
     if !output.status.success() {
         return Err(riffra_catalog::instrument::format_sonalloy_failure(

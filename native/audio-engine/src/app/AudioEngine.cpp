@@ -20,18 +20,8 @@
 #include "plugins/PluginEditorHost.h"
 #include "plugins/PluginThreadDispatch.h"
 #include "protocol/AudioProtocol.h"
+#include "protocol/SidecarWatchdog.h"
 #include "timeline/TimelineEngine.h"
-
-#if JUCE_WINDOWS
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <unistd.h>
-
-#include <csignal>
-#endif
 
 namespace {
 constexpr auto kTimelineVstLifecycleTimeout = std::chrono::seconds(45);
@@ -47,19 +37,6 @@ public:
 private:
     riffra::TimelineEngine& timeline;
 };
-
-bool parentProcessIsAlive(const std::uint32_t parentPid) noexcept {
-#if JUCE_WINDOWS
-    const auto process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(parentPid));
-    if (process == nullptr) return false;
-    const auto result = WaitForSingleObject(process, 0);
-    CloseHandle(process);
-    return result == WAIT_TIMEOUT;
-#else
-    return ::getppid() == static_cast<pid_t>(parentPid) &&
-           ::kill(static_cast<pid_t>(parentPid), 0) == 0;
-#endif
-}
 
 }  // namespace
 

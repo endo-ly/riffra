@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -48,14 +48,20 @@ pub fn probe_sidechain_capability(
     })
 }
 
-fn run_scanner(scanner: &Path, args: &[&OsStr], operation: &str) -> Result<Vec<u8>, String> {
-    let mut child = riffra_host::sidecar_command(scanner)
+fn spawn_scanner(scanner: &Path, args: &[&OsStr]) -> Result<Child, String> {
+    let mut command = Command::new(scanner);
+    command
         .args(args)
-        .stdin(Stdio::null())
+        .arg("--parent-pid")
+        .arg(std::process::id().to_string())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("isolated scanner could not start: {error}"))?;
+        .stderr(Stdio::piped());
+    riffra_host::spawn_managed_sidecar(command)
+        .map_err(|error| format!("isolated scanner could not start: {error}"))
+}
+
+fn run_scanner(scanner: &Path, args: &[&OsStr], operation: &str) -> Result<Vec<u8>, String> {
+    let mut child = spawn_scanner(scanner, args)?;
     let stdout = child
         .stdout
         .take()
@@ -301,13 +307,7 @@ fn validate_one(
     path: &str,
     cancelled: Option<&AtomicBool>,
 ) -> Result<ValidationOutcome, String> {
-    let mut child = riffra_host::sidecar_command(scanner)
-        .args(["--scan", path])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("isolated scanner could not start: {error}"))?;
+    let mut child = spawn_scanner(scanner, &[OsStr::new("--scan"), OsStr::new(path)])?;
     let stdout = child
         .stdout
         .take()

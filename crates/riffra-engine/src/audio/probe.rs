@@ -264,11 +264,14 @@ fn run_probe<'a, I>(
 where
     I: IntoIterator<Item = &'a str>,
 {
-    let mut child = riffra_host::sidecar_command(executable)
+    let mut command = std::process::Command::new(executable);
+    command
         .args(args)
+        .arg("--parent-pid")
+        .arg(std::process::id().to_string())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    let mut child = riffra_host::spawn_managed_sidecar(command)
         .map_err(|error| format!("audio probe could not start: {error}"))?;
     let stdout = child
         .stdout
