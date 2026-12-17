@@ -107,7 +107,10 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
         const seenEvent = audioEvent;
         const before = store.getState().audio.status;
         void store.getState().recording.reload().catch(logNativeError('listRecordings'));
-        void store.getState().audio.refreshDevices().catch(logNativeError('probeAudioDevices'));
+        void store
+          .getState()
+          .audio.refreshDevices(false)
+          .catch(logNativeError('probeAudioDevices'));
         void store.getState().audio.enableMidi().catch(logNativeError('enableMidi'));
         void api
           .getAudioStatus()

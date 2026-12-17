@@ -7,81 +7,220 @@ use std::sync::{Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+const PROBE_TTL: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 pub(super) struct ProbeCoordinator {
-    in_use: Mutex<bool>,
-    available: Condvar,
+    state: Mutex<ProbeState>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct ProbeState {
+    busy: bool,
+    running: bool,
+    generation: u64,
+    last: Option<(u64, Result<AudioDeviceProbe, String>)>,
+    cache: Option<CachedProbe>,
+}
+
+struct CachedProbe {
+    probe: AudioDeviceProbe,
+    fetched_at: Instant,
 }
 
 struct ProbePermit<'a> {
     coordinator: &'a ProbeCoordinator,
 }
 
+struct DeviceFlightGuard<'a> {
+    coordinator: &'a ProbeCoordinator,
+    id: u64,
+    active: bool,
+}
+
 impl ProbeCoordinator {
-    fn acquire(&self, timeout: Duration) -> Result<ProbePermit<'_>, String> {
-        let deadline = Instant::now() + timeout;
-        let mut in_use = self
-            .in_use
+    fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, ProbeState>, String> {
+        self.state
             .lock()
-            .map_err(|_| "audio probe coordinator lock was poisoned".to_owned())?;
-        while *in_use {
+            .map_err(|_| "audio probe coordinator lock was poisoned".to_owned())
+    }
+
+    fn wait_until<'a>(
+        &self,
+        mut state: std::sync::MutexGuard<'a, ProbeState>,
+        deadline: Instant,
+        mut ready: impl FnMut(&ProbeState) -> bool,
+    ) -> Result<std::sync::MutexGuard<'a, ProbeState>, String> {
+        loop {
+            if ready(&state) {
+                return Ok(state);
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(
-                    "audio probe coordinator timed out waiting for another probe".to_owned(),
-                );
+                return Err(probe_timeout_error());
             }
             let (guard, result) = self
-                .available
-                .wait_timeout(in_use, remaining)
+                .changed
+                .wait_timeout(state, remaining)
                 .map_err(|_| "audio probe coordinator lock was poisoned".to_owned())?;
-            in_use = guard;
-            if result.timed_out() && *in_use {
-                return Err(
-                    "audio probe coordinator timed out waiting for another probe".to_owned(),
-                );
+            state = guard;
+            if ready(&state) {
+                return Ok(state);
+            }
+            if result.timed_out() {
+                return Err(probe_timeout_error());
             }
         }
-        *in_use = true;
+    }
+
+    fn acquire(&self, timeout: Duration) -> Result<ProbePermit<'_>, String> {
+        let deadline = Instant::now() + timeout;
+        let state = self.lock_state()?;
+        let mut state = self.wait_until(state, deadline, |state| !state.busy)?;
+        state.busy = true;
         Ok(ProbePermit { coordinator: self })
+    }
+
+    fn probe_devices(
+        &self,
+        timeout: Duration,
+        refresh: bool,
+        run: impl FnOnce(Duration) -> Result<AudioDeviceProbe, String>,
+    ) -> Result<AudioDeviceProbe, String> {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.lock_state()?;
+        loop {
+            if state.running {
+                let expected = state.generation;
+                let state = self.wait_until(state, deadline, |state| {
+                    state
+                        .last
+                        .as_ref()
+                        .is_some_and(|(generation, _)| *generation >= expected)
+                })?;
+                return state
+                    .last
+                    .as_ref()
+                    .map(|(_, outcome)| outcome.clone())
+                    .ok_or_else(|| {
+                        "audio probe coordinator finished without a result".to_owned()
+                    })?;
+            }
+            if !refresh
+                && let Some(cache) = &state.cache
+                && Instant::now().saturating_duration_since(cache.fetched_at) < PROBE_TTL
+            {
+                return Ok(cache.probe.clone());
+            }
+            if state.busy {
+                state = self.wait_until(state, deadline, |state| !state.busy)?;
+                continue;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(probe_timeout_error());
+            }
+            let id = state.generation;
+            state.busy = true;
+            state.running = true;
+            drop(state);
+            let guard = DeviceFlightGuard {
+                coordinator: self,
+                id,
+                active: true,
+            };
+            let outcome = run(remaining);
+            return guard.finish(outcome);
+        }
+    }
+
+    fn complete_device_probe(&self, id: u64, outcome: Result<AudioDeviceProbe, String>) {
+        match self.state.lock() {
+            Ok(mut state) => {
+                if let Ok(probe) = &outcome {
+                    state.cache = Some(CachedProbe {
+                        probe: probe.clone(),
+                        fetched_at: Instant::now(),
+                    });
+                }
+                state.last = Some((id, outcome));
+                state.running = false;
+                state.busy = false;
+                state.generation = state.generation.wrapping_add(1);
+                self.changed.notify_all();
+            }
+            Err(_) => tracing::warn!("audio probe coordinator lock was poisoned"),
+        }
     }
 }
 
 impl Drop for ProbePermit<'_> {
     fn drop(&mut self) {
-        if let Ok(mut in_use) = self.coordinator.in_use.lock() {
-            *in_use = false;
-            self.coordinator.available.notify_one();
+        match self.coordinator.state.lock() {
+            Ok(mut state) => {
+                state.busy = false;
+                self.coordinator.changed.notify_all();
+            }
+            Err(_) => tracing::warn!("audio probe coordinator lock was poisoned"),
         }
     }
 }
 
+impl DeviceFlightGuard<'_> {
+    fn finish(
+        mut self,
+        outcome: Result<AudioDeviceProbe, String>,
+    ) -> Result<AudioDeviceProbe, String> {
+        self.active = false;
+        self.coordinator
+            .complete_device_probe(self.id, outcome.clone());
+        outcome
+    }
+}
+
+impl Drop for DeviceFlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            self.coordinator
+                .complete_device_probe(self.id, Err("audio probe was interrupted".to_owned()));
+        }
+    }
+}
+
+fn probe_timeout_error() -> String {
+    "audio probe coordinator timed out waiting for another probe".to_owned()
+}
+
 impl AudioSupervisor {
     /// Probes devices through the same native executable used by the live runtime.
-    pub fn probe_devices(&self, timeout: Duration) -> Result<AudioDeviceProbe, String> {
-        let deadline = Instant::now() + timeout;
-        let _permit = self.probe_coordinator.acquire(timeout)?;
-        let output = run_probe(
-            &self.binaries.audio,
-            ["--probe"],
-            deadline.saturating_duration_since(Instant::now()),
-        )?;
-        if !output.status.success() {
-            return Err(format_probe_failure(&output));
-        }
-        match parse_probe(&output.stdout, "audioDeviceProbe")? {
-            ProbeMessage::AudioDeviceProbe {
-                drivers,
-                refreshed_at_ms,
-                message,
-                ..
-            } => Ok(AudioDeviceProbe {
-                drivers,
-                refreshed_at_ms,
-                message,
-            }),
-            ProbeMessage::DeviceChannels(_) => unreachable!("probe response type is checked"),
-        }
+    pub fn probe_devices(
+        &self,
+        timeout: Duration,
+        refresh: bool,
+    ) -> Result<AudioDeviceProbe, String> {
+        self.probe_coordinator
+            .probe_devices(timeout, refresh, |remaining| {
+                let output = run_probe(&self.binaries.audio, ["--probe"], remaining)?;
+                if !output.status.success() {
+                    return Err(format_probe_failure(&output));
+                }
+                match parse_probe(&output.stdout, "audioDeviceProbe")? {
+                    ProbeMessage::AudioDeviceProbe {
+                        drivers,
+                        refreshed_at_ms,
+                        message,
+                        ..
+                    } => Ok(AudioDeviceProbe {
+                        drivers,
+                        refreshed_at_ms,
+                        message,
+                    }),
+                    ProbeMessage::DeviceChannels(_) => {
+                        unreachable!("probe response type is checked")
+                    }
+                }
+            })
     }
 
     /// Probes channel layouts through the live native executable.
@@ -235,9 +374,11 @@ fn format_probe_failure(output: &std::process::Output) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProbeCoordinator, ProbeMessage, parse_probe};
-    use riffra_api::output::AudioDevicePairing;
-    use std::time::Duration;
+    use super::{PROBE_TTL, ProbeCoordinator, ProbeMessage, parse_probe};
+    use riffra_api::output::{AudioDevicePairing, AudioDeviceProbe};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn parses_audio_probe_with_unicode_device_names() {
@@ -290,5 +431,122 @@ mod tests {
 
         drop(permit);
         assert!(coordinator.acquire(Duration::from_millis(10)).is_ok());
+    }
+
+    #[test]
+    fn probe_coordinator_caches_successes_within_ttl_and_honors_refresh_and_expiry() {
+        let coordinator = ProbeCoordinator::default();
+        let calls = AtomicUsize::new(0);
+        let produce = || {
+            let number = calls.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(AudioDeviceProbe {
+                refreshed_at_ms: number as u64,
+                message: format!("probe {number}"),
+                ..Default::default()
+            })
+        };
+
+        let first = coordinator
+            .probe_devices(Duration::from_secs(1), false, |_| produce())
+            .unwrap();
+        let second = coordinator
+            .probe_devices(Duration::from_secs(1), false, |_| produce())
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(second.refreshed_at_ms, first.refreshed_at_ms);
+
+        let refreshed = coordinator
+            .probe_devices(Duration::from_secs(1), true, |_| produce())
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(refreshed.refreshed_at_ms, 2);
+
+        coordinator
+            .state
+            .lock()
+            .unwrap()
+            .cache
+            .as_mut()
+            .unwrap()
+            .fetched_at = Instant::now() - PROBE_TTL;
+        let expired = coordinator
+            .probe_devices(Duration::from_secs(1), false, |_| produce())
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(expired.refreshed_at_ms, 3);
+    }
+
+    #[test]
+    fn probe_coordinator_does_not_cache_failures() {
+        let coordinator = ProbeCoordinator::default();
+        let calls = AtomicUsize::new(0);
+        let fail = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("probe failed".to_owned())
+        };
+
+        assert!(
+            coordinator
+                .probe_devices(Duration::from_secs(1), false, |_| fail())
+                .is_err()
+        );
+        assert!(
+            coordinator
+                .probe_devices(Duration::from_secs(1), false, |_| fail())
+                .is_err()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn probe_coordinator_singleflights_concurrent_probe_requests() {
+        let coordinator = Arc::new(ProbeCoordinator::default());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (entered_sender, entered_receiver) = mpsc::channel();
+        let (release_sender, release_receiver) = mpsc::channel();
+
+        let leader = {
+            let coordinator = Arc::clone(&coordinator);
+            let calls = Arc::clone(&calls);
+            std::thread::spawn(move || {
+                coordinator.probe_devices(Duration::from_secs(5), false, |_| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    entered_sender.send(()).unwrap();
+                    release_receiver
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap();
+                    Ok(AudioDeviceProbe {
+                        refreshed_at_ms: 41,
+                        message: "shared".into(),
+                        ..Default::default()
+                    })
+                })
+            })
+        };
+        entered_receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            release_sender.send(()).unwrap();
+        });
+
+        let follower = coordinator
+            .probe_devices(Duration::from_secs(5), false, |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(AudioDeviceProbe {
+                    refreshed_at_ms: 99,
+                    message: "follower".into(),
+                    ..Default::default()
+                })
+            })
+            .unwrap();
+        let leader = leader.join().unwrap().unwrap();
+        releaser.join().unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(leader.message, "shared");
+        assert_eq!(follower.message, "shared");
+        assert_eq!(follower.refreshed_at_ms, 41);
     }
 }

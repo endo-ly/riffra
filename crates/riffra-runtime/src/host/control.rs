@@ -867,7 +867,7 @@ impl HostState {
             RuntimeCommand::AudioDiagnostics(params) => {
                 ControlOutput::AudioDiagnostics(self.audio_diagnostics(params.debug)?)
             }
-            RuntimeCommand::AudioProbe(_) => {
+            RuntimeCommand::AudioProbe(params) => {
                 if self.safe_mode {
                     return Err(runtime_unavailable(
                         "Safe Mode keeps audio device probing offline",
@@ -875,7 +875,7 @@ impl HostState {
                 }
                 ControlOutput::AudioProbe(
                     self.audio
-                        .probe_devices(std::time::Duration::from_secs(10))
+                        .probe_devices(std::time::Duration::from_secs(10), params.refresh)
                         .map_err(command_error)?,
                 )
             }

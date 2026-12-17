@@ -511,7 +511,7 @@ control_commands! {
 
         AudioStatus = "audio.status" (EmptyParams) -> AudioStatus, host;
         AudioDiagnostics = "audio.diagnostics" (AudioDiagnosticsParams) -> AudioDiagnostics, host;
-        AudioProbe = "audio.probe" (EmptyParams) -> AudioProbe, host;
+        AudioProbe = "audio.probe" (AudioProbeParams) -> AudioProbe, host;
         AudioChannelsProbe = "audio.probe-channels" (AudioChannelsProbeParams) -> DeviceChannels, host;
         AudioRecover = "audio.recover" (EmptyParams) -> AudioStatus, host;
         AudioStartupRetry = "audio.startup-retry" (EmptyParams) -> AudioStatus, host;

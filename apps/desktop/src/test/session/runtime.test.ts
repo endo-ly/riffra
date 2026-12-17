@@ -33,6 +33,20 @@ function vst3Source(effect: EffectDevice): Vst3Plugin {
   return effect.source;
 }
 
+it('probes audio devices without forcing a refresh during the initial load', async () => {
+  const { api, store } = setup();
+  const probes: unknown[][] = [];
+  api.setResponse('probeAudioDevices', (...arguments_: unknown[]) => {
+    probes.push(arguments_);
+    return { drivers: [], refreshedAtMs: 1, message: 'fake' };
+  });
+  unbind = bindSessionRuntime(store, api);
+
+  await vi.advanceTimersByTimeAsync(200);
+
+  expect(probes).toEqual([[false]]);
+});
+
 it('reloads missing dependencies for reference changes and explicit refreshes, without reacting to ordinary edits', async () => {
   const { api, store } = setup();
   const track: Track = {
