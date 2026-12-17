@@ -49,7 +49,7 @@ riffra --data-root ./riffra-data serve --safe-mode # Safe Mode(音声・MIDI・�
 
 `serve` は終了シグナル(SIGINT / SIGTERM)を受けるまでフォアグラウンドで動作する。エージェントからはバックグラウンドで起動し、`riffra --attach host status` で稼働を確認してから使う。停止は `riffra --attach host shutdown` かプロセスへのシグナルで行う。
 
-通常モードは Native audio engine のサイドカー(`riffra-audio`)を必要とし、無い場合は `native/audio-engine` 配下のbuild scriptでビルドする。Safe Modeではサイドカー不要である。
+通常モードは Native audio engine の実行ファイル(`riffra-engine`)を必要とし、無い場合は `native/audio-engine` 配下のbuild scriptでビルドする。Safe Modeではサイドカー不要である。
 
 Linuxの通常モードはALSA入出力デバイスを必要とする。デバイスを開けない場合は、Hostの起動後もRuntimeがReadyにならない(`riffra --attach audio status` で確認)。
 

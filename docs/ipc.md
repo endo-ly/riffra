@@ -8,8 +8,8 @@ Riffra を構成するプロセス間、および Host と外部クライアン�
 - [2. Control Command 共通契約](#2-control-command-共通契約)
 - [3. 境界A: Desktop シェルへの命令(WebView → Rust)](#3-境界a-desktop-シェルへの命令webview--rust)
 - [4. 境界B: シェル → WebView イベント](#4-境界b-シェル--webview-イベント)
-- [5. 境界C: 音声サイドカー(riffra-audio)](#5-境界c-音声サイドカーriffra-audio)
-- [6. 境界D: オフラインレンダリング(riffra-render)](#6-境界d-オフラインレンダリングriffra-render)
+- [5. 境界C: 音声サイドカー](#5-境界c-音声サイドカー)
+- [6. 境界D: オフラインレンダリング](#6-境界d-オフラインレンダリング)
 - [7. 境界E: デバイスプローブとプラグインスキャン](#7-境界e-デバイスプローブとプラグインスキャン)
 - [8. 境界F: Local Client と Riffra Host 制御](#8-境界f-local-client-と-riffra-host-制御)
 
@@ -31,10 +31,10 @@ flowchart TB
     end
     SERVE["Host (riffra serve)"]
     TAURI -->|"F: Attached 切替時"| SERVE
-    EMB <-->|"C: JSON Lines"| AUDIO["riffra-audio --serve"]
-    SERVE <-->|"C"| AUDIO
-    EMB -->|"D: JSON 1行"| RENDER["riffra-render"]
-    EMB -->|"E: JSON 1行"| PROBE["probe / plugin-scan"]
+    EMB <-->|"C: JSON Lines"| ENGINE_SERVE["riffra-engine --serve"]
+    SERVE <-->|"C"| ENGINE_SERVE
+    EMB -->|"D: JSON 1行"| ENGINE_RENDER["riffra-engine --render"]
+    EMB -->|"E: JSON 1行"| ENGINE_PROBE["riffra-engine --probe / --scan"]
     CLI["CLI / MCP / 外部クライアント"] -->|"F: Pipe / Socket"| SERVE
 ```
 
@@ -112,11 +112,11 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 
 ---
 
-## 5. 境界C: 音声サイドカー(riffra-audio)
+## 5. 境界C: 音声サイドカー
 
 ### 5.1 接続・プロトコル版・封筒
 
-サイドカーは JSON Lines(stdin/stdout)で通信し、起動完了時にプロトコル版(`SIDECAR_PROTOCOL_VERSION: 5`)と初期 `AudioStatus` を含む `ready` イベントを 1 回送る。両方向とも契約スキーマに厳密に従う JSON だけを受理し、欠けうる値は `null` でキーを保持する。
+`riffra-engine --serve` は JSON Lines(stdin/stdout)で通信し、起動完了時にプロトコル版(`SIDECAR_PROTOCOL_VERSION: 5`)と初期 `AudioStatus` を含む `ready` イベントを 1 回送る。両方向とも契約スキーマに厳密に従う JSON だけを受理し、欠けうる値は `null` でキーを保持する。
 
 ```jsonc
 // Rust → C++
@@ -161,9 +161,9 @@ C++ からの出力は配信特性に応じて 3 レーンへ分かれる(`respo
 
 ---
 
-## 6. 境界D: オフラインレンダリング(riffra-render)
+## 6. 境界D: オフラインレンダリング
 
-Host のレンダリングジョブは要求ごとに `riffra-render` を 1 プロセス起動し、Realtime と同じ実行グラフを渡す。
+Host のレンダリングジョブは要求ごとに `riffra-engine --render` を 1 プロセス起動し、Realtime と同じ実行グラフを渡す。
 
 | 項目       | 契約                                                                                                                |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -178,13 +178,18 @@ Host のレンダリングジョブは要求ごとに `riffra-render` を 1 プ�
 
 デバイス列挙と VST3 スキャンは `--serve` セッションから独立した単発プロセスとして実行し、Runtime の調停機構でタイムアウト管理する。デバイス列挙は同時要求を 1 回の実行に合流させ、直近 5 秒の結果を再利用する(利用者の明示的な再取得は再実行する)。VST3 検証は 1 プラグイン 1 プロセスのまま、CPU 数に応じた最大 4 並列で実行する。
 
-| 起動引数                              | 応答                                 | 用途                          |
-| ------------------------------------- | ------------------------------------ | ----------------------------- |
-| `riffra-audio --probe`                | `audioDeviceProbe` 1 行              | ドライバ・デバイスの列挙      |
-| `riffra-audio --probe-channels <...>` | `deviceChannels` 1 行                | 指定デバイスのチャンネル構成  |
-| `riffra-plugin-scan <args>`           | 型タグ付き JSON Lines (`ScanReport`) | VST3 の列挙・ロード・能力検証 |
+| 起動引数                                      | 応答                             | 用途                             |
+| --------------------------------------------- | -------------------------------- | -------------------------------- |
+| `riffra-engine --probe`                       | `audioDeviceProbe` 1 行          | ドライバ・デバイスの列挙         |
+| `riffra-engine --probe-channels <...>`        | `deviceChannels` 1 行            | 指定デバイスのチャンネル構成     |
+| `riffra-engine --scan <vst3-path>`            | `pluginScanResult` 1 行          | VST3 の列挙・ロード検証          |
+| `riffra-engine --validate-load <vst3-path>`   | `pluginLoadTestResult` 1 行      | VST3 のロード検証                |
+| `riffra-engine --probe-sidechain <vst3-path>` | `pluginSidechainCapability` 1 行 | サイドチェーン入力の能力検証     |
+| `riffra-engine --describe-parameters <...>`   | `pluginParameters` 1 行          | プラグインパラメータと状態の照会 |
 
 失敗時は既存設定を変更せず終了コードと抜粋ログで原因を返し、スキャン出力は stdout 全体を単一 JSON として検証して不正出力を隔離する。
+
+`--render`・`--scan`・`--probe` は Linux の `DISPLAY` 未設定環境でも動作する。GUI を必須とする VST3 を扱う場合は `xvfb-run` で実行する。
 
 ---
 

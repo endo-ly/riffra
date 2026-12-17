@@ -18,7 +18,7 @@ export const binariesRoot = join(desktopRoot, 'binaries');
 const resourcesRoot = join(desktopRoot, 'resources');
 const runtimeStampPath = join(binariesRoot, '.riffra-desktop-runtime.json');
 const nativeBuildConfiguration = 'RelWithDebInfo';
-const sidecarNames = ['riffra-audio', 'riffra-plugin-scan', 'riffra-render', 'sonalloy'];
+const sidecarNames = ['riffra-engine', 'sonalloy'];
 
 export function getRustHostTriple() {
   try {
@@ -219,17 +219,17 @@ function inspectAudioProbe(executable) {
       .find((value) => value?.type === 'audioDeviceProbe');
 
     if (!response) {
-      return { current: false, reason: 'audio sidecar returned no probe response' };
+      return { current: false, reason: 'native engine returned no probe response' };
     }
     if (
       !Array.isArray(response.drivers) ||
       !Number.isFinite(response.refreshedAtMs) ||
       typeof response.message !== 'string'
     ) {
-      return { current: false, reason: 'audio sidecar probe response uses an old protocol' };
+      return { current: false, reason: 'native engine probe response uses an old protocol' };
     }
   } catch {
-    return { current: false, reason: 'audio sidecar probe failed' };
+    return { current: false, reason: 'native engine probe failed' };
   }
 
   return { current: true };
@@ -244,12 +244,12 @@ function inspectSidecars({ targetTriple, inputFingerprint }) {
 
   const stamp = readRuntimeStamp();
   if (!stamp) {
-    for (const audioSidecar of [paths.packaged[0], paths.development[0]]) {
-      const probe = inspectAudioProbe(audioSidecar);
+    for (const engine of [paths.packaged[0], paths.development[0]]) {
+      const probe = inspectAudioProbe(engine);
       if (!probe.current) {
         return {
           current: false,
-          reason: `${relative(repositoryRoot, audioSidecar)}: ${probe.reason}`,
+          reason: `${relative(repositoryRoot, engine)}: ${probe.reason}`,
         };
       }
     }

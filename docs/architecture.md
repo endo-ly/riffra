@@ -40,7 +40,7 @@ Riffra は TypeScript・Rust・C++ の 3 言語で構成し、UI の応答性・
 
 ### 2.1 プロセス構成
 
-Riffra は制作状態を所有する Host を中心に、操作の入り口となるクライアント群と、音声・書き出し・スキャンを担うネイティブ子プロセス群で構成する。
+Riffra は制作状態を所有する Host を中心に、操作の入り口となるクライアント群と、音声・書き出し・スキャンを担うネイティブ子プロセスで構成する。
 
 ```mermaid
 flowchart TB
@@ -51,20 +51,17 @@ flowchart TB
     SHELL -->|"Attached: Pipe / Socket"| SERVE
     CLI["riffra CLI"] -->|"Attached"| SERVE
     MCP["riffra mcp (stdio)"] -->|"Attached"| SERVE
-    HOST -->|"JSON Lines"| AUDIO["riffra-audio (C++/JUCE)"]
-    HOST -->|"1要求1プロセス"| RENDER["riffra-render"]
-    HOST -->|"1要求1プロセス"| SCAN["riffra-plugin-scan"]
+    HOST -->|"JSON Lines"| ENGINE["riffra-engine --serve (C++/JUCE)"]
+    HOST -->|"1要求1プロセス"| ONESHOT["riffra-engine (--render / --probe / --scan)"]
 ```
 
-| プロセス             | 役割                                               | 状態の持ち方                                   |
-| -------------------- | -------------------------------------------------- | ---------------------------------------------- |
-| Tauri シェル         | ウィンドウ管理、Host 接続管理、イベントの橋渡し    | 接続状態、ウィンドウ、ダイアログ               |
-| Host                 | 正準状態・履歴・保存・投影・ジョブの監督           | DataRootLease、AppCore、Runtime 状態           |
-| `riffra-audio`       | リアルタイム音声(デバイス・グラフ実行・録音・MIDI) | 投影された準備済み実行状態のみを保持           |
-| `riffra-render`      | オフラインレンダリング                             | 要求ごとに起動し、完了とともに終了する         |
-| `riffra-plugin-scan` | VST3 の列挙と検証                                  | 要求ごとに起動し、完了とともに終了する         |
-| `riffra` (CLI)       | Standalone 編集、`serve`、Attached 接続            | Standalone 時のみ DataRootLease と Core を保持 |
-| `riffra mcp`         | stdio 経由で稼働中 Host を操作する MCP サーバー    | 接続先 Host へのクライアント状態のみ           |
+| プロセス        | 役割                                                                  | 状態の持ち方                                                                                   |
+| --------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Tauri シェル    | ウィンドウ管理、Host 接続管理、イベントの橋渡し                       | 接続状態、ウィンドウ、ダイアログ                                                               |
+| Host            | 正準状態・履歴・保存・投影・ジョブの監督                              | DataRootLease、AppCore、Runtime 状態                                                           |
+| `riffra-engine` | リアルタイム音声、オフラインレンダリング、プローブ、VST3 の列挙と検証 | `--serve` は投影された準備済み実行状態のみを保持し、単発モードは要求ごとに完了とともに終了する |
+| `riffra` (CLI)  | Standalone 編集、`serve`、Attached 接続                               | Standalone 時のみ DataRootLease と Core を保持                                                 |
+| `riffra mcp`    | stdio 経由で稼働中 Host を操作する MCP サーバー                       | 接続先 Host へのクライアント状態のみ                                                           |
 
 ネイティブ子プロセスの寿命は起動した Host に従属させる。Windows では Host 単位の Job Object に入れて Host の消滅とともに終了させ、それ以外の OS では子プロセス側が stdin の切断と `--parent-pid` で渡された親の消滅を監視して自ら終了する。
 
