@@ -5,7 +5,7 @@
 
 ## Project
 
-- **概要**: AI と人間が同一セッション・正準状態・履歴を共有するローカル完結型の AI ファースト DAW（Desktop GUI / `riffra` CLI / `riffra mcp` が共通 Host を操作）
+- **概要**: AI と人間が同一セッション・正準状態・履歴を共有するローカル完結型の AI ファースト DAW（Desktop GUI / `riffra` CLI / `riffra mcp` が共通 Host を操作）。Desktop は常駐 `riffra serve` Host に Attach し、自身は接続クライアントとして動作する
 - **Score YAML**: 相対度数・音楽座標で記述する宣言的楽譜言語で、厳格な検証と DAW プロジェクトとの双方向同期に対応
 - **制作・音声基盤**: 専用音声エンジン（C++/JUCE）、60 種の内蔵音源・13 種の内蔵エフェクト・VST3、Group/Return/Sidechain、非破壊 Raw+Processed 録音・Rig を備える
 - **Visual 拡張**: Showcase モード（`Fit`/`16:9`/`9:16`）と `VisualSnapshot`/`VisualTheme` 契約による拡張、`visual.json`＋`master.wav` の映像向け書き出しに対応

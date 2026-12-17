@@ -24,17 +24,14 @@ flowchart TB
     subgraph desktop["Desktop プロセス"]
         REACT["WebView"]
         TAURI["Tauri シェル"]
-        EMB["Host (Embedded)"]
         REACT -->|"A: invoke"| TAURI
         TAURI -->|"B: event"| REACT
-        TAURI -->|"プロセス内"| EMB
     end
     SERVE["Host (riffra serve)"]
-    TAURI -->|"F: Attached 切替時"| SERVE
-    EMB <-->|"C: JSON Lines"| ENGINE_SERVE["riffra-engine --serve"]
-    SERVE <-->|"C"| ENGINE_SERVE
-    EMB -->|"D: JSON 1行"| ENGINE_RENDER["riffra-engine --render"]
-    EMB -->|"E: JSON 1行"| ENGINE_PROBE["riffra-engine --probe / --scan"]
+    TAURI -->|"F: Pipe / Socket"| SERVE
+    SERVE <-->|"C: JSON Lines"| ENGINE_SERVE["riffra-engine --serve"]
+    SERVE -->|"D: JSON 1行"| ENGINE_RENDER["riffra-engine --render"]
+    SERVE -->|"E: JSON 1行"| ENGINE_PROBE["riffra-engine --probe / --scan"]
     CLI["CLI / MCP / 外部クライアント"] -->|"F: Pipe / Socket"| SERVE
 ```
 
@@ -72,12 +69,12 @@ Desktop(境界A)と Local Client(境界F)の制作操作は、単一の命令体
 
 WebView から Host への制作操作は `dispatch_control` 1 本に集約し、ウィンドウや接続管理などシェル固有の処理だけを個別命令として持つ。
 
-| 命令グループ         | 責務                                                                            |
-| -------------------- | ------------------------------------------------------------------------------- |
-| `dispatch_control`   | Control Command を 1 件デコードし、接続中の Host で実行して結果を返す           |
-| 初期同期と Host 接続 | `get_bootstrap_state` による初期状態取得、および Host の一覧・切替・再接続      |
-| ファイル取込         | `import_midi_bytes` によるドロップ済み MIDI バイト列の一時保存と取り込み        |
-| アプリ更新           | 更新確認と適用(インストール時は Embedded Host を停止してからインストーラへ渡す) |
+| 命令グループ         | 責務                                                                                                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dispatch_control`   | Control Command を 1 件デコードし、接続中の Host で実行して結果を返す                                                                                                       |
+| 初期同期と Host 接続 | `get_bootstrap_state` による初期状態取得、Host 接続状態の取得と再接続                                                                                                       |
+| ファイル取込         | `import_midi_bytes` によるドロップ済み MIDI バイト列の一時保存と取り込み                                                                                                    |
+| アプリ更新           | 更新確認と適用(managed Host を `host.shutdown` で停止し PID 終了を待ってからインストーラへ渡し、同一インストールディレクトリの外部 Host が稼働中なら停止を促すエラーを返す) |
 
 UI 側の境界層では、低レベル IPC をドメイン単位の操作へ写像し、次の順序と安全性を保証する。
 
@@ -204,7 +201,8 @@ Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)は同�
 
 | 項目               | 契約                                                                                                                                                                                                                                            |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 探索と接続切替     | current-user registry から Host を探索して接続し、切替時は新接続の準備後に世代を更新して旧接続の遅延イベントを破棄する                                                                                                                          |
+| 探索と接続         | `host.json` / current-user registry から Host を探索して接続し、Desktop は稼働中 Host がなければ `--managed-by-client-pid` 付きで起動する。再接続時は新接続の準備後に世代を更新して旧接続の遅延イベントを破棄する                               |
+| 所有と終了         | Desktop は自身が起動した Host だけを終了時に `host.shutdown` で停止して PID 終了を待ち、外部起動の Host は切断だけを行う。`--managed-by-client-pid` を指定された Host は対象 PID の消滅を監視し、消えたらグレースフルに終了する                 |
 | タイムアウトと上限 | `command` 接続は通常 60 秒(プラグイン状態 I/O は 180 秒)でタイムアウトし、1 フレームの上限は 256 MiB の UTF-8 JSON とする                                                                                                                       |
 | 接続の再利用       | 標準タイムアウトの通常コマンドはハンドシェイク済みの `command` 接続を最大 4 本再利用し、拡張タイムアウトの長時間コマンドは専用接続を開く。失敗した接続は再利用せず破棄し、再利用接続の初回通信が即時切断された場合のみ新規接続で 1 回再試行する |
 | プロジェクト固定   | Project に紐づく要求は `expectedProjectId` で対象を固定し、Live Host は欠落を `invalidRequest`、不一致を `conflict` として扱う                                                                                                                  |

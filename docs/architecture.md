@@ -45,36 +45,34 @@ Riffra は制作状態を所有する Host を中心に、操作の入り口と�
 ```mermaid
 flowchart TB
     WEB["WebView (React)"] <-->|"Tauri IPC"| SHELL["Tauri シェル (Rust)"]
-    HOST["Riffra Host (DawHost)"]
-    SHELL -.->|"Embedded: プロセス内"| HOST
-    SERVE["riffra serve"] -.->|"別プロセスで実行"| HOST
-    SHELL -->|"Attached: Pipe / Socket"| SERVE
+    SHELL -->|"Attached: Pipe / Socket"| SERVE["riffra serve / Host (riffra)"]
     CLI["riffra CLI"] -->|"Attached"| SERVE
     MCP["riffra mcp (stdio)"] -->|"Attached"| SERVE
-    HOST -->|"JSON Lines"| ENGINE["riffra-engine --serve (C++/JUCE)"]
-    HOST -->|"1要求1プロセス"| ONESHOT["riffra-engine (--render / --probe / --scan)"]
+    SERVE -->|"JSON Lines"| ENGINE["riffra-engine --serve (C++/JUCE)"]
+    SERVE -->|"1要求1プロセス"| ONESHOT["riffra-engine (--render / --probe / --scan)"]
 ```
 
-| プロセス        | 役割                                                                  | 状態の持ち方                                                                                   |
-| --------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Tauri シェル    | ウィンドウ管理、Host 接続管理、イベントの橋渡し                       | 接続状態、ウィンドウ、ダイアログ                                                               |
-| Host            | 正準状態・履歴・保存・投影・ジョブの監督                              | DataRootLease、AppCore、Runtime 状態                                                           |
-| `riffra-engine` | リアルタイム音声、オフラインレンダリング、プローブ、VST3 の列挙と検証 | `--serve` は投影された準備済み実行状態のみを保持し、単発モードは要求ごとに完了とともに終了する |
-| `riffra` (CLI)  | Standalone 編集、`serve`、Attached 接続                               | Standalone 時のみ DataRootLease と Core を保持                                                 |
-| `riffra mcp`    | stdio 経由で稼働中 Host を操作する MCP サーバー                       | 接続先 Host へのクライアント状態のみ                                                           |
+| プロセス              | 役割                                                                  | 状態の持ち方                                                                                   |
+| --------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Tauri シェル          | ウィンドウ管理、Host 接続管理、イベントの橋渡し                       | 接続状態、ウィンドウ、ダイアログ                                                               |
+| Host (`riffra serve`) | 正準状態・履歴・保存・投影・ジョブの監督                              | DataRootLease、AppCore、Runtime 状態                                                           |
+| `riffra-engine`       | リアルタイム音声、オフラインレンダリング、プローブ、VST3 の列挙と検証 | `--serve` は投影された準備済み実行状態のみを保持し、単発モードは要求ごとに完了とともに終了する |
+| `riffra` (CLI)        | Standalone 編集、`serve`、Attached 接続                               | Standalone 時のみ DataRootLease と Core を保持                                                 |
+| `riffra mcp`          | stdio 経由で稼働中 Host を操作する MCP サーバー                       | 接続先 Host へのクライアント状態のみ                                                           |
 
 ネイティブ子プロセスの寿命は起動した Host に従属させる。Windows では Host 単位の Job Object に入れて Host の消滅とともに終了させ、それ以外の OS では子プロセス側が stdin の切断と `--parent-pid` で渡された親の消滅を監視して自ら終了する。
+
+Desktop は既定 DataRoot で稼働中の Host があればそれへ Attach し、なければ自身の PID を `--managed-by-client-pid` に渡して `riffra serve` を起動してから Attach する。Desktop は自身が起動した Host だけを終了時に `host.shutdown` で停止し、外部起動の Host は切断だけを行う。Desktop が起動する Host は Desktop の Job Object に入れず、Desktop が強制終了された場合も Host がクライアント PID の消滅を検知してグレースフルに終了する。
 
 ### 2.2 実行モード
 
 Host は正準状態を誰が所有するかによって 4 つの形態で動作する。DataRoot の排他所有権(DataRootLease)は常に単一の Host に限られ、稼働中の Host は `<data_root>/control/host.json` とユーザー単位の Registry へ接続先を公開する(接続契約は [ipc.md](ipc.md)「境界F」参照)。
 
-| モード                       | 状態の所有者                   | 要求の経路                            |
-| ---------------------------- | ------------------------------ | ------------------------------------- |
-| Standalone (CLI)             | CLI 自身の DataRootLease・保存 | Core と Host 部品を直接利用           |
-| `serve` (CLI)                | 起動したフォアグラウンド Host  | Host Control Server を公開            |
-| Attached (CLI・MCP・Desktop) | 接続先 Host                    | Registry 経由で Control Server へ接続 |
-| Desktop (Embedded)           | デスクトップ内蔵の Host        | プロセス内で Host へ委ねる            |
+| モード                       | 状態の所有者                   | 要求の経路                                          |
+| ---------------------------- | ------------------------------ | --------------------------------------------------- |
+| Standalone (CLI)             | CLI 自身の DataRootLease・保存 | Core と Host 部品を直接利用                         |
+| `serve` (CLI・Desktop 管理)  | 起動したフォアグラウンド Host  | Host Control Server を公開                          |
+| Attached (CLI・MCP・Desktop) | 接続先 Host                    | `host.json` / Registry 経由で Control Server へ接続 |
 
 ---
 
@@ -84,12 +82,12 @@ Host は正準状態を誰が所有するかによって 4 つの形態で動作
 
 ```mermaid
 flowchart TD
-    DESK["apps/desktop (Tauri + React)"] --> RUN["crates/riffra-runtime"]
-    DESK --> API["crates/riffra-api"]
+    DESK["apps/desktop (Tauri + React)"] --> API["crates/riffra-api"]
+    DESK --> CTRL["crates/riffra-control"]
     DESK --> VIS["packages/visual-renderer"]
-    CLI["apps/cli"] --> RUN
+    CLI["apps/cli"] --> RUN["crates/riffra-runtime"]
     CLI --> API
-    CLI --> CTRL["crates/riffra-control"]
+    CLI --> CTRL
     RUN --> API
     RUN --> HOSTC["crates/riffra-host"]
     RUN --> CTRL

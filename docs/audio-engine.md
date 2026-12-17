@@ -1,6 +1,6 @@
 # Riffra 音声エンジンの設計
 
-Rust が決めた正準状態を、C++ の音声エンジン(サイドカー)がどのように音として実行するかを定める。正準モデルの定義は [data-model.md](data-model.md)、境界プロトコルは [ipc.md](ipc.md)、システム全体の構造は [architecture.md](architecture.md) を参照。
+Rust が決めた正準状態を、C++ の音声エンジン(サイドカー)がどのように音として実行するかを定める。Desktop が起動する Host も単独起動したヘッドレス Host も同じ `riffra serve` プロセスであり、音声エンジンはその子プロセスとして実行される。正準モデルの定義は [data-model.md](data-model.md)、境界プロトコルは [ipc.md](ipc.md)、システム全体の構造は [architecture.md](architecture.md) を参照。
 
 すべての機構に共通する前提は、音声コールバックが事前に準備された状態だけを参照することである。メモリ確保や待機はすべて準備段階で終える。
 
