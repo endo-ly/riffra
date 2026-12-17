@@ -406,7 +406,7 @@ pub struct MasteringDeviation {
     pub loudness_range_lu: Option<f64>,
 }
 
-/// Integrated loudness, intersample peak, and loudness range measured by FFmpeg.
+/// Integrated loudness, intersample peak, and loudness range measured in process.
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LoudnessMeasurement {
@@ -452,7 +452,7 @@ pub struct ScoreSectionMeasurement {
     pub bands: BandLevels,
 }
 
-/// FFmpeg loudness measurements, or the reason they could not be obtained.
+/// Loudness measurements, or the reason they could not be obtained.
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum LoudnessReadout {

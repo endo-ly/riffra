@@ -91,7 +91,7 @@ it.each(['measured', 'unavailable'] as const)(
                 state,
                 measurement: { integratedLufs: -16.12, truePeakDb: -2.08, loudnessRangeLu: 4 },
               }
-            : { state, reason: 'ffmpeg is unavailable' },
+            : { state, reason: 'loudness meter could not be initialized' },
       },
       warnings: state === 'measured' ? [] : ['sample peak exceeds 0 dbfs'],
       assetId: toAssetId('asset:output'),
@@ -178,7 +178,7 @@ it.each(['measured', 'unavailable'] as const)(
       expect(screen.getByText('-3.01 dBFS')).toBeInTheDocument();
       expect(screen.getByText(/True Peak output gain correction/)).toHaveTextContent('0.08 dB');
     } else {
-      expect(screen.getByText('ffmpeg is unavailable')).toBeInTheDocument();
+      expect(screen.getByText('loudness meter could not be initialized')).toBeInTheDocument();
       expect(screen.getByText('section log is invalid')).toBeInTheDocument();
       expect(screen.getByText('1.94 dBFS')).toBeInTheDocument();
       expect(screen.getByText(/sample peak exceeds 0 dbfs/)).toBeInTheDocument();

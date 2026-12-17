@@ -2,6 +2,6 @@
 import type { LoudnessMeasurement } from "./LoudnessMeasurement";
 
 /**
- * FFmpeg loudness measurements, or the reason they could not be obtained.
+ * Loudness measurements, or the reason they could not be obtained.
  */
 export type LoudnessReadout = { "state": "measured", measurement: LoudnessMeasurement, } | { "state": "unavailable", reason: string, };

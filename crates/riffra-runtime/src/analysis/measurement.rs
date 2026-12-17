@@ -1,17 +1,16 @@
-//! Shared streaming PCM and FFmpeg measurements of existing WAVs.
+//! Shared streaming PCM and loudness measurements of existing WAVs.
+use ebur128::{EbuR128, Mode};
 use riffra_api::output::{AnalysisSectionMeasurement, BandLevels, RangeLoudness, RangePeak};
 use riffra_api::{
     output::{AnalysisMeasuredSource, LoudnessMeasurement, LoudnessReadout, MeasurementState},
     params::MeasurementRange,
 };
-use serde_json::Value;
-use std::process::Stdio;
-use std::time::Duration;
-use std::{
-    fs,
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::fs::File;
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const CHUNK_FRAMES: usize = 8192;
 
 fn empty_section(
     name: Option<String>,
@@ -32,86 +31,386 @@ fn empty_section(
 }
 
 struct LoudnessFrame {
-    end: f64,
+    start_seconds: f64,
+    end_seconds: f64,
     momentary: f64,
-    peak: f64,
+    true_peak_db: f64,
 }
 
-fn parse_frames(log: &str) -> Result<Vec<LoudnessFrame>, String> {
-    fn number(text: &str, field: &str, line: &str) -> Result<f64, String> {
-        let raw = text.split_whitespace().next().unwrap_or("");
-        raw.parse::<f64>()
-            .ok()
-            .filter(|v| {
-                v.is_finite() || (field != "t" && *v == f64::NEG_INFINITY)
-                // ebur128 can emit M: nan after a signal decays into silence.
-                // It supplies no usable loudness block; the gate excludes it.
-                || (field == "M" && v.is_nan())
-            })
-            .ok_or_else(|| format!("ffmpeg section log invalid {field} value {raw:?}: {line}"))
-    }
-    let mut frames = Vec::new();
-    for line in log
-        .lines()
-        .filter(|line| line.contains("t:") && (line.contains("M:") || line.contains("FTPK:")))
-    {
-        let (_, time) = line
-            .split_once("t:")
-            .ok_or_else(|| format!("ffmpeg section log is missing t: {line}"))?;
-        let (_, momentary) = time
-            .split_once("M:")
-            .ok_or_else(|| format!("ffmpeg section log is missing M: {line}"))?;
-        let (_, peaks) = momentary
-            .split_once("FTPK:")
-            .ok_or_else(|| format!("ffmpeg section log is missing FTPK: {line}"))?;
-        let (peaks, _) = peaks
-            .split_once("dBFS")
-            .ok_or_else(|| format!("ffmpeg section log is missing FTPK units: {line}"))?;
-        let peaks = peaks
-            .split_whitespace()
-            .map(|text| number(text, "FTPK", line))
-            .collect::<Result<Vec<_>, _>>()?;
-        if peaks.is_empty() {
-            return Err(format!(
-                "ffmpeg section log contains no FTPK channel values: {line}"
-            ));
-        }
-        let end = number(time, "t", line)?;
-        if !end.is_finite()
-            || end < 0.0
-            || frames.last().is_some_and(|f: &LoudnessFrame| f.end >= end)
-        {
-            return Err(format!(
-                "ffmpeg section log contains invalid frame time {end}: {line}"
-            ));
-        }
-        frames.push(LoudnessFrame {
-            end,
-            momentary: number(momentary, "M", line)?,
-            peak: peaks.into_iter().fold(f64::NEG_INFINITY, f64::max),
-        });
-    }
-    if frames.is_empty() {
-        return Err("ffmpeg did not emit section loudness frames".into());
-    }
-    Ok(frames)
+pub(crate) struct LoudnessSummary {
+    pub(crate) integrated_lufs: f64,
+    pub(crate) true_peak_db: f64,
+    pub(crate) loudness_range_lu: f64,
 }
 
-fn measure_loudness(
-    sections: &mut [AnalysisSectionMeasurement],
-    log: &str,
+impl LoudnessSummary {
+    pub(crate) fn to_measurement(&self) -> Result<LoudnessMeasurement, String> {
+        let finite = |value: f64, field: &str| {
+            value
+                .is_finite()
+                .then_some(value)
+                .ok_or_else(|| format!("loudness measurement is missing finite {field}"))
+        };
+        Ok(LoudnessMeasurement {
+            integrated_lufs: finite(self.integrated_lufs, "integrated_lufs")?,
+            true_peak_db: finite(self.true_peak_db, "true_peak_db")?,
+            loudness_range_lu: finite(self.loudness_range_lu, "loudness_range_lu")?,
+        })
+    }
+}
+
+pub(crate) struct MeterOutput {
+    pub(crate) loudness: LoudnessSummary,
+    frames: Vec<LoudnessFrame>,
+}
+
+pub(crate) struct LoudnessMeter {
+    analyzer: EbuR128,
+    channels: usize,
     sample_rate: u32,
+    block_frames: usize,
+    pending: Vec<f64>,
+    blocks: u64,
+    frames: Vec<LoudnessFrame>,
+}
+
+fn max_true_peak_db(
+    channels: usize,
+    mut peak: impl FnMut(u32) -> Result<f64, ebur128::Error>,
+) -> Result<f64, String> {
+    let mut maximum = 0.0_f64;
+    for channel in 0..channels as u32 {
+        maximum = maximum
+            .max(peak(channel).map_err(|error| format!("true peak measurement failed: {error}"))?);
+    }
+    Ok(if maximum > 0.0 {
+        20.0 * maximum.log10()
+    } else {
+        f64::NEG_INFINITY
+    })
+}
+
+impl LoudnessMeter {
+    pub(crate) fn new(channels: u32, sample_rate: u32) -> Result<Self, String> {
+        let analyzer =
+            EbuR128::new(channels, sample_rate, Mode::I | Mode::LRA | Mode::TRUE_PEAK)
+                .map_err(|error| format!("loudness meter could not be initialized: {error}"))?;
+        let channels = channels as usize;
+        let block_frames = (sample_rate as usize + 5) / 10;
+        Ok(Self {
+            analyzer,
+            channels,
+            sample_rate,
+            block_frames,
+            pending: Vec::with_capacity(block_frames * channels),
+            blocks: 0,
+            frames: Vec::new(),
+        })
+    }
+
+    pub(crate) fn push_frames(&mut self, interleaved: &[f64]) -> Result<(), String> {
+        if !interleaved.len().is_multiple_of(self.channels) {
+            return Err("loudness meter received an incomplete frame".into());
+        }
+        let block_samples = self.block_frames * self.channels;
+        let mut remaining = interleaved;
+        while !remaining.is_empty() {
+            if self.pending.is_empty() && remaining.len() >= block_samples {
+                Self::process_block(
+                    &mut self.analyzer,
+                    self.channels,
+                    self.sample_rate,
+                    self.block_frames,
+                    &mut self.blocks,
+                    &mut self.frames,
+                    &remaining[..block_samples],
+                )?;
+                remaining = &remaining[block_samples..];
+            } else {
+                let take = (block_samples - self.pending.len()).min(remaining.len());
+                self.pending.extend_from_slice(&remaining[..take]);
+                remaining = &remaining[take..];
+                if self.pending.len() == block_samples {
+                    Self::process_block(
+                        &mut self.analyzer,
+                        self.channels,
+                        self.sample_rate,
+                        self.block_frames,
+                        &mut self.blocks,
+                        &mut self.frames,
+                        &self.pending,
+                    )?;
+                    self.pending.clear();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> Result<MeterOutput, String> {
+        let block_samples = self.block_frames * self.channels;
+        self.pending.resize(block_samples, 0.0);
+        Self::process_block(
+            &mut self.analyzer,
+            self.channels,
+            self.sample_rate,
+            self.block_frames,
+            &mut self.blocks,
+            &mut self.frames,
+            &self.pending,
+        )?;
+        let integrated_lufs = self
+            .analyzer
+            .loudness_global()
+            .map_err(|error| format!("integrated loudness measurement failed: {error}"))?;
+        let loudness_range_lu = self
+            .analyzer
+            .loudness_range()
+            .map_err(|error| format!("loudness range measurement failed: {error}"))?;
+        let true_peak_db =
+            max_true_peak_db(self.channels, |channel| self.analyzer.true_peak(channel))?;
+        Ok(MeterOutput {
+            loudness: LoudnessSummary {
+                integrated_lufs,
+                true_peak_db,
+                loudness_range_lu,
+            },
+            frames: self.frames,
+        })
+    }
+
+    fn process_block(
+        analyzer: &mut EbuR128,
+        channels: usize,
+        sample_rate: u32,
+        block_frames: usize,
+        blocks: &mut u64,
+        frames: &mut Vec<LoudnessFrame>,
+        block: &[f64],
+    ) -> Result<(), String> {
+        analyzer
+            .add_frames_f64(block)
+            .map_err(|error| format!("loudness measurement failed: {error}"))?;
+        let momentary = analyzer
+            .loudness_momentary()
+            .map_err(|error| format!("momentary loudness measurement failed: {error}"))?;
+        let true_peak_db = max_true_peak_db(channels, |channel| analyzer.prev_true_peak(channel))?;
+        let start_seconds =
+            ((*blocks as f64 * block_frames as f64 / f64::from(sample_rate)) * 1_000_000.0).round()
+                / 1_000_000.0;
+        frames.push(LoudnessFrame {
+            start_seconds,
+            end_seconds: start_seconds + 0.1,
+            momentary,
+            true_peak_db,
+        });
+        *blocks += 1;
+        Ok(())
+    }
+}
+
+pub(crate) struct DecodedWav {
+    metadata: riffra_host::WavMetadata,
+    file: File,
+    width: usize,
+    frame_bytes: usize,
+    remaining_frames: u64,
+    byte_buffer: Vec<u8>,
+    decoded: Vec<f64>,
+}
+
+impl DecodedWav {
+    pub(crate) fn open(input: &Path) -> Result<Self, String> {
+        let wav = validate_wav(input, &[])?;
+        Self::from_metadata(input, wav)
+    }
+
+    fn from_metadata(input: &Path, wav: riffra_host::WavMetadata) -> Result<Self, String> {
+        let mut file = File::open(input)
+            .map_err(|error| format!("completed wav could not be opened: {error}"))?;
+        file.seek(SeekFrom::Start(wav.data_offset as u64))
+            .map_err(|error| format!("completed wav samples could not be located: {error}"))?;
+        let width = usize::from(wav.bits_per_sample / 8);
+        let frame_bytes = width * usize::from(wav.channels);
+        Ok(Self {
+            metadata: wav,
+            file,
+            width,
+            frame_bytes,
+            remaining_frames: wav.frame_count,
+            byte_buffer: Vec::new(),
+            decoded: Vec::new(),
+        })
+    }
+
+    pub(crate) fn metadata(&self) -> riffra_host::WavMetadata {
+        self.metadata
+    }
+
+    pub(crate) fn next_chunk(
+        &mut self,
+        cancelled: Option<&AtomicBool>,
+        cancel_message: &str,
+    ) -> Result<Option<&[f64]>, String> {
+        if self.remaining_frames == 0 {
+            return Ok(None);
+        }
+        check_cancelled(cancelled, cancel_message)?;
+        let frames = self.remaining_frames.min(CHUNK_FRAMES as u64) as usize;
+        let bytes = frames * self.frame_bytes;
+        if self.byte_buffer.len() < bytes {
+            self.byte_buffer.resize(bytes, 0);
+        }
+        self.file
+            .read_exact(&mut self.byte_buffer[..bytes])
+            .map_err(|error| format!("completed wav samples could not be read: {error}"))?;
+        self.decoded.clear();
+        for sample in self.byte_buffer[..bytes].chunks_exact(self.width) {
+            self.decoded.push(crate::analysis::decode_sample(
+                sample,
+                self.metadata.format,
+                self.metadata.bits_per_sample,
+            )?);
+        }
+        self.remaining_frames -= frames as u64;
+        Ok(Some(&self.decoded))
+    }
+}
+
+pub(crate) struct FloatWavWriter {
+    writer: BufWriter<File>,
+    channels: usize,
+    expected_frames: u64,
+    written_frames: u64,
+    scratch: Vec<u8>,
+}
+
+impl FloatWavWriter {
+    pub(crate) fn create(
+        path: &Path,
+        channels: u16,
+        sample_rate: u32,
+        frame_count: u64,
+    ) -> Result<Self, String> {
+        let channels_usize = usize::from(channels);
+        let frame_bytes = channels_usize
+            .checked_mul(4)
+            .ok_or("wav frame size overflows")?;
+        let block_align =
+            u16::try_from(frame_bytes).map_err(|_| "wav channel count is unsupported")?;
+        let byte_rate = sample_rate
+            .checked_mul(u32::from(block_align))
+            .ok_or("wav byte rate overflows")?;
+        let (data_len, riff_size) = frame_count
+            .checked_mul(frame_bytes as u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .and_then(|value| value.checked_add(36).map(|riff_size| (value, riff_size)))
+            .ok_or("wav exceeds the RIFF size limit")?;
+        let mut header = Vec::with_capacity(44);
+        header.extend_from_slice(b"RIFF");
+        header.extend_from_slice(&riff_size.to_le_bytes());
+        header.extend_from_slice(b"WAVEfmt ");
+        header.extend_from_slice(&16_u32.to_le_bytes());
+        header.extend_from_slice(&3_u16.to_le_bytes());
+        header.extend_from_slice(&channels.to_le_bytes());
+        header.extend_from_slice(&sample_rate.to_le_bytes());
+        header.extend_from_slice(&byte_rate.to_le_bytes());
+        header.extend_from_slice(&block_align.to_le_bytes());
+        header.extend_from_slice(&32_u16.to_le_bytes());
+        header.extend_from_slice(b"data");
+        header.extend_from_slice(&data_len.to_le_bytes());
+        let file =
+            File::create(path).map_err(|error| format!("wav could not be created: {error}"))?;
+        let mut writer = BufWriter::new(file);
+        writer
+            .write_all(&header)
+            .map_err(|error| format!("wav header could not be written: {error}"))?;
+        Ok(Self {
+            writer,
+            channels: channels_usize,
+            expected_frames: frame_count,
+            written_frames: 0,
+            scratch: Vec::new(),
+        })
+    }
+
+    pub(crate) fn write_frames(&mut self, samples: &[f64]) -> Result<(), String> {
+        if !samples.len().is_multiple_of(self.channels) {
+            return Err("wav received an incomplete frame".into());
+        }
+        self.scratch.clear();
+        self.scratch.reserve(samples.len() * 4);
+        for &sample in samples {
+            self.scratch
+                .extend_from_slice(&(sample as f32).to_le_bytes());
+        }
+        self.writer
+            .write_all(&self.scratch)
+            .map_err(|error| format!("wav samples could not be written: {error}"))?;
+        self.written_frames += (samples.len() / self.channels) as u64;
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> Result<(), String> {
+        self.writer
+            .flush()
+            .map_err(|error| format!("wav could not be flushed: {error}"))?;
+        if self.written_frames != self.expected_frames {
+            return Err(format!(
+                "wav frame count mismatch: expected {} got {}",
+                self.expected_frames, self.written_frames
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn write_float_wav(path: &Path, sample_rate: u32, channels: u16, samples: &[f32]) {
+    let frames = (samples.len() / usize::from(channels)) as u64;
+    let mut writer = FloatWavWriter::create(path, channels, sample_rate, frames).unwrap();
+    let samples: Vec<f64> = samples.iter().map(|&sample| f64::from(sample)).collect();
+    writer.write_frames(&samples).unwrap();
+    writer.finish().unwrap();
+}
+
+pub(crate) fn check_cancelled(cancelled: Option<&AtomicBool>, message: &str) -> Result<(), String> {
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err(message.into());
+    }
+    Ok(())
+}
+
+pub(crate) fn measure_wav_loudness(
+    input: &Path,
+    cancelled: Option<&AtomicBool>,
+    cancel_message: &str,
+) -> Result<LoudnessSummary, String> {
+    let mut reader = DecodedWav::open(input)?;
+    let metadata = reader.metadata();
+    let mut meter = LoudnessMeter::new(u32::from(metadata.channels), metadata.sample_rate)?;
+    while let Some(samples) = reader.next_chunk(cancelled, cancel_message)? {
+        meter.push_frames(samples)?;
+    }
+    check_cancelled(cancelled, cancel_message)?;
+    Ok(meter.finish()?.loudness)
+}
+
+fn measure_sections(
+    sections: &mut [AnalysisSectionMeasurement],
+    frames: &[LoudnessFrame],
     audio_duration: f64,
 ) -> Result<(), String> {
-    let frames = parse_frames(log)?;
-    let samples_per_second = f64::from(sample_rate);
+    if frames.is_empty() {
+        return Err("loudness measurement did not emit section frames".into());
+    }
     for section in sections {
         let blocks: Vec<_> = frames
             .iter()
             .filter(|frame| {
-                frame.end < audio_duration
-                    && frame.end - 0.4 >= section.start_seconds - 0.001
-                    && frame.end <= section.end_seconds + 0.001
+                frame.start_seconds < audio_duration
+                    && frame.end_seconds - 0.4 >= section.start_seconds - 0.001
+                    && frame.end_seconds <= section.end_seconds + 0.001
                     && frame.momentary > -70.0
             })
             .map(|frame| frame.momentary)
@@ -122,18 +421,17 @@ fn measure_loudness(
             .filter(|value| relative_gate.is_some_and(|gate| *value > gate))
             .collect();
         let mut peak: Option<RangePeak> = None;
-        for frame in &frames {
-            // FFmpeg reports the last sample time to microsecond precision.
-            let seconds =
-                ((frame.end + 1.0 / samples_per_second - 0.1) * 1_000_000.0).round() / 1_000_000.0;
-            let seconds = seconds.max(0.0);
+        for frame in frames {
+            let seconds = frame.start_seconds.max(0.0);
             if seconds >= section.start_seconds
                 && seconds < section.end_seconds
-                && frame.peak.is_finite()
-                && peak.as_ref().is_none_or(|peak| frame.peak > peak.db)
+                && frame.true_peak_db.is_finite()
+                && peak
+                    .as_ref()
+                    .is_none_or(|peak| frame.true_peak_db > peak.db)
             {
                 peak = Some(RangePeak {
-                    db: frame.peak,
+                    db: frame.true_peak_db,
                     seconds,
                 });
             }
@@ -337,101 +635,64 @@ pub(crate) fn measure(
     ranges: &[MeasurementRange],
     cancelled: Option<&AtomicBool>,
 ) -> Result<AnalysisMeasuredSource, String> {
-    measure_with_runner(
-        input,
-        ranges,
-        cancelled,
-        |filter, sample_rate, directory, log_level| {
-            run_ffmpeg(
-                input,
-                None,
-                filter,
-                sample_rate,
-                directory,
-                cancelled,
-                log_level,
-            )
-        },
-    )
-}
-
-fn measure_with_runner(
-    input: &Path,
-    ranges: &[MeasurementRange],
-    cancelled: Option<&AtomicBool>,
-    mut run_filter: impl FnMut(&str, u32, &Path, &str) -> Result<String, String>,
-) -> Result<AnalysisMeasuredSource, String> {
+    const CANCEL_MESSAGE: &str = "audio measurement was cancelled";
     let wav = validate_wav(input, ranges)?;
     let sample_rate = wav.sample_rate;
     let duration_seconds = duration(&wav);
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = fs::File::open(input)
-        .map_err(|error| format!("completed wav could not be opened: {error}"))?;
-    file.seek(SeekFrom::Start(wav.data_offset as u64))
-        .map_err(|error| format!("completed wav samples could not be located: {error}"))?;
-    let width = usize::from(wav.bits_per_sample / 8);
-    let mut buffer = [0_u8; 24_576];
-    let mut remaining = wav.data_len;
+    let mut reader = DecodedWav::from_metadata(input, wav)?;
     let mut peak = 0.0_f64;
     let mut sections = ranges
         .iter()
         .map(|r| empty_section(r.name.clone(), r.start_seconds, r.end_seconds))
         .collect::<Vec<_>>();
     let mut bands = BandMeter::new(wav.sample_rate, wav.channels, &sections);
-    while remaining > 0 {
-        if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-            return Err("audio measurement was cancelled".into());
-        }
-        let count = remaining.min(buffer.len());
-        file.read_exact(&mut buffer[..count])
-            .map_err(|error| format!("completed wav samples could not be read: {error}"))?;
-        for sample in buffer[..count].chunks_exact(width) {
-            let value = crate::analysis::decode_sample(sample, wav.format, wav.bits_per_sample)?;
+    let mut meter_result = LoudnessMeter::new(u32::from(wav.channels), sample_rate);
+    while let Some(samples) = reader.next_chunk(cancelled, CANCEL_MESSAGE)? {
+        for &value in samples {
             peak = peak.max(value.abs());
             bands.push(value);
         }
-        remaining -= count;
+        let push_result = match meter_result.as_mut() {
+            Ok(meter) => meter.push_frames(samples),
+            Err(_) => Ok(()),
+        };
+        if let Err(error) = push_result {
+            meter_result = Err(error);
+        }
     }
     bands.finish(&mut sections);
+    check_cancelled(cancelled, CANCEL_MESSAGE)?;
     let sample_peak_dbfs = (peak > 0.0).then(|| 20.0 * peak.log10());
-    let directory =
-        std::env::temp_dir().join(format!("measure-{}", riffra_core::new_instance_id()));
-    let temporary = match fs::create_dir(&directory) {
-        Ok(()) => Ok(TemporaryDirectory(directory)),
-        Err(error) => Err(format!(
-            "measurement directory could not be created: {error}"
-        )),
-    };
-    let mut run_optional = |filter, log_level| match &temporary {
-        Ok(directory) => run_filter(filter, sample_rate, &directory.0, log_level),
-        Err(reason) => Err(reason.clone()),
-    };
-    let loudness = match run_optional("loudnorm=print_format=json", "info")
-        .and_then(|text| parse_loudnorm(&text))
-        .and_then(|report| measurement(&report))
-    {
-        Ok(measurement) => LoudnessReadout::Measured { measurement },
-        Err(reason) => LoudnessReadout::Unavailable { reason },
-    };
-    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-        return Err("audio measurement was cancelled".into());
-    }
-    let section_loudness_state = if sections.is_empty() {
-        MeasurementState::Measured
-    } else {
-        match run_optional(
-            "apad=pad_dur=0.1,ebur128=peak=true:framelog=verbose",
-            "verbose",
-        )
-        .and_then(|log| measure_loudness(&mut sections, &log, sample_rate, duration_seconds))
-        {
-            Ok(()) => MeasurementState::Measured,
-            Err(reason) => MeasurementState::Unavailable { reason },
+    let (loudness, section_loudness_state) = match meter_result.and_then(LoudnessMeter::finish) {
+        Ok(output) => {
+            let loudness = match output.loudness.to_measurement() {
+                Ok(measurement) => LoudnessReadout::Measured { measurement },
+                Err(reason) => LoudnessReadout::Unavailable { reason },
+            };
+            let section_loudness_state = if sections.is_empty() {
+                MeasurementState::Measured
+            } else {
+                match measure_sections(&mut sections, &output.frames, duration_seconds) {
+                    Ok(()) => MeasurementState::Measured,
+                    Err(reason) => MeasurementState::Unavailable { reason },
+                }
+            };
+            (loudness, section_loudness_state)
+        }
+        Err(reason) => {
+            let section_loudness_state = if sections.is_empty() {
+                MeasurementState::Measured
+            } else {
+                MeasurementState::Unavailable {
+                    reason: reason.clone(),
+                }
+            };
+            (
+                LoudnessReadout::Unavailable { reason },
+                section_loudness_state,
+            )
         }
     };
-    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-        return Err("audio measurement was cancelled".into());
-    }
     Ok(AnalysisMeasuredSource {
         path: input.to_string_lossy().into_owned(),
         track_id: None,
@@ -444,265 +705,69 @@ fn measure_with_runner(
         sections,
     })
 }
-pub(crate) struct TemporaryDirectory(pub(crate) std::path::PathBuf);
-
-impl Drop for TemporaryDirectory {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            tracing::error!(%error, "audio processing temporary files could not be removed");
-        }
-    }
-}
-
-pub(crate) fn loudnorm(
-    input: &Path,
-    output: Option<&Path>,
-    filter: &str,
-    sample_rate: u32,
-    directory: &Path,
-    cancelled: Option<&AtomicBool>,
-) -> Result<Value, String> {
-    let text = run_ffmpeg(
-        input,
-        output,
-        filter,
-        sample_rate,
-        directory,
-        cancelled,
-        "info",
-    )?;
-    parse_loudnorm(&text)
-}
-
-fn parse_loudnorm(text: &str) -> Result<Value, String> {
-    for (index, character) in text.char_indices() {
-        if character != '{' {
-            continue;
-        }
-        let mut stream = serde_json::Deserializer::from_str(&text[index..]).into_iter::<Value>();
-        if let Some(Ok(report)) = stream.next()
-            && report.get("input_i").is_some()
-        {
-            return Ok(report);
-        }
-    }
-    Err("ffmpeg loudnorm did not emit a json report".into())
-}
-
-fn number(report: &Value, field: &str) -> Result<f64, String> {
-    report
-        .get(field)
-        .and_then(Value::as_str)
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| format!("ffmpeg loudnorm report is missing finite {field}"))
-}
-
-pub(crate) fn measurement(report: &Value) -> Result<LoudnessMeasurement, String> {
-    Ok(LoudnessMeasurement {
-        integrated_lufs: number(report, "input_i")?,
-        true_peak_db: number(report, "input_tp")?,
-        loudness_range_lu: number(report, "input_lra")?,
-    })
-}
-
-pub(crate) fn run_ffmpeg(
-    input: &Path,
-    output: Option<&Path>,
-    filter: &str,
-    sample_rate: u32,
-    directory: &Path,
-    cancelled: Option<&AtomicBool>,
-    log_level: &str,
-) -> Result<String, String> {
-    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-        return Err("audio processing was cancelled".into());
-    }
-    let log = directory.join("ffmpeg.log");
-    let stderr = fs::File::create(&log)
-        .map_err(|error| format!("ffmpeg log could not be created: {error}"))?;
-    let mut command = riffra_host::sidecar_command("ffmpeg");
-    command
-        .args([
-            "-hide_banner",
-            "-nostdin",
-            "-y",
-            "-loglevel",
-            log_level,
-            "-i",
-        ])
-        .arg(input)
-        .args(["-af", filter]);
-    if let Some(output) = output {
-        command
-            .args(["-ar", &sample_rate.to_string(), "-c:a", "pcm_f32le"])
-            .arg(output);
-    } else {
-        command.args(["-f", "null", "-"]);
-    }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr)
-        .spawn()
-        .map_err(|error| format!("ffmpeg processing could not start: {error}"))?;
-    let status = loop {
-        if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("audio processing was cancelled".into());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("ffmpeg processing could not be monitored: {error}"));
-            }
-        }
-    };
-    let text = fs::read_to_string(log)
-        .map_err(|error| format!("ffmpeg log could not be read: {error}"))?;
-    if !status.success() {
-        return Err(format!("ffmpeg processing failed: {}", text.trim()));
-    }
-    Ok(text)
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
-    fn optional_section_failure_preserves_pcm_and_whole_file_measurements() {
-        let path = std::env::temp_dir().join(format!(
-            "riffra-measure-failure-{}.wav",
-            riffra_core::new_instance_id()
-        ));
-        let samples = vec![1000_i16; 48_000];
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&(36_u32 + samples.len() as u32 * 2).to_le_bytes());
-        bytes.extend_from_slice(b"WAVEfmt ");
-        bytes.extend_from_slice(&16_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u16.to_le_bytes());
-        bytes.extend_from_slice(&1_u16.to_le_bytes());
-        bytes.extend_from_slice(&48000_u32.to_le_bytes());
-        bytes.extend_from_slice(&96000_u32.to_le_bytes());
-        bytes.extend_from_slice(&2_u16.to_le_bytes());
-        bytes.extend_from_slice(&16_u16.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&(samples.len() as u32 * 2).to_le_bytes());
-        for sample in samples {
-            bytes.extend_from_slice(&sample.to_le_bytes());
-        }
-        fs::write(&path, &bytes).unwrap();
-        let ranges = [MeasurementRange {
-            name: None,
-            start_seconds: 0.0,
-            end_seconds: 1.0,
-        }];
-
-        let measured = measure_with_runner(&path, &ranges, None, |filter, _, _, _| {
-            if filter.starts_with("loudnorm") {
-                Ok(r#"{"input_i":"-20","input_tp":"-10","input_lra":"0"}"#.into())
-            } else {
-                Ok("t: 0.5 M: -20 FTPK: corrupt dBFS".into())
-            }
-        })
-        .unwrap();
-
-        assert!(measured.sample_peak_dbfs.is_some());
-        assert!(matches!(
-            measured.loudness,
-            LoudnessReadout::Measured { .. }
-        ));
-        let MeasurementState::Unavailable { reason } = measured.section_loudness_state else {
-            panic!("invalid frame must be unavailable");
-        };
-        assert!(reason.contains("FTPK") && reason.contains("corrupt"));
-        assert!(measured.sections[0].loudness.is_none());
-        assert!(measured.sections[0].bands.low_db.is_some());
-        assert_eq!(fs::read(&path).unwrap(), bytes);
-        for (start, end) in [
-            (0.0, 1.01),
-            (-0.1, 0.5),
-            (0.5, 0.5),
-            (f64::NAN, 0.5),
-            (0.0, f64::INFINITY),
-        ] {
-            let range = MeasurementRange {
-                name: None,
-                start_seconds: start,
-                end_seconds: end,
-            };
-            assert!(validate_wav(&path, &[range]).is_err());
-        }
-        let cancelled = AtomicBool::new(true);
-        assert!(
-            measure(&path, &ranges, Some(&cancelled))
-                .unwrap_err()
-                .contains("cancelled")
-        );
-        fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn parses_ffmpeg_frames_and_applies_gates_and_earliest_peak() {
-        let example = "[Parsed_ebur128_0 @ 0000025a6f97b080] t: 0.599979   TARGET:-23 LUFS    M: -15.9 S:-120.7     I: -18.5 LUFS       LRA:   0.0 LU  FTPK:  -0.3 -20.0 dBFS  TPK:  -0.3 -20.0 dBFS";
-        let frame = parse_frames(example).unwrap().remove(0);
-        assert_eq!(frame.end, 0.599979);
-        assert_eq!(frame.momentary, -15.9);
-        assert_eq!(frame.peak, -0.3);
-        let silent = parse_frames("t: 0.099979 M: -inf FTPK: -inf -inf dBFS")
-            .unwrap()
-            .remove(0);
-        assert_eq!(silent.momentary, f64::NEG_INFINITY);
-        assert_eq!(silent.peak, f64::NEG_INFINITY);
-
+    fn sections_apply_gates_and_select_earliest_peak_frame() {
+        // Arrange
         let mut sections = vec![
             empty_section(Some("First".into()), 0.0, 1.0),
             empty_section(Some("Second".into()), 1.0, 2.0),
             empty_section(Some("Silent".into()), 2.0, 3.0),
             empty_section(Some("Short".into()), 3.0, 3.2),
         ];
-        let mut log = String::new();
-        for i in 1..=32 {
-            let loudness = if i >= 31 {
+        let mut frames = Vec::new();
+        for index in 0..32 {
+            let interval = f64::from(index + 1);
+            let momentary = if interval >= 31.0 {
                 -10.0
-            } else if i >= 21 {
-                if i % 2 == 0 {
+            } else if interval >= 21.0 {
+                if index % 2 == 0 {
                     f64::NAN
                 } else {
                     f64::NEG_INFINITY
                 }
-            } else if i == 5 {
+            } else if interval == 5.0 {
                 -80.0
-            } else if i == 6 {
+            } else if interval == 6.0 {
                 -65.0
-            } else if i <= 10 {
+            } else if interval <= 10.0 {
                 -20.0
             } else {
                 -40.0
             };
-            let peak = if i >= 31 {
+            let true_peak_db = if interval >= 31.0 {
                 -2.0
-            } else if i >= 21 {
+            } else if interval >= 21.0 {
                 f64::NEG_INFINITY
-            } else if i == 11 || i == 15 || i == 16 {
+            } else if matches!(interval, 11.0 | 15.0 | 16.0) {
                 -1.0
             } else {
                 -10.0
             };
-            log.push_str(&format!(
-                "t: {:.6} M: {loudness} FTPK: {peak} {peak} dBFS\n",
-                f64::from(i) / 10.0 - 1.0 / 48_000.0
-            ));
+            let start_seconds = f64::from(index) / 10.0;
+            frames.push(LoudnessFrame {
+                start_seconds,
+                end_seconds: start_seconds + 0.1,
+                momentary,
+                true_peak_db,
+            });
         }
+        frames.push(LoudnessFrame {
+            start_seconds: 3.2,
+            end_seconds: 3.3,
+            momentary: 0.0,
+            true_peak_db: 0.0,
+        });
 
-        measure_loudness(&mut sections, &log, 48_000, 3.2).unwrap();
+        // Act
+        measure_sections(&mut sections, &frames, 3.2).unwrap();
 
+        // Assert
         let first = sections[0].loudness.as_ref().unwrap();
         let second = sections[1].loudness.as_ref().unwrap();
         assert!((first.integrated_lufs.unwrap() + 20.0).abs() < 0.001);
@@ -716,26 +781,143 @@ mod tests {
         let short = sections[3].loudness.as_ref().unwrap();
         assert_eq!(short.integrated_lufs, None);
         assert_eq!(short.true_peak.as_ref().unwrap().db, -2.0);
-        assert!(parse_frames("t: 0.5 M: invalid FTPK: -2 dBFS").is_err());
-        assert!(parse_frames("no frames").is_err());
-        let nan = parse_frames(
-            "t: 1.499979 TARGET:-23 LUFS M: nan S:-120.7 I:-23.6 LUFS FTPK: -inf dBFS",
-        )
-        .unwrap();
-        assert!(nan[0].momentary.is_nan());
-        for (field, log) in [
-            ("t", "t: nan M: -20 FTPK: -2 dBFS"),
-            ("M", "t: 0.5 M: +inf FTPK: -2 dBFS"),
-            ("FTPK", "t: 0.5 M: -20 FTPK: nan dBFS"),
-        ] {
-            let error = parse_frames(log).err().unwrap();
-            assert!(error.contains(field) && error.contains(log), "{error}");
+        assert!((short.true_peak.as_ref().unwrap().seconds - 3.0).abs() < 1.0e-9);
+        assert!(measure_sections(&mut sections, &[], 3.2).is_err());
+    }
+
+    #[test]
+    fn measures_reference_tone_and_section_loudness() {
+        // Arrange
+        let path = std::env::temp_dir().join(format!(
+            "riffra-measure-tone-{}.wav",
+            riffra_core::new_instance_id()
+        ));
+        let sample_rate = 48_000_u32;
+        let frames = sample_rate as usize * 4;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let value = (f64::from(frame as u32) * 1000.0 * std::f64::consts::TAU
+                / f64::from(sample_rate))
+            .sin() as f32
+                * 0.5;
+            samples.push(value);
+            samples.push(value);
         }
+        write_float_wav(&path, sample_rate, 2, &samples);
+        let ranges = [
+            MeasurementRange {
+                name: Some("First".into()),
+                start_seconds: 0.0,
+                end_seconds: 2.0,
+            },
+            MeasurementRange {
+                name: Some("Second".into()),
+                start_seconds: 2.0,
+                end_seconds: 4.0,
+            },
+        ];
+
+        // Act
+        let measured = measure(&path, &ranges, None).unwrap();
+
+        // Assert
+        assert_eq!(measured.sample_rate, sample_rate);
+        assert!((measured.duration_seconds - 4.0).abs() < 1.0e-9);
+        assert!((measured.sample_peak_dbfs.unwrap() - 20.0 * 0.5_f64.log10()).abs() < 0.0001);
+        let LoudnessReadout::Measured { measurement } = &measured.loudness else {
+            panic!("reference tone loudness must be measured");
+        };
+        assert!((measurement.integrated_lufs + 6.04).abs() < 0.1);
+        assert!((measurement.true_peak_db + 6.02).abs() < 0.1);
+        assert!(measurement.loudness_range_lu.abs() < 0.1);
+        assert!(matches!(
+            measured.section_loudness_state,
+            MeasurementState::Measured
+        ));
+        for section in &measured.sections {
+            let loudness = section.loudness.as_ref().unwrap();
+            assert!((loudness.integrated_lufs.unwrap() + 6.04).abs() < 0.15);
+            let peak = loudness.true_peak.as_ref().unwrap();
+            assert!((peak.db + 6.02).abs() < 0.1);
+            assert!(peak.seconds >= section.start_seconds && peak.seconds < section.end_seconds);
+            let bands = &section.bands;
+            assert!(bands.mid_db.unwrap() > bands.low_db.unwrap());
+            assert!(bands.mid_db.unwrap() > bands.high_db.unwrap());
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn reports_silence_and_rejects_invalid_ranges_or_cancellation() {
+        // Arrange
+        let path = std::env::temp_dir().join(format!(
+            "riffra-measure-silence-{}.wav",
+            riffra_core::new_instance_id()
+        ));
+        write_float_wav(&path, 48_000, 1, &vec![0.0; 48_000]);
+        let bytes = fs::read(&path).unwrap();
+        let ranges = [MeasurementRange {
+            name: Some("Silent".into()),
+            start_seconds: 0.0,
+            end_seconds: 1.0,
+        }];
+
+        // Act
+        let measured = measure(&path, &ranges, None).unwrap();
+
+        // Assert
+        assert_eq!(measured.sample_peak_dbfs, None);
+        let LoudnessReadout::Unavailable { reason } = &measured.loudness else {
+            panic!("silent loudness must be unavailable");
+        };
+        assert!(reason.contains("integrated_lufs"));
+        assert!(matches!(
+            measured.section_loudness_state,
+            MeasurementState::Measured
+        ));
+        let section_loudness = measured.sections[0].loudness.as_ref().unwrap();
+        assert_eq!(section_loudness.integrated_lufs, None);
+        assert!(section_loudness.true_peak.is_none());
+        assert_eq!(
+            [
+                measured.sections[0].bands.low_db,
+                measured.sections[0].bands.mid_db,
+                measured.sections[0].bands.high_db,
+            ],
+            [None; 3]
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        // Act
+        let invalid_ranges_rejected = [
+            (0.0, 1.01),
+            (-0.1, 0.5),
+            (0.5, 0.5),
+            (f64::NAN, 0.5),
+            (0.0, f64::INFINITY),
+        ]
+        .into_iter()
+        .all(|(start, end)| {
+            let range = MeasurementRange {
+                name: None,
+                start_seconds: start,
+                end_seconds: end,
+            };
+            validate_wav(&path, &[range]).is_err()
+        });
+        let cancelled = AtomicBool::new(true);
+        let cancelled_error = measure(&path, &ranges, Some(&cancelled)).unwrap_err();
+
+        // Assert
+        assert!(invalid_ranges_rejected);
+        assert!(cancelled_error.contains("cancelled"));
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
     fn bands_separate_low_and_high_tones_and_preserve_silence() {
         for (frequency, dominant) in [(100.0, 0), (8000.0, 2), (0.0, 0)] {
+            // Arrange
             let mut sections = vec![
                 empty_section(Some("Tone".into()), 0.0, 2.0),
                 empty_section(None, 1.0, 2.0),
@@ -744,6 +926,7 @@ mod tests {
             ];
             let mut meter = BandMeter::new(48000, 2, &sections);
 
+            // Act
             for i in 0..96000 {
                 let value =
                     (f64::from(i) * frequency * std::f64::consts::TAU / 48000.0).sin() * 0.5;
@@ -752,6 +935,7 @@ mod tests {
             }
             meter.finish(&mut sections);
 
+            // Assert
             assert_eq!(
                 serde_json::to_value(&sections[0].bands).unwrap(),
                 serde_json::to_value(&sections[3].bands).unwrap()
