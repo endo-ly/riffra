@@ -3,6 +3,7 @@
 #include <cmath>
 #include <optional>
 
+#include "EngineModes.h"
 #include "contract/SidecarMessages.h"
 #include "plugins/PluginRack.h"
 #include "protocol/AudioProtocol.h"
@@ -12,10 +13,10 @@
 namespace {
 
 constexpr auto kUsage =
-    "Usage: riffra-plugin-scan --scan <vst3-path>\n"
-    "       riffra-plugin-scan --validate-load <vst3-path>\n"
-    "       riffra-plugin-scan --probe-sidechain <vst3-path>\n"
-    "       riffra-plugin-scan --describe-parameters <vst3-path> <request.json>";
+    "Usage: riffra-engine --scan <vst3-path>\n"
+    "       riffra-engine --validate-load <vst3-path>\n"
+    "       riffra-engine --probe-sidechain <vst3-path>\n"
+    "       riffra-engine --describe-parameters <vst3-path> <request.json>";
 
 void writeJson(const juce::var& value) {
     riffra::writeProtocolLine(juce::JSON::toString(value, true).toStdString());
@@ -223,17 +224,17 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
 
 }  // namespace
 
-int main(int argc, char* argv[]) {
-    riffra::ignoreBrokenPipeSignal();
-    if (!riffra::isolateProtocolChannel()) {
+namespace riffra {
+
+int runPluginScanMode(const juce::StringArray& arguments, const bool protocolIsolated) {
+    if (!protocolIsolated) {
         writeJson(makeError({}, "Could not isolate the protocol channel on standard output."));
         return 1;
     }
-    juce::StringArray arguments;
-    for (int index = 1; index < argc; ++index) arguments.add(juce::String::fromUTF8(argv[index]));
+    auto options = arguments;
     std::optional<std::uint32_t> parentPid;
     juce::String optionError;
-    if (!riffra::extractParentPidOption(arguments, parentPid, optionError)) {
+    if (!riffra::extractParentPidOption(options, parentPid, optionError)) {
         writeJson(makeError({}, optionError));
         return 1;
     }
@@ -242,25 +243,19 @@ int main(int argc, char* argv[]) {
         riffra::exitWhenRequestPipeCloses();
     }
     juce::ScopedJuceInitialiser_GUI juceInitialiser;
-    if (arguments.isEmpty()) {
+    const auto mode = options[1];
+    if (mode == "--describe-parameters" && options.size() == 4)
+        return describeParameters(options[2], options[3]);
+    if (options.size() != 3) {
         writeJson(makeError({}, kUsage));
         return 1;
     }
-    const auto mode = arguments[0];
-    if (mode == "--help" || mode == "-h") {
-        writeJson(makeError({}, kUsage));
-        return 0;
-    }
-    if (mode == "--describe-parameters" && arguments.size() == 3)
-        return describeParameters(arguments[1], arguments[2]);
-    if (arguments.size() != 2) {
-        writeJson(makeError({}, kUsage));
-        return 1;
-    }
-    const auto path = arguments[1];
+    const auto path = options[2];
     if (mode == "--scan") return scan(path);
     if (mode == "--validate-load") return validateLoad(path);
     if (mode == "--probe-sidechain") return probeSidechainCapability(path);
     writeJson(makeError({}, kUsage));
     return 1;
 }
+
+}  // namespace riffra

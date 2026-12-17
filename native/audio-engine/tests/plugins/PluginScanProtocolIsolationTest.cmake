@@ -3,20 +3,20 @@
 # appears on standard error.
 #
 # Usage:
-#   cmake -DSCAN=<riffra-plugin-scan> -DBUNDLE=<test vst3>
+#   cmake -DENGINE=<riffra-engine> -DBUNDLE=<test vst3>
 #         -P PluginScanProtocolIsolationTest.cmake
 
-foreach(required SCAN BUNDLE)
+foreach(required ENGINE BUNDLE)
   if(NOT DEFINED ${required})
     message(FATAL_ERROR "${required} is required")
   endif()
 endforeach()
 
-file(TO_CMAKE_PATH "${SCAN}" SCAN)
+file(TO_CMAKE_PATH "${ENGINE}" ENGINE)
 file(TO_CMAKE_PATH "${BUNDLE}" BUNDLE)
 
 execute_process(
-  COMMAND "${SCAN}" --validate-load "${BUNDLE}"
+  COMMAND "${ENGINE}" --validate-load "${BUNDLE}"
   OUTPUT_VARIABLE protocol_stdout
   ERROR_VARIABLE protocol_stderr
   RESULT_VARIABLE result
@@ -24,7 +24,7 @@ execute_process(
 
 if(NOT result EQUAL 0)
   message(FATAL_ERROR
-    "riffra-plugin-scan exited with ${result}\nstdout:\n${protocol_stdout}\nstderr:\n${protocol_stderr}")
+    "riffra-engine --validate-load exited with ${result}\nstdout:\n${protocol_stdout}\nstderr:\n${protocol_stderr}")
 endif()
 
 string(STRIP "${protocol_stdout}" protocol_stdout)
