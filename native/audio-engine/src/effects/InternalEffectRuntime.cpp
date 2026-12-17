@@ -4,7 +4,7 @@
 #include <cmath>
 #include <string_view>
 
-#include "timeline/TimelineTimebase.h"
+#include "plugins/TimelineTimebase.h"
 
 namespace riffra {
 namespace {

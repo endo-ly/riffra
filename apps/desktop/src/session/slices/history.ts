@@ -1,8 +1,4 @@
-import {
-  buildHistoryRows,
-  UNREFLECTED_ROW_ID,
-  type HistoryRow,
-} from '@/features/history/model/revision-rows';
+import { buildHistoryRows, UNREFLECTED_ROW_ID, type HistoryRow } from '@/model/revision-rows';
 import type { AuditionStatus, HistoryDiff, HistoryList, TickRange } from '@/model/generated';
 import type { NativeApi } from '@/native/native-api';
 import type { SessionCommit } from '@/session/commit';

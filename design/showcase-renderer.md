@@ -111,7 +111,7 @@ Desktop がファイル書き出しを経由せず `VisualSnapshot` をインメ
 | 箇所                                  | 内容                                                                                                                                                                                               |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/desktop/src-tauri/src/types.rs` | 既存の `../src/model/generated` への出力に加え、`../../../packages/visual-renderer/src/generated` へ `VisualSnapshot::export_all(&visual_cfg)` を実行する（`with_large_int("number")` を共通適用） |
-| `scripts/gen-barrel.js`               | `apps/desktop/src/model/generated/index.ts` に加え、`packages/visual-renderer/src/generated/index.ts` のバレルファイルも生成する                                                                   |
+| `scripts/gen/types.mjs`               | Rust 定義から TypeScript 型を生成し、`apps/desktop/src/model/generated/index.ts` と `packages/visual-renderer/src/generated/index.ts` のバレルファイルを再構成する                                 |
 
 `VisualSnapshot::export_all` は `VisualSnapshot` が参照する型だけを出力するため、`packages/visual-renderer/src/generated/` には Desktop や Tauri 固有の型は一切混入しない。`npm run gen:types` 1 回で両パッケージの型が常に一致する。
 

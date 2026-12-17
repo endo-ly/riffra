@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HistoryList, RevisionMeta } from '@/model/generated';
-import { buildRevisionRows } from '@/features/history/model/revision-rows';
+import { buildRevisionRows } from '@/model/revision-rows';
 
 function meta(number: number, origin: RevisionMeta['origin']): RevisionMeta {
   return {

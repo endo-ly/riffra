@@ -18,44 +18,41 @@
 - `packages/visual-renderer/` — Showcase と動画書き出しで共有する描画クエリ・テーマ
 - `native/audio-engine/` — 実時間音声・オフラインレンダー・VST3 スキャンを担う C++/JUCE 実装
 - `contracts/` — Rust・TypeScript・C++ 間の IPC・実行グラフ・スキーマ契約とコード生成
-- `scripts/` — CI チェック（`check-crate-deps.mjs` 等）、型・契約生成、開発・リリース補助
+- `scripts/` — `lib/`（共通実行）、`gen/`（型・契約生成）、`verify/`（検証）、`dev/`・`release/`（開発・リリース補助）
 - `docs/` — 確定した全体仕様（`architecture.md` 起点）。`design/` — 領域別の設計メモ
-- Rust のクレート層は `riffra-core` / `riffra-control` を最下層とし、`riffra-runtime` が composition root。許可依存の正本は `scripts/check-crate-deps.mjs`
-- フロントエンドは `app` → `features` → `session` → `native` → `model` の片方向依存で、`shared` は `model` のみに依存する
+- Rust のクレート層は `riffra-core` / `riffra-control` を最下層とし、`riffra-runtime` が composition root。許可依存の正本は `scripts/verify/crate-deps.mjs`
+- フロントエンドは `app` → `features` → `session` → `native` → `model` の片方向依存で、`shared` は `model`・`styles` のみ、`model` は葉に依存する。層制約は `eslint.config.js` の `no-restricted-imports` で強制し、CI の `npm run verify:fast` / `npm run verify:node` で検証する
+- C++ 音声エンジンは 5 層（L0 `contract`・`concurrency`・`automation`、L1 `protocol`・`recording`、L2 `effects`・`plugins`・`instruments`・`rig`・`preview`、L3 `timeline`・`pipeline`・`render`・`device`、L4 `app`）の自層以下へのみ `#include` できる。層制約は `scripts/verify/cpp-deps.mjs` で強制し、CI の `npm run verify:fast` / `npm run verify:cpp` で検証する
 - 詳細は `docs/architecture.md`を参照する
 
 ### 開発・検証コマンド
 
-検証対象が明確な場合は、対象ファイルまたは対象crateを指定して範囲を絞る。
+変更を仕上げる際は領域別の `npm run verify:*` を実行し、最後に `npm run verify` で全領域を通す。作業中の反復では対象ファイル・対象 crate に絞った個別コマンドを使う。
 
+- 検証（仕上げ）
+  - `npm run verify:fast`（format:check / lint / knip / typecheck / cargo fmt / crate 依存 / cargo machete）
+  - `npm run verify:node`（format:check / lint / knip / typecheck / test / build。build を省く場合は `-- --no-build`）
+  - `npm run verify:rust`（cargo fmt / crate 依存 / cargo machete / `riffra-desktop` を除く workspace の clippy・test）
+  - `npm run verify:tauri`（Tauri の clippy・test / 生成型の整合確認）
+  - `npm run verify:contracts`（契約スキーマ / C++ コーデックの整合確認）
+  - `npm run verify:cpp`（clang-format 確認 + C++ ビルド + CTest）
+  - `npm run verify:cpp -- --format-only`（clang-format のみ・全ファイル）
+  - `npm run verify:cpp -- --format-only --base <sha>`（clang-format のみ・PR 差分）
+  - `npm run verify`（contracts → rust → tauri → node。C++ は `verify:cpp` で個別に実行する）
+- 生成
+  - `npm run gen:types`（Rust 定義から TypeScript 型と両パッケージの barrel を生成。フィクスチャ更新は `RIFFRA_UPDATE_CONTRACT_FIXTURES=1`、内蔵エフェクトカタログ更新は `RIFFRA_UPDATE_INTERNAL_EFFECT_CATALOG=1` を指定して実行）
+  - `npm run gen:contracts`（Rust 契約型からスキーマと C++ コーデックを生成）
 - Desktop / Runtime
   - `npm run dev:tauri`（不足・古いruntimeを準備してTauriを起動）
   - `npm run ensure:desktop-runtime`（Desktop用sidecarとresourceを準備）
-  - `npm run gen:types` / `npm run check:contracts`（Rust定義からTS型・契約を生成・検証。フィクスチャ更新は `RIFFRA_UPDATE_CONTRACT_FIXTURES=1`、内蔵エフェクトカタログ更新は `RIFFRA_UPDATE_INTERNAL_EFFECT_CATALOG=1`）
 - CLI / MCP
   - `cargo run -p riffra-cli -- --data-root ./riffra-data serve`
   - `cargo run -p riffra-mcp -- --host <instance-id>`
   - リポジトリからCLI・Headless Hostを起動する場合、resourceには `RIFFRA_BUILTIN_INSTRUMENTS_ROOT` / `RIFFRA_SHOWCASE_RESOURCES_ROOT` を指定する
-- TypeScript / Frontend
-  - 個別テスト: `npm run test -- src/<test-file>`（パスは`apps/desktop`基準）
-  - `npm run typecheck --workspace @riffra/desktop`
-  - `npm run build --workspace @riffra/desktop`
-  - `npx eslint <changed TypeScript files>`
-  - `npx prettier --check <changed TypeScript, CSS, JSON, or Markdown files>`
-- Rust
-  - `cargo fmt --manifest-path Cargo.toml --all --check`
-  - `cargo clippy --manifest-path Cargo.toml -p <crate> --all-targets -- -D warnings`
-  - `cargo test --manifest-path Cargo.toml -p <crate>`
-  - Workspace-wide changes require `cargo clippy --manifest-path Cargo.toml --workspace --all-targets -- -D warnings` and `cargo test --manifest-path Cargo.toml --workspace`.
-- C++ / Native audio engine
-  - CMakeのconfigure、build、CTest、sidecarのinstallをまとめて実行:
-    - Windows: `.\native\audio-engine\build.ps1 -Configuration Debug`
-    - macOS / Linux: `./native/audio-engine/build.sh Debug`
-  - 個別に検証:
-    - `cmake -S native/audio-engine -B native/audio-engine/build`
-    - `cmake --build native/audio-engine/build --config Debug --parallel`
-    - `ctest --test-dir native/audio-engine/build -C Debug --output-on-failure`
-    - `clang-format --style=file -i <changed C++ files>`
+- 作業中の高速反復
+  - TypeScript / Frontend: 個別テスト `npm run test -- src/<test-file>`（パスは`apps/desktop`基準）、`npm run typecheck --workspace @riffra/desktop`、`npm run build --workspace @riffra/desktop`、`npx eslint <changed TypeScript files>`、`npx prettier --check <changed TypeScript, CSS, JSON, or Markdown files>`
+  - Rust: `cargo fmt --manifest-path Cargo.toml --all --check`、`cargo clippy --manifest-path Cargo.toml -p <crate> --all-targets -- -D warnings`、`cargo test --manifest-path Cargo.toml -p <crate>`
+  - C++ / Native audio engine: CMake の configure・build・CTest・sidecar の install をまとめて実行する場合は Windows `.\native\audio-engine\build.ps1 -Configuration Debug` / macOS・Linux `./native/audio-engine/build.sh Debug`。個別には `cmake -S native/audio-engine -B native/audio-engine/build`、`cmake --build native/audio-engine/build --config Debug --parallel`、`ctest --test-dir native/audio-engine/build -C Debug --output-on-failure`、`clang-format --style=file -i <changed C++ files>`
 
 ### Rust /C++ の境界ルール
 

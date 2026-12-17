@@ -48,24 +48,33 @@ jobs:
             rust:
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'package.json'
               - 'crates/**'
               - 'apps/cli/**'
               - 'apps/mcp/**'
-              - 'scripts/check-crate-deps.mjs'
+              - 'scripts/lib/**'
+              - 'scripts/verify/**'
               - '.github/workflows/ci.yml'
             tauri:
               - 'Cargo.toml'
               - 'Cargo.lock'
-              - 'crates/riffra-api/**'
-              - 'crates/riffra-control/**'
-              - 'crates/riffra-core/**'
-              - 'crates/riffra-engine/**'
-              - 'crates/riffra-runtime/**'
+              - 'package.json'
+              - 'crates/**'
               - 'apps/desktop/src-tauri/**'
+              - 'scripts/lib/**'
+              - 'scripts/gen/types.mjs'
+              - 'scripts/verify/**'
               - '.github/workflows/ci.yml'
             native-cpp:
               - 'native/audio-engine/**'
               - 'contracts/**'
+              - 'package.json'
+              - 'crates/riffra-engine/src/execution/schema.rs'
+              - 'crates/riffra-engine/src/execution/contract.rs'
+              - 'crates/riffra-engine/src/audio/wire/**'
+              - 'scripts/lib/**'
+              - 'scripts/gen/contracts.mjs'
+              - 'scripts/verify/**'
               - '.github/workflows/ci.yml'
             native-windows:
               - 'native/audio-engine/**'
@@ -97,14 +106,12 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - run: npm run format:check
-      - run: npm run lint
-      - run: npm run knip
-      - run: npm run typecheck
-      - run: npm run test
-      - name: Build the production bundle
+      - name: Verify Node (PR)
+        if: github.event_name == 'pull_request'
+        run: npm run verify:node -- --no-build
+      - name: Verify Node
         if: github.event_name != 'pull_request'
-        run: npm run build
+        run: npm run verify:node
 
   rust:
     name: Rust host crates
@@ -122,12 +129,11 @@ jobs:
         with:
           node-version: 24
 
+      - uses: taiki-e/install-action@cargo-machete
+
       - uses: Swatinem/rust-cache@v2
 
-      - run: cargo fmt --manifest-path Cargo.toml --all --check
-      - run: node scripts/check-crate-deps.mjs
-      - run: cargo clippy --manifest-path Cargo.toml --workspace --exclude riffra-desktop --all-targets -- -D warnings
-      - run: cargo test --manifest-path Cargo.toml --workspace --exclude riffra-desktop
+      - run: npm run verify:rust
 
   rust-tauri:
     name: Rust Tauri
@@ -141,19 +147,13 @@ jobs:
         with:
           components: clippy
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       - uses: Swatinem/rust-cache@v2
 
-      # Tauri's build script validates bundle inputs even for lint and tests.
-      # Packaging and sidecar execution are covered by the native jobs, so
-      # code-only validation uses an empty bundle configuration.
-      - name: Check Rust Tauri code
-        env:
-          TAURI_CONFIG: '{"bundle":{"externalBin":[],"resources":[]}}'
-        run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
-      - name: Test Rust Tauri code
-        env:
-          TAURI_CONFIG: '{"bundle":{"externalBin":[],"resources":[]}}'
-        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - run: npm run verify:tauri
 
   native-linux:
     name: Native audio engine (Linux)
@@ -214,32 +214,20 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-native-cargo-
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
       - name: Check generated contract codecs
-        run: python3 contracts/codegen/generate_cpp.py --check
+        run: npm run verify:contracts
+
+      - name: Check clang-format (PR)
+        if: github.event_name == 'pull_request'
+        run: npm run verify:cpp -- --format-only --base ${{ github.event.pull_request.base.sha }}
 
       - name: Check clang-format
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == 'pull_request' ]]; then
-            changed_files=$(git diff --name-only --diff-filter=ACMR \
-              "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" \
-              -- native/audio-engine)
-          else
-            changed_files=$(git ls-files native/audio-engine)
-          fi
-          files=()
-          while IFS= read -r file; do
-            if [[ "$file" =~ \.(c|cc|cpp|cxx|h|hh|hpp|hxx|mm|m)$ ]]; then
-              files+=("$file")
-            fi
-          done <<< "$changed_files"
-          if (( ${#files[@]} == 0 )); then
-            echo 'No changed C++ source files to check.'
-            exit 0
-          fi
-          printf 'Checking clang-format for %d changed C/C++ files.\n' "${#files[@]}"
-          clang-format --style=file --dry-run --Werror "${files[@]}"
+        if: github.event_name != 'pull_request'
+        run: npm run verify:cpp -- --format-only
 
       # ThreadSanitizer cannot map its shadow memory with the runner's default
       # address-space randomization. Clang's runtime also intercepts the

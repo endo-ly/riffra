@@ -18,7 +18,6 @@
 #include "PreparedTimeline.h"
 #include "RealtimeCommand.h"
 #include "RealtimeFrame.h"
-#include "TimelineTimebase.h"
 #include "TrackProcessingPool.h"
 #include "TrackRuntime.h"
 #include "automation/AutomationRuntime.h"
@@ -33,6 +32,7 @@
 #include "instruments/SonalloyInstrumentRuntime.h"
 #include "plugins/PluginChain.h"
 #include "plugins/PluginThreadDispatch.h"
+#include "plugins/TimelineTimebase.h"
 #include "recording/ArrangementCaptureSink.h"
 #include "recording/RecordingCaptureRuntime.h"
 

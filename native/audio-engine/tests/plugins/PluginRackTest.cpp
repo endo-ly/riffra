@@ -4,8 +4,8 @@
 #include <cmath>
 #include <functional>
 
+#include "plugins/TimelineTimebase.h"
 #include "support/TestAudioProcessor.h"
-#include "timeline/TimelineTimebase.h"
 
 namespace riffra {
 namespace {

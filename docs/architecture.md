@@ -150,7 +150,21 @@ flowchart TD
 | `model`    | Rust から生成した型と純粋な計算関数(React・Tauri 非依存)              |
 | `shared`   | ドメイン非依存の共通 UI 部品・汎用 hook・定数                         |
 
-依存方向は `app` → `features` → `session` → `native` → `model` の一方向とし、`shared` は `model` だけに依存する。
+依存方向は `app` → `features` → `session` → `native` → `model` の一方向とし、`shared` は `model` と `styles` にのみ依存する。`styles` は `app`・`features`・`shared` から参照できる。この層制約は `eslint.config.js` の `no-restricted-imports` で強制され、CI の `npm run verify:fast` / `npm run verify:node` で検証する。
+
+### 3.4 C++ 音声エンジンの層
+
+`native/audio-engine/src/` は 5 層に分け、自層以下のディレクトリへのみ `#include "..."` できる。
+
+| 層  | ディレクトリ                                          |
+| --- | ----------------------------------------------------- |
+| L0  | `contract`、`concurrency`、`automation`               |
+| L1  | `protocol`、`recording`                               |
+| L2  | `effects`、`plugins`、`instruments`、`rig`、`preview` |
+| L3  | `timeline`、`pipeline`、`render`、`device`            |
+| L4  | `app`                                                 |
+
+この層制約は `scripts/verify/cpp-deps.mjs` で強制され、CI の `npm run verify:fast` と `npm run verify:cpp` で検証する。
 
 ---
 
