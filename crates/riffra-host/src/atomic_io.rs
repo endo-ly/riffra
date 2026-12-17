@@ -58,7 +58,30 @@ pub fn write_atomic(path: &Path, payload: &[u8]) -> io::Result<()> {
 ///
 /// Returns the operating system error when the replacement fails.
 pub fn replace_file(temporary: &Path, destination: &Path) -> io::Result<()> {
-    fs::rename(temporary, destination)
+    #[cfg(not(windows))]
+    {
+        fs::rename(temporary, destination)
+    }
+    #[cfg(windows)]
+    {
+        const RETRY_DELAYS_MS: [u64; 5] = [5, 10, 20, 40, 80];
+        let mut attempt = 0;
+        loop {
+            match fs::rename(temporary, destination) {
+                Ok(()) => return Ok(()),
+                Err(error) if replace_is_retryable(&error) && attempt < RETRY_DELAYS_MS.len() => {
+                    std::thread::sleep(std::time::Duration::from_millis(RETRY_DELAYS_MS[attempt]));
+                    attempt += 1;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn replace_is_retryable(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(32)
 }
 
 /// Starts building a [`Command`] for a bundled sidecar process.
@@ -125,4 +148,27 @@ pub fn rename_without_replace(_source: &Path, _destination: &Path) -> io::Result
         io::ErrorKind::Unsupported,
         "atomic no-replace file finalization is unavailable on this platform",
     ))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replace_retries_only_permission_and_sharing_violations() {
+        // Arrange
+        let permission_denied = io::Error::new(io::ErrorKind::PermissionDenied, "denied");
+        let sharing_violation = io::Error::from_raw_os_error(32);
+        let missing = io::Error::from_raw_os_error(2);
+
+        // Act
+        let retries_permission = replace_is_retryable(&permission_denied);
+        let retries_sharing = replace_is_retryable(&sharing_violation);
+        let retries_missing = replace_is_retryable(&missing);
+
+        // Assert
+        assert!(retries_permission);
+        assert!(retries_sharing);
+        assert!(!retries_missing);
+    }
 }

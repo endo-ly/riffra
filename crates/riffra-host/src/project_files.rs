@@ -20,10 +20,14 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 const STORAGE_HEADROOM_BYTES: u64 = 64 * 1024;
+const STORAGE_CAPACITY_CACHE_TTL: Duration = Duration::from_secs(5);
+const STORAGE_CAPACITY_CACHE_MIN_BYTES: u64 = 1024 * 1024 * 1024;
 static PROJECT_SAVE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static STORAGE_CAPACITY_CACHE: OnceLock<Mutex<Option<CapacityMeasurement>>> = OnceLock::new();
 
 /// Error returned when a Project cannot be loaded safely.
 #[derive(Debug)]
@@ -521,9 +525,15 @@ fn session_ids(session: &CreativeSession) -> Vec<String> {
         .collect()
 }
 
+struct CapacityMeasurement {
+    directory: PathBuf,
+    available: u64,
+    measured_at: Instant,
+}
+
 fn ensure_storage_capacity(directory: &Path, payload_bytes: u64) -> io::Result<()> {
     let required_bytes = payload_bytes.saturating_add(STORAGE_HEADROOM_BYTES);
-    let Some(available) = available_space(directory)? else {
+    let Some(available) = cached_available_space(directory)? else {
         return Ok(());
     };
     if available < required_bytes {
@@ -535,6 +545,48 @@ fn ensure_storage_capacity(directory: &Path, payload_bytes: u64) -> io::Result<(
         ));
     }
     Ok(())
+}
+
+fn capacity_measurement_is_fresh(
+    measured_directory: &Path,
+    directory: &Path,
+    available: u64,
+    elapsed: Duration,
+) -> bool {
+    measured_directory == directory
+        && available >= STORAGE_CAPACITY_CACHE_MIN_BYTES
+        && elapsed < STORAGE_CAPACITY_CACHE_TTL
+}
+
+fn cached_available_space(directory: &Path) -> io::Result<Option<u64>> {
+    let cache = STORAGE_CAPACITY_CACHE.get_or_init(|| Mutex::new(None));
+    {
+        let guard = cache.lock().map_err(|error| {
+            io::Error::other(format!("storage capacity cache lock poisoned: {error}"))
+        })?;
+        if let Some(measurement) = guard.as_ref()
+            && capacity_measurement_is_fresh(
+                &measurement.directory,
+                directory,
+                measurement.available,
+                Instant::now().saturating_duration_since(measurement.measured_at),
+            )
+        {
+            return Ok(Some(measurement.available));
+        }
+    }
+    let Some(available) = available_space(directory)? else {
+        return Ok(None);
+    };
+    let mut guard = cache.lock().map_err(|error| {
+        io::Error::other(format!("storage capacity cache lock poisoned: {error}"))
+    })?;
+    *guard = Some(CapacityMeasurement {
+        directory: directory.to_path_buf(),
+        available,
+        measured_at: Instant::now(),
+    });
+    Ok(Some(available))
 }
 
 #[cfg(windows)]
@@ -554,7 +606,26 @@ fn available_space(directory: &Path) -> io::Result<Option<u64>> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+fn available_space(directory: &Path) -> io::Result<Option<u64>> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+    let path = CString::new(directory.as_os_str().as_bytes()).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path contains a null character",
+        )
+    })?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let stats = unsafe { stats.assume_init() };
+    let available = (stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64);
+    Ok(Some(available))
+}
+
+#[cfg(not(any(windows, unix)))]
 fn available_space(_directory: &Path) -> io::Result<Option<u64>> {
     Ok(None)
 }
@@ -889,5 +960,37 @@ mod tests {
         assert_eq!(loaded.work.loop_range.end_tick, TimelineTick(7));
         assert_eq!(loaded.work.markers[0].tick, 7);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_a_plentiful_capacity_measurement_for_the_same_directory_is_reused() {
+        // Arrange
+        let directory = Path::new("project-a");
+        let other = Path::new("project-b");
+        let plentiful = STORAGE_CAPACITY_CACHE_MIN_BYTES;
+
+        // Act
+        let fresh = capacity_measurement_is_fresh(
+            directory,
+            directory,
+            plentiful,
+            Duration::from_millis(4_999),
+        );
+        let expired = capacity_measurement_is_fresh(
+            directory,
+            directory,
+            plentiful,
+            STORAGE_CAPACITY_CACHE_TTL,
+        );
+        let scarce =
+            capacity_measurement_is_fresh(directory, directory, plentiful - 1, Duration::ZERO);
+        let other_directory =
+            capacity_measurement_is_fresh(directory, other, plentiful, Duration::ZERO);
+
+        // Assert
+        assert!(fresh);
+        assert!(!expired);
+        assert!(!scarce);
+        assert!(!other_directory);
     }
 }
