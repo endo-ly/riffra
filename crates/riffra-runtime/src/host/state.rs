@@ -21,6 +21,7 @@ pub(crate) struct HostState {
     pub(super) score_sync: Mutex<riffra_api::output::ScoreSyncStatus>,
     pub(super) score_watch_handle: Mutex<Option<super::score_watch::ScoreWatchHandle>>,
     pub(super) lease: Mutex<Option<DataRootLease>>,
+    pub(super) audition_cache_cleanup: Mutex<Option<render::AuditionCacheCleanup>>,
     pub(super) identity: HostIdentity,
     pub(crate) data_root: PathBuf,
     pub(crate) project: riffra_host::open_project::ProjectCell,
@@ -121,6 +122,14 @@ impl HostState {
         self.owner_weak.upgrade()
     }
 
+    /// Takes ownership of the Data Root lease for the Host lifetime.
+    pub(super) fn adopt_data_root_lease(&self, lease: DataRootLease) {
+        *self
+            .lease
+            .lock()
+            .expect("Host data root lease lock was poisoned") = Some(lease);
+    }
+
     /// Releases the Data Root lease so another Host can open the root even
     /// while background owners still hold a state reference.
     pub(super) fn release_data_root_lease(&self) {
@@ -204,6 +213,7 @@ mod tests {
             Arc::new_cyclic(|owner| Self {
                 owner_weak: owner.clone(),
                 lease: Mutex::new(Some(lease)),
+                audition_cache_cleanup: Mutex::new(None),
                 score_sync: Mutex::new(initial_score_sync(
                     &crate::test_support::app_core("", session.clone(), 0).canonical_state(),
                 )),

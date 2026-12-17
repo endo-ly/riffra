@@ -55,6 +55,29 @@ impl HostLifecycle {
     }
 }
 
+struct AudioStartupGuard {
+    audio: Arc<AudioSupervisor>,
+    armed: bool,
+}
+
+impl AudioStartupGuard {
+    fn new(audio: Arc<AudioSupervisor>) -> Self {
+        Self { audio, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for AudioStartupGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.audio.force_shutdown();
+        }
+    }
+}
+
 impl DawHost {
     /// Opens a live Host, acquires its Data Root lease, and publishes Host
     /// control after canonical state is ready.
@@ -69,21 +92,10 @@ impl DawHost {
                 HostError::DataRoot(error.to_string())
             }
         })?;
-        crate::render::clear_audition_cache(&config.data_root);
-        let library_db =
-            riffra_host::LibraryDb::open(&config.data_root).map_err(HostError::State)?;
-        let project_store = ProjectStore::new(library_db.clone());
-        let built_in_instruments = riffra_catalog::instrument::BuiltInInstrumentCatalog::load(
-            &config.built_in_instruments_root,
-        )
-        .map_err(HostError::State)?;
-        let initialized = project_store
-            .initialize()
-            .map_err(|error| HostError::Session(error.to_string()))?;
         let preferences = load_or_default(&config.data_root).map_err(HostError::State)?;
         let event_hub = HostEventHub::new(events);
         let events: SharedHostEventSink = event_hub.clone();
-        let audio = if config.safe_mode {
+        let audio = Arc::new(if config.safe_mode {
             AudioSupervisor::offline_with_events(
                 "Safe Mode is active; native audio, MIDI, and external plugins remain isolated",
                 Arc::clone(&events),
@@ -97,8 +109,29 @@ impl DawHost {
                     &config.data_root,
                 )),
             )
-        };
-        let audio = Arc::new(audio);
+        });
+        let mut audio_startup = AudioStartupGuard::new(Arc::clone(&audio));
+        let audition_cache_cleanup = crate::render::clear_audition_cache(&config.data_root);
+        let library_db =
+            riffra_host::LibraryDb::open(&config.data_root).map_err(HostError::State)?;
+        let project_store = ProjectStore::new(library_db.clone());
+        let (built_in_instruments, initialized) = std::thread::scope(|scope| {
+            let catalog = scope.spawn(|| {
+                riffra_catalog::instrument::BuiltInInstrumentCatalog::load(
+                    &config.built_in_instruments_root,
+                )
+            });
+            let initialized = scope.spawn(|| project_store.initialize());
+            (catalog.join(), initialized.join())
+        });
+        let built_in_instruments = built_in_instruments
+            .map_err(|_| {
+                HostError::State("built-in instrument catalog initialization panicked".into())
+            })?
+            .map_err(HostError::State)?;
+        let initialized = initialized
+            .map_err(|_| HostError::Session("project initialization panicked".into()))?
+            .map_err(|error| HostError::Session(error.to_string()))?;
         let runtime_events = Arc::clone(&events);
         let projection_audio = Arc::clone(&audio);
         let runtime = match RuntimeReconciler::with_status_listener(
@@ -113,10 +146,7 @@ impl DawHost {
             }),
         ) {
             Ok(runtime) => Arc::new(runtime),
-            Err(error) => {
-                audio.force_shutdown();
-                return Err(HostError::State(error.to_string()));
-            }
+            Err(error) => return Err(HostError::State(error.to_string())),
         };
         let project = riffra_host::open_project::ProjectCell::new(
             riffra_host::open_project::OpenProject::initialized(initialized),
@@ -125,7 +155,8 @@ impl DawHost {
             owner_weak: owner.clone(),
             score_sync: Mutex::new(super::state::initial_score_sync(&project.read().canonical)),
             score_watch_handle: Mutex::new(None),
-            lease: Mutex::new(Some(lease)),
+            lease: Mutex::new(None),
+            audition_cache_cleanup: Mutex::new(None),
             identity: identity.clone(),
             data_root: config.data_root.clone(),
             project,
@@ -152,7 +183,6 @@ impl DawHost {
             audition_rebuild: std::sync::atomic::AtomicU64::new(0),
         });
         if let Err(error) = audio.set_restart_preferences(preferences) {
-            audio.force_shutdown();
             return Err(HostError::State(error.to_string()));
         }
         let host_for_restart = Arc::downgrade(&state);
@@ -170,7 +200,6 @@ impl DawHost {
                 }
             }))
         {
-            audio.force_shutdown();
             return Err(HostError::State(error.to_string()));
         }
         if let Ok(canonical) = state.canonical() {
@@ -194,12 +223,17 @@ impl DawHost {
             Ok(control) => control,
             Err(error) => {
                 plugin_persistence.shutdown(false);
-                audio.force_shutdown();
                 return Err(HostError::Control(error));
             }
         };
         let startup = queue_runtime_startup(Arc::clone(&state), config.safe_mode);
         let score_watch = super::score_watch::ScoreWatcher::start(&state);
+        state.adopt_data_root_lease(lease);
+        *state
+            .audition_cache_cleanup
+            .lock()
+            .expect("Host audition cache cleanup lock was poisoned") = Some(audition_cache_cleanup);
+        audio_startup.disarm();
         Ok(Self {
             state,
             identity,
@@ -269,6 +303,11 @@ impl DawHost {
         }
         if let Err(error) = self.state.library_db.checkpoint_truncate() {
             tracing::warn!(%error, "library database checkpoint could not be completed during shutdown");
+        }
+        if let Ok(mut cleanup) = self.state.audition_cache_cleanup.lock()
+            && let Some(cleanup) = cleanup.take()
+        {
+            cleanup.join();
         }
         if completed {
             self.state.release_data_root_lease();
@@ -421,6 +460,53 @@ mod tests {
         assert!(matches!(second, Err(HostError::DataRootInUse)));
         owner.shutdown();
         drop(owner);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn a_failed_open_releases_the_data_root_lease() {
+        // Arrange
+        let data_root = std::env::temp_dir().join(format!(
+            "riffra-runtime-failed-open-{}-{}",
+            std::process::id(),
+            new_instance_id()
+        ));
+        let binaries = RuntimeBinaries::new(
+            data_root.join("missing-riffra-audio"),
+            data_root.join("missing-riffra-plugin-scan"),
+            data_root.join("missing-riffra-render"),
+            data_root.join("missing-sonalloy"),
+        );
+
+        // Act
+        let failed = DawHost::open(
+            HostConfig {
+                data_root: data_root.clone(),
+                showcase_resources_root: data_root.clone(),
+                built_in_instruments_root: data_root.join("missing-instruments"),
+                safe_mode: false,
+                binaries: binaries.clone(),
+            },
+            Arc::new(crate::NoopHostEventSink),
+        );
+
+        // Assert
+        assert!(matches!(failed, Err(HostError::State(_))));
+        let host = DawHost::open(
+            HostConfig {
+                data_root: data_root.clone(),
+                showcase_resources_root: data_root.clone(),
+                built_in_instruments_root: crate::test_support::prepare_built_in_resource_root(
+                    &data_root,
+                ),
+                safe_mode: false,
+                binaries,
+            },
+            Arc::new(crate::NoopHostEventSink),
+        )
+        .expect("the failed open must release the Data Root lease");
+        host.shutdown();
+        drop(host);
         let _ = std::fs::remove_dir_all(data_root);
     }
 

@@ -22,8 +22,8 @@ mod sections;
 mod worker;
 
 pub(crate) use audition::{
-    AuditionRenderContext, audition_output_path, clear_audition_cache, remove_audition_cache,
-    render_audition,
+    AuditionCacheCleanup, AuditionRenderContext, audition_output_path, clear_audition_cache,
+    remove_audition_cache, render_audition,
 };
 pub(crate) use history::resolve_levels_render;
 pub(crate) use history::{delete_render, export_render, list_renders, resolve_measurement_sources};

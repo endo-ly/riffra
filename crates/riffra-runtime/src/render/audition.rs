@@ -28,6 +28,10 @@ const AUDITION_CACHE_LIMIT: usize = 8;
 /// Prefix of the hidden file a render fills before the cache file is published.
 const STAGING_PREFIX: &str = ".riffra-audition-";
 
+const AUDITION_CACHE_DIRECTORY: &str = "audition";
+
+const RETIRED_CACHE_PREFIX: &str = ".riffra-audition-retired-";
+
 /// The inputs of one rendered audition.
 pub(crate) struct AuditionRenderContext<'a> {
     pub(crate) library_db: LibraryDb,
@@ -195,7 +199,7 @@ pub(crate) fn audition_output_path(
         .collect::<String>();
     Ok(data_root
         .join("cache")
-        .join("audition")
+        .join(AUDITION_CACHE_DIRECTORY)
         .join(project_id)
         .join(format!(
             "{revision}-{}-{}-{work_hash}.wav",
@@ -235,12 +239,109 @@ fn baked_work(work: &WorkState) -> WorkState {
 
 /// Drops the rendered auditions of a Project that is closing.
 pub(crate) fn remove_audition_cache(data_root: &Path, project_id: &str) {
-    remove_directory(&data_root.join("cache").join("audition").join(project_id));
+    remove_directory(
+        &data_root
+            .join("cache")
+            .join(AUDITION_CACHE_DIRECTORY)
+            .join(project_id),
+    );
 }
 
 /// Empties the audition cache of a Host that is starting.
-pub(crate) fn clear_audition_cache(data_root: &Path) {
-    remove_directory(&data_root.join("cache").join("audition"));
+pub(crate) fn clear_audition_cache(data_root: &Path) -> AuditionCacheCleanup {
+    let cache_root = data_root.join("cache");
+    let mut directories = retired_audition_directories(&cache_root);
+    let current = cache_root.join(AUDITION_CACHE_DIRECTORY);
+    let retired = cache_root.join(format!(
+        "{RETIRED_CACHE_PREFIX}{}",
+        riffra_core::new_instance_id()
+    ));
+    match fs::rename(&current, &retired) {
+        Ok(()) => directories.push(retired),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                path = %current.display(),
+                "audition cache could not be moved aside"
+            );
+        }
+    }
+    if directories.is_empty() {
+        return AuditionCacheCleanup { worker: None };
+    }
+    let worker = std::thread::Builder::new()
+        .name("riffra-audition-cache-cleanup".into())
+        .spawn(move || {
+            for directory in directories {
+                remove_directory(&directory);
+            }
+        })
+        .map_err(|error| tracing::warn!(%error, "audition cache cleanup thread could not start"))
+        .ok();
+    AuditionCacheCleanup { worker }
+}
+
+/// Background deletion of audition caches moved aside at Host startup.
+pub(crate) struct AuditionCacheCleanup {
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl AuditionCacheCleanup {
+    /// Waits for the background deletion to finish.
+    pub(crate) fn join(mut self) {
+        self.join_worker();
+    }
+
+    fn join_worker(&mut self) {
+        if let Some(worker) = self.worker.take()
+            && worker.join().is_err()
+        {
+            tracing::warn!("audition cache cleanup thread panicked");
+        }
+    }
+}
+
+impl Drop for AuditionCacheCleanup {
+    fn drop(&mut self) {
+        self.join_worker();
+    }
+}
+
+fn retired_audition_directories(cache_root: &Path) -> Vec<PathBuf> {
+    let entries = match fs::read_dir(cache_root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                path = %cache_root.display(),
+                "audition cache directory could not be read"
+            );
+            return Vec::new();
+        }
+    };
+    entries
+        .filter_map(|entry| match entry {
+            Ok(entry)
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(RETIRED_CACHE_PREFIX) =>
+            {
+                Some(entry.path())
+            }
+            Ok(_) => None,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    path = %cache_root.display(),
+                    "audition cache entry could not be read"
+                );
+                None
+            }
+        })
+        .collect()
 }
 
 /// Keeps the newest [`AUDITION_CACHE_LIMIT`] files of one Project's cache folder.
@@ -401,6 +502,33 @@ mod tests {
         assert_eq!(
             file_names(output.parent().unwrap()),
             vec![output.file_name().unwrap().to_string_lossy()]
+        );
+    }
+
+    #[test]
+    fn clearing_the_audition_cache_retires_the_old_cache_and_previous_leftovers() {
+        // Arrange
+        let root = TempRoot::new();
+        let cache_root = root.0.join("cache");
+        let cache_directory = cache_root.join(AUDITION_CACHE_DIRECTORY);
+        fs::create_dir_all(cache_directory.join("project-1")).unwrap();
+        fs::write(cache_directory.join("project-1").join("old.wav"), b"old").unwrap();
+        let leftover = cache_root.join(format!("{RETIRED_CACHE_PREFIX}leftover"));
+        fs::create_dir_all(&leftover).unwrap();
+        fs::write(leftover.join("old.wav"), b"old").unwrap();
+
+        // Act
+        let cleanup = clear_audition_cache(&root.0);
+        fs::create_dir_all(&cache_directory).unwrap();
+        fs::write(cache_directory.join("new.wav"), b"new").unwrap();
+        cleanup.join();
+
+        // Assert
+        assert!(!leftover.exists());
+        assert_eq!(fs::read(cache_directory.join("new.wav")).unwrap(), b"new");
+        assert_eq!(
+            file_names(&cache_root),
+            vec![AUDITION_CACHE_DIRECTORY.to_owned()]
         );
     }
 
