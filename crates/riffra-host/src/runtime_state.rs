@@ -178,6 +178,19 @@ pub fn incoming_dir(data_root: &Path, pid: u32) -> PathBuf {
         .join(pid.to_string())
 }
 
+/// Returns the SHA-256 of the decoded raw bytes of canonical Base64 plugin state,
+/// memoized by the identity of the shared state value.
+///
+/// # Errors
+///
+/// Returns an error when the state is not valid Base64 or the hash cache lock
+/// was poisoned.
+pub fn plugin_state_hash(state_data: &Arc<str>) -> io::Result<String> {
+    hash_cache().memoized_hash(state_data, |encoded| {
+        Ok(sha256_hex(&decode_state_data(encoded)?))
+    })
+}
+
 /// Materializes one canonical Base64 plugin state as a raw-binary file under
 /// `<data_root>/runtime-state/blobs/` and returns its path.
 ///
@@ -189,9 +202,7 @@ pub fn incoming_dir(data_root: &Path, pid: u32) -> PathBuf {
 /// Returns an error when the state is not valid Base64 or the file cannot be
 /// written or refreshed.
 pub fn materialize_plugin_state(data_root: &Path, state_data: &Arc<str>) -> io::Result<PathBuf> {
-    let hash = hash_cache().memoized_hash(state_data, |encoded| {
-        Ok(sha256_hex(&decode_state_data(encoded)?))
-    })?;
+    let hash = plugin_state_hash(state_data)?;
     let path = runtime_state_root(data_root)
         .join(BLOB_DIRECTORY)
         .join(format!("{hash}.{STATE_FILE_EXTENSION}"));

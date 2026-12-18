@@ -108,7 +108,8 @@ impl PluginStateHasher {
     }
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+/// Returns the lowercase hexadecimal SHA-256 digest of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hex = String::with_capacity(HASH_HEX_CHARS);
     for byte in Sha256::digest(bytes) {

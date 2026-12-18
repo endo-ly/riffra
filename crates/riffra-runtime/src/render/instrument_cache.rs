@@ -2,15 +2,15 @@
 
 use riffra_catalog::plugins::catalog::same_plugin_path;
 use riffra_core::{
-    AutomationInterpolation, AutomationLane, AutomationTarget, CreativeSession,
+    AutomationInterpolation, AutomationLane, AutomationPoint, AutomationTarget, CreativeSession,
     InstrumentControlEvent, InstrumentControlEventKind, InstrumentKeyswitch,
-    InstrumentMidiSettings, KeySwitchMode, MidiClip, MidiEventKind, PlayableNotes, ProjectTimebase,
-    Track, TrackInstrument, TrackInstrumentSource, TrackKind, Vst3Plugin,
+    InstrumentMidiSettings, MidiClip, MidiEvent, MidiEventKind, MidiNote, PlayableNotes,
+    ProjectTimebase, TempoChange, TimeSignatureChange, TimelineTick, Track, TrackInstrument,
+    TrackInstrumentSource, TrackKind, Vst3Plugin,
 };
 use riffra_engine::execution::CachedInstrumentAudio;
 use riffra_host::{read_wav_metadata, replace_file, write_atomic};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap},
     fs, io,
@@ -122,7 +122,8 @@ struct GarbageEntry {
 /// Lists the Tracks whose Pre-FX instrument output belongs in the project cache.
 ///
 /// # Errors
-/// Returns an error when the plugin catalog cannot be read.
+/// Returns an error when the plugin catalog cannot be read or a plugin state or
+/// cache key cannot be encoded.
 pub fn cache_targets(
     session: &CreativeSession,
     data_root: &Path,
@@ -153,7 +154,8 @@ pub fn cache_targets(
             end_tick,
             tail_seconds,
             required_frames,
-        ) else {
+        )?
+        else {
             continue;
         };
         targets.push(spec);
@@ -192,15 +194,12 @@ pub fn load_cached_instrument(
             return None;
         }
     };
-    let metadata_matches = metadata.sample_rate == target.sample_rate
-        && metadata.end_tick == target.end_tick
-        && metadata.tail_seconds.to_bits() == target.tail_seconds.to_bits();
     let wav_matches = read_wav_metadata(&wav_path).is_ok_and(|(sample_rate, frames)| {
         sample_rate == metadata.sample_rate
             && frames == metadata.frames
             && frames >= target.required_frames
     });
-    if !metadata_matches || !wav_matches {
+    if !wav_matches {
         remove_cache_files(&wav_path, &metadata_path);
         return None;
     }
@@ -290,25 +289,31 @@ fn track_target(
     end_tick: u64,
     tail_seconds: f64,
     required_frames: u64,
-) -> Option<CachedTrackSpec> {
+) -> Result<Option<CachedTrackSpec>, String> {
     if track.kind != TrackKind::Instrument || !track.external_audio_source_track_ids.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let instrument = track.instrument.as_ref()?;
+    let Some(instrument) = track.instrument.as_ref() else {
+        return Ok(None);
+    };
     if instrument.bypassed {
-        return None;
+        return Ok(None);
     }
     let TrackInstrumentSource::Vst3(plugin) = &instrument.source else {
-        return None;
+        return Ok(None);
     };
     if plugin.disabled_placeholder {
-        return None;
+        return Ok(None);
     }
-    let entry = catalog.iter().find(|entry| {
+    let Some(entry) = catalog.iter().find(|entry| {
         entry.realtime_warm_up_seconds.is_some() && same_plugin_path(&entry.path, &plugin.path)
-    })?;
-    let warm_up_seconds = entry.realtime_warm_up_seconds?;
-    let cache_key = cache_key(&TrackCacheInput {
+    }) else {
+        return Ok(None);
+    };
+    let Some(warm_up_seconds) = entry.realtime_warm_up_seconds else {
+        return Ok(None);
+    };
+    let cache_key = cache_key(TrackCacheInput {
         session,
         track,
         instrument,
@@ -317,8 +322,8 @@ fn track_target(
         sample_rate,
         end_tick,
         tail_seconds,
-    });
-    Some(CachedTrackSpec {
+    })?;
+    Ok(Some(CachedTrackSpec {
         track_id: track.id.clone(),
         cache_key,
         end_tick,
@@ -326,9 +331,10 @@ fn track_target(
         sample_rate,
         required_frames,
         warm_up_seconds,
-    })
+    }))
 }
 
+#[derive(Clone, Copy)]
 struct TrackCacheInput<'a> {
     session: &'a CreativeSession,
     track: &'a Track,
@@ -340,7 +346,110 @@ struct TrackCacheInput<'a> {
     tail_seconds: f64,
 }
 
-fn cache_key(input: &TrackCacheInput<'_>) -> String {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheKey<'a> {
+    schema_version: u32,
+    plugin_path: String,
+    plugin_identifier: &'a Option<String>,
+    state_hash: Option<String>,
+    parameter_values: &'a [f32],
+    plays_own_score: bool,
+    midi: MidiSettingsKey<'a>,
+    midi_clips: Option<Vec<MidiClipKey<'a>>>,
+    automation: Vec<AutomationLaneKey<'a>>,
+    timebase: TimebaseKey<'a>,
+    sample_rate: u32,
+    end_tick: u64,
+    tail_seconds: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MidiSettingsKey<'a> {
+    transpose_semitones: i16,
+    playable_notes: Option<PlayableNotesKey>,
+    keyswitches: Vec<KeyswitchKey<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum PlayableNotesKey {
+    Range { start: u8, end: u8 },
+    Set { notes: Vec<u8> },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KeyswitchKey<'a> {
+    note: u8,
+    name: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MidiClipKey<'a> {
+    start_tick: &'a TimelineTick,
+    duration_ticks: u64,
+    loop_enabled: bool,
+    notes: Vec<MidiNoteKey<'a>>,
+    events: Vec<MidiEventKey<'a>>,
+    instrument_control_events: Vec<InstrumentControlEventKey<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MidiNoteKey<'a> {
+    lyric: Option<&'a str>,
+    note: u8,
+    start_tick: &'a TimelineTick,
+    duration_ticks: u64,
+    velocity: u8,
+    channel: u8,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MidiEventKey<'a> {
+    kind: &'a MidiEventKind,
+    tick: &'a TimelineTick,
+    channel: u8,
+    data1: u8,
+    data2: u8,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstrumentControlEventKey<'a> {
+    tick: &'a TimelineTick,
+    source_order: u32,
+    kind: &'a InstrumentControlEventKind,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AutomationLaneKey<'a> {
+    parameter_id: &'a str,
+    interpolation: &'a AutomationInterpolation,
+    points: Vec<AutomationPointKey<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AutomationPointKey<'a> {
+    tick: &'a TimelineTick,
+    value: f64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TimebaseKey<'a> {
+    ppq: u32,
+    tempo_changes: &'a [TempoChange],
+    time_signature_changes: &'a [TimeSignatureChange],
+}
+
+fn cache_key(input: TrackCacheInput<'_>) -> Result<String, String> {
     let TrackCacheInput {
         session,
         track,
@@ -351,274 +460,220 @@ fn cache_key(input: &TrackCacheInput<'_>) -> String {
         end_tick,
         tail_seconds,
     } = input;
-    let mut hash = CanonicalHash::new();
-    hash.write_u32(CACHE_SCHEMA_VERSION);
     let normalized_path = Path::new(&plugin.path)
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from(&plugin.path))
         .to_string_lossy()
         .into_owned();
-    hash.write_str(&normalized_path);
-    hash.write_optional_str(plugin.plugin_identifier.as_deref());
-    match plugin.state_data.as_deref() {
-        Some(state) => {
-            hash.write_u8(1);
-            hash.write_raw(&Sha256::digest(state.as_bytes()));
-        }
-        None => hash.write_u8(0),
-    }
-    hash.write_u64(plugin.parameter_values.len() as u64);
-    for value in &plugin.parameter_values {
-        hash.write_f32(*value);
-    }
-    hash.write_bool(*plays_own_score);
-    write_midi_settings(&mut hash, &instrument.midi);
-    if !*plays_own_score {
-        write_midi_clips(&mut hash, session, track);
-    }
-    write_instrument_automation(&mut hash, session, &instrument.id);
-    write_timebase(&mut hash, &session.arrangement.timebase);
-    hash.write_u32(*sample_rate);
-    hash.write_u64(*end_tick);
-    hash.write_f64(*tail_seconds);
-    hash.finish()
-}
-
-fn write_midi_settings(hash: &mut impl CanonicalWriter, settings: &InstrumentMidiSettings) {
-    hash.write_u16(settings.transpose_semitones as u16);
-    match &settings.playable_notes {
-        None => hash.write_u8(0),
-        Some(PlayableNotes::Range { start, end }) => {
-            hash.write_u8(1);
-            hash.write_u8(*start);
-            hash.write_u8(*end);
-        }
-        Some(PlayableNotes::Set { notes }) => {
-            hash.write_u8(2);
-            let mut notes = notes.clone();
-            notes.sort_unstable();
-            hash.write_u64(notes.len() as u64);
-            for note in notes {
-                hash.write_u8(note);
-            }
-        }
-    }
-    let mut keyswitches = settings
-        .keyswitches
-        .iter()
-        .map(encode_keyswitch)
-        .collect::<Vec<_>>();
-    keyswitches.sort_unstable();
-    hash.write_u64(keyswitches.len() as u64);
-    for keyswitch in keyswitches {
-        hash.write_bytes(&keyswitch);
-    }
-}
-
-fn encode_keyswitch(keyswitch: &InstrumentKeyswitch) -> Vec<u8> {
-    let mut buffer = CanonicalBuffer::new();
-    buffer.write_u8(keyswitch.note);
-    buffer.write_str(&keyswitch.name);
-    buffer.into_bytes()
-}
-
-fn write_midi_clips(hash: &mut impl CanonicalWriter, session: &CreativeSession, track: &Track) {
-    let mut clips = session
-        .arrangement
-        .midi_clips
-        .iter()
-        .filter(|clip| clip.track_id == track.id && !clip.muted)
-        .map(encode_midi_clip)
-        .collect::<Vec<_>>();
-    clips.sort_unstable();
-    hash.write_u64(clips.len() as u64);
-    for clip in clips {
-        hash.write_bytes(&clip);
-    }
-}
-
-fn encode_midi_clip(clip: &MidiClip) -> Vec<u8> {
-    let mut buffer = CanonicalBuffer::new();
-    buffer.write_u64(clip.start_tick.0);
-    buffer.write_u64(clip.duration_ticks);
-    buffer.write_bool(clip.loop_enabled);
-    let mut notes = clip
-        .notes
-        .iter()
-        .map(|note| {
-            let mut buffer = CanonicalBuffer::new();
-            buffer.write_optional_str(note.lyric.as_deref());
-            buffer.write_u8(note.note);
-            buffer.write_u64(note.start_tick.0);
-            buffer.write_u64(note.duration_ticks);
-            buffer.write_u8(note.velocity);
-            buffer.write_u8(note.channel);
-            buffer.into_bytes()
-        })
-        .collect::<Vec<_>>();
-    notes.sort_unstable();
-    buffer.write_u64(notes.len() as u64);
-    for note in notes {
-        buffer.write_bytes(&note);
-    }
-    let mut events = clip
-        .events
-        .iter()
-        .map(|event| {
-            let mut buffer = CanonicalBuffer::new();
-            buffer.write_u8(match event.kind {
-                MidiEventKind::ControlChange => 0,
-                MidiEventKind::PitchBend => 1,
-                MidiEventKind::ChannelPressure => 2,
-            });
-            buffer.write_u64(event.tick.0);
-            buffer.write_u8(event.channel);
-            buffer.write_u8(event.data1);
-            buffer.write_u8(event.data2);
-            buffer.into_bytes()
-        })
-        .collect::<Vec<_>>();
-    events.sort_unstable();
-    buffer.write_u64(events.len() as u64);
-    for event in events {
-        buffer.write_bytes(&event);
-    }
-    let mut controls = clip
-        .instrument_control_events
-        .iter()
-        .map(encode_instrument_control)
-        .collect::<Vec<_>>();
-    controls.sort_unstable();
-    buffer.write_u64(controls.len() as u64);
-    for control in controls {
-        buffer.write_bytes(&control);
-    }
-    buffer.into_bytes()
-}
-
-fn encode_instrument_control(event: &InstrumentControlEvent) -> Vec<u8> {
-    let mut buffer = CanonicalBuffer::new();
-    buffer.write_u64(event.tick.0);
-    buffer.write_u32(event.source_order);
-    match &event.kind {
-        InstrumentControlEventKind::SustainPedal { down } => {
-            buffer.write_u8(0);
-            buffer.write_bool(*down);
-        }
-        InstrumentControlEventKind::PitchBend { value } => {
-            buffer.write_u8(1);
-            buffer.write_f32(*value);
-        }
-        InstrumentControlEventKind::ModWheel { value } => {
-            buffer.write_u8(2);
-            buffer.write_f32(*value);
-        }
-        InstrumentControlEventKind::Aftertouch { value } => {
-            buffer.write_u8(3);
-            buffer.write_f32(*value);
-        }
-        InstrumentControlEventKind::ParameterChange {
-            parameter,
-            native_value,
-        } => {
-            buffer.write_u8(4);
-            buffer.write_str(parameter);
-            buffer.write_f32(*native_value);
-        }
-        InstrumentControlEventKind::ParameterRamp {
-            parameter,
-            from_value,
-            to_value,
-            duration_ticks,
-        } => {
-            buffer.write_u8(5);
-            buffer.write_str(parameter);
-            buffer.write_f32(*from_value);
-            buffer.write_f32(*to_value);
-            buffer.write_u64(*duration_ticks);
-        }
-        InstrumentControlEventKind::KeySwitch { note, mode, down } => {
-            buffer.write_u8(6);
-            buffer.write_u8(*note);
-            buffer.write_u8(match mode {
-                KeySwitchMode::Hold => 0,
-                KeySwitchMode::Latch => 1,
-            });
-            buffer.write_bool(*down);
-        }
-        InstrumentControlEventKind::ControlChange { number, value } => {
-            buffer.write_u8(7);
-            buffer.write_u8(*number);
-            buffer.write_u8(*value);
-        }
-    }
-    buffer.into_bytes()
-}
-
-fn write_instrument_automation(
-    hash: &mut impl CanonicalWriter,
-    session: &CreativeSession,
-    device_id: &riffra_core::DeviceId,
-) {
-    let mut lanes = session
+    let state_hash = match plugin.state_data.as_ref() {
+        Some(state) => Some(
+            riffra_host::runtime_state::plugin_state_hash(state)
+                .map_err(|error| format!("plugin state could not be hashed: {error}"))?,
+        ),
+        None => None,
+    };
+    let midi_clips = if plays_own_score {
+        None
+    } else {
+        Some(
+            session
+                .arrangement
+                .midi_clips
+                .iter()
+                .filter(|clip| clip.track_id == track.id && !clip.muted)
+                .map(midi_clip_key)
+                .collect(),
+        )
+    };
+    let automation = session
         .arrangement
         .automation_lanes
         .iter()
-        .filter(|lane| {
-            matches!(
-                &lane.target,
-                AutomationTarget::DeviceParameter { device_id: lane_device, .. }
-                    if lane_device == device_id
-            )
-        })
-        .map(encode_automation_lane)
-        .collect::<Vec<_>>();
-    lanes.sort_unstable();
-    hash.write_u64(lanes.len() as u64);
-    for lane in lanes {
-        hash.write_bytes(&lane);
-    }
+        .filter_map(|lane| automation_lane_key(lane, &instrument.id))
+        .collect();
+    let key = CacheKey {
+        schema_version: CACHE_SCHEMA_VERSION,
+        plugin_path: normalized_path,
+        plugin_identifier: &plugin.plugin_identifier,
+        state_hash,
+        parameter_values: &plugin.parameter_values,
+        plays_own_score,
+        midi: midi_settings_key(&instrument.midi),
+        midi_clips,
+        automation,
+        timebase: timebase_key(&session.arrangement.timebase),
+        sample_rate,
+        end_tick,
+        tail_seconds,
+    };
+    let payload = serde_json::to_vec(&key)
+        .map_err(|error| format!("track instrument cache key could not be encoded: {error}"))?;
+    Ok(riffra_host::sha256_hex(&payload))
 }
 
-fn encode_automation_lane(lane: &AutomationLane) -> Vec<u8> {
-    let mut buffer = CanonicalBuffer::new();
-    if let AutomationTarget::DeviceParameter { parameter_id, .. } = &lane.target {
-        buffer.write_str(parameter_id);
-    }
-    match lane.interpolation {
-        AutomationInterpolation::Linear => buffer.write_u8(0),
-        AutomationInterpolation::Step => buffer.write_u8(1),
-        AutomationInterpolation::LinearAmplitude { duration_seconds } => {
-            buffer.write_u8(2);
-            buffer.write_f64(duration_seconds);
+fn midi_settings_key(settings: &InstrumentMidiSettings) -> MidiSettingsKey<'_> {
+    let InstrumentMidiSettings {
+        transpose_semitones,
+        playable_notes,
+        keyswitches,
+    } = settings;
+    let playable_notes = match playable_notes {
+        None => None,
+        Some(PlayableNotes::Range { start, end }) => Some(PlayableNotesKey::Range {
+            start: *start,
+            end: *end,
+        }),
+        Some(PlayableNotes::Set { notes }) => {
+            let mut notes = notes.clone();
+            notes.sort_unstable();
+            Some(PlayableNotesKey::Set { notes })
         }
-    }
-    let mut points = lane
-        .points
+    };
+    let mut keyswitches = keyswitches
         .iter()
-        .map(|point| (point.tick.0, point.value.to_bits()))
+        .map(|keyswitch| {
+            let InstrumentKeyswitch { note, name } = keyswitch;
+            KeyswitchKey {
+                note: *note,
+                name: name.as_str(),
+            }
+        })
         .collect::<Vec<_>>();
-    points.sort_unstable();
-    buffer.write_u64(points.len() as u64);
-    for (tick, value) in points {
-        buffer.write_u64(tick);
-        buffer.write_u64(value);
+    keyswitches.sort_unstable_by(|left, right| {
+        left.note
+            .cmp(&right.note)
+            .then_with(|| left.name.cmp(right.name))
+    });
+    MidiSettingsKey {
+        transpose_semitones: *transpose_semitones,
+        playable_notes,
+        keyswitches,
     }
-    buffer.into_bytes()
 }
 
-fn write_timebase(hash: &mut impl CanonicalWriter, timebase: &ProjectTimebase) {
-    hash.write_u32(timebase.ppq);
-    hash.write_u64(timebase.tempo_changes.len() as u64);
-    for change in &timebase.tempo_changes {
-        hash.write_u64(change.tick);
-        hash.write_f64(change.bpm);
+fn midi_clip_key(clip: &MidiClip) -> MidiClipKey<'_> {
+    let MidiClip {
+        id: _,
+        name: _,
+        track_id: _,
+        asset_id: _,
+        start_tick,
+        duration_ticks,
+        notes,
+        events,
+        instrument_control_events,
+        muted: _,
+        loop_enabled,
+        recording_take_id: _,
+    } = clip;
+    MidiClipKey {
+        start_tick,
+        duration_ticks: *duration_ticks,
+        loop_enabled: *loop_enabled,
+        notes: notes
+            .iter()
+            .map(|note| {
+                let MidiNote {
+                    lyric,
+                    id: _,
+                    note,
+                    start_tick,
+                    duration_ticks,
+                    velocity,
+                    channel,
+                } = note;
+                MidiNoteKey {
+                    lyric: lyric.as_deref(),
+                    note: *note,
+                    start_tick,
+                    duration_ticks: *duration_ticks,
+                    velocity: *velocity,
+                    channel: *channel,
+                }
+            })
+            .collect(),
+        events: events
+            .iter()
+            .map(|event| {
+                let MidiEvent {
+                    id: _,
+                    kind,
+                    tick,
+                    channel,
+                    data1,
+                    data2,
+                } = event;
+                MidiEventKey {
+                    kind,
+                    tick,
+                    channel: *channel,
+                    data1: *data1,
+                    data2: *data2,
+                }
+            })
+            .collect(),
+        instrument_control_events: instrument_control_events
+            .iter()
+            .map(|event| {
+                let InstrumentControlEvent {
+                    id: _,
+                    tick,
+                    source_order,
+                    kind,
+                } = event;
+                InstrumentControlEventKey {
+                    tick,
+                    source_order: *source_order,
+                    kind,
+                }
+            })
+            .collect(),
     }
-    hash.write_u64(timebase.time_signature_changes.len() as u64);
-    for change in &timebase.time_signature_changes {
-        hash.write_u64(change.tick);
-        hash.write_u8(change.numerator);
-        hash.write_u8(change.denominator);
+}
+
+fn automation_lane_key<'a>(
+    lane: &'a AutomationLane,
+    device_id: &riffra_core::DeviceId,
+) -> Option<AutomationLaneKey<'a>> {
+    let AutomationLane {
+        id: _,
+        target,
+        interpolation,
+        points,
+    } = lane;
+    let AutomationTarget::DeviceParameter {
+        device_id: lane_device,
+        parameter_id,
+    } = target
+    else {
+        return None;
+    };
+    (lane_device == device_id).then(|| AutomationLaneKey {
+        parameter_id: parameter_id.as_str(),
+        interpolation,
+        points: points
+            .iter()
+            .map(|point| {
+                let AutomationPoint { id: _, tick, value } = point;
+                AutomationPointKey {
+                    tick,
+                    value: *value,
+                }
+            })
+            .collect(),
+    })
+}
+
+fn timebase_key(timebase: &ProjectTimebase) -> TimebaseKey<'_> {
+    let ProjectTimebase {
+        ppq,
+        tempo_changes,
+        time_signature_changes,
+    } = timebase;
+    TimebaseKey {
+        ppq: *ppq,
+        tempo_changes,
+        time_signature_changes,
     }
 }
 
@@ -655,11 +710,19 @@ fn collect_garbage(directory: &Path, max_bytes: u64) -> Result<(), String> {
         }
         let info = by_key.entry(key.to_owned()).or_default();
         info.size = info.size.saturating_add(metadata.len());
-        if is_metadata
-            && let Ok(bytes) = fs::read(entry.path())
-            && let Ok(metadata) = serde_json::from_slice::<CacheMetadata>(&bytes)
-        {
-            info.last_used_at_ms = Some(metadata.last_used_at_ms);
+        if is_metadata {
+            let path = entry.path();
+            match fs::read(&path) {
+                Ok(bytes) => match serde_json::from_slice::<CacheMetadata>(&bytes) {
+                    Ok(metadata) => info.last_used_at_ms = Some(metadata.last_used_at_ms),
+                    Err(error) => {
+                        tracing::warn!(%error, path = %path.display(), "track instrument cache metadata is invalid");
+                    }
+                },
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "track instrument cache metadata could not be read");
+                }
+            }
         }
     }
     let mut total = by_key
@@ -700,97 +763,6 @@ fn valid_cache_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-trait CanonicalWriter {
-    fn write_raw(&mut self, bytes: &[u8]);
-
-    fn write_u8(&mut self, value: u8) {
-        self.write_raw(&[value]);
-    }
-
-    fn write_bool(&mut self, value: bool) {
-        self.write_u8(u8::from(value));
-    }
-
-    fn write_u16(&mut self, value: u16) {
-        self.write_raw(&value.to_le_bytes());
-    }
-
-    fn write_u32(&mut self, value: u32) {
-        self.write_raw(&value.to_le_bytes());
-    }
-
-    fn write_u64(&mut self, value: u64) {
-        self.write_raw(&value.to_le_bytes());
-    }
-
-    fn write_f32(&mut self, value: f32) {
-        self.write_u32(value.to_bits());
-    }
-
-    fn write_f64(&mut self, value: f64) {
-        self.write_u64(value.to_bits());
-    }
-
-    fn write_bytes(&mut self, bytes: &[u8]) {
-        self.write_u64(bytes.len() as u64);
-        self.write_raw(bytes);
-    }
-
-    fn write_str(&mut self, value: &str) {
-        self.write_bytes(value.as_bytes());
-    }
-
-    fn write_optional_str(&mut self, value: Option<&str>) {
-        match value {
-            Some(value) => {
-                self.write_u8(1);
-                self.write_str(value);
-            }
-            None => self.write_u8(0),
-        }
-    }
-}
-
-struct CanonicalHash(Sha256);
-
-impl CanonicalWriter for CanonicalHash {
-    fn write_raw(&mut self, bytes: &[u8]) {
-        self.0.update(bytes);
-    }
-}
-
-impl CanonicalHash {
-    fn new() -> Self {
-        Self(Sha256::new())
-    }
-
-    fn finish(self) -> String {
-        self.0
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
-    }
-}
-
-struct CanonicalBuffer(Vec<u8>);
-
-impl CanonicalWriter for CanonicalBuffer {
-    fn write_raw(&mut self, bytes: &[u8]) {
-        self.0.extend_from_slice(bytes);
-    }
-}
-
-impl CanonicalBuffer {
-    fn new() -> Self {
-        Self(Vec::new())
-    }
-
-    fn into_bytes(self) -> Vec<u8> {
-        self.0
-    }
 }
 
 #[cfg(test)]
@@ -884,7 +856,7 @@ mod tests {
         )
         .unwrap();
         let plugin = instrument.as_vst3_mut().unwrap();
-        plugin.state_data = Some(Arc::from("state-v1"));
+        plugin.state_data = Some(Arc::from("c3RhdGUtdjE="));
         plugin.parameter_values = vec![0.5, 0.25];
         track.instrument = Some(instrument);
         session.arrangement.tracks.push(track);
@@ -1004,7 +976,7 @@ mod tests {
             .as_mut()
             .and_then(TrackInstrument::as_vst3_mut)
             .unwrap()
-            .state_data = Some(Arc::from("state-v2"));
+            .state_data = Some(Arc::from("c3RhdGUtdjI="));
         assert_ne!(targets(&state, &project, 48_000, 0, 0.5)[0].cache_key, key);
 
         let mut tempo = session.clone();
