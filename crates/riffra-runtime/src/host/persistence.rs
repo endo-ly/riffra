@@ -1,7 +1,6 @@
 use super::HostState;
 use super::rig::{RigChangeError, RigHost};
-use crate::HostEvent;
-use crate::events::PluginPersistenceSubscription;
+use crate::events::{PluginPersistenceEvent, PluginPersistenceSubscription};
 use riffra_core::{CommitSource, DeviceId, Origin};
 use riffra_engine::execution::GraphPluginState;
 use riffra_engine::{PluginParameterChanged, PluginStateChanged, RigPluginStateChanged};
@@ -179,7 +178,7 @@ impl PluginStatePersistenceCoordinator {
                         }
                         match subscription.recv_timeout(std::time::Duration::from_millis(24)) {
                             Ok(event) => {
-                                let final_state = matches!(event, HostEvent::PluginStateFinal(_));
+                                let final_state = event.is_final_state();
                                 collect_plugin_change(&mut pending, event, &mut next_order);
                                 if final_state {
                                     let _ = flush_plugin_changes(&state, &mut pending, false, true);
@@ -224,18 +223,18 @@ impl PluginStatePersistenceCoordinator {
 
 fn collect_plugin_change(
     pending: &mut PendingPluginChanges,
-    event: HostEvent,
+    event: PluginPersistenceEvent,
     next_order: &mut u64,
 ) {
-    match event {
-        HostEvent::RuntimeRestarted(_) => {
+    let order = *next_order;
+    let ordered = match event {
+        PluginPersistenceEvent::RuntimeRestarted => {
             pending
                 .project
                 .retain(|key, _| matches!(key, PluginChangeKey::Final(_)));
+            false
         }
-        HostEvent::PluginStateFinal(change) => {
-            let order = *next_order;
-            *next_order = (*next_order).saturating_add(1);
+        PluginPersistenceEvent::StateFinal(change) => {
             // The final snapshot includes every earlier editor parameter and opaque-state
             // change. It must remain usable even if the native process exits afterwards.
             pending.project.retain(|key, _| match key {
@@ -255,10 +254,9 @@ fn collect_plugin_change(
                     change: ProjectChange::Final(change),
                 },
             );
+            true
         }
-        HostEvent::PluginStateChanged(change) => {
-            let order = *next_order;
-            *next_order = (*next_order).saturating_add(1);
+        PluginPersistenceEvent::StateChanged(change) => {
             pending.project.insert(
                 PluginChangeKey::State(
                     change.project_id.clone(),
@@ -271,10 +269,9 @@ fn collect_plugin_change(
                     change: ProjectChange::State(change),
                 },
             );
+            true
         }
-        HostEvent::PluginParameterChanged(change) => {
-            let order = *next_order;
-            *next_order = (*next_order).saturating_add(1);
+        PluginPersistenceEvent::ParameterChanged(change) => {
             pending.project.insert(
                 PluginChangeKey::Parameter(
                     change.project_id.clone(),
@@ -288,10 +285,9 @@ fn collect_plugin_change(
                     change: ProjectChange::Parameter(change),
                 },
             );
+            true
         }
-        HostEvent::RigPluginStateChanged(event) => {
-            let order = *next_order;
-            *next_order = (*next_order).saturating_add(1);
+        PluginPersistenceEvent::RigStateChanged(event) => {
             pending.rig.insert(
                 (event.rig_id.clone(), event.device_id.clone()),
                 QueuedRigChange {
@@ -300,10 +296,9 @@ fn collect_plugin_change(
                     final_capture: false,
                 },
             );
+            true
         }
-        HostEvent::RigPluginStateFinal(event) => {
-            let order = *next_order;
-            *next_order = (*next_order).saturating_add(1);
+        PluginPersistenceEvent::RigStateFinal(event) => {
             pending.rig.insert(
                 (event.rig_id.clone(), event.device_id.clone()),
                 QueuedRigChange {
@@ -312,8 +307,11 @@ fn collect_plugin_change(
                     final_capture: true,
                 },
             );
+            true
         }
-        _ => {}
+    };
+    if ordered {
+        *next_order = (*next_order).saturating_add(1);
     }
 }
 
@@ -706,8 +704,8 @@ mod tests {
     use super::*;
     use crate::test_support::commit_source;
 
-    fn plugin_parameter_change(project_id: &str, value: f32) -> HostEvent {
-        HostEvent::PluginParameterChanged(PluginParameterChanged {
+    fn plugin_parameter_change(project_id: &str, value: f32) -> PluginPersistenceEvent {
+        PluginPersistenceEvent::ParameterChanged(PluginParameterChanged {
             project_id: project_id.into(),
             owner: riffra_core::EffectOwner::Track {
                 id: "track:1".try_into().unwrap(),
@@ -765,7 +763,7 @@ mod tests {
         );
         collect_plugin_change(
             &mut pending,
-            HostEvent::RuntimeRestarted(riffra_engine::RuntimeRestarted { generation: 2 }),
+            PluginPersistenceEvent::RuntimeRestarted,
             &mut next_order,
         );
 
@@ -809,8 +807,8 @@ mod tests {
             source_plugin_path: None,
         }
     }
-    fn plugin_state_change(project_id: &str, value: f32) -> HostEvent {
-        HostEvent::PluginStateChanged(plugin_state_event(project_id, value))
+    fn plugin_state_change(project_id: &str, value: f32) -> PluginPersistenceEvent {
+        PluginPersistenceEvent::StateChanged(plugin_state_event(project_id, value))
     }
     fn opaque_plugin_state_event(
         project_id: &str,
@@ -829,8 +827,14 @@ mod tests {
             source_plugin_path: Some("effect.vst3".into()),
         }
     }
-    fn opaque_plugin_state_change(project_id: &str, arrangement_revision: u64) -> HostEvent {
-        HostEvent::PluginStateChanged(opaque_plugin_state_event(project_id, arrangement_revision))
+    fn opaque_plugin_state_change(
+        project_id: &str,
+        arrangement_revision: u64,
+    ) -> PluginPersistenceEvent {
+        PluginPersistenceEvent::StateChanged(opaque_plugin_state_event(
+            project_id,
+            arrangement_revision,
+        ))
     }
     #[test]
     fn final_state_with_invalid_destination_is_discarded_without_confirmation() {
@@ -842,7 +846,11 @@ mod tests {
         for path in [Some("old.vst3"), None] {
             let mut event = opaque_plugin_state_event(&project_id, 0);
             event.source_plugin_path = path.map(str::to_owned);
-            collect_plugin_change(&mut pending, HostEvent::PluginStateFinal(event), &mut order);
+            collect_plugin_change(
+                &mut pending,
+                PluginPersistenceEvent::StateFinal(event),
+                &mut order,
+            );
         }
         flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true, true).unwrap();
         assert!(pending.project.is_empty());
@@ -868,7 +876,7 @@ mod tests {
         let mut pending = PendingPluginChanges::default();
         collect_plugin_change(
             &mut pending,
-            HostEvent::PluginStateFinal(opaque_plugin_state_event(&project_id, 0)),
+            PluginPersistenceEvent::StateFinal(opaque_plugin_state_event(&project_id, 0)),
             &mut 0,
         );
         let writer = state.project.write(commit_source());
@@ -917,12 +925,12 @@ mod tests {
         let mut order = 0;
         collect_plugin_change(
             &mut pending,
-            HostEvent::PluginStateFinal(opaque_plugin_state_event("other-project", 0)),
+            PluginPersistenceEvent::StateFinal(opaque_plugin_state_event("other-project", 0)),
             &mut order,
         );
         collect_plugin_change(
             &mut pending,
-            HostEvent::RuntimeRestarted(riffra_engine::RuntimeRestarted { generation: 2 }),
+            PluginPersistenceEvent::RuntimeRestarted,
             &mut order,
         );
 
@@ -946,12 +954,12 @@ mod tests {
         earlier.arrangement_revision = 1;
         collect_plugin_change(
             &mut pending,
-            HostEvent::PluginStateChanged(earlier),
+            PluginPersistenceEvent::StateChanged(earlier),
             &mut order,
         );
         collect_plugin_change(
             &mut pending,
-            HostEvent::PluginStateFinal(opaque_plugin_state_event(&project_id, 0)),
+            PluginPersistenceEvent::StateFinal(opaque_plugin_state_event(&project_id, 0)),
             &mut order,
         );
 
@@ -1087,7 +1095,7 @@ mod tests {
         stale.arrangement_revision = 0;
         collect_plugin_change(
             &mut pending,
-            HostEvent::PluginStateChanged(stale),
+            PluginPersistenceEvent::StateChanged(stale),
             &mut order,
         );
 

@@ -3,7 +3,8 @@
 use crate::client_state;
 use riffra_control::HostEventFrame;
 use riffra_engine::{
-    HostEvent, HostEventSink, PluginStateChanged, RigPluginStateChanged, SharedHostEventSink,
+    HostEvent, HostEventSink, PluginParameterChanged, PluginStateChanged, RigPluginStateChanged,
+    SharedHostEventSink,
 };
 use riffra_host::PluginStateHasher;
 use serde_json::Value;
@@ -108,17 +109,55 @@ fn replace_state_data(payload: &mut Value, state_data: Option<&str>, hasher: &Pl
     }
 }
 
-/// Whether the plugin persistence worker stores this event's payload.
-fn persisted_by_plugin_worker(event: &HostEvent) -> bool {
-    matches!(
-        event,
-        HostEvent::RuntimeRestarted(_)
-            | HostEvent::PluginStateChanged(_)
-            | HostEvent::PluginStateFinal(_)
-            | HostEvent::PluginParameterChanged(_)
-            | HostEvent::RigPluginStateChanged(_)
-            | HostEvent::RigPluginStateFinal(_)
-    )
+/// Events the plugin persistence worker stores.
+#[derive(Clone, Debug)]
+pub(crate) enum PluginPersistenceEvent {
+    RuntimeRestarted,
+    StateChanged(PluginStateChanged),
+    StateFinal(PluginStateChanged),
+    ParameterChanged(PluginParameterChanged),
+    RigStateChanged(RigPluginStateChanged),
+    RigStateFinal(RigPluginStateChanged),
+}
+
+impl PluginPersistenceEvent {
+    pub(crate) fn is_final_state(&self) -> bool {
+        matches!(self, Self::StateFinal(_))
+    }
+}
+
+fn plugin_persistence_event(event: &HostEvent) -> Option<PluginPersistenceEvent> {
+    match event {
+        HostEvent::CanonicalStateChanged(_) => None,
+        HostEvent::ProjectStateChanged(_) => None,
+        HostEvent::ProjectActivated(_) => None,
+        HostEvent::ScoreSyncStatusChanged(_) => None,
+        HostEvent::AuditionStatusChanged(_) => None,
+        HostEvent::RuntimeStartupFinished(_) => None,
+        HostEvent::RuntimeProjectionStatus(_) => None,
+        HostEvent::AudioStatus(_) => None,
+        HostEvent::AudioMeters(_) => None,
+        HostEvent::TransportStatus(_) => None,
+        HostEvent::RecordingFinalized(_) => None,
+        HostEvent::RuntimeRestarted(_) => Some(PluginPersistenceEvent::RuntimeRestarted),
+        HostEvent::PluginStateChanged(value) => {
+            Some(PluginPersistenceEvent::StateChanged(value.clone()))
+        }
+        HostEvent::PluginStateFinal(value) => {
+            Some(PluginPersistenceEvent::StateFinal(value.clone()))
+        }
+        HostEvent::PluginStateSaved(_) => None,
+        HostEvent::PluginParameterChanged(value) => {
+            Some(PluginPersistenceEvent::ParameterChanged(value.clone()))
+        }
+        HostEvent::RigStateChanged(_) => None,
+        HostEvent::RigPluginStateChanged(value) => {
+            Some(PluginPersistenceEvent::RigStateChanged(value.clone()))
+        }
+        HostEvent::RigPluginStateFinal(value) => {
+            Some(PluginPersistenceEvent::RigStateFinal(value.clone()))
+        }
+    }
 }
 
 const HOST_EVENT_QUEUE_CAPACITY: usize = 256;
@@ -278,7 +317,7 @@ impl EventQueueState {
 
 enum HostEventSubscriber {
     Events(EventQueue),
-    PluginPersistence(Sender<HostEvent>),
+    PluginPersistence(Sender<PluginPersistenceEvent>),
 }
 
 /// Fans Host events out to the shell, local event clients, and persistence.
@@ -370,7 +409,6 @@ impl HostEventSink for HostEventHub {
         if self.closed.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        let persisted = persisted_by_plugin_worker(&event);
         let (needs_frame, needs_persistence) = {
             let subscribers = self
                 .subscribers
@@ -379,10 +417,9 @@ impl HostEventSink for HostEventHub {
             let needs_frame = subscribers
                 .iter()
                 .any(|subscriber| matches!(subscriber, HostEventSubscriber::Events(_)));
-            let needs_persistence = persisted
-                && subscribers.iter().any(|subscriber| {
-                    matches!(subscriber, HostEventSubscriber::PluginPersistence(_))
-                });
+            let needs_persistence = subscribers
+                .iter()
+                .any(|subscriber| matches!(subscriber, HostEventSubscriber::PluginPersistence(_)));
             (needs_frame, needs_persistence)
         };
         let frame = if needs_frame {
@@ -396,7 +433,9 @@ impl HostEventSink for HostEventHub {
         } else {
             None
         };
-        let persistence_event = needs_persistence.then(|| event.clone());
+        let persistence_event = needs_persistence
+            .then(|| plugin_persistence_event(&event))
+            .flatten();
         self.shell.emit(event);
         let telemetry = frame
             .as_ref()
@@ -449,9 +488,9 @@ impl Drop for HostEventSubscription {
     }
 }
 
-/// A sequence of typed Host events delivered to the plugin persistence worker.
+/// A sequence of persistence events delivered to the plugin persistence worker.
 pub(crate) struct PluginPersistenceSubscription {
-    receiver: Receiver<HostEvent>,
+    receiver: Receiver<PluginPersistenceEvent>,
 }
 
 impl PluginPersistenceSubscription {
@@ -459,12 +498,12 @@ impl PluginPersistenceSubscription {
     pub(crate) fn recv_timeout(
         &self,
         timeout: std::time::Duration,
-    ) -> Result<HostEvent, mpsc::RecvTimeoutError> {
+    ) -> Result<PluginPersistenceEvent, mpsc::RecvTimeoutError> {
         self.receiver.recv_timeout(timeout)
     }
 
     /// Drains one already queued event without waiting.
-    pub(crate) fn try_recv(&self) -> Result<HostEvent, mpsc::TryRecvError> {
+    pub(crate) fn try_recv(&self) -> Result<PluginPersistenceEvent, mpsc::TryRecvError> {
         self.receiver.try_recv()
     }
 }
@@ -618,12 +657,14 @@ mod tests {
         let raw = persistence.try_recv().unwrap();
         assert!(matches!(
             raw,
-            HostEvent::PluginStateChanged(change) if change.state_data.as_deref() == Some("cHJlc2V0")
+            PluginPersistenceEvent::StateChanged(change)
+                if change.state_data.as_deref() == Some("cHJlc2V0")
         ));
         let raw_rig = persistence.try_recv().unwrap();
         assert!(matches!(
             raw_rig,
-            HostEvent::RigPluginStateChanged(change) if change.state_data.as_deref() == Some("cmln")
+            PluginPersistenceEvent::RigStateChanged(change)
+                if change.state_data.as_deref() == Some("cmln")
         ));
 
         drop(hub);
