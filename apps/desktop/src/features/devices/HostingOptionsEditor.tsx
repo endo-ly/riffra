@@ -68,7 +68,7 @@ export function HostingOptionsEditor({ plugin }: { plugin: PluginEntry }) {
       </label>
       <div className={styles.hostingWarmUp}>
         <label htmlFor={warmUpId}>Realtime warm-up (s)</label>
-        <span className={styles.hostingWarmUpWell}>
+        <span className={styles.unitWell}>
           <input
             id={warmUpId}
             type="number"

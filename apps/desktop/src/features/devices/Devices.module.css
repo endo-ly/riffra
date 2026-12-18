@@ -309,11 +309,6 @@
   color: var(--color-text-secondary);
 }
 
-.hostingWarmUpWell {
-  composes: unitWell;
-  width: 72px;
-}
-
 .preset {
   display: flex;
   align-items: center;
