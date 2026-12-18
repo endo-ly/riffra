@@ -61,16 +61,21 @@ pub fn project_graph(
         .iter()
         .map(|track| -> Result<GraphTrack, String> {
             let track_work = work.track(&track.id);
-            let instrument = track
-                .instrument
-                .as_ref()
-                .map(|instrument| project_instrument(instrument, resources, &mut diagnostics))
-                .transpose()?
-                .flatten();
+            let cached_audio = resources.cached_instrument_audio.get(&track.id);
+            let instrument = if cached_audio.is_some() {
+                None
+            } else {
+                track
+                    .instrument
+                    .as_ref()
+                    .map(|instrument| project_instrument(instrument, resources, &mut diagnostics))
+                    .transpose()?
+                    .flatten()
+            };
 
             let effects = project_effects(&track.effects, resources, &mut diagnostics, false)?;
 
-            let audio_clips = audio_clips_by_track
+            let mut audio_clips: Vec<GraphAudioClip> = audio_clips_by_track
                 .get(track.id.as_str())
                 .into_iter()
                 .flatten()
@@ -103,6 +108,27 @@ pub fn project_graph(
                     })
                 })
                 .collect();
+            if let Some(cached) = cached_audio {
+                audio_clips.push(GraphAudioClip {
+                    id: riffra_core::ClipId::new(format!("cached-instrument:{}", track.id))
+                        .expect("a Track ID is a valid Clip ID suffix"),
+                    path: cached.path.to_string_lossy().into_owned(),
+                    source_sample_rate: cached.sample_rate,
+                    source_start_frame: 0,
+                    source_end_frame: cached.frames,
+                    duration_frames: cached.frames,
+                    duration_sample_rate: cached.sample_rate,
+                    start_tick: 0,
+                    fade_in_frames: 0,
+                    fade_out_frames: 0,
+                    fade_shape: GraphFadeShape::Linear,
+                    gain_db: 0.0,
+                    pan: 0.0,
+                    take_variant: GraphTakeVariant::Raw,
+                    loop_enabled: false,
+                    muted: false,
+                });
+            }
 
             // A plugin that sings from its own score would play the notes as an audition sound;
             // the clips still drive the Track, so they reach the engine without notes.
@@ -111,48 +137,54 @@ pub fn project_graph(
                 .as_ref()
                 .and_then(TrackInstrument::as_vst3)
                 .is_some_and(|plugin| resources.own_score_plugin_paths.contains(&plugin.path));
-            let midi_clips = midi_clips_by_track
-                .get(track.id.as_str())
-                .into_iter()
-                .flatten()
-                .map(|clip| GraphMidiClip {
-                    instrument_control_events: clip.instrument_control_events.clone(),
-                    id: clip.id.clone(),
-                    start_tick: clip.start_tick.0,
-                    duration_ticks: clip.duration_ticks,
-                    loop_enabled: clip.loop_enabled,
-                    muted: clip.muted,
-                    notes: clip
-                        .notes
-                        .iter()
-                        .filter(|_| sends_notes)
-                        .map(|note| GraphMidiNote {
-                            start_tick: note.start_tick.0,
-                            duration_ticks: note.duration_ticks,
-                            note: note.note,
-                            velocity: note.velocity,
-                            channel: note.channel,
-                        })
-                        .collect(),
-                    events: clip
-                        .events
-                        .iter()
-                        .map(|event| GraphMidiEvent {
-                            kind: match event.kind {
-                                MidiEventKind::ControlChange => GraphMidiEventKind::ControlChange,
-                                MidiEventKind::PitchBend => GraphMidiEventKind::PitchBend,
-                                MidiEventKind::ChannelPressure => {
-                                    GraphMidiEventKind::ChannelPressure
-                                }
-                            },
-                            tick: event.tick.0,
-                            channel: event.channel,
-                            data1: event.data1,
-                            data2: event.data2,
-                        })
-                        .collect(),
-                })
-                .collect();
+            let midi_clips = if cached_audio.is_some() {
+                Vec::new()
+            } else {
+                midi_clips_by_track
+                    .get(track.id.as_str())
+                    .into_iter()
+                    .flatten()
+                    .map(|clip| GraphMidiClip {
+                        instrument_control_events: clip.instrument_control_events.clone(),
+                        id: clip.id.clone(),
+                        start_tick: clip.start_tick.0,
+                        duration_ticks: clip.duration_ticks,
+                        loop_enabled: clip.loop_enabled,
+                        muted: clip.muted,
+                        notes: clip
+                            .notes
+                            .iter()
+                            .filter(|_| sends_notes)
+                            .map(|note| GraphMidiNote {
+                                start_tick: note.start_tick.0,
+                                duration_ticks: note.duration_ticks,
+                                note: note.note,
+                                velocity: note.velocity,
+                                channel: note.channel,
+                            })
+                            .collect(),
+                        events: clip
+                            .events
+                            .iter()
+                            .map(|event| GraphMidiEvent {
+                                kind: match event.kind {
+                                    MidiEventKind::ControlChange => {
+                                        GraphMidiEventKind::ControlChange
+                                    }
+                                    MidiEventKind::PitchBend => GraphMidiEventKind::PitchBend,
+                                    MidiEventKind::ChannelPressure => {
+                                        GraphMidiEventKind::ChannelPressure
+                                    }
+                                },
+                                tick: event.tick.0,
+                                channel: event.channel,
+                                data1: event.data1,
+                                data2: event.data2,
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            };
 
             Ok(GraphTrack {
                 pan_law: track.pan_law,
@@ -982,6 +1014,131 @@ mod tests {
         assert_eq!(json["stateFilePath"], state_file_path);
         assert_eq!(diagnostics, ProjectionDiagnostics::default());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn projects_cached_instrument_audio_as_pre_effects_clip() {
+        // Arrange
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::instrument("track:keys".try_into().unwrap(), "Keys".into());
+        track.gain_db = -2.0;
+        track.pan = 0.5;
+        track.output_bus_id = Some("bus:group".into());
+        track.instrument = Some(
+            TrackInstrument::vst3(
+                "instrument:vst3".try_into().unwrap(),
+                "Keys".into(),
+                "instrument.vst3".into(),
+            )
+            .unwrap(),
+        );
+        track
+            .effects
+            .push(plugin_device("device:fx", "FX", "fx.vst3", false));
+        session.arrangement.tracks.push(track);
+        session.arrangement.midi_clips.push(MidiClip {
+            instrument_control_events: Vec::new(),
+            id: "clip:midi".try_into().unwrap(),
+            name: "MIDI".into(),
+            track_id: "track:keys".try_into().unwrap(),
+            asset_id: None,
+            start_tick: riffra_core::TimelineTick(0),
+            duration_ticks: 960,
+            notes: Vec::new(),
+            events: Vec::new(),
+            muted: false,
+            loop_enabled: false,
+            recording_take_id: None,
+        });
+        let audio_asset_id = riffra_core::mint_asset_id();
+        session.arrangement.audio_clips.push(AudioClip::full_source(
+            "clip:existing".try_into().unwrap(),
+            "Existing".into(),
+            "track:keys".try_into().unwrap(),
+            audio_asset_id.clone(),
+            riffra_core::TimelineTick(0),
+            48_000,
+            48_000,
+        ));
+        session.arrangement.automation_lanes = vec![
+            AutomationLane {
+                id: "lane:instrument".try_into().unwrap(),
+                target: AutomationTarget::DeviceParameter {
+                    device_id: "instrument:vst3".try_into().unwrap(),
+                    parameter_id: "Gain".into(),
+                },
+                interpolation: riffra_core::AutomationInterpolation::Linear,
+                points: vec![AutomationPoint {
+                    id: "point:instrument".into(),
+                    tick: riffra_core::TimelineTick(0),
+                    value: 0.5,
+                }],
+            },
+            AutomationLane {
+                id: "lane:effect".try_into().unwrap(),
+                target: AutomationTarget::DeviceParameter {
+                    device_id: "device:fx".try_into().unwrap(),
+                    parameter_id: "Threshold".into(),
+                },
+                interpolation: riffra_core::AutomationInterpolation::Linear,
+                points: vec![AutomationPoint {
+                    id: "point:effect".into(),
+                    tick: riffra_core::TimelineTick(0),
+                    value: 0.5,
+                }],
+            },
+        ];
+        let mut resources = resources();
+        resources
+            .audio_paths
+            .insert(audio_asset_id, PathBuf::from("existing.wav"));
+        resources.insert_cached_instrument_audio(
+            "track:keys".try_into().unwrap(),
+            CachedInstrumentAudio {
+                path: PathBuf::from("cache/keys.wav"),
+                sample_rate: 48_000,
+                frames: 96_000,
+            },
+        );
+
+        // Act
+        let (graph, diagnostics) =
+            project_graph(&session, &WorkState::for_song(&session), &resources).unwrap();
+
+        // Assert
+        assert_eq!(diagnostics, ProjectionDiagnostics::default());
+        let projected = &graph.tracks[0];
+        assert!(projected.instrument.is_none());
+        assert!(projected.midi_clips.is_empty());
+        assert_eq!(projected.gain_db, -2.0);
+        assert_eq!(projected.pan, 0.5);
+        assert_eq!(projected.output_bus_id.as_deref(), Some("bus:group"));
+        assert_eq!(projected.effects.len(), 1);
+        assert_eq!(projected.audio_clips.len(), 2);
+        assert_eq!(projected.audio_clips[0].path, "existing.wav");
+        let cached = &projected.audio_clips[1];
+        assert_eq!(cached.path, "cache/keys.wav");
+        assert_eq!(cached.source_sample_rate, 48_000);
+        assert_eq!(cached.source_start_frame, 0);
+        assert_eq!(cached.source_end_frame, 96_000);
+        assert_eq!(cached.duration_frames, 96_000);
+        assert_eq!(cached.duration_sample_rate, 48_000);
+        assert_eq!(cached.start_tick, 0);
+        assert_eq!(cached.fade_in_frames, 0);
+        assert_eq!(cached.fade_out_frames, 0);
+        assert_eq!(cached.gain_db, 0.0);
+        assert_eq!(cached.pan, 0.0);
+        assert_eq!(cached.take_variant, GraphTakeVariant::Raw);
+        assert!(!cached.loop_enabled);
+        assert!(!cached.muted);
+        assert_eq!(graph.automation.len(), 1);
+        assert_eq!(
+            graph.automation[0].target,
+            AutomationTarget::DeviceParameter {
+                device_id: "device:fx".try_into().unwrap(),
+                parameter_id: "Threshold".into(),
+            }
+        );
     }
 
     #[test]
