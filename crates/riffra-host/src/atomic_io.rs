@@ -1,4 +1,4 @@
-//! Atomic file replacement and process construction shared by durable host stores.
+//! Atomic file replacement shared by durable host stores.
 
 use std::{
     fs::{self, File},

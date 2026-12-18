@@ -1952,7 +1952,6 @@ impl HostState {
             match render::render_stems_with_cancellation(
                 &worker,
                 render::StemRenderContext {
-                    data_root: &data_root,
                     library_db: library_db.clone(),
                     built_in_instruments: built_in_instruments.as_ref(),
                     session: &current.session,

@@ -1043,55 +1043,7 @@ pub fn detect_duplicates(db: &LibraryDb) -> Result<Vec<Vec<String>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn open_db(path: &Path) -> LibraryDb {
-        LibraryDb::open(path).unwrap()
-    }
-
-    mod local_asset {
-        use super::*;
-
-        pub(super) fn register(
-            data_root: &Path,
-            kind: riffra_core::AssetKind,
-            name: &str,
-            content_location: &str,
-            provenance: Option<riffra_core::Provenance>,
-        ) -> Result<AssetId, String> {
-            crate::asset::register(
-                &open_db(data_root),
-                kind,
-                name,
-                content_location,
-                provenance,
-            )
-        }
-    }
-
-    fn list(data_root: &Path, query: Option<&str>) -> Result<Vec<RecordingAsset>, String> {
-        super::list(&open_db(data_root), query)
-    }
-
-    fn rename(data_root: &Path, take_id: &str, new_name: &str) -> Result<String, String> {
-        super::rename(&open_db(data_root), take_id, new_name)
-    }
-
-    fn delete(data_root: &Path, take_id: &str) -> Result<(), String> {
-        super::delete(&open_db(data_root), take_id)
-    }
-
-    fn archive(data_root: &Path, take_id: &str) -> Result<String, String> {
-        super::archive(&open_db(data_root), take_id)
-    }
-
-    fn promote(data_root: &Path, take_id: &str) -> Result<String, String> {
-        super::promote(&open_db(data_root), take_id)
-    }
-
-    fn detect_duplicates(data_root: &Path) -> Result<Vec<Vec<String>>, String> {
-        super::detect_duplicates(&open_db(data_root))
-    }
-
+    use crate::test_support::open_library_db;
     use riffra_core::{AssetKind, Provenance};
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1126,21 +1078,22 @@ mod tests {
         for processed_available in [true, false] {
             let root = temp_root();
             let take = root.join("recordings/inbox/take-1");
+            let db = open_library_db(&root);
             fs::create_dir_all(&take).unwrap();
             let raw = take.join("raw.wav");
             let processed = take.join("processed.wav");
             fs::write(&raw, b"raw audio").unwrap();
             fs::write(&processed, b"processed audio").unwrap();
-            let raw_id = local_asset::register(
-                &root,
+            let raw_id = crate::asset::register(
+                &db,
                 AssetKind::Audio,
                 "Raw recording",
                 &raw.to_string_lossy(),
                 Some(Provenance::recorded_root()),
             )
             .unwrap();
-            let processed_id = local_asset::register(
-                &root,
+            let processed_id = crate::asset::register(
+                &db,
                 AssetKind::Audio,
                 "Processed recording",
                 &processed.to_string_lossy(),
@@ -1174,7 +1127,7 @@ mod tests {
         .unwrap();
             fs::write(take.join("manifest.json"), manifest).unwrap();
 
-            let results = list(&root, Some("take-1")).unwrap();
+            let results = list(&db, Some("take-1")).unwrap();
             assert_eq!(results.len(), 1);
             assert_eq!(results[0].state, "completed");
             assert_eq!(results[0].error, None);
@@ -1193,11 +1146,12 @@ mod tests {
     fn rejects_completed_capture_without_processed_asset_or_unavailability_reason() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-missing-processed");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         let raw = take.join("raw.wav");
         fs::write(&raw, b"raw audio").unwrap();
-        let raw_id = local_asset::register(
-            &root,
+        let raw_id = crate::asset::register(
+            &db,
             AssetKind::Audio,
             "Raw recording",
             &raw.to_string_lossy(),
@@ -1227,7 +1181,7 @@ mod tests {
         .unwrap();
         fs::write(take.join("manifest.json"), manifest).unwrap();
 
-        let results = list(&root, Some("take-missing-processed")).unwrap();
+        let results = list(&db, Some("take-missing-processed")).unwrap();
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].state, "invalid");
@@ -1246,6 +1200,7 @@ mod tests {
     fn rejects_completed_manifest_when_audio_files_are_missing() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-missing-audio");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         let manifest = serde_json::to_vec_pretty(&serde_json::json!({
             "state": "completed",
@@ -1269,7 +1224,7 @@ mod tests {
         .unwrap();
         fs::write(take.join("manifest.json"), manifest).unwrap();
 
-        let results = list(&root, Some("take-missing-audio")).unwrap();
+        let results = list(&db, Some("take-missing-audio")).unwrap();
         assert_eq!(results[0].state, "invalid");
         assert!(
             results[0]
@@ -1286,21 +1241,22 @@ mod tests {
     fn rejects_completed_manifest_without_recorded_samples() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-empty");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         let raw = take.join("raw.wav");
         let processed = take.join("processed.wav");
         fs::write(&raw, b"raw audio").unwrap();
         fs::write(&processed, b"processed audio").unwrap();
-        let raw_id = local_asset::register(
-            &root,
+        let raw_id = crate::asset::register(
+            &db,
             AssetKind::Audio,
             "Raw recording",
             &raw.to_string_lossy(),
             Some(Provenance::recorded_root()),
         )
         .unwrap();
-        let processed_id = local_asset::register(
-            &root,
+        let processed_id = crate::asset::register(
+            &db,
             AssetKind::Audio,
             "Processed recording",
             &processed.to_string_lossy(),
@@ -1329,7 +1285,7 @@ mod tests {
         .unwrap();
         fs::write(take.join("manifest.json"), manifest).unwrap();
 
-        let results = list(&root, Some("take-empty")).unwrap();
+        let results = list(&db, Some("take-empty")).unwrap();
         assert_eq!(results[0].state, "invalid");
         assert!(
             results[0]
@@ -1344,6 +1300,7 @@ mod tests {
     fn rejects_manifest_file_paths_outside_the_take_directory() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-unsafe-path");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         let manifest = serde_json::to_vec_pretty(&serde_json::json!({
             "state": "recoverable",
@@ -1364,7 +1321,7 @@ mod tests {
         fs::write(take.join("manifest.json"), manifest).unwrap();
         fs::write(take.join("processed.wav"), b"processed audio").unwrap();
 
-        let results = list(&root, Some("take-unsafe-path")).unwrap();
+        let results = list(&db, Some("take-unsafe-path")).unwrap();
         assert_eq!(results[0].state, "invalid");
         assert!(
             results[0]
@@ -1391,6 +1348,7 @@ mod tests {
     fn exposes_invalid_manifest_instead_of_using_an_empty_default() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-invalid");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         fs::write(
             take.join("manifest.json"),
@@ -1398,7 +1356,7 @@ mod tests {
         )
         .unwrap();
 
-        let results = list(&root, Some("take-invalid")).unwrap();
+        let results = list(&db, Some("take-invalid")).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].state, "invalid");
         assert!(
@@ -1415,6 +1373,7 @@ mod tests {
     fn preserves_partial_recoverable_take_data() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-partial");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         let manifest = serde_json::to_vec_pretty(&serde_json::json!({
             "state": "recoverable",
@@ -1445,7 +1404,7 @@ mod tests {
         fs::write(take.join("raw.wav"), b"partial raw").unwrap();
         fs::write(take.join("processed.wav"), b"partial processed").unwrap();
 
-        let results = list(&root, Some("take-partial")).unwrap();
+        let results = list(&db, Some("take-partial")).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].state, "recoverable");
         assert_eq!(results[0].error, None);
@@ -1464,6 +1423,7 @@ mod tests {
     fn derives_samples_for_interrupted_partial_wav() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-interrupted");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         fs::write(
             take.join("manifest.json"),
@@ -1487,7 +1447,7 @@ mod tests {
         fs::write(take.join("raw.wav.partial"), &wav).unwrap();
         fs::write(take.join("processed.wav.partial"), &wav).unwrap();
 
-        let results = list(&root, Some("take-interrupted")).unwrap();
+        let results = list(&db, Some("take-interrupted")).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].state, "recoverable");
         assert_eq!(results[0].samples_written, 2);
@@ -1511,21 +1471,22 @@ mod tests {
     fn completed_capture_uses_canonical_asset_ids_and_keeps_missing_files_visible() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-canonical");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         let raw = take.join("raw.wav");
         let processed = take.join("processed.wav");
         fs::write(&raw, b"raw audio").unwrap();
         fs::write(&processed, b"processed audio").unwrap();
-        let raw_id = local_asset::register(
-            &root,
+        let raw_id = crate::asset::register(
+            &db,
             AssetKind::Audio,
             "Raw recording",
             &raw.to_string_lossy(),
             Some(Provenance::recorded_root()),
         )
         .unwrap();
-        let processed_id = local_asset::register(
-            &root,
+        let processed_id = crate::asset::register(
+            &db,
             AssetKind::Audio,
             "Processed recording",
             &processed.to_string_lossy(),
@@ -1560,7 +1521,7 @@ mod tests {
         )
         .unwrap();
 
-        let results = list(&root, Some("take-canonical")).unwrap();
+        let results = list(&db, Some("take-canonical")).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].state, "completed");
         assert_eq!(results[0].error, None);
@@ -1574,10 +1535,11 @@ mod tests {
     fn indexes_midi_sidecar_when_a_take_contains_one() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-midi");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         fs::write(take.join("manifest.json"), br#"{"state":"completed"}"#).unwrap();
         fs::write(take.join("midi.json"), br#"{"version":1,"events":[]}"#).unwrap();
-        let results = list(&root, Some("take-midi")).unwrap();
+        let results = list(&db, Some("take-midi")).unwrap();
         assert_eq!(results[0].midi_file.as_deref(), Some("midi.json"));
         let _ = fs::remove_dir_all(root);
     }
@@ -1586,11 +1548,12 @@ mod tests {
     fn indexes_completed_midi_only_capture_without_audio_samples() {
         let root = temp_root();
         let take = root.join("recordings/inbox/take-midi-only");
+        let db = open_library_db(&root);
         fs::create_dir_all(&take).unwrap();
         let midi = take.join("midi.json");
         fs::write(&midi, br#"{"version":2,"sampleRate":48000,"events":[]}"#).unwrap();
-        let midi_id = local_asset::register(
-            &root,
+        let midi_id = crate::asset::register(
+            &db,
             AssetKind::Midi,
             "MIDI recording",
             &midi.to_string_lossy(),
@@ -1618,7 +1581,7 @@ mod tests {
         )
         .unwrap();
 
-        let results = list(&root, Some("take-midi-only")).unwrap();
+        let results = list(&db, Some("take-midi-only")).unwrap();
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].state, "completed");
@@ -1663,6 +1626,7 @@ mod tests {
     #[test]
     fn finalization_failure_terminates_completing_capture_as_recoverable_or_failed() {
         let root = temp_root();
+        let db = open_library_db(&root);
         let recoverable = root.join("recordings/inbox/take-recoverable");
         fs::create_dir_all(recoverable.join("tracks/0000")).unwrap();
         let mut capture = RecordingCapture::start("capture:recoverable", "session-1", 1_000);
@@ -1700,7 +1664,7 @@ mod tests {
         assert_eq!(manifest["state"], "recoverable");
         assert_eq!(manifest["capture"]["status"], "recoverable");
         assert_eq!(manifest["finalizationError"], "offline effect failed");
-        let listed = list(&root, Some("take-recoverable")).unwrap();
+        let listed = list(&db, Some("take-recoverable")).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].state, "recoverable");
         assert_eq!(listed[0].error.as_deref(), Some("offline effect failed"));
@@ -1747,36 +1711,39 @@ mod tests {
     #[test]
     fn renames_an_inbox_take_inside_the_preservation_zone() {
         let root = temp_root();
+        let db = open_library_db(&root);
         let id = fixture_take(&root, "take-1", b"processed audio");
-        let renamed = rename(&root, &id, "take-renamed").unwrap();
+        let renamed = rename(&db, &id, "take-renamed").unwrap();
         assert!(renamed.ends_with("take-renamed"));
         assert!(root.join("recordings/inbox/take-renamed").is_dir());
         assert!(!root.join("recordings/inbox/take-1").exists());
-        assert!(rename(&root, &renamed, "../escape").is_err());
-        assert!(rename(&root, &renamed, "").is_err());
+        assert!(rename(&db, &renamed, "../escape").is_err());
+        assert!(rename(&db, &renamed, "").is_err());
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn deletes_an_inbox_take() {
         let root = temp_root();
+        let db = open_library_db(&root);
         let id = fixture_take(&root, "take-1", b"processed audio");
-        delete(&root, &id).unwrap();
+        delete(&db, &id).unwrap();
         assert!(!root.join("recordings/inbox/take-1").exists());
-        assert!(delete(&root, &id).is_err());
+        assert!(delete(&db, &id).is_err());
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn archives_and_promotes_an_inbox_take_out_of_the_inbox() {
         let root = temp_root();
+        let db = open_library_db(&root);
         let id = fixture_take(&root, "take-1", b"processed audio");
-        archive(&root, &id).unwrap();
+        archive(&db, &id).unwrap();
         assert!(root.join("recordings/archive/take-1").is_dir());
         assert!(!root.join("recordings/inbox/take-1").exists());
 
         let promoted = fixture_take(&root, "take-2", b"processed audio 2");
-        promote(&root, &promoted).unwrap();
+        promote(&db, &promoted).unwrap();
         assert!(root.join("recordings/library/take-2").is_dir());
         assert!(!root.join("recordings/inbox/take-2").exists());
         let _ = fs::remove_dir_all(root);
@@ -1785,23 +1752,25 @@ mod tests {
     #[test]
     fn refuses_take_ids_outside_the_inbox() {
         let root = temp_root();
+        let db = open_library_db(&root);
         let outside = root.join("recordings/elsewhere");
         fs::create_dir_all(&outside).unwrap();
         let id = format!("recording:{}", outside.to_string_lossy());
-        assert!(rename(&root, &id, "nope").is_err());
-        assert!(delete(&root, &id).is_err());
-        assert!(archive(&root, &id).is_err());
-        assert!(promote(&root, &id).is_err());
+        assert!(rename(&db, &id, "nope").is_err());
+        assert!(delete(&db, &id).is_err());
+        assert!(archive(&db, &id).is_err());
+        assert!(promote(&db, &id).is_err());
         let _ = fs::remove_dir_all(root);
     }
 
     #[test]
     fn detects_duplicate_inbox_takes_by_audio_content() {
         let root = temp_root();
+        let db = open_library_db(&root);
         let _a = fixture_take(&root, "take-a", b"identical processed");
         let _b = fixture_take(&root, "take-b", b"identical processed");
         let _differing = fixture_take(&root, "take-c", b"different processed");
-        let duplicates = detect_duplicates(&root).unwrap();
+        let duplicates = detect_duplicates(&db).unwrap();
         assert_eq!(duplicates.len(), 1);
         let group = &duplicates[0];
         assert_eq!(group.len(), 2);
@@ -1813,12 +1782,12 @@ mod tests {
     #[test]
     fn duplicate_detection_runs_on_a_small_ui_thread_stack() {
         let root = temp_root();
+        let db = open_library_db(&root);
         let _a = fixture_take(&root, "take-a", b"identical processed");
         let _b = fixture_take(&root, "take-b", b"identical processed");
-        let worker_root = root.clone();
         let duplicates = std::thread::Builder::new()
             .stack_size(128 * 1024)
-            .spawn(move || detect_duplicates(&worker_root))
+            .spawn(move || detect_duplicates(&db))
             .unwrap()
             .join()
             .unwrap()
@@ -1830,6 +1799,7 @@ mod tests {
     #[test]
     fn duplicate_detection_falls_back_to_raw_when_processed_is_missing() {
         let root = temp_root();
+        let db = open_library_db(&root);
         let first = root.join("recordings/inbox/take-raw");
         fs::create_dir_all(&first).unwrap();
         fs::write(
@@ -1849,7 +1819,7 @@ mod tests {
         fs::write(second.join("raw.wav"), b"different raw audio").unwrap();
         fs::write(second.join("processed.wav"), b"same raw audio").unwrap();
 
-        let duplicates = detect_duplicates(&root).unwrap();
+        let duplicates = detect_duplicates(&db).unwrap();
         assert_eq!(duplicates.len(), 1);
         assert_eq!(duplicates[0].len(), 2);
         let _ = fs::remove_dir_all(root);
@@ -1858,6 +1828,7 @@ mod tests {
     #[test]
     fn duplicate_detection_never_hashes_manifest_paths_outside_the_take() {
         let root = temp_root();
+        let db = open_library_db(&root);
         let outside = root.join("recordings/outside.wav");
         fs::create_dir_all(outside.parent().unwrap()).unwrap();
         fs::write(&outside, b"outside audio").unwrap();
@@ -1872,7 +1843,7 @@ mod tests {
         fs::write(malicious.join("raw.wav"), b"safe audio").unwrap();
 
         let normal = fixture_take(&root, "normal", b"outside audio");
-        let duplicates = detect_duplicates(&root).unwrap();
+        let duplicates = detect_duplicates(&db).unwrap();
         assert!(
             duplicates.is_empty(),
             "malicious manifest must not join normal take"

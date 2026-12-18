@@ -20,6 +20,8 @@ enum WatchSignal {
     File(notify::Result<Event>),
     StateChanged,
     Shutdown,
+    #[cfg(test)]
+    Sync(Sender<()>),
 }
 
 #[derive(Clone)]
@@ -169,9 +171,9 @@ impl NativeWatch {
         })
     }
 
-    fn set_target(&mut self, directory: Option<PathBuf>) {
+    fn set_target(&mut self, directory: Option<PathBuf>) -> bool {
         if self.watched_dir == directory {
-            return;
+            return true;
         }
         if let Some(old) = self.watched_dir.take()
             && let Err(error) = self.watcher.unwatch(&old)
@@ -179,12 +181,16 @@ impl NativeWatch {
             tracing::warn!(%error, path = %old.display(), "linked Score directory could not be unwatched");
         }
         let Some(new) = directory else {
-            return;
+            return true;
         };
         match self.watcher.watch(&new, RecursiveMode::NonRecursive) {
-            Ok(()) => self.watched_dir = Some(new),
+            Ok(()) => {
+                self.watched_dir = Some(new);
+                true
+            }
             Err(error) => {
                 tracing::warn!(%error, path = %new.display(), "linked Score directory could not be watched");
+                false
             }
         }
     }
@@ -207,8 +213,21 @@ impl EventBackend {
     }
 
     fn set_target(&mut self, directory: Option<PathBuf>) {
-        if let Self::Native(watcher) = self {
-            watcher.set_target(directory);
+        let fallback = match self {
+            Self::Native(watcher) => {
+                if watcher.set_target(directory) {
+                    false
+                } else {
+                    tracing::warn!(
+                        "OS Score file watching could not watch the linked Score directory; falling back to polling"
+                    );
+                    true
+                }
+            }
+            Self::Poll => false,
+        };
+        if fallback {
+            *self = Self::Poll;
         }
     }
 
@@ -245,6 +264,17 @@ impl ScoreWatcher {
             sender,
             host: Arc::downgrade(state),
         })
+    }
+
+    #[cfg(test)]
+    fn synchronize(&self) {
+        let (sender, receiver) = mpsc::channel();
+        self.sender
+            .send(WatchSignal::Sync(sender))
+            .expect("Score watcher control channel is closed");
+        receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("Score watcher did not finish a synchronous evaluation");
     }
 
     pub(super) fn shutdown(&self) {
@@ -310,6 +340,16 @@ fn event_touches(event: &Event, target: &str) -> bool {
     })
 }
 
+#[cfg(test)]
+struct SyncAck(Sender<()>);
+
+#[cfg(test)]
+impl Drop for SyncAck {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}
+
 fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: EventBackend) {
     let mut pending: Option<Pending> = None;
     let mut failed: Option<Pending> = None;
@@ -320,6 +360,8 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
     let mut poll_at = Instant::now() + POLL_INTERVAL;
     let mut evaluate = true;
     let mut refresh_file = true;
+    #[cfg(test)]
+    let mut sync_ack: Option<Sender<()>> = None;
 
     loop {
         if !evaluate {
@@ -340,6 +382,11 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
             match receiver.recv_timeout(wait) {
                 Ok(WatchSignal::Shutdown) => break,
                 Ok(WatchSignal::StateChanged) => evaluate = true,
+                #[cfg(test)]
+                Ok(WatchSignal::Sync(ack)) => {
+                    sync_ack = Some(ack);
+                    evaluate = true;
+                }
                 Ok(WatchSignal::File(result)) => match result {
                     Ok(event) => {
                         if target
@@ -379,6 +426,8 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
             }
         }
         evaluate = false;
+        #[cfg(test)]
+        let _sync_ack = sync_ack.take().map(SyncAck);
         let mut refresh = std::mem::take(&mut refresh_file);
         let Some(state) = shared.upgrade() else {
             break;
@@ -774,7 +823,6 @@ mod tests {
             started_at.duration_since(saved_at)
         );
         wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 1));
-        std::thread::sleep(Duration::from_millis(20));
         let shutdown_started = Instant::now();
         watcher.shutdown();
         assert!(
@@ -828,12 +876,14 @@ mod tests {
 
         std::fs::write(&score_path, score_yaml("2")).unwrap();
         wait_for_score_state(&state, ScoreSyncState::Reading, None);
-        std::thread::sleep(Duration::from_millis(350));
+        watcher.synchronize();
         assert_eq!(state.project.read().canonical.sequence, before);
         assert_eq!(state.score_sync_status().state, ScoreSyncState::Reading);
 
         state.audio.finish_recording_finalization();
-        wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 1));
+        let synced = wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 1));
+        assert_eq!(synced.sequence, Some(before + 1));
+        assert_eq!(state.project.read().canonical.sequence, before + 1);
         watcher.shutdown();
         drop(state);
         let _ = std::fs::remove_dir_all(root);
@@ -881,14 +931,42 @@ mod tests {
         let switched_sequence = state.project.read().canonical.sequence;
 
         std::fs::write(&score_a, score_yaml("3")).unwrap();
-        std::thread::sleep(Duration::from_millis(350));
+        watcher.synchronize();
         assert_eq!(state.project.read().canonical.sequence, switched_sequence);
-        assert_eq!(state.score_sync_status().state, ScoreSyncState::Synced);
+        let status = state.score_sync_status();
+        assert_eq!(status.state, ScoreSyncState::Synced);
+        assert_eq!(
+            status.path.as_deref(),
+            Some(score_b.to_string_lossy().as_ref())
+        );
 
         std::fs::write(&score_b, score_yaml("2")).unwrap();
         wait_for_score_state(&state, ScoreSyncState::Synced, Some(switched_sequence + 1));
+        assert_eq!(
+            state.project.read().canonical.sequence,
+            switched_sequence + 1
+        );
         watcher.shutdown();
         drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_unwatchable_directory_degrades_to_polling() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-score-watch-fallback-{}",
+            riffra_core::new_instance_id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let (sender, _receiver) = mpsc::channel();
+        let mut backend = EventBackend::start(sender);
+
+        // Act
+        backend.set_target(Some(root.join("missing")));
+
+        // Assert
+        assert!(backend.polls());
         let _ = std::fs::remove_dir_all(root);
     }
 
