@@ -24,7 +24,6 @@ pub(crate) mod test_support;
 
 pub use dispatcher::Dispatcher;
 pub use host::{DawHost, HostConfig, HostError};
-pub use render::instrument_cache;
 
 /// Returns the requested Score YAML specification topic.
 pub fn score_spec(

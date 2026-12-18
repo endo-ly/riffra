@@ -81,6 +81,16 @@ impl ProjectStore {
         &self.library
     }
 
+    /// Returns the directory of one Project container.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Project ID is not in canonical lowercase UUID form.
+    pub fn project_directory(&self, project_id: &str) -> io::Result<PathBuf> {
+        validate_project_id(project_id).map_err(invalid_data)?;
+        Ok(self.projects_dir.join(project_id))
+    }
+
     /// Creates the new layout or opens the last active Project.
     ///
     /// When the active Project cannot be read, its files are left untouched

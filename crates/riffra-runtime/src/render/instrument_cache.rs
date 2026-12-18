@@ -24,18 +24,19 @@ const CACHE_KEY_LENGTH: usize = 64;
 
 /// One Track to bake into the project cache before a render.
 #[derive(Clone, Debug, PartialEq)]
-pub struct CachedTrackSpec {
-    pub(crate) track_id: riffra_core::TrackId,
-    pub(crate) cache_key: String,
-    pub(crate) end_tick: u64,
-    pub(crate) tail_seconds: f64,
-    pub(crate) sample_rate: u32,
-    pub(crate) required_frames: u64,
-    pub(crate) warm_up_seconds: f64,
+pub(super) struct CachedTrackSpec {
+    pub(super) track_id: riffra_core::TrackId,
+    pub(super) cache_key: String,
+    pub(super) end_tick: u64,
+    pub(super) tail_seconds: f64,
+    pub(super) sample_rate: u32,
+    pub(super) required_frames: u64,
+    pub(super) warm_up_seconds: f64,
+    pub(super) plugin_name: String,
 }
 
 /// A staged WAV file that becomes a cache entry when committed.
-pub struct PendingCacheWrite {
+pub(super) struct PendingCacheWrite {
     directory: PathBuf,
     key: String,
     path: PathBuf,
@@ -44,7 +45,7 @@ pub struct PendingCacheWrite {
 
 impl PendingCacheWrite {
     /// Returns the path the renderer writes the cached WAV file to.
-    pub fn wav_path(&self) -> &Path {
+    pub(super) fn wav_path(&self) -> &Path {
         &self.path
     }
 
@@ -53,7 +54,7 @@ impl PendingCacheWrite {
     /// # Errors
     /// Returns an error when the staged audio is missing or does not match the
     /// requested rate and length, or when publishing the files fails.
-    pub fn commit(self, target: &CachedTrackSpec, created_at_ms: u64) -> Result<(), String> {
+    pub(super) fn commit(self, target: &CachedTrackSpec, created_at_ms: u64) -> Result<(), String> {
         let (sample_rate, frames) = read_wav_metadata(&self.path)
             .map_err(|error| format!("cached instrument audio could not be read: {error}"))?;
         if sample_rate != target.sample_rate || frames < target.required_frames {
@@ -124,7 +125,7 @@ struct GarbageEntry {
 /// # Errors
 /// Returns an error when the plugin catalog cannot be read or a plugin state or
 /// cache key cannot be encoded.
-pub fn cache_targets(
+pub(super) fn cache_targets(
     session: &CreativeSession,
     data_root: &Path,
     track_ids: &BTreeSet<riffra_core::TrackId>,
@@ -167,7 +168,7 @@ pub fn cache_targets(
 ///
 /// An entry with missing, mismatched, or corrupt files is removed and reported
 /// as a cache miss.
-pub fn load_cached_instrument(
+pub(super) fn load_cached_instrument(
     project_dir: &Path,
     target: &CachedTrackSpec,
 ) -> Option<CachedInstrumentAudio> {
@@ -225,7 +226,10 @@ pub fn load_cached_instrument(
 ///
 /// # Errors
 /// Returns an error when the key is invalid or the cache folder cannot be written.
-pub fn begin_cache_write(project_dir: &Path, key: &str) -> Result<PendingCacheWrite, String> {
+pub(super) fn begin_cache_write(
+    project_dir: &Path,
+    key: &str,
+) -> Result<PendingCacheWrite, String> {
     if !valid_cache_key(key) {
         return Err("track instrument cache key is invalid.".into());
     }
@@ -331,6 +335,7 @@ fn track_target(
         sample_rate,
         required_frames,
         warm_up_seconds,
+        plugin_name: entry.name.clone(),
     }))
 }
 
@@ -1127,6 +1132,7 @@ mod tests {
                 sample_rate: 48_000,
                 required_frames: 0,
                 warm_up_seconds: 1.0,
+                plugin_name: "Voice".into(),
             };
             let pending = begin_cache_write(&project.project_dir, key).unwrap();
             write_wav(pending.wav_path(), 48_000, 1_024);
