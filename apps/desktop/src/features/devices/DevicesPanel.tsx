@@ -1,7 +1,13 @@
 import { useSessionCommand } from '@/session/hooks/useSessionCommand';
 import { errorText } from '@/shared/errors';
 import { useEffect, useState, type CSSProperties } from 'react';
-import type { Arrangement, ArrangementMutationResult, EffectOwner } from '@/model/generated';
+import type {
+  Arrangement,
+  ArrangementMutationResult,
+  EffectOwner,
+  PluginEntry,
+  Vst3Plugin,
+} from '@/model/generated';
 import { useSession, useSessionContext } from '@/session/session-context';
 import { useShallow } from 'zustand/react/shallow';
 import { selectMissingDeviceIds } from '@/session/selectors';
@@ -43,6 +49,14 @@ function decodeOwner(value: string): EffectOwner {
   return { kind: kind === 'bus' ? 'bus' : 'track', id: rest.join(':') };
 }
 
+function findCatalogPlugin(plugins: PluginEntry[], source: Vst3Plugin): PluginEntry | undefined {
+  const onPath = plugins.filter((plugin) => plugin.path === source.path);
+  if (source.pluginIdentifier) {
+    return onPath.find((plugin) => plugin.identifier === source.pluginIdentifier);
+  }
+  return onPath.length === 1 ? onPath[0] : undefined;
+}
+
 export function DevicesPanel() {
   const session = useSession((state) => state.project.boot!.canonical.session);
   const selection = useSession((state) => state.workspace.selection);
@@ -53,7 +67,8 @@ export function DevicesPanel() {
 
 function DevicesPanelContent() {
   const { api } = useSessionContext();
-  const session = useSession((state) => state.project.boot!.canonical.session);
+  const canonical = useSession((state) => state.project.boot!.canonical);
+  const session = canonical.session;
   const selection = useSession((state) => state.workspace.selection);
   const setSelection = useSession((state) => state.workspace.setSelection);
   const openAutomation = useSession((state) => state.workspace.openAutomation);
@@ -88,6 +103,8 @@ function DevicesPanelContent() {
     track?.instrument?.id === effectiveSelectedDeviceId ? track.instrument : selectedEffect;
   const isInstrumentSelected = Boolean(track?.instrument && device?.id === track.instrument.id);
   const plugin = device?.source.type === 'vst3' ? device.source : null;
+  const catalogPlugin =
+    isInstrumentSelected && plugin ? findCatalogPlugin(catalog.plugins, plugin) : undefined;
   const nativeEffect = isNativeEffect(selectedEffect) ? selectedEffect : null;
   const unavailable = Boolean(
     plugin && (plugin.disabledPlaceholder || missingDeviceIds.includes(device!.id)),
@@ -214,7 +231,8 @@ function DevicesPanelContent() {
                   owner={target.owner}
                   deviceId={device.id}
                   pluginPath={plugin.path}
-                  stateData={plugin.stateData}
+                  stateHash={canonical.pluginStateHashes?.[device.id]}
+                  pluginEntry={catalogPlugin}
                   parameterValues={plugin.parameterValues}
                   arrangement={session.arrangement}
                   isInstrument={isInstrumentSelected}

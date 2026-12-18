@@ -206,15 +206,27 @@ pub(crate) fn prepare_remix(
 /// # Errors
 /// Returns an error when the render, its measurement, or its output registration fails, or the
 /// job is cancelled.
+pub(crate) struct RemixRenderRequest<'a> {
+    pub(crate) prepared: &'a PreparedRemix,
+    pub(crate) library_db: &'a LibraryDb,
+    pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
+    pub(crate) project_id: &'a str,
+    pub(crate) created_at_ms: u64,
+}
+
 pub(crate) fn render_remix_with_cancellation(
     renderer: &RenderWorker,
-    prepared: &PreparedRemix,
-    library_db: &LibraryDb,
-    built_in_instruments: &BuiltInInstrumentCatalog,
-    project_id: &str,
-    created_at_ms: u64,
+    request: RemixRenderRequest<'_>,
     cancelled: &AtomicBool,
+    progress: impl FnMut(f32, String),
 ) -> Result<PendingRenderTimeline, String> {
+    let RemixRenderRequest {
+        prepared,
+        library_db,
+        built_in_instruments,
+        project_id,
+        created_at_ms,
+    } = request;
     super::render_timeline_with_project_cancellation(
         renderer,
         TimelineRenderContext {
@@ -228,6 +240,7 @@ pub(crate) fn render_remix_with_cancellation(
             conditions: Some(prepared.conditions),
         },
         cancelled,
+        progress,
     )
 }
 

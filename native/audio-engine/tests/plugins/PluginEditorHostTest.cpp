@@ -26,18 +26,21 @@ TEST(PluginEditorHostTest, DefersClosingCaptureUntilAutomationRestoresStaticValu
     std::shared_ptr<PluginRack> rack(std::move(owned));
     const auto initial = rack->persistedState(error);
     ASSERT_TRUE(initial.has_value()) << error;
-    ASSERT_TRUE(rack->applyPersistedState(*initial, error)) << error;
+    ASSERT_TRUE(rack->applyPersistedStateData(*initial, error)) << error;
     auto parameters = rack->parameters();
     AutomationRuntime lane;
     lane.setPoints({{0, 0.9f}}, true);
     AutomationBindingFailure failure = AutomationBindingFailure::invalidParameter;
+    PluginStateSpec projected;
+    projected.parameterValues = initial->parameterValues;
+    if (!initial->stateData.isEmpty()) projected.stateFilePath = juce::String("state.vststate");
     auto binding =
-        rack->bindAutomation(*parameters[0].parameterId, lane, *initial, false, failure, error);
+        rack->bindAutomation(*parameters[0].parameterId, lane, projected, false, failure, error);
     ASSERT_TRUE(binding.has_value()) << error;
     std::array<PluginParameterAutomation, 1> bindings{std::move(*binding)};
     std::array<float, kBlockSize> left{}, right{};
     const std::array<float*, 2> outputs{left.data(), right.data()};
-    std::optional<PluginStateSpec> captured;
+    std::optional<PluginStateData> captured;
     auto editor = std::make_shared<PluginEditorHost>(
         rack, PluginEditorHost::StateCallback{},
         [&](const auto& state, const auto&) { captured = state; },
@@ -65,8 +68,10 @@ TEST(PluginEditorHostTest, DefersClosingCaptureUntilAutomationRestoresStaticValu
     ASSERT_TRUE(captured.has_value());
     ASSERT_EQ(captured->parameterValues.size(), 1u);
     EXPECT_FLOAT_EQ(captured->parameterValues[0], initial->parameterValues[0]);
-    ASSERT_TRUE(captured->stateData.has_value());
-    EXPECT_EQ(*captured->stateData, juce::Base64::toBase64(&trace.opaqueState, sizeof(int)));
+    ASSERT_FALSE(captured->stateData.isEmpty());
+    juce::MemoryBlock expected;
+    expected.append(&trace.opaqueState, sizeof(int));
+    EXPECT_EQ(captured->stateData, expected);
     EXPECT_TRUE(retained.expired());
 }
 

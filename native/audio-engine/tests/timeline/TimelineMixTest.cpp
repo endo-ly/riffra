@@ -268,6 +268,56 @@ TEST(TimelineEngineTest, KeepsProcessedTakesOutOfTheCurrentTrackEffectChain) {
     EXPECT_NEAR(right[20], expected, 0.002f);
 }
 
+TEST(TimelineEngineTest, PlaysCachedPreEffectsClipOnInstrumentTrackThroughEffects) {
+    // Arrange
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    test::TemporaryDirectory directory;
+    const auto source = directory.get().getChildFile("cached-instrument.wav");
+    ASSERT_TRUE(writePcmWave(source, 48'000, 1, 256, 8'192));
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    auto snapshot = makeTestSnapshot();
+    auto track = makeInstrumentTrack("track:cached");
+    track.panLaw = "unityCenterStereo";
+    AudioClipSpec clip;
+    clip.id = "clip:cached";
+    clip.path = source.getFullPathName();
+    clip.sourceSampleRate = 48'000;
+    clip.sourceEndFrame = 256;
+    clip.durationFrames = 256;
+    clip.durationSampleRate = 48'000;
+    clip.takeVariant = TakeVariantSpec::raw;
+    track.audioClips.push_back(clip);
+    snapshot.graph.tracks = {track};
+    TimelineEngine engine(true);
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 32, error)) << error;
+    std::vector<int> effectOrder;
+    ASSERT_TRUE(TimelineEngineTestPeer::installTrackChainDevice(
+        engine, "track:cached", "effect:double",
+        std::make_unique<TestChainProcessor>(1, 2.0f, 0, effectOrder), 48'000.0, 32, error))
+        << error;
+    std::array<float, 32> left{};
+    std::array<float, 32> right{};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+
+    // Act
+    ASSERT_TRUE(engine.play());
+    for (int block = 0; block < 8; ++block) {
+        left.fill(0.0f);
+        right.fill(0.0f);
+        engine.mix(outputs.data(), 2, 32);
+    }
+
+    // Assert
+    ASSERT_FALSE(effectOrder.empty());
+    EXPECT_TRUE(
+        std::all_of(effectOrder.begin(), effectOrder.end(), [](const int id) { return id == 1; }));
+    const auto expected = 8'192.0f / 32'768.0f * 2.0f;
+    EXPECT_NEAR(left[20], expected, 0.002f);
+    EXPECT_NEAR(right[20], expected, 0.002f);
+}
+
 TEST(TimelineEngineTest, AppliesTrackMixPreviewToOutputAndTrackMeter) {
     // Arrange
     juce::AudioFormatManager formats;

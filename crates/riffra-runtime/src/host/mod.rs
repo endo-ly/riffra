@@ -107,6 +107,7 @@ pub struct DawHost {
     startup: Mutex<Option<std::thread::JoinHandle<()>>>,
     plugin_persistence: Mutex<Option<persistence::PluginStatePersistenceCoordinator>>,
     score_watch: Mutex<Option<Box<score_watch::ScoreWatcher>>>,
+    _runtime_state: riffra_host::runtime_state::RuntimeStateGuard,
 }
 
 impl DawHost {

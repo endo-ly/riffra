@@ -235,7 +235,11 @@ Project 単位の書き込み権により並行編集の競合を防ぐ。
 │  ├─ history.json           # 版の履歴の索引
 │  ├─ work.json              # 作業状態
 │  ├─ revisions/<n>.json     # 不変な版の文書
-│  └─ blobs/<sha256>.bin     # VST3 の状態と Score 本文
+│  ├─ blobs/<sha256>.bin     # VST3 の状態と Score 本文
+│  └─ cache/                 # 再生成できる書き出しキャッシュ
+├─ runtime-state/            # 音声エンジンとの一時的な状態ファイル
+│  ├─ blobs/<sha256>.vststate # Host からエンジンへ渡す生バイナリの VST3 状態
+│  └─ incoming/<pid>/<uuid>.vststate # エンジンから Host へ渡す生バイナリの VST3 状態
 ├─ rigs/                     # Project に属さないリグ
 ├─ library/riffra.db         # ライブラリ索引(SQLite 読み取りモデル)
 ├─ recordings/               # 録音テイク(inbox / archive / library)

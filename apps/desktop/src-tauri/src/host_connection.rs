@@ -1499,7 +1499,8 @@ fn default_vst3_root() -> String {
 mod tests {
     use super::*;
     use riffra_api::output::{
-        HostStatus, ProjectState, ProjectSummary, RuntimeProjectionStatus, ScoreSyncStatus,
+        ClientCanonicalState, HostStatus, ProjectState, ProjectSummary, RuntimeProjectionStatus,
+        ScoreSyncStatus,
     };
     #[cfg(windows)]
     use riffra_control::LocalHostRegistration;
@@ -1507,9 +1508,7 @@ mod tests {
         CommandResult, ControlRequest, EndpointDescriptor, ErrorCode, HelloRequest, HelloResponse,
         LocalControlEndpoint, ProtocolError, publish_endpoint, transport,
     };
-    use riffra_core::{
-        CanonicalState, CreativeSession, HistoryState, Origin, RevisionMeta, WorkState,
-    };
+    use riffra_core::{CreativeSession, HistoryState, Origin, RevisionMeta, WorkState};
     use std::path::Path;
     use std::sync::atomic::AtomicUsize;
     use std::thread::JoinHandle;
@@ -1576,7 +1575,7 @@ mod tests {
     fn test_bootstrap(data_root: &Path) -> HostBootstrap {
         let session = CreativeSession::new(0);
         let work = WorkState::for_song(&session);
-        let canonical = CanonicalState {
+        let canonical = ClientCanonicalState {
             project_id: "project-test".into(),
             session,
             work,
@@ -1595,6 +1594,7 @@ mod tests {
                 score_base: None,
                 unreflected: false,
             },
+            plugin_state_hashes: Default::default(),
         };
         HostBootstrap {
             canonical,

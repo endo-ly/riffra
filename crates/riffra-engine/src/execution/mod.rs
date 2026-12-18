@@ -8,7 +8,7 @@ pub(crate) mod schema;
 pub use contract::*;
 pub(crate) use project::project;
 pub use project::{project_graph, project_rig};
-pub use resolve::{ResolvedResources, project_audition_audio, resolve};
+pub use resolve::{CachedInstrumentAudio, ResolvedResources, project_audition_audio, resolve};
 
 use riffra_api::output::ProjectionDiagnostics;
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
@@ -35,5 +35,5 @@ pub fn project_session(
 ) -> Result<ProjectedTimeline, String> {
     let mut resources = resolve(db, catalog, session)?;
     resources.quarantined_plugin_paths = quarantined_plugin_paths.to_vec();
-    Ok(project(project_id, session, work, &resources))
+    project(project_id, session, work, &resources)
 }

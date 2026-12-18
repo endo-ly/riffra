@@ -327,7 +327,7 @@ std::optional<DeviceProgramsSpec> TimelineEngine::deviceProgramStatus(
         .value_or(std::nullopt);
 }
 
-std::optional<PluginStateSpec> TimelineEngine::devicePersistedState(
+std::optional<PluginStateData> TimelineEngine::devicePersistedState(
     const EffectOwnerSpec& deviceOwner, const juce::String& deviceId, juce::String& error) {
     const auto target = deviceHandle(deviceOwner, deviceId);
     if (target == nullptr) {
@@ -336,7 +336,7 @@ std::optional<PluginStateSpec> TimelineEngine::devicePersistedState(
     }
     if (!synchronizeDeviceParameters(*target, error)) return std::nullopt;
     // The shared handle keeps the rack alive while its state is serialized.
-    return juce::MessageManager::callSync([&]() -> std::optional<PluginStateSpec> {
+    return juce::MessageManager::callSync([&]() -> std::optional<PluginStateData> {
                return capturePersistedState(*target, error);
            })
         .value_or(std::nullopt);

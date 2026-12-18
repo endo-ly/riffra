@@ -13,7 +13,18 @@ const AUDITION_TRACK_ID: &str = "audition:track";
 /// Clip that places the rendered audition at its range.
 const AUDITION_CLIP_ID: &str = "audition:clip";
 
-/// External resources available to a pure execution-graph projection.
+/// Pre-FX instrument audio cached for one Track and projected as a Track audio clip.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CachedInstrumentAudio {
+    /// Path of the cached WAV file.
+    pub path: PathBuf,
+    /// Sample rate of the cached WAV file.
+    pub sample_rate: u32,
+    /// Sample frames in the cached WAV file.
+    pub frames: u64,
+}
+
+/// External resources available to an execution-graph projection.
 pub struct ResolvedResources {
     pub(super) audio_paths: HashMap<riffra_core::AssetId, PathBuf>,
     pub(super) existing_plugin_paths: HashSet<String>,
@@ -25,10 +36,26 @@ pub struct ResolvedResources {
     /// Plugin paths excluded because they crashed this Runtime session's audio
     /// engine. Empty for offline rendering.
     pub(super) quarantined_plugin_paths: Vec<String>,
+    /// Pre-FX instrument audio that replaces each cached Track's instrument.
+    pub(super) cached_instrument_audio: HashMap<riffra_core::TrackId, CachedInstrumentAudio>,
+}
+
+impl ResolvedResources {
+    /// Registers cached Pre-FX instrument audio for one Track.
+    pub fn insert_cached_instrument_audio(
+        &mut self,
+        track_id: riffra_core::TrackId,
+        audio: CachedInstrumentAudio,
+    ) {
+        self.cached_instrument_audio.insert(track_id, audio);
+    }
 }
 
 /// Resolves the plugin paths referenced by one effect chain.
-pub(super) fn resolve_effects(effects: &[riffra_core::EffectDevice]) -> ResolvedResources {
+pub(super) fn resolve_effects(
+    data_root: &Path,
+    effects: &[riffra_core::EffectDevice],
+) -> ResolvedResources {
     let mut existing_plugin_paths = HashSet::new();
     for plugin in effects
         .iter()
@@ -40,9 +67,10 @@ pub(super) fn resolve_effects(effects: &[riffra_core::EffectDevice]) -> Resolved
         audio_paths: HashMap::new(),
         existing_plugin_paths,
         built_in_base_dirs: HashMap::new(),
-        data_root: PathBuf::new(),
+        data_root: data_root.to_path_buf(),
         own_score_plugin_paths: HashSet::new(),
         quarantined_plugin_paths: Vec::new(),
+        cached_instrument_audio: HashMap::new(),
     }
 }
 
@@ -134,6 +162,7 @@ pub fn resolve(
         data_root: data_root.to_path_buf(),
         own_score_plugin_paths,
         quarantined_plugin_paths: Vec::new(),
+        cached_instrument_audio: HashMap::new(),
     })
 }
 
@@ -193,8 +222,9 @@ pub fn project_audition_audio(
         data_root: data_root.to_path_buf(),
         own_score_plugin_paths: HashSet::new(),
         quarantined_plugin_paths: Vec::new(),
+        cached_instrument_audio: HashMap::new(),
     };
-    Ok(project(project_id, &session, &audition_work, &resources))
+    project(project_id, &session, &audition_work, &resources)
 }
 
 #[cfg(test)]
@@ -218,6 +248,7 @@ mod tests {
                 data_root,
                 own_score_plugin_paths: HashSet::new(),
                 quarantined_plugin_paths: Vec::new(),
+                cached_instrument_audio: HashMap::new(),
             }
         }
     }

@@ -3,7 +3,7 @@
 use super::{DispatchError, HostDispatcher};
 use riffra_api::output::TrackSummary;
 use riffra_api::output::{
-    HistoryList, InstrumentMidiInspection, MixdownView, MixerView, SessionView, mix_bus_views,
+    HistoryList, InstrumentMidiInspection, MixdownView, MixerView, mix_bus_views,
 };
 use riffra_api::params::{HistoryDiffParams, NamedRevision, RevisionRef};
 use riffra_api::{CanonicalCommand, ControlOutput};
@@ -85,10 +85,9 @@ impl HostDispatcher<'_> {
                     warnings,
                 }))
             }
-            CanonicalCommand::SessionGet(_) => Ok(ControlOutput::Session(SessionView {
-                session: session.clone(),
-                work: canonical.work.clone(),
-            })),
+            CanonicalCommand::SessionGet(_) => Ok(ControlOutput::Session(
+                crate::client_state::session_view(canonical),
+            )),
             CanonicalCommand::SessionInspect(query) => Ok(ControlOutput::SessionInspection(
                 inspect_canonical_state(canonical, query)
                     .map_err(|error| DispatchError::invalid_request(error.to_string()))?,
@@ -112,14 +111,23 @@ impl HostDispatcher<'_> {
                     .map_err(|error| DispatchError::CommandFailed(error.to_string()))?,
                 ))
             }
-            CanonicalCommand::TrackList(_) => Ok(ControlOutput::Tracks(
-                session
-                    .arrangement
-                    .tracks
-                    .iter()
-                    .map(|track| TrackSummary::from_track(track, canonical.work.track(&track.id)))
-                    .collect(),
-            )),
+            CanonicalCommand::TrackList(_) => {
+                let plugin_state_hashes = crate::client_state::plugin_state_hashes(session);
+                Ok(ControlOutput::Tracks(
+                    session
+                        .arrangement
+                        .tracks
+                        .iter()
+                        .map(|track| {
+                            TrackSummary::from_track(
+                                track,
+                                canonical.work.track(&track.id),
+                                &plugin_state_hashes,
+                            )
+                        })
+                        .collect(),
+                ))
+            }
             CanonicalCommand::TimebaseGetMap(_) => Ok(ControlOutput::Timebase(timebase)),
             CanonicalCommand::AutomationGet(params) => Ok(ControlOutput::AutomationLanes(
                 automation_lane(session, params.target)?,

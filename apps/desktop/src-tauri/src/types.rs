@@ -16,15 +16,15 @@ use riffra_api::output::{
     AudioDevicePairing, AudioDeviceProbe, AudioDiagnostics, AudioDiagnosticsDevice,
     AudioDiagnosticsMute, AudioDiagnosticsOutput, AudioDiagnosticsRealtime, AudioDiagnosticsReport,
     AudioDriverInfo, AudioInstrumentFault, AudioInternalEffectMeter, AudioState, AudioStatus,
-    AuditionState, AuditionStatus, DeviceCapabilities, DeviceChannels, DeviceInspection,
-    DeviceParameterChoice, DeviceParameterInfo, DeviceSidechainCapability, InstrumentCollection,
-    InstrumentLibraryItem, InstrumentOrigin, MidiDeviceInfo, PluginPresetInfo, PluginStateSnapshot,
-    ProjectActivationResult, ProjectState, ProjectionDiagnostics, RecordingFinalizationOutcome,
-    RecordingStatus, RecordingStopResult, RigState, RuntimeProjectionState,
-    RuntimeProjectionStatus, ScoreChordInspection, ScoreDiagnostic, ScoreInspection,
-    ScoreInstrumentInspection, ScoreLaneInspection, ScoreRebuild, ScoreSectionInspection,
-    ScoreSummary, ScoreSyncState, ScoreSyncStatus, ScoreValidation, TrackEffectSummary,
-    TrackEffectSummarySource, TrackSummary,
+    AuditionState, AuditionStatus, ClientCanonicalState, DeviceCapabilities, DeviceChannels,
+    DeviceInspection, DeviceParameterChoice, DeviceParameterInfo, DeviceSidechainCapability,
+    InstrumentCollection, InstrumentLibraryItem, InstrumentOrigin, MidiDeviceInfo,
+    PluginPresetInfo, PluginStateSnapshot, ProjectActivationResult, ProjectState,
+    ProjectionDiagnostics, RecordingFinalizationOutcome, RecordingStatus, RecordingStopResult,
+    RigState, RuntimeProjectionState, RuntimeProjectionStatus, ScoreChordInspection,
+    ScoreDiagnostic, ScoreInspection, ScoreInstrumentInspection, ScoreLaneInspection, ScoreRebuild,
+    ScoreSectionInspection, ScoreSummary, ScoreSyncState, ScoreSyncStatus, ScoreValidation,
+    TrackEffectSummary, TrackEffectSummarySource, TrackSummary,
 };
 use riffra_api::output::{
     AudioAnalysis, BackgroundJobStatus, DropoutInformation, JobKind, JobState, LibraryAsset,
@@ -40,13 +40,13 @@ use riffra_api::{ControlCommand, ControlOutput, typescript_result_map};
 use riffra_core::{
     Arrangement, AssetId, AudioClip, AudioClipMove, AudioClipPatch, AudioInputRoute,
     AudioTakeVariant, AutomationInterpolation, AutomationLane, AutomationPoint, AutomationTarget,
-    CanonicalState, CompressorMode, CreativeSession, EffectDevice, EffectDeviceSource,
-    FrameDuration, FrameRange, HarmonyChord, HarmonyEvent, HistoryState, InternalEffect,
-    InternalEffectType, InternalParamValue, Marker, MidiClip, MidiClipMove, MidiClipPatch,
-    MidiInputRoute, MidiNote, MonitoringState, MusicalNoteName, ParameterUnit, ProjectTimebase,
-    RecordingPassRecord, RecordingSessionRecord, RecordingSessionTrackSlot, RecordingTakeRecord,
-    ReverbMode, Rig, SaturatorMode, SessionSettings, TimelineLoopRange, TimelineRegion, Track,
-    TrackKind, Vst3Plugin,
+    CompressorMode, CreativeSession, EffectDevice, EffectDeviceSource, FrameDuration, FrameRange,
+    HarmonyChord, HarmonyEvent, HistoryState, InternalEffect, InternalEffectType,
+    InternalParamValue, Marker, MidiClip, MidiClipMove, MidiClipPatch, MidiInputRoute, MidiNote,
+    MonitoringState, MusicalNoteName, ParameterUnit, ProjectTimebase, RecordingPassRecord,
+    RecordingSessionRecord, RecordingSessionTrackSlot, RecordingTakeRecord, ReverbMode, Rig,
+    SaturatorMode, SessionSettings, TimelineLoopRange, TimelineRegion, Track, TrackKind,
+    Vst3Plugin,
 };
 use riffra_engine::{
     AudioMeterFrame, RecordingFinalized, RecordingPhase, RuntimeRestarted, RuntimeStartupFinished,
@@ -111,7 +111,7 @@ fn export_types() {
     SessionSettings::export_all(&cfg).expect("SessionSettings bindings");
     CreativeSession::export_all(&cfg).expect("CreativeSession bindings");
     HistoryState::export_all(&cfg).expect("HistoryState bindings");
-    CanonicalState::export_all(&cfg).expect("CanonicalState bindings");
+    ClientCanonicalState::export_all(&cfg).expect("ClientCanonicalState bindings");
     AudioState::export_all(&cfg).expect("AudioState bindings");
     AudioAccessMode::export_all(&cfg).expect("AudioAccessMode bindings");
     AudioDevicePairing::export_all(&cfg).expect("AudioDevicePairing bindings");

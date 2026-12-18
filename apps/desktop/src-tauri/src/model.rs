@@ -7,7 +7,7 @@ use riffra_api::output::{PluginEntry, ProjectState};
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BootstrapState {
-    pub canonical: riffra_core::CanonicalState,
+    pub canonical: riffra_api::output::ClientCanonicalState,
     pub project_state: ProjectState,
     pub plugin_catalog: Vec<PluginEntry>,
     pub runtime_started: bool,

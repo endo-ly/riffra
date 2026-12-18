@@ -211,20 +211,13 @@ bool PluginRack::setProgram(const int index, juce::String& error) {
     return updateParameterCount();
 }
 
-bool PluginRack::applyStateData(const juce::String& base64, juce::String& error) noexcept {
+bool PluginRack::applyStateData(const juce::MemoryBlock& state, juce::String& error) noexcept {
     {
         const juce::SpinLock::ScopedLockType lock(pluginLock);
         if (plugin == nullptr) {
             error = "No VST3 plugin is loaded.";
             return false;
         }
-        juce::MemoryBlock state;
-        juce::MemoryOutputStream output(state, true);
-        if (!base64.isEmpty() && !juce::Base64::convertFromBase64(output, base64)) {
-            error = "VST3 state data is not valid Base64.";
-            return false;
-        }
-        output.flush();
         // Restoring opaque state supersedes edits queued for the previous state.
         if (parameterQueue != nullptr) {
             parameterQueue->hasDirty.store(false, std::memory_order_release);
@@ -254,15 +247,38 @@ std::vector<float> PluginRack::currentParameterValues() const {
 
 bool PluginRack::applyPersistedState(const PluginStateSpec& state, juce::String& error,
                                      const PluginLoadObserver& observer) noexcept {
+    PluginStateData raw;
+    try {
+        raw.parameterValues = state.parameterValues;
+        raw.bypassed = state.bypassed;
+        if (state.stateFilePath.has_value() && state.stateFilePath->isNotEmpty()) {
+            const juce::File file(*state.stateFilePath);
+            if (!file.loadFileAsData(raw.stateData)) {
+                error = "VST3 state file could not be read: " + *state.stateFilePath;
+                return false;
+            }
+        }
+    } catch (const std::exception& exception) {
+        error = "VST3 state file could not be read: " + juce::String(exception.what());
+        return false;
+    } catch (...) {
+        error = "VST3 state file could not be read.";
+        return false;
+    }
+    return applyPersistedStateData(raw, error, observer);
+}
+
+bool PluginRack::applyPersistedStateData(const PluginStateData& state, juce::String& error,
+                                         const PluginLoadObserver& observer) noexcept {
     const ScopedCrashBreadcrumb breadcrumb(crashBreadcrumbPayload("state"), true);
     if (isAutomationActive()) {
         error = "device state editing is unavailable during automation read";
         return false;
     }
-    PluginStateSpec staticProjection;
+    PluginStateData staticProjection;
     try {
         staticProjection = state;
-        if (!staticProjection.stateData || staticProjection.stateData->isEmpty()) {
+        if (staticProjection.stateData.isEmpty()) {
             const juce::SpinLock::ScopedLockType lock(pluginLock);
             if (plugin == nullptr) {
                 error = "No VST3 plugin is loaded.";
@@ -293,9 +309,9 @@ bool PluginRack::applyPersistedState(const PluginStateSpec& state, juce::String&
         error = "Fault injection interrupted VST3 state application.";
         return false;
     }
-    const auto restoresOpaqueState = state.stateData.has_value() && state.stateData->isNotEmpty();
+    const auto restoresOpaqueState = !state.stateData.isEmpty();
     if (observer) observer(LoadPhase::restoring);
-    if (restoresOpaqueState && !applyStateData(*state.stateData, error)) return false;
+    if (restoresOpaqueState && !applyStateData(state.stateData, error)) return false;
     {
         const juce::SpinLock::ScopedLockType lock(pluginLock);
         if (plugin == nullptr) {
@@ -336,7 +352,7 @@ bool PluginRack::applyPersistedState(const PluginStateSpec& state, juce::String&
     return true;
 }
 
-std::optional<PluginStateSpec> PluginRack::persistedState(juce::String& error) const {
+std::optional<PluginStateData> PluginRack::persistedState(juce::String& error) const {
     const juce::SpinLock::ScopedLockType lock(pluginLock);
     if (plugin == nullptr) {
         error = "No VST3 plugin is loaded.";
@@ -359,12 +375,11 @@ std::optional<PluginStateSpec> PluginRack::persistedState(juce::String& error) c
         result.bypassed = bypassed.load(std::memory_order_acquire);
         return result;
     }
-    PluginStateSpec result;
+    PluginStateData result;
     try {
         juce::MemoryBlock state;
         plugin->getStateInformation(state);
-        if (!state.isEmpty())
-            result.stateData = juce::Base64::toBase64(state.getData(), state.getSize());
+        if (!state.isEmpty()) result.stateData = std::move(state);
         result.parameterValues = currentParameterValues();
     } catch (const std::exception& exception) {
         error = "VST3 state capture raised an exception: " + juce::String(exception.what());
@@ -836,7 +851,7 @@ std::optional<PluginParameterAutomation> PluginRack::bindAutomation(
     auto staticValue = resolved->getDefaultValue();
     if (index < state.parameterValues.size())
         staticValue = state.parameterValues[index];
-    else if (state.stateData.has_value() && state.stateData->isNotEmpty()) {
+    else if (state.stateFilePath.has_value() && state.stateFilePath->isNotEmpty()) {
         error = "automation static parameter state is unavailable: " + parameterId;
         return std::nullopt;
     }
@@ -915,7 +930,7 @@ bool PluginRack::hasEditor() const noexcept {
     return cachedHasEditor.load(std::memory_order_acquire);
 }
 
-std::optional<PluginStateSpec> capturePersistedState(const PluginRack& rack, juce::String& error) {
+std::optional<PluginStateData> capturePersistedState(const PluginRack& rack, juce::String& error) {
     return juce::MessageManager::callSync([&rack, &error] { return rack.persistedState(error); })
         .value_or(std::nullopt);
 }

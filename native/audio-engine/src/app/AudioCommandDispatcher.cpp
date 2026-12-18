@@ -78,6 +78,13 @@ void AudioCommandDispatcher::dispatch(const SidecarRequestSpec& request,
                request.command);
 }
 
+std::optional<PluginStateSpec> AudioCommandDispatcher::publishPluginState(
+    const PluginStateData& state, juce::String& error) const {
+    PluginStateSpec output;
+    if (!context.protocolOutput.publishPluginState(state, output, error)) return std::nullopt;
+    return output;
+}
+
 AudioStatusSpec AudioCommandDispatcher::currentStatus() const {
     return AudioStatusBuilder::currentStatus(context.deviceController.manager(), context.pipeline,
                                              context.midiInputs.monitor(), context.timelineEngine);

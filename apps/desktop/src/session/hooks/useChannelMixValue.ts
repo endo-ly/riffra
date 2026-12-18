@@ -1,4 +1,4 @@
-import type { CanonicalState, MixBus, Track } from '@/model/generated';
+import type { ClientCanonicalState, MixBus, Track } from '@/model/generated';
 import { useSessionContext } from '@/session/session-context';
 import { useCallback } from 'react';
 import { usePreviewedValue } from './usePreviewedValue';
@@ -14,7 +14,7 @@ export function useChannelMixValue(
   const { api } = useSessionContext();
   const isBus = channel.kind === 'group' || channel.kind === 'return';
   const read = useCallback(
-    (canonical: CanonicalState) => {
+    (canonical: ClientCanonicalState) => {
       const channels = isBus
         ? canonical.session.arrangement.mixer.buses
         : canonical.session.arrangement.tracks;

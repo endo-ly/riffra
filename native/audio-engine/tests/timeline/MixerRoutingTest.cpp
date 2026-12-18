@@ -243,18 +243,21 @@ TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateM
                 EXPECT_NEAR(state->parameterValues[index], originalState->parameterValues[index],
                             0.001f);
             EXPECT_NEAR(state->parameterValues[0], 0.75f, 0.001f);
-            ASSERT_TRUE(state->stateData.has_value());
+            ASSERT_FALSE(state->stateData.isEmpty());
             ASSERT_TRUE(engine.setDeviceParameter(owner, id, 0, 0.25f, error));
-            ASSERT_TRUE(engine.setDevicePersistedState(owner, id, *state, error)) << error;
+            ASSERT_TRUE(engine.setDevicePersistedState(
+                owner, id, persistedStateSpec(*state, directory.get()), error))
+                << error;
             EXPECT_NEAR(engine.devicePersistedState(owner, id, error)->parameterValues[0], 0.75f,
                         0.001f);
             ASSERT_TRUE(engine.setDeviceBypassed(owner, id, true, error));
             EXPECT_TRUE(engine.devicePersistedState(owner, id, error)->bypassed);
         }
-        const auto captureState = [&engine, &error](const EffectOwnerSpec& owner,
-                                                    EffectDeviceSpec& spec) {
-            std::get<Vst3EffectSpec>(spec).state =
-                *engine.devicePersistedState(owner, effectDeviceId(spec), error);
+        const auto captureState = [&engine, &error, &directory](const EffectOwnerSpec& owner,
+                                                                EffectDeviceSpec& spec) {
+            const auto state = engine.devicePersistedState(owner, effectDeviceId(spec), error);
+            if (state.has_value())
+                std::get<Vst3EffectSpec>(spec).state = persistedStateSpec(*state, directory.get());
         };
         for (auto& busSpec : candidate.graph.mixer.buses)
             for (auto& effect : busSpec.effects)

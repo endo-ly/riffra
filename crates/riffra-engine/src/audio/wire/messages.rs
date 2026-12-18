@@ -380,7 +380,7 @@ pub(crate) struct WirePluginState {
     pub(crate) parameter_values: Vec<f32>,
     #[serde(deserialize_with = "nullable")]
     #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
-    pub(crate) state_data: Option<String>,
+    pub(crate) state_file_path: Option<String>,
     pub(crate) bypassed: bool,
 }
 

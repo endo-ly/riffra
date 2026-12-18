@@ -93,6 +93,10 @@ impl DawHost {
             }
         })?;
         let preferences = load_or_default(&config.data_root).map_err(HostError::State)?;
+        let runtime_state = riffra_host::runtime_state::RuntimeStateGuard::prepare(
+            &config.data_root,
+            riffra_control::process_is_alive,
+        );
         let event_hub = HostEventHub::new(events);
         let events: SharedHostEventSink = event_hub.clone();
         let audio = Arc::new(if config.safe_mode {
@@ -108,6 +112,7 @@ impl DawHost {
                 Some(riffra_engine::audio::crash_breadcrumb_path(
                     &config.data_root,
                 )),
+                &config.data_root,
             )
         });
         let mut audio_startup = AudioStartupGuard::new(Arc::clone(&audio));
@@ -241,6 +246,7 @@ impl DawHost {
             startup: Mutex::new(startup),
             plugin_persistence: Mutex::new(Some(plugin_persistence)),
             score_watch: Mutex::new(score_watch.map(Box::new)),
+            _runtime_state: runtime_state,
         })
     }
 
@@ -640,9 +646,9 @@ mod tests {
         let mut canonical_index = None;
         let mut projection_index = None;
         for index in 0..16 {
-            let event = events
-                .recv_timeout(std::time::Duration::from_secs(1))
-                .expect("Host should publish the mutation events");
+            let event =
+                crate::events::tests::recv_timeout(&events, std::time::Duration::from_secs(1))
+                    .expect("Host should publish the mutation events");
             if event.event == "canonical-state-changed"
                 && event.payload["sequence"].as_u64() == Some(1)
             {

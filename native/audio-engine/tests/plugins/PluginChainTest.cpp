@@ -206,7 +206,7 @@ TEST(PluginChainTest, MirrorsPersistedStateAndQueuedParameters) {
     ASSERT_TRUE(captured.has_value()) << error;
     auto* liveDevice = liveState.findDevice("device-state");
     ASSERT_NE(liveDevice, nullptr);
-    ASSERT_TRUE(liveDevice->applyPersistedState(*captured, error)) << error;
+    ASSERT_TRUE(liveDevice->applyPersistedStateData(*captured, error)) << error;
     process(liveState);
     const auto liveCaptured = liveState.persistedState("device-state", error);
     ASSERT_TRUE(liveCaptured.has_value()) << error;

@@ -60,7 +60,7 @@ Project は DataRoot 配下の `projects/<project-id>/` に保存する制作単
 | ------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `ProjectId`         | 小文字 UUID のディレクトリ名として管理し、`CreativeSession` の識別子(`session_id`)とは独立させる             |
 | `ProjectState`      | 現在の Active Project と全 Project の一覧(`ProjectSummary`)を保持し、読込失敗した Project もエラー付きで残す |
-| 削除対象            | 非アクティブな Project に限り、`history.json`・`work.json`・`revisions/`・`blobs/` を削除する                |
+| 削除対象            | 非アクティブな Project に限り、`history.json`・`work.json`・`revisions/`・`blobs/`・`cache/` を削除する      |
 | 可搬形式(`.riffra`) | 曲の中身と作業状態をまとめたパッケージであり、DataRoot へ Import することで新しい Project として開ける       |
 | 書き出し成果物      | レンダリング結果は DataRoot 共有の `renders/` に置き、Project の正準状態やパッケージとは分離する             |
 

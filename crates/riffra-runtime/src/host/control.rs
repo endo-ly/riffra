@@ -11,7 +11,7 @@ use riffra_api::{
 };
 use riffra_catalog::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use riffra_catalog::plugins::state_document;
-use riffra_engine::execution::GraphPluginState;
+use riffra_engine::RuntimePluginState;
 
 /// A dispatched command that only reads the published Project snapshot.
 pub(super) struct ReadContext<'a>(&'a riffra_host::open_project::ProjectSnapshot);
@@ -597,8 +597,8 @@ impl HostState {
         &self,
         context: &mut SessionContext<'_>,
         (owner, device_id): (&riffra_core::EffectOwner, &riffra_core::DeviceId),
-        previous: GraphPluginState,
-        next: GraphPluginState,
+        previous: RuntimePluginState,
+        next: RuntimePluginState,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         context
             .reacquire_writer()
@@ -1718,6 +1718,7 @@ impl HostState {
                     conditions: None,
                 },
                 cancelled.as_ref(),
+                |p, m| worker_jobs.set_progress(&job_id, p, m),
             ) {
                 Ok(pending) => match serde_json::to_value(&pending.result) {
                     Ok(value) => {
@@ -1839,12 +1840,15 @@ impl HostState {
             worker_jobs.set_running(&job_id, "Rendering the mix from stems.");
             match render::render_remix_with_cancellation(
                 &worker,
-                &prepared,
-                &library_db,
-                built_in_instruments.as_ref(),
-                &project_id,
-                riffra_core::now_ms(),
+                render::RemixRenderRequest {
+                    prepared: &prepared,
+                    library_db: &library_db,
+                    built_in_instruments: built_in_instruments.as_ref(),
+                    project_id: &project_id,
+                    created_at_ms: riffra_core::now_ms(),
+                },
                 cancelled.as_ref(),
+                |p, m| worker_jobs.set_progress(&job_id, p, m),
             ) {
                 Ok(pending) => match serde_json::to_value(&pending.result) {
                     Ok(value) => {
@@ -2017,12 +2021,12 @@ impl HostState {
             )
         } else {
             ArrangementMutationResult {
-                canonical,
+                canonical: crate::client_state::canonical_state(&canonical),
                 projection: ArrangementProjectionOutcome::NotRequired,
                 created_entity_ids: Default::default(),
             }
         };
-        self.end_audition_for_revision(&mutation.canonical);
+        self.end_audition_for_revision(mutation.canonical.history.head.number);
         if options.project_runtime {
             self.schedule_audition_rebuild();
         }
@@ -2281,7 +2285,7 @@ fn canonical_internal_parameters(
 fn plugin_state_snapshot(
     data_root: &std::path::Path,
     plugin_path: &str,
-    state: GraphPluginState,
+    state: RuntimePluginState,
 ) -> Result<PluginStateSnapshot, ProtocolError> {
     let plugin = riffra_catalog::plugins::validated_entry_at_path(data_root, plugin_path)
         .map_err(command_error)?;
@@ -2309,8 +2313,8 @@ fn plugin_state_snapshot(
     Ok(snapshot)
 }
 
-fn plugin_state_value(state: &PluginStateSnapshot) -> GraphPluginState {
-    GraphPluginState {
+fn plugin_state_value(state: &PluginStateSnapshot) -> RuntimePluginState {
+    RuntimePluginState {
         state_data: state.state_data.clone(),
         parameter_values: state.parameter_values.clone(),
         bypassed: false,

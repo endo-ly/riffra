@@ -35,7 +35,7 @@ pub struct Vst3Plugin {
     /// Opaque plugin state. Shared so that a Session clone does not copy
     /// the state of every device; a sampler's state is megabytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "string")]
+    #[ts(skip)]
     pub state_data: Option<Arc<str>>,
     /// Whether the user disabled this plugin after it was found missing.
     pub disabled_placeholder: bool,

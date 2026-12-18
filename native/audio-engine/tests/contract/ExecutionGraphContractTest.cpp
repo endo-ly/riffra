@@ -55,8 +55,8 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     ASSERT_EQ(full.graph.automation.size(), 3u);
     EXPECT_EQ(full.graph.automation[2].kind, AutomationTargetKind::sidechainSendLevel);
     EXPECT_EQ(full.graph.automation[2].id, "sidechain:return");
-    EXPECT_EQ(std::get<Vst3EffectSpec>(full.graph.mixer.masterEffects[0]).state.stateData,
-              "master-state");
+    EXPECT_EQ(std::get<Vst3EffectSpec>(full.graph.mixer.masterEffects[0]).state.stateFilePath,
+              "runtime-state/blobs/master.vststate");
     EXPECT_EQ(full.graph.tracks[1].instrument->index(), 1u);
     const auto& internalEffects = full.graph.tracks[2].effects;
     ASSERT_EQ(internalEffects.size(), 16u);
@@ -126,8 +126,8 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     EXPECT_TRUE(full.graph.punchRange.has_value());
     EXPECT_EQ(full.graph.metronomeSound, MetronomeSoundSpec::wood);
     EXPECT_TRUE(full.graph.tracks[2].instrument.has_value());
-    EXPECT_FALSE(
-        std::get<Vst3InstrumentSpec>(*full.graph.tracks[2].instrument).state.stateData.has_value());
+    EXPECT_FALSE(std::get<Vst3InstrumentSpec>(*full.graph.tracks[2].instrument)
+                     .state.stateFilePath.has_value());
     EXPECT_FALSE(std::get<Vst3InstrumentSpec>(*full.graph.tracks[2].instrument).playsOwnScore);
 
     OfflineRenderRequestSpec render;
@@ -142,6 +142,8 @@ TEST(ExecutionGraphContractTest, DecodesRustGeneratedFixtures) {
     ASSERT_TRUE(decodePluginState(fixture("plugin-state.json"), state, error))
         << error.toStdString();
     EXPECT_EQ(state.parameterValues.size(), 2u);
+    EXPECT_EQ(state.stateFilePath, "runtime-state/blobs/opaque.vststate");
+    EXPECT_TRUE(state.bypassed);
 }
 
 TEST(ExecutionGraphContractTest, RequiresAnExplicitRenderMode) {

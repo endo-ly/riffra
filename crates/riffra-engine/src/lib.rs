@@ -17,8 +17,8 @@ pub use binaries::RuntimeBinaries;
 pub use events::{HostEvent, HostEventSink, NoopHostEventSink, SharedHostEventSink};
 pub use model::{
     AudioMeterFrame, BusAudioMeter, PluginParameterChanged, PluginStateChanged, RecordingFinalized,
-    RecordingPhase, RigPluginStateChanged, RuntimeRestarted, RuntimeStartupFinished,
-    TrackAudioMeter, TransportState, TransportStatus,
+    RecordingPhase, RigPluginStateChanged, RuntimePluginState, RuntimeRestarted,
+    RuntimeStartupFinished, TrackAudioMeter, TransportState, TransportStatus,
 };
 pub use preferences::{
     AudioPreferences, AudioPreferencesStore, access_mode_for_driver,

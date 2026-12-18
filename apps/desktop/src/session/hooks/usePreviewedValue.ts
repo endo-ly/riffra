@@ -1,4 +1,4 @@
-import type { ArrangementMutationResult, CanonicalState } from '@/model/generated';
+import type { ArrangementMutationResult, ClientCanonicalState } from '@/model/generated';
 import { useSessionContext, useSessionStore } from '@/session/session-context';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -9,7 +9,7 @@ interface PreviewedValueOptions {
   sessionId: string;
   target: string;
   /** Reads the committed value from the latest accepted canonical state. */
-  read?: (canonical: CanonicalState) => number | undefined;
+  read?: (canonical: ClientCanonicalState) => number | undefined;
   submit?: (value: number) => Promise<ArrangementMutationResult>;
   /** Commits without a canonical session mutation, returning whether it succeeded. */
   commitValue?: (value: number) => Promise<boolean>;

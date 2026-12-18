@@ -32,6 +32,19 @@ Vst3EffectSpec vst3Effect(const juce::String& id, const juce::String& path,
     return Vst3EffectSpec{id, path, std::move(state)};
 }
 
+/// Materializes one captured plugin state as a file reference for the graph contract.
+PluginStateSpec persistedStateSpec(const PluginStateData& state, const juce::File& directory) {
+    PluginStateSpec result;
+    result.parameterValues = state.parameterValues;
+    result.bypassed = state.bypassed;
+    if (!state.stateData.isEmpty()) {
+        const auto file = directory.getChildFile(juce::Uuid().toString() + ".vststate");
+        if (file.replaceWithData(state.stateData.getData(), state.stateData.getSize()))
+            result.stateFilePath = file.getFullPathName();
+    }
+    return result;
+}
+
 TimelineSnapshotSpec makeTestSnapshot() {
     TimelineSnapshotSpec snapshot;
     snapshot.projectId = "test-project";

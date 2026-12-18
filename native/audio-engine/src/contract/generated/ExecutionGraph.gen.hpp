@@ -92,7 +92,7 @@ struct GraphMixdown final {
 };
 
 struct GraphPluginState final {
-    std::optional<juce::String> stateData{};
+    std::optional<juce::String> stateFilePath{};
     std::vector<float> parameterValues{};
     bool bypassed{};
 };

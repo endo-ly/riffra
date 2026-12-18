@@ -1,7 +1,7 @@
 import { useCallback, useMemo, type ReactNode } from 'react';
 import type {
   AutomationLane,
-  CanonicalState,
+  ClientCanonicalState,
   DeviceParameterInfo,
   EffectOwner,
   ProjectTimebase,
@@ -228,7 +228,7 @@ function ContinuousParameter(props: ParameterControlProps) {
     props.deviceId,
   );
   const read = useCallback(
-    (state: CanonicalState) => {
+    (state: ClientCanonicalState) => {
       const device = effectDevice(state.session.arrangement, props.owner, props.deviceId);
       if (device?.source.type !== 'internal') return undefined;
       const value = device.source.params[parameter.parameterId];

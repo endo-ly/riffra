@@ -5,6 +5,7 @@ import type {
   AutomationLane,
   DeviceParameterInfo,
   EffectOwner,
+  PluginEntry,
   ProjectTimebase,
 } from '@/model/generated';
 import { Icon } from '@/shared/ui/Icon';
@@ -12,6 +13,7 @@ import controls from '@/shared/ui/controls.module.css';
 import { useSession, useSessionContext } from '@/session/session-context';
 import { useDeviceDetails } from '@/features/devices/hooks/useDeviceDetails';
 import { DeviceSidechainEditor } from './DeviceSidechainEditor';
+import { HostingOptionsEditor } from './HostingOptionsEditor';
 import { automationValueAt } from '@/model/automation';
 import { useAutomationValueDisplay } from '@/shared/hooks/useAutomationValueDisplay';
 import styles from './Devices.module.css';
@@ -23,7 +25,8 @@ interface DeviceParameterEditorProps {
   owner: EffectOwner;
   deviceId: string;
   pluginPath: string;
-  stateData?: string;
+  stateHash?: string;
+  pluginEntry?: PluginEntry;
   parameterValues: number[];
   automationLanes: AutomationLane[];
   onOpenAutomation: (parameter: DeviceParameterInfo) => void;
@@ -202,7 +205,7 @@ export function DeviceParameterEditor(props: DeviceParameterEditorProps) {
     props.deviceId,
     props.pluginPath,
     props.parameterValues,
-    props.stateData,
+    props.stateHash,
   );
   const [filter, setFilter] = useState('');
   const normalizedFilter = filter.trim().toLowerCase();
@@ -274,6 +277,9 @@ export function DeviceParameterEditor(props: DeviceParameterEditorProps) {
               </label>
             )}
           </header>
+          {props.isInstrument && props.pluginEntry && (
+            <HostingOptionsEditor plugin={props.pluginEntry} />
+          )}
           <DeviceSidechainEditor
             arrangement={props.arrangement}
             owner={props.owner}

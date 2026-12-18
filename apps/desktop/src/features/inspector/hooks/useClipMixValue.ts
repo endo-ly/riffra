@@ -1,4 +1,4 @@
-import type { AudioClip, CanonicalState } from '@/model/generated';
+import type { AudioClip, ClientCanonicalState } from '@/model/generated';
 import { useSessionContext } from '@/session/session-context';
 import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
 
@@ -10,7 +10,7 @@ export function useClipMixValue(
   onError: (message: string) => void,
 ) {
   const { api } = useSessionContext();
-  const read = (canonical: CanonicalState) =>
+  const read = (canonical: ClientCanonicalState) =>
     canonical.session.arrangement.audioClips.find((item) => item.id === clip.id)?.[parameter];
   return usePreviewedValue({
     value: clip[parameter],

@@ -556,7 +556,7 @@ struct WireAudioStatus final {
 
 struct WirePluginState final {
     std::vector<float> parameterValues{};
-    std::optional<juce::String> stateData{};
+    std::optional<juce::String> stateFilePath{};
     bool bypassed{};
 };
 

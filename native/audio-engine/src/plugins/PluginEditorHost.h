@@ -22,7 +22,7 @@ public:
     /// Runs on the Message Thread with the state captured after the editor window was destroyed,
     /// or with the capture error.
     using ClosingStateCallback =
-        std::function<void(const std::optional<PluginStateSpec>& state, const juce::String& error)>;
+        std::function<void(const std::optional<PluginStateData>& state, const juce::String& error)>;
     using ParameterCallback = std::function<void(int, float)>;
     /// Runs on the Message Thread after the user closed the editor window.
     using ClosedCallback = std::function<void()>;

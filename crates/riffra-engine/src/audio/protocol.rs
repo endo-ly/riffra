@@ -2,18 +2,18 @@
 
 use super::AudioSupervisor;
 use super::command_bus::{awaits_response, complete_request};
-use super::error::NativeAudioError;
+use super::error::{NativeAudioError, NativeAudioResult};
 use super::wire::{
     SIDECAR_PROTOCOL_VERSION, SidecarError, SidecarEvent, SidecarMessage, SidecarResponse,
     WireAudioMeters, WireAudioState, WireAudioStatus, WireInstrumentFault,
-    WirePluginParameterChanged, WirePluginStateChanged, WireRecordingPhase, WireRecoveryStatus,
-    WireRigPluginStateChanged, WireRigPluginStateFinal, WireTransportState, WireTransportStatus,
-    decode_message, diagnostic_prefix,
+    WirePluginParameterChanged, WirePluginState, WirePluginStateChanged, WireRecordingPhase,
+    WireRecoveryStatus, WireRigPluginStateChanged, WireRigPluginStateFinal, WireTransportState,
+    WireTransportStatus, decode_message, diagnostic_prefix,
 };
 use crate::HostEvent;
 use crate::model::{
     AudioMeterFrame, PluginParameterChanged, PluginStateChanged, RecordingPhase,
-    RigPluginStateChanged, TrackAudioMeter, TransportState, TransportStatus,
+    RigPluginStateChanged, RuntimePluginState, TrackAudioMeter, TransportState, TransportStatus,
 };
 use riffra_api::output::{
     AudioChannelInfo, AudioDiagnostics, AudioInstrumentFault, AudioInternalEffectMeter, AudioState,
@@ -247,17 +247,18 @@ fn transport_status(status: WireTransportStatus) -> TransportStatus {
     }
 }
 
-fn plugin_state_changed(changed: WirePluginStateChanged) -> PluginStateChanged {
-    PluginStateChanged {
+fn plugin_state_changed(changed: WirePluginStateChanged) -> NativeAudioResult<PluginStateChanged> {
+    let state = decode_wire_plugin_state(changed.state)?;
+    Ok(PluginStateChanged {
         project_id: changed.project_id,
         owner: changed.owner,
         device_id: changed.device_id,
         arrangement_revision: changed.arrangement_revision,
         source_plugin_path: changed.source_plugin_path,
-        parameter_values: changed.state.parameter_values,
-        state_data: changed.state.state_data,
-        bypassed: changed.state.bypassed,
-    }
+        parameter_values: state.parameter_values,
+        state_data: state.state_data,
+        bypassed: state.bypassed,
+    })
 }
 
 fn plugin_parameter_changed(changed: WirePluginParameterChanged) -> PluginParameterChanged {
@@ -270,26 +271,60 @@ fn plugin_parameter_changed(changed: WirePluginParameterChanged) -> PluginParame
     }
 }
 
-fn rig_plugin_state_changed(changed: WireRigPluginStateChanged) -> RigPluginStateChanged {
-    RigPluginStateChanged {
+fn rig_plugin_state_changed(
+    changed: WireRigPluginStateChanged,
+) -> NativeAudioResult<RigPluginStateChanged> {
+    let state = decode_wire_plugin_state(changed.state)?;
+    Ok(RigPluginStateChanged {
         rig_id: changed.rig_id,
         device_id: changed.device_id,
-        parameter_values: changed.state.parameter_values,
-        state_data: changed.state.state_data,
+        parameter_values: state.parameter_values,
+        state_data: state.state_data,
         revision: changed.revision,
         source_plugin_path: None,
-    }
+    })
 }
 
-fn rig_plugin_state_final(changed: WireRigPluginStateFinal) -> RigPluginStateChanged {
-    RigPluginStateChanged {
+fn rig_plugin_state_final(
+    changed: WireRigPluginStateFinal,
+) -> NativeAudioResult<RigPluginStateChanged> {
+    let state = decode_wire_plugin_state(changed.state)?;
+    Ok(RigPluginStateChanged {
         rig_id: changed.rig_id,
         device_id: changed.device_id,
-        parameter_values: changed.state.parameter_values,
-        state_data: changed.state.state_data,
+        parameter_values: state.parameter_values,
+        state_data: state.state_data,
         revision: changed.revision,
         source_plugin_path: Some(changed.source_plugin_path),
-    }
+    })
+}
+
+/// Converts one state reference received from the sidecar into the canonical
+/// Base64 state and removes its incoming file.
+pub(super) fn decode_wire_plugin_state(
+    state: WirePluginState,
+) -> NativeAudioResult<RuntimePluginState> {
+    let state_data = match state.state_file_path.filter(|path| !path.is_empty()) {
+        Some(path) => {
+            let encoded =
+                riffra_host::runtime_state::read_plugin_state_file(std::path::Path::new(&path))
+                    .map_err(|error| {
+                        NativeAudioError::structured(
+                            "runtimeState",
+                            format!("plugin state file could not be read: {error}"),
+                            "runtime.pluginState",
+                            None,
+                        )
+                    })?;
+            (!encoded.is_empty()).then_some(encoded)
+        }
+        None => None,
+    };
+    Ok(RuntimePluginState {
+        parameter_values: state.parameter_values,
+        state_data,
+        bypassed: state.bypassed,
+    })
 }
 
 fn native_error(error: SidecarError) -> NativeAudioError {
@@ -454,14 +489,18 @@ impl AudioSupervisor {
             }
             SidecarEvent::PluginStateChanged(changed) => {
                 if self.process.current_generation() == generation {
-                    self.events
-                        .emit(HostEvent::PluginStateChanged(plugin_state_changed(changed)));
+                    match plugin_state_changed(changed) {
+                        Ok(changed) => self.events.emit(HostEvent::PluginStateChanged(changed)),
+                        Err(error) => self.report_event_error(error),
+                    }
                 }
             }
             SidecarEvent::PluginStateFinal(changed) => {
                 if self.process.current_generation() == generation {
-                    self.events
-                        .emit(HostEvent::PluginStateFinal(plugin_state_changed(changed)));
+                    match plugin_state_changed(changed) {
+                        Ok(changed) => self.events.emit(HostEvent::PluginStateFinal(changed)),
+                        Err(error) => self.report_event_error(error),
+                    }
                 }
             }
             SidecarEvent::PluginParameterChanged(changed) => {
@@ -474,22 +513,28 @@ impl AudioSupervisor {
             }
             SidecarEvent::RigPluginStateChanged(changed) => {
                 if self.process.current_generation() == generation {
-                    self.events
-                        .emit(HostEvent::RigPluginStateChanged(rig_plugin_state_changed(
-                            changed,
-                        )));
+                    match rig_plugin_state_changed(changed) {
+                        Ok(changed) => self.events.emit(HostEvent::RigPluginStateChanged(changed)),
+                        Err(error) => self.report_event_error(error),
+                    }
                 }
             }
             SidecarEvent::RigPluginStateFinal(changed) => {
                 if self.process.current_generation() == generation {
-                    self.events
-                        .emit(HostEvent::RigPluginStateFinal(rig_plugin_state_final(
-                            changed,
-                        )));
+                    match rig_plugin_state_final(changed) {
+                        Ok(changed) => self.events.emit(HostEvent::RigPluginStateFinal(changed)),
+                        Err(error) => self.report_event_error(error),
+                    }
                 }
             }
             SidecarEvent::Fault(error) => self.apply_error(&native_error(error)),
         }
+    }
+
+    fn report_event_error(&self, error: NativeAudioError) {
+        tracing::error!(error = %error, "native audio event could not be applied");
+        self.protocol_errors.fetch_add(1, Ordering::AcqRel);
+        self.apply_error(&error);
     }
 
     fn replace_status(&self, status: WireAudioStatus) {
@@ -637,6 +682,67 @@ mod tests {
                 Some(HostEvent::AudioStatus(_))
             ));
         }
+    }
+
+    #[test]
+    fn plugin_state_events_read_and_remove_their_incoming_file() {
+        // Arrange
+        let (supervisor, events) = supervisor();
+        let generation = supervisor.process.next_generation();
+        let state_file = std::env::temp_dir().join(format!(
+            "riffra-plugin-state-event-{}.vststate",
+            riffra_core::new_instance_id()
+        ));
+        std::fs::write(&state_file, b"state").unwrap();
+        let mut event: serde_json::Value =
+            serde_json::from_str(&fixture("event.pluginStateChanged.json")).unwrap();
+        event["event"]["state"]["stateFilePath"] = serde_json::json!(state_file.to_string_lossy());
+
+        // Act
+        supervisor.handle_sidecar_line(generation, &line(event));
+
+        // Assert
+        assert!(!state_file.exists());
+        let emitted = events.events();
+        let Some(HostEvent::PluginStateChanged(changed)) = emitted.last() else {
+            panic!("expected a plugin state event");
+        };
+        assert_eq!(changed.state_data.as_deref(), Some("c3RhdGU="));
+        assert_eq!(changed.parameter_values, vec![0.25, 0.75]);
+        assert!(!changed.bypassed);
+    }
+
+    #[test]
+    fn missing_plugin_state_files_fail_as_a_protocol_error() {
+        // Arrange
+        let (supervisor, events) = supervisor();
+        let generation = supervisor.process.next_generation();
+        let mut event: serde_json::Value =
+            serde_json::from_str(&fixture("event.pluginStateChanged.json")).unwrap();
+        event["event"]["state"]["stateFilePath"] = serde_json::json!(
+            std::env::temp_dir()
+                .join("missing-riffra-plugin-state.vststate")
+                .to_string_lossy()
+        );
+
+        // Act
+        supervisor.handle_sidecar_line(generation, &line(event));
+
+        // Assert
+        assert!(
+            !events
+                .events()
+                .iter()
+                .any(|event| matches!(event, HostEvent::PluginStateChanged(_)))
+        );
+        assert_eq!(supervisor.status().unwrap().diagnostics.protocol_errors, 1);
+        assert!(
+            supervisor
+                .status()
+                .unwrap()
+                .message
+                .contains("plugin state file could not be read")
+        );
     }
 
     #[test]

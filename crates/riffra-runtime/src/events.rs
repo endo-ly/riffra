@@ -1,74 +1,147 @@
 //! Local Host event delivery and Control frame encoding.
 
+use crate::client_state;
 use riffra_control::HostEventFrame;
-use riffra_engine::{HostEvent, HostEventSink, SharedHostEventSink};
+use riffra_engine::{
+    HostEvent, HostEventSink, PluginParameterChanged, PluginStateChanged, RigPluginStateChanged,
+    SharedHostEventSink,
+};
+use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
 
-/// Converts a Runtime event to the Domain-free local control frame.
+/// Converts a Runtime event to the client-facing local control frame.
+///
+/// VST3 state bodies are removed from canonical state and plugin state events
+/// and replaced by their short content hashes.
 ///
 /// # Errors
 /// Returns a JSON error when the event payload cannot be encoded.
-pub fn host_event_to_control_frame(event: &HostEvent) -> Result<HostEventFrame, serde_json::Error> {
+pub(crate) fn host_event_to_client_frame(
+    event: &HostEvent,
+) -> Result<HostEventFrame, serde_json::Error> {
     let (event, payload) = match event {
-        HostEvent::CanonicalStateChanged(value) => {
-            ("canonical-state-changed", serde_json::to_value(value))
-        }
+        HostEvent::CanonicalStateChanged(value) => (
+            "canonical-state-changed",
+            serde_json::to_value(client_state::canonical_state(value))?,
+        ),
         HostEvent::ProjectStateChanged(value) => {
-            ("project-state-changed", serde_json::to_value(value))
+            ("project-state-changed", serde_json::to_value(value)?)
         }
-        HostEvent::ProjectActivated(value) => ("project-activated", serde_json::to_value(value)),
+        HostEvent::ProjectActivated(value) => ("project-activated", serde_json::to_value(value)?),
         HostEvent::ScoreSyncStatusChanged(value) => {
-            ("score-sync-status-changed", serde_json::to_value(value))
+            ("score-sync-status-changed", serde_json::to_value(value)?)
         }
         HostEvent::AuditionStatusChanged(value) => {
-            ("audition-status-changed", serde_json::to_value(value))
+            ("audition-status-changed", serde_json::to_value(value)?)
         }
         HostEvent::RuntimeStartupFinished(value) => {
-            ("runtime-startup-finished", serde_json::to_value(value))
+            ("runtime-startup-finished", serde_json::to_value(value)?)
         }
         HostEvent::RuntimeProjectionStatus(value) => {
-            ("runtime-projection-status", serde_json::to_value(value))
+            ("runtime-projection-status", serde_json::to_value(value)?)
         }
-        HostEvent::AudioStatus(value) => ("audio-status", serde_json::to_value(value)),
-        HostEvent::AudioMeters(value) => ("audio-meters", serde_json::to_value(value)),
-        HostEvent::TransportStatus(value) => ("transport-status", serde_json::to_value(value)),
+        HostEvent::AudioStatus(value) => ("audio-status", serde_json::to_value(value)?),
+        HostEvent::AudioMeters(value) => ("audio-meters", serde_json::to_value(value)?),
+        HostEvent::TransportStatus(value) => ("transport-status", serde_json::to_value(value)?),
         HostEvent::RecordingFinalized(value) => {
-            ("recording-finalized", serde_json::to_value(value))
+            ("recording-finalized", serde_json::to_value(value)?)
         }
-        HostEvent::RuntimeRestarted(value) => ("runtime-restarted", serde_json::to_value(value)),
+        HostEvent::RuntimeRestarted(value) => ("runtime-restarted", serde_json::to_value(value)?),
         HostEvent::PluginStateChanged(value) => {
-            ("plugin-state-changed", serde_json::to_value(value))
+            ("plugin-state-changed", plugin_state_payload(value)?)
         }
-        HostEvent::PluginStateFinal(value) => ("plugin-state-final", serde_json::to_value(value)),
-        HostEvent::PluginStateSaved(value) => ("plugin-state-saved", serde_json::to_value(value)),
+        HostEvent::PluginStateFinal(value) => ("plugin-state-final", plugin_state_payload(value)?),
+        HostEvent::PluginStateSaved(value) => ("plugin-state-saved", plugin_state_payload(value)?),
         HostEvent::PluginParameterChanged(value) => {
-            ("plugin-parameter-changed", serde_json::to_value(value))
+            ("plugin-parameter-changed", serde_json::to_value(value)?)
         }
-        HostEvent::RigStateChanged(value) => ("rig-state-changed", serde_json::to_value(value)),
+        HostEvent::RigStateChanged(value) => ("rig-state-changed", serde_json::to_value(value)?),
         HostEvent::RigPluginStateChanged(value) => {
-            ("rig-plugin-state-changed", serde_json::to_value(value))
+            ("rig-plugin-state-changed", rig_plugin_state_payload(value)?)
         }
         HostEvent::RigPluginStateFinal(value) => {
-            ("rig-plugin-state-final", serde_json::to_value(value))
+            ("rig-plugin-state-final", rig_plugin_state_payload(value)?)
         }
     };
-    Ok(HostEventFrame::new(event, payload?))
+    Ok(HostEventFrame::new(event, payload))
 }
 
-/// Whether the plugin persistence worker stores this event's payload.
-fn persisted_by_plugin_worker(event: &HostEvent) -> bool {
-    matches!(
-        event,
-        HostEvent::RuntimeRestarted(_)
-            | HostEvent::PluginStateChanged(_)
-            | HostEvent::PluginStateFinal(_)
-            | HostEvent::PluginParameterChanged(_)
-            | HostEvent::RigPluginStateChanged(_)
-            | HostEvent::RigPluginStateFinal(_)
-    )
+fn plugin_state_payload(value: &PluginStateChanged) -> Result<Value, serde_json::Error> {
+    let mut payload = serde_json::to_value(value)?;
+    replace_state_data(&mut payload, value.state_data.as_deref());
+    Ok(payload)
+}
+
+fn rig_plugin_state_payload(value: &RigPluginStateChanged) -> Result<Value, serde_json::Error> {
+    let mut payload = serde_json::to_value(value)?;
+    replace_state_data(&mut payload, value.state_data.as_deref());
+    Ok(payload)
+}
+
+fn replace_state_data(payload: &mut Value, state_data: Option<&str>) {
+    let Value::Object(fields) = payload else {
+        return;
+    };
+    fields.remove("stateData");
+    if let Some(state_data) = state_data {
+        fields.insert(
+            "stateHash".into(),
+            Value::String(client_state::state_body_hash(state_data)),
+        );
+    }
+}
+
+/// Events the plugin persistence worker stores.
+#[derive(Clone, Debug)]
+pub(crate) enum PluginPersistenceEvent {
+    RuntimeRestarted,
+    StateChanged(PluginStateChanged),
+    StateFinal(PluginStateChanged),
+    ParameterChanged(PluginParameterChanged),
+    RigStateChanged(RigPluginStateChanged),
+    RigStateFinal(RigPluginStateChanged),
+}
+
+impl PluginPersistenceEvent {
+    pub(crate) fn is_final_state(&self) -> bool {
+        matches!(self, Self::StateFinal(_))
+    }
+}
+
+fn plugin_persistence_event(event: &HostEvent) -> Option<PluginPersistenceEvent> {
+    match event {
+        HostEvent::CanonicalStateChanged(_) => None,
+        HostEvent::ProjectStateChanged(_) => None,
+        HostEvent::ProjectActivated(_) => None,
+        HostEvent::ScoreSyncStatusChanged(_) => None,
+        HostEvent::AuditionStatusChanged(_) => None,
+        HostEvent::RuntimeStartupFinished(_) => None,
+        HostEvent::RuntimeProjectionStatus(_) => None,
+        HostEvent::AudioStatus(_) => None,
+        HostEvent::AudioMeters(_) => None,
+        HostEvent::TransportStatus(_) => None,
+        HostEvent::RecordingFinalized(_) => None,
+        HostEvent::RuntimeRestarted(_) => Some(PluginPersistenceEvent::RuntimeRestarted),
+        HostEvent::PluginStateChanged(value) => {
+            Some(PluginPersistenceEvent::StateChanged(value.clone()))
+        }
+        HostEvent::PluginStateFinal(value) => {
+            Some(PluginPersistenceEvent::StateFinal(value.clone()))
+        }
+        HostEvent::PluginStateSaved(_) => None,
+        HostEvent::PluginParameterChanged(value) => {
+            Some(PluginPersistenceEvent::ParameterChanged(value.clone()))
+        }
+        HostEvent::RigStateChanged(_) => None,
+        HostEvent::RigPluginStateChanged(value) => {
+            Some(PluginPersistenceEvent::RigStateChanged(value.clone()))
+        }
+        HostEvent::RigPluginStateFinal(value) => {
+            Some(PluginPersistenceEvent::RigStateFinal(value.clone()))
+        }
+    }
 }
 
 const HOST_EVENT_QUEUE_CAPACITY: usize = 256;
@@ -186,50 +259,14 @@ impl EventQueueState {
                 .expect("Host event queue was poisoned");
         }
     }
-
-    fn recv_timeout(
-        &self,
-        timeout: std::time::Duration,
-    ) -> Result<HostEventFrame, mpsc::RecvTimeoutError> {
-        let deadline = Instant::now() + timeout;
-        let mut pending = self.pending.lock().expect("Host event queue was poisoned");
-        loop {
-            if let Some(frame) = pending.frames.pop_front() {
-                return Ok((*frame).clone());
-            }
-            if pending.closed {
-                return Err(mpsc::RecvTimeoutError::Disconnected);
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(mpsc::RecvTimeoutError::Timeout);
-            }
-            let (next, _timeout_result) = self
-                .available
-                .wait_timeout(pending, remaining)
-                .expect("Host event queue was poisoned");
-            pending = next;
-        }
-    }
-
-    fn try_recv(&self) -> Result<HostEventFrame, mpsc::TryRecvError> {
-        let mut pending = self.pending.lock().expect("Host event queue was poisoned");
-        if let Some(frame) = pending.frames.pop_front() {
-            return Ok((*frame).clone());
-        }
-        if pending.closed {
-            return Err(mpsc::TryRecvError::Disconnected);
-        }
-        Err(mpsc::TryRecvError::Empty)
-    }
 }
 
 enum HostEventSubscriber {
     Events(EventQueue),
-    PluginPersistence(Sender<HostEventFrame>),
+    PluginPersistence(Sender<PluginPersistenceEvent>),
 }
 
-/// Fans Host events out to the shell and to independent local event clients.
+/// Fans Host events out to the shell, local event clients, and persistence.
 pub(crate) struct HostEventHub {
     shell: SharedHostEventSink,
     emit_gate: Mutex<()>,
@@ -262,12 +299,10 @@ impl HostEventHub {
             return None;
         }
         subscribers.push(HostEventSubscriber::Events(queue.clone()));
-        Some(HostEventSubscription {
-            inner: SubscriptionInner::Events(queue),
-        })
+        Some(HostEventSubscription { queue })
     }
 
-    pub(crate) fn subscribe_plugin_persistence(&self) -> Option<HostEventSubscription> {
+    pub(crate) fn subscribe_plugin_persistence(&self) -> Option<PluginPersistenceSubscription> {
         if self.closed.load(std::sync::atomic::Ordering::Acquire) {
             return None;
         }
@@ -280,22 +315,7 @@ impl HostEventHub {
             return None;
         }
         subscribers.push(HostEventSubscriber::PluginPersistence(sender));
-        Some(HostEventSubscription {
-            inner: SubscriptionInner::PluginPersistence(receiver),
-        })
-    }
-
-    /// Whether any local subscriber consumes a serialized frame of `event`.
-    fn wants_frame(&self, event: &HostEvent) -> bool {
-        let persisted = persisted_by_plugin_worker(event);
-        self.subscribers
-            .lock()
-            .expect("Host event subscribers lock was poisoned")
-            .iter()
-            .any(|subscriber| match subscriber {
-                HostEventSubscriber::Events(_) => true,
-                HostEventSubscriber::PluginPersistence(_) => persisted,
-            })
+        Some(PluginPersistenceSubscription { receiver })
     }
 
     /// Closes all event subscriptions during orderly Host shutdown.
@@ -333,87 +353,98 @@ impl HostEventSink for HostEventHub {
         if self.closed.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
-        if !self.wants_frame(&event) {
-            self.shell.emit(event);
-            return;
-        }
-        let frame = match host_event_to_control_frame(&event) {
-            Ok(frame) => Arc::new(frame),
-            Err(error) => {
-                tracing::warn!(error = %error, "local Host event could not be serialized");
-                self.shell.emit(event);
-                return;
-            }
+        let (needs_frame, needs_persistence) = {
+            let subscribers = self
+                .subscribers
+                .lock()
+                .expect("Host event subscribers lock was poisoned");
+            let needs_frame = subscribers
+                .iter()
+                .any(|subscriber| matches!(subscriber, HostEventSubscriber::Events(_)));
+            let needs_persistence = subscribers
+                .iter()
+                .any(|subscriber| matches!(subscriber, HostEventSubscriber::PluginPersistence(_)));
+            (needs_frame, needs_persistence)
         };
-        let persisted = persisted_by_plugin_worker(&event);
+        let frame = if needs_frame {
+            match host_event_to_client_frame(&event) {
+                Ok(frame) => Some(Arc::new(frame)),
+                Err(error) => {
+                    tracing::warn!(error = %error, "local Host event could not be serialized");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let persistence_event = needs_persistence
+            .then(|| plugin_persistence_event(&event))
+            .flatten();
         self.shell.emit(event);
-        let telemetry = is_telemetry_frame(&frame.event);
+        let telemetry = frame
+            .as_ref()
+            .is_some_and(|frame| is_telemetry_frame(&frame.event));
         let mut subscribers = self
             .subscribers
             .lock()
             .expect("Host event subscribers lock was poisoned");
         subscribers.retain(|subscriber| match subscriber {
-            HostEventSubscriber::Events(queue) => queue.push(Arc::clone(&frame), telemetry),
-            HostEventSubscriber::PluginPersistence(subscriber) => {
-                !persisted || subscriber.send((*frame).clone()).is_ok()
-            }
+            HostEventSubscriber::Events(queue) => frame
+                .as_ref()
+                .is_none_or(|frame| queue.push(Arc::clone(frame), telemetry)),
+            HostEventSubscriber::PluginPersistence(subscriber) => persistence_event
+                .as_ref()
+                .is_none_or(|event| subscriber.send(event.clone()).is_ok()),
         });
     }
 }
 
 /// A sequence of Host event frames delivered to one local consumer.
 pub(crate) struct HostEventSubscription {
-    inner: SubscriptionInner,
-}
-
-enum SubscriptionInner {
-    Events(EventQueue),
-    PluginPersistence(Receiver<HostEventFrame>),
+    queue: EventQueue,
 }
 
 impl HostEventSubscription {
     /// Waits for the next event or for the Host to close the subscription.
     pub(crate) fn recv(&self) -> Result<HostEventFrame, mpsc::RecvError> {
-        match &self.inner {
-            SubscriptionInner::Events(queue) => queue.state.recv(),
-            SubscriptionInner::PluginPersistence(receiver) => receiver.recv(),
-        }
-    }
-
-    /// Waits for the next event for at most `timeout`.
-    pub(crate) fn recv_timeout(
-        &self,
-        timeout: std::time::Duration,
-    ) -> Result<HostEventFrame, mpsc::RecvTimeoutError> {
-        match &self.inner {
-            SubscriptionInner::Events(queue) => queue.state.recv_timeout(timeout),
-            SubscriptionInner::PluginPersistence(receiver) => receiver.recv_timeout(timeout),
-        }
-    }
-
-    /// Drains one already queued event without waiting.
-    pub(crate) fn try_recv(&self) -> Result<HostEventFrame, mpsc::TryRecvError> {
-        match &self.inner {
-            SubscriptionInner::Events(queue) => queue.state.try_recv(),
-            SubscriptionInner::PluginPersistence(receiver) => receiver.try_recv(),
-        }
+        self.queue.state.recv()
     }
 }
 
 impl Drop for HostEventSubscription {
     fn drop(&mut self) {
-        if let SubscriptionInner::Events(queue) = &self.inner {
-            queue.close();
-        }
+        self.queue.close();
+    }
+}
+
+/// A sequence of persistence events delivered to the plugin persistence worker.
+pub(crate) struct PluginPersistenceSubscription {
+    receiver: Receiver<PluginPersistenceEvent>,
+}
+
+impl PluginPersistenceSubscription {
+    /// Waits for the next event for at most `timeout`.
+    pub(crate) fn recv_timeout(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<PluginPersistenceEvent, mpsc::RecvTimeoutError> {
+        self.receiver.recv_timeout(timeout)
+    }
+
+    /// Drains one already queued event without waiting.
+    pub(crate) fn try_recv(&self) -> Result<PluginPersistenceEvent, mpsc::TryRecvError> {
+        self.receiver.try_recv()
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use riffra_core::{CreativeSession, DeviceId, EffectDevice, Vst3Plugin};
     use riffra_engine::{
         NoopHostEventSink, RecordingPhase, RuntimeRestarted, TransportState, TransportStatus,
     };
+    use std::time::Instant;
 
     #[derive(Default)]
     struct RecordingHostEventSink {
@@ -451,6 +482,56 @@ mod tests {
         }
     }
 
+    pub(crate) fn try_recv(
+        subscription: &HostEventSubscription,
+    ) -> Result<HostEventFrame, mpsc::TryRecvError> {
+        let mut pending = subscription
+            .queue
+            .state
+            .pending
+            .lock()
+            .expect("Host event queue was poisoned");
+        if let Some(frame) = pending.frames.pop_front() {
+            return Ok((*frame).clone());
+        }
+        if pending.closed {
+            return Err(mpsc::TryRecvError::Disconnected);
+        }
+        Err(mpsc::TryRecvError::Empty)
+    }
+
+    pub(crate) fn recv_timeout(
+        subscription: &HostEventSubscription,
+        timeout: std::time::Duration,
+    ) -> Result<HostEventFrame, mpsc::RecvTimeoutError> {
+        let deadline = Instant::now() + timeout;
+        let mut pending = subscription
+            .queue
+            .state
+            .pending
+            .lock()
+            .expect("Host event queue was poisoned");
+        loop {
+            if let Some(frame) = pending.frames.pop_front() {
+                return Ok((*frame).clone());
+            }
+            if pending.closed {
+                return Err(mpsc::RecvTimeoutError::Disconnected);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(mpsc::RecvTimeoutError::Timeout);
+            }
+            let (next, _timeout_result) = subscription
+                .queue
+                .state
+                .available
+                .wait_timeout(pending, remaining)
+                .expect("Host event queue was poisoned");
+            pending = next;
+        }
+    }
+
     #[test]
     fn event_hub_fans_out_shell_and_local_frames() {
         let shell = Arc::new(RecordingHostEventSink::default());
@@ -473,6 +554,102 @@ mod tests {
     }
 
     #[test]
+    fn client_frames_reference_plugin_state_by_hash_while_persistence_keeps_raw_data() {
+        let mut session = CreativeSession::new(1);
+        let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
+        let mut effect = EffectDevice::new(
+            "device:1".try_into().unwrap(),
+            "Effect".into(),
+            "effect.vst3".into(),
+        )
+        .unwrap();
+        let plugin: &mut Vst3Plugin = effect.as_vst3_mut().unwrap();
+        plugin.state_data = Some("cHJlc2V0".into());
+        track.effects.push(effect);
+        session.arrangement.tracks.push(track);
+        let work = riffra_core::WorkState::for_song(&session);
+        let canonical = riffra_core::CanonicalState {
+            project_id: "project-1".into(),
+            session,
+            work,
+            sequence: 3,
+            history: riffra_core::HistoryState {
+                can_undo: false,
+                can_redo: false,
+                head: riffra_core::RevisionMeta {
+                    number: 1,
+                    created_at_ms: 0,
+                    origin: riffra_core::Origin::Person,
+                    action: "project.create".into(),
+                    coalesce: None,
+                    project_name: None,
+                },
+                score_base: None,
+                unreflected: false,
+            },
+        };
+        let expected_hash = client_state::state_body_hash("cHJlc2V0");
+        let expected_rig_hash = client_state::state_body_hash("cmln");
+        let shell = Arc::new(RecordingHostEventSink::default());
+        let hub = HostEventHub::new(shell.clone());
+        let frames = hub.subscribe().unwrap();
+        let persistence = hub.subscribe_plugin_persistence().unwrap();
+
+        hub.emit(HostEvent::CanonicalStateChanged(canonical));
+        hub.emit(HostEvent::PluginStateChanged(PluginStateChanged {
+            project_id: "project-1".into(),
+            owner: riffra_core::EffectOwner::Track {
+                id: "track:1".try_into().unwrap(),
+            },
+            device_id: DeviceId::new("device:1").unwrap(),
+            parameter_values: vec![0.5],
+            state_data: Some("cHJlc2V0".into()),
+            bypassed: false,
+            arrangement_revision: 0,
+            source_plugin_path: Some("effect.vst3".into()),
+        }));
+        hub.emit(HostEvent::RigPluginStateChanged(RigPluginStateChanged {
+            rig_id: "rig:1".into(),
+            device_id: DeviceId::new("device:2").unwrap(),
+            parameter_values: vec![0.25],
+            state_data: Some("cmln".into()),
+            revision: 1,
+            source_plugin_path: None,
+        }));
+
+        let canonical_frame = frames.recv().unwrap();
+        let canonical_json = canonical_frame.payload.to_string();
+        assert!(!canonical_json.contains("stateData"));
+        assert_eq!(
+            canonical_frame.payload["pluginStateHashes"]["device:1"],
+            expected_hash
+        );
+        let plugin_frame = frames.recv().unwrap();
+        assert_eq!(plugin_frame.event, "plugin-state-changed");
+        assert!(plugin_frame.payload.get("stateData").is_none());
+        assert_eq!(plugin_frame.payload["stateHash"], expected_hash);
+        let rig_frame = frames.recv().unwrap();
+        assert_eq!(rig_frame.event, "rig-plugin-state-changed");
+        assert!(rig_frame.payload.get("stateData").is_none());
+        assert_eq!(rig_frame.payload["stateHash"], expected_rig_hash);
+
+        let raw = persistence.try_recv().unwrap();
+        assert!(matches!(
+            raw,
+            PluginPersistenceEvent::StateChanged(change)
+                if change.state_data.as_deref() == Some("cHJlc2V0")
+        ));
+        let raw_rig = persistence.try_recv().unwrap();
+        assert!(matches!(
+            raw_rig,
+            PluginPersistenceEvent::RigStateChanged(change)
+                if change.state_data.as_deref() == Some("cmln")
+        ));
+
+        drop(hub);
+    }
+
+    #[test]
     fn a_full_critical_queue_drops_incoming_telemetry_without_disconnect() {
         let shell = Arc::new(NoopHostEventSink);
         let hub = HostEventHub::new(shell);
@@ -484,7 +661,7 @@ mod tests {
         hub.emit(HostEvent::TransportStatus(transport(999)));
 
         let mut received = Vec::new();
-        while let Ok(frame) = subscription.try_recv() {
+        while let Ok(frame) = try_recv(&subscription) {
             received.push(frame.payload["generation"].as_u64().unwrap());
         }
         assert_eq!(received.len(), HOST_EVENT_QUEUE_CAPACITY);
@@ -499,7 +676,7 @@ mod tests {
         hub.emit(HostEvent::RuntimeRestarted(RuntimeRestarted {
             generation: 999,
         }));
-        assert_eq!(subscription.try_recv().unwrap().payload["generation"], 999);
+        assert_eq!(try_recv(&subscription).unwrap().payload["generation"], 999);
     }
 
     #[test]
@@ -516,7 +693,7 @@ mod tests {
         }));
 
         assert!(matches!(
-            subscription.try_recv(),
+            try_recv(&subscription),
             Err(mpsc::TryRecvError::Disconnected)
         ));
     }
@@ -536,7 +713,7 @@ mod tests {
         hub.emit(HostEvent::TransportStatus(transport(10_000)));
 
         let mut frames = Vec::new();
-        while let Ok(frame) = subscription.try_recv() {
+        while let Ok(frame) = try_recv(&subscription) {
             frames.push(frame);
         }
         // Latest-wins telemetry keeps one slot, and the critical event is

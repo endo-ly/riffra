@@ -161,10 +161,11 @@ pub(super) fn dispatch(
                 &state.binaries.sonalloy,
             )
             .map_err(|error| error.protocol_error())?;
+            let canonical = restored.snapshot.canonical.clone();
             let (mutation, restored) =
                 state.finalize_commit(restored, super::control::PublishOptions::RUNTIME);
             state.set_score_sync(super::state::score_sync_of(
-                &mutation.canonical,
+                &canonical,
                 restored.diagnostics,
             ));
             state.notify_score_watch();
@@ -371,9 +372,10 @@ fn activate_project(
         .map_err(|error| command_error(error.to_string()))?;
     writer.replace(next);
     let snapshot = state.project.read();
+    let canonical = snapshot.canonical.clone();
     let activation = ProjectActivationResult {
         project_state: prepared.project_state,
-        canonical: snapshot.canonical.clone(),
+        canonical: crate::client_state::canonical_state(&canonical),
         recovered,
     };
     state.finalize_commit(
@@ -386,9 +388,9 @@ fn activate_project(
     state
         .events
         .emit(crate::HostEvent::ProjectActivated(activation.clone()));
-    state.set_score_sync(super::state::initial_score_sync(&activation.canonical));
+    state.set_score_sync(super::state::initial_score_sync(&canonical));
     state.notify_score_watch();
-    let sequence = activation.canonical.sequence;
+    let sequence = canonical.sequence;
     Ok((ControlOutput::ProjectActivation(activation), sequence))
 }
 
@@ -652,9 +654,9 @@ fn rebuild_score_for(
     if changed {
         rebuilt.retain();
     }
+    let canonical = committed.snapshot.canonical.clone();
     let (mutation, ()) = state.finalize_commit(committed, super::control::PublishOptions::RUNTIME);
-    let canonical = mutation.canonical;
-    let sequence = canonical.sequence;
+    let sequence = mutation.canonical.sequence;
     let residual = riffra_score::score_yaml::locate::residual_history_diff(current, &canonical)
         .map_err(|error| command_error(error.to_string()))?;
     if changed && let Ok(project_state) = project_state(state) {

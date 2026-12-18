@@ -1,6 +1,6 @@
 import type {
   BootstrapState,
-  CanonicalState,
+  ClientCanonicalState,
   ProjectActivationResult,
   ProjectState,
   ScoreRebuild,
@@ -45,7 +45,7 @@ export type CanonicalAcceptance = 'applied' | 'already-current' | 'rejected';
 
 export function acceptCanonical(
   store: ProjectStore,
-  canonical: CanonicalState,
+  canonical: ClientCanonicalState,
 ): { result: CanonicalAcceptance; store: ProjectStore } {
   const boot = store.boot;
   if (
@@ -122,7 +122,7 @@ export interface ProjectSlice extends ProjectStore {
   bootstrap(): Promise<void>;
   reset(): void;
   acceptBootstrap(state: BootstrapState): void;
-  acceptCanonical(state: CanonicalState): CanonicalAcceptance;
+  acceptCanonical(state: ClientCanonicalState): CanonicalAcceptance;
   acceptActivation(state: ProjectActivationResult): boolean;
   acceptScoreSync(state: ScoreSyncStatus): void;
   rebuildScore(options?: { path?: string }): Promise<ScoreRebuild | null>;

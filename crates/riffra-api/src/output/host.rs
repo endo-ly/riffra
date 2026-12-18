@@ -1,7 +1,7 @@
 //! Host identity and bootstrap results.
 
+use super::ClientCanonicalState;
 use super::{AudioState, AudioStatus, PluginEntry, ProjectState, RuntimeProjectionStatus};
-use riffra_core::CanonicalState;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ts_rs::TS;
@@ -10,7 +10,7 @@ use ts_rs::TS;
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HostBootstrap {
-    pub canonical: CanonicalState,
+    pub canonical: ClientCanonicalState,
     pub project_state: ProjectState,
     pub plugin_catalog: Vec<PluginEntry>,
     pub runtime_started: bool,

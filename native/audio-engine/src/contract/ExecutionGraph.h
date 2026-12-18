@@ -95,11 +95,20 @@ struct AutomationLaneSpec final {
     bool operator==(const AutomationLaneSpec&) const = default;
 };
 
+/// Wire projection of one plugin state: a reference to its raw binary file.
 struct PluginStateSpec final {
-    std::optional<juce::String> stateData;
+    std::optional<juce::String> stateFilePath;
     std::vector<float> parameterValues;
     bool bypassed = false;
     bool operator==(const PluginStateSpec&) const = default;
+};
+
+/// Raw plugin state exchanged inside the engine before it becomes a wire message.
+struct PluginStateData final {
+    juce::MemoryBlock stateData;
+    std::vector<float> parameterValues;
+    bool bypassed = false;
+    bool operator==(const PluginStateData&) const = default;
 };
 
 struct Vst3EffectSpec final {

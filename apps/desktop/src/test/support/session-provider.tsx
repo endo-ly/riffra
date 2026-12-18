@@ -1,6 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { render, type RenderOptions, type RenderResult } from '@testing-library/react';
-import type { CanonicalState, CreativeSession, HistoryState, WorkState } from '@/model/generated';
+import type {
+  ClientCanonicalState,
+  CreativeSession,
+  HistoryState,
+  WorkState,
+} from '@/model/generated';
 import { canonicalState } from '@/native/preview/fixtures';
 import { SessionProvider } from '@/session/session-context';
 import { createSessionStore, type SessionStore } from '@/session/store';
@@ -13,7 +18,7 @@ export interface TestSessionSeed {
   history?: HistoryState;
   focusedTrackId?: string | null;
   /** Receives every canonical the store accepts, the way a view reads the Host. */
-  applyCanonical?: (canonical: CanonicalState) => void;
+  applyCanonical?: (canonical: ClientCanonicalState) => void;
 }
 
 /** Builds a store that has already accepted a bootstrap, as a started app does. */

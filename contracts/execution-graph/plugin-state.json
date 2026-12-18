@@ -1,5 +1,5 @@
 {
-  "stateData": "opaque-state",
+  "stateFilePath": "runtime-state/blobs/opaque.vststate",
   "parameterValues": [
     0.25,
     0.75

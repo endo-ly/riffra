@@ -1,8 +1,9 @@
 use super::error::{NativeAudioError, NativeAudioResult};
 use super::recovery::AudioDeviceReopenOutcome;
-use super::wire::{SidecarCommand, SidecarResponse, TakeComparisonVariant, WirePluginState};
+use super::wire::{SidecarCommand, SidecarResponse, TakeComparisonVariant};
 use super::{AUDIO_DEVICE_COMMAND_TIMEOUT, AudioSupervisor, COMMAND_ACK_TIMEOUT};
 use crate::execution::{GraphPluginState, RigProjection, TimelineSnapshot};
+use crate::model::RuntimePluginState;
 use riffra_api::output::InstrumentPreviewDefinition;
 use riffra_api::output::RuntimeLoadStep;
 use riffra_api::output::{
@@ -13,6 +14,7 @@ use riffra_api::params::AudioDriverConfig;
 use riffra_core::{AudioTakeVariant, DeviceId, TrackId};
 use serde_json::Value;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 const TRACK_DEVICE_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -83,12 +85,38 @@ fn validate_midi_bytes(bytes: &[u8]) -> NativeAudioResult<()> {
     Ok(())
 }
 
-fn plugin_state(state: WirePluginState) -> GraphPluginState {
-    GraphPluginState {
-        state_data: state.state_data,
+fn contract_plugin_state(
+    data_root: Option<&Path>,
+    state: RuntimePluginState,
+) -> NativeAudioResult<GraphPluginState> {
+    let state_file_path = match state
+        .state_data
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        Some(encoded) => {
+            let data_root = data_root.ok_or_else(|| {
+                NativeAudioError::native_rejected("The runtime state directory is unavailable.")
+            })?;
+            let encoded: Arc<str> = Arc::from(encoded);
+            let path = riffra_host::runtime_state::materialize_plugin_state(data_root, &encoded)
+                .map_err(|error| {
+                    NativeAudioError::structured(
+                        "runtimeState",
+                        format!("plugin state file could not be written: {error}"),
+                        "runtime.pluginState",
+                        None,
+                    )
+                })?;
+            Some(path.to_string_lossy().into_owned())
+        }
+        None => None,
+    };
+    Ok(GraphPluginState {
+        state_file_path,
         parameter_values: state.parameter_values,
         bypassed: state.bypassed,
-    }
+    })
 }
 
 fn unexpected(response: &SidecarResponse) -> NativeAudioError {
@@ -141,10 +169,15 @@ impl AudioSupervisor {
         }
     }
 
-    fn request_plugin_state(&self, command: SidecarCommand) -> NativeAudioResult<GraphPluginState> {
+    fn request_plugin_state(
+        &self,
+        command: SidecarCommand,
+    ) -> NativeAudioResult<RuntimePluginState> {
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::PluginState(response)
-            | SidecarResponse::DeviceProgramChanged(response) => Ok(plugin_state(response.state)),
+            | SidecarResponse::DeviceProgramChanged(response) => {
+                super::protocol::decode_wire_plugin_state(response.state)
+            }
             response => Err(unexpected(&response)),
         }
     }
@@ -436,7 +469,7 @@ impl AudioSupervisor {
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
-    ) -> NativeAudioResult<GraphPluginState> {
+    ) -> NativeAudioResult<RuntimePluginState> {
         self.request_plugin_state(SidecarCommand::GetPluginState {
             owner: owner.clone(),
             device_id: device_id.clone(),
@@ -447,8 +480,9 @@ impl AudioSupervisor {
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
-        state: GraphPluginState,
+        state: RuntimePluginState,
     ) -> NativeAudioResult<()> {
+        let state = contract_plugin_state(self.data_root.as_deref(), state)?;
         self.request_ack(
             SidecarCommand::SetPluginState {
                 owner: owner.clone(),
@@ -490,7 +524,7 @@ impl AudioSupervisor {
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
         program_index: u32,
-    ) -> NativeAudioResult<GraphPluginState> {
+    ) -> NativeAudioResult<RuntimePluginState> {
         self.request_plugin_state(SidecarCommand::SetDeviceProgram {
             owner: owner.clone(),
             device_id: device_id.clone(),

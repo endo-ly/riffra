@@ -4,13 +4,13 @@ import { createTestSessionStore, TestSessionProvider } from '@/test/support/sess
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { ArrangementMutationResult, CanonicalState } from '@/model/generated';
+import type { ArrangementMutationResult, ClientCanonicalState } from '@/model/generated';
 import type { CreativeSession } from '@/model/generated';
 import { canonicalState, defaultSession } from '@/native/preview/fixtures';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
 
-function mutationResult(canonical: CanonicalState): ArrangementMutationResult {
+function mutationResult(canonical: ClientCanonicalState): ArrangementMutationResult {
   return { canonical, createdEntityIds: {}, projection: { state: 'notRequired' } };
 }
 
@@ -18,7 +18,7 @@ function renderMasterValue(
   api: FakeNativeApi,
   options: {
     session?: CreativeSession;
-    apply?: (canonical: CanonicalState) => void;
+    apply?: (canonical: ClientCanonicalState) => void;
     onError?: (message: string) => void;
   } = {},
 ) {

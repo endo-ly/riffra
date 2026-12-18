@@ -494,7 +494,7 @@ void TimelineEngine::processInstrumentTrack(const PreparedTimeline& prepared, Tr
         }
         runtime.instrument()->process(runtime.mixBuffer.getArrayOfWritePointers(), 2, sampleCount,
                                       timelineMidi, context);
-    } else {
+    } else if (!runtime.hasPreEffectsClips) {
         runtime.mixBuffer.clear(0, sampleCount);
     }
     const auto effectPosition = prepared.transportAt(

@@ -72,6 +72,7 @@ pub struct AudioSupervisor {
     startup_transition_gate: Arc<Mutex<()>>,
     probe_coordinator: Arc<ProbeCoordinator>,
     binaries: Arc<RuntimeBinaries>,
+    data_root: Option<std::path::PathBuf>,
     events: SharedHostEventSink,
     audio_environment_revision: Arc<AtomicU64>,
     projection_duration_ms: Arc<AtomicU64>,

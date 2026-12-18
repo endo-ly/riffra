@@ -41,6 +41,7 @@ interface Props {
 
 export function AutomationLaneEditor(props: Props) {
   const { api } = useSessionContext();
+  const pluginStateHashes = useSession((state) => state.project.boot?.canonical.pluginStateHashes);
   const displayTick = useSession((state) => state.transport.displayTick);
   const playhead = useSession((state) => state.transport.playhead);
   const ownerCandidate = automationOwner(props.session.arrangement, props.target);
@@ -69,7 +70,12 @@ export function AutomationLaneEditor(props: Props) {
   const parameterKey = JSON.stringify(
     available.map((device) =>
       device.source.type === 'vst3'
-        ? [device.id, device.source.path, device.source.parameterValues, device.source.stateData]
+        ? [
+            device.id,
+            device.source.path,
+            device.source.parameterValues,
+            pluginStateHashes?.[device.id],
+          ]
         : [device.id, device.source.effectType, device.source.params],
     ),
   );

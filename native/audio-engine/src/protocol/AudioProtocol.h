@@ -23,6 +23,13 @@ public:
     /// Stops the writer thread after flushing queued control messages.
     void stop();
 
+    /// Sets the directory where captured plugin state files are written.
+    void setStateDirectory(juce::String directory);
+    /// Writes captured raw plugin state to a uniquely named file and returns
+    /// its wire projection.
+    [[nodiscard]] bool publishPluginState(const PluginStateData& state, PluginStateSpec& output,
+                                          juce::String& error) const;
+
     void writeEnvelope(const juce::var& envelope);
     void writeEvent(const SidecarEventSpec& event);
     void writeClosingPluginState(const PluginStateChangedSpec& event);

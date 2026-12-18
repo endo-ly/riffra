@@ -535,6 +535,8 @@ bool prepareTrackClips(const TrackSpec& spec, const PreparedTimeline& prepared,
                                                     prepared.outputSampleRate);
         }
         clip->scratch.setSize(2, prepared.preparedBlockSize, false, true, false);
+        track.runtime->hasPreEffectsClips = track.runtime->hasPreEffectsClips ||
+                                            clip->processingStage == ProcessingStage::PreEffects;
         track.runtime->hasPostEffectClips = track.runtime->hasPostEffectClips ||
                                             clip->processingStage == ProcessingStage::PostEffects;
         track.clips.push_back(std::move(clip));

@@ -20,6 +20,7 @@ mod project_files;
 mod project_store;
 pub mod recording;
 mod rig_store;
+pub mod runtime_state;
 
 pub use asset::{
     discard_output_registration, discard_staged_audio_import, import_midi_asset, import_midi_bytes,
@@ -29,6 +30,7 @@ pub use asset::{
 };
 pub use atomic_io::{rename_without_replace, replace_file, write_atomic};
 pub use audio_file::{WavMetadata, parse_wav, read_wav_metadata, read_wav_structure};
+pub use blob_store::sha256_hex;
 pub use data_root::DataRootLease;
 pub(crate) use latest_worker::LatestWorker;
 pub use library_db::LibraryDb;

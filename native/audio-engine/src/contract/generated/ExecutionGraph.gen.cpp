@@ -1357,14 +1357,14 @@ bool decodeGraphPluginState(const juce::var& value, const juce::String& path,
                             GraphPluginState& output, juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
     juce::var fieldValue0;
-    if (!readRequiredField(value, "stateData", path, fieldValue0, error)) return false;
+    if (!readRequiredField(value, "stateFilePath", path, fieldValue0, error)) return false;
     {
         if (fieldValue0.isVoid()) {
-            output.stateData.reset();
+            output.stateFilePath.reset();
         } else {
-            output.stateData.emplace();
-            if (!decodeStringValue(fieldValue0, childPath(path, "stateData"), (*output.stateData),
-                                   error))
+            output.stateFilePath.emplace();
+            if (!decodeStringValue(fieldValue0, childPath(path, "stateFilePath"),
+                                   (*output.stateFilePath), error))
                 return false;
         }
     }
@@ -1392,14 +1392,14 @@ bool decodeGraphPluginState(const juce::var& value, const juce::String& path,
         if (!decodeBoolValue(fieldValue42, childPath(path, "bypassed"), output.bypassed, error))
             return false;
     }
-    return finishObject(value, path, {"stateData", "parameterValues", "bypassed"}, error);
+    return finishObject(value, path, {"stateFilePath", "parameterValues", "bypassed"}, error);
 }
 
 juce::var encodeGraphPluginState(const GraphPluginState& value) {
     JsonObjectWriter writer;
-    writer.set("stateData", encodeOptional(value.stateData, [](const auto& item) -> juce::var {
-                   return juce::var(item);
-               }));
+    writer.set("stateFilePath",
+               encodeOptional(value.stateFilePath,
+                              [](const auto& item) -> juce::var { return juce::var(item); }));
     writer.set("parameterValues",
                encodeArray(value.parameterValues, [](const auto& item) -> juce::var {
                    return juce::var(static_cast<double>(item));

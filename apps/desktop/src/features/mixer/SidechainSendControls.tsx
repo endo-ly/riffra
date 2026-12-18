@@ -1,4 +1,8 @@
-import type { ArrangementMutationResult, CanonicalState, SidechainSend } from '@/model/generated';
+import type {
+  ArrangementMutationResult,
+  ClientCanonicalState,
+  SidechainSend,
+} from '@/model/generated';
 import { useSessionContext } from '@/session/session-context';
 import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
 import { useCallback } from 'react';
@@ -24,7 +28,7 @@ export function SidechainSendControls({
 }: SidechainSendControlsProps) {
   const { api } = useSessionContext();
   const read = useCallback(
-    (canonical: CanonicalState) =>
+    (canonical: ClientCanonicalState) =>
       canonical.session.arrangement.mixer.sidechainSends.find((item) => item.id === send.id)
         ?.levelDb,
     [send.id],

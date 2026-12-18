@@ -10,7 +10,7 @@ import type {
   InstrumentCollection,
   InstrumentLibraryItem,
   BootstrapState,
-  CanonicalState,
+  ClientCanonicalState,
   MissingDependency,
   RecordingAsset,
   RecordingStatus,
@@ -174,7 +174,7 @@ interface EventPayloads {
   onHostConnectionChanged: HostConnectionChangedEvent;
   onRuntimeStartupFinished: RuntimeStartupFinished;
   onAudioStatus: AudioStatus;
-  onCanonicalStateChanged: CanonicalState;
+  onCanonicalStateChanged: ClientCanonicalState;
   onProjectStateChanged: BootstrapState['projectState'];
   onProjectActivated: ProjectActivationResult;
   onAudioMeters: AudioMeterFrame;
@@ -429,7 +429,7 @@ class FakeNativeControls {
     this.emit('onAudioStatus', status);
   }
 
-  emitCanonicalStateChanged(state: CanonicalState): void {
+  emitCanonicalStateChanged(state: ClientCanonicalState): void {
     this.bootstrapState = {
       ...this.bootstrapState,
       canonical: state,
@@ -834,6 +834,28 @@ class FakeNativeControls {
         };
         this.emitRigState();
         return Promise.resolve(this.rigState);
+      }
+      case 'setPluginOwnScore': {
+        const [pluginId, playsOwnScore] = arguments_ as [string, boolean];
+        const current = this.plugins.find((item) => item.id === pluginId);
+        if (!current) return Promise.reject(new Error(`plugin ID is not registered: ${pluginId}`));
+        const updated = { ...current, playsOwnScore };
+        this.plugins = this.plugins.map((item) => (item.id === pluginId ? updated : item));
+        return Promise.resolve(updated);
+      }
+      case 'setPluginRealtimeWarmUp': {
+        const [pluginId, warmUpSeconds] = arguments_ as [string, number | null];
+        if (
+          warmUpSeconds !== null &&
+          (!Number.isFinite(warmUpSeconds) || warmUpSeconds < 0 || warmUpSeconds > 60)
+        ) {
+          return Promise.reject(new Error('warm-up must be between 0 and 60 seconds'));
+        }
+        const current = this.plugins.find((item) => item.id === pluginId);
+        if (!current) return Promise.reject(new Error(`plugin ID is not registered: ${pluginId}`));
+        const updated = { ...current, realtimeWarmUpSeconds: warmUpSeconds };
+        this.plugins = this.plugins.map((item) => (item.id === pluginId ? updated : item));
+        return Promise.resolve(updated);
       }
       case 'listRigEffectParameters': {
         const [rigId, deviceId] = arguments_ as [string, string];

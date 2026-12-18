@@ -55,6 +55,16 @@ impl BlobCache {
     /// Returns the hash of `value`, which stays hashed by identity for as long
     /// as a Session holds it.
     fn hash(&self, value: &Arc<str>) -> io::Result<String> {
+        self.memoized_hash(value, |text| Ok(sha256_hex(text.as_bytes())))
+    }
+
+    /// Returns the result of hashing `value` with `compute`, memoized by the
+    /// identity of `value` while a Session holds it.
+    pub(crate) fn memoized_hash(
+        &self,
+        value: &Arc<str>,
+        compute: impl FnOnce(&str) -> io::Result<String>,
+    ) -> io::Result<String> {
         let key = value.as_ptr() as usize;
         let mut hashes = self
             .hashes
@@ -65,7 +75,7 @@ impl BlobCache {
         {
             return Ok(known.hash.clone());
         }
-        let hash = sha256_hex(value.as_bytes());
+        let hash = compute(value)?;
         hashes.retain(|_, known| Arc::strong_count(&known.value) > 1);
         hashes.insert(
             key,
@@ -78,7 +88,8 @@ impl BlobCache {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+/// Returns the lowercase hexadecimal SHA-256 digest of `bytes`.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hex = String::with_capacity(HASH_HEX_CHARS);
     for byte in Sha256::digest(bytes) {

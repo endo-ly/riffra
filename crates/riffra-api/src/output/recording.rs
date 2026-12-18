@@ -1,7 +1,7 @@
 //! Recording capture results.
 
+use super::ClientCanonicalState;
 use super::{ArrangementProjectionOutcome, AudioStatus};
-use riffra_core::CanonicalState;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -9,7 +9,7 @@ use ts_rs::TS;
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordingStopResult {
-    pub canonical: CanonicalState,
+    pub canonical: ClientCanonicalState,
     pub audio: AudioStatus,
     pub projection: ArrangementProjectionOutcome,
     pub finalization: RecordingFinalizationOutcome,

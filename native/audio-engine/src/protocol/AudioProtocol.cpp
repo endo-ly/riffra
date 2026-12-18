@@ -119,6 +119,7 @@ std::string deviceKey(const juce::String& projectId, const juce::String& deviceI
 class ProtocolOutput::Impl final {
 public:
     OutputWriter writer;
+    juce::String stateDirectory;
 };
 
 ProtocolOutput::ProtocolOutput() : impl(std::make_unique<Impl>()) {}
@@ -127,6 +128,40 @@ ProtocolOutput::~ProtocolOutput() { stop(); }
 
 void ProtocolOutput::stop() {
     if (impl != nullptr) impl->writer.stop();
+}
+
+void ProtocolOutput::setStateDirectory(juce::String directory) {
+    impl->stateDirectory = std::move(directory);
+}
+
+bool ProtocolOutput::publishPluginState(const PluginStateData& state, PluginStateSpec& output,
+                                        juce::String& error) const {
+    output.parameterValues = state.parameterValues;
+    output.bypassed = state.bypassed;
+    output.stateFilePath.reset();
+    if (state.stateData.isEmpty()) return true;
+    if (impl->stateDirectory.isEmpty()) {
+        error = "The plugin state directory is unavailable.";
+        return false;
+    }
+    const auto directory = juce::File(impl->stateDirectory);
+    if (!directory.createDirectory() && !directory.isDirectory()) {
+        error = "The plugin state directory could not be created: " + impl->stateDirectory;
+        return false;
+    }
+    const auto file = directory.getChildFile(juce::Uuid().toString() + ".vststate");
+    juce::TemporaryFile temporary(file);
+    if (!temporary.getFile().replaceWithData(state.stateData.getData(),
+                                             state.stateData.getSize())) {
+        error = "A plugin state file could not be written: " + file.getFullPathName();
+        return false;
+    }
+    if (!temporary.overwriteTargetFileWithTemporary()) {
+        error = "A plugin state file could not be finalized: " + file.getFullPathName();
+        return false;
+    }
+    output.stateFilePath = file.getFullPathName();
+    return true;
 }
 
 void ProtocolOutput::writeEnvelope(const juce::var& envelope) {

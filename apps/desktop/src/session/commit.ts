@@ -1,11 +1,11 @@
-import type { ArrangementMutationResult, CanonicalState } from '@/model/generated';
+import type { ArrangementMutationResult, ClientCanonicalState } from '@/model/generated';
 import { HostConnectionChangedError } from '@/native/invoke';
 import { errorText } from '@/shared/errors';
 import { notify } from '@/shared/notify';
 import type { CanonicalAcceptance } from '@/session/slices/project';
 
 type SessionMutation = Pick<ArrangementMutationResult, 'canonical' | 'projection'>;
-type ApplyCanonicalState = (canonical: CanonicalState) => CanonicalAcceptance;
+type ApplyCanonicalState = (canonical: ClientCanonicalState) => CanonicalAcceptance;
 
 export function applyMutation(
   result: SessionMutation,

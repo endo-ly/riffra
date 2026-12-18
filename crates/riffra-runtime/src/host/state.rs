@@ -163,7 +163,7 @@ impl HostState {
     pub(super) fn bootstrap(&self) -> Result<riffra_api::output::HostBootstrap, HostError> {
         let snapshot = self.project.read();
         Ok(riffra_api::output::HostBootstrap {
-            canonical: snapshot.canonical.clone(),
+            canonical: crate::client_state::canonical_state(&snapshot.canonical),
             project_state: projects::state(&self.project_store, &snapshot.canonical.project_id)
                 .map_err(HostError::State)?,
             plugin_catalog: plugins::load(&self.data_root)
