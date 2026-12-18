@@ -1,6 +1,5 @@
 //! Content-addressed cache of Pre-FX instrument audio for realtime synthesizer Tracks.
 
-use riffra_catalog::plugins::catalog::same_plugin_path;
 use riffra_core::{
     AutomationInterpolation, AutomationLane, AutomationPoint, AutomationTarget, CreativeSession,
     InstrumentControlEvent, InstrumentControlEventKind, InstrumentKeyswitch,
@@ -15,6 +14,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 const CACHE_SCHEMA_VERSION: u32 = 1;
@@ -300,18 +300,34 @@ fn track_target(
     let Some(instrument) = track.instrument.as_ref() else {
         return Ok(None);
     };
-    if instrument.bypassed {
+    let TrackInstrument {
+        id: instrument_id,
+        name: _,
+        bypassed,
+        source,
+        midi,
+    } = instrument;
+    if *bypassed {
         return Ok(None);
     }
-    let TrackInstrumentSource::Vst3(plugin) = &instrument.source else {
+    let TrackInstrumentSource::Vst3(plugin) = source else {
         return Ok(None);
     };
-    if plugin.disabled_placeholder {
+    let Vst3Plugin {
+        path,
+        plugin_identifier,
+        parameter_values,
+        state_data,
+        disabled_placeholder,
+    } = plugin;
+    if *disabled_placeholder {
         return Ok(None);
     }
-    let Some(entry) = catalog.iter().find(|entry| {
-        entry.realtime_warm_up_seconds.is_some() && same_plugin_path(&entry.path, &plugin.path)
-    }) else {
+    let Some(entry) = riffra_catalog::plugins::catalog::catalog_entry_for_plugin(
+        catalog,
+        path,
+        plugin_identifier.as_deref(),
+    ) else {
         return Ok(None);
     };
     let Some(warm_up_seconds) = entry.realtime_warm_up_seconds else {
@@ -320,8 +336,11 @@ fn track_target(
     let cache_key = cache_key(TrackCacheInput {
         session,
         track,
-        instrument,
-        plugin,
+        instrument_id,
+        catalog_entry: entry,
+        parameter_values,
+        state_data,
+        midi,
         plays_own_score: entry.plays_own_score,
         sample_rate,
         end_tick,
@@ -343,8 +362,11 @@ fn track_target(
 struct TrackCacheInput<'a> {
     session: &'a CreativeSession,
     track: &'a Track,
-    instrument: &'a TrackInstrument,
-    plugin: &'a Vst3Plugin,
+    instrument_id: &'a riffra_core::DeviceId,
+    catalog_entry: &'a riffra_api::output::PluginEntry,
+    parameter_values: &'a [f32],
+    state_data: &'a Option<Arc<str>>,
+    midi: &'a InstrumentMidiSettings,
     plays_own_score: bool,
     sample_rate: u32,
     end_tick: u64,
@@ -355,8 +377,8 @@ struct TrackCacheInput<'a> {
 #[serde(rename_all = "camelCase")]
 struct CacheKey<'a> {
     schema_version: u32,
-    plugin_path: String,
-    plugin_identifier: &'a Option<String>,
+    catalog_path: &'a str,
+    catalog_identifier: &'a Option<String>,
     state_hash: Option<String>,
     parameter_values: &'a [f32],
     plays_own_score: bool,
@@ -458,19 +480,17 @@ fn cache_key(input: TrackCacheInput<'_>) -> Result<String, String> {
     let TrackCacheInput {
         session,
         track,
-        instrument,
-        plugin,
+        instrument_id,
+        catalog_entry,
+        parameter_values,
+        state_data,
+        midi,
         plays_own_score,
         sample_rate,
         end_tick,
         tail_seconds,
     } = input;
-    let normalized_path = Path::new(&plugin.path)
-        .canonicalize()
-        .unwrap_or_else(|_| PathBuf::from(&plugin.path))
-        .to_string_lossy()
-        .into_owned();
-    let state_hash = match plugin.state_data.as_ref() {
+    let state_hash = match state_data.as_ref() {
         Some(state) => Some(
             riffra_host::runtime_state::plugin_state_hash(state)
                 .map_err(|error| format!("plugin state could not be hashed: {error}"))?,
@@ -494,16 +514,16 @@ fn cache_key(input: TrackCacheInput<'_>) -> Result<String, String> {
         .arrangement
         .automation_lanes
         .iter()
-        .filter_map(|lane| automation_lane_key(lane, &instrument.id))
+        .filter_map(|lane| automation_lane_key(lane, instrument_id))
         .collect();
     let key = CacheKey {
         schema_version: CACHE_SCHEMA_VERSION,
-        plugin_path: normalized_path,
-        plugin_identifier: &plugin.plugin_identifier,
+        catalog_path: &catalog_entry.path,
+        catalog_identifier: &catalog_entry.identifier,
         state_hash,
-        parameter_values: &plugin.parameter_values,
+        parameter_values,
         plays_own_score,
-        midi: midi_settings_key(&instrument.midi),
+        midi: midi_settings_key(midi),
         midi_clips,
         automation,
         timebase: timebase_key(&session.arrangement.timebase),

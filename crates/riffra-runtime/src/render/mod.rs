@@ -1838,15 +1838,8 @@ fn resolve_pacing(
     requested: Option<riffra_core::RenderMode>,
     cached_track_ids: &BTreeSet<TrackId>,
 ) -> Result<RenderPacing, String> {
-    let realtime_entries: Vec<_> = riffra_catalog::plugins::load(data_root)
-        .map_err(|error| format!("plugin catalog could not be read: {error}"))?
-        .into_iter()
-        .filter_map(|entry| {
-            entry
-                .realtime_warm_up_seconds
-                .map(|seconds| (entry.path, entry.name, seconds))
-        })
-        .collect();
+    let catalog = riffra_catalog::plugins::load(data_root)
+        .map_err(|error| format!("plugin catalog could not be read: {error}"))?;
     let arrangement = &session.arrangement;
     let plugins = arrangement
         .tracks
@@ -1879,12 +1872,19 @@ fn resolve_pacing(
     let mut realtime_plugins = Vec::new();
     let mut warm_up = 0.0_f64;
     for plugin in plugins {
-        if let Some((_, name, seconds)) = realtime_entries.iter().find(|(path, _, _)| {
-            riffra_catalog::plugins::catalog::same_plugin_path(path, &plugin.path)
-        }) && !realtime_plugins.contains(name)
-        {
-            realtime_plugins.push(name.clone());
-            warm_up = warm_up.max(*seconds);
+        let Some(entry) = riffra_catalog::plugins::catalog::catalog_entry_for_plugin(
+            &catalog,
+            &plugin.path,
+            plugin.plugin_identifier.as_deref(),
+        ) else {
+            continue;
+        };
+        let Some(seconds) = entry.realtime_warm_up_seconds else {
+            continue;
+        };
+        if !realtime_plugins.contains(&entry.name) {
+            realtime_plugins.push(entry.name.clone());
+            warm_up = warm_up.max(seconds);
         }
     }
     if !realtime_plugins.is_empty() && requested == Some(riffra_core::RenderMode::Offline) {
@@ -5006,6 +5006,82 @@ pub(super) mod tests {
             }
         );
         drop(pending);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn plugin_identifier_selects_the_catalog_component_for_cache_and_pacing() {
+        // Arrange
+        let root = cache_test_root("render-cache-components");
+        let plugin_path = root.join("Voice.vst3");
+        fs::write(&plugin_path, b"plugin").unwrap();
+        let plugin_path = plugin_path.to_string_lossy().into_owned();
+        let entry = |id: &str, name: &str, identifier: &str, warm_up_seconds: Option<f64>| {
+            riffra_api::output::PluginEntry {
+                id: id.into(),
+                name: name.into(),
+                vendor: None,
+                version: None,
+                identifier: Some(identifier.into()),
+                format: riffra_api::output::PluginFormat::Vst3,
+                role: Some(riffra_api::output::PluginRole::Instrument),
+                path: plugin_path.clone(),
+                bundle: true,
+                modified_at_ms: None,
+                scan_state: riffra_api::output::PluginScanState::Validated,
+                realtime_warm_up_seconds: warm_up_seconds,
+                plays_own_score: false,
+            }
+        };
+        riffra_catalog::plugins::save(
+            &root,
+            &riffra_api::output::ScanReport {
+                root: root.to_string_lossy().into_owned(),
+                started_at_ms: 0,
+                finished_at_ms: 0,
+                plugins: vec![
+                    entry("voice-a", "Voice A", "class-a", None),
+                    entry("voice-b", "Voice B", "class-b", Some(12.0)),
+                ],
+                issues: Vec::new(),
+            },
+        )
+        .unwrap();
+        let mut session_b = cached_instrument_session(&plugin_path);
+        session_b.arrangement.tracks[0]
+            .instrument
+            .as_mut()
+            .and_then(TrackInstrument::as_vst3_mut)
+            .unwrap()
+            .plugin_identifier = Some("class-b".into());
+        let mut session_a = session_b.clone();
+        session_a.arrangement.tracks[0]
+            .instrument
+            .as_mut()
+            .and_then(TrackInstrument::as_vst3_mut)
+            .unwrap()
+            .plugin_identifier = Some("class-a".into());
+        let project_id = riffra_core::new_instance_id();
+
+        // Act
+        let mut calls_b = Vec::new();
+        let _ = render_cached_timeline(&root, &project_id, &session_b, &mut calls_b).unwrap();
+        let mut calls_a = Vec::new();
+        let _ = render_cached_timeline(&root, &project_id, &session_a, &mut calls_a).unwrap();
+        let pacing_b = resolve_pacing(&root, &session_b, None, &BTreeSet::new()).unwrap();
+        let pacing_a = resolve_pacing(&root, &session_a, None, &BTreeSet::new()).unwrap();
+
+        // Assert
+        assert_eq!(calls_b.len(), 2);
+        assert_eq!(calls_b[0].0, riffra_core::RenderMode::Realtime);
+        assert_eq!(calls_b[0].2, 12.0);
+        assert_eq!(calls_b[1].0, riffra_core::RenderMode::Offline);
+        assert_eq!(calls_a.len(), 1);
+        assert_eq!(calls_a[0].0, riffra_core::RenderMode::Offline);
+        assert_eq!(pacing_b.plugin_warm_up_seconds, 12.0);
+        assert_eq!(pacing_b.render_mode, riffra_core::RenderMode::Realtime);
+        assert_eq!(pacing_a.render_mode, riffra_core::RenderMode::Offline);
+        assert_eq!(pacing_a.plugin_warm_up_seconds, 0.0);
         fs::remove_dir_all(root).unwrap();
     }
 

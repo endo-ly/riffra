@@ -694,6 +694,27 @@ pub fn same_plugin_path(first: &str, second: &str) -> bool {
             .is_some_and(|(first, second)| first == second)
 }
 
+/// Returns the catalog entry corresponding to one plugin path and component identifier.
+///
+/// A plugin with an identifier matches only the entry with that identifier at
+/// the path. A plugin without one matches only when exactly one entry exists
+/// at the path.
+pub fn catalog_entry_for_plugin<'a>(
+    entries: &'a [PluginEntry],
+    path: &str,
+    identifier: Option<&str>,
+) -> Option<&'a PluginEntry> {
+    let mut on_path = entries
+        .iter()
+        .filter(|entry| same_plugin_path(&entry.path, path));
+    if let Some(identifier) = identifier {
+        on_path.find(|entry| entry.identifier.as_deref() == Some(identifier))
+    } else {
+        let first = on_path.next()?;
+        on_path.next().is_none().then_some(first)
+    }
+}
+
 pub fn validated_entry_at_path(data_root: &Path, path: &str) -> Result<PluginEntry, String> {
     let entries =
         load(data_root).map_err(|error| format!("could not read plugin catalog: {error}"))?;

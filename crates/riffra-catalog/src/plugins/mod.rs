@@ -12,9 +12,10 @@ mod state;
 pub mod state_document;
 pub mod validation;
 pub use catalog::{
-    carry_marks, fingerprints, load, reuse_cached_scan_results, save, save_fingerprints,
-    selected_plugin, selected_plugin_path, set_own_score, set_realtime, validated_catalog_plugin,
-    validated_entry_at_path, validated_plugin, validated_plugin_with_identifier,
+    carry_marks, catalog_entry_for_plugin, fingerprints, load, reuse_cached_scan_results, save,
+    save_fingerprints, selected_plugin, selected_plugin_path, set_own_score, set_realtime,
+    validated_catalog_plugin, validated_entry_at_path, validated_plugin,
+    validated_plugin_with_identifier,
 };
 pub use state::{PluginStateError, validate_plugin_state};
 pub use validation::{validate_report, validate_report_with_cancel};
