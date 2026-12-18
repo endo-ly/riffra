@@ -1,7 +1,13 @@
 import { useSessionCommand } from '@/session/hooks/useSessionCommand';
 import { errorText } from '@/shared/errors';
 import { useEffect, useState, type CSSProperties } from 'react';
-import type { Arrangement, ArrangementMutationResult, EffectOwner } from '@/model/generated';
+import type {
+  Arrangement,
+  ArrangementMutationResult,
+  EffectOwner,
+  PluginEntry,
+  Vst3Plugin,
+} from '@/model/generated';
 import { useSession, useSessionContext } from '@/session/session-context';
 import { useShallow } from 'zustand/react/shallow';
 import { selectMissingDeviceIds } from '@/session/selectors';
@@ -41,6 +47,14 @@ function decodeOwner(value: string): EffectOwner {
   if (value === 'master') return { kind: 'master' };
   const [kind, ...rest] = value.split(':');
   return { kind: kind === 'bus' ? 'bus' : 'track', id: rest.join(':') };
+}
+
+function findCatalogPlugin(plugins: PluginEntry[], source: Vst3Plugin): PluginEntry | undefined {
+  const onPath = plugins.filter((plugin) => plugin.path === source.path);
+  if (source.pluginIdentifier) {
+    return onPath.find((plugin) => plugin.identifier === source.pluginIdentifier);
+  }
+  return onPath.length === 1 ? onPath[0] : undefined;
 }
 
 export function DevicesPanel() {
@@ -89,6 +103,8 @@ function DevicesPanelContent() {
     track?.instrument?.id === effectiveSelectedDeviceId ? track.instrument : selectedEffect;
   const isInstrumentSelected = Boolean(track?.instrument && device?.id === track.instrument.id);
   const plugin = device?.source.type === 'vst3' ? device.source : null;
+  const catalogPlugin =
+    isInstrumentSelected && plugin ? findCatalogPlugin(catalog.plugins, plugin) : undefined;
   const nativeEffect = isNativeEffect(selectedEffect) ? selectedEffect : null;
   const unavailable = Boolean(
     plugin && (plugin.disabledPlaceholder || missingDeviceIds.includes(device!.id)),
@@ -216,6 +232,7 @@ function DevicesPanelContent() {
                   deviceId={device.id}
                   pluginPath={plugin.path}
                   stateHash={canonical.pluginStateHashes?.[device.id]}
+                  pluginEntry={catalogPlugin}
                   parameterValues={plugin.parameterValues}
                   arrangement={session.arrangement}
                   isInstrument={isInstrumentSelected}

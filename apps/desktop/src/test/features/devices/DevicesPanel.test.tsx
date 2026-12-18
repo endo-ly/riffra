@@ -21,6 +21,7 @@ import type {
   EffectOwner,
   DeviceParameterInfo,
   InstrumentLibraryItem,
+  PluginEntry,
   Track,
 } from '@/model/generated';
 import { defaultSession } from '@/native/preview/fixtures';
@@ -148,17 +149,20 @@ function renderDevices({
   initialTrack = track,
   initialSession,
   owner = { kind: 'track', id: track.id },
+  plugins = [],
   wrapper,
 }: {
   api: FakeNativeApi;
   initialTrack?: Track;
   initialSession?: CreativeSession;
   owner?: EffectOwner;
+  plugins?: PluginEntry[];
   wrapper?: (content: ReactNode) => ReactNode;
 }) {
   const initial = initialSession ?? defaultSession();
   if (!initialSession) initial.arrangement.tracks = [structuredClone(initialTrack)];
   const store = createTestSessionStore(api, { session: initial });
+  store.getState().catalog.acceptPlugins(plugins);
   store.getState().workspace.setSelection(ownerSelection(owner));
   void store.getState().catalog.reloadInstruments();
   const content = (
@@ -1035,6 +1039,104 @@ describe('DevicesPanel', () => {
     ).toBeInTheDocument();
     expect(screen.getByText(reason)).toBeInTheDocument();
     expect(screen.getByLabelText('Add Sidechain source')).toBeDisabled();
+  });
+
+  it('shows and updates hosting options for a VST3 instrument', async () => {
+    // Arrange
+    const plugin: PluginEntry = {
+      id: 'plugin:vocal',
+      name: 'Vocal Synth',
+      vendor: 'Example',
+      version: '1.0',
+      identifier: 'vocal-synth',
+      format: 'VST3',
+      role: 'instrument',
+      path: 'C:\\Plugins\\VocalSynth.vst3',
+      bundle: true,
+      modifiedAtMs: null,
+      scanState: 'validated',
+      realtimeWarmUpSeconds: 30,
+      playsOwnScore: false,
+    };
+    const instrument = {
+      id: 'instrument:1',
+      name: 'Vocal Synth',
+      bypassed: false,
+      midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
+      source: {
+        type: 'vst3' as const,
+        path: plugin.path,
+        pluginIdentifier: plugin.identifier ?? undefined,
+        parameterValues: [],
+        disabledPlaceholder: false,
+      },
+    };
+    const session = defaultSession();
+    session.arrangement.tracks = [
+      {
+        externalAudioSourceTrackIds: [],
+        panLaw: 'equalPower',
+        id: 'track:vocal',
+        name: 'Vocal',
+        kind: 'instrument',
+        gainDb: 0,
+        pan: 0,
+        instrument,
+        effects: [],
+      },
+    ];
+    const api = runtimeApi();
+    api.plugins = [plugin];
+    api.inspectDevice = vi.fn(async () => ({
+      id: instrument.id,
+      name: instrument.name,
+      bypassed: false,
+      source: 'vst3',
+      capabilities: {
+        parameters: true,
+        presets: false,
+        editor: true,
+        state: true,
+        sidechain: { available: false, mono: false, stereo: false, channels: 0 },
+      },
+      parameterCount: 0,
+      statePersisted: false,
+    }));
+    api.listDeviceParameters = vi.fn(async () => []);
+    const setOwnScore = vi.spyOn(api, 'setPluginOwnScore');
+    const setWarmUp = vi.spyOn(api, 'setPluginRealtimeWarmUp');
+    renderDevices({
+      api,
+      initialSession: structuredClone(session),
+      owner: { kind: 'track', id: 'track:vocal' },
+      plugins: [plugin],
+    });
+
+    // Assert: the catalog's hosting values appear for the instrument.
+    const options = await screen.findByRole('group', { name: 'Hosting Options' });
+    const ownScore = within(options).getByRole('switch', { name: 'Plays own score' });
+    const warmUp = within(options).getByLabelText('Realtime warm-up (s)');
+    const off = within(options).getByRole('button', { name: 'OFF' });
+    expect(ownScore).not.toBeChecked();
+    expect(warmUp).toHaveValue(30);
+    expect(off).toBeEnabled();
+
+    // Act & Assert: own score toggles through the catalog command.
+    fireEvent.click(ownScore);
+    await waitFor(() => expect(setOwnScore).toHaveBeenCalledWith('plugin:vocal', true));
+    await waitFor(() => expect(ownScore).toBeChecked());
+
+    // Act & Assert: a numeric warm-up commits on blur.
+    fireEvent.change(warmUp, { target: { value: '12' } });
+    fireEvent.blur(warmUp);
+    await waitFor(() => expect(setWarmUp).toHaveBeenCalledWith('plugin:vocal', 12));
+    await waitFor(() => expect(warmUp).toHaveValue(12));
+
+    // Act & Assert: OFF clears the warm-up mark.
+    fireEvent.click(off);
+    await waitFor(() => expect(setWarmUp).toHaveBeenLastCalledWith('plugin:vocal', null));
+    await waitFor(() => expect(warmUp).toHaveValue(null));
+    expect(off).toBeDisabled();
   });
 
   it('keeps a stored sidechain route visible and removable when the effect has no auxiliary bus', async () => {

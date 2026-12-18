@@ -25,6 +25,11 @@ export interface CatalogSlice {
   deleteCollection(id: number): Promise<void>;
   setCollectionMembership(item: InstrumentLibraryItem, id: number, member: boolean): Promise<void>;
   acceptPlugins(plugins: PluginEntry[]): void;
+  setPluginRealtimeWarmUp(
+    pluginId: string,
+    warmUpSeconds: number | null,
+  ): Promise<PluginEntry | null>;
+  setPluginOwnScore(pluginId: string, playsOwnScore: boolean): Promise<PluginEntry | null>;
   scanPlugins(): Promise<boolean>;
   openPluginAudition(plugin: PluginEntry): Promise<void>;
   reset(): void;
@@ -38,10 +43,31 @@ export function createCatalogSlice(
   setAudio: (status: Awaited<ReturnType<NativeApi['openPluginAudition']>>) => void,
 ): CatalogSlice {
   let generation = 0;
+  const pluginSerials = new Map<string, number>();
   const empty = () => ({ items: [], categories: [], collections: [], loading: true });
   const updateInstruments = (patch: Partial<CatalogSlice['instruments']>) =>
     update({ instruments: { ...get().instruments, ...patch } });
   const fail = (title: string, error: unknown) => notify.error(title, { cause: error });
+  const updatePlugin = async (
+    pluginId: string,
+    operation: () => Promise<PluginEntry>,
+  ): Promise<PluginEntry | null> => {
+    const current = generation;
+    const serial = (pluginSerials.get(pluginId) ?? 0) + 1;
+    pluginSerials.set(pluginId, serial);
+    try {
+      const plugin = await operation();
+      if (current !== generation || pluginSerials.get(pluginId) !== serial) return null;
+      update({
+        plugins: get().plugins.map((entry) => (entry.id === plugin.id ? plugin : entry)),
+      });
+      return plugin;
+    } catch (error) {
+      if (current === generation && pluginSerials.get(pluginId) === serial)
+        fail('Plug-in option could not be updated', error);
+      return null;
+    }
+  };
   const mutate = async (operation: () => Promise<InstrumentLibraryItem>) => {
     const current = generation;
     try {
@@ -131,9 +157,14 @@ export function createCatalogSlice(
     plugins: [],
     reset() {
       generation += 1;
+      pluginSerials.clear();
       update({ plugins: [], instruments: empty() });
     },
     acceptPlugins: (plugins) => update({ plugins }),
+    setPluginRealtimeWarmUp: (pluginId, warmUpSeconds) =>
+      updatePlugin(pluginId, () => api.setPluginRealtimeWarmUp(pluginId, warmUpSeconds)),
+    setPluginOwnScore: (pluginId, playsOwnScore) =>
+      updatePlugin(pluginId, () => api.setPluginOwnScore(pluginId, playsOwnScore)),
     scanPlugins: () =>
       jobs().run(
         () => api.startScanJob(getRoot()),

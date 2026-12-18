@@ -835,6 +835,28 @@ class FakeNativeControls {
         this.emitRigState();
         return Promise.resolve(this.rigState);
       }
+      case 'setPluginOwnScore': {
+        const [pluginId, playsOwnScore] = arguments_ as [string, boolean];
+        const current = this.plugins.find((item) => item.id === pluginId);
+        if (!current) return Promise.reject(new Error(`plugin ID is not registered: ${pluginId}`));
+        const updated = { ...current, playsOwnScore };
+        this.plugins = this.plugins.map((item) => (item.id === pluginId ? updated : item));
+        return Promise.resolve(updated);
+      }
+      case 'setPluginRealtimeWarmUp': {
+        const [pluginId, warmUpSeconds] = arguments_ as [string, number | null];
+        if (
+          warmUpSeconds !== null &&
+          (!Number.isFinite(warmUpSeconds) || warmUpSeconds < 0 || warmUpSeconds > 60)
+        ) {
+          return Promise.reject(new Error('warm-up must be between 0 and 60 seconds'));
+        }
+        const current = this.plugins.find((item) => item.id === pluginId);
+        if (!current) return Promise.reject(new Error(`plugin ID is not registered: ${pluginId}`));
+        const updated = { ...current, realtimeWarmUpSeconds: warmUpSeconds };
+        this.plugins = this.plugins.map((item) => (item.id === pluginId ? updated : item));
+        return Promise.resolve(updated);
+      }
       case 'listRigEffectParameters': {
         const [rigId, deviceId] = arguments_ as [string, string];
         const rig = this.rigState.rigs.find((item) => item.id === rigId);

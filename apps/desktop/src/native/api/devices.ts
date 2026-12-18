@@ -9,6 +9,7 @@ import type {
   InternalEffectType,
   InternalParamValue,
   NativeEffectAddSpec,
+  PluginEntry,
   PluginPresetInfo,
 } from '@/model/generated';
 import { dispatchControl } from '@/native/invoke';
@@ -80,6 +81,8 @@ export interface DeviceApi {
     deviceId: string,
     presetIndex: number,
   ): Promise<ArrangementMutationResult>;
+  setPluginRealtimeWarmUp(pluginId: string, warmUpSeconds: number | null): Promise<PluginEntry>;
+  setPluginOwnScore(pluginId: string, playsOwnScore: boolean): Promise<PluginEntry>;
 }
 
 async function createInstrumentTrack(
@@ -232,6 +235,20 @@ function setPluginPreset(owner: EffectOwner, deviceId: string, presetIndex: numb
   });
 }
 
+function setPluginRealtimeWarmUp(pluginId: string, warmUpSeconds: number | null) {
+  return dispatchControl({
+    command: 'plugin.catalog.realtime',
+    params: { pluginId, warmUpSeconds },
+  });
+}
+
+function setPluginOwnScore(pluginId: string, playsOwnScore: boolean) {
+  return dispatchControl({
+    command: 'plugin.catalog.own-score',
+    params: { pluginId, playsOwnScore },
+  });
+}
+
 export const deviceApi: DeviceApi = {
   createInstrumentTrack,
   applyInstrument,
@@ -254,4 +271,6 @@ export const deviceApi: DeviceApi = {
   listPluginPresets,
   getPluginPreset,
   setPluginPreset,
+  setPluginRealtimeWarmUp,
+  setPluginOwnScore,
 };
