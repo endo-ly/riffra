@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { PluginEntry } from '@/model/generated';
 import { useSession } from '@/session/session-context';
-import { notify } from '@/shared/notify';
 import controls from '@/shared/ui/controls.module.css';
 import styles from './Devices.module.css';
 
@@ -13,14 +12,9 @@ export function HostingOptionsEditor({ plugin }: { plugin: PluginEntry }) {
   const setPluginOwnScore = useSession((state) => state.catalog.setPluginOwnScore);
   const setPluginRealtimeWarmUp = useSession((state) => state.catalog.setPluginRealtimeWarmUp);
   const offRef = useRef<HTMLButtonElement>(null);
-  const latestWarmUp = useRef(plugin.realtimeWarmUpSeconds);
-  latestWarmUp.current = plugin.realtimeWarmUpSeconds;
   const [saving, setSaving] = useState(false);
-  const [warmUpDraft, setWarmUpDraft] = useState(() => formatWarmUp(plugin.realtimeWarmUpSeconds));
-
-  useEffect(() => {
-    setWarmUpDraft(formatWarmUp(plugin.realtimeWarmUpSeconds));
-  }, [plugin.realtimeWarmUpSeconds]);
+  const [draft, setDraft] = useState<string | null>(null);
+  const warmUpText = draft ?? formatWarmUp(plugin.realtimeWarmUpSeconds);
 
   const run = async (operation: () => Promise<unknown>) => {
     setSaving(true);
@@ -37,8 +31,8 @@ export function HostingOptionsEditor({ plugin }: { plugin: PluginEntry }) {
 
   const updateWarmUp = (warmUpSeconds: number | null) => {
     void run(async () => {
-      const updated = await setPluginRealtimeWarmUp(plugin.id, warmUpSeconds);
-      setWarmUpDraft(formatWarmUp(updated ? updated.realtimeWarmUpSeconds : latestWarmUp.current));
+      await setPluginRealtimeWarmUp(plugin.id, warmUpSeconds);
+      setDraft(null);
     });
   };
 
@@ -46,16 +40,12 @@ export function HostingOptionsEditor({ plugin }: { plugin: PluginEntry }) {
     if (saving) return;
     const trimmed = raw.trim();
     const warmUpSeconds = trimmed === '' ? null : Number(trimmed);
-    if (
-      warmUpSeconds !== null &&
-      (!Number.isFinite(warmUpSeconds) || warmUpSeconds < 0 || warmUpSeconds > 60)
-    ) {
-      notify.error('Realtime warm-up must be between 0 and 60 seconds');
-      setWarmUpDraft(formatWarmUp(plugin.realtimeWarmUpSeconds));
+    if (warmUpSeconds !== null && !Number.isFinite(warmUpSeconds)) {
+      setDraft(null);
       return;
     }
     if (warmUpSeconds === plugin.realtimeWarmUpSeconds) {
-      setWarmUpDraft(formatWarmUp(plugin.realtimeWarmUpSeconds));
+      setDraft(null);
       return;
     }
     updateWarmUp(warmUpSeconds);
@@ -87,9 +77,9 @@ export function HostingOptionsEditor({ plugin }: { plugin: PluginEntry }) {
             max={60}
             step="any"
             placeholder="OFF"
-            value={warmUpDraft}
+            value={warmUpText}
             disabled={saving}
-            onChange={(event) => setWarmUpDraft(event.currentTarget.value)}
+            onChange={(event) => setDraft(event.currentTarget.value)}
             onBlur={(event) => {
               if (event.relatedTarget === offRef.current) return;
               commitWarmUp(event.currentTarget.value);
@@ -107,7 +97,10 @@ export function HostingOptionsEditor({ plugin }: { plugin: PluginEntry }) {
           type="button"
           className={controls.smallButton}
           disabled={saving || plugin.realtimeWarmUpSeconds === null}
-          onClick={() => updateWarmUp(null)}
+          onClick={() => {
+            setDraft(null);
+            updateWarmUp(null);
+          }}
         >
           OFF
         </button>
