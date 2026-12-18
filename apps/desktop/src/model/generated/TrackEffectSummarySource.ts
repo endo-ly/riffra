@@ -5,4 +5,4 @@ import type { InternalParamValue } from "./InternalParamValue";
 /**
  * Effect implementation metadata included in a Track summary.
  */
-export type TrackEffectSummarySource = { "type": "internal", effectType: InternalEffectType, params: { [key in string]: InternalParamValue }, } | { "type": "vst3", path: string, stateData?: string, disabledPlaceholder: boolean, };
+export type TrackEffectSummarySource = { "type": "internal", effectType: InternalEffectType, params: { [key in string]: InternalParamValue }, } | { "type": "vst3", path: string, stateHash?: string, disabledPlaceholder: boolean, };

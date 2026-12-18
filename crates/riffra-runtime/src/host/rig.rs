@@ -12,10 +12,9 @@ use riffra_api::params::{
     RigCreateParams, RigDeviceBypassParams, RigDeviceParams, RigEditorOpenParams,
     RigEffectAddParams, RigEffectReorderParams, RigUpdateParams,
 };
-use riffra_core::{DeviceId, Rig, RigPatch};
+use riffra_core::{Rig, RigPatch};
 use riffra_engine::execution::{RigProjection, project_rig};
 use riffra_host::RigStore;
-use serde::Deserialize;
 use std::path::Path;
 use std::sync::MutexGuard;
 use std::time::Duration;
@@ -67,18 +66,22 @@ impl RigHost {
             .last_played()
             .map_err(|error| command_error(format!("rig state could not be read: {error}")))?
             .filter(|rig_id| rigs.iter().any(|rig| &rig.id == rig_id));
-        Ok(RigState {
+        Ok(crate::client_state::rig_state(
             rigs,
-            active_rig_id: self.active.as_ref().map(|active| active.id.clone()),
+            self.active.as_ref().map(|active| active.id.clone()),
             last_played_rig_id,
-        })
+        ))
     }
 
     /// Stores a state snapshot captured from a rig's native editor.
     ///
     /// The snapshot carries the plugin state the editor changed. Bypass is not
     /// part of it: the Host owns bypass and sends it with every projection.
-    pub(super) fn apply_plugin_change(&self, change: &RigPluginStateEvent) -> Result<(), String> {
+    pub(super) fn apply_plugin_change(
+        &self,
+        change: &riffra_engine::RigPluginStateChanged,
+        final_capture: bool,
+    ) -> Result<(), String> {
         let active_matches = self
             .active
             .as_ref()
@@ -86,7 +89,7 @@ impl RigHost {
         // The closing snapshot is written before the sidecar acknowledges the
         // stop, but persistence may run after the Host cleared the active rig.
         let stopped_final =
-            change.final_capture && self.active.is_none() && self.revision == change.revision;
+            final_capture && self.active.is_none() && self.revision == change.revision;
         if !active_matches && !stopped_final {
             return Ok(());
         }
@@ -169,22 +172,6 @@ fn merge_stored_runtime_state(rig: &mut Rig, host: &RigHost) {
     }
 }
 
-/// A plugin state event captured by a rig's native editor.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct RigPluginStateEvent {
-    pub(super) rig_id: String,
-    pub(super) device_id: DeviceId,
-    pub(super) parameter_values: Vec<f32>,
-    pub(super) state_data: Option<String>,
-    pub(super) revision: u64,
-    #[serde(default)]
-    pub(super) source_plugin_path: Option<String>,
-    /// Whether the editor was closed when this snapshot was captured.
-    #[serde(skip, default)]
-    pub(super) final_capture: bool,
-}
-
 impl HostState {
     fn lock_rig(&self) -> Result<MutexGuard<'_, RigHost>, ProtocolError> {
         self.rig
@@ -244,11 +231,12 @@ impl HostState {
     /// holds the lock across its audio transition.
     pub(super) fn try_apply_rig_plugin_change(
         &self,
-        change: &RigPluginStateEvent,
+        change: &riffra_engine::RigPluginStateChanged,
+        final_capture: bool,
     ) -> Result<(), RigChangeError> {
         match self.rig.try_lock() {
             Ok(host) => host
-                .apply_plugin_change(change)
+                .apply_plugin_change(change, final_capture)
                 .map_err(RigChangeError::Failed),
             Err(std::sync::TryLockError::WouldBlock) => Err(RigChangeError::Busy),
             Err(std::sync::TryLockError::Poisoned(_)) => {
@@ -796,40 +784,46 @@ mod tests {
 
         // Act
         state
-            .try_apply_rig_plugin_change(&RigPluginStateEvent {
-                rig_id: rig_id.clone(),
-                device_id: device_id.clone(),
-                parameter_values: vec![0.25],
-                state_data: Some("state".into()),
-                revision,
-                source_plugin_path: None,
-                final_capture: false,
-            })
+            .try_apply_rig_plugin_change(
+                &riffra_engine::RigPluginStateChanged {
+                    rig_id: rig_id.clone(),
+                    device_id: device_id.clone(),
+                    parameter_values: vec![0.25],
+                    state_data: Some("state".into()),
+                    revision,
+                    source_plugin_path: None,
+                },
+                false,
+            )
             .unwrap();
         state
-            .try_apply_rig_plugin_change(&RigPluginStateEvent {
-                rig_id: rig_id.clone(),
-                device_id: device_id.clone(),
-                parameter_values: vec![0.75],
-                state_data: None,
-                revision: 9,
-                source_plugin_path: None,
-                final_capture: false,
-            })
+            .try_apply_rig_plugin_change(
+                &riffra_engine::RigPluginStateChanged {
+                    rig_id: rig_id.clone(),
+                    device_id: device_id.clone(),
+                    parameter_values: vec![0.75],
+                    state_data: None,
+                    revision: 9,
+                    source_plugin_path: None,
+                },
+                false,
+            )
             .unwrap();
         // The closing snapshot may reach persistence after the Host cleared
         // the active rig; it still belongs to the last projection revision.
         state.rig.lock().unwrap().active = None;
         state
-            .try_apply_rig_plugin_change(&RigPluginStateEvent {
-                rig_id,
-                device_id: device_id.clone(),
-                parameter_values: vec![0.5],
-                state_data: None,
-                revision,
-                source_plugin_path: None,
-                final_capture: true,
-            })
+            .try_apply_rig_plugin_change(
+                &riffra_engine::RigPluginStateChanged {
+                    rig_id,
+                    device_id: device_id.clone(),
+                    parameter_values: vec![0.5],
+                    state_data: None,
+                    revision,
+                    source_plugin_path: None,
+                },
+                true,
+            )
             .unwrap();
 
         // Assert

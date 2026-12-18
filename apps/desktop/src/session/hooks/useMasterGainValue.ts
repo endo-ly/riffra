@@ -1,4 +1,4 @@
-import type { CanonicalState, CreativeSession } from '@/model/generated';
+import type { ClientCanonicalState, CreativeSession } from '@/model/generated';
 import { useSessionContext } from '@/session/session-context';
 import { useCallback } from 'react';
 import { usePreviewedValue } from './usePreviewedValue';
@@ -8,7 +8,10 @@ export function useMasterGainValue(
   options: { disabled?: boolean; onError?: (message: string) => void } = {},
 ) {
   const { api } = useSessionContext();
-  const read = useCallback((canonical: CanonicalState) => canonical.session.settings.masterDb, []);
+  const read = useCallback(
+    (canonical: ClientCanonicalState) => canonical.session.settings.masterDb,
+    [],
+  );
   return usePreviewedValue({
     value: session.settings.masterDb,
     sessionId: session.sessionId,

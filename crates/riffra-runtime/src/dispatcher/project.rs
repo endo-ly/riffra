@@ -364,7 +364,10 @@ impl HostDispatcher<'_> {
         Ok(DispatchResult {
             output: ControlOutput::ProjectActivation(ProjectActivationResult {
                 project_state: prepared.project_state,
-                canonical,
+                canonical: crate::client_state::canonical_state(
+                    &canonical,
+                    &self.plugin_state_hasher,
+                ),
                 recovered,
             }),
             sequence,

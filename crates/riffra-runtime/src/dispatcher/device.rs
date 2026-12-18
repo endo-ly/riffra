@@ -674,9 +674,16 @@ mod tests {
                 json!({"owner":owner,"deviceId":effect_id,"bypassed":true}),
             ))
             .unwrap();
-        dispatcher.dispatch(request("plugin.state.import", json!({"owner":owner,"deviceId":effect_id,"state":{
+        let imported_result = dispatcher.dispatch(request("plugin.state.import", json!({"owner":owner,"deviceId":effect_id,"state":{
             "schemaVersion":2,"pluginIdentifier":"reverb-class","pluginPath":effect_path,"parameterValues":[0.75],"stateData":"c3RhdGU="
         }}))).unwrap();
+        let imported_output = crate::test_support::output_value(&imported_result);
+        assert!(!imported_output.to_string().contains("stateData"));
+        assert!(
+            imported_output["canonical"]["pluginStateHashes"][effect_id.as_str()]
+                .as_str()
+                .is_some_and(|hash| hash.len() == 16)
+        );
 
         let imported = dispatcher.core.cell().read().canonical.clone().session;
         let effect = &imported.arrangement.tracks[0].effects[0];

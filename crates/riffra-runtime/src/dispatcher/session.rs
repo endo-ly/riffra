@@ -1609,7 +1609,8 @@ mod tests {
         let final_state = dispatcher
             .dispatch(command("session.get", json!({})))
             .unwrap();
-        let final_state_value = output_value(&final_state)["session"].clone();
+        let final_state_output = output_value(&final_state);
+        let final_state_value = final_state_output["session"].clone();
         let final_arrangement = &final_state_value["arrangement"];
         assert_eq!(final_arrangement["tracks"].as_array().unwrap().len(), 2);
         assert_ne!(final_arrangement["tracks"][0]["id"], lead_id);
@@ -1621,7 +1622,18 @@ mod tests {
         );
         let drums_plugin = &final_arrangement["tracks"][1]["instrument"]["source"];
         assert_eq!(drums_plugin["parameterValues"], json!([0.25, 0.75]));
-        assert_eq!(drums_plugin["stateData"], "a2l0");
+        assert!(drums_plugin.get("stateData").is_none());
+        let drums_id = final_arrangement["tracks"][1]["instrument"]["id"]
+            .as_str()
+            .unwrap();
+        let expected_hash = riffra_host::PluginStateHasher::default()
+            .hash(&std::sync::Arc::from("a2l0"))
+            .unwrap();
+        assert_eq!(
+            final_state_output["pluginStateHashes"][drums_id],
+            expected_hash
+        );
+        assert!(!final_state_output.to_string().contains("stateData"));
         assert_eq!(
             final_arrangement["tracks"][1]["effects"][0]["source"]["path"],
             "C:\\Plugins\\NewCompressor.vst3"

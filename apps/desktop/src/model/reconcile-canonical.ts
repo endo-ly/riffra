@@ -1,4 +1,4 @@
-import type { CanonicalState } from './generated';
+import type { ClientCanonicalState } from './generated';
 
 function entityId(value: unknown): string | undefined {
   if (value !== null && typeof value === 'object' && 'id' in value && typeof value.id === 'string')
@@ -61,14 +61,14 @@ function retainEqual(previous: unknown, next: unknown): unknown {
 
 /** Keeps unchanged references within one Project and session, including entities reordered by ID. */
 export function reconcileCanonical(
-  previous: CanonicalState | undefined,
-  next: CanonicalState,
-): CanonicalState {
+  previous: ClientCanonicalState | undefined,
+  next: ClientCanonicalState,
+): ClientCanonicalState {
   if (
     !previous ||
     previous.projectId !== next.projectId ||
     previous.session.sessionId !== next.session.sessionId
   )
     return next;
-  return retainEqual(previous, next) as CanonicalState;
+  return retainEqual(previous, next) as ClientCanonicalState;
 }

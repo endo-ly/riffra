@@ -12,7 +12,7 @@ use riffra_engine::RuntimeBinaries;
 use riffra_engine::SharedHostEventSink;
 use riffra_engine::audio::AudioSupervisor;
 use riffra_engine::runtime::RuntimeReconciler;
-use riffra_host::{DataRootLease, LibraryDb, ProjectStore};
+use riffra_host::{DataRootLease, LibraryDb, PluginStateHasher, ProjectStore};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, Weak};
@@ -34,6 +34,7 @@ pub(crate) struct HostState {
     pub(super) showcase_resources_root: PathBuf,
     pub(super) events: SharedHostEventSink,
     pub(super) event_hub: Arc<HostEventHub>,
+    pub(crate) plugin_state_hasher: PluginStateHasher,
     pub(super) binaries: RuntimeBinaries,
     pub(super) render_worker: render::RenderWorker,
     pub(super) jobs: JobRegistry,
@@ -163,7 +164,10 @@ impl HostState {
     pub(super) fn bootstrap(&self) -> Result<riffra_api::output::HostBootstrap, HostError> {
         let snapshot = self.project.read();
         Ok(riffra_api::output::HostBootstrap {
-            canonical: snapshot.canonical.clone(),
+            canonical: crate::client_state::canonical_state(
+                &snapshot.canonical,
+                &self.plugin_state_hasher,
+            ),
             project_state: projects::state(&self.project_store, &snapshot.canonical.project_id)
                 .map_err(HostError::State)?,
             plugin_catalog: plugins::load(&self.data_root)
@@ -200,7 +204,11 @@ mod tests {
             let lease = DataRootLease::acquire(data_root).unwrap();
             let binaries =
                 RuntimeBinaries::new(data_root.join("riffra-engine"), data_root.join("sonalloy"));
-            let event_hub = HostEventHub::new(Arc::new(crate::NoopHostEventSink));
+            let plugin_state_hasher = PluginStateHasher::default();
+            let event_hub = HostEventHub::new(
+                Arc::new(crate::NoopHostEventSink),
+                plugin_state_hasher.clone(),
+            );
             let events: SharedHostEventSink = event_hub.clone();
             let runtime = Arc::new(
                 RuntimeReconciler::with_status_listener(Arc::new(audio.clone()), Arc::new(|_| {}))
@@ -234,6 +242,7 @@ mod tests {
                 showcase_resources_root: data_root.to_path_buf(),
                 events,
                 event_hub,
+                plugin_state_hasher,
                 render_worker: render::RenderWorker::new(binaries.engine.clone()),
                 binaries,
                 jobs: JobRegistry::default(),

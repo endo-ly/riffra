@@ -227,13 +227,13 @@ impl HostState {
     /// Ends the audition when a commit moved the Project to another revision.
     /// Called after the commit's projection was submitted, which an audition
     /// keeps as the canonical intent, so ending it projects the new revision.
-    pub(super) fn end_audition_for_revision(&self, canonical: &CanonicalState) {
+    pub(super) fn end_audition_for_revision(&self, history_head: u64) {
         let moved = self
             .audition
             .lock()
             .expect("audition lock was poisoned")
             .as_ref()
-            .is_some_and(|audition| audition.head != canonical.history.head.number);
+            .is_some_and(|audition| audition.head != history_head);
         if moved {
             self.end_audition();
         }
@@ -772,7 +772,7 @@ mod tests {
             ("another revision", |state| {
                 let mut canonical = state.canonical().unwrap();
                 canonical.history.head.number += 1;
-                state.end_audition_for_revision(&canonical);
+                state.end_audition_for_revision(canonical.history.head.number);
             }),
             ("recording", |state| {
                 let project_id = state.canonical().unwrap().project_id;
@@ -853,7 +853,7 @@ mod tests {
         };
 
         // Act
-        state.end_audition_for_revision(&canonical);
+        state.end_audition_for_revision(canonical.history.head.number);
 
         // Assert
         assert_eq!(state.audition_status().state, AuditionState::Live);

@@ -6,6 +6,7 @@
 
 mod analysis;
 mod asset;
+mod client_state;
 mod control;
 mod dispatcher;
 mod events;
@@ -32,7 +33,6 @@ pub fn score_spec(
 }
 
 pub(crate) use events::HostEventSubscription;
-pub use events::host_event_to_control_frame;
 pub(crate) use riffra_engine::SharedHostEventSink;
 pub use riffra_engine::{
     AudioMeterFrame, HostEvent, HostEventSink, NoopHostEventSink, RecordingFinalized,

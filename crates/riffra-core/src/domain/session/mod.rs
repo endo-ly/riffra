@@ -10,8 +10,8 @@ mod document;
 pub use document::*;
 
 use crate::domain::arrangement::*;
-use crate::domain::instrument::TrackInstrument;
-use crate::domain::plugin::{EffectDevice, Vst3Plugin};
+use crate::domain::instrument::{TrackInstrument, TrackInstrumentSource};
+use crate::domain::plugin::{EffectDevice, EffectDeviceSource, Vst3Plugin};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -19,25 +19,75 @@ impl CreativeSession {
     /// Visits the persisted plugin of every VST3 device in the Session:
     /// Track instruments, Track effects, Bus effects, and Master effects.
     pub fn for_each_plugin(&self, mut visit: impl FnMut(&Vst3Plugin)) {
+        self.for_each_vst3_device(|_, plugin| visit(plugin));
+    }
+
+    /// Visits every VST3 device in the Session with its device id.
+    pub fn for_each_vst3_device(&self, mut visit: impl FnMut(&crate::DeviceId, &Vst3Plugin)) {
         let mixer = &self.arrangement.mixer;
         for bus in &mixer.buses {
-            for plugin in bus.effects.iter().filter_map(EffectDevice::as_vst3) {
-                visit(plugin);
+            for device in &bus.effects {
+                if let Some(plugin) = device.as_vst3() {
+                    visit(&device.id, plugin);
+                }
             }
         }
-        for plugin in mixer
-            .master_effects
-            .iter()
-            .filter_map(EffectDevice::as_vst3)
-        {
-            visit(plugin);
+        for device in &mixer.master_effects {
+            if let Some(plugin) = device.as_vst3() {
+                visit(&device.id, plugin);
+            }
         }
         for track in &self.arrangement.tracks {
-            if let Some(plugin) = track.instrument.as_ref().and_then(TrackInstrument::as_vst3) {
-                visit(plugin);
+            if let Some(instrument) = &track.instrument
+                && let Some(plugin) = instrument.as_vst3()
+            {
+                visit(&instrument.id, plugin);
             }
-            for plugin in track.effects.iter().filter_map(EffectDevice::as_vst3) {
-                visit(plugin);
+            for device in &track.effects {
+                if let Some(plugin) = device.as_vst3() {
+                    visit(&device.id, plugin);
+                }
+            }
+        }
+    }
+
+    /// Visits every VST3 device in the Session mutably with its device id.
+    pub fn for_each_vst3_device_mut(
+        &mut self,
+        mut visit: impl FnMut(&crate::DeviceId, &mut Vst3Plugin),
+    ) {
+        let mixer = &mut self.arrangement.mixer;
+        for bus in &mut mixer.buses {
+            for device in &mut bus.effects {
+                let EffectDevice { id, source, .. } = device;
+                if let EffectDeviceSource::Vst3(plugin) = source {
+                    visit(id, plugin);
+                }
+            }
+        }
+        for device in &mut mixer.master_effects {
+            let EffectDevice { id, source, .. } = device;
+            if let EffectDeviceSource::Vst3(plugin) = source {
+                visit(id, plugin);
+            }
+        }
+        for track in &mut self.arrangement.tracks {
+            if let Some(instrument) = &mut track.instrument {
+                let TrackInstrument {
+                    id,
+                    source: TrackInstrumentSource::Vst3(plugin),
+                    ..
+                } = instrument
+                else {
+                    continue;
+                };
+                visit(id, plugin);
+            }
+            for device in &mut track.effects {
+                let EffectDevice { id, source, .. } = device;
+                if let EffectDeviceSource::Vst3(plugin) = source {
+                    visit(id, plugin);
+                }
             }
         }
     }

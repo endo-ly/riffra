@@ -23,7 +23,7 @@ interface DeviceParameterEditorProps {
   owner: EffectOwner;
   deviceId: string;
   pluginPath: string;
-  stateData?: string;
+  stateHash?: string;
   parameterValues: number[];
   automationLanes: AutomationLane[];
   onOpenAutomation: (parameter: DeviceParameterInfo) => void;
@@ -202,7 +202,7 @@ export function DeviceParameterEditor(props: DeviceParameterEditorProps) {
     props.deviceId,
     props.pluginPath,
     props.parameterValues,
-    props.stateData,
+    props.stateHash,
   );
   const [filter, setFilter] = useState('');
   const normalizedFilter = filter.trim().toLowerCase();

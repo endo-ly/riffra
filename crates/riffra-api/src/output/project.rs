@@ -1,6 +1,6 @@
 //! Project container results.
 
-use riffra_core::CanonicalState;
+use super::ClientCanonicalState;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -27,7 +27,7 @@ pub struct ProjectState {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectActivationResult {
     pub project_state: ProjectState,
-    pub canonical: CanonicalState,
+    pub canonical: ClientCanonicalState,
     /// Whether the newest history could not be read and an older revision was opened.
     pub recovered: bool,
 }

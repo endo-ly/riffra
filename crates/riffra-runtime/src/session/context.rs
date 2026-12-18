@@ -117,10 +117,11 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
     built_in_instruments: &BuiltInInstrumentCatalog,
     quarantined_plugin_paths: &[String],
     safe_mode: bool,
+    plugin_state_hasher: &riffra_host::PluginStateHasher,
 ) -> ArrangementMutationResult {
     if safe_mode {
         return ArrangementMutationResult {
-            canonical,
+            canonical: crate::client_state::canonical_state(&canonical, plugin_state_hasher),
             projection: ArrangementProjectionOutcome::NotRequired,
             created_entity_ids: Default::default(),
         };
@@ -142,7 +143,7 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
         Err(message) => {
             runtime.fail_projection(message.clone());
             return ArrangementMutationResult {
-                canonical,
+                canonical: crate::client_state::canonical_state(&canonical, plugin_state_hasher),
                 projection: ArrangementProjectionOutcome::Failed { message },
                 created_entity_ids: Default::default(),
             };
@@ -169,7 +170,7 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
         }
     };
     ArrangementMutationResult {
-        canonical,
+        canonical: crate::client_state::canonical_state(&canonical, plugin_state_hasher),
         projection,
         created_entity_ids: Default::default(),
     }

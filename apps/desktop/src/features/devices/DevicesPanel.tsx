@@ -53,7 +53,8 @@ export function DevicesPanel() {
 
 function DevicesPanelContent() {
   const { api } = useSessionContext();
-  const session = useSession((state) => state.project.boot!.canonical.session);
+  const canonical = useSession((state) => state.project.boot!.canonical);
+  const session = canonical.session;
   const selection = useSession((state) => state.workspace.selection);
   const setSelection = useSession((state) => state.workspace.setSelection);
   const openAutomation = useSession((state) => state.workspace.openAutomation);
@@ -214,7 +215,7 @@ function DevicesPanelContent() {
                   owner={target.owner}
                   deviceId={device.id}
                   pluginPath={plugin.path}
-                  stateData={plugin.stateData}
+                  stateHash={canonical.pluginStateHashes?.[device.id]}
                   parameterValues={plugin.parameterValues}
                   arrangement={session.arrangement}
                   isInstrument={isInstrumentSelected}

@@ -10,7 +10,7 @@ import type {
   InstrumentCollection,
   InstrumentLibraryItem,
   BootstrapState,
-  CanonicalState,
+  ClientCanonicalState,
   MissingDependency,
   RecordingAsset,
   RecordingStatus,
@@ -174,7 +174,7 @@ interface EventPayloads {
   onHostConnectionChanged: HostConnectionChangedEvent;
   onRuntimeStartupFinished: RuntimeStartupFinished;
   onAudioStatus: AudioStatus;
-  onCanonicalStateChanged: CanonicalState;
+  onCanonicalStateChanged: ClientCanonicalState;
   onProjectStateChanged: BootstrapState['projectState'];
   onProjectActivated: ProjectActivationResult;
   onAudioMeters: AudioMeterFrame;
@@ -429,7 +429,7 @@ class FakeNativeControls {
     this.emit('onAudioStatus', status);
   }
 
-  emitCanonicalStateChanged(state: CanonicalState): void {
+  emitCanonicalStateChanged(state: ClientCanonicalState): void {
     this.bootstrapState = {
       ...this.bootstrapState,
       canonical: state,

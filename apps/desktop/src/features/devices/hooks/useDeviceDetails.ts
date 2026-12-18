@@ -22,7 +22,7 @@ export function useDeviceDetails(
   deviceId: string,
   pluginPath: string,
   parameterValues: number[],
-  stateData: string | undefined,
+  stateHash: string | undefined,
 ) {
   const { api } = useSessionContext();
   const sessionCommit = useSessionCommand(JSON.stringify([requestedOwner, deviceId, pluginPath]));
@@ -52,7 +52,7 @@ export function useDeviceDetails(
   const metadataRequest = useMemo(
     () => ({
       key: `device-metadata:${key}`,
-      inputs: [stateData, refresh],
+      inputs: [stateHash, refresh],
       load: async () => {
         const inspection = await api.inspectDevice(owner, deviceId);
         const presets = inspection.capabilities.presets
@@ -61,7 +61,7 @@ export function useDeviceDetails(
         return { inspection, presets };
       },
     }),
-    [api, owner, deviceId, key, stateData, refresh],
+    [api, owner, deviceId, key, stateHash, refresh],
   );
   const metadata = useSessionRead(metadataRequest, { keepPrevious: true });
   const valuesRequest = useMemo(
@@ -69,7 +69,7 @@ export function useDeviceDetails(
       metadata.data
         ? {
             key: `device-values:${key}`,
-            inputs: [metadata.data, parameterRevision, stateData, refresh],
+            inputs: [metadata.data, parameterRevision, stateHash, refresh],
             load: async () => {
               const capabilities = metadata.data!.inspection.capabilities;
               const [parameters, currentPreset] = await Promise.all([
@@ -80,7 +80,7 @@ export function useDeviceDetails(
             },
           }
         : null,
-    [api, owner, deviceId, key, metadata.data, parameterRevision, stateData, refresh],
+    [api, owner, deviceId, key, metadata.data, parameterRevision, stateHash, refresh],
   );
   const values = useSessionRead(valuesRequest, { keepPrevious: true, enabled: !metadata.loading });
   const details: DeviceDetails | null =

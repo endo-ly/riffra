@@ -1,5 +1,5 @@
 import type {
-  CanonicalState,
+  ClientCanonicalState,
   CreativeSession,
   HistoryState,
   ProjectState,
@@ -11,7 +11,7 @@ export function canonicalState(
   session: CreativeSession,
   work: WorkState = defaultWork(session.arrangement.timebase.ppq),
   history: HistoryState = defaultHistory(),
-): CanonicalState {
+): ClientCanonicalState {
   return {
     projectId: defaultProjectState().activeProjectId,
     session,

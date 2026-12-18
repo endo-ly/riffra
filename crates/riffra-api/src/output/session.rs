@@ -2,7 +2,7 @@
 
 use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{
-    AudioInputRoute, BusWork, CanonicalState, CreativeSession, DeviceId, EffectDevice,
+    AudioInputRoute, BusWork, CreativeSession, DeviceId, EffectDevice, HistoryState,
     InstrumentMidiSettings, InstrumentMidiWarning, LoudnessMastering, MidiInputRoute, MixBus,
     MixBusKind, MixdownSettings, Mixer, MonitoringState, MusicalDuration, MusicalPitch,
     MusicalPosition, PanLaw, RenderConditions, Send, SidechainSend, Track, TrackId,
@@ -25,11 +25,30 @@ pub struct HistoryList {
 }
 
 /// The song and the work state of a Project, as `session.get` returns them.
+///
+/// VST3 plugin state bodies are omitted; `plugin_state_hashes` maps each
+/// device that holds one to its short content hash.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionView {
     pub session: CreativeSession,
     pub work: WorkState,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_state_hashes: BTreeMap<DeviceId, String>,
+}
+
+/// Canonical state delivered to clients, with VST3 state bodies replaced by
+/// their short content hashes.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientCanonicalState {
+    pub project_id: String,
+    pub session: CreativeSession,
+    pub work: WorkState,
+    pub sequence: u64,
+    pub history: HistoryState,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_state_hashes: BTreeMap<DeviceId, String>,
 }
 
 /// The mixdown settings `render.settings.get` returns: the song's master
@@ -165,7 +184,7 @@ pub struct AutomationEvaluationPoint {
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ArrangementMutationResult {
-    pub canonical: CanonicalState,
+    pub canonical: ClientCanonicalState,
     pub projection: ArrangementProjectionOutcome,
     pub created_entity_ids: CreatedEntityIds,
 }
@@ -245,12 +264,12 @@ pub enum TrackEffectSummarySource {
         effect_type: riffra_core::InternalEffectType,
         params: BTreeMap<String, riffra_core::InternalParamValue>,
     },
-    /// An external VST3 effect and its persisted plugin state.
+    /// An external VST3 effect and the hash of its persisted plugin state.
     Vst3 {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
-        state_data: Option<String>,
+        state_hash: Option<String>,
         disabled_placeholder: bool,
     },
 }
@@ -278,7 +297,11 @@ pub enum TrackInstrumentSummarySource {
 }
 
 impl TrackSummary {
-    pub fn from_track(track: &Track, work: TrackWork) -> Self {
+    pub fn from_track(
+        track: &Track,
+        work: TrackWork,
+        plugin_state_hashes: &BTreeMap<DeviceId, String>,
+    ) -> Self {
         Self {
             id: track.id.clone(),
             pan_law: track.pan_law,
@@ -301,14 +324,17 @@ impl TrackSummary {
             effects: track
                 .effects
                 .iter()
-                .map(TrackEffectSummary::from_device)
+                .map(|device| TrackEffectSummary::from_device(device, plugin_state_hashes))
                 .collect(),
         }
     }
 }
 
 impl TrackEffectSummary {
-    fn from_device(device: &EffectDevice) -> Self {
+    fn from_device(
+        device: &EffectDevice,
+        plugin_state_hashes: &BTreeMap<DeviceId, String>,
+    ) -> Self {
         Self {
             id: device.id.clone(),
             name: device.name.clone(),
@@ -322,7 +348,7 @@ impl TrackEffectSummary {
                 }
                 riffra_core::EffectDeviceSource::Vst3(plugin) => TrackEffectSummarySource::Vst3 {
                     path: plugin.path.clone(),
-                    state_data: plugin.state_data.as_deref().map(str::to_owned),
+                    state_hash: plugin_state_hashes.get(&device.id).cloned(),
                     disabled_placeholder: plugin.disabled_placeholder,
                 },
             },

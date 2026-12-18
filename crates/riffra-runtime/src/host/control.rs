@@ -524,6 +524,7 @@ impl HostState {
             &self.built_in_instruments,
             &self.showcase_resources_root,
         )
+        .with_plugin_state_hasher(self.plugin_state_hasher.clone())
         .with_audio(&self.audio);
         let snapshot = context.snapshot.clone();
         let writer = context
@@ -568,6 +569,7 @@ impl HostState {
             &self.built_in_instruments,
             &self.showcase_resources_root,
         )
+        .with_plugin_state_hasher(self.plugin_state_hasher.clone())
         .with_audio(&self.audio);
         let result = dispatcher
             .execute_read_canonical(command, snapshot)
@@ -722,6 +724,7 @@ impl HostState {
                         self.built_in_instruments.as_ref(),
                         &self.audio.quarantined_plugin_paths(),
                         self.safe_mode,
+                        &self.plugin_state_hasher,
                     );
                 }
                 ControlOutput::Ok(())
@@ -2014,15 +2017,19 @@ impl HostState {
                 self.built_in_instruments.as_ref(),
                 &self.audio.quarantined_plugin_paths(),
                 self.safe_mode,
+                &self.plugin_state_hasher,
             )
         } else {
             ArrangementMutationResult {
-                canonical,
+                canonical: crate::client_state::canonical_state(
+                    &canonical,
+                    &self.plugin_state_hasher,
+                ),
                 projection: ArrangementProjectionOutcome::NotRequired,
                 created_entity_ids: Default::default(),
             }
         };
-        self.end_audition_for_revision(&mutation.canonical);
+        self.end_audition_for_revision(mutation.canonical.history.head.number);
         if options.project_runtime {
             self.schedule_audition_rebuild();
         }

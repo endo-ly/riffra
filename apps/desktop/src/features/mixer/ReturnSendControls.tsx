@@ -1,4 +1,4 @@
-import type { ArrangementMutationResult, CanonicalState, Send } from '@/model/generated';
+import type { ArrangementMutationResult, ClientCanonicalState, Send } from '@/model/generated';
 import { useSessionContext } from '@/session/session-context';
 import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
 import { useCallback, type ReactNode } from 'react';
@@ -20,7 +20,7 @@ interface ReturnSendControlsProps {
 export function ReturnSendControls(props: ReturnSendControlsProps) {
   const { api } = useSessionContext();
   const read = useCallback(
-    (canonical: CanonicalState) =>
+    (canonical: ClientCanonicalState) =>
       canonical.session.arrangement.mixer.sends.find((send) => send.id === props.send.id)?.levelDb,
     [props.send.id],
   );

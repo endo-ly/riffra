@@ -11,7 +11,7 @@ export interface NativeEventApi {
   onAudioMeters(callback: (meters: AudioMeterFrame) => void): () => void;
   /** Subscribes to the audition the Host plays, or its preparation progress. */
   onAuditionStatusChanged(callback: (status: AuditionStatus) => void): () => void;
-  onCanonicalStateChanged(callback: (state: CanonicalState) => void): () => void;
+  onCanonicalStateChanged(callback: (state: ClientCanonicalState) => void): () => void;
   onProjectStateChanged(callback: (state: ProjectState) => void): () => void;
   onProjectActivated(callback: (result: ProjectActivationResult) => void): () => void;
   /** Subscribes to the active Project's linked Score synchronization state. */
@@ -29,7 +29,7 @@ import type {
   AudioMeterFrame,
   AudioStatus,
   AuditionStatus,
-  CanonicalState,
+  ClientCanonicalState,
   ProjectActivationResult,
   ProjectState,
   RecordingFinalized,
@@ -66,7 +66,7 @@ export const eventApi: NativeEventApi = {
   onAuditionStatusChanged: (callback) =>
     subscribe<AuditionStatus>('audition-status-changed', callback),
   onCanonicalStateChanged: (callback) =>
-    subscribe<CanonicalState>('canonical-state-changed', callback),
+    subscribe<ClientCanonicalState>('canonical-state-changed', callback),
   onProjectStateChanged: (callback) => subscribe<ProjectState>('project-state-changed', callback),
   onProjectActivated: (callback) =>
     subscribe<ProjectActivationResult>('project-activated', callback),

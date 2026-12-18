@@ -413,6 +413,42 @@ describe('DevicesPanel', () => {
     expect(api.calls.filter((call) => call === 'listDeviceParameters')).toHaveLength(1);
   });
 
+  it('reloads device metadata only when the plugin state hash changes', async () => {
+    const api = runtimeApi();
+    const { store } = renderDevices({ api });
+    fireEvent.click(screen.getByRole('button', { name: effect.name }));
+    await screen.findByRole('slider', { name: 'Level' });
+    await waitFor(() =>
+      expect(api.calls.filter((call) => call === 'inspectDevice')).toHaveLength(1),
+    );
+
+    const initial = store.getState().project.boot!.canonical;
+    const applyHash = (hash: string, sequence: number) =>
+      act(() => {
+        expect(
+          store.getState().project.acceptCanonical({
+            ...initial,
+            sequence,
+            pluginStateHashes: { [effect.id]: hash },
+          }),
+        ).toBe('applied');
+      });
+
+    applyHash('hash-a', initial.sequence + 1);
+    await waitFor(() =>
+      expect(api.calls.filter((call) => call === 'inspectDevice')).toHaveLength(2),
+    );
+
+    applyHash('hash-a', initial.sequence + 2);
+    await act(async () => undefined);
+    expect(api.calls.filter((call) => call === 'inspectDevice')).toHaveLength(2);
+
+    applyHash('hash-b', initial.sequence + 3);
+    await waitFor(() =>
+      expect(api.calls.filter((call) => call === 'inspectDevice')).toHaveLength(3),
+    );
+  });
+
   it.each(['track', 'bus', 'master'] as const)(
     'commits parameters, presets and editor actions on %s',
     async (kind) => {

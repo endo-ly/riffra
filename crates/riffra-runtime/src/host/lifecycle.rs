@@ -93,7 +93,8 @@ impl DawHost {
             }
         })?;
         let preferences = load_or_default(&config.data_root).map_err(HostError::State)?;
-        let event_hub = HostEventHub::new(events);
+        let plugin_state_hasher = riffra_host::PluginStateHasher::default();
+        let event_hub = HostEventHub::new(events, plugin_state_hasher.clone());
         let events: SharedHostEventSink = event_hub.clone();
         let audio = Arc::new(if config.safe_mode {
             AudioSupervisor::offline_with_events(
@@ -169,6 +170,7 @@ impl DawHost {
             showcase_resources_root: config.showcase_resources_root.clone(),
             events,
             event_hub,
+            plugin_state_hasher,
             binaries: config.binaries.clone(),
             render_worker: render::RenderWorker::new(config.binaries.engine.clone()),
             jobs: JobRegistry::default(),
