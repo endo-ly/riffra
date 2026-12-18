@@ -6,7 +6,6 @@ mod persistence;
 mod plugin_scan;
 mod project;
 mod rig;
-mod runtime_state;
 mod score_watch;
 mod state;
 
@@ -108,7 +107,7 @@ pub struct DawHost {
     startup: Mutex<Option<std::thread::JoinHandle<()>>>,
     plugin_persistence: Mutex<Option<persistence::PluginStatePersistenceCoordinator>>,
     score_watch: Mutex<Option<Box<score_watch::ScoreWatcher>>>,
-    _runtime_state: runtime_state::HostRuntimeState,
+    _runtime_state: riffra_host::runtime_state::RuntimeStateGuard,
 }
 
 impl DawHost {

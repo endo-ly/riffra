@@ -93,7 +93,8 @@ impl DawHost {
             }
         })?;
         let preferences = load_or_default(&config.data_root).map_err(HostError::State)?;
-        let runtime_state = super::runtime_state::HostRuntimeState::prepare(&config.data_root);
+        let runtime_state =
+            riffra_host::runtime_state::RuntimeStateGuard::prepare(&config.data_root);
         let plugin_state_hasher = riffra_host::PluginStateHasher::default();
         let event_hub = HostEventHub::new(events, plugin_state_hasher.clone());
         let events: SharedHostEventSink = event_hub.clone();

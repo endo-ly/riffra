@@ -139,12 +139,9 @@ void AudioCommandDispatcher::handle(const GetDeviceCommand& command, CommandResp
                     break;
                 case DeviceQuery::pluginState:
                     if (auto state = context.timelineEngine.devicePersistedState(
-                            command.owner, command.deviceId, deviceError)) {
-                        PluginStateSpec wireState;
-                        if (context.protocolOutput.publishPluginState(*state, wireState,
-                                                                      deviceError))
-                            result = PluginStateResponseSpec{std::move(wireState)};
-                    }
+                            command.owner, command.deviceId, deviceError))
+                        if (auto wireState = publishPluginState(*state, deviceError))
+                            result = PluginStateResponseSpec{std::move(*wireState)};
                     break;
             }
 
@@ -200,13 +197,11 @@ void AudioCommandDispatcher::handle(const SetDeviceProgramCommand& command,
                                              command.owner, command.deviceId, deviceError)
                                        : std::nullopt;
 
-            if (state.has_value()) {
-                PluginStateSpec wireState;
-                if (context.protocolOutput.publishPluginState(*state, wireState, deviceError))
-                    pending->respond(DeviceProgramChangedSpec{std::move(wireState)});
-                else
-                    pending->fail("trackDevice", deviceError, "track.device.setProgram");
-            } else
+            auto wireState =
+                state.has_value() ? publishPluginState(*state, deviceError) : std::nullopt;
+            if (wireState.has_value())
+                pending->respond(DeviceProgramChangedSpec{std::move(*wireState)});
+            else
                 pending->fail("trackDevice", deviceError, "track.device.setProgram");
         },
         kTrackDeviceWatchdogTimeout, kTrackDeviceQueueTimeout,
@@ -262,21 +257,16 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                             juce::String error;
                             const auto state = context.timelineEngine.devicePersistedState(
                                 command.owner, command.deviceId, error);
-                            if (!state.has_value()) {
-                                context.protocolOutput.writeEvent(FaultSpec{
-                                    {"trackDevice", error, "track.pluginEditor.capture", {}}});
-                                return;
-                            }
-                            PluginStateSpec wireState;
-                            if (!context.protocolOutput.publishPluginState(*state, wireState,
-                                                                           error)) {
+                            auto wireState = state.has_value() ? publishPluginState(*state, error)
+                                                               : std::nullopt;
+                            if (!wireState.has_value()) {
                                 context.protocolOutput.writeEvent(FaultSpec{
                                     {"trackDevice", error, "track.pluginEditor.capture", {}}});
                                 return;
                             }
                             context.protocolOutput.writeEvent(PluginStateChangedSpec{
                                 command.projectId, command.owner, command.deviceId,
-                                std::move(wireState), context.timelineEngine.committedRevision()});
+                                std::move(*wireState), context.timelineEngine.committedRevision()});
                         },
                         kTrackDeviceWatchdogTimeout, RuntimeLifecycleExecutor::TaskThread::control);
                 },
@@ -284,21 +274,16 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                                                   const juce::String& error) {
                     // The closing state bypasses the best-effort state lane: once the editor is
                     // gone, a dropped or skipped update would never be captured again.
-                    if (!state.has_value()) {
+                    juce::String failure = error;
+                    auto wireState =
+                        state.has_value() ? publishPluginState(*state, failure) : std::nullopt;
+                    if (!wireState.has_value()) {
                         context.protocolOutput.writeEvent(
-                            FaultSpec{{"trackDevice", error, "track.pluginEditor.capture", {}}});
-                        return;
-                    }
-                    PluginStateSpec wireState;
-                    juce::String publishError;
-                    if (!context.protocolOutput.publishPluginState(*state, wireState,
-                                                                   publishError)) {
-                        context.protocolOutput.writeEvent(FaultSpec{
-                            {"trackDevice", publishError, "track.pluginEditor.capture", {}}});
+                            FaultSpec{{"trackDevice", failure, "track.pluginEditor.capture", {}}});
                         return;
                     }
                     context.protocolOutput.writeClosingPluginState(PluginStateChangedSpec{
-                        command.projectId, command.owner, command.deviceId, std::move(wireState),
+                        command.projectId, command.owner, command.deviceId, std::move(*wireState),
                         context.timelineEngine.committedRevision(), true, sourcePluginPath});
                 },
                 [this, command, weakDevice](const int parameterIndex, const float value) {

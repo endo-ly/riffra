@@ -87,7 +87,7 @@ impl AudioSupervisor {
                 std::path::PathBuf::new(),
                 std::path::PathBuf::from("sonalloy"),
             )),
-            data_root: std::path::PathBuf::new(),
+            data_root: None,
             events,
             audio_environment_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             projection_duration_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -151,7 +151,7 @@ impl AudioSupervisor {
             startup_transition_gate,
             probe_coordinator: Arc::new(super::probe::ProbeCoordinator::default()),
             binaries: Arc::new(binaries.clone()),
-            data_root: data_root.to_path_buf(),
+            data_root: Some(data_root.to_path_buf()),
             events,
             audio_environment_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             projection_duration_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -335,8 +335,10 @@ impl AudioSupervisor {
                 path.to_string_lossy().into_owned(),
             ]);
         }
-        let state_dir =
-            riffra_host::runtime_state::incoming_dir(&self.data_root, std::process::id());
+        let data_root = self.data_root.as_deref().ok_or_else(|| {
+            NativeAudioError::process("Native audio sidecar has no runtime state directory.")
+        })?;
+        let state_dir = riffra_host::runtime_state::incoming_dir(data_root, std::process::id());
         arguments.extend([
             "--state-dir".to_string(),
             state_dir.to_string_lossy().into_owned(),

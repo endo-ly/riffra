@@ -143,20 +143,15 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                             const auto revision = engine.revision();
                             juce::String error;
                             const auto state = capturePersistedState(*rack, error);
-                            if (!state.has_value()) {
-                                context.protocolOutput.writeEvent(
-                                    FaultSpec{{"rig", error, "rig.editor.capture", {}}});
-                                return;
-                            }
-                            PluginStateSpec wireState;
-                            if (!context.protocolOutput.publishPluginState(*state, wireState,
-                                                                           error)) {
+                            auto wireState = state.has_value() ? publishPluginState(*state, error)
+                                                               : std::nullopt;
+                            if (!wireState.has_value()) {
                                 context.protocolOutput.writeEvent(
                                     FaultSpec{{"rig", error, "rig.editor.capture", {}}});
                                 return;
                             }
                             context.protocolOutput.writeEvent(RigPluginStateChangedSpec{
-                                rigId, deviceId, std::move(wireState), revision});
+                                rigId, deviceId, std::move(*wireState), revision});
                         },
                         kRigEditorWatchdogTimeout, RuntimeLifecycleExecutor::TaskThread::control);
                 },
@@ -169,21 +164,16 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                         return;
                     // The closing state bypasses the best-effort state lane: once the editor is
                     // gone, a dropped or skipped update would never be captured again.
-                    if (!state.has_value()) {
+                    juce::String failure = error;
+                    auto wireState =
+                        state.has_value() ? publishPluginState(*state, failure) : std::nullopt;
+                    if (!wireState.has_value()) {
                         context.protocolOutput.writeEvent(
-                            FaultSpec{{"rig", error, "rig.editor.capture", {}}});
-                        return;
-                    }
-                    PluginStateSpec wireState;
-                    juce::String publishError;
-                    if (!context.protocolOutput.publishPluginState(*state, wireState,
-                                                                   publishError)) {
-                        context.protocolOutput.writeEvent(
-                            FaultSpec{{"rig", publishError, "rig.editor.capture", {}}});
+                            FaultSpec{{"rig", failure, "rig.editor.capture", {}}});
                         return;
                     }
                     context.protocolOutput.writeClosingRigPluginState(
-                        RigPluginStateChangedSpec{rigId, deviceId, std::move(wireState),
+                        RigPluginStateChangedSpec{rigId, deviceId, std::move(*wireState),
                                                   engine.revision(), false, sourcePluginPath});
                 },
                 PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{});

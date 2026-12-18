@@ -6,6 +6,7 @@
 #include <chrono>
 #include <istream>
 #include <memory>
+#include <optional>
 
 #include "AudioStatusBuilder.h"
 #include "RuntimeLifecycleExecutor.h"
@@ -68,6 +69,9 @@ private:
                                                  const juce::String& operation);
     [[nodiscard]] bool ensureSafeUnmute(MuteReason reason, CommandResponder& responder,
                                         const juce::String& operation);
+    /// Writes captured plugin state for IPC transmission and returns its wire projection.
+    [[nodiscard]] std::optional<PluginStateSpec> publishPluginState(const PluginStateData& state,
+                                                                    juce::String& error) const;
     /// Closes the auditioned plug-in's editor and destroys the plug-in.
     /// Lifecycle thread only.
     void closePluginAudition();

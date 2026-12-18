@@ -86,7 +86,7 @@ fn validate_midi_bytes(bytes: &[u8]) -> NativeAudioResult<()> {
 }
 
 fn contract_plugin_state(
-    data_root: &Path,
+    data_root: Option<&Path>,
     state: RuntimePluginState,
 ) -> NativeAudioResult<GraphPluginState> {
     let state_file_path = match state
@@ -95,11 +95,9 @@ fn contract_plugin_state(
         .filter(|value| !value.is_empty())
     {
         Some(encoded) => {
-            if data_root.as_os_str().is_empty() {
-                return Err(NativeAudioError::native_rejected(
-                    "The runtime state directory is unavailable.",
-                ));
-            }
+            let data_root = data_root.ok_or_else(|| {
+                NativeAudioError::native_rejected("The runtime state directory is unavailable.")
+            })?;
             let encoded: Arc<str> = Arc::from(encoded);
             let path = riffra_host::runtime_state::materialize_plugin_state(data_root, &encoded)
                 .map_err(|error| {
@@ -484,7 +482,7 @@ impl AudioSupervisor {
         device_id: &DeviceId,
         state: RuntimePluginState,
     ) -> NativeAudioResult<()> {
-        let state = contract_plugin_state(&self.data_root, state)?;
+        let state = contract_plugin_state(self.data_root.as_deref(), state)?;
         self.request_ack(
             SidecarCommand::SetPluginState {
                 owner: owner.clone(),
