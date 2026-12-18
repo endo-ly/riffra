@@ -85,8 +85,6 @@ impl AudioSupervisor {
             probe_coordinator: Arc::new(super::probe::ProbeCoordinator::default()),
             binaries: Arc::new(RuntimeBinaries::new(
                 std::path::PathBuf::new(),
-                std::path::PathBuf::new(),
-                std::path::PathBuf::new(),
                 std::path::PathBuf::from("sonalloy"),
             )),
             events,
@@ -334,7 +332,7 @@ impl AudioSupervisor {
                 path.to_string_lossy().into_owned(),
             ]);
         }
-        let mut command = std::process::Command::new(&self.binaries.audio);
+        let mut command = std::process::Command::new(&self.binaries.engine);
         command
             .args(arguments)
             .stdout(Stdio::piped())
@@ -372,7 +370,7 @@ impl AudioSupervisor {
         let event_process = Arc::clone(&self.process);
         let event_supervisor = self.clone();
         if let Err(error) = thread::Builder::new()
-            .name("riffra-audio-stdout".into())
+            .name("riffra-engine-stdout".into())
             .spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     if event_process.current_generation() != generation {
@@ -398,7 +396,7 @@ impl AudioSupervisor {
 
         let diagnostic_process = Arc::clone(&self.process);
         if let Err(error) = thread::Builder::new()
-            .name("riffra-audio-stderr".into())
+            .name("riffra-engine-stderr".into())
             .spawn(move || {
                 let mut reader = BufReader::new(stderr);
                 let mut buffer = Vec::new();
@@ -468,7 +466,7 @@ impl AudioSupervisor {
 
         let supervisor = self.clone();
         thread::Builder::new()
-            .name("riffra-audio-recovery".into())
+            .name("riffra-engine-recovery".into())
             .spawn(move || {
                 if let Err(error) = supervisor
                     .restart_sidecar_for_runtime(generation, Duration::from_secs(20))
@@ -735,9 +733,8 @@ mod tests {
 
     #[test]
     fn failed_initial_spawn_is_marked_terminated_and_retry_attempts_a_new_generation() {
-        let missing = PathBuf::from("missing-riffra-audio-binary-for-retry-test");
-        let binaries =
-            RuntimeBinaries::new(missing.clone(), missing.clone(), missing, PathBuf::new());
+        let missing = PathBuf::from("missing-riffra-engine-binary-for-retry-test");
+        let binaries = RuntimeBinaries::new(missing, PathBuf::new());
         let supervisor = AudioSupervisor::start(
             &binaries,
             AudioPreferences::default(),

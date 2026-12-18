@@ -201,7 +201,7 @@ impl AudioSupervisor {
     ) -> Result<AudioDeviceProbe, String> {
         self.probe_coordinator
             .probe_devices(timeout, refresh, |remaining| {
-                let output = run_probe(&self.binaries.audio, ["--probe"], remaining)?;
+                let output = run_probe(&self.binaries.engine, ["--probe"], remaining)?;
                 if !output.status.success() {
                     return Err(format_probe_failure(&output));
                 }
@@ -234,7 +234,7 @@ impl AudioSupervisor {
         let deadline = Instant::now() + timeout;
         let _permit = self.probe_coordinator.acquire(timeout)?;
         let output = run_probe(
-            &self.binaries.audio,
+            &self.binaries.engine,
             [
                 "--probe-channels",
                 "--audio-driver",

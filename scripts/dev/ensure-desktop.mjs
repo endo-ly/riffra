@@ -18,7 +18,7 @@ export const binariesRoot = join(desktopRoot, 'binaries');
 const resourcesRoot = join(desktopRoot, 'resources');
 const runtimeStampPath = join(binariesRoot, '.riffra-desktop-runtime.json');
 const nativeBuildConfiguration = 'RelWithDebInfo';
-const sidecarNames = ['riffra-audio', 'riffra-plugin-scan', 'riffra-render', 'sonalloy'];
+const sidecarNames = ['riffra-engine', 'sonalloy'];
 
 export function getRustHostTriple() {
   try {
@@ -39,47 +39,20 @@ export function getRustHostTriple() {
 
 /**
  * Stages the riffra CLI for the Tauri externalBin entry "binaries/riffra", which the Tauri
- * build script requires whenever the desktop crate is compiled.
- *
- * `dev` reuses an already staged binary because the desktop never launches the CLI;
- * `release` always rebuilds so distribution bundles ship the optimized CLI.
+ * build script requires whenever the desktop crate is compiled. The desktop launches the
+ * staged Host in development too, so every preparation rebuilds and replaces it.
  */
 export function stageRiffraCli({ configuration }) {
   const exeSuffix = process.platform === 'win32' ? '.exe' : '';
   const stagingPath = join(binariesRoot, `riffra-${getRustHostTriple()}${exeSuffix}`);
   const release = configuration === 'release';
-  if (!release && isRunnableFile(stagingPath)) {
-    return;
-  }
   const cargoArguments = release
     ? ['build', '-p', 'riffra-cli', '--release']
     : ['build', '-p', 'riffra-cli'];
   execFileSync('cargo', cargoArguments, { cwd: repositoryRoot, stdio: 'inherit' });
+  mkdirSync(binariesRoot, { recursive: true });
   copyFileSync(
     join(repositoryRoot, `target/${release ? 'release' : 'debug'}/riffra${exeSuffix}`),
-    stagingPath,
-  );
-}
-
-/**
- * Stages the riffra-mcp server for the Tauri externalBin entry "binaries/riffra-mcp".
- *
- * `dev` reuses an already staged binary because the desktop does not launch the MCP server;
- * `release` always rebuilds so distribution bundles ship the optimized server.
- */
-export function stageRiffraMcp({ configuration }) {
-  const exeSuffix = process.platform === 'win32' ? '.exe' : '';
-  const stagingPath = join(binariesRoot, `riffra-mcp-${getRustHostTriple()}${exeSuffix}`);
-  const release = configuration === 'release';
-  if (!release && isRunnableFile(stagingPath)) {
-    return;
-  }
-  const cargoArguments = release
-    ? ['build', '-p', 'riffra-mcp', '--release']
-    : ['build', '-p', 'riffra-mcp'];
-  execFileSync('cargo', cargoArguments, { cwd: repositoryRoot, stdio: 'inherit' });
-  copyFileSync(
-    join(repositoryRoot, `target/${release ? 'release' : 'debug'}/riffra-mcp${exeSuffix}`),
     stagingPath,
   );
 }
@@ -188,6 +161,7 @@ function nativeInputFiles() {
       if (
         (topLevel && includedTopLevelFiles.has(pathFromNativeRoot)) ||
         pathFromNativeRoot.startsWith('cmake/') ||
+        pathFromNativeRoot.startsWith('sidecars/') ||
         pathFromNativeRoot.startsWith('src/')
       ) {
         files.push(path);
@@ -242,17 +216,17 @@ function inspectAudioProbe(executable) {
       .find((value) => value?.type === 'audioDeviceProbe');
 
     if (!response) {
-      return { current: false, reason: 'audio sidecar returned no probe response' };
+      return { current: false, reason: 'native engine returned no probe response' };
     }
     if (
       !Array.isArray(response.drivers) ||
       !Number.isFinite(response.refreshedAtMs) ||
       typeof response.message !== 'string'
     ) {
-      return { current: false, reason: 'audio sidecar probe response uses an old protocol' };
+      return { current: false, reason: 'native engine probe response uses an old protocol' };
     }
   } catch {
-    return { current: false, reason: 'audio sidecar probe failed' };
+    return { current: false, reason: 'native engine probe failed' };
   }
 
   return { current: true };
@@ -267,12 +241,12 @@ function inspectSidecars({ targetTriple, inputFingerprint }) {
 
   const stamp = readRuntimeStamp();
   if (!stamp) {
-    for (const audioSidecar of [paths.packaged[0], paths.development[0]]) {
-      const probe = inspectAudioProbe(audioSidecar);
+    for (const engine of [paths.packaged[0], paths.development[0]]) {
+      const probe = inspectAudioProbe(engine);
       if (!probe.current) {
         return {
           current: false,
-          reason: `${relative(repositoryRoot, audioSidecar)}: ${probe.reason}`,
+          reason: `${relative(repositoryRoot, engine)}: ${probe.reason}`,
         };
       }
     }
@@ -352,7 +326,6 @@ function ensureFinalResources() {
 function main() {
   const targetTriple = getRustHostTriple();
   stageRiffraCli({ configuration: 'dev' });
-  stageRiffraMcp({ configuration: 'dev' });
   stageShowcaseResources();
   const inputFingerprint = nativeInputFingerprint();
   const resources = inspectResources();

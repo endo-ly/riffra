@@ -43,13 +43,12 @@ const ALLOWED = new Map([
     ],
   ],
   ['riffra-cli', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime']],
-  ['riffra-mcp', ['riffra-api', 'riffra-control']],
-  ['riffra-desktop', ['riffra-api', 'riffra-control', 'riffra-core', 'riffra-runtime']],
+  ['riffra-desktop', ['riffra-api', 'riffra-control', 'riffra-core']],
 ]);
 
-// Dev-dependency edges beyond the normal layer rule. The MCP server talks to
-// a live host through riffra-api; only its integration test embeds a host.
-const ALLOWED_DEV = new Map([['riffra-mcp', ['riffra-runtime']]]);
+// Dev-dependency edges beyond the normal layer rule. Desktop type export tests
+// use audio event types from riffra-engine without linking it into the app.
+const ALLOWED_DEV = new Map([['riffra-desktop', ['riffra-engine']]]);
 
 function rustFiles(dir) {
   return readdirSync(dir).flatMap((entry) => {

@@ -34,7 +34,7 @@ enum PreparedCall {
 /// Executes one validated MCP tool call.
 pub(crate) async fn execute(
     bridge: Arc<HostSessionClient>,
-    tool: &'static crate::tools::ToolDef,
+    tool: &'static super::tools::ToolDef,
     action: Option<&'static str>,
     command_name: &'static str,
     validator: Arc<jsonschema::Validator>,

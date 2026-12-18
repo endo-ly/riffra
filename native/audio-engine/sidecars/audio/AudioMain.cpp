@@ -5,6 +5,7 @@
 #include <limits>
 #include <optional>
 
+#include "EngineModes.h"
 #include "app/AudioEngine.h"
 #include "device/AudioConfiguration.h"
 #include "device/AudioDeviceService.h"
@@ -35,14 +36,18 @@ int failServe(AudioEngine& engine, const juce::String& message) {
     return 1;
 }
 
-int runMain(const juce::StringArray& arguments) {
-    juce::ScopedJuceInitialiser_GUI juceInitialiser;
-    if (arguments.size() < 2) {
-        return rejectArguments("Use --probe, --probe-channels or --serve.");
-    }
+}  // namespace
+
+namespace riffra {
+
+int runAudioMode(const juce::StringArray& arguments, const bool protocolIsolated) {
     const auto command = arguments[1];
-    auto options = arguments;
-    if (command != "--serve") {
+    if (command == "--probe" || command == "--probe-channels") {
+        if (!protocolIsolated) {
+            return rejectArguments("Could not isolate the protocol channel on standard output.");
+        }
+        juce::ScopedJuceInitialiser_GUI juceInitialiser;
+        auto options = arguments;
         std::optional<std::uint32_t> parentPid;
         juce::String optionError;
         if (!riffra::extractParentPidOption(options, parentPid, optionError)) {
@@ -52,12 +57,10 @@ int runMain(const juce::StringArray& arguments) {
             riffra::exitWhenParentStops(*parentPid);
             riffra::exitWhenRequestPipeCloses();
         }
-    }
-    if (command == "--probe") {
-        writeProbeResult(riffra::encodeAudioDeviceProbe(AudioDeviceService::discover()));
-        return 0;
-    }
-    if (command == "--probe-channels") {
+        if (command == "--probe") {
+            writeProbeResult(riffra::encodeAudioDeviceProbe(AudioDeviceService::discover()));
+            return 0;
+        }
         const auto findFlag = [&](const juce::String& flag) -> int {
             return options.indexOf(flag, false, 2);
         };
@@ -84,9 +87,10 @@ int runMain(const juce::StringArray& arguments) {
         return 0;
     }
     if (command == "--serve") {
+        juce::ScopedJuceInitialiser_GUI juceInitialiser;
         // The output owner must exist before the first fault can be reported.
         AudioEngine engine;
-        if (!riffra::isolateProtocolChannel())
+        if (!protocolIsolated)
             return failServe(engine, "Could not isolate the protocol channel on standard output.");
         std::optional<std::uint32_t> parentPid;
         AudioConfiguration configuration;
@@ -132,18 +136,4 @@ int runMain(const juce::StringArray& arguments) {
     return rejectArguments("Unknown command: " + command);
 }
 
-}  // namespace
-
-#if JUCE_WINDOWS
-int wmain(int argc, wchar_t* argv[]) {
-    juce::StringArray arguments;
-    for (int index = 0; index < argc; ++index) arguments.add(argv[index]);
-    return runMain(arguments);
-}
-#else
-int main(int argc, char* argv[]) {
-    juce::StringArray arguments;
-    for (int index = 0; index < argc; ++index) arguments.add(juce::String::fromUTF8(argv[index]));
-    return runMain(arguments);
-}
-#endif
+}  // namespace riffra

@@ -211,6 +211,23 @@
   background: var(--color-bg-hover);
 }
 
+.hostStatus {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-1-5);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-small);
+}
+
+.hostDetail {
+  margin: 0;
+  padding: 0 var(--space-1-5);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-micro);
+  overflow-wrap: anywhere;
+}
+
 .search {
   flex: 0 0 auto;
   height: var(--size-control-normal);

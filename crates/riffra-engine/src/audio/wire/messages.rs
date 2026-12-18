@@ -1,4 +1,4 @@
-//! Messages written by `riffra-audio` and the response of `riffra-render`.
+//! Messages written by `riffra-engine --serve` and the response of `riffra-engine --render`.
 //!
 //! Every struct denies unknown keys and every `Option` key is mandatory, so a
 //! change in the native encoder fails decoding instead of degrading silently.
@@ -498,7 +498,7 @@ pub(crate) struct WirePluginParameterChanged {
     pub(crate) value: f32,
 }
 
-/// The one line written by `riffra-render`.
+/// The one line written by `riffra-engine --render`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(
     tag = "type",

@@ -3,16 +3,16 @@
 # alone while the plugin output appears on standard error.
 #
 # Usage:
-#   cmake -DRENDER=<riffra-render> -DBUNDLE=<test vst3>
+#   cmake -DENGINE=<riffra-engine> -DBUNDLE=<test vst3>
 #         -DDESTINATION=<wave path> -P RenderProtocolIsolationTest.cmake
 
-foreach(required RENDER BUNDLE DESTINATION)
+foreach(required ENGINE BUNDLE DESTINATION)
   if(NOT DEFINED ${required})
     message(FATAL_ERROR "${required} is required")
   endif()
 endforeach()
 
-file(TO_CMAKE_PATH "${RENDER}" RENDER)
+file(TO_CMAKE_PATH "${ENGINE}" ENGINE)
 file(TO_CMAKE_PATH "${BUNDLE}" BUNDLE)
 file(TO_CMAKE_PATH "${DESTINATION}" DESTINATION)
 
@@ -82,7 +82,7 @@ set(request_file "${DESTINATION}.request.json")
 file(WRITE "${request_file}" "${request}")
 
 execute_process(
-  COMMAND "${RENDER}"
+  COMMAND "${ENGINE}" --render
   INPUT_FILE "${request_file}"
   OUTPUT_VARIABLE protocol_stdout
   ERROR_VARIABLE protocol_stderr
@@ -92,7 +92,7 @@ file(REMOVE "${request_file}")
 
 if(NOT result EQUAL 0)
   message(FATAL_ERROR
-    "riffra-render exited with ${result}\nstdout:\n${protocol_stdout}\nstderr:\n${protocol_stderr}")
+    "riffra-engine --render exited with ${result}\nstdout:\n${protocol_stdout}\nstderr:\n${protocol_stderr}")
 endif()
 
 string(STRIP "${protocol_stdout}" protocol_stdout)

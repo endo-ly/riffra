@@ -9,7 +9,6 @@ members = [
   "crates/riffra-runtime",
   "crates/riffra-score",
   "apps/cli",
-  "apps/mcp",
   "apps/desktop/src-tauri",
 ]
 resolver = "2"

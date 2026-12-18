@@ -7,7 +7,7 @@ import type { RuntimeProjectionStatus } from "./RuntimeProjectionStatus";
 import type { ScoreSyncStatus } from "./ScoreSyncStatus";
 
 /**
- * Host-owned state required to initialize an embedded or attached Desktop.
+ * Host-owned state required to initialize an attached Desktop.
  */
 export type HostBootstrap = { canonical: CanonicalState, projectState: ProjectState, pluginCatalog: Array<PluginEntry>, runtimeStarted: boolean, runtimeStartupFinished: boolean, runtimeProjection: RuntimeProjectionStatus, audioStatus: AudioStatus, 
 /**

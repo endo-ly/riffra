@@ -55,4 +55,8 @@ mod test_support {
     pub(crate) fn device_id(value: &str) -> DeviceId {
         DeviceId::new(value).unwrap()
     }
+
+    pub(crate) fn open_library_db(data_root: &std::path::Path) -> crate::LibraryDb {
+        crate::LibraryDb::open(data_root).unwrap()
+    }
 }

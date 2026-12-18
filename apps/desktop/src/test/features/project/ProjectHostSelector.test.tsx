@@ -4,15 +4,14 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HostConnectionState, LocalHostInfo, ProjectState } from '@/model/generated';
+import type { HostConnectionState, ProjectState } from '@/model/generated';
 import { defaultProjectState } from '@/native/preview/fixtures';
-import { openHostDataRoot, openProjectPackage } from '@/native/dialog';
+import { openProjectPackage } from '@/native/dialog';
 import { ProjectHostSelector } from '@/features/project/ProjectHostSelector';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
 import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
 
 vi.mock('@/native/dialog', () => ({
-  openHostDataRoot: vi.fn().mockResolvedValue(null),
   openProjectPackage: vi.fn().mockResolvedValue(null),
 }));
 
@@ -30,8 +29,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const embedded: HostConnectionState = {
-  mode: 'embedded',
+const attached: HostConnectionState = {
+  mode: 'attached',
   generation: 4,
   dataRoot: 'C:\\Riffra',
   instanceId: 'desktop-host',
@@ -39,20 +38,8 @@ const embedded: HostConnectionState = {
   reason: null,
 };
 
-const hosts: LocalHostInfo[] = [
-  {
-    instanceId: 'host-a',
-    pid: 18420,
-    dataRoot: 'D:\\Music\\project-a',
-    startedAtMs: 1,
-    projectName: 'project-a',
-    safeMode: false,
-    status: 'Ready',
-  },
-];
-
 async function renderSelector({
-  state = embedded,
+  state = attached,
   projectState = defaultProjectState(),
   hostError = null,
 }: {
@@ -63,12 +50,11 @@ async function renderSelector({
   const api = createFakeNativeApi({
     bootstrapState: { projectState: projectState ?? defaultProjectState() },
     hostConnection: state,
-    responses: { getHostConnectionState: state, listLocalHosts: hosts },
+    responses: { getHostConnectionState: state },
   });
   const store = createTestSessionStore(api);
   store.getState().host.adoptConnection(state);
   if (hostError) store.getState().host.setError(hostError);
-  await store.getState().host.refreshHosts();
   if (projectState === null) store.getState().project.reset();
   renderWithSession(<ProjectHostSelector />, { api, store });
   return { api, store };
@@ -105,16 +91,14 @@ describe('ProjectHostSelector', () => {
   it('focuses Host controls when no Project is loaded', async () => {
     const user = userEvent.setup();
     await renderSelector({ projectState: null });
-    const trigger = screen.getByRole('button', { name: 'Host: Local Desktop' });
+    const trigger = screen.getByRole('button', { name: 'Host: Riffra' });
     await user.click(trigger);
-    expect(screen.getByRole('button', { name: 'Connect…' })).toHaveFocus();
-    await user.tab();
-    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toHaveFocus();
     await user.keyboard('{Escape}');
     expect(trigger).toHaveFocus();
   });
 
-  it('shows the Project, its actions, and verified local Host candidates', async () => {
+  it('shows the Project, its actions, and the connected Host status', async () => {
     const { api } = await renderSelector();
     const refresh = vi.spyOn(api, 'getHostConnectionState');
 
@@ -124,8 +108,9 @@ describe('ProjectHostSelector', () => {
     expect(screen.getByRole('textbox', { name: 'Search Projects' })).toHaveFocus();
     expect(screen.getByRole('button', { name: 'Import…' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export…' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /project-a/i })).toBeInTheDocument();
-    expect(screen.getByText(/PID 18420 · Ready/)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Riffra')).toBeInTheDocument();
+    expect(within(dialog).getByText('PID 12 · C:\\Riffra')).toBeInTheDocument();
     expect(refresh).toHaveBeenCalledOnce();
   });
 
@@ -270,33 +255,19 @@ describe('ProjectHostSelector', () => {
     expect(renameProject).toHaveBeenCalledWith('My Project');
   });
 
-  it('keeps the selector open and reports the failure when a Host switch fails', async () => {
+  it('keeps the selector open and reports the failure when Host reconnect fails', async () => {
     const { api } = await renderSelector();
-    const switchHost = vi
-      .spyOn(api, 'switchHost')
-      .mockRejectedValue(new Error('Host switch failed'));
+    const reconnectHost = vi
+      .spyOn(api, 'reconnectHost')
+      .mockRejectedValue(new Error('Host reconnect failed'));
     const user = userEvent.setup();
 
     await user.click(screen.getByRole('button', { name: /Project: Untitled Project/ }));
-    await user.click(screen.getByRole('button', { name: /project-a/i }));
+    await user.click(screen.getByRole('button', { name: 'Reconnect' }));
 
-    await waitFor(() =>
-      expect(switchHost).toHaveBeenCalledWith({ type: 'registration', instanceId: 'host-a' }),
-    );
+    await waitFor(() => expect(reconnectHost).toHaveBeenCalledOnce());
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Host switch failed')).toBeInTheDocument();
-
-    vi.mocked(openHostDataRoot).mockResolvedValueOnce('D:\\Music\\offline-host');
-    await user.click(screen.getByRole('button', { name: 'Connect…' }));
-
-    await waitFor(() =>
-      expect(switchHost).toHaveBeenCalledWith({
-        type: 'dataRoot',
-        dataRoot: 'D:\\Music\\offline-host',
-      }),
-    );
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('Host switch failed')).toBeInTheDocument();
+    expect(screen.getByText('Host reconnect failed')).toBeInTheDocument();
   });
 
   it('keeps the selector open and reports the failure when the Project changes', async () => {
@@ -337,42 +308,22 @@ describe('ProjectHostSelector', () => {
     expect(screen.getByText('Project creation failed: disk full')).toBeInTheDocument();
   });
 
-  it('closes the selector after Host switching succeeds', async () => {
-    const { api } = await renderSelector();
-    vi.spyOn(api, 'switchHost').mockResolvedValue({
-      state: {
-        ...embedded,
-        mode: 'attached',
-        instanceId: 'host-a',
-        dataRoot: 'D:\\Music\\project-a',
-      },
-      bootstrap: api.bootstrapState,
-    });
-    const user = userEvent.setup();
-
-    await user.click(screen.getByRole('button', { name: /Project: Untitled Project/ }));
-    await user.click(screen.getByRole('button', { name: /project-a/i }));
-
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  });
-
   it('offers reconnect when the active Host is disconnected', async () => {
     const state: HostConnectionState = {
-      ...embedded,
+      ...attached,
       mode: 'disconnected',
       generation: 5,
       reason: 'Host event connection closed',
     };
     const { api } = await renderSelector({ state });
     const reconnect = vi.spyOn(api, 'reconnectHost');
-    vi.spyOn(api, 'listLocalHosts').mockRejectedValue(new Error('Host event connection closed'));
+    const user = userEvent.setup();
 
-    fireEvent.click(screen.getByRole('button', { name: /Project: Untitled Project/ }));
+    await user.click(screen.getByRole('button', { name: /Project: Untitled Project/ }));
 
-    // The failed Host list refresh explains why the Host is disconnected.
-    expect(await screen.findByText('Host event connection closed')).toBeInTheDocument();
+    expect(screen.getByText('Host event connection closed')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
+    await user.click(screen.getByRole('button', { name: 'Reconnect' }));
 
     await waitFor(() => expect(reconnect).toHaveBeenCalledOnce());
   });

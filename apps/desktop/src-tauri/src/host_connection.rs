@@ -1,17 +1,17 @@
 //! Desktop-side ownership and routing for the currently connected Host.
 
+use crate::host_process::detached_host_command;
+#[cfg(windows)]
+use crate::host_process::process_executable;
 use crate::model::BootstrapState;
-use riffra_api::output::{AudioState, HostBootstrap, HostInfo};
+use riffra_api::output::HostBootstrap;
 use riffra_api::params::EmptyParams;
-use riffra_api::{
-    CommandDecodeError, CommandScope, ControlCommand, ControlOutput, ProjectCommand, RuntimeCommand,
-};
+use riffra_api::{CommandDecodeError, CommandScope, ControlCommand, ControlOutput, RuntimeCommand};
 use riffra_control::{
-    ControlResponse, HostEventFrame, LocalHostClient, LocalHostDiscovery,
-    LocalHostEventStreamHandle, LocalHostRegistry, ProtocolError, RequestOrigin,
+    ControlResponse, HostEventFrame, LocalHostClient, LocalHostEventStreamHandle,
+    LocalHostRegistry, ProtocolError, RequestOrigin,
 };
 use riffra_core::new_instance_id;
-use riffra_runtime::{DawHost, HostConfig, HostError, HostEvent, HostEventSink, RuntimeBinaries};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -25,16 +25,14 @@ use tauri::{AppHandle, Emitter};
 use ts_rs::TS;
 
 const EVENT_BUFFER_LIMIT: usize = 512;
-
-/// Time shutdown waits for an in-flight Host command before letting the
-/// process exit without a graceful Host teardown.
 const SHUTDOWN_BARRIER_TIMEOUT: Duration = Duration::from_secs(10);
+const HOST_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+const HOST_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The kind of Host currently used by the Desktop shell.
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum HostConnectionMode {
-    Embedded,
     Attached,
     Disconnected,
 }
@@ -123,33 +121,7 @@ impl From<NativeCommandError> for String {
     }
 }
 
-/// A Host target selected by the Desktop Host Selector.
-#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, TS)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum HostTarget {
-    Embedded,
-    Registration { instance_id: String },
-    DataRoot { data_root: String },
-}
-
-/// One verified Host available to the Desktop Host Selector.
-#[derive(Clone, Debug, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LocalHostInfo {
-    pub instance_id: String,
-    pub pid: u32,
-    pub data_root: String,
-    pub started_at_ms: u64,
-    pub project_name: Option<String>,
-    pub safe_mode: bool,
-    pub status: String,
-}
-
-/// The new Host state and bootstrap returned after a successful switch.
+/// The new Host state and bootstrap returned after a successful reconnect.
 #[derive(Clone, Debug, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HostConnectionBootstrap {
@@ -166,10 +138,6 @@ pub struct HostConnectionChangedEvent {
 }
 
 enum ActiveHost {
-    Embedded {
-        host: DawHost,
-        generation: u64,
-    },
     Attached {
         client: Arc<LocalHostClient>,
         data_root: PathBuf,
@@ -226,14 +194,6 @@ impl AttachedEventStream {
 impl ActiveHost {
     fn state(&self) -> HostConnectionState {
         match self {
-            Self::Embedded { host, generation } => HostConnectionState {
-                mode: HostConnectionMode::Embedded,
-                generation: *generation,
-                data_root: Some(host.data_root().to_string_lossy().into_owned()),
-                instance_id: Some(host.identity().instance_id.clone()),
-                pid: Some(host.identity().pid),
-                reason: None,
-            },
             Self::Attached {
                 data_root,
                 instance_id,
@@ -264,6 +224,26 @@ impl ActiveHost {
                 pid: *pid,
                 reason: Some(reason.clone()),
             },
+        }
+    }
+}
+
+struct OwnedHost {
+    child: std::process::Child,
+}
+
+impl OwnedHost {
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    fn is_alive(&mut self) -> Result<bool, String> {
+        match self.child.try_wait() {
+            Ok(None) => Ok(true),
+            Ok(Some(_)) => Ok(false),
+            Err(error) => Err(format!(
+                "managed Host process status could not be read: {error}"
+            )),
         }
     }
 }
@@ -300,8 +280,18 @@ enum ConnectionMessage {
     },
 }
 
+struct ConnectionOperationGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl Drop for ConnectionOperationGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
 /// Boundary that delivers generation-aware connection events to the shell,
-/// kept abstract so the switching logic is testable without a Tauri app.
+/// kept abstract so the connection logic is testable without a Tauri app.
 trait ConnectionEventOutlet: Send + Sync + 'static {
     fn emit_host_event(&self, event: &str, payload: Value);
     fn emit_connection_changed(&self, connection: &HostConnectionBootstrap);
@@ -321,21 +311,25 @@ impl ConnectionEventOutlet for TauriConnectionOutlet {
     }
 
     fn emit_connection_changed(&self, connection: &HostConnectionBootstrap) {
-        let _ = self.app.emit("host-connection-changed", connection);
+        if let Err(error) = self.app.emit("host-connection-changed", connection) {
+            tracing::debug!(error = %error, "Desktop Host connection event could not be delivered");
+        }
     }
 
     fn emit_invalidated(&self, state: &HostConnectionState, bootstrap: Option<&BootstrapState>) {
-        let _ = self.app.emit(
+        if let Err(error) = self.app.emit(
             "host-connection-changed",
             HostConnectionChangedEvent {
                 state: state.clone(),
                 bootstrap: bootstrap.cloned(),
             },
-        );
+        ) {
+            tracing::debug!(error = %error, "Desktop Host invalidation event could not be delivered");
+        }
     }
 }
 
-/// Converts Host events from every source into generation-aware shell events.
+/// Converts Host events from the attached event stream into generation-aware shell events.
 struct DesktopEventRouter {
     outlet: Arc<dyn ConnectionEventOutlet>,
     active_generation: AtomicU64,
@@ -384,14 +378,12 @@ impl DesktopEventRouter {
                 let queue = pending.entry(generation).or_default();
                 if queue.len() < EVENT_BUFFER_LIMIT || !is_telemetry_event(&frame.event) {
                     queue.push(frame);
-                } else {
-                    if let Some(previous) = queue
-                        .iter_mut()
-                        .rev()
-                        .find(|previous| previous.event == frame.event)
-                    {
-                        *previous = frame;
-                    }
+                } else if let Some(previous) = queue
+                    .iter_mut()
+                    .rev()
+                    .find(|previous| previous.event == frame.event)
+                {
+                    *previous = frame;
                 }
             }
             std::cmp::Ordering::Less => {}
@@ -452,13 +444,6 @@ impl DesktopEventRouter {
         self.outlet.emit_invalidated(connection, bootstrap);
     }
 
-    fn emit_host_event(&self, generation: u64, event: HostEvent) {
-        match riffra_runtime::host_event_to_control_frame(&event) {
-            Ok(frame) => self.receive(generation, frame),
-            Err(error) => tracing::error!(%error, "Host event could not be encoded"),
-        }
-    }
-
     /// Delivers a frame of the active generation to the WebView, keeping the
     /// Project bound to Desktop commands aligned with what the WebView shows.
     fn emit_frame(&self, frame: HostEventFrame) {
@@ -486,42 +471,34 @@ impl DesktopEventRouter {
     }
 }
 
-struct EmbeddedEventSink {
-    router: Arc<DesktopEventRouter>,
-    generation: u64,
+/// Configuration for connecting to or starting the Desktop's Host.
+#[derive(Clone)]
+pub struct DesktopHostSettings {
+    pub data_root: PathBuf,
+    pub built_in_instruments_root: PathBuf,
+    pub showcase_resources_root: PathBuf,
+    pub safe_mode: bool,
+    pub riffra_binary: PathBuf,
+    pub engine_binary: PathBuf,
 }
 
-impl HostEventSink for EmbeddedEventSink {
-    fn emit(&self, event: HostEvent) {
-        self.router.emit_host_event(self.generation, event);
-    }
-}
-
-/// Coordinates Embedded, Attached, and Disconnected Host lifecycles.
+/// Coordinates the Attached and Disconnected Host lifecycle.
 pub struct HostConnectionManager {
     active: RwLock<ActiveHost>,
     bootstrap: RwLock<Option<HostBootstrap>>,
     operation_barrier: RwLock<()>,
-    switch_mutex: Mutex<()>,
+    connecting: AtomicBool,
+    owned_host: Mutex<Option<OwnedHost>>,
     next_generation: AtomicU64,
-    settings: EmbeddedHostSettings,
+    settings: DesktopHostSettings,
     registry: LocalHostRegistry,
     router: Arc<DesktopEventRouter>,
     messages: Sender<ConnectionMessage>,
 }
 
-#[derive(Clone)]
-pub struct EmbeddedHostSettings {
-    pub data_root: PathBuf,
-    pub built_in_instruments_root: PathBuf,
-    pub showcase_resources_root: PathBuf,
-    pub safe_mode: bool,
-    pub binaries: RuntimeBinaries,
-}
-
 impl HostConnectionManager {
-    /// Creates the manager and starts the Desktop's initial Host.
-    pub fn open(app: AppHandle, settings: EmbeddedHostSettings) -> Result<Arc<Self>, String> {
+    /// Creates the manager and connects to or starts the Desktop's Host.
+    pub fn open(app: AppHandle, settings: DesktopHostSettings) -> Result<Arc<Self>, String> {
         Self::start(
             Arc::new(TauriConnectionOutlet { app }),
             settings,
@@ -531,7 +508,7 @@ impl HostConnectionManager {
 
     fn start(
         outlet: Arc<dyn ConnectionEventOutlet>,
-        settings: EmbeddedHostSettings,
+        settings: DesktopHostSettings,
         registry: LocalHostRegistry,
     ) -> Result<Arc<Self>, String> {
         let router = DesktopEventRouter::new(outlet);
@@ -546,7 +523,8 @@ impl HostConnectionManager {
             }),
             bootstrap: RwLock::new(None),
             operation_barrier: RwLock::new(()),
-            switch_mutex: Mutex::new(()),
+            connecting: AtomicBool::new(false),
+            owned_host: Mutex::new(None),
             next_generation: AtomicU64::new(1),
             settings,
             registry,
@@ -558,23 +536,15 @@ impl HostConnectionManager {
     }
 
     fn initialize(self: &Arc<Self>) -> Result<Arc<Self>, String> {
-        let generation = 1;
-        let prepared = match self.prepare_embedded(generation) {
+        let prepared = match self.prepare_connection(1) {
             Ok(prepared) => prepared,
-            Err(HostError::DataRootInUse) => {
-                // The Desktop Data Root is owned by a live external Host;
-                // attach to it instead of opening the root again.
-                self.prepare_attached_data_root(&self.settings.data_root, generation)
-                    .map_err(|attach_error| {
-                        format!(
-                            "Desktop Data Root is owned by another Host, but that Host could not be attached: {attach_error}"
-                        )
-                    })?
+            Err(error) => {
+                self.router.discard(1);
+                return Err(error);
             }
-            Err(error) => return Err(error.to_string()),
         };
         let (_, old) = self.install_prepared(prepared)?;
-        shutdown_old(old);
+        self.retire_old(old, None);
         Ok(Arc::clone(self))
     }
 
@@ -612,68 +582,48 @@ impl HostConnectionManager {
     }
 
     fn handle_disconnect(&self, generation: u64, reason: String) {
-        let Ok(_switch) = self.switch_mutex.lock() else {
-            return;
-        };
         let Ok(_write) = self.operation_barrier.write() else {
             return;
         };
-        let mut active = self
-            .active
-            .write()
-            .expect("Host connection lock was poisoned");
-        let should_disconnect = matches!(
-            &*active,
-            ActiveHost::Attached {
-                generation: active_generation,
-                ..
-            } if *active_generation == generation
-        );
-        if !should_disconnect {
-            return;
-        }
-        let disconnected_generation = self.allocate_generation();
-        let previous = std::mem::replace(
-            &mut *active,
-            ActiveHost::Disconnected {
-                data_root: None,
-                instance_id: None,
-                pid: None,
-                generation: disconnected_generation,
-                reason: reason.clone(),
-            },
-        );
-        let (data_root, instance_id, pid, events) = match previous {
-            ActiveHost::Attached {
-                data_root,
-                instance_id,
-                pid,
-                events,
-                ..
-            } => (Some(data_root), Some(instance_id), Some(pid), Some(events)),
-            other => {
-                *active = other;
+        let previous = {
+            let Ok(mut active) = self.active.write() else {
+                return;
+            };
+            let should_disconnect = matches!(
+                &*active,
+                ActiveHost::Attached {
+                    generation: active_generation,
+                    ..
+                } if *active_generation == generation
+            );
+            if !should_disconnect {
                 return;
             }
+            let state = active.state();
+            let disconnected_generation = self.allocate_generation();
+            std::mem::replace(
+                &mut *active,
+                ActiveHost::Disconnected {
+                    data_root: state.data_root.map(PathBuf::from),
+                    instance_id: state.instance_id,
+                    pid: state.pid,
+                    generation: disconnected_generation,
+                    reason,
+                },
+            )
         };
-        if let ActiveHost::Disconnected {
-            data_root: disconnected_root,
-            instance_id: disconnected_instance,
-            pid: disconnected_pid,
-            ..
-        } = &mut *active
-        {
-            *disconnected_root = data_root;
-            *disconnected_instance = instance_id;
-            *disconnected_pid = pid;
-        }
-        let state = active.state();
-        drop(active);
+        let state = {
+            let Ok(active) = self.active.read() else {
+                return;
+            };
+            active.state()
+        };
         drop(_write);
-        if let Some(events) = events {
+        if let ActiveHost::Attached { events, .. } = previous {
             events.halt();
         }
-        let bootstrap = self.desktop_bootstrap().ok();
+        let bootstrap = self.bootstrap.read().ok().and_then(|b| b.clone());
+        let bootstrap = bootstrap.map(|bootstrap| self.to_desktop_bootstrap(&state, &bootstrap));
         self.router
             .invalidate(state.generation, &state, bootstrap.as_ref());
     }
@@ -684,18 +634,18 @@ impl HostConnectionManager {
     ) -> Result<(HostConnectionBootstrap, ActiveHost), String> {
         let state = prepared.active.state();
         let generation = state.generation;
+        let reader_error = prepared.reader_error.as_ref().and_then(|status| {
+            status
+                .lock()
+                .expect("Host event reader status was poisoned")
+                .clone()
+        });
+        if let Some(error) = reader_error {
+            self.router.discard(generation);
+            self.retire_old(prepared.active, None);
+            return Err(format!("Host event connection failed: {error}"));
+        }
         let result = (|| {
-            let reader_status_guard = prepared.reader_error.as_ref().map(|status| {
-                status
-                    .lock()
-                    .expect("Host event reader status was poisoned")
-            });
-            if let Some(error) = reader_status_guard
-                .as_ref()
-                .and_then(|status| (**status).clone())
-            {
-                return Err(format!("Host event connection failed: {error}"));
-            }
             let mut active = self
                 .active
                 .write()
@@ -719,56 +669,151 @@ impl HostConnectionManager {
             Ok(connection) => Ok((connection, prepared.active)),
             Err(error) => {
                 self.router.discard(generation);
-                shutdown_old(prepared.active);
+                self.retire_old(prepared.active, None);
                 Err(error)
             }
         }
     }
 
-    fn prepare_embedded(&self, generation: u64) -> Result<PreparedHost, HostError> {
-        let host = DawHost::open(
-            HostConfig {
-                data_root: self.settings.data_root.clone(),
-                built_in_instruments_root: self.settings.built_in_instruments_root.clone(),
-                showcase_resources_root: self.settings.showcase_resources_root.clone(),
-                safe_mode: self.settings.safe_mode,
-                binaries: self.settings.binaries.clone(),
-            },
-            Arc::new(EmbeddedEventSink {
-                router: Arc::clone(&self.router),
-                generation,
-            }),
-        )?;
-        let bootstrap = match host.bootstrap() {
-            Ok(bootstrap) => bootstrap,
-            Err(error) => {
-                host.shutdown();
-                return Err(error);
-            }
-        };
-        Ok(PreparedHost {
-            active: ActiveHost::Embedded { host, generation },
-            bootstrap,
-            reader_error: None,
+    fn begin_connection_operation(&self) -> Result<ConnectionOperationGuard<'_>, String> {
+        if self.connecting.swap(true, Ordering::AcqRel) {
+            return Err("A Host connection is already in progress".into());
+        }
+        Ok(ConnectionOperationGuard {
+            flag: &self.connecting,
         })
     }
 
-    fn prepare_attached_data_root(
-        self: &Arc<Self>,
-        data_root: &Path,
-        generation: u64,
-    ) -> Result<PreparedHost, String> {
-        let client =
-            LocalHostClient::connect_data_root(data_root).map_err(|error| error.to_string())?;
-        self.prepare_attached(client, data_root.to_path_buf(), generation)
+    fn prepare_connection(&self, generation: u64) -> Result<PreparedHost, String> {
+        if let Some(client) = self.find_running_host()? {
+            return self.prepare_attached(client, generation);
+        }
+        if self.owned_host_pid()?.is_some() {
+            return Err(
+                "Desktop-managed Riffra Host is running but its control endpoint is unavailable"
+                    .into(),
+            );
+        }
+        let owned = self.spawn_managed_host()?;
+        let pid = owned.pid();
+        *self
+            .owned_host
+            .lock()
+            .expect("owned Host lock was poisoned") = Some(owned);
+        let deadline = Instant::now() + HOST_STARTUP_TIMEOUT;
+        let mut last_error = None;
+        loop {
+            match self.find_running_host() {
+                Ok(Some(client)) => {
+                    let managed = client.descriptor().pid == pid;
+                    return match self.prepare_attached(client, generation) {
+                        Ok(prepared) => Ok(prepared),
+                        Err(error) => {
+                            if managed {
+                                let owned = self.take_owned_host_matching(pid);
+                                self.stop_owned_host(None, owned);
+                            }
+                            Err(error)
+                        }
+                    };
+                }
+                Ok(None) => {}
+                Err(error) => last_error = Some(error),
+            }
+            match self.owned_host_matches(pid) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(match last_error {
+                        Some(error) => {
+                            format!("Riffra Host exited before it became attachable: {error}")
+                        }
+                        None => "Riffra Host exited before publishing its control endpoint".into(),
+                    });
+                }
+                Err(error) => {
+                    let owned = self.take_owned_host_matching(pid);
+                    self.stop_owned_host(None, owned);
+                    return Err(error);
+                }
+            }
+            if Instant::now() >= deadline {
+                let detail = last_error
+                    .map(|error| format!(": {error}"))
+                    .unwrap_or_default();
+                let owned = self.take_owned_host_matching(pid);
+                self.stop_owned_host(None, owned);
+                return Err(format!(
+                    "Riffra Host did not publish its control endpoint within {} seconds{detail}",
+                    HOST_STARTUP_TIMEOUT.as_secs()
+                ));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn find_running_host(&self) -> Result<Option<LocalHostClient>, String> {
+        match LocalHostClient::connect_data_root(&self.settings.data_root) {
+            Ok(client) => match request_host_status(&client) {
+                Ok(_) => return Ok(Some(client)),
+                Err(error) => {
+                    tracing::debug!(%error, "Published Host endpoint did not answer host.status");
+                }
+            },
+            Err(error) => {
+                tracing::debug!(%error, "Published Host endpoint could not be reached");
+            }
+        }
+        let discovered = self
+            .registry
+            .discover(|registration| {
+                ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default()))
+                    .into_request(
+                        format!("desktop-discovery-{}", registration.instance_id),
+                        RequestOrigin::Person,
+                    )
+            })
+            .map_err(|error| format!("Local Host discovery failed: {error}"))?;
+        Ok(discovered
+            .into_iter()
+            .find(|host| host.registration.data_root == self.settings.data_root)
+            .map(|host| host.client))
+    }
+
+    fn spawn_managed_host(&self) -> Result<OwnedHost, String> {
+        let mut command = detached_host_command(&self.settings.riffra_binary);
+        command
+            .arg("--data-root")
+            .arg(&self.settings.data_root)
+            .arg("serve")
+            .arg("--managed-by-client-pid")
+            .arg(std::process::id().to_string())
+            .env(
+                "RIFFRA_BUILTIN_INSTRUMENTS_ROOT",
+                &self.settings.built_in_instruments_root,
+            )
+            .env(
+                "RIFFRA_SHOWCASE_RESOURCES_ROOT",
+                &self.settings.showcase_resources_root,
+            )
+            .env("RIFFRA_ENGINE_BINARY", &self.settings.engine_binary);
+        if self.settings.safe_mode {
+            command.arg("--safe-mode");
+        }
+        let child = command.spawn().map_err(|error| {
+            format!(
+                "Riffra Host could not be started from {}: {error}",
+                self.settings.riffra_binary.display()
+            )
+        })?;
+        Ok(OwnedHost { child })
     }
 
     fn prepare_attached(
-        self: &Arc<Self>,
+        &self,
         client: LocalHostClient,
-        data_root: PathBuf,
         generation: u64,
     ) -> Result<PreparedHost, String> {
+        let data_root = self.settings.data_root.clone();
         let client = Arc::new(client);
         let descriptor = client.descriptor().clone();
         let mut event_stream = client
@@ -871,49 +916,6 @@ impl HostConnectionManager {
         }
     }
 
-    fn prepare_target(
-        self: &Arc<Self>,
-        target: HostTarget,
-        generation: u64,
-    ) -> Result<PreparedHost, String> {
-        match target {
-            HostTarget::Embedded => self
-                .prepare_embedded(generation)
-                .map_err(|error| error.to_string()),
-            HostTarget::DataRoot { data_root } => {
-                self.prepare_attached_data_root(Path::new(&data_root), generation)
-            }
-            HostTarget::Registration { instance_id } => {
-                let discovery = self
-                    .registry
-                    .discover(|registration| {
-                        ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default()))
-                            .into_request(
-                                format!("discovery-{}", registration.instance_id),
-                                RequestOrigin::Person,
-                            )
-                    })
-                    .map_err(|error| format!("Local Host discovery failed: {error}"))?
-                    .into_iter()
-                    .find(|host| host.registration.instance_id == instance_id)
-                    .ok_or_else(|| format!("Local Host is no longer available: {instance_id}"))?;
-                self.prepare_discovery(discovery, generation)
-            }
-        }
-    }
-
-    fn prepare_discovery(
-        self: &Arc<Self>,
-        discovery: LocalHostDiscovery,
-        generation: u64,
-    ) -> Result<PreparedHost, String> {
-        self.prepare_attached(
-            discovery.client,
-            discovery.registration.data_root,
-            generation,
-        )
-    }
-
     /// Returns the current connection snapshot.
     pub fn state(&self) -> HostConnectionState {
         let _read = self
@@ -930,105 +932,31 @@ impl HostConnectionManager {
             .state()
     }
 
-    /// Lists currently live Hosts after verifying their command handshake.
-    pub fn list_local_hosts(&self) -> Result<Vec<LocalHostInfo>, String> {
-        let current = self.state();
-        let embedded_instance = (current.mode == HostConnectionMode::Embedded)
-            .then_some(current.instance_id)
-            .flatten();
-        let discovered = self
-            .registry
-            .discover(|registration| {
-                ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default()))
-                    .into_request(
-                        format!("discovery-{}", registration.instance_id),
-                        RequestOrigin::Person,
-                    )
-            })
-            .map_err(|error| format!("Local Host discovery failed: {error}"))?;
-        let mut hosts = Vec::new();
-        for discovery in discovered.into_iter().filter(|host| {
-            Some(host.registration.instance_id.as_str()) != embedded_instance.as_deref()
-        }) {
-            let instance_id = discovery.registration.instance_id.clone();
-            let pid = discovery.registration.pid;
-            match host_info(discovery) {
-                Ok(info) => hosts.push(info),
-                Err(error) => tracing::debug!(
-                    %instance_id,
-                    pid,
-                    %error,
-                    "Local Host info request failed; skipping Host"
-                ),
-            }
-        }
-        Ok(hosts)
-    }
-
-    /// Reports whether the currently connected Host is capturing input.
-    fn current_recording_active(&self) -> Result<bool, String> {
-        let active = self
-            .active
-            .read()
-            .map_err(|_| "Host connection lock was poisoned".to_string())?;
-        match &*active {
-            ActiveHost::Embedded { host, .. } => Ok(host.recording_active()),
-            ActiveHost::Attached { client, .. } => attached_recording_active(client),
-            ActiveHost::Disconnected { .. } => Ok(false),
-        }
-    }
-
-    /// Switches Hosts transactionally. The current Host remains active if prepare fails.
-    ///
-    /// Switching away would shut the current Host down mid-capture, so an
-    /// active recording rejects the switch until the user stops it.
-    pub fn switch(self: &Arc<Self>, target: HostTarget) -> Result<HostConnectionBootstrap, String> {
-        let _switch = self
-            .switch_mutex
-            .lock()
-            .map_err(|_| "Host switch lock was poisoned".to_string())?;
-        ensure_no_active_recording(self.current_recording_active()?)?;
+    /// Reconnects to the running Host or starts one when none is running.
+    pub fn reconnect(&self) -> Result<HostConnectionBootstrap, String> {
+        let _operation = self.begin_connection_operation()?;
         let generation = self.allocate_generation();
-        let prepared = match self.prepare_target(target, generation) {
+        let prepared = match self.prepare_connection(generation) {
             Ok(prepared) => prepared,
             Err(error) => {
                 self.router.discard(generation);
                 return Err(error);
             }
         };
-        // Re-check after target preparation so a recording that started while
-        // the target was bootstrapping cannot be cut off by the swap. The
-        // attached Host query runs outside the operation barrier.
-        if let Err(error) = self
-            .current_recording_active()
-            .and_then(ensure_no_active_recording)
-        {
-            self.router.discard(generation);
-            shutdown_old(prepared.active);
-            return Err(error);
-        }
+        let new_pid = prepared.active.state().pid;
         let write = match self.operation_barrier.write() {
             Ok(write) => write,
             Err(_) => {
                 self.router.discard(generation);
-                shutdown_old(prepared.active);
+                self.retire_old(prepared.active, None);
                 return Err("Host operation barrier was poisoned".into());
             }
         };
         let installed = self.install_prepared(prepared);
         drop(write);
         let (connection, old) = installed?;
-        shutdown_old(old);
+        self.retire_old(old, new_pid);
         Ok(connection)
-    }
-
-    /// Reconnects through the last Data Root rather than trusting an old endpoint.
-    pub fn reconnect(self: &Arc<Self>) -> Result<HostConnectionBootstrap, String> {
-        let state = self.state();
-        let data_root = state
-            .data_root
-            .ok_or_else(|| "There is no Host Data Root to reconnect".to_string())?;
-        self.switch(HostTarget::DataRoot { data_root })
     }
 
     /// Runs one Control Command through the current Host.
@@ -1047,53 +975,46 @@ impl HostConnectionManager {
                 NativeCommandError::invalid_request("active Project is not available")
             })?)
         };
-        let (output, attached_generation) = {
+        let (client, generation) = {
             let active = self.active.read().map_err(|_| {
                 NativeCommandError::command_failed("Host connection lock was poisoned")
             })?;
             match &*active {
-                ActiveHost::Embedded { host, .. } => (
-                    host.dispatch_command(
-                        command,
-                        RequestOrigin::Person,
-                        expected_project_id.as_deref(),
-                    )
-                    .map(|(output, _sequence)| output)
-                    .map_err(protocol_failure),
-                    None,
-                ),
                 ActiveHost::Attached {
                     client, generation, ..
-                } => {
-                    let mut request = command.into_request(
-                        format!("desktop-command-{}", new_instance_id()),
-                        RequestOrigin::Person,
-                    );
-                    request.expected_project_id = expected_project_id;
-                    match client.request(&request) {
-                        Ok(response) => (response_output(response), None),
-                        Err(error) => (
-                            Err(NativeCommandError::host_unavailable(error.to_string())),
-                            Some(*generation),
-                        ),
-                    }
-                }
-                ActiveHost::Disconnected { reason, .. } => (
-                    Err(NativeCommandError::host_unavailable(format!(
+                } => (Arc::clone(client), *generation),
+                ActiveHost::Disconnected { reason, .. } => {
+                    return Err(NativeCommandError::host_unavailable(format!(
                         "Host is disconnected: {reason}"
-                    ))),
-                    None,
-                ),
+                    )));
+                }
             }
+        };
+        let mut request = command.into_request(
+            format!("desktop-command-{}", new_instance_id()),
+            RequestOrigin::Person,
+        );
+        request.expected_project_id = expected_project_id;
+        let (output, connection_failed) = match client.request(&request) {
+            Ok(response) => (response_output(response), false),
+            Err(error) => (
+                Err(NativeCommandError::host_unavailable(error.to_string())),
+                true,
+            ),
         };
         let output = match output {
             Ok(output) => output,
             Err(error) => {
-                if let Some(generation) = attached_generation {
-                    let _ = self.messages.send(ConnectionMessage::Disconnected {
-                        generation,
-                        reason: error.message.clone(),
-                    });
+                if connection_failed
+                    && self
+                        .messages
+                        .send(ConnectionMessage::Disconnected {
+                            generation,
+                            reason: error.message.clone(),
+                        })
+                        .is_err()
+                {
+                    tracing::warn!("Desktop Host event loop is unavailable");
                 }
                 return Err(error);
             }
@@ -1105,46 +1026,128 @@ impl HostConnectionManager {
         Ok(output)
     }
 
-    /// Reports whether the embedded Host requested Desktop process shutdown.
-    pub fn shutdown_requested(&self) -> bool {
-        self.active
-            .read()
-            .ok()
-            .is_some_and(|active| match &*active {
-                ActiveHost::Embedded { host, .. } => host.shutdown_requested(),
-                _ => false,
-            })
+    /// Shuts down the Host owned by this Desktop process.
+    ///
+    /// External Hosts are only disconnected. The wait for in-flight commands
+    /// and the managed Host process is bounded.
+    pub fn shutdown(&self) {
+        let barrier = acquire_shutdown_barrier(&self.operation_barrier);
+        let previous = if barrier.is_some() {
+            let Ok(mut active) = self.active.write() else {
+                return;
+            };
+            let state = active.state();
+            Some(std::mem::replace(
+                &mut *active,
+                ActiveHost::Disconnected {
+                    data_root: state.data_root.map(PathBuf::from),
+                    instance_id: state.instance_id,
+                    pid: state.pid,
+                    generation: state.generation,
+                    reason: "Desktop is shutting down".into(),
+                },
+            ))
+        } else {
+            tracing::warn!("Desktop shutdown continued while a Host command was still running");
+            None
+        };
+        drop(barrier);
+        let owned = self.take_owned_host();
+        match previous {
+            Some(ActiveHost::Attached {
+                client,
+                pid,
+                events,
+                ..
+            }) => {
+                if owned.as_ref().is_some_and(|owned| owned.pid() == pid) {
+                    self.stop_owned_host(Some(&client), owned);
+                } else {
+                    self.stop_owned_host(None, owned);
+                }
+                events.halt();
+            }
+            Some(ActiveHost::Disconnected { .. }) | None => {
+                self.stop_owned_host(None, owned);
+            }
+        }
     }
 
-    /// Shuts down only the Host owned by this Desktop process.
-    ///
-    /// The wait for in-flight commands is bounded so a destroyed window can
-    /// never leave the Desktop process as a zombie behind one stuck command.
-    pub fn shutdown(&self) {
-        let Ok(_switch) = self.switch_mutex.lock() else {
+    fn stop_owned_host(&self, client: Option<&LocalHostClient>, owned: Option<OwnedHost>) {
+        let Some(mut owned) = owned else {
             return;
         };
-        let Some(_write) = acquire_shutdown_barrier(&self.operation_barrier) else {
-            tracing::warn!("Desktop shutdown continued while a Host command was still running");
-            return;
+        let pid = owned.pid();
+        match owned.is_alive() {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::warn!(pid, %error, "Managed Host process status could not be read");
+                force_stop_owned_host(&mut owned, pid);
+                return;
+            }
+        }
+        let connected_client = match client {
+            Some(_) => None,
+            None => connect_owned_host_endpoint(&self.settings.data_root, pid),
         };
-        let Ok(mut active) = self.active.write() else {
-            return;
-        };
-        let generation = active.state().generation;
-        let previous = std::mem::replace(
-            &mut *active,
-            ActiveHost::Disconnected {
-                data_root: None,
-                instance_id: None,
-                pid: None,
-                generation,
-                reason: "Desktop is shutting down".into(),
+        let shutdown_requested = match client.or(connected_client.as_ref()) {
+            Some(client) => match send_host_shutdown(client) {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(pid, %error, "Managed Host shutdown request failed");
+                    false
+                }
             },
-        );
-        drop(active);
-        drop(_write);
-        shutdown_old(previous);
+            None => false,
+        };
+        if !shutdown_requested {
+            force_stop_owned_host(&mut owned, pid);
+            return;
+        }
+        let deadline = Instant::now() + HOST_SHUTDOWN_TIMEOUT;
+        loop {
+            match owned.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        tracing::warn!(
+                            pid,
+                            timeout_seconds = HOST_SHUTDOWN_TIMEOUT.as_secs(),
+                            "Managed Host did not exit after shutdown; terminating it"
+                        );
+                        force_stop_owned_host(&mut owned, pid);
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => {
+                    tracing::warn!(pid, %error, "Managed Host process could not be waited for");
+                    force_stop_owned_host(&mut owned, pid);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Rejects an update while an external Host runs from the installation
+    /// directory, because the installer must replace those binaries on Windows.
+    pub(crate) fn ensure_update_shutdown_safe(&self) -> Result<(), String> {
+        #[cfg(not(windows))]
+        {
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            let current_executable = std::env::current_exe().map_err(|error| {
+                format!("Riffra executable path could not be resolved: {error}")
+            })?;
+            let install_directory = current_executable
+                .parent()
+                .ok_or_else(|| "Riffra executable has no parent directory".to_string())?;
+            let managed_pid = self.owned_host_pid()?;
+            reject_external_install_hosts(&self.registry, managed_pid, install_directory)
+        }
     }
 
     pub(crate) fn desktop_bootstrap(&self) -> Result<BootstrapState, String> {
@@ -1153,7 +1156,7 @@ impl HostConnectionManager {
             .read()
             .map_err(|_| "Host operation barrier was poisoned".to_string())?;
         let state = self.active_state();
-        let bootstrap = self.current_bootstrap_locked()?;
+        let bootstrap = self.current_bootstrap()?;
         *self
             .bootstrap
             .write()
@@ -1161,41 +1164,122 @@ impl HostConnectionManager {
         Ok(self.to_desktop_bootstrap(&state, &bootstrap))
     }
 
-    fn current_bootstrap_locked(&self) -> Result<HostBootstrap, String> {
-        let active = self
-            .active
-            .read()
-            .map_err(|_| "Host connection lock was poisoned".to_string())?;
-        match &*active {
-            ActiveHost::Embedded { host, .. } => {
-                host.bootstrap().map_err(|error| error.to_string())
+    fn current_bootstrap(&self) -> Result<HostBootstrap, String> {
+        let attached = {
+            let active = self
+                .active
+                .read()
+                .map_err(|_| "Host connection lock was poisoned".to_string())?;
+            match &*active {
+                ActiveHost::Attached {
+                    client, generation, ..
+                } => Some((Arc::clone(client), *generation)),
+                ActiveHost::Disconnected { .. } => None,
             }
-            ActiveHost::Attached {
-                client, generation, ..
-            } => match self.request_bootstrap(client) {
+        };
+        if let Some((client, generation)) = attached {
+            return match self.request_bootstrap(&client) {
                 Ok(bootstrap) => Ok(bootstrap),
                 Err(BootstrapRequestError::Connection(error)) => {
-                    let _ = self.messages.send(ConnectionMessage::Disconnected {
-                        generation: *generation,
-                        reason: error.clone(),
-                    });
+                    if self
+                        .messages
+                        .send(ConnectionMessage::Disconnected {
+                            generation,
+                            reason: error.clone(),
+                        })
+                        .is_err()
+                    {
+                        tracing::warn!("Desktop Host event loop is unavailable");
+                    }
                     Err(error)
                 }
                 Err(error) => Err(error.to_string()),
-            },
-            ActiveHost::Disconnected { .. } => self
-                .bootstrap
-                .read()
-                .map_err(|_| "Host bootstrap lock was poisoned".to_string())?
-                .clone()
-                .ok_or_else(|| "Host is disconnected and has no bootstrap".to_string()),
+            };
         }
+        self.bootstrap
+            .read()
+            .map_err(|_| "Host bootstrap lock was poisoned".to_string())?
+            .clone()
+            .ok_or_else(|| "Host is disconnected and has no bootstrap".to_string())
     }
 
     fn allocate_generation(&self) -> u64 {
         self.next_generation
             .fetch_add(1, Ordering::AcqRel)
             .saturating_add(1)
+    }
+
+    fn owned_host_pid(&self) -> Result<Option<u32>, String> {
+        let mut owned = self
+            .owned_host
+            .lock()
+            .expect("owned Host lock was poisoned");
+        let Some(host) = owned.as_mut() else {
+            return Ok(None);
+        };
+        let pid = host.pid();
+        if host.is_alive()? {
+            Ok(Some(pid))
+        } else {
+            *owned = None;
+            Ok(None)
+        }
+    }
+
+    fn owned_host_matches(&self, pid: u32) -> Result<bool, String> {
+        let mut owned = self
+            .owned_host
+            .lock()
+            .expect("owned Host lock was poisoned");
+        let Some(host) = owned.as_mut() else {
+            return Ok(false);
+        };
+        if host.pid() != pid {
+            return Ok(false);
+        }
+        if host.is_alive()? {
+            Ok(true)
+        } else {
+            *owned = None;
+            Ok(false)
+        }
+    }
+
+    fn take_owned_host(&self) -> Option<OwnedHost> {
+        self.owned_host
+            .lock()
+            .expect("owned Host lock was poisoned")
+            .take()
+    }
+
+    fn take_owned_host_matching(&self, pid: u32) -> Option<OwnedHost> {
+        let mut owned = self
+            .owned_host
+            .lock()
+            .expect("owned Host lock was poisoned");
+        if owned.as_ref().is_some_and(|host| host.pid() == pid) {
+            owned.take()
+        } else {
+            None
+        }
+    }
+
+    fn retire_old(&self, old: ActiveHost, new_pid: Option<u32>) {
+        match old {
+            ActiveHost::Attached {
+                client,
+                pid,
+                events,
+                ..
+            } => {
+                if new_pid != Some(pid) {
+                    let owned = self.take_owned_host_matching(pid);
+                    self.stop_owned_host(Some(&client), owned);
+                }
+                events.halt();
+            }
+            ActiveHost::Disconnected { .. } => {}
+        }
     }
 
     fn to_desktop_bootstrap(
@@ -1218,6 +1302,128 @@ impl HostConnectionManager {
             host_connection: state.clone(),
         }
     }
+}
+
+fn connect_owned_host_endpoint(data_root: &Path, pid: u32) -> Option<LocalHostClient> {
+    match LocalHostClient::connect_data_root(data_root) {
+        Ok(client) if client.descriptor().pid == pid => Some(client),
+        Ok(client) => {
+            tracing::warn!(
+                pid,
+                connected_pid = client.descriptor().pid,
+                "Managed Host control endpoint belongs to another process; skipping shutdown request"
+            );
+            None
+        }
+        Err(error) => {
+            tracing::warn!(
+                pid,
+                %error,
+                "Managed Host control endpoint could not be connected for shutdown"
+            );
+            None
+        }
+    }
+}
+
+fn force_stop_owned_host(owned: &mut OwnedHost, pid: u32) {
+    if let Err(error) = owned.child.kill()
+        && !matches!(owned.child.try_wait(), Ok(Some(_)))
+    {
+        tracing::warn!(pid, %error, "Managed Host process could not be terminated");
+    }
+    if let Err(error) = owned.child.wait() {
+        tracing::warn!(pid, %error, "Managed Host process could not be reaped");
+    }
+}
+
+fn request_host_status(client: &LocalHostClient) -> Result<(), String> {
+    let response = client
+        .request(
+            &ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default())).into_request(
+                format!("desktop-status-{}", new_instance_id()),
+                RequestOrigin::Person,
+            ),
+        )
+        .map_err(|error| error.to_string())?;
+    match response_output(response).map_err(|error| error.to_string())? {
+        ControlOutput::HostStatus(_) => Ok(()),
+        output => Err(unexpected_output(output).to_string()),
+    }
+}
+
+fn send_host_shutdown(client: &LocalHostClient) -> Result<(), String> {
+    let response = client
+        .request(
+            &ControlCommand::from(RuntimeCommand::HostShutdown(EmptyParams::default()))
+                .into_request(
+                    format!("desktop-shutdown-{}", new_instance_id()),
+                    RequestOrigin::Person,
+                ),
+        )
+        .map_err(|error| error.to_string())?;
+    response_output(response)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(windows)]
+fn runs_from_install_directory(pid: u32, install_directory: &Path) -> Result<bool, String> {
+    let executable = process_executable(pid)?;
+    Ok(executable
+        .parent()
+        .is_some_and(|directory| same_directory(directory, install_directory)))
+}
+
+#[cfg(windows)]
+fn same_directory(left: &Path, right: &Path) -> bool {
+    let left = left.to_string_lossy();
+    let right = right.to_string_lossy();
+    left.eq_ignore_ascii_case(&right)
+}
+
+#[cfg(windows)]
+fn external_install_host_error(instance_id: &str, pid: u32) -> String {
+    format!(
+        "Riffra Host {instance_id} (PID {pid}) is running from the installation directory. Stop it before installing an update (for example: riffra --host {instance_id} host shutdown)."
+    )
+}
+
+#[cfg(windows)]
+fn reject_external_install_hosts(
+    registry: &LocalHostRegistry,
+    managed_pid: Option<u32>,
+    install_directory: &Path,
+) -> Result<(), String> {
+    for registration in registry
+        .entries()
+        .map_err(|error| format!("Riffra Host registry could not be read: {error}"))?
+    {
+        if !riffra_control::process_is_alive(registration.pid)
+            || Some(registration.pid) == managed_pid
+        {
+            continue;
+        }
+        match runs_from_install_directory(registration.pid, install_directory) {
+            Ok(true) => {
+                return Err(external_install_host_error(
+                    &registration.instance_id,
+                    registration.pid,
+                ));
+            }
+            Ok(false) => {}
+            Err(error) => {
+                if riffra_control::process_is_alive(registration.pid) {
+                    tracing::warn!(
+                        pid = registration.pid,
+                        %error,
+                        "External Host process could not be inspected during update preflight; skipping it"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn response_output(response: ControlResponse) -> Result<ControlOutput, NativeCommandError> {
@@ -1274,91 +1480,6 @@ fn acquire_shutdown_barrier(barrier: &RwLock<()>) -> Option<RwLockWriteGuard<'_,
     }
 }
 
-fn shutdown_old(active: ActiveHost) {
-    match active {
-        ActiveHost::Embedded { host, .. } => host.shutdown(),
-        ActiveHost::Attached { events, .. } => events.halt(),
-        ActiveHost::Disconnected { .. } => {}
-    }
-}
-
-/// Rejects a Host switch while the current Host is capturing input.
-fn ensure_no_active_recording(recording_active: bool) -> Result<(), String> {
-    if recording_active {
-        Err("Stop recording before switching Hosts.".into())
-    } else {
-        Ok(())
-    }
-}
-
-/// Queries one attached Host for its native recording state.
-fn attached_recording_active(client: &LocalHostClient) -> Result<bool, String> {
-    let response = client
-        .request(
-            &ControlCommand::from(ProjectCommand::ProjectList(EmptyParams {})).into_request(
-                format!("desktop-recording-project-{}", new_instance_id()),
-                RequestOrigin::Person,
-            ),
-        )
-        .map_err(|error| error.to_string())?;
-    let project_id = match response_output(response).map_err(|error| error.to_string())? {
-        ControlOutput::ProjectState(state) => state.active_project_id,
-        other => return Err(unexpected_output(other).to_string()),
-    };
-    let mut request = ControlCommand::from(RuntimeCommand::RecordStatus(EmptyParams {}))
-        .into_request(
-            format!("desktop-recording-status-{}", new_instance_id()),
-            RequestOrigin::Person,
-        );
-    request.expected_project_id = Some(project_id);
-    let response = client
-        .request(&request)
-        .map_err(|error| error.to_string())?;
-    match response_output(response).map_err(|error| error.to_string())? {
-        ControlOutput::AudioStatus(status) => {
-            Ok(status.recording.active || status.recording.processing)
-        }
-        other => Err(unexpected_output(other).to_string()),
-    }
-}
-
-fn host_info(discovery: LocalHostDiscovery) -> Result<LocalHostInfo, String> {
-    let registration = discovery.registration;
-    let response = discovery
-        .client
-        .request(
-            &ControlCommand::from(RuntimeCommand::HostInfo(EmptyParams {})).into_request(
-                format!("desktop-info-{}", new_instance_id()),
-                RequestOrigin::Person,
-            ),
-        )
-        .map_err(|error| error.to_string())?;
-    let info: HostInfo = match response_output(response)? {
-        ControlOutput::HostInfo(info) => info,
-        output => return Err(unexpected_output(output).to_string()),
-    };
-    Ok(LocalHostInfo {
-        instance_id: registration.instance_id,
-        pid: registration.pid,
-        data_root: registration.data_root.to_string_lossy().into_owned(),
-        started_at_ms: registration.started_at_ms,
-        project_name: info.project_name,
-        safe_mode: info.safe_mode,
-        status: display_runtime_state(info.runtime_state).into(),
-    })
-}
-
-/// Maps the Host runtime state onto the Host Selector's display vocabulary.
-fn display_runtime_state(state: AudioState) -> &'static str {
-    match state {
-        AudioState::Faulted => "Faulted",
-        AudioState::Muted => "Muted",
-        AudioState::Starting => "Starting",
-        AudioState::Offline => "Offline",
-        AudioState::Ready => "Ready",
-    }
-}
-
 fn is_telemetry_event(event: &str) -> bool {
     matches!(event, "audio-meters" | "transport-status")
 }
@@ -1377,20 +1498,25 @@ fn default_vst3_root() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riffra_control::{
-        CommandResult, ConnectionRole, ControlRequest, ControlResponse, EndpointDescriptor,
-        ErrorCode, HelloRequest, HelloResponse, LocalHostRegistration, ProtocolError,
-        read_endpoint,
+    use riffra_api::output::{
+        HostStatus, ProjectState, ProjectSummary, RuntimeProjectionStatus, ScoreSyncStatus,
     };
-    use riffra_core::now_ms;
-    use riffra_runtime::NoopHostEventSink;
+    #[cfg(windows)]
+    use riffra_control::LocalHostRegistration;
+    use riffra_control::{
+        CommandResult, ControlRequest, EndpointDescriptor, ErrorCode, HelloRequest, HelloResponse,
+        LocalControlEndpoint, ProtocolError, publish_endpoint, transport,
+    };
+    use riffra_core::{
+        CanonicalState, CreativeSession, HistoryState, Origin, RevisionMeta, WorkState,
+    };
+    use std::path::Path;
+    use std::sync::atomic::AtomicUsize;
+    use std::thread::JoinHandle;
     use std::time::Instant;
 
     #[derive(Clone, Debug)]
     enum RecordedEvent {
-        Frame {
-            payload: Value,
-        },
         ConnectionChanged {
             generation: u64,
             canonical_sequence: u64,
@@ -1415,12 +1541,7 @@ mod tests {
     }
 
     impl ConnectionEventOutlet for RecordedOutlet {
-        fn emit_host_event(&self, _event: &str, payload: Value) {
-            self.events
-                .lock()
-                .expect("outlet lock was poisoned")
-                .push(RecordedEvent::Frame { payload });
-        }
+        fn emit_host_event(&self, _event: &str, _payload: Value) {}
 
         fn emit_connection_changed(&self, connection: &HostConnectionBootstrap) {
             self.events.lock().expect("outlet lock was poisoned").push(
@@ -1445,588 +1566,369 @@ mod tests {
     }
 
     fn temp_root(tag: &str) -> PathBuf {
-        let instance = new_instance_id();
         std::env::temp_dir().join(format!(
-            "riffra-hcm-{tag}-{}-{instance}",
-            std::process::id()
+            "riffra-desktop-host-{tag}-{}-{}",
+            std::process::id(),
+            new_instance_id()
         ))
     }
 
-    fn offline_binaries(root: &Path) -> RuntimeBinaries {
-        RuntimeBinaries::new(
-            root.join("riffra-audio"),
-            root.join("riffra-plugin-scan"),
-            root.join("riffra-render"),
-            root.join("sonalloy"),
-        )
-    }
-
-    fn prepare_built_in_resource_root(root: &Path) {
-        std::fs::create_dir_all(root).expect("the test resource root should be created");
-        std::fs::write(
-            root.join("manifest.json"),
-            br#"{"sourceRelease":"vtest","presets":[]}"#,
-        )
-        .expect("the test resource manifest should be written");
-    }
-
-    fn test_manager(tag: &str) -> (Arc<HostConnectionManager>, Arc<RecordedOutlet>) {
-        let outlet = Arc::new(RecordedOutlet::default());
-        let data_root = temp_root(&format!("{tag}-embedded"));
-        prepare_built_in_resource_root(&data_root);
-        let binaries = offline_binaries(&data_root);
-        let manager = HostConnectionManager::start(
-            Arc::clone(&outlet) as Arc<dyn ConnectionEventOutlet>,
-            EmbeddedHostSettings {
-                built_in_instruments_root: data_root.clone(),
-                showcase_resources_root: data_root.clone(),
-                data_root,
-                safe_mode: true,
-                binaries,
+    fn test_bootstrap(data_root: &Path) -> HostBootstrap {
+        let session = CreativeSession::new(0);
+        let work = WorkState::for_song(&session);
+        let canonical = CanonicalState {
+            project_id: "project-test".into(),
+            session,
+            work,
+            sequence: 0,
+            history: HistoryState {
+                can_undo: false,
+                can_redo: false,
+                head: RevisionMeta {
+                    number: 1,
+                    created_at_ms: 0,
+                    origin: Origin::Person,
+                    action: "project.create".into(),
+                    coalesce: None,
+                    project_name: None,
+                },
+                score_base: None,
+                unreflected: false,
             },
-            LocalHostRegistry::at(temp_root(&format!("{tag}-registry"))),
-        )
-        .expect("the embedded Host should start in Safe Mode");
-        (manager, outlet)
-    }
-
-    fn standalone_host(tag: &str) -> DawHost {
-        let root = temp_root(tag);
-        prepare_built_in_resource_root(&root);
-        let binaries = offline_binaries(&root);
-        DawHost::open(
-            HostConfig {
-                data_root: root.clone(),
-                showcase_resources_root: root.clone(),
-                built_in_instruments_root: root.clone(),
-                safe_mode: true,
-                binaries,
+        };
+        HostBootstrap {
+            canonical,
+            project_state: ProjectState {
+                active_project_id: "project-test".into(),
+                projects: vec![ProjectSummary {
+                    project_id: "project-test".into(),
+                    name: "Test Project".into(),
+                    updated_at_ms: 0,
+                    error: None,
+                }],
             },
-            Arc::new(NoopHostEventSink),
-        )
-        .expect("a Safe Mode Host should start without native binaries")
+            plugin_catalog: Vec::new(),
+            runtime_started: true,
+            runtime_startup_finished: true,
+            runtime_projection: RuntimeProjectionStatus::default(),
+            audio_status: Default::default(),
+            recovered: false,
+            safe_mode: true,
+            data_root: data_root.to_path_buf(),
+            score_sync: ScoreSyncStatus::default(),
+        }
     }
 
-    fn register_host(manager: &HostConnectionManager, host: &DawHost) {
-        let data_root = host.data_root().to_path_buf();
-        let descriptor = read_endpoint(&data_root).expect("the Host publishes its endpoint");
-        manager
-            .registry
-            .register(&LocalHostRegistration::from_descriptor(
-                data_root,
-                &descriptor,
-                now_ms(),
-            ))
-            .expect("the test registry should accept the Host");
+    struct FakeHost {
+        descriptor: EndpointDescriptor,
+        stop: Arc<AtomicBool>,
+        shutdown_requests: Arc<AtomicUsize>,
+        thread: Option<JoinHandle<()>>,
     }
 
-    fn info_failing_host_server(descriptor: EndpointDescriptor) -> thread::JoinHandle<()> {
-        let mut listener =
-            riffra_control::transport::LocalControlListener::bind(descriptor.endpoint())
-                .expect("the fake Host endpoint should bind");
-        let instance_id = descriptor.instance_id;
-        let pid = descriptor.pid;
-        thread::spawn(move || {
-            for _ in 0..2 {
-                let mut stream = listener
-                    .accept()
-                    .expect("the fake Host should accept a client");
-                let hello: HelloRequest =
-                    riffra_control::transport::read_frame(&mut *stream).expect("hello request");
-                assert_eq!(hello.message_type, "hello");
-                assert_eq!(hello.role, ConnectionRole::Command);
-                riffra_control::transport::write_frame(
-                    &mut *stream,
-                    &HelloResponse::new(&instance_id, pid),
-                )
-                .expect("hello response");
-
-                let request: ControlRequest =
-                    riffra_control::transport::read_frame(&mut *stream).expect("control request");
-                let response = if request.command == "host.status" {
-                    ControlResponse::success(
-                        request.request_id,
-                        0,
-                        CommandResult {
-                            result_type: "hostStatus".into(),
-                            value: json!({"instanceId": instance_id.clone(), "pid": pid}),
-                        },
-                    )
-                } else {
-                    assert_eq!(request.command, "host.info");
-                    ControlResponse::failure(
-                        request.request_id,
-                        Some(0),
-                        ProtocolError::new(ErrorCode::HostUnavailable, "Host info is unavailable"),
-                    )
-                };
-                riffra_control::transport::write_frame(&mut *stream, &response)
-                    .expect("control response");
+    impl FakeHost {
+        fn start(data_root: &Path, pid: u32) -> Self {
+            let descriptor = EndpointDescriptor::for_data_root(data_root, new_instance_id(), pid);
+            publish_endpoint(data_root, &descriptor).expect("fake Host endpoint should publish");
+            let listener = transport::LocalControlListener::bind(descriptor.endpoint())
+                .expect("fake Host listener should bind");
+            let stop = Arc::new(AtomicBool::new(false));
+            let shutdown_requests = Arc::new(AtomicUsize::new(0));
+            let bootstrap = test_bootstrap(data_root);
+            let thread = {
+                let descriptor = descriptor.clone();
+                let stop = Arc::clone(&stop);
+                let shutdown_requests = Arc::clone(&shutdown_requests);
+                thread::Builder::new()
+                    .name("riffra-desktop-fake-host".into())
+                    .spawn(move || {
+                        let mut listener = listener;
+                        while !stop.load(Ordering::Acquire) {
+                            match listener.accept() {
+                                Ok(stream) => {
+                                    let descriptor = descriptor.clone();
+                                    let bootstrap = bootstrap.clone();
+                                    let stop = Arc::clone(&stop);
+                                    let shutdown_requests = Arc::clone(&shutdown_requests);
+                                    let _ = thread::Builder::new()
+                                        .name("riffra-desktop-fake-host-client".into())
+                                        .spawn(move || {
+                                            serve_fake_connection(
+                                                stream,
+                                                &descriptor,
+                                                &bootstrap,
+                                                &stop,
+                                                &shutdown_requests,
+                                            );
+                                        });
+                                }
+                                Err(error) => {
+                                    if stop.load(Ordering::Acquire) {
+                                        break;
+                                    }
+                                    tracing::debug!(%error, "fake Host accept failed");
+                                }
+                            }
+                        }
+                    })
+                    .expect("fake Host listener thread should start")
+            };
+            Self {
+                descriptor,
+                stop,
+                shutdown_requests,
+                thread: Some(thread),
             }
-        })
+        }
+
+        fn endpoint(&self) -> &LocalControlEndpoint {
+            self.descriptor.endpoint()
+        }
     }
 
-    fn host_status_ok(root: &Path) -> bool {
-        LocalHostClient::connect_data_root(root)
-            .and_then(|client| {
-                client.request(&ControlRequest::new(
-                    format!("status-{}", new_instance_id()),
-                    RequestOrigin::Person,
-                    "host.status",
-                    json!({}),
-                ))
-            })
-            .map(|response| response.ok)
-            .unwrap_or(false)
+    impl Drop for FakeHost {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            let _ = transport::connect(self.endpoint());
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
     }
 
-    fn add_track(name: &str) -> ControlCommand {
-        riffra_api::CanonicalCommand::TrackAdd(riffra_api::params::TrackAddParams {
-            name: name.into(),
-            kind: riffra_core::TrackKind::Instrument,
-        })
-        .into()
+    fn serve_fake_connection(
+        mut stream: Box<dyn transport::ReadWrite>,
+        descriptor: &EndpointDescriptor,
+        bootstrap: &HostBootstrap,
+        stop: &AtomicBool,
+        shutdown_requests: &AtomicUsize,
+    ) {
+        let hello: HelloRequest = match transport::read_frame(&mut *stream) {
+            Ok(hello) => hello,
+            Err(_) => return,
+        };
+        if transport::write_frame(
+            &mut *stream,
+            &HelloResponse::new(&descriptor.instance_id, descriptor.pid),
+        )
+        .is_err()
+        {
+            return;
+        }
+        match hello.role {
+            riffra_control::ConnectionRole::Command => {
+                while !stop.load(Ordering::Acquire) {
+                    match stream.wait_readable(Duration::from_millis(50)) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(_) => return,
+                    }
+                    let request: ControlRequest = match transport::read_frame(&mut *stream) {
+                        Ok(request) => request,
+                        Err(_) => return,
+                    };
+                    let response = match request.command.as_str() {
+                        "host.status" => ControlResponse::success(
+                            request.request_id,
+                            0,
+                            CommandResult::from(ControlOutput::HostStatus(HostStatus {
+                                instance_id: descriptor.instance_id.clone(),
+                                pid: descriptor.pid,
+                                safe_mode: true,
+                                data_root: bootstrap.data_root.to_string_lossy().into_owned(),
+                                runtime_generation: 1,
+                            })),
+                        ),
+                        "host.bootstrap" => ControlResponse::success(
+                            request.request_id,
+                            0,
+                            CommandResult::from(ControlOutput::HostBootstrap(Box::new(
+                                bootstrap.clone(),
+                            ))),
+                        ),
+                        "host.shutdown" => {
+                            shutdown_requests.fetch_add(1, Ordering::AcqRel);
+                            ControlResponse::success(
+                                request.request_id,
+                                0,
+                                CommandResult::from(ControlOutput::Ok(())),
+                            )
+                        }
+                        _ => ControlResponse::failure(
+                            request.request_id,
+                            Some(0),
+                            ProtocolError::new(ErrorCode::InvalidRequest, "unknown fake command"),
+                        ),
+                    };
+                    if transport::write_frame(&mut *stream, &response).is_err() {
+                        return;
+                    }
+                }
+            }
+            riffra_control::ConnectionRole::Events => {
+                while !stop.load(Ordering::Acquire) {
+                    match stream.wait_readable(Duration::from_millis(50)) {
+                        Ok(true) | Err(_) => return,
+                        Ok(false) => {}
+                    }
+                }
+            }
+        }
     }
 
-    fn cleanup(paths: &[PathBuf]) {
-        for path in paths {
-            let _ = std::fs::remove_dir_all(path);
+    fn settings(data_root: PathBuf) -> DesktopHostSettings {
+        DesktopHostSettings {
+            built_in_instruments_root: data_root.clone(),
+            showcase_resources_root: data_root.clone(),
+            data_root,
+            safe_mode: true,
+            riffra_binary: PathBuf::from("missing-riffra"),
+            engine_binary: PathBuf::from("missing-engine"),
         }
     }
 
     #[test]
-    fn unknown_command_at_desktop_boundary_reports_command_path() {
+    fn desktop_attaches_to_a_running_host_and_keeps_it_alive_on_exit() {
         // Arrange
-        let command = ControlCommand::decode("missing.command", json!({}));
+        let data_root = temp_root("attach");
+        std::fs::create_dir_all(&data_root).unwrap();
+        let registry_root = temp_root("attach-registry");
+        let pid = std::process::id();
+        let host = FakeHost::start(&data_root, pid);
+        let outlet = Arc::new(RecordedOutlet::default());
 
         // Act
-        let error = command.map_err(NativeCommandError::from).unwrap_err();
+        let manager = HostConnectionManager::start(
+            Arc::clone(&outlet) as Arc<dyn ConnectionEventOutlet>,
+            settings(data_root.clone()),
+            LocalHostRegistry::at(&registry_root),
+        )
+        .unwrap();
+        let connected = manager.state();
+        let bootstrap = manager.desktop_bootstrap().unwrap();
+        let status = manager
+            .dispatch(ControlCommand::from(RuntimeCommand::HostStatus(
+                EmptyParams::default(),
+            )))
+            .unwrap();
+        manager.shutdown();
 
         // Assert
-        assert_eq!(error.code, "invalidRequest");
-        assert_eq!(error.details.unwrap()["path"], "/command");
-    }
-
-    #[test]
-    fn switches_between_embedded_and_attached_hosts_transactionally() {
-        let (manager, outlet) = test_manager("cycle");
-        let host_a = standalone_host("cycle-a");
-        let host_b = standalone_host("cycle-b");
-        register_host(&manager, &host_a);
-        register_host(&manager, &host_b);
-        let embedded_root = manager.settings.data_root.clone();
-
-        let initial = manager.state();
-        assert_eq!(initial.mode, HostConnectionMode::Embedded);
-
-        let to_a = manager
-            .switch(HostTarget::Registration {
-                instance_id: host_a.identity().instance_id.clone(),
-            })
-            .unwrap();
-        assert_eq!(to_a.state.mode, HostConnectionMode::Attached);
-        assert_eq!(to_a.state.generation, 2);
-        assert_eq!(
-            to_a.state.instance_id.as_deref(),
-            Some(host_a.identity().instance_id.as_str())
-        );
-        assert_eq!(
-            to_a.state.data_root.as_deref(),
-            Some(host_a.data_root().to_string_lossy().as_ref())
-        );
-        // The WebView learned about the new generation together with the
-        // attached Host's own canonical sequence.
+        assert_eq!(connected.mode, HostConnectionMode::Attached);
+        assert_eq!(connected.pid, Some(pid));
+        assert_eq!(bootstrap.canonical.sequence, 0);
+        assert!(matches!(status, ControlOutput::HostStatus(_)));
+        assert_eq!(manager.state().mode, HostConnectionMode::Disconnected);
+        assert_eq!(host.shutdown_requests.load(Ordering::Acquire), 0);
         assert!(outlet.events().iter().any(|event| matches!(
             event,
             RecordedEvent::ConnectionChanged {
-                generation: 2,
+                generation: 1,
                 canonical_sequence: 0
             }
         )));
-        manager.dispatch(add_track("Routed to A")).unwrap();
-
-        let to_b = manager
-            .switch(HostTarget::Registration {
-                instance_id: host_b.identity().instance_id.clone(),
-            })
-            .unwrap();
-        assert_eq!(to_b.state.generation, 3);
-        assert_eq!(
-            to_b.state.instance_id.as_deref(),
-            Some(host_b.identity().instance_id.as_str())
-        );
-
-        // The Host switched away from keeps running its own process lifetime.
-        assert!(host_status_ok(host_a.data_root()));
-
-        let back = manager.switch(HostTarget::Embedded).unwrap();
-        assert_eq!(back.state.mode, HostConnectionMode::Embedded);
-        assert_eq!(back.state.generation, 4);
-        assert_eq!(
-            back.state.data_root.as_deref(),
-            Some(embedded_root.to_string_lossy().as_ref())
-        );
-
-        manager.shutdown();
-        host_a.shutdown();
-        host_b.shutdown();
-        cleanup(&[
-            embedded_root,
-            host_a.data_root().to_path_buf(),
-            host_b.data_root().to_path_buf(),
-            manager.registry.root().to_path_buf(),
-        ]);
-    }
-
-    #[test]
-    fn failed_preparation_and_activation_keep_the_current_host_and_events() {
-        let (manager, outlet) = test_manager("failed");
-        let before = manager.state();
-        assert_eq!(before.mode, HostConnectionMode::Embedded);
-
-        let error = manager
-            .switch(HostTarget::Registration {
-                instance_id: "missing-instance".into(),
-            })
-            .unwrap_err();
-
-        assert!(error.contains("missing-instance"));
-        let after = manager.state();
-        assert_eq!(after.mode, before.mode);
-        assert_eq!(after.instance_id, before.instance_id);
-        assert_eq!(after.generation, before.generation);
-
-        let host = standalone_host("failed-activation");
-        let generation = manager.allocate_generation();
-        let prepared = manager
-            .prepare_attached_data_root(host.data_root(), generation)
-            .unwrap();
-        *prepared.reader_error.as_ref().unwrap().lock().unwrap() = Some("reader closed".into());
-        let error = match manager.install_prepared(prepared) {
-            Err(error) => error,
-            Ok(_) => panic!("a failed reader must not become active"),
-        };
-        assert!(error.contains("reader closed"));
-        assert_eq!(manager.state().instance_id, before.instance_id);
-        assert_eq!(manager.state().generation, before.generation);
-        assert!(host_status_ok(host.data_root()));
-        manager.dispatch(add_track("Still active")).unwrap();
-        manager.router.receive(
-            before.generation,
-            HostEventFrame::new("transport-status", json!({"position":"active"})),
-        );
-        manager.router.receive(
-            generation,
-            HostEventFrame::new("transport-status", json!({"position":"discarded"})),
-        );
-        let events = outlet.events();
-        let positions = events
-            .iter()
-            .filter_map(|event| match event {
-                RecordedEvent::Frame { payload } => payload["position"].as_str(),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(positions, ["active"]);
-        host.shutdown();
-        cleanup(&[host.data_root().to_path_buf()]);
-
-        manager.shutdown();
-        cleanup(&[
-            manager.settings.data_root.clone(),
-            manager.registry.root().to_path_buf(),
-        ]);
-    }
-
-    #[test]
-    fn a_failed_host_info_request_does_not_hide_other_hosts() {
-        let (manager, _outlet) = test_manager("partial-list");
-        let host_a = standalone_host("partial-list-a");
-        register_host(&manager, &host_a);
-
-        let fake_instance_id = new_instance_id();
-        let fake_descriptor = EndpointDescriptor::new(fake_instance_id.clone(), std::process::id());
-        let fake_server = info_failing_host_server(fake_descriptor.clone());
-        let fake_root = temp_root("partial-list-b");
-        manager
-            .registry
-            .register(&LocalHostRegistration::from_descriptor(
-                &fake_root,
-                &fake_descriptor,
-                now_ms().saturating_add(1),
+        let client = LocalHostClient::connect_data_root(&data_root).unwrap();
+        let response = client
+            .request(&ControlRequest::new(
+                "still-alive",
+                RequestOrigin::Person,
+                "host.status",
+                json!({}),
             ))
-            .expect("the failing Host should be registered");
-
-        let hosts = manager
-            .list_local_hosts()
-            .expect("one Host info failure should not fail discovery");
-
-        assert_eq!(hosts.len(), 1);
-        assert_eq!(hosts[0].instance_id, host_a.identity().instance_id);
-
-        fake_server
-            .join()
-            .expect("the fake Host server should stop");
-        manager.shutdown();
-        host_a.shutdown();
-        cleanup(&[
-            manager.settings.data_root.clone(),
-            host_a.data_root().to_path_buf(),
-            fake_root,
-            manager.registry.root().to_path_buf(),
-        ]);
-    }
-
-    #[test]
-    fn stale_generation_events_never_reach_the_frontend() {
-        let (manager, outlet) = test_manager("stale-events");
-        let host = standalone_host("stale-events-host");
-        register_host(&manager, &host);
-
-        let switched = manager
-            .switch(HostTarget::Registration {
-                instance_id: host.identity().instance_id.clone(),
-            })
-            .unwrap();
-        let active_generation = switched.state.generation;
-
-        manager.router.receive(
-            active_generation - 1,
-            HostEventFrame::new("transport-status", json!({ "position": "stale" })),
-        );
-        manager.router.receive(
-            active_generation + 1,
-            HostEventFrame::new("transport-status", json!({ "position": "future" })),
-        );
-        manager.router.receive(
-            active_generation,
-            HostEventFrame::new("transport-status", json!({ "position": "current" })),
-        );
-
-        let recorded = outlet.events();
-        let positions: Vec<&str> = recorded
-            .iter()
-            .filter_map(|event| match event {
-                RecordedEvent::Frame { payload } => payload["position"].as_str(),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(positions, vec!["current"]);
-
-        manager.shutdown();
-        host.shutdown();
-        cleanup(&[
-            manager.settings.data_root.clone(),
-            host.data_root().to_path_buf(),
-            manager.registry.root().to_path_buf(),
-        ]);
-    }
-
-    #[test]
-    fn external_project_activation_rebinds_desktop_commands_to_the_new_project() {
-        // Arrange
-        let (manager, _outlet) = test_manager("external-activation");
-        let root = manager.settings.data_root.clone();
-        let generation = manager.state().generation;
-        let initial_project_id = manager.router.active_project().unwrap();
-        let external = LocalHostClient::connect_data_root(&root).unwrap();
-
-        // Act: another client of the embedded Host switches the Project.
-        let created = external
-            .request(
-                &ControlRequest::new(
-                    "external-project-create",
-                    RequestOrigin::Agent,
-                    "project.create",
-                    json!({"name": "From CLI"}),
-                )
-                .with_expected_project_id(initial_project_id.clone()),
-            )
-            .unwrap();
-        assert!(created.ok, "{:?}", created.error);
-        let active_project_id = manager.router.active_project().unwrap();
-
-        // Assert
-        assert_ne!(active_project_id, initial_project_id);
-        manager
-            .dispatch(add_track("After external switch"))
-            .unwrap();
-
-        // A Host this Desktop already left cannot rebind later commands.
-        manager.router.receive(
-            generation - 1,
-            HostEventFrame::new(
-                "project-activated",
-                json!({"projectState": {"activeProjectId": initial_project_id}}),
-            ),
-        );
-        assert_eq!(manager.router.active_project().unwrap(), active_project_id);
-
-        manager.shutdown();
-        cleanup(&[root, manager.registry.root().to_path_buf()]);
-    }
-
-    #[test]
-    fn a_lower_target_sequence_is_adopted_after_a_switch() {
-        let (manager, _outlet) = test_manager("sequence");
-        manager
-            .dispatch(add_track("Raises the embedded sequence"))
-            .unwrap();
-        manager
-            .dispatch(add_track("Raises the embedded sequence"))
-            .unwrap();
-        let embedded_sequence = manager.desktop_bootstrap().unwrap().canonical.sequence;
-        assert_eq!(embedded_sequence, 2);
-        let host = standalone_host("sequence-host");
-        register_host(&manager, &host);
-
-        let switched = manager
-            .switch(HostTarget::Registration {
-                instance_id: host.identity().instance_id.clone(),
-            })
-            .unwrap();
-
-        assert_eq!(switched.state.mode, HostConnectionMode::Attached);
-        assert!(switched.bootstrap.canonical.sequence < embedded_sequence);
-        let response = LocalHostClient::connect_data_root(host.data_root())
-            .unwrap()
-            .request(
-                &add_track("After the switch")
-                    .into_request("lower-sequence-mutation", RequestOrigin::Person)
-                    .with_expected_project_id(switched.bootstrap.project_state.active_project_id),
-            )
             .unwrap();
         assert!(response.ok);
-        assert_eq!(
-            response.sequence,
-            Some(switched.bootstrap.canonical.sequence + 1)
-        );
-
-        manager.shutdown();
-        host.shutdown();
-        cleanup(&[
-            manager.settings.data_root.clone(),
-            host.data_root().to_path_buf(),
-            manager.registry.root().to_path_buf(),
-        ]);
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+        let _ = std::fs::remove_dir_all(registry_root);
     }
 
     #[test]
-    fn an_external_host_death_moves_the_desktop_to_disconnected() {
-        let (manager, outlet) = test_manager("disconnect");
-        let host = standalone_host("disconnect-host");
-        register_host(&manager, &host);
-        manager
-            .switch(HostTarget::Registration {
-                instance_id: host.identity().instance_id.clone(),
-            })
-            .unwrap();
+    fn a_host_event_disconnect_moves_the_desktop_to_disconnected() {
+        // Arrange
+        let data_root = temp_root("disconnect");
+        std::fs::create_dir_all(&data_root).unwrap();
+        let registry_root = temp_root("disconnect-registry");
+        let host = FakeHost::start(&data_root, std::process::id());
+        let outlet = Arc::new(RecordedOutlet::default());
+        let manager = HostConnectionManager::start(
+            Arc::clone(&outlet) as Arc<dyn ConnectionEventOutlet>,
+            settings(data_root.clone()),
+            LocalHostRegistry::at(&registry_root),
+        )
+        .unwrap();
 
-        host.shutdown();
-
+        // Act
+        drop(host);
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            let state = manager.state();
-            let invalidated = outlet.events().iter().any(|event| {
-                matches!(
-                    event,
-                    RecordedEvent::Invalidated { generation } if *generation == state.generation
-                )
-            });
-            if state.mode == HostConnectionMode::Disconnected && invalidated {
-                assert_eq!(
-                    state.instance_id.as_deref(),
-                    Some(host.identity().instance_id.as_str())
-                );
-                assert_eq!(
-                    state.data_root.as_deref(),
-                    Some(host.data_root().to_string_lossy().as_ref())
-                );
-                assert!(state.reason.is_some());
+            if manager.state().mode == HostConnectionMode::Disconnected {
                 break;
             }
             assert!(
                 Instant::now() < deadline,
-                "the Desktop did not observe the Host death in time"
+                "Desktop did not observe Host removal"
             );
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(25));
         }
 
+        // Assert
+        let state = manager.state();
+        assert_eq!(state.pid, Some(std::process::id()));
+        assert!(state.reason.is_some());
+        assert!(outlet.events().iter().any(|event| matches!(
+            event,
+            RecordedEvent::Invalidated { generation } if *generation == state.generation
+        )));
         manager.shutdown();
-        cleanup(&[
-            manager.settings.data_root.clone(),
-            host.data_root().to_path_buf(),
-            manager.registry.root().to_path_buf(),
-        ]);
+        let _ = std::fs::remove_dir_all(data_root);
+        let _ = std::fs::remove_dir_all(registry_root);
     }
 
     #[test]
-    fn an_attached_desktop_shutdown_keeps_the_external_host_alive() {
-        let (manager, _outlet) = test_manager("attached-exit");
-        let host = standalone_host("attached-exit-host");
-        register_host(&manager, &host);
-        manager
-            .switch(HostTarget::Registration {
-                instance_id: host.identity().instance_id.clone(),
-            })
+    fn shutdown_connection_requires_the_owned_host_pid() {
+        // Arrange
+        let data_root = temp_root("owned-pid");
+        std::fs::create_dir_all(&data_root).unwrap();
+        let pid = std::process::id();
+        let host = FakeHost::start(&data_root, pid);
+
+        // Act / Assert
+        assert!(connect_owned_host_endpoint(&data_root, pid).is_some());
+        assert!(connect_owned_host_endpoint(&data_root, pid.wrapping_add(1)).is_none());
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn update_preflight_rejects_external_hosts_from_the_install_directory() {
+        // Arrange
+        let registry_root = temp_root("update-registry");
+        let registry = LocalHostRegistry::at(&registry_root);
+        let pid = std::process::id();
+        let descriptor = EndpointDescriptor::new("external-instance", pid);
+        registry
+            .register(&LocalHostRegistration::from_descriptor(
+                &registry_root,
+                &descriptor,
+                riffra_core::now_ms(),
+            ))
             .unwrap();
+        let install_directory = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
 
-        manager.shutdown();
+        // Act
+        let external = reject_external_install_hosts(&registry, None, &install_directory);
+        let managed = reject_external_install_hosts(&registry, Some(pid), &install_directory);
 
-        assert_eq!(manager.state().mode, HostConnectionMode::Disconnected);
-        assert!(host_status_ok(host.data_root()));
-        host.shutdown();
-        cleanup(&[
-            manager.settings.data_root.clone(),
-            host.data_root().to_path_buf(),
-            manager.registry.root().to_path_buf(),
-        ]);
-    }
-
-    #[test]
-    fn an_embedded_desktop_shutdown_stops_the_embedded_host_orderly() {
-        let (manager, _outlet) = test_manager("embedded-exit");
-        let root = manager.settings.data_root.clone();
-
-        manager.shutdown();
-
-        assert_eq!(manager.state().mode, HostConnectionMode::Disconnected);
-        assert!(!riffra_control::endpoint_path(&root).exists());
-        // The Data Root lease is released, so another Host can open the root.
-        let reopened = DawHost::open(
-            HostConfig {
-                data_root: root.clone(),
-                showcase_resources_root: root.clone(),
-                built_in_instruments_root: root.clone(),
-                safe_mode: true,
-                binaries: offline_binaries(&root),
-            },
-            Arc::new(NoopHostEventSink),
-        )
-        .expect("the embedded Data Root should be reusable after shutdown");
-        reopened.shutdown();
-        cleanup(&[root, manager.registry.root().to_path_buf()]);
-    }
-
-    #[test]
-    fn an_active_recording_rejects_the_switch() {
-        assert_eq!(
-            ensure_no_active_recording(true).unwrap_err(),
-            "Stop recording before switching Hosts."
-        );
-        assert!(ensure_no_active_recording(false).is_ok());
-    }
-
-    #[test]
-    fn an_idle_embedded_host_passes_the_recording_check() {
-        let (manager, _outlet) = test_manager("idle-recording");
-
-        assert!(!manager.current_recording_active().unwrap());
-
-        manager.shutdown();
-        cleanup(&[
-            manager.settings.data_root.clone(),
-            manager.registry.root().to_path_buf(),
-        ]);
+        // Assert
+        let error = external.unwrap_err();
+        assert!(error.contains("external-instance"));
+        assert!(error.contains("host shutdown"));
+        assert!(managed.is_ok());
+        let _ = std::fs::remove_dir_all(registry_root);
     }
 }

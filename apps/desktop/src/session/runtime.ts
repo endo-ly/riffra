@@ -89,7 +89,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
     if (
       current.project.boot &&
       current.host.connection.mode !== 'disconnected' &&
-      !current.host.switching &&
+      !current.host.reconnecting &&
       initialLoadTimer === null &&
       current.runtime.canBeginInitialLoad()
     ) {
@@ -99,7 +99,7 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
         if (
           !state.project.boot ||
           state.host.connection.mode === 'disconnected' ||
-          state.host.switching ||
+          state.host.reconnecting ||
           !state.runtime.beginInitialLoad()
         )
           return;

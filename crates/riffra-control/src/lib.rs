@@ -7,6 +7,7 @@
 mod client;
 mod endpoint;
 mod local_files;
+mod process;
 mod protocol;
 mod registry;
 pub mod transport;
@@ -19,6 +20,7 @@ pub use endpoint::{
     EndpointDescriptor, HostIdentity, LocalControlEndpoint, endpoint_path, publish_endpoint,
     read_endpoint, remove_endpoint_if_matches,
 };
+pub use process::process_is_alive;
 pub use protocol::{
     CommandResult, ConnectionRole, ControlRequest, ControlResponse, ErrorCode, HelloRequest,
     HelloResponse, HostEventFrame, ProtocolError, RequestOrigin, RequestTimeoutProfile,

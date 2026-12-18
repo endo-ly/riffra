@@ -1,9 +1,4 @@
-import type {
-  BootstrapState,
-  HostConnectionState,
-  HostTarget,
-  LocalHostInfo,
-} from '@/model/generated';
+import type { BootstrapState, HostConnectionState } from '@/model/generated';
 import type {
   HostConnectionApi,
   HostConnectionBootstrap,
@@ -13,13 +8,10 @@ import { errorText } from '@/shared/errors';
 
 export interface HostSlice {
   connection: HostConnectionState;
-  hosts: LocalHostInfo[];
-  switching: boolean;
+  reconnecting: boolean;
   error: string | null;
   bootstrapSupplied: boolean;
   refresh(): Promise<HostConnectionState | null>;
-  refreshHosts(): Promise<void>;
-  switchHost(target: HostTarget): Promise<HostConnectionBootstrap | null>;
   reconnect(): Promise<HostConnectionBootstrap | null>;
   adoptConnection(state: HostConnectionState): void;
   acceptEvent(event: HostConnectionChangedEvent): void;
@@ -27,17 +19,14 @@ export interface HostSlice {
 }
 
 export function createHostSlice(
-  api: Pick<
-    HostConnectionApi,
-    'getHostConnectionState' | 'listLocalHosts' | 'switchHost' | 'reconnectHost'
-  >,
+  api: Pick<HostConnectionApi, 'getHostConnectionState' | 'reconnectHost'>,
   get: () => HostSlice,
   update: (patch: Partial<HostSlice>) => void,
   resetSession: () => void,
   acceptBootstrap: (state: BootstrapState) => void,
 ): HostSlice {
   let refreshSerial = 0;
-  let switchSerial = 0;
+  let reconnectSerial = 0;
   const adopt = (state: HostConnectionState) => {
     if (state.generation < get().connection.generation) return false;
     if (state.generation !== get().connection.generation) resetSession();
@@ -46,21 +35,6 @@ export function createHostSlice(
   };
   const adoptConnection = (state: HostConnectionState) => {
     adopt(state);
-  };
-  const changeConnection = async (operation: () => Promise<HostConnectionBootstrap>) => {
-    const serial = ++switchSerial;
-    ++refreshSerial;
-    update({ switching: true, error: null });
-    try {
-      const result = await operation();
-      if (serial === switchSerial && adopt(result.state)) acceptBootstrap(result.bootstrap);
-      return result;
-    } catch (error) {
-      if (serial === switchSerial) update({ error: errorText(error) });
-      return null;
-    } finally {
-      if (serial === switchSerial) update({ switching: false });
-    }
   };
   return {
     connection: {
@@ -71,8 +45,7 @@ export function createHostSlice(
       pid: null,
       reason: 'Host connection is being established',
     },
-    hosts: [],
-    switching: false,
+    reconnecting: false,
     error: null,
     bootstrapSupplied: false,
     adoptConnection,
@@ -82,7 +55,6 @@ export function createHostSlice(
       if (adopt(state) && event.bootstrap) acceptBootstrap(event.bootstrap);
       if (event.bootstrap) update({ bootstrapSupplied: false });
       update({ error: state.mode === 'disconnected' ? state.reason : null });
-      void get().refreshHosts();
     },
     setError: (error) => update({ error }),
     async refresh() {
@@ -91,24 +63,27 @@ export function createHostSlice(
         const next = await api.getHostConnectionState();
         if (serial !== refreshSerial) return next;
         adoptConnection(next);
-        const hosts = await api.listLocalHosts();
-        if (serial === refreshSerial) update({ hosts, error: null });
+        update({ error: null });
         return next;
       } catch (error) {
         if (serial === refreshSerial) update({ error: errorText(error) });
         return null;
       }
     },
-    async refreshHosts() {
-      const serial = ++refreshSerial;
+    async reconnect() {
+      const serial = ++reconnectSerial;
+      ++refreshSerial;
+      update({ reconnecting: true, error: null });
       try {
-        const hosts = await api.listLocalHosts();
-        if (serial === refreshSerial) update({ hosts });
+        const result = await api.reconnectHost();
+        if (serial === reconnectSerial && adopt(result.state)) acceptBootstrap(result.bootstrap);
+        return result;
       } catch (error) {
-        if (serial === refreshSerial) update({ error: errorText(error) });
+        if (serial === reconnectSerial) update({ error: errorText(error) });
+        return null;
+      } finally {
+        if (serial === reconnectSerial) update({ reconnecting: false });
       }
     },
-    switchHost: (target) => changeConnection(() => api.switchHost(target)),
-    reconnect: () => changeConnection(() => api.reconnectHost()),
   };
 }

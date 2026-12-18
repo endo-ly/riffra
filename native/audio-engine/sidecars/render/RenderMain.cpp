@@ -5,6 +5,7 @@
 #include <string>
 #include <thread>
 
+#include "EngineModes.h"
 #include "contract/ContractReader.h"
 #include "contract/ExecutionGraphDecoder.h"
 #include "contract/SidecarMessages.h"
@@ -26,9 +27,12 @@ int reject(const juce::String& kind, const juce::String& message) {
     return 1;
 }
 
-int runRenderWorker(const juce::StringArray& arguments) {
-    riffra::ignoreBrokenPipeSignal();
-    if (!riffra::isolateProtocolChannel())
+}  // namespace
+
+namespace riffra {
+
+int runRenderMode(const juce::StringArray& arguments, const bool protocolIsolated) {
+    if (!protocolIsolated)
         return reject("renderRejected",
                       "Could not isolate the protocol channel on standard output.");
     auto options = arguments;
@@ -89,18 +93,4 @@ int runRenderWorker(const juce::StringArray& arguments) {
     return 0;
 }
 
-}  // namespace
-
-#if JUCE_WINDOWS
-int wmain(int argc, wchar_t* argv[]) {
-    juce::StringArray arguments;
-    for (int index = 0; index < argc; ++index) arguments.add(argv[index]);
-    return runRenderWorker(arguments);
-}
-#else
-int main(int argc, char* argv[]) {
-    juce::StringArray arguments;
-    for (int index = 0; index < argc; ++index) arguments.add(juce::String::fromUTF8(argv[index]));
-    return runRenderWorker(arguments);
-}
-#endif
+}  // namespace riffra

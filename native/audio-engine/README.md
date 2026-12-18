@@ -1,6 +1,6 @@
 # Riffra オーディオエンジン
 
-リアルタイム音声を担当する C++ / JUCE 製のサイドカー群。Tauri プロセスと Rust Host は音声コールバックやサードパーティのプラグインコードを直接実行せず、すべての発音・録音・監視はこのエンジンに委ねる。Rust 側は JSON Lines で命令を送り、状態とメーターを受け取る。
+リアルタイム音声・オフラインレンダリング・VST3 スキャンを担当する C++ / JUCE 製の実行ファイル。Tauri プロセスと Rust Host は音声コールバックやサードパーティのプラグインコードを直接実行せず、すべての発音・録音・監視はこのエンジンに委ねる。Rust 側は JSON Lines で命令を送り、状態とメーターを受け取る。
 
 - 言語・基盤: C++20、JUCE 9、CMake
 - 内蔵音源: Sonalloy C API（`CMakeLists.txt` の既定バージョンに追従）とビルトインリソースバンドル
@@ -10,26 +10,27 @@
 
 ## 実行形態
 
-3 つの音声サイドカー、Sonalloy CLI、2 つの静的ライブラリから構成される。
+単一の `riffra-engine` 実行ファイル、Sonalloy CLI、2 つの静的ライブラリから構成される。`riffra-engine` は先頭引数でモードを選ぶ。
 
-| 成果物               | 種別           | 役割                                                                                                                                               |
-| -------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `riffra-audio`       | サイドカー     | リアルタイム音声の本体。デバイスを開き、タイムライングラフを再生し、録音・プレビュー・MIDI を扱う                                                  |
-| `riffra-plugin-scan` | サイドカー     | VST3 の列挙と読み込み検証。スキャン結果を型タグ付き JSON Lines で返す                                                                              |
-| `riffra-render`      | サイドカー     | オフライン書き出し専用ワーカー。stdin の 1 行要求から WAV を生成する                                                                               |
-| `sonalloy`           | CLI            | Instrument の作成・検証・Inspect・Render・Auditionを提供する同梱コマンド                                                                           |
-| `riffra-engine-core` | 静的ライブラリ | デバイス非依存の再生基盤（タイムライン、プラグイン、楽器、録音、プレビュー、レンダー）。`riffra-render` と `riffra-serve-core`、テストで共有する   |
-| `riffra-serve-core`  | 静的ライブラリ | デバイス接続側の基盤（パイプライン、デバイス制御、命令配送、ライフサイクル実行器）。`riffra-engine-core` の上に積み、`riffra-audio` とテストが使う |
-
-`riffra-audio` の起動モードは 3 つある。
+| 成果物               | 種別           | 役割                                                                                                                                                |
+| -------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `riffra-engine`      | 実行ファイル   | モードに応じてリアルタイム音声、オフラインレンダリング、デバイスプローブ、VST3 スキャンを担う                                                       |
+| `sonalloy`           | CLI            | Instrument の作成・検証・Inspect・Render・Auditionを提供する同梱コマンド                                                                            |
+| `riffra-engine-core` | 静的ライブラリ | デバイス非依存の再生基盤（タイムライン、プラグイン、楽器、録音、プレビュー、レンダー）。`riffra-serve-core` とテストで共有する                      |
+| `riffra-serve-core`  | 静的ライブラリ | デバイス接続側の基盤（パイプライン、デバイス制御、命令配送、ライフサイクル実行器）。`riffra-engine-core` の上に積み、`riffra-engine` とテストが使う |
 
 | 起動引数                                                                                                                                                                            | 動作                                                                                                                                                                                                                       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--serve [--parent-pid ...] [--audio-driver ...] [--input-device ...] [--input-channel ...] [--output-device ...] [--sample-rate ...] [--buffer-size ...] [--crash-breadcrumb ...]` | 指定デバイスを `EngineTransition` ミュート状態で開き、stdin から JSON コマンドを 1 行ずつ受け付ける常用モード。`--crash-breadcrumb` を渡すと、プラグインの読み込み・状態復元・処理の境界を固定長の共有マッピングへ記録する |
 | `--probe`                                                                                                                                                                           | 音声ストリームを開かずに、プラットフォームのオーディオドライバとデバイスを列挙して 1 行の JSON で返す。Windows は ASIO / WASAPI、Linux は ALSA                                                                             |
 | `--probe-channels --audio-driver <driver> [--input-device ...] [--output-device ...]`                                                                                               | 指定デバイスのチャンネル構成を返す                                                                                                                                                                                         |
-| `--serve [--parent-pid ...] [--audio-driver ...] [--input-device ...] [--input-channel ...] [--output-device ...] [--sample-rate ...] [--buffer-size ...] [--crash-breadcrumb ...]` | 指定デバイスを `EngineTransition` ミュート状態で開き、stdin から JSON コマンドを 1 行ずつ受け付ける常用モード。`--crash-breadcrumb` を渡すと、プラグインの読み込み・状態復元・処理の境界を固定長の共有マッピングへ記録する |
+| `--render`                                                                                                                                                                          | stdin の 1 行の `renderTimelineOffline` 要求から WAV を書き出し、`offlineRenderComplete` か構造化エラーを 1 行で返す                                                                                                       |
+| `--scan <vst3-path>`                                                                                                                                                                | VST3 バンドルの記述列挙とロード検証を行い、型タグ付き JSON Lines で返す                                                                                                                                                    |
+| `--validate-load <vst3-path>`                                                                                                                                                       | VST3 バンドルの読み込み検証結果を返す                                                                                                                                                                                      |
+| `--probe-sidechain <vst3-path>`                                                                                                                                                     | VST3 のサイドチェーン入力の能力を返す                                                                                                                                                                                      |
+| `--describe-parameters <vst3-path> <request.json>`                                                                                                                                  | VST3 のパラメータ一覧・状態・表示変換を返す                                                                                                                                                                                |
 
-`riffra-render` は起動ごとに 1 件の `renderTimelineOffline` 要求を stdin から読み、WAV を書き出して `offlineRenderComplete` か構造化エラーを 1 行で返す。
+全モードはプロトコルチャネルを JUCE 初期化より先に隔離する。Windows では全モードを `wmain` で起動し、非 ASCII パスを扱う。エディタを開かないモード（`--render`・`--scan`・`--probe` など）は Linux の `DISPLAY` 未設定環境でも動作する。GUI を必須とする VST3 を扱う場合は `xvfb-run` で実行する。
 
 - プラグインの生成と状態適用はメインスレッド（JUCE メッセージスレッド）で行い、書き出しは別スレッドで実行する。一部の VST3 プラグインは準備をメッセージスレッド経由で完了させるため、書き出し中もメインスレッドはメッセージを処理し続ける
 - プラグインは VST3 のオフライン処理モードで準備する
@@ -74,7 +75,7 @@ native/audio-engine/
 ├── .clang-format / tsan.supp
 ├── README.md
 ├── src/          製品コード（下表）
-├── sidecars/     3つのサイドカーの main
+├── sidecars/     riffra-engine の統合エントリとモード別実装
 └── tests/        GTest と、実プラグイン経路の検証
 ```
 
@@ -104,32 +105,34 @@ native/audio-engine/
 
 ### `sidecars/`
 
-| パス                                      | 実行ファイル         | 責務                                                                                      |
-| ----------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------- |
-| `sidecars/audio/AudioMain.cpp`            | `riffra-audio`       | 起動引数（`--probe` / `--probe-channels` / `--serve`）の解釈と、`app/AudioEngine` の起動  |
-| `sidecars/render/RenderMain.cpp`          | `riffra-render`      | stdin の 1 行要求を `OfflineRenderer` に渡し、結果か構造化エラーを 1 行で返す             |
-| `sidecars/plugin-scan/PluginScanMain.cpp` | `riffra-plugin-scan` | VST3 バンドルの記述列挙と、`PluginRack` と同じ読み込み経路による検証（`--validate-load`） |
+| パス                                      | 責務                                                                                     |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `sidecars/EngineMain.cpp`                 | 唯一のエントリポイント。プロトコルチャネルの隔離、引数のモード分岐、`wmain` / `main`     |
+| `sidecars/EngineModes.h`                  | モード関数の共通宣言                                                                     |
+| `sidecars/audio/AudioMain.cpp`            | `--serve` / `--probe` / `--probe-channels` の解釈と `app/AudioEngine` の起動             |
+| `sidecars/render/RenderMain.cpp`          | `--render` の stdin 1 行要求を `OfflineRenderer` に渡し、結果か構造化エラーを 1 行で返す |
+| `sidecars/plugin-scan/PluginScanMain.cpp` | `--scan` / `--validate-load` / `--probe-sidechain` / `--describe-parameters` の実行      |
 
 ### `tests/`
 
 製品構成に対応する GTest 群（`riffra-audio-tests`）と、実プラグイン経路の検証手段を持つ。テストファイルは `tests/<ディレクトリ>/<対象>Test.cpp` とする。
 
-| ディレクトリ         | 内容                                                                                                                                |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/app/`         | 命令振り分け、状態投影、サードパーティ呼び出しの直列実行                                                                            |
-| `tests/automation/`  | オートメーションの評価                                                                                                              |
-| `tests/concurrency/` | 有界キューとフレーム交換                                                                                                            |
-| `tests/contract/`    | 契約の decode / encode とフィクスチャ                                                                                               |
-| `tests/device/`      | デバイス制御、デバイス探索、物理 MIDI 入力                                                                                          |
-| `tests/instruments/` | 内蔵楽器ランタイム（ベンチマーク含む）                                                                                              |
-| `tests/pipeline/`    | 描画パイプラインと安全 DSP、計測                                                                                                    |
-| `tests/plugins/`     | ラック・チェイン・エディタ。実 VST テスト（`RealVstRuntimeTest`）はテスト用 VST3 と `riffra-plugin-scan --validate-load` を併用する |
-| `tests/preview/`     | サンプル試聴、内蔵楽器プレビュー、プラグイン試奏                                                                                    |
-| `tests/protocol/`    | プロトコル出力キューと要求応答                                                                                                      |
-| `tests/recording/`   | 録音セッション                                                                                                                      |
-| `tests/render/`      | オフライン書き出し                                                                                                                  |
-| `tests/support/`     | 複数のディレクトリが使うテスト支援と、テスト用 VST3 のソース                                                                        |
-| `tests/timeline/`    | グラフ・自動化・スナップショット・再生・録音・デバイス・MIDI・ミックス                                                              |
+| ディレクトリ         | 内容                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `tests/app/`         | 命令振り分け、状態投影、サードパーティ呼び出しの直列実行                                                                       |
+| `tests/automation/`  | オートメーションの評価                                                                                                         |
+| `tests/concurrency/` | 有界キューとフレーム交換                                                                                                       |
+| `tests/contract/`    | 契約の decode / encode とフィクスチャ                                                                                          |
+| `tests/device/`      | デバイス制御、デバイス探索、物理 MIDI 入力                                                                                     |
+| `tests/instruments/` | 内蔵楽器ランタイム（ベンチマーク含む）                                                                                         |
+| `tests/pipeline/`    | 描画パイプラインと安全 DSP、計測                                                                                               |
+| `tests/plugins/`     | ラック・チェイン・エディタ。実 VST テスト（`RealVstRuntimeTest`）はテスト用 VST3 と `riffra-engine --validate-load` を併用する |
+| `tests/preview/`     | サンプル試聴、内蔵楽器プレビュー、プラグイン試奏                                                                               |
+| `tests/protocol/`    | プロトコル出力キューと要求応答                                                                                                 |
+| `tests/recording/`   | 録音セッション                                                                                                                 |
+| `tests/render/`      | オフライン書き出し                                                                                                             |
+| `tests/support/`     | 複数のディレクトリが使うテスト支援と、テスト用 VST3 のソース                                                                   |
+| `tests/timeline/`    | グラフ・自動化・スナップショット・再生・録音・デバイス・MIDI・ミックス                                                         |
 
 ## 通信契約
 
@@ -197,7 +200,7 @@ native/audio-engine/
 ./build.sh Debug
 ```
 
-ラッパーは configure、音声サイドカーと Sonalloy CLI の build、CTest、`cmake --install`（Tauri 用とヘッドレス用の配置）までを一括で行う。主な選択肢は次の通り。
+ラッパーは configure、`riffra-engine` と Sonalloy CLI の build、CTest、`cmake --install`（Tauri 用とヘッドレス用の配置）までを一括で行う。主な選択肢は次の通り。
 
 | 構成             | ネイティブ                           | Sonalloy の Cargo プロファイル | ヘッドレス配置先  |
 | ---------------- | ------------------------------------ | ------------------------------ | ----------------- |
@@ -206,7 +209,7 @@ native/audio-engine/
 | `Release`        | 配布用                               | `release`                      | `target/release/` |
 
 - 既定の Visual Studio 生成子は `Visual Studio 17 2022` と `x64`。`-Generator` / `-Architecture` で変更できる
-- `-SidecarsOnly`（`build.sh` は `SIDECARS_ONLY=1`）でテスト用ターゲットを除く音声サイドカーと Sonalloy CLI だけを build する。開発起動の ensure 処理もこの形態を使う
+- `-SidecarsOnly`（`build.sh` は `SIDECARS_ONLY=1`）でテスト用ターゲットを除く `riffra-engine` と Sonalloy CLI だけを build する。開発起動の ensure 処理もこの形態を使う
 - クロスコンパイル時は `-DRIFFRA_TARGET_TRIPLE=<triple>` を CMake に渡す。既定はホストに従う
 - 配置先: Tauri 用は `apps/desktop/src-tauri/binaries/<名前>-<triple>[.exe]`、ヘッドレス用は接尾辞なし複製。`RIFFRA_HEADLESS_BINARIES_DESTINATION` で変更できる
 - ビルトイン音源バンドルも同時に配置される（Tauri 用 `apps/desktop/src-tauri/resources/instruments/builtin/` とヘッドレス用 `riffra-resources/instruments/builtin/`、`RIFFRA_HEADLESS_RESOURCES_DESTINATION` で変更可）。配置先以外のバンドルを使う場合は `RIFFRA_BUILTIN_INSTRUMENTS_ROOT` に `instruments/builtin` の場所を指定する

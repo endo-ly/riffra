@@ -17,9 +17,7 @@ import type {
   RuntimeProjectionStatus,
   PluginEntry,
   HostConnectionState,
-  HostTarget,
   InternalEffectType,
-  LocalHostInfo,
   NativeEffectAddSpec,
   ProjectActivationResult,
   RecordingFinalized,
@@ -582,31 +580,10 @@ class FakeNativeControls {
         return Promise.resolve(this.audio);
       case 'getHostConnectionState':
         return Promise.resolve(this.hostConnectionState);
-      case 'listLocalHosts':
-        return Promise.resolve([] as LocalHostInfo[]);
-      case 'switchHost':
       case 'reconnectHost': {
-        const target =
-          name === 'switchHost' ? (arguments_[0] as HostTarget | undefined) : undefined;
-        const mode: HostConnectionState['mode'] =
-          target?.type === 'embedded'
-            ? 'embedded'
-            : target
-              ? 'attached'
-              : this.hostConnectionState.mode;
-        const dataRoot =
-          target?.type === 'dataRoot' ? target.dataRoot : this.hostConnectionState.dataRoot;
-        const instanceId =
-          target?.type === 'registration'
-            ? target.instanceId
-            : target?.type === 'embedded'
-              ? 'fake-desktop-host'
-              : this.hostConnectionState.instanceId;
         this.hostConnectionState = {
           ...this.hostConnectionState,
-          mode,
-          dataRoot,
-          instanceId,
+          mode: 'attached',
           generation: this.hostConnectionState.generation + 1,
           reason: null,
         };
@@ -1189,7 +1166,7 @@ function mergeBootstrap(overrides: Partial<BootstrapState> = {}): BootstrapState
     vst3Root: 'C:\\Program Files\\Common Files\\VST3',
     scoreSync: { state: 'unlinked' },
     hostConnection: {
-      mode: 'embedded',
+      mode: 'attached',
       generation: 1,
       dataRoot: 'C:\\Riffra',
       instanceId: 'fake-desktop-host',

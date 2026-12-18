@@ -1078,13 +1078,20 @@ mod tests {
         let mut work = WorkState::for_song(&dropped);
         work.track_mut(&tid("track:dropped")).muted = true;
         project.write_work(&work).unwrap();
+        project
+            .write_history(&HistoryIndex {
+                entries: entries.to_vec(),
+                cursor: 1,
+                score_base: None,
+                next_number: 3,
+            })
+            .unwrap();
         let live_index = HistoryIndex {
             entries: vec![entries[0].clone()],
             cursor: 0,
             score_base: None,
             next_number: 3,
         };
-        project.write_history(&live_index).unwrap();
         let work_before = fs::read(directory.join("work.json")).unwrap();
         let revisions = directory.join("revisions");
         let blobs = directory.join("blobs");

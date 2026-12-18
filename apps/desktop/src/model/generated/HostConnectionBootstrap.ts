@@ -3,6 +3,6 @@ import type { BootstrapState } from "./BootstrapState";
 import type { HostConnectionState } from "./HostConnectionState";
 
 /**
- * The new Host state and bootstrap returned after a successful switch.
+ * The new Host state and bootstrap returned after a successful reconnect.
  */
 export type HostConnectionBootstrap = { state: HostConnectionState, bootstrap: BootstrapState, };

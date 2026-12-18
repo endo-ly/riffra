@@ -9,7 +9,7 @@ if(NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT)
     "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>" CACHE STRING "" FORCE)
 endif()
 
-project(riffra_audio VERSION 0.1.0 LANGUAGES C CXX)
+project(riffra_engine VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,26 +65,14 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_console_app(riffra-audio
-  PRODUCT_NAME "Riffra Audio Engine"
-  COMPANY_NAME "Riffra"
-  VERSION "${PROJECT_VERSION}"
-)
-
-juce_add_console_app(riffra-plugin-scan
-  PRODUCT_NAME "Riffra Plugin Scanner"
-  COMPANY_NAME "Riffra"
-  VERSION "${PROJECT_VERSION}"
-)
-
-juce_add_console_app(riffra-render
-  PRODUCT_NAME "Riffra Offline Renderer"
+juce_add_console_app(riffra-engine
+  PRODUCT_NAME "Riffra Engine"
   COMPANY_NAME "Riffra"
   VERSION "${PROJECT_VERSION}"
 )
 
 add_custom_target(riffra-runtime-sidecars ALL
-  DEPENDS riffra-audio riffra-plugin-scan riffra-render sonalloy::cli
+  DEPENDS riffra-engine sonalloy::cli
 )
 
 # The distributed THIRD_PARTY_NOTICES.md joins the staged Sonalloy notices
@@ -287,30 +275,11 @@ target_sources(riffra-serve-core PRIVATE
   src/app/commands/TrackMixCommands.cpp
 )
 
-target_sources(riffra-audio PRIVATE
+target_sources(riffra-engine PRIVATE
+  sidecars/EngineMain.cpp
+  sidecars/EngineModes.h
   sidecars/audio/AudioMain.cpp
-)
-
-target_sources(riffra-plugin-scan PRIVATE
   sidecars/plugin-scan/PluginScanMain.cpp
-  src/contract/SidecarMessages.h
-  src/contract/generated/ContractCodecSupport.gen.hpp
-  src/contract/generated/ExecutionGraph.gen.cpp
-  src/contract/generated/ExecutionGraph.gen.hpp
-  src/contract/generated/SidecarProtocol.gen.cpp
-  src/contract/generated/SidecarProtocol.gen.hpp
-  src/plugins/CrashBreadcrumb.cpp
-  src/plugins/CrashBreadcrumb.h
-  src/plugins/FaultInjection.cpp
-  src/plugins/FaultInjection.h
-  src/plugins/PluginRack.cpp
-  src/plugins/PluginRack.h
-  src/plugins/PluginRackState.cpp
-  src/protocol/ProtocolChannel.cpp
-  src/protocol/ProtocolChannel.h
-)
-
-target_sources(riffra-render PRIVATE
   sidecars/render/RenderMain.cpp
 )
 
@@ -336,10 +305,6 @@ set(RIFFRA_AUDIO_JUCE_DEFINITIONS
   ${RIFFRA_COMMON_JUCE_DEFINITIONS}
 )
 
-set(RIFFRA_PLUGIN_SCAN_JUCE_DEFINITIONS
-  ${RIFFRA_COMMON_JUCE_DEFINITIONS}
-)
-
 set(RIFFRA_RENDER_JUCE_DEFINITIONS
   ${RIFFRA_COMMON_JUCE_DEFINITIONS}
 )
@@ -352,12 +317,8 @@ target_compile_definitions(riffra-serve-core PRIVATE
   ${RIFFRA_AUDIO_PLATFORM_DEFINITIONS}
 )
 
-target_compile_definitions(riffra-audio PRIVATE
+target_compile_definitions(riffra-engine PRIVATE
   ${RIFFRA_AUDIO_JUCE_DEFINITIONS}
-)
-
-target_compile_definitions(riffra-plugin-scan PRIVATE
-  ${RIFFRA_PLUGIN_SCAN_JUCE_DEFINITIONS}
 )
 
 set(RIFFRA_RENDER_JUCE_LIBRARIES
@@ -378,15 +339,6 @@ set(RIFFRA_AUDIO_JUCE_LIBRARIES
   juce::juce_recommended_warning_flags
 )
 
-set(RIFFRA_PLUGIN_SCAN_JUCE_LIBRARIES
-  juce::juce_audio_processors
-  juce::juce_core
-  juce::juce_events
-  juce::juce_recommended_config_flags
-  juce::juce_recommended_lto_flags
-  juce::juce_recommended_warning_flags
-)
-
 target_link_libraries(riffra-engine-core PUBLIC
   ${RIFFRA_RENDER_JUCE_LIBRARIES}
   sonalloy::capi
@@ -401,31 +353,21 @@ target_link_libraries(riffra-serve-core PUBLIC
   ${RIFFRA_AUDIO_JUCE_LIBRARIES}
 )
 
-target_link_libraries(riffra-audio PRIVATE
+target_include_directories(riffra-engine PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/sidecars
+)
+
+target_link_libraries(riffra-engine PRIVATE
   riffra-serve-core
 )
 
-target_link_libraries(riffra-plugin-scan PRIVATE
-  ${RIFFRA_PLUGIN_SCAN_JUCE_LIBRARIES}
-)
-
-target_link_libraries(riffra-render PRIVATE
-  riffra-engine-core
-)
-
-juce_generate_juce_header(riffra-audio)
-juce_generate_juce_header(riffra-plugin-scan)
-juce_generate_juce_header(riffra-render)
+juce_generate_juce_header(riffra-engine)
 
 target_include_directories(riffra-engine-core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
 add_dependencies(riffra-engine-core riffra-builtin-resource-stage)
-
-target_include_directories(riffra-plugin-scan PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
 
 target_include_directories(riffra-serve-core PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -436,9 +378,7 @@ if(MSVC)
   foreach(target IN ITEMS
       riffra-engine-core
       riffra-serve-core
-      riffra-audio
-      riffra-plugin-scan
-      riffra-render)
+      riffra-engine)
     target_compile_options(${target} PRIVATE ${RIFFRA_MSVC_WARNINGS})
   endforeach()
 endif()
@@ -463,8 +403,8 @@ function(riffra_generate_core_juce_header core_target app_target)
   target_include_directories(${core_target} PUBLIC ${juce_directory})
 endfunction()
 
-riffra_generate_core_juce_header(riffra-engine-core riffra-render)
-riffra_generate_core_juce_header(riffra-serve-core riffra-audio)
+riffra_generate_core_juce_header(riffra-engine-core riffra-engine)
+riffra_generate_core_juce_header(riffra-serve-core riffra-engine)
 
 if(BUILD_TESTING)
   juce_add_plugin(riffra-test-effect
@@ -554,17 +494,17 @@ if(BUILD_TESTING)
 
   add_test(
     NAME PluginScannerTest.RiffraTestEffect
-    COMMAND riffra-plugin-scan --validate-load "${RIFFRA_TEST_EFFECT_BUNDLE}")
+    COMMAND riffra-engine --validate-load "${RIFFRA_TEST_EFFECT_BUNDLE}")
   add_test(
     NAME PluginScannerTest.RiffraTestInstrument
-    COMMAND riffra-plugin-scan --validate-load "${RIFFRA_TEST_INSTRUMENT_BUNDLE}")
+    COMMAND riffra-engine --validate-load "${RIFFRA_TEST_INSTRUMENT_BUNDLE}")
   add_test(
     NAME PluginScannerTest.RiffraTestSidechain
-    COMMAND riffra-plugin-scan --validate-load "${RIFFRA_TEST_SIDECHAIN_BUNDLE}")
+    COMMAND riffra-engine --validate-load "${RIFFRA_TEST_SIDECHAIN_BUNDLE}")
   add_test(
     NAME PluginScannerTest.ParameterStateAndDisplay
     COMMAND ${CMAKE_COMMAND}
-      "-DSCAN=$<TARGET_FILE:riffra-plugin-scan>"
+      "-DENGINE=$<TARGET_FILE:riffra-engine>"
       "-DBUNDLE=${RIFFRA_TEST_EFFECT_BUNDLE}"
       "-DREQUEST=${CMAKE_CURRENT_BINARY_DIR}/parameter-probe-test.json"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugins/PluginParameterProbeTest.cmake")
@@ -579,20 +519,29 @@ if(BUILD_TESTING)
   add_test(
     NAME RenderProtocolIsolation.KeepsPluginOutputOutOfProtocolStdout
     COMMAND ${CMAKE_COMMAND}
-      "-DRENDER=$<TARGET_FILE:riffra-render>"
+      "-DENGINE=$<TARGET_FILE:riffra-engine>"
       "-DBUNDLE=${RIFFRA_TEST_EFFECT_BUNDLE}"
       "-DDESTINATION=${CMAKE_CURRENT_BINARY_DIR}/render-protocol-isolation.wav"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/render/RenderProtocolIsolationTest.cmake")
   add_test(
     NAME PluginScanProtocolIsolation.KeepsPluginOutputOutOfProtocolStdout
     COMMAND ${CMAKE_COMMAND}
-      "-DSCAN=$<TARGET_FILE:riffra-plugin-scan>"
+      "-DENGINE=$<TARGET_FILE:riffra-engine>"
       "-DBUNDLE=${RIFFRA_TEST_EFFECT_BUNDLE}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/plugins/PluginScanProtocolIsolationTest.cmake")
   set_tests_properties(
     RenderProtocolIsolation.KeepsPluginOutputOutOfProtocolStdout
     PluginScanProtocolIsolation.KeepsPluginOutputOutOfProtocolStdout
     PROPERTIES ENVIRONMENT "RIFFRA_TEST_PLUGIN_STDOUT=1")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(
+      NAME HeadlessModes.RunWithoutDisplay
+      COMMAND ${CMAKE_COMMAND}
+        "-DENGINE=$<TARGET_FILE:riffra-engine>"
+        "-DBUNDLE=${RIFFRA_TEST_EFFECT_BUNDLE}"
+        "-DDESTINATION=${CMAKE_CURRENT_BINARY_DIR}/headless-render.wav"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/HeadlessModesTest.cmake")
+  endif()
 
   FetchContent_Declare(
     googletest
@@ -787,20 +736,18 @@ set(RIFFRA_HEADLESS_BINARIES_DESTINATION "" CACHE STRING
 set(RIFFRA_HEADLESS_RESOURCES_DESTINATION "" CACHE STRING
   "Relative install destination for headless built-in instrument resources")
 
-foreach(sidecar IN ITEMS riffra-audio riffra-plugin-scan riffra-render)
-  install(PROGRAMS $<TARGET_FILE:${sidecar}>
-      DESTINATION "apps/desktop/src-tauri/binaries"
-      RENAME "${sidecar}-${RIFFRA_TARGET_TRIPLE}${RIFFRA_BINARY_SUFFIX}"
+install(PROGRAMS $<TARGET_FILE:riffra-engine>
+    DESTINATION "apps/desktop/src-tauri/binaries"
+    RENAME "riffra-engine-${RIFFRA_TARGET_TRIPLE}${RIFFRA_BINARY_SUFFIX}"
+    COMPONENT riffra-sidecars
+)
+if(RIFFRA_HEADLESS_BINARIES_DESTINATION)
+  install(PROGRAMS $<TARGET_FILE:riffra-engine>
+      DESTINATION "${RIFFRA_HEADLESS_BINARIES_DESTINATION}"
+      RENAME "riffra-engine${RIFFRA_BINARY_SUFFIX}"
       COMPONENT riffra-sidecars
   )
-  if(RIFFRA_HEADLESS_BINARIES_DESTINATION)
-    install(PROGRAMS $<TARGET_FILE:${sidecar}>
-        DESTINATION "${RIFFRA_HEADLESS_BINARIES_DESTINATION}"
-        RENAME "${sidecar}${RIFFRA_BINARY_SUFFIX}"
-        COMPONENT riffra-sidecars
-    )
-  endif()
-endforeach()
+endif()
 
 install(PROGRAMS "$<TARGET_FILE:sonalloy::cli>"
     DESTINATION "apps/desktop/src-tauri/binaries"

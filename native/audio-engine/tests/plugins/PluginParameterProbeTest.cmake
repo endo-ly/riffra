@@ -1,6 +1,6 @@
 file(WRITE "${REQUEST}" "{\"stateData\":null,\"parameterValues\":[0.25,0.7],\"displayRequests\":[{\"name\":\"Mode\",\"index\":2,\"display\":\"Warm\"}]}")
 execute_process(
-  COMMAND "${SCAN}" --describe-parameters "${BUNDLE}" "${REQUEST}"
+  COMMAND "${ENGINE}" --describe-parameters "${BUNDLE}" "${REQUEST}"
   RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 file(REMOVE "${REQUEST}")
 if(NOT result EQUAL 0)

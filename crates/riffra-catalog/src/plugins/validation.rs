@@ -521,9 +521,9 @@ mod tests {
         )
         .unwrap();
         #[cfg(unix)]
-        let scanner = root.join("riffra-plugin-scan");
+        let scanner = root.join("riffra-engine");
         #[cfg(windows)]
-        let scanner = root.join("riffra-plugin-scan.cmd");
+        let scanner = root.join("riffra-engine.cmd");
         #[cfg(unix)]
         let script = r#"#!/bin/sh
 case "$2" in

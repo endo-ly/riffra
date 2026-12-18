@@ -7,7 +7,7 @@
 - ファイルの置き場所を、内容から1つに決められるようにする。同じ概念を複数のディレクトリに分けない。
 - ディレクトリ間の依存を一方向に保つ。下の層が上の層を include しない。
 - ディレクトリと CMake のライブラリを1対1に対応させる。「このファイルはどのライブラリに入るか」をディレクトリから決められるようにする。
-- 3つのサイドカーの入口を同じ場所・同じ形に揃える。
+- `riffra-engine` の入口を 1 か所に集約し、先頭引数でモードを選ぶ。
 - `tests/` を `src/` と同じ構成にする。テストファイルの主語と置き場所を一致させる。
 
 この作業では、外から見える振る舞い（命令・応答・イベントの型と内容、安全チェーンの順序と数値、テレメトリの周期、ライフサイクルの上限時間、サイドカーの実行ファイル名と起動引数）を変えない。例外は 6.4 の録音停止の重複エラーだけである。
@@ -21,7 +21,7 @@ native/audio-engine/
 ├── .clang-format / tsan.supp
 ├── README.md
 ├── src/          製品コード（3章）
-├── sidecars/     3つのサイドカーの main（4章）
+├── sidecars/     riffra-engine の統合エントリとモード別実装（4章）
 └── tests/        GTest と、実プラグイン経路の検証（7章）
 ```
 
@@ -82,14 +82,16 @@ native/audio-engine/
 
 ## 4. `sidecars/`
 
-| パス                                      | 実行ファイル         | 旧パス                                       |
-| ----------------------------------------- | -------------------- | -------------------------------------------- |
-| `sidecars/audio/AudioMain.cpp`            | `riffra-audio`       | `src/app/AudioMain.cpp`                      |
-| `sidecars/render/RenderMain.cpp`          | `riffra-render`      | `tools/render/RenderMain.cpp`                |
-| `sidecars/plugin-scan/PluginScanMain.cpp` | `riffra-plugin-scan` | `tools/plugin-scanner/PluginScannerMain.cpp` |
+| パス                                      | 役割                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| `sidecars/EngineMain.cpp`                 | 唯一のエントリポイント。プロトコルチャネルの隔離と引数のモード分岐    |
+| `sidecars/EngineModes.h`                  | モード関数の共通宣言                                                  |
+| `sidecars/audio/AudioMain.cpp`            | `--probe` / `--probe-channels` / `--serve` の解釈と `src/` の呼び出し |
+| `sidecars/render/RenderMain.cpp`          | `--render` の要求を `OfflineRenderer` に渡す                          |
+| `sidecars/plugin-scan/PluginScanMain.cpp` | `--scan` 系モードの解釈と `PluginRack` の呼び出し                     |
 
-- ディレクトリ名は実行ファイル名から `riffra-` を除いたものにする。
-- `main` のファイルは起動引数の解釈と、`src/` の部品の呼び出しだけを持つ。`AudioMain.cpp` の `--probe` / `--probe-channels` / `--serve` の分岐はここに残す。
+- エントリポイントは `sidecars/EngineMain.cpp` の 1 つだけにする。
+- モード別ファイルは形骸化した旧 `main` を持たず、統合エントリから呼ばれる関数だけを持つ。
 
 ## 5. 各ディレクトリの中身
 
@@ -234,7 +236,7 @@ native/audio-engine/
 
 ### 6.2 実行グラフの検証を decode の1か所にする
 
-- `validateMixerGraph` は、`decodeExecutionGraph`（`ExecutionGraphDecoder.cpp`）と `TimelineSnapshotBuilder::build` の両方で呼ばれている。製品のグラフはどれも decode を通る（`prepareTimelineSnapshot` の命令と `riffra-render` の要求）ので、builder 側の呼び出しは同じ検証の重複である。
+- `validateMixerGraph` は、`decodeExecutionGraph`（`ExecutionGraphDecoder.cpp`）と `TimelineSnapshotBuilder::build` の両方で呼ばれている。製品のグラフはどれも decode を通る（`prepareTimelineSnapshot` の命令と `riffra-engine --render` の要求）ので、builder 側の呼び出しは同じ検証の重複である。
 - builder 側の呼び出しを削除し、関数は `ExecutionGraphDecoder.cpp` の無名名前空間へ移す。`MixerGraphValidation.h` は削除する。
 - 「C++ は安全に実行できない投影を拒否してよい」という境界の規則は、この1か所で満たす。
 
@@ -384,30 +386,25 @@ tests/
 
 ### 8.1 ライブラリとディレクトリの対応
 
-ライブラリは「`juce_audio_devices` に依存するか」で分ける。オフライン書き出しの `riffra-render` を、オーディオデバイス（Linux では ALSA）なしで動かすためである。
+ライブラリは「`juce_audio_devices` に依存するか」で分ける。オフライン書き出しやスキャンをオーディオデバイス（Linux では ALSA）のコードから切り離すためである。
 
-| ライブラリ           | 旧名                 | ディレクトリ                                                                                                                | 使う側                                       |
-| -------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `riffra-engine-core` | `riffra-render-core` | `concurrency`、`contract`、`protocol`、`automation`、`plugins`、`instruments`、`recording`、`timeline`、`render`、`preview` | `riffra-render`、`riffra-serve-core`、テスト |
-| `riffra-serve-core`  | `riffra-audio-core`  | `pipeline`、`device`、`app`                                                                                                 | `riffra-audio`、テスト                       |
+| ライブラリ           | 旧名                 | ディレクトリ                                                                                                                | 使う側                      |
+| -------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `riffra-engine-core` | `riffra-render-core` | `concurrency`、`contract`、`protocol`、`automation`、`plugins`、`instruments`、`recording`、`timeline`、`render`、`preview` | `riffra-serve-core`、テスト |
+| `riffra-serve-core`  | `riffra-audio-core`  | `pipeline`、`device`、`app`                                                                                                 | `riffra-engine`、テスト     |
 
 - 1つのディレクトリのソースは、すべて同じライブラリに入れる。
   - 現状は `protocol`、`contract`、`recording`、`plugins` が2つのライブラリに分かれている。
-- `riffra-audio` のソースは `sidecars/audio/AudioMain.cpp` だけにする。
+- `riffra-engine` のソースは `sidecars/` の統合エントリとモード別実装だけにする。
   - `app/AudioEngine.cpp`、`AudioCommandDispatcher.cpp`、`commands/*.cpp` は `riffra-serve-core` に入れる。
-- `riffra-render` のソースは `sidecars/render/RenderMain.cpp` だけにする。
 - `riffra-audio-tests` は `app/` のソースを直接コンパイルしない。`riffra-serve-core` をリンクする。
 - `riffra-real-vst-runtime-test` と `riffra-audio-benchmarks` のリンク先を新しいライブラリ名に直す。
-- `riffra_generate_core_juce_header` の呼び出し、`target_compile_definitions`、`target_include_directories`、MSVC の警告設定の対象を新しいライブラリ名に直す。
-  - JUCE ヘッダの生成元（`riffra-engine-core` は `riffra-render`、`riffra-serve-core` は `riffra-audio`）は変えない。
+- `riffra_generate_core_juce_header` の呼び出し、`target_compile_definitions`、`target_include_directories`、MSVC の警告設定の対象を新しいターゲット名に直す。
 - `target_sources` のソースは、ディレクトリごとにまとめてアルファベット順に並べる。
 
 ### 8.2 変えないもの
 
-- 実行ファイル名、`juce_add_console_app` の製品名、install 規則、Tauri 用の配置名（`binaries/<名前>-<triple>`）
-- `riffra-plugin-scan` が `riffra-engine-core` をリンクせず、必要なソース（`PluginRack.cpp`、`PluginRackState.cpp`、`FaultInjection.cpp`、`ProtocolChannel.cpp`、`SidecarMessages.cpp`）を直接コンパイルする構成
-  - JUCE ヘッダの生成とリンクする JUCE モジュールが、ほかのターゲットと別だからである。
-  - パスだけを新しい場所に直す。6.6 の変更で `FaultInjection.cpp` は `ProtocolChannel` を使わなくなるが、`PluginScanMain.cpp` が使うので `ProtocolChannel.cpp` は残す。
+- `juce_add_console_app` の製品名、install 規則、Tauri 用の配置名（`binaries/<名前>-<triple>`）
 - テストの登録（`add_test`、`gtest_discover_tests` のフィルタ、ラベル、タイムアウト、環境変数）。パスだけを直す。
 
 ## 9. 文書
@@ -480,7 +477,6 @@ tests/
 - `AudioRenderPipeline` がプレビューの操作を中継しているメソッド（`startInstrumentPreview`、`isInstrumentPreviewing`、`isPreviewing`）
 - 内蔵楽器プレビューの検証が、decode（`SidecarCommands.cpp`）とセッション（`InstrumentPreviewSession.cpp`）に分かれていること
 - `AudioEngine::serve` の長さ（デバイスの初期化、監視・定期配信のスレッド、録音の確定、命令スレッド、終了手順が1つの関数にある）
-- `riffra-plugin-scan` のビルド構成（8.2）
 
 ## 14. 完了条件
 

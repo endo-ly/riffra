@@ -36,14 +36,7 @@
     "active": true,
     "targets": ["nsis"],
     "createUpdaterArtifacts": true,
-    "externalBin": [
-      "binaries/riffra-audio",
-      "binaries/riffra-plugin-scan",
-      "binaries/riffra-render",
-      "binaries/riffra",
-      "binaries/riffra-mcp",
-      "binaries/sonalloy"
-    ],
+    "externalBin": ["binaries/riffra-engine", "binaries/riffra", "binaries/sonalloy"],
     "resources": {
       "resources/instruments/builtin": "riffra-resources/instruments/builtin",
       "resources/showcase": "riffra-resources/showcase",

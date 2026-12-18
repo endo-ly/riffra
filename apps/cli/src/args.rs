@@ -79,6 +79,10 @@ pub enum CliCommand {
     /// Runs the process modes of the Riffra Host and cannot be combined with --attach or --interactive.
     /// Requires --data-root.
     Serve(ServeArgs),
+    /// Expose a running Riffra Host through the Model Context Protocol over stdio.
+    ///
+    /// Discovers the Host through the current-user registry and writes logs only to stderr.
+    Mcp(McpArgs),
     /// Discover, inspect, and shut down running Riffra Host instances.
     Host {
         #[command(subcommand)]
@@ -215,6 +219,16 @@ pub struct ServeArgs {
     /// Keep native audio, MIDI, and external plugin processes offline; playback, recording, device probes, plugin scans, and live previews are rejected while Safe Mode is active.
     #[arg(long)]
     pub safe_mode: bool,
+    /// Shut down gracefully when the client process with this PID exits.
+    #[arg(long, value_name = "PID")]
+    pub managed_by_client_pid: Option<u32>,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct McpArgs {
+    /// Select one Host instance by its id when more than one Riffra Host is running.
+    #[arg(long, value_name = "INSTANCE_ID")]
+    pub host: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -3290,6 +3304,9 @@ fn command_request(command: CliCommand) -> Result<ControlCommand, RequestError> 
     Ok(match command {
         CliCommand::Serve(_) => {
             return Err("serve is a process mode and cannot be used as a one-shot command".into());
+        }
+        CliCommand::Mcp(_) => {
+            return Err("mcp is a process mode and cannot be used as a one-shot command".into());
         }
         CliCommand::Host { command } => match command {
             HostCommand::List => {

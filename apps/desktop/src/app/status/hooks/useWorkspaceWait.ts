@@ -43,7 +43,7 @@ export function useWorkspaceWait(): WaitCardProps | null {
       message: 'Riffra restarts when the update is installed.',
     };
   }
-  if (host.switching) {
+  if (host.reconnecting) {
     return {
       title: 'Connecting to Host',
       message: 'Editing resumes when the Host is ready.',

@@ -123,8 +123,6 @@ pub(crate) struct StemSelection {
 
 /// Immutable project inputs captured for one aligned stem render.
 pub(crate) struct StemRenderContext<'a> {
-    /// Host data root where WAVs and Assets are stored.
-    pub(crate) data_root: &'a Path,
     pub(crate) library_db: LibraryDb,
     /// Instrument resources used to prepare each execution graph.
     pub(crate) built_in_instruments: &'a BuiltInInstrumentCatalog,
@@ -1045,7 +1043,6 @@ fn render_stems_pending(
     mut progress: impl FnMut(f32, String),
 ) -> Result<PendingRenderStems, String> {
     let StemRenderContext {
-        data_root,
         library_db,
         built_in_instruments,
         session,
@@ -1057,6 +1054,7 @@ fn render_stems_pending(
         range,
         output_directory,
     } = context;
+    let data_root = library_db.data_root();
     let output_directory = output_directory
         .as_deref()
         .map(history::validate_output_directory)
@@ -2327,7 +2325,6 @@ pub(super) mod tests {
         .unwrap();
         let mut pending_stems = render_stems_pending(
             StemRenderContext {
-                data_root: &root,
                 library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
@@ -2531,7 +2528,6 @@ pub(super) mod tests {
 
         let mut pending = render_stems_pending(
             StemRenderContext {
-                data_root: &root,
                 library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
@@ -2677,7 +2673,6 @@ pub(super) mod tests {
         let mut stages = Vec::new();
         let pending = render_stems_pending(
             StemRenderContext {
-                data_root: &root,
                 library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
@@ -2832,14 +2827,14 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "requires built riffra-render and built-in instrument resources"]
+    #[ignore = "requires built riffra-engine and built-in instrument resources"]
     fn native_renderer_outputs_aligned_audio_and_midi_stems() {
         let root = std::env::temp_dir().join(format!(
             "riffra-native-stems-{}",
             riffra_core::new_instance_id()
         ));
-        let executable = std::env::var_os("RIFFRA_RENDER_WORKER")
-            .expect("RIFFRA_RENDER_WORKER must point to riffra-render");
+        let executable = std::env::var_os("RIFFRA_ENGINE_BINARY")
+            .expect("RIFFRA_ENGINE_BINARY must point to riffra-engine");
         let instruments_root = std::env::var_os("RIFFRA_BUILTIN_INSTRUMENTS_ROOT")
             .expect("RIFFRA_BUILTIN_INSTRUMENTS_ROOT must point to built-in resources");
         let catalog = BuiltInInstrumentCatalog::load(instruments_root).unwrap();
@@ -3048,7 +3043,6 @@ pub(super) mod tests {
         let mut pending = render_stems_with_cancellation(
             &worker,
             StemRenderContext {
-                data_root: &root,
                 library_db: test_db(&root),
                 built_in_instruments: &catalog,
                 session: &session,
@@ -3278,7 +3272,6 @@ pub(super) mod tests {
         let mut calls = 0;
         let result = render_stems_pending(
             StemRenderContext {
-                data_root: &root,
                 library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
@@ -3363,7 +3356,6 @@ pub(super) mod tests {
 
         let result = render_stems_pending(
             StemRenderContext {
-                data_root: &root,
                 library_db: test_db(&root),
                 built_in_instruments: empty_catalog(),
                 session: &session,
@@ -4104,7 +4096,6 @@ pub(super) mod tests {
         let selection = select_stem_tracks(&session, true, &[]).unwrap();
         let mut stems = render_stems_pending(
             StemRenderContext {
-                data_root: &root,
                 library_db: test_db(&root),
                 built_in_instruments: catalog,
                 session: &session,
@@ -4159,7 +4150,6 @@ pub(super) mod tests {
         fs::write(&existing_stem, b"existing").unwrap();
         let failed = render_stems_pending(
             StemRenderContext {
-                data_root: &root,
                 library_db: test_db(&root),
                 built_in_instruments: catalog,
                 session: &multi,

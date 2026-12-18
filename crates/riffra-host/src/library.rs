@@ -745,6 +745,7 @@ fn validate_instrument_text(value: &str, max_chars: usize, label: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::open_library_db;
     use riffra_core::{AssetKind, CreativeSession, Provenance};
     use std::{fs, path::PathBuf};
 
@@ -754,17 +755,14 @@ mod tests {
         std::env::temp_dir().join(format!("riffra-library-{name}-{}", riffra_core::now_ms()))
     }
 
-    fn open_db(path: &std::path::Path) -> LibraryDb {
-        LibraryDb::open(path).unwrap()
-    }
-
     #[test]
     fn indexes_session_and_finds_assets_across_kinds() {
         // Arrange
         let directory = root("search");
+        let db = open_library_db(&directory);
         let mut session = CreativeSession::new(riffra_core::now_ms());
         sync_session(
-            &open_db(&directory),
+            &db,
             TEST_PROJECT_ID,
             &session,
             &WorkState::for_song(&session),
@@ -772,7 +770,7 @@ mod tests {
         .unwrap();
 
         // Act
-        let results = search(&open_db(&directory), "project").unwrap();
+        let results = search(&db, "project").unwrap();
 
         // Assert
         assert_eq!(results.len(), 1);
@@ -781,13 +779,13 @@ mod tests {
         // A renamed Project is re-indexed even though the row already exists.
         session.project_name = Some("Renamed Song".into());
         sync_session(
-            &open_db(&directory),
+            &db,
             TEST_PROJECT_ID,
             &session,
             &WorkState::for_song(&session),
         )
         .unwrap();
-        let renamed = search(&open_db(&directory), "Renamed").unwrap();
+        let renamed = search(&db, "Renamed").unwrap();
         assert_eq!(renamed.len(), 1);
         assert_eq!(renamed[0].name, "Renamed Song");
         let _ = fs::remove_dir_all(directory);
@@ -796,11 +794,12 @@ mod tests {
     #[test]
     fn updates_metadata_and_traverses_related_assets() {
         let directory = root("metadata");
+        let db = open_library_db(&directory);
         fs::create_dir_all(&directory).unwrap();
         let wav = directory.join("source.wav");
         fs::write(&wav, b"RIFF\0\0\0\0WAVE").unwrap();
         let source_id = crate::asset::register(
-            &open_db(&directory),
+            &db,
             AssetKind::Audio,
             "Source Take",
             &wav.to_string_lossy(),
@@ -810,7 +809,7 @@ mod tests {
         let derived_wav = directory.join("derived.wav");
         fs::write(&derived_wav, b"RIFF\0\0\0\0WAVE").unwrap();
         let _derived_id = crate::asset::register(
-            &open_db(&directory),
+            &db,
             AssetKind::Audio,
             "Derived Take",
             &derived_wav.to_string_lossy(),
@@ -822,14 +821,14 @@ mod tests {
         )
         .unwrap();
         let updated = update_metadata(
-            &open_db(&directory),
+            &db,
             source_id.as_str(),
             Some("idea, guitar".into()),
             Some("keep this take".into()),
         )
         .unwrap();
         assert_eq!(updated.tag.as_deref(), Some("idea, guitar"));
-        let related_assets = related(&open_db(&directory), source_id.as_str()).unwrap();
+        let related_assets = related(&db, source_id.as_str()).unwrap();
         assert_eq!(related_assets.len(), 1);
         assert_eq!(related_assets[0].kind, "audio");
         let _ = fs::remove_dir_all(directory);
@@ -838,7 +837,7 @@ mod tests {
     #[test]
     fn fresh_environment_creates_empty_library_entries_table() {
         let directory = root("fresh");
-        let db = LibraryDb::open(&directory).unwrap();
+        let db = open_library_db(&directory);
         let connection = db.lock().unwrap();
         let entry_count: i64 = connection
             .query_row("SELECT COUNT(*) FROM library_entries", [], |row| row.get(0))
@@ -848,17 +847,19 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM assets", [], |row| row.get(0))
             .unwrap();
         assert_eq!(asset_count, 0);
+        drop(connection);
         let _ = fs::remove_dir_all(directory);
     }
 
     #[test]
     fn search_returns_canonical_assets_and_library_entries_without_duplication() {
         let directory = root("union-search");
+        let db = open_library_db(&directory);
         fs::create_dir_all(&directory).unwrap();
         let wav = directory.join("take.wav");
         fs::write(&wav, b"RIFF\0\0\0\0WAVE").unwrap();
         let canonical_id = crate::asset::register(
-            &open_db(&directory),
+            &db,
             AssetKind::Audio,
             "Important take",
             &wav.to_string_lossy(),
@@ -868,14 +869,14 @@ mod tests {
         // Library Read Model entry that happens to share a search token.
         let session = CreativeSession::new(riffra_core::now_ms());
         sync_session(
-            &open_db(&directory),
+            &db,
             TEST_PROJECT_ID,
             &session,
             &WorkState::for_song(&session),
         )
         .unwrap();
 
-        let results = search(&open_db(&directory), "important").unwrap();
+        let results = search(&db, "important").unwrap();
         let canonical_match = results
             .iter()
             .find(|asset| asset.id == canonical_id.as_str());

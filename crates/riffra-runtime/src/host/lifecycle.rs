@@ -170,7 +170,7 @@ impl DawHost {
             events,
             event_hub,
             binaries: config.binaries.clone(),
-            render_worker: render::RenderWorker::new(config.binaries.render.clone()),
+            render_worker: render::RenderWorker::new(config.binaries.engine.clone()),
             jobs: JobRegistry::default(),
             audio_preferences: Mutex::new(preferences.clone()),
             startup_gate: Mutex::new(()),
@@ -447,9 +447,7 @@ mod tests {
             ),
             safe_mode: true,
             binaries: RuntimeBinaries::new(
-                data_root.join("riffra-audio"),
-                data_root.join("riffra-plugin-scan"),
-                data_root.join("riffra-render"),
+                data_root.join("riffra-engine"),
                 data_root.join("sonalloy"),
             ),
         };
@@ -472,9 +470,7 @@ mod tests {
             new_instance_id()
         ));
         let binaries = RuntimeBinaries::new(
-            data_root.join("missing-riffra-audio"),
-            data_root.join("missing-riffra-plugin-scan"),
-            data_root.join("missing-riffra-render"),
+            data_root.join("missing-riffra-engine"),
             data_root.join("missing-sonalloy"),
         );
 
@@ -525,9 +521,7 @@ mod tests {
             ),
             safe_mode: true,
             binaries: RuntimeBinaries::new(
-                data_root.join("riffra-audio"),
-                data_root.join("riffra-plugin-scan"),
-                data_root.join("riffra-render"),
+                data_root.join("riffra-engine"),
                 data_root.join("sonalloy"),
             ),
         };
@@ -558,9 +552,7 @@ mod tests {
             ),
             safe_mode: false,
             binaries: RuntimeBinaries::new(
-                data_root.join("riffra-audio"),
-                data_root.join("riffra-plugin-scan"),
-                data_root.join("riffra-render"),
+                data_root.join("riffra-engine"),
                 data_root.join("sonalloy"),
             ),
         };
@@ -623,9 +615,7 @@ mod tests {
             ),
             safe_mode: false,
             binaries: RuntimeBinaries::new(
-                data_root.join("missing-riffra-audio"),
-                data_root.join("missing-riffra-plugin-scan"),
-                data_root.join("missing-riffra-render"),
+                data_root.join("missing-riffra-engine"),
                 data_root.join("missing-sonalloy"),
             ),
         };
@@ -693,9 +683,7 @@ mod tests {
             ),
             safe_mode: true,
             binaries: RuntimeBinaries::new(
-                data_root.join("riffra-audio"),
-                data_root.join("riffra-plugin-scan"),
-                data_root.join("riffra-render"),
+                data_root.join("riffra-engine"),
                 data_root.join("sonalloy"),
             ),
         };

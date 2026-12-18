@@ -248,7 +248,6 @@ mod tests {
         session.arrangement.tracks[0].gain_db = -4.0;
         let mut pending = render_stems_pending(
             StemRenderContext {
-                data_root: &root,
                 library_db: LibraryDb::open(&root).unwrap(),
                 built_in_instruments: crate::test_support::empty_built_in_catalog(),
                 session: &session,

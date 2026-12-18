@@ -356,7 +356,7 @@ pub struct RigProjection {
     pub effects: Vec<GraphEffectDevice>,
 }
 
-/// A request sent to the offline `riffra-render` process.
+/// A request sent to `riffra-engine --render`.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]

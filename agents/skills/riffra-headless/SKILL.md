@@ -49,7 +49,7 @@ riffra --data-root ./riffra-data serve --safe-mode # Safe Mode(音声・MIDI・�
 
 `serve` は終了シグナル(SIGINT / SIGTERM)を受けるまでフォアグラウンドで動作する。エージェントからはバックグラウンドで起動し、`riffra --attach host status` で稼働を確認してから使う。停止は `riffra --attach host shutdown` かプロセスへのシグナルで行う。
 
-通常モードは Native audio engine のサイドカー(`riffra-audio`)を必要とし、無い場合は `native/audio-engine` 配下のbuild scriptでビルドする。Safe Modeではサイドカー不要である。
+通常モードは Native audio engine の実行ファイル(`riffra-engine`)を必要とし、無い場合は `native/audio-engine` 配下のbuild scriptでビルドする。Safe Modeではサイドカー不要である。
 
 Linuxの通常モードはALSA入出力デバイスを必要とする。デバイスを開けない場合は、Hostの起動後もRuntimeがReadyにならない(`riffra --attach audio status` で確認)。
 
@@ -57,7 +57,7 @@ Attachedは current-user registry から稼働中のHostを発見し、DataRoot�
 
 ### MCPクライアントからの操作
 
-MCPを使う場合もHostは同じで、`riffra-mcp` がstdio経由でControl Commandへ転送する。Hostを先に起動し、MCPクライアントの `command` に `riffra-mcp.exe` の絶対パスを指定する。複数のHostがある場合は `args` に `--host <instance-id>` を渡す。
+MCPを使う場合もHostは同じで、`riffra mcp` がstdio経由でControl Commandへ転送する。Hostを先に起動し、MCPクライアントの `command` に `riffra.exe` の絶対パスを、`args` に `mcp` を指定する。複数のHostがある場合は `args` に `mcp --host <instance-id>` を渡す。
 
 ツールは操作対象ごとにまとまり、`action` と `params` でControl Commandを選ぶ。状況把握には `session_read.inspect`、複数変更の原子的な適用には `session_edit.apply`、書き出しや測定の完了確認には `job.wait` を使う。位置・音価・音高はCLIと同じく音楽座標を優先し、制作の手順もCLIと同じである。
 

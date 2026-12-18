@@ -1,6 +1,6 @@
 //! Typed JSON Lines protocol between the Host and the native sidecars.
 //!
-//! Every line written to `riffra-audio` is an [`encode_command`] envelope and
+//! Every line written to `riffra-engine --serve` is an [`encode_command`] envelope and
 //! every line read from it decodes into one [`SidecarMessage`]. Decoding is
 //! strict: unknown keys, missing keys, and unknown message types are errors.
 

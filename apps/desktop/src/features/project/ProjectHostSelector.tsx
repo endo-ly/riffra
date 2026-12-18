@@ -1,12 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type {
-  HostConnectionState,
-  HostTarget,
-  LocalHostInfo,
-  ProjectSummary,
-} from '@/model/generated';
-import { openHostDataRoot } from '@/native/dialog';
+import type { HostConnectionState, ProjectSummary } from '@/model/generated';
 import { useSession, useSessionStore } from '@/session/session-context';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { ContextMenu } from '@/shared/ui/ContextMenu';
@@ -15,7 +9,6 @@ import { Icon } from '@/shared/ui/Icon';
 import styles from './ProjectHostSelector.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { fileName } from '@/shared/path';
-import { notify } from '@/shared/notify';
 
 type ProjectOrder = 'recent' | 'name';
 
@@ -39,8 +32,7 @@ export function ProjectHostSelector() {
   const project = useSession((state) => state.project);
   const store = useSessionStore();
   const state = host.connection;
-  const hosts = host.hosts;
-  const switching = host.switching;
+  const reconnecting = host.reconnecting;
   const error = host.error;
   const projectState = project.boot?.projectState ?? null;
   const projectSwitching = project.switching;
@@ -48,12 +40,11 @@ export function ProjectHostSelector() {
   const refresh = useCallback(async () => {
     const current = store.getState();
     const tasks: Promise<unknown>[] = [current.host.refresh()];
-    if (current.host.connection.mode !== 'disconnected' && !current.host.switching)
+    if (current.host.connection.mode !== 'disconnected' && !current.host.reconnecting)
       tasks.push(current.project.refreshList());
     await Promise.allSettled(tasks);
   }, [store]);
   const onRefresh = refresh;
-  const onSwitch = host.switchHost;
   const onReconnect = host.reconnect;
   const onCreateProject = project.create;
   const onOpenProject = project.open;
@@ -67,7 +58,6 @@ export function ProjectHostSelector() {
   const [nameDraft, setNameDraft] = useState('');
   const [query, setQuery] = useState('');
   const [order, setOrder] = useState<ProjectOrder>('recent');
-  const [refreshing, setRefreshing] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<ProjectSummary | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; project: ProjectSummary } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -79,13 +69,13 @@ export function ProjectHostSelector() {
     setAnchor(null);
   };
 
-  const hostLabel = getHostLabel(state, hosts);
+  const hostLabel = getHostLabel(state);
   const projects = projectState?.projects ?? [];
   const activeProjectId = projectState?.activeProjectId;
   const activeProject = projects.find((project) => project.projectId === activeProjectId);
   const activeName = activeProject?.name ?? '';
   const projectName = projectState ? (activeProject?.name ?? 'Unreadable Project') : null;
-  const projectActionsDisabled = switching || projectSwitching || state.mode === 'disconnected';
+  const projectActionsDisabled = reconnecting || projectSwitching || state.mode === 'disconnected';
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const visibleProjects = (
     normalizedQuery
@@ -164,17 +154,12 @@ export function ProjectHostSelector() {
     };
   }, [open]);
 
-  const refreshSelector = useCallback(() => {
-    setRefreshing(true);
-    void Promise.resolve(onRefresh()).finally(() => setRefreshing(false));
-  }, [onRefresh]);
-
   useEffect(() => {
     if (!open) return;
     setQuery('');
     setMenu(null);
-    refreshSelector();
-  }, [open, refreshSelector]);
+    void onRefresh();
+  }, [open, onRefresh]);
 
   const commitProjectName = (draft: string) => {
     const name = draft.trim();
@@ -205,88 +190,31 @@ export function ProjectHostSelector() {
     close();
   };
 
-  const switchHost = (target: HostTarget) => closeOnSuccess(onSwitch(target));
-
-  const hostBusy = switching || projectSwitching;
+  const hostBusy = reconnecting || projectSwitching;
+  const hostDetail =
+    state.mode === 'disconnected'
+      ? (state.reason ?? 'Host is disconnected')
+      : [state.pid !== null ? `PID ${state.pid}` : null, state.dataRoot]
+          .filter((part): part is string => Boolean(part))
+          .join(' · ');
   const hostSection = (
     <section className={styles.section}>
       <header className={styles.sectionHeader}>
         <h3>Host</h3>
-        {state.mode === 'disconnected' && (
-          <button
-            type="button"
-            className={styles.textButton}
-            disabled={hostBusy}
-            onClick={() => void onReconnect()}
-          >
-            Reconnect
-          </button>
-        )}
         <button
           type="button"
           className={styles.textButton}
           disabled={hostBusy}
-          onClick={() => {
-            void openHostDataRoot()
-              .then((dataRoot) => {
-                if (dataRoot) switchHost({ type: 'dataRoot', dataRoot });
-              })
-              .catch((error) => {
-                notify.error('Host data root could not be opened', { cause: error });
-              });
-          }}
+          onClick={() => void onReconnect()}
         >
-          Connect…
-        </button>
-        <button
-          type="button"
-          className={styles.textButton}
-          disabled={hostBusy || refreshing}
-          onClick={refreshSelector}
-        >
-          {refreshing ? 'Refreshing…' : 'Refresh'}
+          {reconnecting ? 'Reconnecting…' : 'Reconnect'}
         </button>
       </header>
-      <div role="group" aria-label="Hosts">
-        <button
-          type="button"
-          className={styles.row}
-          aria-current={state.mode === 'embedded' || undefined}
-          disabled={hostBusy}
-          onClick={() => (state.mode === 'embedded' ? close() : switchHost({ type: 'embedded' }))}
-        >
-          <i className={styles.hostDot} data-mode="embedded" />
-          <span className={styles.rowName}>Local Desktop</span>
-          {state.mode === 'embedded' && <Icon name="check" />}
-        </button>
-        {hosts.map((host) => {
-          const current = host.instanceId === state.instanceId;
-          return (
-            <button
-              type="button"
-              className={styles.row}
-              key={host.instanceId}
-              title={host.dataRoot}
-              aria-current={current || undefined}
-              disabled={hostBusy}
-              onClick={() =>
-                current
-                  ? close()
-                  : switchHost({ type: 'registration', instanceId: host.instanceId })
-              }
-            >
-              <i className={styles.hostDot} data-mode="attached" />
-              <span className={styles.rowName}>
-                {host.projectName ?? fileName(host.dataRoot) ?? host.instanceId}
-              </span>
-              <small className={styles.rowDetail}>
-                PID {host.pid} · {host.safeMode ? 'Safe Mode' : host.status}
-              </small>
-              {current && <Icon name="check" />}
-            </button>
-          );
-        })}
+      <div className={styles.hostStatus}>
+        <i className={styles.hostDot} data-mode={state.mode} />
+        <span className={styles.rowName}>{hostLabel}</span>
       </div>
+      <p className={styles.hostDetail}>{hostDetail}</p>
     </section>
   );
 
@@ -474,13 +402,13 @@ export function ProjectHostSelector() {
                 {state.mode === 'disconnected' && (
                   <i className={styles.hostDot} data-mode={state.mode} />
                 )}
-                {switching ? 'Connecting…' : hostLabel}
+                {reconnecting ? 'Connecting…' : hostLabel}
               </span>
             </>
           ) : (
             <span className={styles.hostLine}>
               <i className={styles.hostDot} data-mode={state.mode} />
-              {switching ? 'Connecting…' : hostLabel}
+              {reconnecting ? 'Connecting…' : hostLabel}
             </span>
           )}
         </span>
@@ -557,12 +485,7 @@ function formatUpdatedAt(updatedAtMs: number): string {
   return 'just now';
 }
 
-function getHostLabel(state: HostConnectionState, hosts: LocalHostInfo[]): string {
-  if (state.mode === 'embedded') return 'Local Desktop';
+function getHostLabel(state: HostConnectionState): string {
   if (state.mode === 'disconnected') return 'Disconnected';
-  return (
-    hosts.find((host) => host.instanceId === state.instanceId)?.projectName ??
-    fileName(state.dataRoot) ??
-    'Attached Host'
-  );
+  return fileName(state.dataRoot) ?? 'Attached Host';
 }

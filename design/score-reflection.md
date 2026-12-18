@@ -169,7 +169,7 @@ crates/riffra-runtime/src/score_yaml/export/production.rs # write_plugin_state_f
 crates/riffra-runtime/src/score_yaml/song_folder.rs       # 新規。曲フォルダとパスの検証
 crates/riffra-runtime/src/api/…                           # 4.1、5章の型
 apps/cli/src/args.rs                                      # project score write-plugin-state / write-audio
-apps/mcp/src/tools.rs                                     # project ツールの write_score_plugin_state / write_score_audio
+apps/cli/src/mcp/tools.rs                                   # project ツールの write_score_plugin_state / write_score_audio
 apps/desktop/src/features/project/ScoreSyncNotice.tsx
 apps/desktop/src/features/history/                        # Not in score.yaml の行
 ```

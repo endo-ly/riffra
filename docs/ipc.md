@@ -8,8 +8,8 @@ Riffra を構成するプロセス間、および Host と外部クライアン�
 - [2. Control Command 共通契約](#2-control-command-共通契約)
 - [3. 境界A: Desktop シェルへの命令(WebView → Rust)](#3-境界a-desktop-シェルへの命令webview--rust)
 - [4. 境界B: シェル → WebView イベント](#4-境界b-シェル--webview-イベント)
-- [5. 境界C: 音声サイドカー(riffra-audio)](#5-境界c-音声サイドカーriffra-audio)
-- [6. 境界D: オフラインレンダリング(riffra-render)](#6-境界d-オフラインレンダリングriffra-render)
+- [5. 境界C: 音声サイドカー](#5-境界c-音声サイドカー)
+- [6. 境界D: オフラインレンダリング](#6-境界d-オフラインレンダリング)
 - [7. 境界E: デバイスプローブとプラグインスキャン](#7-境界e-デバイスプローブとプラグインスキャン)
 - [8. 境界F: Local Client と Riffra Host 制御](#8-境界f-local-client-と-riffra-host-制御)
 
@@ -24,17 +24,14 @@ flowchart TB
     subgraph desktop["Desktop プロセス"]
         REACT["WebView"]
         TAURI["Tauri シェル"]
-        EMB["Host (Embedded)"]
         REACT -->|"A: invoke"| TAURI
         TAURI -->|"B: event"| REACT
-        TAURI -->|"プロセス内"| EMB
     end
     SERVE["Host (riffra serve)"]
-    TAURI -->|"F: Attached 切替時"| SERVE
-    EMB <-->|"C: JSON Lines"| AUDIO["riffra-audio --serve"]
-    SERVE <-->|"C"| AUDIO
-    EMB -->|"D: JSON 1行"| RENDER["riffra-render"]
-    EMB -->|"E: JSON 1行"| PROBE["probe / plugin-scan"]
+    TAURI -->|"F: Pipe / Socket"| SERVE
+    SERVE <-->|"C: JSON Lines"| ENGINE_SERVE["riffra-engine --serve"]
+    SERVE -->|"D: JSON 1行"| ENGINE_RENDER["riffra-engine --render"]
+    SERVE -->|"E: JSON 1行"| ENGINE_PROBE["riffra-engine --probe / --scan"]
     CLI["CLI / MCP / 外部クライアント"] -->|"F: Pipe / Socket"| SERVE
 ```
 
@@ -72,12 +69,12 @@ Desktop(境界A)と Local Client(境界F)の制作操作は、単一の命令体
 
 WebView から Host への制作操作は `dispatch_control` 1 本に集約し、ウィンドウや接続管理などシェル固有の処理だけを個別命令として持つ。
 
-| 命令グループ         | 責務                                                                            |
-| -------------------- | ------------------------------------------------------------------------------- |
-| `dispatch_control`   | Control Command を 1 件デコードし、接続中の Host で実行して結果を返す           |
-| 初期同期と Host 接続 | `get_bootstrap_state` による初期状態取得、および Host の一覧・切替・再接続      |
-| ファイル取込         | `import_midi_bytes` によるドロップ済み MIDI バイト列の一時保存と取り込み        |
-| アプリ更新           | 更新確認と適用(インストール時は Embedded Host を停止してからインストーラへ渡す) |
+| 命令グループ         | 責務                                                                                                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dispatch_control`   | Control Command を 1 件デコードし、接続中の Host で実行して結果を返す                                                                                                       |
+| 初期同期と Host 接続 | `get_bootstrap_state` による初期状態取得、Host 接続状態の取得と再接続                                                                                                       |
+| ファイル取込         | `import_midi_bytes` によるドロップ済み MIDI バイト列の一時保存と取り込み                                                                                                    |
+| アプリ更新           | 更新確認と適用(managed Host を `host.shutdown` で停止し PID 終了を待ってからインストーラへ渡し、同一インストールディレクトリの外部 Host が稼働中なら停止を促すエラーを返す) |
 
 UI 側の境界層では、低レベル IPC をドメイン単位の操作へ写像し、次の順序と安全性を保証する。
 
@@ -112,11 +109,11 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 
 ---
 
-## 5. 境界C: 音声サイドカー(riffra-audio)
+## 5. 境界C: 音声サイドカー
 
 ### 5.1 接続・プロトコル版・封筒
 
-サイドカーは JSON Lines(stdin/stdout)で通信し、起動完了時にプロトコル版(`SIDECAR_PROTOCOL_VERSION: 5`)と初期 `AudioStatus` を含む `ready` イベントを 1 回送る。両方向とも契約スキーマに厳密に従う JSON だけを受理し、欠けうる値は `null` でキーを保持する。
+`riffra-engine --serve` は JSON Lines(stdin/stdout)で通信し、起動完了時にプロトコル版(`SIDECAR_PROTOCOL_VERSION: 5`)と初期 `AudioStatus` を含む `ready` イベントを 1 回送る。両方向とも契約スキーマに厳密に従う JSON だけを受理し、欠けうる値は `null` でキーを保持する。
 
 ```jsonc
 // Rust → C++
@@ -161,9 +158,9 @@ C++ からの出力は配信特性に応じて 3 レーンへ分かれる(`respo
 
 ---
 
-## 6. 境界D: オフラインレンダリング(riffra-render)
+## 6. 境界D: オフラインレンダリング
 
-Host のレンダリングジョブは要求ごとに `riffra-render` を 1 プロセス起動し、Realtime と同じ実行グラフを渡す。
+Host のレンダリングジョブは要求ごとに `riffra-engine --render` を 1 プロセス起動し、Realtime と同じ実行グラフを渡す。
 
 | 項目       | 契約                                                                                                                |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -178,33 +175,40 @@ Host のレンダリングジョブは要求ごとに `riffra-render` を 1 プ�
 
 デバイス列挙と VST3 スキャンは `--serve` セッションから独立した単発プロセスとして実行し、Runtime の調停機構でタイムアウト管理する。デバイス列挙は同時要求を 1 回の実行に合流させ、直近 5 秒の結果を再利用する(利用者の明示的な再取得は再実行する)。VST3 検証は 1 プラグイン 1 プロセスのまま、CPU 数に応じた最大 4 並列で実行する。
 
-| 起動引数                              | 応答                                 | 用途                          |
-| ------------------------------------- | ------------------------------------ | ----------------------------- |
-| `riffra-audio --probe`                | `audioDeviceProbe` 1 行              | ドライバ・デバイスの列挙      |
-| `riffra-audio --probe-channels <...>` | `deviceChannels` 1 行                | 指定デバイスのチャンネル構成  |
-| `riffra-plugin-scan <args>`           | 型タグ付き JSON Lines (`ScanReport`) | VST3 の列挙・ロード・能力検証 |
+| 起動引数                                      | 応答                             | 用途                             |
+| --------------------------------------------- | -------------------------------- | -------------------------------- |
+| `riffra-engine --probe`                       | `audioDeviceProbe` 1 行          | ドライバ・デバイスの列挙         |
+| `riffra-engine --probe-channels <...>`        | `deviceChannels` 1 行            | 指定デバイスのチャンネル構成     |
+| `riffra-engine --scan <vst3-path>`            | `pluginScanResult` 1 行          | VST3 の列挙・ロード検証          |
+| `riffra-engine --validate-load <vst3-path>`   | `pluginLoadTestResult` 1 行      | VST3 のロード検証                |
+| `riffra-engine --probe-sidechain <vst3-path>` | `pluginSidechainCapability` 1 行 | サイドチェーン入力の能力検証     |
+| `riffra-engine --describe-parameters <...>`   | `pluginParameters` 1 行          | プラグインパラメータと状態の照会 |
 
 失敗時は既存設定を変更せず終了コードと抜粋ログで原因を返し、スキャン出力は stdout 全体を単一 JSON として検証して不正出力を隔離する。
+
+`--render`・`--scan`・`--probe` は Linux の `DISPLAY` 未設定環境でも動作する。GUI を必須とする VST3 を扱う場合は `xvfb-run` で実行する。
 
 ---
 
 ## 8. 境界F: Local Client と Riffra Host 制御
 
-Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra-mcp`)は同じ Host Control Server 境界を使う。接続時は `hello` フレームで `command`(要求と応答)または `events`(通知購読)の役割を宣言する。
+Desktop の接続管理、CLI(`riffra`)、MCP サーバー(`riffra mcp`)は同じ Host Control Server 境界を使う。接続時は `hello` フレームで `command`(要求と応答)または `events`(通知購読)の役割を宣言する。
 
 ```json
 {"type":"hello","role":"command"}
 {"type":"hello","role":"events"}
 ```
 
-| 項目               | 契約                                                                                                                                        |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 探索と接続切替     | current-user registry から Host を探索して接続し、切替時は新接続の準備後に世代を更新して旧接続の遅延イベントを破棄する                      |
-| タイムアウトと上限 | `command` 接続は通常 60 秒(プラグイン状態 I/O は 180 秒)でタイムアウトし、1 フレームの上限は 256 MiB の UTF-8 JSON とする                   |
-| プロジェクト固定   | Project に紐づく要求は `expectedProjectId` で対象を固定し、Live Host は欠落を `invalidRequest`、不一致を `conflict` として扱う              |
-| 軽量照会と正準取得 | `session inspect` / `track list` / `device inspect` / `music.note.*` で構造を把握し、全体取得には `session get` / `plugin.state.get` を使う |
-| 原子的な一括編集   | `session.apply` で複数操作を 1 回の変更として確定し、長時間命令中の状態競合は `conflict` で中止する                                         |
-| 非同期ジョブ       | `render.*` と `analysis.measure` は Job ID を返し、`job get` / `job cancel` で制御する。失敗時は中間生成物を破棄する                        |
+| 項目               | 契約                                                                                                                                                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 探索と接続         | `host.json` / current-user registry から Host を探索して接続し、Desktop は稼働中 Host がなければ `--managed-by-client-pid` 付きで起動する。再接続時は新接続の準備後に世代を更新して旧接続の遅延イベントを破棄する                               |
+| 所有と終了         | Desktop は自身が起動した Host だけを終了時に `host.shutdown` で停止して PID 終了を待ち、外部起動の Host は切断だけを行う。`--managed-by-client-pid` を指定された Host は対象 PID の消滅を監視し、消えたらグレースフルに終了する                 |
+| タイムアウトと上限 | `command` 接続は通常 60 秒(プラグイン状態 I/O は 180 秒)でタイムアウトし、1 フレームの上限は 256 MiB の UTF-8 JSON とする                                                                                                                       |
+| 接続の再利用       | 標準タイムアウトの通常コマンドはハンドシェイク済みの `command` 接続を最大 4 本再利用し、拡張タイムアウトの長時間コマンドは専用接続を開く。失敗した接続は再利用せず破棄し、再利用接続の初回通信が即時切断された場合のみ新規接続で 1 回再試行する |
+| プロジェクト固定   | Project に紐づく要求は `expectedProjectId` で対象を固定し、Live Host は欠落を `invalidRequest`、不一致を `conflict` として扱う                                                                                                                  |
+| 軽量照会と正準取得 | `session inspect` / `track list` / `device inspect` / `music.note.*` で構造を把握し、全体取得には `session get` / `plugin.state.get` を使う                                                                                                     |
+| 原子的な一括編集   | `session.apply` で複数操作を 1 回の変更として確定し、長時間命令中の状態競合は `conflict` で中止する                                                                                                                                             |
+| 非同期ジョブ       | `render.*` と `analysis.measure` は Job ID を返し、`job get` / `job cancel` で制御する。失敗時は中間生成物を破棄する                                                                                                                            |
 
 | エラーコード         | 発生条件                                                             |
 | -------------------- | -------------------------------------------------------------------- |
