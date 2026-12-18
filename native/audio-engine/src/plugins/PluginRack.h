@@ -159,7 +159,9 @@ public:
     bool setProgram(int index, juce::String& error);
     bool applyPersistedState(const PluginStateSpec& state, juce::String& error,
                              const PluginLoadObserver& observer = {}) noexcept;
-    [[nodiscard]] std::optional<PluginStateSpec> persistedState(juce::String& error) const;
+    bool applyPersistedStateData(const PluginStateData& state, juce::String& error,
+                                 const PluginLoadObserver& observer = {}) noexcept;
+    [[nodiscard]] std::optional<PluginStateData> persistedState(juce::String& error) const;
     void process(const float* const* inputChannelData, int numInputChannels,
                  const float* const* auxInputChannelData, int numAuxInputChannels,
                  float* const* outputChannelData, int numOutputChannels, int numSamples,
@@ -266,7 +268,7 @@ private:
         juce::AudioProcessor& processor, double sampleRate, int blockSize,
         PluginProcessingMode mode, bool sidechainInput, ProcessorLayout& layout);
     void adoptProcessorLayout(const ProcessorLayout& layout, int blockSize) noexcept;
-    bool applyStateData(const juce::String& base64, juce::String& error) noexcept;
+    bool applyStateData(const juce::MemoryBlock& state, juce::String& error) noexcept;
     /// Reads the current normalized value of every parameter. The caller holds pluginLock.
     [[nodiscard]] std::vector<float> currentParameterValues() const;
     void applyQueuedParameterChanges() noexcept;
@@ -370,7 +372,7 @@ private:
     std::atomic<bool> automationActive{false};
     const PluginParameterAutomation* activeBindings = nullptr;
     std::size_t activeBindingCount = 0;
-    mutable std::optional<PluginStateSpec> staticState;
+    mutable std::optional<PluginStateData> staticState;
     mutable std::atomic<bool> staticStateDirty{true};
     /// False while the retained static projection was restored from opaque state and its
     /// parameter values have not been read back from the plugin yet.
@@ -379,7 +381,7 @@ private:
 
 /// Captures the persisted state of one prepared rack on the Message Thread,
 /// where VST3 state serialization must run.
-[[nodiscard]] std::optional<PluginStateSpec> capturePersistedState(const PluginRack& rack,
+[[nodiscard]] std::optional<PluginStateData> capturePersistedState(const PluginRack& rack,
                                                                    juce::String& error);
 
 }  // namespace riffra

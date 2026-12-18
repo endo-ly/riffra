@@ -5,7 +5,9 @@
 #include <functional>
 
 #include "plugins/TimelineTimebase.h"
+#include "protocol/AudioProtocol.h"
 #include "support/TestAudioProcessor.h"
+#include "support/TestSupport.h"
 
 namespace riffra {
 namespace {
@@ -376,7 +378,7 @@ TEST(PluginRackTest, RestoresPersistedPluginState) {
     // The saved snapshot and its opaque VST3 state alone each restore the plugin itself.
     for (const auto& state : {*saved, opaqueState}) {
         ASSERT_TRUE(rack->setParameter(0, 0.25f, error)) << error;
-        ASSERT_TRUE(rack->applyPersistedState(state, error)) << error;
+        ASSERT_TRUE(rack->applyPersistedStateData(state, error)) << error;
         const auto captured = rack->persistedState(error);
         ASSERT_TRUE(captured.has_value()) << error;
         EXPECT_NEAR(captured->parameterValues[0], 0.75f, 0.0001f);
@@ -593,12 +595,15 @@ TEST(PluginRackTest, BindsStableParameterIdsAndAppliesAutomationBeforeRealVstPro
     ASSERT_TRUE(parameters[0].parameterId.has_value());
     const auto state = rack.persistedState(error);
     ASSERT_TRUE(state.has_value()) << error;
-    ASSERT_TRUE(rack.applyPersistedState(*state, error)) << error;
+    ASSERT_TRUE(rack.applyPersistedStateData(*state, error)) << error;
+    PluginStateSpec projectedState;
+    projectedState.parameterValues = state->parameterValues;
+    if (!state->stateData.isEmpty()) projectedState.stateFilePath = juce::String("state.vststate");
     AutomationRuntime lane;
     lane.setPoints({{0, 0.25f}, {32, 0.75f}}, true);
     AutomationBindingFailure failure = AutomationBindingFailure::invalidParameter;
     auto binding =
-        rack.bindAutomation(*parameters[0].parameterId, lane, *state, true, failure, error);
+        rack.bindAutomation(*parameters[0].parameterId, lane, projectedState, true, failure, error);
     ASSERT_TRUE(binding.has_value()) << error;
     EXPECT_FLOAT_EQ(binding->staticValue, state->parameterValues[0]);
     std::array<PluginParameterAutomation, 1> bindings{std::move(*binding)};
@@ -614,7 +619,7 @@ TEST(PluginRackTest, BindsStableParameterIdsAndAppliesAutomationBeforeRealVstPro
     rack.process(inputs.data(), 1, nullptr, 0, outputs.data(), 2, 32, nullptr, bindings, 32, true);
     EXPECT_NEAR(left.back(), 0.1875f, 0.0001f);
     EXPECT_FALSE(rack.setParameter(0, 0.9f, error));
-    EXPECT_FALSE(rack.applyPersistedState(*state, error));
+    EXPECT_FALSE(rack.applyPersistedStateData(*state, error));
     EXPECT_FALSE(rack.setProgram(0, error));
     rack.process(inputs.data(), 1, nullptr, 0, outputs.data(), 2, 32, nullptr, {}, 48, true);
     const auto restoredState = rack.persistedState(error);
@@ -623,8 +628,8 @@ TEST(PluginRackTest, BindsStableParameterIdsAndAppliesAutomationBeforeRealVstPro
     EXPECT_NEAR(rack.parameters()[0].value, state->parameterValues[0], 0.0001f);
     rack.process(inputs.data(), 1, nullptr, 0, outputs.data(), 2, 32, nullptr, bindings, 64, false);
     EXPECT_NEAR(rack.parameters()[0].value, state->parameterValues[0], 0.0001f);
-    EXPECT_FALSE(
-        rack.bindAutomation("absent-parameter", lane, *state, true, failure, error).has_value());
+    EXPECT_FALSE(rack.bindAutomation("absent-parameter", lane, projectedState, true, failure, error)
+                     .has_value());
     EXPECT_EQ(failure, AutomationBindingFailure::laneUnavailable);
     EXPECT_EQ(error, "automation parameter ID is not present: absent-parameter");
     const auto discrete =
@@ -632,11 +637,13 @@ TEST(PluginRackTest, BindsStableParameterIdsAndAppliesAutomationBeforeRealVstPro
             return parameter.discrete && parameter.parameterId.has_value();
         });
     ASSERT_NE(discrete, parameters.end());
-    EXPECT_FALSE(rack.bindAutomation(*discrete->parameterId, lane, *state, false, failure, error)
-                     .has_value());
+    EXPECT_FALSE(
+        rack.bindAutomation(*discrete->parameterId, lane, projectedState, false, failure, error)
+            .has_value());
     EXPECT_EQ(failure, AutomationBindingFailure::laneUnavailable);
-    EXPECT_TRUE(rack.bindAutomation(*discrete->parameterId, lane, *state, true, failure, error)
-                    .has_value());
+    EXPECT_TRUE(
+        rack.bindAutomation(*discrete->parameterId, lane, projectedState, true, failure, error)
+            .has_value());
 }
 
 TEST(PluginRackTest, PersistedStateCapturesUnreadPluginAndCachesUntilChanged) {
@@ -648,6 +655,7 @@ TEST(PluginRackTest, PersistedStateCapturesUnreadPluginAndCachesUntilChanged) {
                                             kSampleRate, kBlockSize, error);
     ASSERT_NE(rack, nullptr) << error;
     ASSERT_TRUE(rack->applyPersistedState({}, error)) << error;
+    test::TemporaryDirectory directory;
 
     // Act
     const auto captured = rack->persistedState(error);
@@ -655,7 +663,7 @@ TEST(PluginRackTest, PersistedStateCapturesUnreadPluginAndCachesUntilChanged) {
 
     // Assert
     ASSERT_TRUE(captured.has_value()) << error;
-    EXPECT_TRUE(captured->stateData.has_value());
+    EXPECT_FALSE(captured->stateData.isEmpty());
     EXPECT_EQ(cached, captured);
     EXPECT_EQ(trace.stateCaptureCount, 1);
 
@@ -669,17 +677,21 @@ TEST(PluginRackTest, PersistedStateCapturesUnreadPluginAndCachesUntilChanged) {
     const auto empty = rack->persistedState(error);
     const auto emptyAgain = rack->persistedState(error);
     ASSERT_TRUE(empty.has_value()) << error;
-    EXPECT_FALSE(empty->stateData.has_value());
+    EXPECT_TRUE(empty->stateData.isEmpty());
     EXPECT_EQ(emptyAgain, empty);
     EXPECT_EQ(trace.stateCaptureCount, 3);
 
     // A plugin's serializer need not reproduce all inputs needed for restoration.
+    const auto restoredFile = directory.get().getChildFile("restored.vststate");
+    ASSERT_TRUE(restoredFile.replaceWithData("state", 5));
     PluginStateSpec restored;
-    restored.stateData = "c3RhdGU=";
+    restored.stateFilePath = restoredFile.getFullPathName();
     ASSERT_TRUE(rack->applyPersistedState(restored, error)) << error;
     const auto accepted = rack->persistedState(error);
     ASSERT_TRUE(accepted.has_value()) << error;
-    EXPECT_EQ(accepted->stateData, restored.stateData);
+    juce::MemoryBlock expectedState;
+    expectedState.append("state", 5);
+    EXPECT_EQ(accepted->stateData, expectedState);
     ASSERT_EQ(accepted->parameterValues.size(), 1u);
     EXPECT_FLOAT_EQ(accepted->parameterValues[0], 0.5f);
     EXPECT_EQ(trace.stateCaptureCount, 3);
@@ -689,12 +701,12 @@ TEST(PluginRackTest, PersistedStateCapturesUnreadPluginAndCachesUntilChanged) {
         rack->setBypassed(bypass);
         const auto bypassed = rack->persistedState(error);
         ASSERT_TRUE(bypassed.has_value()) << error;
-        EXPECT_EQ(bypassed->stateData, restored.stateData);
+        EXPECT_EQ(bypassed->stateData, expectedState);
         EXPECT_EQ(bypassed->bypassed, bypass);
     }
     EXPECT_FALSE(rack->setProgram(99, error));
     auto invalid = restored;
-    invalid.stateData = "invalid!";
+    invalid.stateFilePath = directory.get().getChildFile("missing.vststate").getFullPathName();
     EXPECT_FALSE(rack->applyPersistedState(invalid, error));
     EXPECT_EQ(rack->persistedState(error), accepted);
     EXPECT_EQ(trace.stateCaptureCount, 3);
@@ -703,9 +715,50 @@ TEST(PluginRackTest, PersistedStateCapturesUnreadPluginAndCachesUntilChanged) {
     ASSERT_TRUE(rack->setParameter(0, 0.25f, error)) << error;
     const auto edited = rack->persistedState(error);
     ASSERT_TRUE(edited.has_value()) << error;
-    EXPECT_NE(edited->stateData, restored.stateData);
+    EXPECT_NE(edited->stateData, expectedState);
     EXPECT_FLOAT_EQ(edited->parameterValues[0], 0.25f);
     EXPECT_EQ(trace.stateCaptureCount, 4);
+}
+
+TEST(PluginRackTest, WritesAndRestoresPluginStateThroughStateFiles) {
+    // Arrange
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::String error;
+    auto rack = PluginRackTestPeer::install(std::make_unique<StateTestProcessor>(), kSampleRate,
+                                            kBlockSize, error);
+    ASSERT_NE(rack, nullptr) << error;
+    juce::AudioBuffer<float> output(2, kBlockSize);
+    const auto process = [&] {
+        rack->process(nullptr, 0, nullptr, 0, output.getArrayOfWritePointers(), 2, kBlockSize);
+    };
+    ASSERT_TRUE(rack->setParameter(0, 0.75f, error)) << error;
+    process();
+    const auto captured = rack->persistedState(error);
+    ASSERT_TRUE(captured.has_value()) << error;
+    ASSERT_FALSE(captured->stateData.isEmpty());
+    test::TemporaryDirectory directory;
+    ProtocolOutput protocolOutput;
+    protocolOutput.setStateDirectory(directory.get().getFullPathName());
+
+    // Act: the IPC output layer writes the raw state and the rack restores it from the path.
+    PluginStateSpec wireState;
+    ASSERT_TRUE(protocolOutput.publishPluginState(*captured, wireState, error)) << error;
+    ASSERT_TRUE(wireState.stateFilePath.has_value());
+    const juce::File stateFile(*wireState.stateFilePath);
+    juce::MemoryBlock fileContents;
+    ASSERT_TRUE(stateFile.loadFileAsData(fileContents));
+    ASSERT_TRUE(rack->setParameter(0, 0.25f, error)) << error;
+    process();
+    ASSERT_TRUE(rack->applyPersistedState(wireState, error)) << error;
+    const auto restored = rack->persistedState(error);
+    ASSERT_TRUE(restored.has_value()) << error;
+    const auto repeated = rack->persistedState(error);
+
+    // Assert
+    EXPECT_EQ(fileContents, captured->stateData);
+    ASSERT_FALSE(restored->parameterValues.empty());
+    EXPECT_NEAR(restored->parameterValues[0], 0.75f, 0.0001f);
+    EXPECT_EQ(repeated, restored);
 }
 
 TEST(PluginRackTest, AutomationBindingUsesProjectedStateWithoutCapturingPluginState) {

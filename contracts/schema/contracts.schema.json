@@ -1228,7 +1228,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "stateData": {
+        "stateFilePath": {
           "type": [
             "string",
             "null"
@@ -1246,7 +1246,7 @@
         }
       },
       "required": [
-        "stateData",
+        "stateFilePath",
         "parameterValues",
         "bypassed"
       ]
@@ -5958,7 +5958,7 @@
             "format": "float"
           }
         },
-        "stateData": {
+        "stateFilePath": {
           "type": [
             "string",
             "null"
@@ -5970,7 +5970,7 @@
       },
       "required": [
         "parameterValues",
-        "stateData",
+        "stateFilePath",
         "bypassed"
       ]
     },

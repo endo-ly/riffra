@@ -1127,7 +1127,7 @@ mod tests {
 
     fn project_session_for_test(session: &CreativeSession) -> Arc<ProjectedTimeline> {
         let resources = crate::execution::ResolvedResources::for_projection(
-            PathBuf::new(),
+            PathBuf::from("data-root"),
             HashMap::new(),
             HashSet::new(),
             HashMap::new(),
@@ -1136,7 +1136,8 @@ mod tests {
             session,
             &riffra_core::WorkState::for_song(session),
             &resources,
-        );
+        )
+        .unwrap();
         Arc::new(ProjectedTimeline {
             snapshot: crate::execution::TimelineSnapshot {
                 project_id: "project:test".into(),

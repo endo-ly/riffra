@@ -233,7 +233,7 @@ public:
     [[nodiscard]] std::uint64_t committedRevision() const;
     [[nodiscard]] std::shared_ptr<PluginRack> deviceHandle(const EffectOwnerSpec& owner,
                                                            const juce::String& deviceId) const;
-    [[nodiscard]] std::optional<PluginStateSpec> devicePersistedState(
+    [[nodiscard]] std::optional<PluginStateData> devicePersistedState(
         const EffectOwnerSpec& deviceOwner, const juce::String& deviceId, juce::String& error);
 
     /// Resets the processing state of every VST3 instrument and effect chain of the active

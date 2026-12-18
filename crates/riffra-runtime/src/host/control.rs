@@ -11,7 +11,7 @@ use riffra_api::{
 };
 use riffra_catalog::instrument::{BuiltInInstrumentCatalog, UserInstrumentStore};
 use riffra_catalog::plugins::state_document;
-use riffra_engine::execution::GraphPluginState;
+use riffra_engine::RuntimePluginState;
 
 /// A dispatched command that only reads the published Project snapshot.
 pub(super) struct ReadContext<'a>(&'a riffra_host::open_project::ProjectSnapshot);
@@ -599,8 +599,8 @@ impl HostState {
         &self,
         context: &mut SessionContext<'_>,
         (owner, device_id): (&riffra_core::EffectOwner, &riffra_core::DeviceId),
-        previous: GraphPluginState,
-        next: GraphPluginState,
+        previous: RuntimePluginState,
+        next: RuntimePluginState,
     ) -> Result<(ControlOutput, u64), ProtocolError> {
         context
             .reacquire_writer()
@@ -2288,7 +2288,7 @@ fn canonical_internal_parameters(
 fn plugin_state_snapshot(
     data_root: &std::path::Path,
     plugin_path: &str,
-    state: GraphPluginState,
+    state: RuntimePluginState,
 ) -> Result<PluginStateSnapshot, ProtocolError> {
     let plugin = riffra_catalog::plugins::validated_entry_at_path(data_root, plugin_path)
         .map_err(command_error)?;
@@ -2316,8 +2316,8 @@ fn plugin_state_snapshot(
     Ok(snapshot)
 }
 
-fn plugin_state_value(state: &PluginStateSnapshot) -> GraphPluginState {
-    GraphPluginState {
+fn plugin_state_value(state: &PluginStateSnapshot) -> RuntimePluginState {
+    RuntimePluginState {
         state_data: state.state_data.clone(),
         parameter_values: state.parameter_values.clone(),
         bypassed: false,

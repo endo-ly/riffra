@@ -575,7 +575,7 @@ inline wire::EffectOwner toWireEffectOwner(const EffectOwnerSpec& owner) {
 inline wire::WirePluginState toWirePluginState(const PluginStateSpec& state) {
     wire::WirePluginState result;
     result.parameterValues = state.parameterValues;
-    result.stateData = state.stateData;
+    result.stateFilePath = state.stateFilePath;
     result.bypassed = state.bypassed;
     return result;
 }

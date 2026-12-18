@@ -12,24 +12,28 @@ pub(crate) fn project(
     session: &CreativeSession,
     work: &WorkState,
     resources: &ResolvedResources,
-) -> ProjectedTimeline {
-    let (graph, diagnostics) = project_graph(session, work, resources);
-    ProjectedTimeline {
+) -> Result<ProjectedTimeline, String> {
+    let (graph, diagnostics) = project_graph(session, work, resources)?;
+    Ok(ProjectedTimeline {
         snapshot: TimelineSnapshot {
             project_id: project_id.to_owned(),
             revision: session.arrangement.revision,
             graph,
         },
         diagnostics,
-    }
+    })
 }
 
-/// Projects canonical arrangement state without performing I/O.
+/// Projects canonical arrangement state into the executable execution graph.
+///
+/// # Errors
+///
+/// Returns an error when a plugin state cannot be materialized as a file.
 pub fn project_graph(
     session: &CreativeSession,
     work: &WorkState,
     resources: &ResolvedResources,
-) -> (ExecutionGraph, ProjectionDiagnostics) {
+) -> Result<(ExecutionGraph, ProjectionDiagnostics), String> {
     let arrangement = &session.arrangement;
     let mut diagnostics = ProjectionDiagnostics::default();
     for clip in &arrangement.audio_clips {
@@ -55,14 +59,16 @@ pub fn project_graph(
     let tracks = arrangement
         .tracks
         .iter()
-        .map(|track| {
+        .map(|track| -> Result<GraphTrack, String> {
             let track_work = work.track(&track.id);
             let instrument = track
                 .instrument
                 .as_ref()
-                .and_then(|instrument| project_instrument(instrument, resources, &mut diagnostics));
+                .map(|instrument| project_instrument(instrument, resources, &mut diagnostics))
+                .transpose()?
+                .flatten();
 
-            let effects = project_effects(&track.effects, resources, &mut diagnostics, false);
+            let effects = project_effects(&track.effects, resources, &mut diagnostics, false)?;
 
             let audio_clips = audio_clips_by_track
                 .get(track.id.as_str())
@@ -148,7 +154,7 @@ pub fn project_graph(
                 })
                 .collect();
 
-            GraphTrack {
+            Ok(GraphTrack {
                 pan_law: track.pan_law,
                 // An external audio route feeds one instrument. When the
                 // instrument is not projected, the route has no consumer and
@@ -182,9 +188,9 @@ pub fn project_graph(
                 instrument,
                 audio_clips,
                 midi_clips,
-            }
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
 
     let mixer = GraphMixer {
         master_effects: project_effects(
@@ -192,14 +198,14 @@ pub fn project_graph(
             resources,
             &mut diagnostics,
             false,
-        ),
+        )?,
         buses: arrangement
             .mixer
             .buses
             .iter()
-            .map(|bus| {
+            .map(|bus| -> Result<GraphMixBus, String> {
                 let bus_work = work.bus(&bus.id);
-                GraphMixBus {
+                Ok(GraphMixBus {
                     id: bus.id.clone(),
                     kind: bus.kind,
                     gain_db: bus.gain_db,
@@ -207,10 +213,10 @@ pub fn project_graph(
                     pan_law: bus.pan_law,
                     muted: bus_work.muted,
                     solo: bus_work.solo,
-                    effects: project_effects(&bus.effects, resources, &mut diagnostics, false),
-                }
+                    effects: project_effects(&bus.effects, resources, &mut diagnostics, false)?,
+                })
             })
-            .collect(),
+            .collect::<Result<Vec<_>, String>>()?,
         sends: arrangement.mixer.sends.clone(),
         sidechain_sends: arrangement.mixer.sidechain_sends.clone(),
     };
@@ -290,7 +296,7 @@ pub fn project_graph(
         _ => true,
     });
 
-    (graph, diagnostics)
+    Ok((graph, diagnostics))
 }
 
 /// Projects one assigned instrument. A bypassed instrument holds no runtime,
@@ -299,28 +305,30 @@ fn project_instrument(
     instrument: &TrackInstrument,
     resources: &ResolvedResources,
     diagnostics: &mut ProjectionDiagnostics,
-) -> Option<GraphInstrument> {
+) -> Result<Option<GraphInstrument>, String> {
     if instrument.bypassed {
-        return None;
+        return Ok(None);
     }
     let source = &instrument.source;
     match source {
         TrackInstrumentSource::Vst3(plugin) => {
-            plugin_state(&instrument.id, plugin, resources, diagnostics).map(|state| {
-                GraphInstrument::Vst3 {
-                    id: instrument.id.clone(),
-                    path: plugin.path.clone(),
-                    plugin_identifier: plugin.plugin_identifier.clone(),
-                    state,
-                    midi: instrument.midi.clone(),
-                    plays_own_score: resources.own_score_plugin_paths.contains(&plugin.path),
-                }
-            })
+            Ok(
+                plugin_state(&instrument.id, plugin, resources, diagnostics)?.map(|state| {
+                    GraphInstrument::Vst3 {
+                        id: instrument.id.clone(),
+                        path: plugin.path.clone(),
+                        plugin_identifier: plugin.plugin_identifier.clone(),
+                        state,
+                        midi: instrument.midi.clone(),
+                        plays_own_score: resources.own_score_plugin_paths.contains(&plugin.path),
+                    }
+                }),
+            )
         }
         TrackInstrumentSource::Internal {
             definition_json,
             resource: InternalInstrumentResource::BuiltInPreset { preset_id },
-        } => resources
+        } => Ok(resources
             .built_in_base_dirs
             .get(preset_id)
             .map(|base_dir| GraphInstrument::Internal {
@@ -332,11 +340,11 @@ fn project_instrument(
             .or_else(|| {
                 diagnostics.missing_device_ids.push(instrument.id.clone());
                 None
-            }),
+            })),
         TrackInstrumentSource::Internal {
             definition_json,
             resource: InternalInstrumentResource::UserSnapshot { snapshot_id, .. },
-        } => Some(GraphInstrument::Internal {
+        } => Ok(Some(GraphInstrument::Internal {
             id: instrument.id.clone(),
             definition_json: definition_json.clone(),
             definition_base_dir: resources
@@ -346,7 +354,7 @@ fn project_instrument(
                 .to_string_lossy()
                 .into_owned(),
             midi: instrument.midi.clone(),
-        }),
+        })),
     }
 }
 
@@ -361,31 +369,37 @@ pub(super) fn project_effects(
     resources: &ResolvedResources,
     diagnostics: &mut ProjectionDiagnostics,
     include_bypassed: bool,
-) -> Vec<GraphEffectDevice> {
-    effects
+) -> Result<Vec<GraphEffectDevice>, String> {
+    let mut projected = Vec::new();
+    for device in effects
         .iter()
         .filter(|device| include_bypassed || !device.bypassed || device.as_internal().is_some())
-        .filter_map(|device| match &device.source {
+    {
+        match &device.source {
             riffra_core::EffectDeviceSource::Internal(internal) => {
-                Some(GraphEffectDevice::Internal {
+                projected.push(GraphEffectDevice::Internal {
                     id: device.id.clone(),
                     effect_type: internal.effect_type,
                     bypassed: device.bypassed,
                     parameter_values: internal.projection_values(),
-                })
+                });
             }
             riffra_core::EffectDeviceSource::Vst3(plugin) => {
-                let mut state = plugin_state(&device.id, plugin, resources, diagnostics)?;
+                let Some(mut state) = plugin_state(&device.id, plugin, resources, diagnostics)?
+                else {
+                    continue;
+                };
                 state.bypassed = device.bypassed;
-                Some(GraphEffectDevice::Vst3 {
+                projected.push(GraphEffectDevice::Vst3 {
                     id: device.id.clone(),
                     path: plugin.path.clone(),
                     plugin_identifier: plugin.plugin_identifier.clone(),
                     state,
-                })
+                });
             }
-        })
-        .collect()
+        }
+    }
+    Ok(projected)
 }
 
 /// Decides whether a Track monitors its physical audio input: an Audio Track
@@ -407,9 +421,9 @@ fn plugin_state(
     plugin: &Vst3Plugin,
     resources: &ResolvedResources,
     diagnostics: &mut ProjectionDiagnostics,
-) -> Option<GraphPluginState> {
+) -> Result<Option<GraphPluginState>, String> {
     if plugin.disabled_placeholder {
-        return None;
+        return Ok(None);
     }
     if resources
         .quarantined_plugin_paths
@@ -422,17 +436,30 @@ fn plugin_state(
             plugin_path = %plugin.path,
             "a plugin that crashed the audio engine is bypassed for this Runtime session"
         );
-        return None;
+        return Ok(None);
     }
     if !resources.existing_plugin_paths.contains(&plugin.path) {
         diagnostics.missing_device_ids.push(device_id.clone());
-        return None;
+        return Ok(None);
     }
-    Some(GraphPluginState {
-        state_data: plugin.state_data.as_deref().map(str::to_owned),
+    let state_file_path = match plugin.state_data.as_ref().filter(|state| !state.is_empty()) {
+        Some(state) => Some(
+            riffra_host::runtime_state::materialize_plugin_state(&resources.data_root, state)
+                .map_err(|error| {
+                    format!(
+                        "plugin state for device {device_id} could not be materialized: {error}"
+                    )
+                })?
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        None => None,
+    };
+    Ok(Some(GraphPluginState {
+        state_file_path,
         parameter_values: plugin.parameter_values.clone(),
         bypassed: false,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -475,7 +502,7 @@ mod tests {
         resources.quarantined_plugin_paths = vec!["internal:compressor:clean".into()];
 
         // Act
-        let projected = project_effects(&effects, &resources, &mut diagnostics, false);
+        let projected = project_effects(&effects, &resources, &mut diagnostics, false).unwrap();
 
         // Assert
         assert_eq!(projected.len(), 1);
@@ -777,13 +804,13 @@ mod tests {
             HashSet::from(["fx.vst3".to_owned(), "instrument.vst3".to_owned()]),
             HashMap::from([("preset".to_owned(), PathBuf::from("builtins/preset"))]),
         );
-        let first = project_graph(&session, &work, &projection_resources);
+        let first = project_graph(&session, &work, &projection_resources).unwrap();
         session.arrangement.tracks[0].name = "Renamed".into();
         work.track_mut(&"track:audio".try_into().unwrap()).color = Some("#123456".into());
         midi.name = "Renamed MIDI".into();
         midi.notes[0].id = "note:changed".into();
         session.arrangement.midi_clips[0] = midi;
-        let second = project_graph(&session, &work, &projection_resources);
+        let second = project_graph(&session, &work, &projection_resources).unwrap();
 
         assert_eq!(first, second);
         let (graph, diagnostics) = first;
@@ -881,7 +908,7 @@ mod tests {
 
         let mut own_score_resources = projection_resources;
         own_score_resources.own_score_plugin_paths = HashSet::from(["instrument.vst3".to_owned()]);
-        let (own_score, _) = project_graph(&session, &work, &own_score_resources);
+        let (own_score, _) = project_graph(&session, &work, &own_score_resources).unwrap();
         assert!(matches!(
             own_score.tracks[1].instrument,
             Some(GraphInstrument::Vst3 {
@@ -893,6 +920,68 @@ mod tests {
         assert!(clip.notes.is_empty());
         assert_eq!(clip.events.len(), 3);
         assert_eq!(clip.duration_ticks, 960);
+    }
+
+    #[test]
+    fn projects_plugin_state_as_a_raw_binary_file_reference() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-plugin-state-projection-{}",
+            riffra_core::new_instance_id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let plugin_path = root.join("fx.vst3");
+        std::fs::write(&plugin_path, b"plugin").unwrap();
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::audio("track:audio".try_into().unwrap(), "Audio".into());
+        let mut device = plugin_device("device:fx", "FX", &plugin_path.to_string_lossy(), false);
+        device.as_vst3_mut().unwrap().state_data = Some("c3RhdGU=".into());
+        track.effects.push(device);
+        session.arrangement.tracks.push(track);
+        let resources = ResolvedResources::for_projection(
+            root.clone(),
+            HashMap::new(),
+            HashSet::from([plugin_path.to_string_lossy().into_owned()]),
+            HashMap::new(),
+        );
+
+        // Act
+        let (graph, diagnostics) =
+            project_graph(&session, &WorkState::for_song(&session), &resources).unwrap();
+        let (repeated, _) =
+            project_graph(&session, &WorkState::for_song(&session), &resources).unwrap();
+
+        // Assert
+        let GraphEffectDevice::Vst3 { state, .. } = &graph.tracks[0].effects[0] else {
+            panic!("expected a VST3 effect");
+        };
+        let state_file_path = state.state_file_path.as_deref().unwrap();
+        assert!(
+            state_file_path.starts_with(
+                &root
+                    .join("runtime-state")
+                    .join("blobs")
+                    .to_string_lossy()
+                    .into_owned()
+            )
+        );
+        assert_eq!(std::fs::read(state_file_path).unwrap(), b"state");
+        let GraphEffectDevice::Vst3 {
+            state: repeated_state,
+            ..
+        } = &repeated.tracks[0].effects[0]
+        else {
+            panic!("expected a VST3 effect");
+        };
+        assert_eq!(
+            repeated_state.state_file_path.as_deref(),
+            Some(state_file_path)
+        );
+        let json = serde_json::to_value(state).unwrap();
+        assert!(json.get("stateData").is_none());
+        assert_eq!(json["stateFilePath"], state_file_path);
+        assert_eq!(diagnostics, ProjectionDiagnostics::default());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1019,7 +1108,7 @@ mod tests {
             session.arrangement.tracks.push(disabled_vst);
 
             let (graph, diagnostics) =
-                project_graph(&session, &WorkState::for_song(&session), &resources());
+                project_graph(&session, &WorkState::for_song(&session), &resources()).unwrap();
 
             assert_eq!(graph.tracks[0].instrument, None, "{label}");
             assert!(graph.tracks[0].effects.is_empty(), "{label}");
@@ -1068,7 +1157,7 @@ mod tests {
 
         // Act
         let (graph, diagnostics) =
-            project_graph(&session, &WorkState::for_song(&session), &quarantined);
+            project_graph(&session, &WorkState::for_song(&session), &quarantined).unwrap();
 
         // Assert
         assert!(graph.tracks[0].instrument.is_some());
@@ -1144,7 +1233,7 @@ mod tests {
 
         // Act
         let (graph, diagnostics) =
-            project_graph(&session, &WorkState::for_song(&session), &resources());
+            project_graph(&session, &WorkState::for_song(&session), &resources()).unwrap();
 
         // Assert
         assert_eq!(
@@ -1268,7 +1357,7 @@ mod tests {
 
         // Act
         let (graph, diagnostics) =
-            project_graph(&session, &WorkState::for_song(&session), &resources());
+            project_graph(&session, &WorkState::for_song(&session), &resources()).unwrap();
 
         // Assert
         assert!(diagnostics.missing_device_ids.is_empty());
@@ -1329,11 +1418,15 @@ mod tests {
 /// The prepared rig chain survives projections, so its projection carries
 /// bypassed effects and the native side applies the bypass. Unavailable
 /// effects are removed by the same rule the arrangement graph applies.
-pub fn project_rig(rig: &Rig, revision: u64) -> RigProjection {
-    let resources = super::resolve::resolve_effects(&rig.effects);
+pub fn project_rig(
+    rig: &Rig,
+    revision: u64,
+    data_root: &std::path::Path,
+) -> Result<RigProjection, String> {
+    let resources = super::resolve::resolve_effects(data_root, &rig.effects);
     let mut diagnostics = ProjectionDiagnostics::default();
     let effects: Vec<GraphEffectDevice> =
-        project_effects(&rig.effects, &resources, &mut diagnostics, true);
+        project_effects(&rig.effects, &resources, &mut diagnostics, true)?;
     if !diagnostics.missing_device_ids.is_empty() {
         tracing::warn!(
             rig_id = %rig.id,
@@ -1341,13 +1434,13 @@ pub fn project_rig(rig: &Rig, revision: u64) -> RigProjection {
             "rig projection omitted unavailable devices"
         );
     }
-    RigProjection {
+    Ok(RigProjection {
         rig_id: rig.id.clone(),
         revision,
         audio_input_channel: rig.audio_input.channel_index,
         gain_db: rig.gain_db,
         effects,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -1385,7 +1478,7 @@ mod rig_tests {
         ];
 
         // Act
-        let projection = project_rig(&rig, 7);
+        let projection = project_rig(&rig, 7, &root).unwrap();
 
         // Assert
         assert_eq!(projection.rig_id, rig.id);

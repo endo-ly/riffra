@@ -97,7 +97,7 @@ inline RenderMode projectRenderMode(const wire::RenderMode mode) noexcept {
 
 inline PluginStateSpec projectPluginState(const wire::GraphPluginState& state) {
     PluginStateSpec result;
-    result.stateData = state.stateData;
+    result.stateFilePath = state.stateFilePath;
     result.parameterValues = state.parameterValues;
     result.bypassed = state.bypassed;
     return result;

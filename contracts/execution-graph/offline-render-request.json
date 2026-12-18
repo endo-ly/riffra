@@ -199,7 +199,7 @@
             "path": "plugins/fx.vst3",
             "pluginIdentifier": "VST3-FX-1",
             "state": {
-              "stateData": "opaque-state",
+              "stateFilePath": "runtime-state/blobs/opaque.vststate",
               "parameterValues": [
                 0.25,
                 0.75
@@ -477,7 +477,7 @@
           "path": "plugins/instrument.vst3",
           "pluginIdentifier": "VST3-Instrument-1",
           "state": {
-            "stateData": null,
+            "stateFilePath": null,
             "parameterValues": [
               0.25,
               0.75
@@ -559,7 +559,7 @@
           "path": "fx.vst3",
           "pluginIdentifier": null,
           "state": {
-            "stateData": "master-state",
+            "stateFilePath": "runtime-state/blobs/master.vststate",
             "parameterValues": [
               0.25,
               0.75
@@ -594,7 +594,7 @@
               "path": "fx.vst3",
               "pluginIdentifier": null,
               "state": {
-                "stateData": null,
+                "stateFilePath": null,
                 "parameterValues": [
                   0.25,
                   0.75

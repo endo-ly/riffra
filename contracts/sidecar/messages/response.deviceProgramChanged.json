@@ -8,7 +8,7 @@
         0.25,
         0.75
       ],
-      "stateData": "opaque-state",
+      "stateFilePath": "runtime-state/blobs/opaque.vststate",
       "bypassed": false
     }
   }

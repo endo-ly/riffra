@@ -18,7 +18,9 @@ juce::File messageFixtureDirectory() {
     return juce::File(RIFFRA_SIDECAR_FIXTURE_DIR).getChildFile("messages");
 }
 
-PluginStateSpec pluginState() { return {juce::String("opaque-state"), {0.25f, 0.75f}, false}; }
+PluginStateSpec pluginState() {
+    return {juce::String("runtime-state/blobs/opaque.vststate"), {0.25f, 0.75f}, false};
+}
 
 AudioStatusSpec audioStatus() {
     AudioStatusSpec status;

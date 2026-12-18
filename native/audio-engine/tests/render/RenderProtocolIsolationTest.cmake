@@ -52,7 +52,7 @@ set(request_template [=[
               "id": "effect-isolation",
               "path": "__BUNDLE__",
               "pluginIdentifier": null,
-              "state": {"stateData": null, "parameterValues": [], "bypassed": false}
+              "state": {"stateFilePath": null, "parameterValues": [], "bypassed": false}
             }
           ],
           "instrument": null,

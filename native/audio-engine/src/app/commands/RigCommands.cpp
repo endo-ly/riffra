@@ -148,13 +148,20 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                                     FaultSpec{{"rig", error, "rig.editor.capture", {}}});
                                 return;
                             }
-                            context.protocolOutput.writeEvent(
-                                RigPluginStateChangedSpec{rigId, deviceId, *state, revision});
+                            PluginStateSpec wireState;
+                            if (!context.protocolOutput.publishPluginState(*state, wireState,
+                                                                           error)) {
+                                context.protocolOutput.writeEvent(
+                                    FaultSpec{{"rig", error, "rig.editor.capture", {}}});
+                                return;
+                            }
+                            context.protocolOutput.writeEvent(RigPluginStateChangedSpec{
+                                rigId, deviceId, std::move(wireState), revision});
                         },
                         kRigEditorWatchdogTimeout, RuntimeLifecycleExecutor::TaskThread::control);
                 },
                 [this, rigId, deviceId = command.deviceId, weakRack, sourcePluginPath](
-                    const std::optional<PluginStateSpec>& state, const juce::String& error) {
+                    const std::optional<PluginStateData>& state, const juce::String& error) {
                     const auto rack = weakRack.lock();
                     auto& engine = context.pipeline.rig();
                     if (rack == nullptr || engine.rigId() != rigId ||
@@ -167,8 +174,17 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                             FaultSpec{{"rig", error, "rig.editor.capture", {}}});
                         return;
                     }
-                    context.protocolOutput.writeClosingRigPluginState(RigPluginStateChangedSpec{
-                        rigId, deviceId, *state, engine.revision(), false, sourcePluginPath});
+                    PluginStateSpec wireState;
+                    juce::String publishError;
+                    if (!context.protocolOutput.publishPluginState(*state, wireState,
+                                                                   publishError)) {
+                        context.protocolOutput.writeEvent(
+                            FaultSpec{{"rig", publishError, "rig.editor.capture", {}}});
+                        return;
+                    }
+                    context.protocolOutput.writeClosingRigPluginState(
+                        RigPluginStateChangedSpec{rigId, deviceId, std::move(wireState),
+                                                  engine.revision(), false, sourcePluginPath});
                 },
                 PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{});
             rigEditorOpen.store(true, std::memory_order_release);

@@ -93,6 +93,7 @@ impl DawHost {
             }
         })?;
         let preferences = load_or_default(&config.data_root).map_err(HostError::State)?;
+        let runtime_state = super::runtime_state::HostRuntimeState::prepare(&config.data_root);
         let plugin_state_hasher = riffra_host::PluginStateHasher::default();
         let event_hub = HostEventHub::new(events, plugin_state_hasher.clone());
         let events: SharedHostEventSink = event_hub.clone();
@@ -109,6 +110,7 @@ impl DawHost {
                 Some(riffra_engine::audio::crash_breadcrumb_path(
                     &config.data_root,
                 )),
+                &config.data_root,
             )
         });
         let mut audio_startup = AudioStartupGuard::new(Arc::clone(&audio));
@@ -243,6 +245,7 @@ impl DawHost {
             startup: Mutex::new(startup),
             plugin_persistence: Mutex::new(Some(plugin_persistence)),
             score_watch: Mutex::new(score_watch.map(Box::new)),
+            _runtime_state: runtime_state,
         })
     }
 

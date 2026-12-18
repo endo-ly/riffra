@@ -227,7 +227,7 @@ impl GraphEffectDevice {
 #[serde(rename_all = "camelCase")]
 pub struct GraphPluginState {
     #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
-    pub state_data: Option<String>,
+    pub state_file_path: Option<String>,
     pub parameter_values: Vec<f32>,
     pub bypassed: bool,
 }
@@ -420,9 +420,9 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../contracts/execution-graph")
     }
 
-    fn state(state_data: Option<&str>, bypassed: bool) -> GraphPluginState {
+    fn state(state_file_path: Option<&str>, bypassed: bool) -> GraphPluginState {
         GraphPluginState {
-            state_data: state_data.map(str::to_owned),
+            state_file_path: state_file_path.map(str::to_owned),
             parameter_values: vec![0.25, 0.75],
             bypassed,
         }
@@ -461,7 +461,7 @@ mod tests {
                         id: device_id_value("fx-1"),
                         path: "plugins/fx.vst3".into(),
                         plugin_identifier: Some("VST3-FX-1".into()),
-                        state: state(Some("opaque-state"), false),
+                        state: state(Some("runtime-state/blobs/opaque.vststate"), false),
                     },
                     GraphEffectDevice::Internal {
                         id: device_id_value("fx-native"),
@@ -742,7 +742,7 @@ mod tests {
                 id: device_id_value("device:master"),
                 path: "fx.vst3".into(),
                 plugin_identifier: None,
-                state: state(Some("master-state"), false),
+                state: state(Some("runtime-state/blobs/master.vststate"), false),
             }],
             buses: vec![
                 GraphMixBus {
@@ -959,7 +959,11 @@ mod tests {
             ),
             (
                 "plugin-state.json",
-                serde_json::to_string_pretty(&state(Some("opaque-state"), true)).unwrap(),
+                serde_json::to_string_pretty(&state(
+                    Some("runtime-state/blobs/opaque.vststate"),
+                    true,
+                ))
+                .unwrap(),
             ),
         ]
     }

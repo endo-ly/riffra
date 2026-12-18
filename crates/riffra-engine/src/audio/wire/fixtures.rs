@@ -26,7 +26,7 @@ fn contract_dir(kind: &str) -> PathBuf {
 
 fn plugin_state() -> GraphPluginState {
     GraphPluginState {
-        state_data: Some("opaque-state".into()),
+        state_file_path: Some("runtime-state/blobs/opaque.vststate".into()),
         parameter_values: vec![0.25, 0.75],
         bypassed: false,
     }

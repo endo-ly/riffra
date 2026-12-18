@@ -13,7 +13,7 @@ const AUDITION_TRACK_ID: &str = "audition:track";
 /// Clip that places the rendered audition at its range.
 const AUDITION_CLIP_ID: &str = "audition:clip";
 
-/// External resources available to a pure execution-graph projection.
+/// External resources available to an execution-graph projection.
 pub struct ResolvedResources {
     pub(super) audio_paths: HashMap<riffra_core::AssetId, PathBuf>,
     pub(super) existing_plugin_paths: HashSet<String>,
@@ -28,7 +28,10 @@ pub struct ResolvedResources {
 }
 
 /// Resolves the plugin paths referenced by one effect chain.
-pub(super) fn resolve_effects(effects: &[riffra_core::EffectDevice]) -> ResolvedResources {
+pub(super) fn resolve_effects(
+    data_root: &Path,
+    effects: &[riffra_core::EffectDevice],
+) -> ResolvedResources {
     let mut existing_plugin_paths = HashSet::new();
     for plugin in effects
         .iter()
@@ -40,7 +43,7 @@ pub(super) fn resolve_effects(effects: &[riffra_core::EffectDevice]) -> Resolved
         audio_paths: HashMap::new(),
         existing_plugin_paths,
         built_in_base_dirs: HashMap::new(),
-        data_root: PathBuf::new(),
+        data_root: data_root.to_path_buf(),
         own_score_plugin_paths: HashSet::new(),
         quarantined_plugin_paths: Vec::new(),
     }
@@ -194,7 +197,7 @@ pub fn project_audition_audio(
         own_score_plugin_paths: HashSet::new(),
         quarantined_plugin_paths: Vec::new(),
     };
-    Ok(project(project_id, &session, &audition_work, &resources))
+    project(project_id, &session, &audition_work, &resources)
 }
 
 #[cfg(test)]

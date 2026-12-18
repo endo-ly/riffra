@@ -2,8 +2,9 @@ use super::HostState;
 use super::rig::{RigChangeError, RigHost};
 use crate::events::{PluginPersistenceEvent, PluginPersistenceSubscription};
 use riffra_core::{CommitSource, DeviceId, Origin};
-use riffra_engine::execution::GraphPluginState;
-use riffra_engine::{PluginParameterChanged, PluginStateChanged, RigPluginStateChanged};
+use riffra_engine::{
+    PluginParameterChanged, PluginStateChanged, RigPluginStateChanged, RuntimePluginState,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -490,7 +491,7 @@ impl HostState {
                                 .to_string()
                         })?
                 } else {
-                    GraphPluginState {
+                    RuntimePluginState {
                         parameter_values: change.parameter_values.clone(),
                         state_data: change.state_data.clone(),
                         bypassed: change.bypassed,
@@ -582,7 +583,7 @@ fn canonical_plugin_state_matches(
     canonical: &riffra_core::CanonicalState,
     owner: &riffra_core::EffectOwner,
     device_id: &DeviceId,
-    state: &GraphPluginState,
+    state: &RuntimePluginState,
 ) -> bool {
     let Ok(device) = canonical.session.arrangement.device(owner, device_id) else {
         return false;

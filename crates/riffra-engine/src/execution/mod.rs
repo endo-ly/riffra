@@ -35,5 +35,5 @@ pub fn project_session(
 ) -> Result<ProjectedTimeline, String> {
     let mut resources = resolve(db, catalog, session)?;
     resources.quarantined_plugin_paths = quarantined_plugin_paths.to_vec();
-    Ok(project(project_id, session, work, &resources))
+    project(project_id, session, work, &resources)
 }

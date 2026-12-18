@@ -201,13 +201,18 @@ impl HostState {
         self.take_pending_rig_changes(host)?;
         let mut rig = rig;
         merge_stored_runtime_state(&mut rig, host);
-        let mut projection: RigProjection = project_rig(&rig, revision);
+        let mut projection: RigProjection =
+            project_rig(&rig, revision, &self.data_root).map_err(|error| {
+                command_error(format!("rig plugin state could not be prepared: {error}"))
+            })?;
         if host.active.as_ref().is_some_and(|active| {
             active.id != rig.id || active.effects != projected_effects(&projection)
         }) {
             self.settle_rig_editor(host)?;
             merge_stored_runtime_state(&mut rig, host);
-            projection = project_rig(&rig, revision);
+            projection = project_rig(&rig, revision, &self.data_root).map_err(|error| {
+                command_error(format!("rig plugin state could not be prepared: {error}"))
+            })?;
         }
         self.audio.open_rig(&projection).map_err(audio_error)?;
         host.revision = revision;

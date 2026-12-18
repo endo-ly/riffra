@@ -110,7 +110,7 @@ TEST(SidecarContractTest, RejectsInvalidRigProjections) {
 
     auto duplicate = cloneJson(fixture);
     const auto effect = juce::JSON::parse(
-        R"({"id":"effect:1","path":"effect.vst3","state":{"stateData":null,"parameterValues":[],"bypassed":false}})");
+        R"({"id":"effect:1","path":"effect.vst3","state":{"stateFilePath":null,"parameterValues":[],"bypassed":false}})");
     juce::Array<juce::var> effects;
     effects.add(effect);
     effects.add(effect);

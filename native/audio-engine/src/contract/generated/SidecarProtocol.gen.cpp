@@ -7062,14 +7062,14 @@ bool decodeWirePluginState(const juce::var& value, const juce::String& path,
         }
     }
     juce::var fieldValue21;
-    if (!readRequiredField(value, "stateData", path, fieldValue21, error)) return false;
+    if (!readRequiredField(value, "stateFilePath", path, fieldValue21, error)) return false;
     {
         if (fieldValue21.isVoid()) {
-            output.stateData.reset();
+            output.stateFilePath.reset();
         } else {
-            output.stateData.emplace();
-            if (!decodeStringValue(fieldValue21, childPath(path, "stateData"), (*output.stateData),
-                                   error))
+            output.stateFilePath.emplace();
+            if (!decodeStringValue(fieldValue21, childPath(path, "stateFilePath"),
+                                   (*output.stateFilePath), error))
                 return false;
         }
     }
@@ -7079,7 +7079,7 @@ bool decodeWirePluginState(const juce::var& value, const juce::String& path,
         if (!decodeBoolValue(fieldValue42, childPath(path, "bypassed"), output.bypassed, error))
             return false;
     }
-    return finishObject(value, path, {"parameterValues", "stateData", "bypassed"}, error);
+    return finishObject(value, path, {"parameterValues", "stateFilePath", "bypassed"}, error);
 }
 
 juce::var encodeWirePluginState(const WirePluginState& value) {
@@ -7088,9 +7088,9 @@ juce::var encodeWirePluginState(const WirePluginState& value) {
                encodeArray(value.parameterValues, [](const auto& item) -> juce::var {
                    return juce::var(static_cast<double>(item));
                }));
-    writer.set("stateData", encodeOptional(value.stateData, [](const auto& item) -> juce::var {
-                   return juce::var(item);
-               }));
+    writer.set("stateFilePath",
+               encodeOptional(value.stateFilePath,
+                              [](const auto& item) -> juce::var { return juce::var(item); }));
     writer.set("bypassed", juce::var(value.bypassed));
     return writer.build();
 }

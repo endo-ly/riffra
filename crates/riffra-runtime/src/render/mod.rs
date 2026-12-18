@@ -1551,7 +1551,7 @@ fn build_render_plan_with_required(
         }
     }
     let resources = resolve(library_db, built_in_instruments, &render_session)?;
-    let (mut graph, diagnostics) = project_graph(&render_session, &render_work, &resources);
+    let (mut graph, diagnostics) = project_graph(&render_session, &render_work, &resources)?;
     graph.mixdown.plugin_warm_up_seconds = pacing.plugin_warm_up_seconds;
     let dependency_warnings =
         validate_render_dependencies(&render_session, &render_work, &diagnostics, required_tracks)?;

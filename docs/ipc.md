@@ -125,7 +125,7 @@ Desktop の Active Project は初期 bootstrap と `ProjectActivationResult` で
 {"kind": "event", "event": {"type": "transportStatus", "appliedCommandSequence": 42, ...}}
 ```
 
-1 つの `requestId` に対する応答は `response` か `error` のちょうど 1 回とし、応答型の不一致はプロトコルエラーとして即座に失敗させる。通常命令とデバイス操作には待機タイムアウトを設け、時間のかかるグラフ準備は Rust 側が操作 ID・世代で進捗を管理する。
+1 つの `requestId` に対する応答は `response` か `error` のちょうど 1 回とし、応答型の不一致はプロトコルエラーとして即座に失敗させる。通常命令とデバイス操作には待機タイムアウトを設け、時間のかかるグラフ準備は Rust 側が操作 ID・世代で進捗を管理する。プラグイン状態は本体を JSON に含めず、`stateFilePath` が指す生バイナリファイルで受け渡す。`--serve` は C++ 側の書き出し先として `--state-dir <data_root>/runtime-state/incoming/<pid>` を受け取る。
 
 ### 5.2 命令群と適用契約
 

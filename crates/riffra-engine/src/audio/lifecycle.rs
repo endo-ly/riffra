@@ -87,6 +87,7 @@ impl AudioSupervisor {
                 std::path::PathBuf::new(),
                 std::path::PathBuf::from("sonalloy"),
             )),
+            data_root: std::path::PathBuf::new(),
             events,
             audio_environment_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             projection_duration_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -104,6 +105,7 @@ impl AudioSupervisor {
         preferences: AudioPreferences,
         events: SharedHostEventSink,
         crash_breadcrumb_path: Option<std::path::PathBuf>,
+        data_root: &std::path::Path,
     ) -> Self {
         let status = Arc::new(Mutex::new(AudioStatus {
             state: AudioState::Starting,
@@ -149,6 +151,7 @@ impl AudioSupervisor {
             startup_transition_gate,
             probe_coordinator: Arc::new(super::probe::ProbeCoordinator::default()),
             binaries: Arc::new(binaries.clone()),
+            data_root: data_root.to_path_buf(),
             events,
             audio_environment_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             projection_duration_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -332,6 +335,12 @@ impl AudioSupervisor {
                 path.to_string_lossy().into_owned(),
             ]);
         }
+        let state_dir =
+            riffra_host::runtime_state::incoming_dir(&self.data_root, std::process::id());
+        arguments.extend([
+            "--state-dir".to_string(),
+            state_dir.to_string_lossy().into_owned(),
+        ]);
         let mut command = std::process::Command::new(&self.binaries.engine);
         command
             .args(arguments)
@@ -740,6 +749,7 @@ mod tests {
             AudioPreferences::default(),
             Arc::new(NoopHostEventSink),
             None,
+            std::path::Path::new("data-root"),
         );
         let failed_generation = supervisor.sidecar_generation();
 

@@ -131,8 +131,15 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
         writeJson(makeError(path, "Parameter request has invalid state or display requests."));
         return 2;
     }
-    riffra::PluginStateSpec state;
-    if (data.isString()) state.stateData = data.toString();
+    riffra::PluginStateData state;
+    if (data.isString()) {
+        juce::MemoryOutputStream output(state.stateData, true);
+        if (!juce::Base64::convertFromBase64(output, data.toString())) {
+            writeJson(makeError(path, "Parameter state is not valid Base64."));
+            return 2;
+        }
+        output.flush();
+    }
     for (const auto& item : *values.getArray()) {
         if ((!item.isDouble() && !item.isInt() && !item.isInt64()) ||
             !std::isfinite(static_cast<double>(item)) || static_cast<double>(item) < 0.0 ||
@@ -149,8 +156,8 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
         return 4;
     }
     juce::String error;
-    if ((state.stateData.has_value() || !state.parameterValues.empty()) &&
-        !rack.applyPersistedState(state, error)) {
+    if ((!state.stateData.isEmpty() || !state.parameterValues.empty()) &&
+        !rack.applyPersistedStateData(state, error)) {
         writeJson(makeError(path, error));
         return 4;
     }
@@ -185,7 +192,9 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
         result.parameters.push_back(std::move(entry));
     }
     result.parameterValues = captured->parameterValues;
-    result.stateData = captured->stateData;
+    if (!captured->stateData.isEmpty())
+        result.stateData = juce::String(
+            juce::Base64::toBase64(captured->stateData.getData(), captured->stateData.getSize()));
     for (const auto& display : *displays.getArray()) {
         auto* query = display.getDynamicObject();
         if (query == nullptr || !query->getProperty("name").isString() ||

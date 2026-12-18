@@ -95,12 +95,14 @@ int runAudioMode(const juce::StringArray& arguments, const bool protocolIsolated
         std::optional<std::uint32_t> parentPid;
         AudioConfiguration configuration;
         juce::String crashBreadcrumbPath;
+        juce::String stateDirectory;
         for (int index = 2; index < arguments.size(); ++index) {
             const auto argument = arguments[index];
             if (argument != "--parent-pid" && argument != "--audio-driver" &&
                 argument != "--input-device" && argument != "--input-channel" &&
                 argument != "--output-device" && argument != "--sample-rate" &&
-                argument != "--buffer-size" && argument != "--crash-breadcrumb")
+                argument != "--buffer-size" && argument != "--crash-breadcrumb" &&
+                argument != "--state-dir")
                 continue;
             if (index + 1 >= arguments.size()) {
                 return failServe(engine, argument + " requires a value.");
@@ -129,9 +131,11 @@ int runAudioMode(const juce::StringArray& arguments, const bool protocolIsolated
                 configuration.bufferSize = value.getIntValue();
             } else if (argument == "--crash-breadcrumb") {
                 crashBreadcrumbPath = value;
+            } else if (argument == "--state-dir") {
+                stateDirectory = value;
             }
         }
-        return engine.serve(parentPid, configuration, crashBreadcrumbPath);
+        return engine.serve(parentPid, configuration, crashBreadcrumbPath, stateDirectory);
     }
     return rejectArguments("Unknown command: " + command);
 }

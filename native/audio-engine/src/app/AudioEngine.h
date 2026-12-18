@@ -29,7 +29,8 @@ public:
 
     [[nodiscard]] int serve(std::optional<std::uint32_t> parentPid,
                             const AudioConfiguration& startupConfiguration,
-                            const juce::String& crashBreadcrumbPath);
+                            const juce::String& crashBreadcrumbPath,
+                            const juce::String& stateDirectory);
     /// Writes one protocol event through the engine's ordered output.
     void reportEvent(const SidecarEventSpec& event);
 

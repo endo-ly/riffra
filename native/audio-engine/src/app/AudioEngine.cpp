@@ -69,8 +69,10 @@ void AudioEngine::reportEvent(const SidecarEventSpec& event) { protocolOutput.wr
 
 int AudioEngine::serve(const std::optional<std::uint32_t> parentPid,
                        const AudioConfiguration& startupConfiguration,
-                       const juce::String& crashBreadcrumbPath) {
+                       const juce::String& crashBreadcrumbPath,
+                       const juce::String& stateDirectory) {
     ignoreBrokenPipeSignal();
+    protocolOutput.setStateDirectory(stateDirectory);
     if (crashBreadcrumbPath.isNotEmpty() && !installCrashBreadcrumb(crashBreadcrumbPath))
         std::cerr << "The audio crash breadcrumb could not be recorded at: " << crashBreadcrumbPath
                   << std::endl;

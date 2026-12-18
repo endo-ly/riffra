@@ -107,7 +107,7 @@ public:
     bool setBypassed(const juce::String& deviceId, bool bypassed) noexcept;
     bool setParameter(const juce::String& deviceId, int parameterIndex, float value,
                       juce::String& error) noexcept;
-    [[nodiscard]] std::optional<PluginStateSpec> persistedState(const juce::String& deviceId,
+    [[nodiscard]] std::optional<PluginStateData> persistedState(const juce::String& deviceId,
                                                                 juce::String& error) const;
     [[nodiscard]] int latencySamples() const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;

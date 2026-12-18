@@ -458,7 +458,7 @@ bool PluginChain::setParameter(const juce::String& deviceId, const int parameter
     return rack->setParameter(parameterIndex, value, error);
 }
 
-std::optional<PluginStateSpec> PluginChain::persistedState(const juce::String& deviceId,
+std::optional<PluginStateData> PluginChain::persistedState(const juce::String& deviceId,
                                                            juce::String& error) const {
     const auto* rack = findDevice(deviceId);
     if (rack == nullptr) {

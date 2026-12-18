@@ -20,6 +20,7 @@ mod project_files;
 mod project_store;
 pub mod recording;
 mod rig_store;
+pub mod runtime_state;
 
 pub use asset::{
     discard_output_registration, discard_staged_audio_import, import_midi_asset, import_midi_bytes,

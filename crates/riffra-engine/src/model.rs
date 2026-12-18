@@ -89,6 +89,15 @@ pub struct AudioMeterFrame {
     pub bus_meters: Vec<BusAudioMeter>,
 }
 
+/// Plugin state exchanged with the live native engine in the canonical
+/// Base64 representation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimePluginState {
+    pub parameter_values: Vec<f32>,
+    pub state_data: Option<String>,
+    pub bypassed: bool,
+}
+
 /// Plugin state captured from an open native plugin editor.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
