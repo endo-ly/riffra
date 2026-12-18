@@ -822,10 +822,7 @@ mod tests {
             built_in_instruments: crate::test_support::empty_built_in_catalog(),
             safe_mode: false,
             publish: &|_writer, committed| riffra_api::output::ArrangementMutationResult {
-                canonical: crate::client_state::canonical_state(
-                    &committed.snapshot.canonical,
-                    &riffra_host::PluginStateHasher::default(),
-                ),
+                canonical: crate::client_state::canonical_state(&committed.snapshot.canonical),
                 projection: riffra_api::output::ArrangementProjectionOutcome::NotRequired,
                 created_entity_ids: Default::default(),
             },

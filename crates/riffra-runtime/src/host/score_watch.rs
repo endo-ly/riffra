@@ -625,6 +625,7 @@ fn diagnostics(error: &ProtocolError) -> Vec<ScoreDiagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::tests::{recv_timeout, try_recv};
     use riffra_control::{ControlRequest, RequestOrigin};
     use std::path::Path;
 
@@ -799,14 +800,13 @@ mod tests {
         let (state, _) = linked_watch_state(&root, &score_path, &score_yaml("1"));
         let watcher = ScoreWatcher::start(&state).unwrap();
         let subscription = state.subscribe_events().unwrap();
-        while subscription.try_recv().is_ok() {}
+        while try_recv(&subscription).is_ok() {}
         let before = state.project.read().canonical.sequence;
 
         let saved_at = Instant::now();
         std::fs::write(&score_path, score_yaml("2")).unwrap();
         let started_at = loop {
-            let frame = subscription
-                .recv_timeout(Duration::from_secs(5))
+            let frame = recv_timeout(&subscription, Duration::from_secs(5))
                 .expect("score sync status event");
             if frame.event != "score-sync-status-changed" {
                 continue;

@@ -86,7 +86,7 @@ impl HostDispatcher<'_> {
                 }))
             }
             CanonicalCommand::SessionGet(_) => Ok(ControlOutput::Session(
-                crate::client_state::session_view(canonical, &self.plugin_state_hasher),
+                crate::client_state::session_view(canonical),
             )),
             CanonicalCommand::SessionInspect(query) => Ok(ControlOutput::SessionInspection(
                 inspect_canonical_state(canonical, query)
@@ -112,8 +112,7 @@ impl HostDispatcher<'_> {
                 ))
             }
             CanonicalCommand::TrackList(_) => {
-                let plugin_state_hashes =
-                    crate::client_state::plugin_state_hashes(session, &self.plugin_state_hasher);
+                let plugin_state_hashes = crate::client_state::plugin_state_hashes(session);
                 Ok(ControlOutput::Tracks(
                     session
                         .arrangement

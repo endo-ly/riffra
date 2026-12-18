@@ -178,17 +178,14 @@ pub fn incoming_dir(data_root: &Path, pid: u32) -> PathBuf {
         .join(pid.to_string())
 }
 
-/// Returns the SHA-256 of the decoded raw bytes of canonical Base64 plugin state,
-/// memoized by the identity of the shared state value.
+/// Returns the SHA-256 of canonical Base64 plugin state text, memoized by the
+/// identity of the shared state value.
 ///
 /// # Errors
 ///
-/// Returns an error when the state is not valid Base64 or the hash cache lock
-/// was poisoned.
+/// Returns an error when the hash cache lock was poisoned.
 pub fn plugin_state_hash(state_data: &Arc<str>) -> io::Result<String> {
-    hash_cache().memoized_hash(state_data, |encoded| {
-        Ok(sha256_hex(&decode_state_data(encoded)?))
-    })
+    hash_cache().memoized_hash(state_data, |text| Ok(sha256_hex(text.as_bytes())))
 }
 
 /// Materializes one canonical Base64 plugin state as a raw-binary file under

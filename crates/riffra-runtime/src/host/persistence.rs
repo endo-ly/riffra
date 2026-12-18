@@ -703,6 +703,7 @@ fn flush_plugin_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::tests::try_recv;
     use crate::test_support::commit_source;
 
     fn plugin_parameter_change(project_id: &str, value: f32) -> PluginPersistenceEvent {
@@ -864,7 +865,7 @@ mod tests {
                 .state_data,
             None
         );
-        assert!(events.try_recv().is_err());
+        assert!(try_recv(&events).is_err());
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -885,7 +886,7 @@ mod tests {
 
         flush_plugin_changes(&Arc::downgrade(&state), &mut pending, false, true).unwrap();
         assert_eq!(pending.project.len(), 1);
-        assert!(events.try_recv().is_err());
+        assert!(try_recv(&events).is_err());
         drop(writer);
         flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true, true).unwrap();
 
@@ -910,7 +911,7 @@ mod tests {
                 .is_some_and(|key| key.starts_with("plugin:track:"))
         );
         let mut confirmed = false;
-        while let Ok(event) = events.try_recv() {
+        while let Ok(event) = try_recv(&events) {
             confirmed |= event.event == "plugin-state-saved";
         }
         assert!(confirmed);
@@ -939,7 +940,7 @@ mod tests {
         // for that Project instead of failing on every flush.
         assert!(flush_plugin_changes(&Arc::downgrade(&state), &mut pending, true, true).is_ok());
         assert_eq!(pending.project.len(), 1);
-        assert!(events.try_recv().is_err());
+        assert!(try_recv(&events).is_err());
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -969,7 +970,7 @@ mod tests {
         assert!(pending.project.is_empty());
         assert_eq!(state.project.read().canonical.sequence, 1);
         assert!(
-            std::iter::from_fn(|| events.try_recv().ok())
+            std::iter::from_fn(|| try_recv(&events).ok())
                 .any(|event| event.event == "plugin-state-saved")
         );
         drop(state);
@@ -1030,10 +1031,7 @@ mod tests {
             })
             .unwrap();
         let own_snapshot = committed.snapshot.clone();
-        let expected_canonical = crate::client_state::canonical_state(
-            &own_snapshot.canonical,
-            &state.plugin_state_hasher,
-        );
+        let expected_canonical = crate::client_state::canonical_state(&own_snapshot.canonical);
         let weak = Arc::downgrade(&state);
         let frame = plugin_state_change(&own_snapshot.canonical.project_id, 0.75);
         let periodic = std::thread::spawn(move || {

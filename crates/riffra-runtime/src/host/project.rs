@@ -375,7 +375,7 @@ fn activate_project(
     let canonical = snapshot.canonical.clone();
     let activation = ProjectActivationResult {
         project_state: prepared.project_state,
-        canonical: crate::client_state::canonical_state(&canonical, &state.plugin_state_hasher),
+        canonical: crate::client_state::canonical_state(&canonical),
         recovered,
     };
     state.finalize_commit(

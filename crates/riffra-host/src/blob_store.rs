@@ -25,7 +25,6 @@ use std::{
 };
 
 const HASH_HEX_CHARS: usize = 64;
-const PLUGIN_STATE_HASH_HEX_CHARS: usize = 16;
 
 /// How one blob-owning Session field is stored in a revision document.
 #[derive(Debug, Deserialize, Serialize)]
@@ -85,25 +84,6 @@ impl BlobCache {
                 hash: hash.clone(),
             },
         );
-        Ok(hash)
-    }
-}
-
-/// Computes the short content hash of VST3 plugin state delivered to
-/// clients, memoized by the identity of the shared state value.
-#[derive(Clone, Debug, Default)]
-pub struct PluginStateHasher {
-    cache: BlobCache,
-}
-
-impl PluginStateHasher {
-    /// Returns the first 16 hexadecimal characters of the SHA-256 of `state`.
-    ///
-    /// # Errors
-    /// Returns an error when the internal hash cache lock was poisoned.
-    pub fn hash(&self, state: &Arc<str>) -> io::Result<String> {
-        let mut hash = self.cache.hash(state)?;
-        hash.truncate(PLUGIN_STATE_HASH_HEX_CHARS);
         Ok(hash)
     }
 }

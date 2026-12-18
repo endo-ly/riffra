@@ -30,7 +30,7 @@ pub use asset::{
 };
 pub use atomic_io::{rename_without_replace, replace_file, write_atomic};
 pub use audio_file::{WavMetadata, parse_wav, read_wav_metadata, read_wav_structure};
-pub use blob_store::{PluginStateHasher, sha256_hex};
+pub use blob_store::sha256_hex;
 pub use data_root::DataRootLease;
 pub(crate) use latest_worker::LatestWorker;
 pub use library_db::LibraryDb;

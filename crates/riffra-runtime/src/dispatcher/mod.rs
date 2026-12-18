@@ -9,7 +9,7 @@ use riffra_control::{ControlRequest, ErrorCode, ProtocolError, RequestOrigin};
 use riffra_core::application::{ApplicationMutation, CreatedEntityIds};
 use riffra_core::ports::ProjectStorage;
 use riffra_core::{ApplicationError, AssetId, CommitSource, CreativeSession, Origin};
-use riffra_host::{DataRootLease, LibraryDb, PluginStateHasher, ProjectStore};
+use riffra_host::{DataRootLease, LibraryDb, ProjectStore};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -280,7 +280,6 @@ pub struct HostDispatcher<'a> {
     validate_plugin_roles: bool,
     audio: Option<&'a dyn LiveDeviceInspector>,
     sidechain_capability_override: Option<riffra_api::output::DeviceSidechainCapability>,
-    plugin_state_hasher: PluginStateHasher,
 }
 
 /// Standalone canonical editing entry point.
@@ -341,7 +340,6 @@ impl HostDispatcher<'static> {
             validate_plugin_roles: false,
             audio: None,
             sidechain_capability_override: None,
-            plugin_state_hasher: PluginStateHasher::default(),
         })
     }
 }
@@ -349,11 +347,6 @@ impl HostDispatcher<'static> {
 impl<'a> HostDispatcher<'a> {
     pub(crate) fn with_audio(mut self, audio: &'a dyn LiveDeviceInspector) -> Self {
         self.audio = Some(audio);
-        self
-    }
-
-    pub(crate) fn with_plugin_state_hasher(mut self, hasher: PluginStateHasher) -> Self {
-        self.plugin_state_hasher = hasher;
         self
     }
 
@@ -472,7 +465,6 @@ impl<'a> HostDispatcher<'a> {
             validate_plugin_roles: true,
             audio: None,
             sidechain_capability_override: None,
-            plugin_state_hasher: PluginStateHasher::default(),
         }
     }
 
@@ -565,10 +557,7 @@ impl<'a> HostDispatcher<'a> {
     ) -> Result<ControlOutput, DispatchError> {
         Ok(ControlOutput::ArrangementMutation(
             ArrangementMutationResult {
-                canonical: crate::client_state::canonical_state(
-                    &application.canonical_state(),
-                    &self.plugin_state_hasher,
-                ),
+                canonical: crate::client_state::canonical_state(&application.canonical_state()),
                 projection: ArrangementProjectionOutcome::NotRequired,
                 created_entity_ids,
             },

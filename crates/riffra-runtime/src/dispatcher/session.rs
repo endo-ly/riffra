@@ -1626,9 +1626,7 @@ mod tests {
         let drums_id = final_arrangement["tracks"][1]["instrument"]["id"]
             .as_str()
             .unwrap();
-        let expected_hash = riffra_host::PluginStateHasher::default()
-            .hash(&std::sync::Arc::from("a2l0"))
-            .unwrap();
+        let expected_hash = crate::client_state::state_body_hash("a2l0");
         assert_eq!(
             final_state_output["pluginStateHashes"][drums_id],
             expected_hash

@@ -347,10 +347,7 @@ fn recording_stop_result(
     context.audio.overlay_diagnostics(&mut audio);
     let canonical = context.host.project.read().canonical.clone();
     Ok(RecordingStopResult {
-        canonical: crate::client_state::canonical_state(
-            &canonical,
-            &context.host.plugin_state_hasher,
-        ),
+        canonical: crate::client_state::canonical_state(&canonical),
         audio,
         projection: ArrangementProjectionOutcome::NotRequired,
         finalization,

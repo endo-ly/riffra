@@ -97,8 +97,7 @@ impl DawHost {
             &config.data_root,
             riffra_control::process_is_alive,
         );
-        let plugin_state_hasher = riffra_host::PluginStateHasher::default();
-        let event_hub = HostEventHub::new(events, plugin_state_hasher.clone());
+        let event_hub = HostEventHub::new(events);
         let events: SharedHostEventSink = event_hub.clone();
         let audio = Arc::new(if config.safe_mode {
             AudioSupervisor::offline_with_events(
@@ -175,7 +174,6 @@ impl DawHost {
             showcase_resources_root: config.showcase_resources_root.clone(),
             events,
             event_hub,
-            plugin_state_hasher,
             binaries: config.binaries.clone(),
             render_worker: render::RenderWorker::new(config.binaries.engine.clone()),
             jobs: JobRegistry::default(),
@@ -648,9 +646,9 @@ mod tests {
         let mut canonical_index = None;
         let mut projection_index = None;
         for index in 0..16 {
-            let event = events
-                .recv_timeout(std::time::Duration::from_secs(1))
-                .expect("Host should publish the mutation events");
+            let event =
+                crate::events::tests::recv_timeout(&events, std::time::Duration::from_secs(1))
+                    .expect("Host should publish the mutation events");
             if event.event == "canonical-state-changed"
                 && event.payload["sequence"].as_u64() == Some(1)
             {

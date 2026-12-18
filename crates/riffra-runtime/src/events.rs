@@ -6,13 +6,10 @@ use riffra_engine::{
     HostEvent, HostEventSink, PluginParameterChanged, PluginStateChanged, RigPluginStateChanged,
     SharedHostEventSink,
 };
-use riffra_host::PluginStateHasher;
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
-#[cfg(test)]
-use std::time::Instant;
 
 /// Converts a Runtime event to the client-facing local control frame.
 ///
@@ -23,12 +20,11 @@ use std::time::Instant;
 /// Returns a JSON error when the event payload cannot be encoded.
 pub(crate) fn host_event_to_client_frame(
     event: &HostEvent,
-    hasher: &PluginStateHasher,
 ) -> Result<HostEventFrame, serde_json::Error> {
     let (event, payload) = match event {
         HostEvent::CanonicalStateChanged(value) => (
             "canonical-state-changed",
-            serde_json::to_value(client_state::canonical_state(value, hasher))?,
+            serde_json::to_value(client_state::canonical_state(value))?,
         ),
         HostEvent::ProjectStateChanged(value) => {
             ("project-state-changed", serde_json::to_value(value)?)
@@ -54,49 +50,37 @@ pub(crate) fn host_event_to_client_frame(
         }
         HostEvent::RuntimeRestarted(value) => ("runtime-restarted", serde_json::to_value(value)?),
         HostEvent::PluginStateChanged(value) => {
-            ("plugin-state-changed", plugin_state_payload(value, hasher)?)
+            ("plugin-state-changed", plugin_state_payload(value)?)
         }
-        HostEvent::PluginStateFinal(value) => {
-            ("plugin-state-final", plugin_state_payload(value, hasher)?)
-        }
-        HostEvent::PluginStateSaved(value) => {
-            ("plugin-state-saved", plugin_state_payload(value, hasher)?)
-        }
+        HostEvent::PluginStateFinal(value) => ("plugin-state-final", plugin_state_payload(value)?),
+        HostEvent::PluginStateSaved(value) => ("plugin-state-saved", plugin_state_payload(value)?),
         HostEvent::PluginParameterChanged(value) => {
             ("plugin-parameter-changed", serde_json::to_value(value)?)
         }
         HostEvent::RigStateChanged(value) => ("rig-state-changed", serde_json::to_value(value)?),
-        HostEvent::RigPluginStateChanged(value) => (
-            "rig-plugin-state-changed",
-            rig_plugin_state_payload(value, hasher)?,
-        ),
-        HostEvent::RigPluginStateFinal(value) => (
-            "rig-plugin-state-final",
-            rig_plugin_state_payload(value, hasher)?,
-        ),
+        HostEvent::RigPluginStateChanged(value) => {
+            ("rig-plugin-state-changed", rig_plugin_state_payload(value)?)
+        }
+        HostEvent::RigPluginStateFinal(value) => {
+            ("rig-plugin-state-final", rig_plugin_state_payload(value)?)
+        }
     };
     Ok(HostEventFrame::new(event, payload))
 }
 
-fn plugin_state_payload(
-    value: &PluginStateChanged,
-    hasher: &PluginStateHasher,
-) -> Result<Value, serde_json::Error> {
+fn plugin_state_payload(value: &PluginStateChanged) -> Result<Value, serde_json::Error> {
     let mut payload = serde_json::to_value(value)?;
-    replace_state_data(&mut payload, value.state_data.as_deref(), hasher);
+    replace_state_data(&mut payload, value.state_data.as_deref());
     Ok(payload)
 }
 
-fn rig_plugin_state_payload(
-    value: &RigPluginStateChanged,
-    hasher: &PluginStateHasher,
-) -> Result<Value, serde_json::Error> {
+fn rig_plugin_state_payload(value: &RigPluginStateChanged) -> Result<Value, serde_json::Error> {
     let mut payload = serde_json::to_value(value)?;
-    replace_state_data(&mut payload, value.state_data.as_deref(), hasher);
+    replace_state_data(&mut payload, value.state_data.as_deref());
     Ok(payload)
 }
 
-fn replace_state_data(payload: &mut Value, state_data: Option<&str>, hasher: &PluginStateHasher) {
+fn replace_state_data(payload: &mut Value, state_data: Option<&str>) {
     let Value::Object(fields) = payload else {
         return;
     };
@@ -104,7 +88,7 @@ fn replace_state_data(payload: &mut Value, state_data: Option<&str>, hasher: &Pl
     if let Some(state_data) = state_data {
         fields.insert(
             "stateHash".into(),
-            Value::String(client_state::state_body_hash(hasher, state_data)),
+            Value::String(client_state::state_body_hash(state_data)),
         );
     }
 }
@@ -275,44 +259,6 @@ impl EventQueueState {
                 .expect("Host event queue was poisoned");
         }
     }
-
-    #[cfg(test)]
-    fn recv_timeout(
-        &self,
-        timeout: std::time::Duration,
-    ) -> Result<HostEventFrame, mpsc::RecvTimeoutError> {
-        let deadline = Instant::now() + timeout;
-        let mut pending = self.pending.lock().expect("Host event queue was poisoned");
-        loop {
-            if let Some(frame) = pending.frames.pop_front() {
-                return Ok((*frame).clone());
-            }
-            if pending.closed {
-                return Err(mpsc::RecvTimeoutError::Disconnected);
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(mpsc::RecvTimeoutError::Timeout);
-            }
-            let (next, _timeout_result) = self
-                .available
-                .wait_timeout(pending, remaining)
-                .expect("Host event queue was poisoned");
-            pending = next;
-        }
-    }
-
-    #[cfg(test)]
-    fn try_recv(&self) -> Result<HostEventFrame, mpsc::TryRecvError> {
-        let mut pending = self.pending.lock().expect("Host event queue was poisoned");
-        if let Some(frame) = pending.frames.pop_front() {
-            return Ok((*frame).clone());
-        }
-        if pending.closed {
-            return Err(mpsc::TryRecvError::Disconnected);
-        }
-        Err(mpsc::TryRecvError::Empty)
-    }
 }
 
 enum HostEventSubscriber {
@@ -323,7 +269,6 @@ enum HostEventSubscriber {
 /// Fans Host events out to the shell, local event clients, and persistence.
 pub(crate) struct HostEventHub {
     shell: SharedHostEventSink,
-    hasher: PluginStateHasher,
     emit_gate: Mutex<()>,
     subscribers: Mutex<Vec<HostEventSubscriber>>,
     closed: std::sync::atomic::AtomicBool,
@@ -331,10 +276,9 @@ pub(crate) struct HostEventHub {
 
 impl HostEventHub {
     /// Creates a hub using the supplied shell sink as its first consumer.
-    pub(crate) fn new(shell: SharedHostEventSink, hasher: PluginStateHasher) -> Arc<Self> {
+    pub(crate) fn new(shell: SharedHostEventSink) -> Arc<Self> {
         Arc::new(Self {
             shell,
-            hasher,
             emit_gate: Mutex::new(()),
             subscribers: Mutex::new(Vec::new()),
             closed: std::sync::atomic::AtomicBool::new(false),
@@ -423,7 +367,7 @@ impl HostEventSink for HostEventHub {
             (needs_frame, needs_persistence)
         };
         let frame = if needs_frame {
-            match host_event_to_client_frame(&event, &self.hasher) {
+            match host_event_to_client_frame(&event) {
                 Ok(frame) => Some(Arc::new(frame)),
                 Err(error) => {
                     tracing::warn!(error = %error, "local Host event could not be serialized");
@@ -465,21 +409,6 @@ impl HostEventSubscription {
     pub(crate) fn recv(&self) -> Result<HostEventFrame, mpsc::RecvError> {
         self.queue.state.recv()
     }
-
-    /// Waits for the next event for at most `timeout`.
-    #[cfg(test)]
-    pub(crate) fn recv_timeout(
-        &self,
-        timeout: std::time::Duration,
-    ) -> Result<HostEventFrame, mpsc::RecvTimeoutError> {
-        self.queue.state.recv_timeout(timeout)
-    }
-
-    /// Drains one already queued event without waiting.
-    #[cfg(test)]
-    pub(crate) fn try_recv(&self) -> Result<HostEventFrame, mpsc::TryRecvError> {
-        self.queue.state.try_recv()
-    }
 }
 
 impl Drop for HostEventSubscription {
@@ -509,12 +438,13 @@ impl PluginPersistenceSubscription {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use riffra_core::{CreativeSession, DeviceId, EffectDevice, Vst3Plugin};
     use riffra_engine::{
         NoopHostEventSink, RecordingPhase, RuntimeRestarted, TransportState, TransportStatus,
     };
+    use std::time::Instant;
 
     #[derive(Default)]
     struct RecordingHostEventSink {
@@ -552,10 +482,60 @@ mod tests {
         }
     }
 
+    pub(crate) fn try_recv(
+        subscription: &HostEventSubscription,
+    ) -> Result<HostEventFrame, mpsc::TryRecvError> {
+        let mut pending = subscription
+            .queue
+            .state
+            .pending
+            .lock()
+            .expect("Host event queue was poisoned");
+        if let Some(frame) = pending.frames.pop_front() {
+            return Ok((*frame).clone());
+        }
+        if pending.closed {
+            return Err(mpsc::TryRecvError::Disconnected);
+        }
+        Err(mpsc::TryRecvError::Empty)
+    }
+
+    pub(crate) fn recv_timeout(
+        subscription: &HostEventSubscription,
+        timeout: std::time::Duration,
+    ) -> Result<HostEventFrame, mpsc::RecvTimeoutError> {
+        let deadline = Instant::now() + timeout;
+        let mut pending = subscription
+            .queue
+            .state
+            .pending
+            .lock()
+            .expect("Host event queue was poisoned");
+        loop {
+            if let Some(frame) = pending.frames.pop_front() {
+                return Ok((*frame).clone());
+            }
+            if pending.closed {
+                return Err(mpsc::RecvTimeoutError::Disconnected);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(mpsc::RecvTimeoutError::Timeout);
+            }
+            let (next, _timeout_result) = subscription
+                .queue
+                .state
+                .available
+                .wait_timeout(pending, remaining)
+                .expect("Host event queue was poisoned");
+            pending = next;
+        }
+    }
+
     #[test]
     fn event_hub_fans_out_shell_and_local_frames() {
         let shell = Arc::new(RecordingHostEventSink::default());
-        let hub = HostEventHub::new(shell.clone(), PluginStateHasher::default());
+        let hub = HostEventHub::new(shell.clone());
         let subscription = hub.subscribe().unwrap();
 
         hub.emit(HostEvent::RuntimeRestarted(RuntimeRestarted {
@@ -608,11 +588,10 @@ mod tests {
                 unreflected: false,
             },
         };
-        let hasher = PluginStateHasher::default();
-        let expected_hash = client_state::state_body_hash(&hasher, "cHJlc2V0");
-        let expected_rig_hash = client_state::state_body_hash(&hasher, "cmln");
+        let expected_hash = client_state::state_body_hash("cHJlc2V0");
+        let expected_rig_hash = client_state::state_body_hash("cmln");
         let shell = Arc::new(RecordingHostEventSink::default());
-        let hub = HostEventHub::new(shell.clone(), hasher);
+        let hub = HostEventHub::new(shell.clone());
         let frames = hub.subscribe().unwrap();
         let persistence = hub.subscribe_plugin_persistence().unwrap();
 
@@ -673,7 +652,7 @@ mod tests {
     #[test]
     fn a_full_critical_queue_drops_incoming_telemetry_without_disconnect() {
         let shell = Arc::new(NoopHostEventSink);
-        let hub = HostEventHub::new(shell, PluginStateHasher::default());
+        let hub = HostEventHub::new(shell);
         let subscription = hub.subscribe().unwrap();
 
         for generation in 0..HOST_EVENT_QUEUE_CAPACITY as u64 {
@@ -682,7 +661,7 @@ mod tests {
         hub.emit(HostEvent::TransportStatus(transport(999)));
 
         let mut received = Vec::new();
-        while let Ok(frame) = subscription.try_recv() {
+        while let Ok(frame) = try_recv(&subscription) {
             received.push(frame.payload["generation"].as_u64().unwrap());
         }
         assert_eq!(received.len(), HOST_EVENT_QUEUE_CAPACITY);
@@ -697,13 +676,13 @@ mod tests {
         hub.emit(HostEvent::RuntimeRestarted(RuntimeRestarted {
             generation: 999,
         }));
-        assert_eq!(subscription.try_recv().unwrap().payload["generation"], 999);
+        assert_eq!(try_recv(&subscription).unwrap().payload["generation"], 999);
     }
 
     #[test]
     fn a_full_critical_queue_closes_on_incoming_critical_event() {
         let shell = Arc::new(NoopHostEventSink);
-        let hub = HostEventHub::new(shell, PluginStateHasher::default());
+        let hub = HostEventHub::new(shell);
         let subscription = hub.subscribe().unwrap();
 
         for generation in 0..HOST_EVENT_QUEUE_CAPACITY as u64 {
@@ -714,7 +693,7 @@ mod tests {
         }));
 
         assert!(matches!(
-            subscription.try_recv(),
+            try_recv(&subscription),
             Err(mpsc::TryRecvError::Disconnected)
         ));
     }
@@ -722,7 +701,7 @@ mod tests {
     #[test]
     fn a_telemetry_flood_coalesces_and_preserves_critical_delivery() {
         let shell = Arc::new(NoopHostEventSink);
-        let hub = HostEventHub::new(shell, PluginStateHasher::default());
+        let hub = HostEventHub::new(shell);
         let subscription = hub.subscribe().unwrap();
 
         for tick in 0..(HOST_EVENT_QUEUE_CAPACITY as u64 * 2) {
@@ -734,7 +713,7 @@ mod tests {
         hub.emit(HostEvent::TransportStatus(transport(10_000)));
 
         let mut frames = Vec::new();
-        while let Ok(frame) = subscription.try_recv() {
+        while let Ok(frame) = try_recv(&subscription) {
             frames.push(frame);
         }
         // Latest-wins telemetry keeps one slot, and the critical event is
@@ -748,7 +727,7 @@ mod tests {
     #[test]
     fn closing_the_hub_finishes_blocked_readers() {
         let shell = Arc::new(NoopHostEventSink);
-        let hub = HostEventHub::new(shell, PluginStateHasher::default());
+        let hub = HostEventHub::new(shell);
         let subscription = hub.subscribe().unwrap();
         let reader = std::thread::spawn(move || subscription.recv());
 
