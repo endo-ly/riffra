@@ -1584,6 +1584,7 @@ instruments: {lead: {preset: LEAD/001-analog-saw-lead, voices: 8}}
     fn restore_score_refuses_a_project_or_revision_it_cannot_write_back() {
         // Arrange
         let (host, data_root) = open_safe_host("restore-score-refused");
+        drop(host.score_watch.lock().unwrap().take());
         register_bass_plugin(&data_root);
         write_bass_state(&data_root, None);
         let score = data_root.join("linked.score.yaml");
