@@ -16,6 +16,7 @@ use std::{
 
 mod audition;
 mod history;
+pub mod instrument_cache;
 mod mastering;
 mod remix;
 mod sections;
