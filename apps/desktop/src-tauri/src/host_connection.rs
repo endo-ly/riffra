@@ -1091,10 +1091,19 @@ impl HostConnectionManager {
             Some(_) => None,
             None => connect_owned_host_endpoint(&self.settings.data_root, pid),
         };
-        if let Some(client) = client.or(connected_client.as_ref())
-            && let Err(error) = send_host_shutdown(client)
-        {
-            tracing::warn!(pid, %error, "Managed Host shutdown request failed");
+        let shutdown_requested = match client.or(connected_client.as_ref()) {
+            Some(client) => match send_host_shutdown(client) {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(pid, %error, "Managed Host shutdown request failed");
+                    false
+                }
+            },
+            None => false,
+        };
+        if !shutdown_requested {
+            force_stop_owned_host(&mut owned, pid);
+            return;
         }
         let deadline = Instant::now() + HOST_SHUTDOWN_TIMEOUT;
         loop {
