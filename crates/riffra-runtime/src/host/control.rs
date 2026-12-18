@@ -1721,6 +1721,7 @@ impl HostState {
                     conditions: None,
                 },
                 cancelled.as_ref(),
+                |p, m| worker_jobs.set_progress(&job_id, p, m),
             ) {
                 Ok(pending) => match serde_json::to_value(&pending.result) {
                     Ok(value) => {
@@ -1842,12 +1843,15 @@ impl HostState {
             worker_jobs.set_running(&job_id, "Rendering the mix from stems.");
             match render::render_remix_with_cancellation(
                 &worker,
-                &prepared,
-                &library_db,
-                built_in_instruments.as_ref(),
-                &project_id,
-                riffra_core::now_ms(),
+                render::RemixRenderRequest {
+                    prepared: &prepared,
+                    library_db: &library_db,
+                    built_in_instruments: built_in_instruments.as_ref(),
+                    project_id: &project_id,
+                    created_at_ms: riffra_core::now_ms(),
+                },
                 cancelled.as_ref(),
+                |p, m| worker_jobs.set_progress(&job_id, p, m),
             ) {
                 Ok(pending) => match serde_json::to_value(&pending.result) {
                     Ok(value) => {

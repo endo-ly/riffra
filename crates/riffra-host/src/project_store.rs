@@ -197,7 +197,7 @@ impl ProjectStore {
             if let Err(error) = self.stop_project_cleanup(&project_id) {
                 tracing::warn!(%error, project_id = %project_id, "project cleanup worker could not stop after a failed creation");
             }
-            let directory = self.projects_dir.join(&project_id);
+            let directory = self.project_directory(&project_id)?;
             if directory.exists() {
                 fs::remove_dir_all(directory)?;
             }
@@ -223,7 +223,7 @@ impl ProjectStore {
             return Err(invalid_data("cannot delete the active project"));
         }
         self.stop_project_cleanup(project_id)?;
-        fs::remove_dir_all(self.projects_dir.join(project_id))
+        fs::remove_dir_all(self.project_directory(project_id)?)
     }
 
     /// Records the Project to open on the next Host startup.
@@ -319,8 +319,7 @@ impl ProjectStore {
     }
 
     fn require_existing_project(&self, project_id: &str) -> io::Result<()> {
-        validate_project_id(project_id).map_err(invalid_data)?;
-        if !self.projects_dir.join(project_id).is_dir() {
+        if !self.project_directory(project_id)?.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("Project does not exist: {project_id}"),

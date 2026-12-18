@@ -28,7 +28,7 @@ pub(crate) use audition::{
 };
 pub(crate) use history::resolve_levels_render;
 pub(crate) use history::{delete_render, export_render, list_renders, resolve_measurement_sources};
-pub(crate) use remix::{prepare_remix, render_remix_with_cancellation};
+pub(crate) use remix::{RemixRenderRequest, prepare_remix, render_remix_with_cancellation};
 pub(crate) use worker::RenderWorker;
 
 /// Platform-independent request for rendering a prepared Execution Graph.
@@ -271,12 +271,7 @@ fn render_plan_output(
         normalize: output.normalize,
         render_mode: plan.pacing.render_mode,
     })?;
-    if output
-        .cancelled
-        .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-    {
-        return Err("render was cancelled".into());
-    }
+    ensure_render_not_cancelled(output.cancelled)?;
     if !output.file.is_file() {
         return Err("Native Offline Render completed without producing its WAV output.".into());
     }
@@ -290,6 +285,13 @@ fn render_plan_output(
         None => None,
     };
     Ok((warnings, mastering))
+}
+
+fn ensure_render_not_cancelled(cancelled: Option<&AtomicBool>) -> Result<(), String> {
+    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
+        return Err("render was cancelled".into());
+    }
+    Ok(())
 }
 
 /// Names the pacing a finished render job ran with and why, e.g.
@@ -313,11 +315,13 @@ pub(crate) fn render_timeline_with_project_cancellation(
     renderer: &RenderWorker,
     context: TimelineRenderContext<'_>,
     cancelled: &AtomicBool,
+    progress: impl FnMut(f32, String),
 ) -> Result<PendingRenderTimeline, String> {
     render_timeline_pending(
         context,
         |request| renderer.render_timeline_offline_cancellable(request, cancelled),
         Some(cancelled),
+        progress,
     )
 }
 
@@ -325,6 +329,7 @@ fn render_timeline_pending(
     context: TimelineRenderContext<'_>,
     mut render: impl FnMut(OfflineRenderRequest) -> Result<Vec<String>, String>,
     cancelled: Option<&AtomicBool>,
+    mut progress: impl FnMut(f32, String),
 ) -> Result<PendingRenderTimeline, String> {
     let TimelineRenderContext {
         library_db,
@@ -341,7 +346,6 @@ fn render_timeline_pending(
         .as_deref()
         .map(history::validate_output_file_path)
         .transpose()?;
-    let mut progress = |_: f32, _: String| {};
     let cache = RenderCacheIo {
         project_id,
         cancelled,
@@ -489,9 +493,7 @@ fn render_timeline_pending(
         state: "completed".into(),
         message: "Timeline rendered through the same Arrangement Graph used for playback.".into(),
     };
-    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-        return Err("timeline render was cancelled".into());
-    }
+    ensure_render_not_cancelled(cancelled)?;
     if let Some(output_path) = output_path {
         history::copy_files_no_clobber(&[(plan.output_path.clone(), output_path.clone())])?;
         result.exported_path = Some(output_path.to_string_lossy().into_owned());
@@ -912,9 +914,7 @@ fn render_capture_pending(
     let mut captures = Vec::with_capacity(outputs.len());
     let mut frames = None;
     for (index, (target, name, bus_kind, path)) in outputs.into_iter().enumerate() {
-        if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-            return Err("capture render was cancelled".into());
-        }
+        ensure_render_not_cancelled(cancelled)?;
         let (rate, count) = riffra_host::read_wav_metadata(&path)?;
         if rate != conditions.sample_rate || frames.is_some_and(|expected| expected != count) {
             return Err(
@@ -979,9 +979,7 @@ fn render_capture_pending(
             warnings,
         });
     }
-    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-        return Err("capture render was cancelled".into());
-    }
+    ensure_render_not_cancelled(cancelled)?;
     let mut result = RenderCaptureResult {
         render_id: render_id(&directory),
         project_id: project_id.to_owned(),
@@ -1095,9 +1093,7 @@ fn render_stems_pending(
         .transpose()?;
     let required_tracks = selection.track_ids.clone();
     let conditions = shared_render_conditions(session, work, &range)?;
-    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-        return Err("Timeline render was cancelled.".into());
-    }
+    ensure_render_not_cancelled(cancelled)?;
     let directory = data_root.join("renders").join(format!(
         "render-{created_at_ms}-{}",
         riffra_core::new_instance_id()
@@ -1193,9 +1189,7 @@ fn render_stems_pending(
     })
     .map_err(|e| format!("stem rendering failed: {e}"))?;
     for (index, track) in selected_tracks.into_iter().enumerate() {
-        if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-            return Err("Timeline render was cancelled.".into());
-        }
+        ensure_render_not_cancelled(cancelled)?;
         let output_path = &outputs[index].1;
         if !output_path.is_file() {
             return Err(format!(
@@ -1273,9 +1267,7 @@ fn render_stems_pending(
         );
     }
 
-    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-        return Err("Timeline render was cancelled.".into());
-    }
+    ensure_render_not_cancelled(cancelled)?;
     let kind = match &range {
         RenderRange::EntireArrangement => "entireArrangement",
         RenderRange::LoopRange => "loopRange",
@@ -1285,9 +1277,7 @@ fn render_stems_pending(
     let (section_name, section_occurrence) = section_identity(&range);
     let mut stems = Vec::with_capacity(completed.len());
     for (track, source_ids, output_path, measurements, warnings) in completed {
-        if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-            return Err("Timeline render was cancelled.".into());
-        }
+        ensure_render_not_cancelled(cancelled)?;
         let mut parameters = serde_json::Map::from_iter([
             ("rangeKind".into(), serde_json::Value::from(kind)),
             (
@@ -1364,9 +1354,7 @@ fn render_stems_pending(
         section_occurrence,
         pacing: plan.pacing,
     };
-    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-        return Err("Timeline render was cancelled.".into());
-    }
+    ensure_render_not_cancelled(cancelled)?;
     if let Some(output_directory) = &output_directory {
         result.exported_directory = Some(output_directory.to_string_lossy().into_owned());
     }
@@ -1443,52 +1431,126 @@ fn pre_fx_mini_session(
     session: &CreativeSession,
     target: &instrument_cache::CachedTrackSpec,
 ) -> Result<(CreativeSession, WorkState), String> {
-    let mut mini = session.clone();
-    mini.score_source = None;
-    mini.settings.master_db = 0.0;
-    mini.settings.mixdown.musical_end_tick = target.end_tick;
-    mini.settings.mixdown.fade_out_seconds = 0.0;
-    mini.settings.mixdown.mastering = None;
-    let arrangement = &mut mini.arrangement;
-    arrangement
-        .tracks
-        .retain(|track| track.id == target.track_id);
-    let Some(track) = arrangement.tracks.first_mut() else {
+    let CreativeSession {
+        session_id,
+        updated_at_ms,
+        project_name,
+        score_source: _,
+        arrangement,
+        settings,
+    } = session;
+    let riffra_core::SessionSettings {
+        mixdown: _,
+        master_db: _,
+    } = settings;
+    let riffra_core::MixdownSettings {
+        musical_end_tick: _,
+        fade_out_seconds: _,
+        mastering: _,
+    } = &settings.mixdown;
+    let riffra_core::Arrangement {
+        revision,
+        timebase,
+        tracks,
+        mixer,
+        audio_clips: _,
+        midi_clips,
+        automation_lanes,
+        regions: _,
+        harmony_events: _,
+        recording_sessions: _,
+        recording_passes: _,
+        takes: _,
+    } = arrangement;
+    let riffra_core::Mixer {
+        master_effects: _,
+        buses: _,
+        sends: _,
+        sidechain_sends: _,
+    } = mixer;
+    let Some(source_track) = tracks.iter().find(|track| track.id == target.track_id) else {
         return Err(format!("Track is not registered: {}", target.track_id));
     };
-    let Some(instrument_id) = track
-        .instrument
-        .as_ref()
-        .map(|instrument| instrument.id.clone())
-    else {
+    let riffra_core::Track {
+        id,
+        name,
+        kind,
+        gain_db: _,
+        pan: _,
+        instrument,
+        effects: _,
+        output_bus_id: _,
+        pan_law: _,
+        external_audio_source_track_ids: _,
+        score_instrument: _,
+    } = source_track;
+    let Some(instrument_id) = instrument.as_ref().map(|instrument| instrument.id.clone()) else {
         return Err(format!(
             "Track has no Instrument to cache: {}",
             target.track_id
         ));
     };
-    track.effects.clear();
-    track.gain_db = 0.0;
-    track.pan = 0.0;
-    track.pan_law = riffra_core::PanLaw::UnityCenterStereo;
-    track.output_bus_id = None;
-    track.external_audio_source_track_ids.clear();
-    arrangement.audio_clips.clear();
-    arrangement
-        .midi_clips
-        .retain(|clip| clip.track_id == target.track_id);
-    arrangement.automation_lanes.retain(|lane| {
-        matches!(
-            &lane.target,
-            riffra_core::AutomationTarget::DeviceParameter { device_id, .. }
-                if *device_id == instrument_id
-        )
-    });
-    arrangement.mixer = riffra_core::Mixer::default();
-    arrangement.regions.clear();
-    arrangement.harmony_events.clear();
-    arrangement.recording_sessions.clear();
-    arrangement.recording_passes.clear();
-    arrangement.takes.clear();
+    let mini_track = riffra_core::Track {
+        id: id.clone(),
+        name: name.clone(),
+        kind: *kind,
+        gain_db: 0.0,
+        pan: 0.0,
+        instrument: instrument.clone(),
+        effects: Vec::new(),
+        output_bus_id: None,
+        pan_law: riffra_core::PanLaw::UnityCenterStereo,
+        external_audio_source_track_ids: Vec::new(),
+        score_instrument: None,
+    };
+    let mini_arrangement = riffra_core::Arrangement {
+        revision: *revision,
+        timebase: timebase.clone(),
+        tracks: vec![mini_track],
+        mixer: riffra_core::Mixer {
+            master_effects: Vec::new(),
+            buses: Vec::new(),
+            sends: Vec::new(),
+            sidechain_sends: Vec::new(),
+        },
+        audio_clips: Vec::new(),
+        midi_clips: midi_clips
+            .iter()
+            .filter(|clip| clip.track_id == target.track_id)
+            .cloned()
+            .collect(),
+        automation_lanes: automation_lanes
+            .iter()
+            .filter(|lane| {
+                matches!(
+                    &lane.target,
+                    riffra_core::AutomationTarget::DeviceParameter { device_id, .. }
+                        if *device_id == instrument_id
+                )
+            })
+            .cloned()
+            .collect(),
+        regions: Vec::new(),
+        harmony_events: Vec::new(),
+        recording_sessions: Vec::new(),
+        recording_passes: Vec::new(),
+        takes: Vec::new(),
+    };
+    let mini = riffra_core::CreativeSession {
+        session_id: session_id.clone(),
+        updated_at_ms: *updated_at_ms,
+        project_name: project_name.clone(),
+        score_source: None,
+        arrangement: mini_arrangement,
+        settings: riffra_core::SessionSettings {
+            mixdown: riffra_core::MixdownSettings {
+                musical_end_tick: target.end_tick,
+                fade_out_seconds: 0.0,
+                mastering: None,
+            },
+            master_db: 0.0,
+        },
+    };
     let mut work = WorkState::for_song(&mini);
     work.render.tail_seconds = target.tail_seconds;
     work.render.sample_rate = Some(target.sample_rate);
@@ -1505,9 +1567,7 @@ fn bake_cached_instrument(
     cache: &mut RenderCacheIo<'_>,
 ) -> Result<CachedInstrumentAudio, String> {
     let cancelled = cache.cancelled;
-    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-        return Err("render was cancelled".into());
-    }
+    ensure_render_not_cancelled(cancelled)?;
     let track_name = session
         .arrangement
         .tracks
@@ -1552,9 +1612,7 @@ fn bake_cached_instrument(
         normalize: false,
         render_mode: riffra_core::RenderMode::Realtime,
     })?;
-    if cancelled.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire)) {
-        return Err("render was cancelled".into());
-    }
+    ensure_render_not_cancelled(cancelled)?;
     pending.commit(target, riffra_core::now_ms())?;
     instrument_cache::load_cached_instrument(project_dir, target)
         .ok_or_else(|| "cached Track Instrument audio could not be read after writing.".into())
@@ -1602,12 +1660,7 @@ fn resolve_render_instrument_cache(
             missed_names.push(target.plugin_name.clone());
             continue;
         }
-        if cache
-            .cancelled
-            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
-        {
-            return Err("render was cancelled".into());
-        }
+        ensure_render_not_cancelled(cache.cancelled)?;
         let audio = bake_cached_instrument(
             library_db,
             built_in_instruments,
@@ -2217,7 +2270,7 @@ pub(super) mod tests {
         render: impl FnMut(OfflineRenderRequest) -> Result<Vec<String>, String>,
         cancelled: Option<&AtomicBool>,
     ) -> Result<RenderResult, String> {
-        let mut pending = render_timeline_pending(context, render, cancelled)?;
+        let mut pending = render_timeline_pending(context, render, cancelled, |_, _| {})?;
         pending.output.commit();
         Ok(pending.result)
     }
@@ -3353,6 +3406,7 @@ pub(super) mod tests {
                 RenderOptions::default(),
             ),
             &AtomicBool::new(false),
+            |_, _| {},
         )
         .unwrap();
         mix.output.commit();
@@ -3400,6 +3454,7 @@ pub(super) mod tests {
                 },
             ),
             &AtomicBool::new(false),
+            |_, _| {},
         )
         .unwrap();
         baseline.output.commit();
@@ -4277,6 +4332,7 @@ pub(super) mod tests {
                 Ok(Vec::new())
             },
             None,
+            |_, _| {},
         )
         .unwrap();
         let cancelled_internal = PathBuf::from(&pending.result.path);
@@ -4708,6 +4764,7 @@ pub(super) mod tests {
         );
         context.project_id = Some(&project_id);
         let cancelled = AtomicBool::new(false);
+        let mut progress_messages = Vec::new();
 
         // Act
         let result = render_timeline_pending(
@@ -4728,10 +4785,16 @@ pub(super) mod tests {
                 Ok(Vec::new())
             },
             Some(&cancelled),
+            |_, message| progress_messages.push(message),
         );
 
         // Assert
         assert!(result.is_err());
+        assert!(
+            progress_messages
+                .iter()
+                .any(|message| message.contains("caching Track Instrument"))
+        );
         let cache_dir = root
             .join("projects")
             .join(&project_id)
