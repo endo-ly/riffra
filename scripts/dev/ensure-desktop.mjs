@@ -161,6 +161,7 @@ function nativeInputFiles() {
       if (
         (topLevel && includedTopLevelFiles.has(pathFromNativeRoot)) ||
         pathFromNativeRoot.startsWith('cmake/') ||
+        pathFromNativeRoot.startsWith('sidecars/') ||
         pathFromNativeRoot.startsWith('src/')
       ) {
         files.push(path);

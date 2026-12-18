@@ -15,9 +15,7 @@ use riffra_core::new_instance_id;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-#[cfg(windows)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, RwLock, RwLockWriteGuard};
@@ -722,18 +720,28 @@ impl HostConnectionManager {
                 Ok(None) => {}
                 Err(error) => last_error = Some(error),
             }
-            if !self.owned_host_matches(pid)? {
-                return Err(match last_error {
-                    Some(error) => {
-                        format!("Riffra Host exited before it became attachable: {error}")
-                    }
-                    None => "Riffra Host exited before publishing its control endpoint".into(),
-                });
+            match self.owned_host_matches(pid) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(match last_error {
+                        Some(error) => {
+                            format!("Riffra Host exited before it became attachable: {error}")
+                        }
+                        None => "Riffra Host exited before publishing its control endpoint".into(),
+                    });
+                }
+                Err(error) => {
+                    let owned = self.take_owned_host_matching(pid);
+                    self.stop_owned_host(None, owned);
+                    return Err(error);
+                }
             }
             if Instant::now() >= deadline {
                 let detail = last_error
                     .map(|error| format!(": {error}"))
                     .unwrap_or_default();
+                let owned = self.take_owned_host_matching(pid);
+                self.stop_owned_host(None, owned);
                 return Err(format!(
                     "Riffra Host did not publish its control endpoint within {} seconds{detail}",
                     HOST_STARTUP_TIMEOUT.as_secs()
@@ -1075,22 +1083,13 @@ impl HostConnectionManager {
             Ok(false) => return,
             Err(error) => {
                 tracing::warn!(pid, %error, "Managed Host process status could not be read");
+                force_stop_owned_host(&mut owned, pid);
                 return;
             }
         }
         let connected_client = match client {
             Some(_) => None,
-            None => match LocalHostClient::connect_data_root(&self.settings.data_root) {
-                Ok(client) => Some(client),
-                Err(error) => {
-                    tracing::warn!(
-                        pid,
-                        %error,
-                        "Managed Host control endpoint could not be connected for shutdown"
-                    );
-                    None
-                }
-            },
+            None => connect_owned_host_endpoint(&self.settings.data_root, pid),
         };
         if let Some(client) = client.or(connected_client.as_ref())
             && let Err(error) = send_host_shutdown(client)
@@ -1106,14 +1105,16 @@ impl HostConnectionManager {
                         tracing::warn!(
                             pid,
                             timeout_seconds = HOST_SHUTDOWN_TIMEOUT.as_secs(),
-                            "Managed Host did not exit after shutdown"
+                            "Managed Host did not exit after shutdown; terminating it"
                         );
+                        force_stop_owned_host(&mut owned, pid);
                         return;
                     }
                     thread::sleep(Duration::from_millis(50));
                 }
                 Err(error) => {
                     tracing::warn!(pid, %error, "Managed Host process could not be waited for");
+                    force_stop_owned_host(&mut owned, pid);
                     return;
                 }
             }
@@ -1294,6 +1295,39 @@ impl HostConnectionManager {
     }
 }
 
+fn connect_owned_host_endpoint(data_root: &Path, pid: u32) -> Option<LocalHostClient> {
+    match LocalHostClient::connect_data_root(data_root) {
+        Ok(client) if client.descriptor().pid == pid => Some(client),
+        Ok(client) => {
+            tracing::warn!(
+                pid,
+                connected_pid = client.descriptor().pid,
+                "Managed Host control endpoint belongs to another process; skipping shutdown request"
+            );
+            None
+        }
+        Err(error) => {
+            tracing::warn!(
+                pid,
+                %error,
+                "Managed Host control endpoint could not be connected for shutdown"
+            );
+            None
+        }
+    }
+}
+
+fn force_stop_owned_host(owned: &mut OwnedHost, pid: u32) {
+    if let Err(error) = owned.child.kill()
+        && !matches!(owned.child.try_wait(), Ok(Some(_)))
+    {
+        tracing::warn!(pid, %error, "Managed Host process could not be terminated");
+    }
+    if let Err(error) = owned.child.wait() {
+        tracing::warn!(pid, %error, "Managed Host process could not be reaped");
+    }
+}
+
 fn request_host_status(client: &LocalHostClient) -> Result<(), String> {
     let response = client
         .request(
@@ -1361,11 +1395,23 @@ fn reject_external_install_hosts(
         {
             continue;
         }
-        if runs_from_install_directory(registration.pid, install_directory)? {
-            return Err(external_install_host_error(
-                &registration.instance_id,
-                registration.pid,
-            ));
+        match runs_from_install_directory(registration.pid, install_directory) {
+            Ok(true) => {
+                return Err(external_install_host_error(
+                    &registration.instance_id,
+                    registration.pid,
+                ));
+            }
+            Ok(false) => {}
+            Err(error) => {
+                if riffra_control::process_is_alive(registration.pid) {
+                    tracing::warn!(
+                        pid = registration.pid,
+                        %error,
+                        "External Host process could not be inspected during update preflight; skipping it"
+                    );
+                }
+            }
         }
     }
     Ok(())
@@ -1827,6 +1873,21 @@ mod tests {
         manager.shutdown();
         let _ = std::fs::remove_dir_all(data_root);
         let _ = std::fs::remove_dir_all(registry_root);
+    }
+
+    #[test]
+    fn shutdown_connection_requires_the_owned_host_pid() {
+        // Arrange
+        let data_root = temp_root("owned-pid");
+        std::fs::create_dir_all(&data_root).unwrap();
+        let pid = std::process::id();
+        let host = FakeHost::start(&data_root, pid);
+
+        // Act / Assert
+        assert!(connect_owned_host_endpoint(&data_root, pid).is_some());
+        assert!(connect_owned_host_endpoint(&data_root, pid.wrapping_add(1)).is_none());
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
     }
 
     #[cfg(windows)]

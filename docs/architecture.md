@@ -66,7 +66,7 @@ Desktop は既定 DataRoot で稼働中の Host があればそれへ Attach し
 
 ### 2.2 実行モード
 
-Host は正準状態を誰が所有するかによって 4 つの形態で動作する。DataRoot の排他所有権(DataRootLease)は常に単一の Host に限られ、稼働中の Host は `<data_root>/control/host.json` とユーザー単位の Registry へ接続先を公開する(接続契約は [ipc.md](ipc.md)「境界F」参照)。
+Host は正準状態を誰が所有するかによって 3 つの形態で動作する。DataRoot の排他所有権(DataRootLease)は常に単一の Host に限られ、稼働中の Host は `<data_root>/control/host.json` とユーザー単位の Registry へ接続先を公開する(接続契約は [ipc.md](ipc.md)「境界F」参照)。
 
 | モード                       | 状態の所有者                   | 要求の経路                                          |
 | ---------------------------- | ------------------------------ | --------------------------------------------------- |

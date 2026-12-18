@@ -33,7 +33,19 @@ pub fn process_is_alive(pid: u32) -> bool {
     {
         // SAFETY: kill with signal 0 only probes for process existence.
         let exists = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
-        exists || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        let exists = exists || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        if !exists {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .map_or(true, |stat| !process_stat_is_zombie(&stat))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            true
+        }
     }
 
     #[cfg(not(any(windows, unix)))]
@@ -41,6 +53,13 @@ pub fn process_is_alive(pid: u32) -> bool {
         let _ = pid;
         true
     }
+}
+
+#[cfg(target_os = "linux")]
+fn process_stat_is_zombie(stat: &str) -> bool {
+    stat.rsplit_once(')')
+        .and_then(|(_, rest)| rest.trim_start().chars().next())
+        .is_some_and(|state| state == 'Z')
 }
 
 #[cfg(test)]
@@ -57,5 +76,12 @@ mod tests {
 
         // Assert
         assert!(alive);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn zombie_process_state_is_recognized() {
+        assert!(process_stat_is_zombie("123 (riffra host) Z 1 2 3"));
+        assert!(!process_stat_is_zombie("123 (riffra host) S 1 2 3"));
     }
 }
