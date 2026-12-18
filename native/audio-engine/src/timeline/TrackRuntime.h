@@ -330,6 +330,7 @@ public:
     juce::AudioBuffer<float> preFaderOutputBuffer;
     bool needsRoutedOutput = false;
     bool needsPreFaderOutput = false;
+    bool hasPreEffectsClips = false;
     bool hasPostEffectClips = false;
     bool mainOutputAudible = true;
     IdleSuspension idleSuspension;
