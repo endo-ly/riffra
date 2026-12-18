@@ -35,9 +35,9 @@ pub struct RuntimeStateGuard {
 impl RuntimeStateGuard {
     /// Cleans stale incoming directories of dead processes and plugin state
     /// blobs older than 24 hours.
-    pub fn prepare(data_root: &Path) -> Self {
+    pub fn prepare(data_root: &Path, is_alive: impl Fn(u32) -> bool) -> Self {
         let root = runtime_state_root(data_root);
-        cleanup_stale_incoming(&root.join(INCOMING_DIRECTORY));
+        cleanup_stale_incoming(&root.join(INCOMING_DIRECTORY), is_alive);
         cleanup_stale_blobs(&root.join(BLOB_DIRECTORY));
         Self {
             incoming_dir: incoming_dir(data_root, std::process::id()),
@@ -59,7 +59,7 @@ impl Drop for RuntimeStateGuard {
     }
 }
 
-fn cleanup_stale_incoming(root: &Path) {
+fn cleanup_stale_incoming(root: &Path, is_alive: impl Fn(u32) -> bool) {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return,
@@ -87,7 +87,7 @@ fn cleanup_stale_incoming(root: &Path) {
         else {
             continue;
         };
-        if crate::process::process_is_alive(pid) {
+        if is_alive(pid) {
             continue;
         }
         let metadata = match entry.metadata() {

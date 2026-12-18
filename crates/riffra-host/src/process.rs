@@ -25,67 +25,6 @@ use windows_sys::Win32::System::JobObjects::{
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Returns whether the operating system still has a live process for `pid`.
-pub(crate) fn process_is_alive(pid: u32) -> bool {
-    if pid == 0 || pid > i32::MAX as u32 {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-        use windows_sys::Win32::System::Threading::{
-            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-        };
-
-        // SAFETY: OpenProcess only reads the pid and access mask. The handle
-        // is closed before returning and the exit code is written to a local.
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if handle.is_null() {
-            false
-        } else {
-            let mut exit_code = 0;
-            let running = unsafe { GetExitCodeProcess(handle, &mut exit_code) != 0 }
-                && exit_code == STILL_ACTIVE as u32;
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-            running
-        }
-    }
-
-    #[cfg(unix)]
-    {
-        // SAFETY: kill with signal 0 only probes for process existence.
-        let exists = unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
-        let exists = exists || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
-        if !exists {
-            return false;
-        }
-        #[cfg(target_os = "linux")]
-        {
-            std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .map_or(true, |stat| !process_stat_is_zombie(&stat))
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            true
-        }
-    }
-
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = pid;
-        true
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn process_stat_is_zombie(stat: &str) -> bool {
-    stat.rsplit_once(')')
-        .and_then(|(_, rest)| rest.trim_start().chars().next())
-        .is_some_and(|state| state == 'Z')
-}
-
 /// Spawns a bundled sidecar process with its standard input held as a pipe
 /// and, on Windows, a managed Job Object attached for crash containment.
 ///
@@ -205,6 +144,31 @@ mod tests {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         command
+    }
+
+    #[cfg(windows)]
+    fn process_is_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if process.is_null() {
+            return false;
+        }
+        let alive = unsafe { WaitForSingleObject(process, 0) } == WAIT_TIMEOUT;
+        unsafe { CloseHandle(process) };
+        alive
+    }
+
+    #[cfg(unix)]
+    fn process_is_alive(pid: u32) -> bool {
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        let result = unsafe { libc::kill(pid, 0) };
+        result == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 
     #[test]
