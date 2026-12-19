@@ -28,7 +28,11 @@ impl HostState {
             .clone();
 
         let effective = self.run_audio_transition(|host| {
-            let outcome = match host.audio.set_audio_driver(&requested.as_driver_config()) {
+            let outcome = match host
+                .audio
+                .lifecycle()
+                .set_audio_driver(&requested.as_driver_config())
+            {
                 Ok(outcome) => outcome,
                 Err(error) if native_restored_previous_device(&error) => {
                     host.reproject_after_audio_device_change()
@@ -66,13 +70,15 @@ impl HostState {
             host.reproject_after_audio_device_change()
                 .map_err(graph_failed)?;
             host.audio
+                .lifecycle()
                 .set_restart_preferences(effective.clone())
                 .map_err(|error| command_error(error.to_string()))?;
             Ok(effective)
         })?;
 
-        let mut status = self.audio.refresh_status().map_err(command_error)?;
-        status.diagnostics.audio_environment_revision = self.audio.audio_environment_revision();
+        let mut status = self.audio.query().refresh_status().map_err(command_error)?;
+        status.diagnostics.audio_environment_revision =
+            self.audio.query().audio_environment_revision();
         AudioPreferencesStore::new(&self.data_root)
             .save(&effective)
             .map_err(|error| {
@@ -127,6 +133,7 @@ impl HostState {
 
     pub(super) fn begin_audio_transition(&self) -> Result<(), String> {
         self.audio
+            .lifecycle()
             .set_engine_transition_mute(true)
             .map_err(|error| format!("audio transition could not be muted: {error}"))?;
         if let Err(error) = self.runtime.stop_and_discard_play_intent() {
@@ -145,6 +152,7 @@ impl HostState {
 
     pub(super) fn end_audio_transition(&self) -> Result<(), String> {
         self.audio
+            .lifecycle()
             .set_engine_transition_mute(false)
             .map(|_| ())
             .map_err(|error| format!("audio transition could not be completed: {error}"))
@@ -152,7 +160,7 @@ impl HostState {
 
     pub(super) fn reproject_after_audio_device_change(&self) -> Result<(), String> {
         self.end_audition();
-        self.audio.advance_audio_environment();
+        self.audio.lifecycle().advance_audio_environment();
         self.runtime.advance_audio_environment();
         let project = self.project_for_audio_environment();
         // The rig plays its own input through its own chain; a Project that
@@ -170,13 +178,10 @@ impl HostState {
         let project_id = snapshot.project_id.clone();
         self.runtime
             .apply_and_wait(
-                Arc::new(riffra_engine::execution::project_session(
-                    &self.library_db,
-                    self.built_in_instruments.as_ref(),
+                Arc::new(self.project_live_session(
                     &project_id,
                     &snapshot.session,
                     &snapshot.work,
-                    &self.audio.quarantined_plugin_paths(),
                 )?),
                 riffra_core::ProjectionKey {
                     sequence: snapshot.sequence,
@@ -191,7 +196,7 @@ impl HostState {
         &self,
         include_debug: bool,
     ) -> Result<riffra_api::output::AudioDiagnosticsReport, ProtocolError> {
-        let status = self.audio.status().map_err(audio_error)?;
+        let status = self.audio.query().status().map_err(audio_error)?;
         let mut report = audio_diagnostics_report(&status);
         let projection = self.runtime.status();
         report.preparation = projection.load_progress.clone();
@@ -229,7 +234,7 @@ impl HostState {
             ));
         }
         self.run_audio_transition(|host| {
-            let outcome = match host.audio.recover_audio_device() {
+            let outcome = match host.audio.lifecycle().recover_audio_device() {
                 Ok(outcome) => outcome,
                 Err(error) if native_restored_previous_device(&error) => {
                     host.reproject_after_audio_device_change()
@@ -251,6 +256,7 @@ impl HostState {
         })
         .map_err(|error| HostError::State(error.message))?;
         self.audio
+            .query()
             .refresh_status()
             .map_err(|error| HostError::State(error.to_string()))
     }
@@ -266,17 +272,19 @@ impl HostState {
             .lock()
             .map_err(|_| HostError::State("Host startup gate was poisoned".into()))?;
         self.audio
+            .lifecycle()
             .ensure_running_and_reproject(
                 "The audio engine is restarting after an explicit recovery request.",
             )
             .map_err(|error| HostError::State(error.to_string()))?;
-        if self.audio.startup_completed() {
+        if self.audio.lifecycle().startup_completed() {
             return self
                 .audio
+                .query()
                 .refresh_status()
                 .map_err(|error| HostError::State(error.to_string()));
         }
-        self.audio.mark_startup_pending();
+        self.audio.lifecycle().mark_startup_pending();
         let initialized = startup::initialize_runtime(
             &self.audio,
             &self.runtime,
@@ -387,7 +395,9 @@ impl crate::dispatcher::LiveDeviceInspector for AudioSupervisor {
         owner: &riffra_core::EffectOwner,
         device_id: &riffra_core::DeviceId,
     ) -> Result<riffra_api::output::DeviceInspection, String> {
-        AudioSupervisor::inspect_device(self, owner, device_id).map_err(|error| error.to_string())
+        self.query()
+            .inspect_device(owner, device_id)
+            .map_err(|error| error.to_string())
     }
 
     fn device_parameter_value_for_text(
@@ -397,14 +407,9 @@ impl crate::dispatcher::LiveDeviceInspector for AudioSupervisor {
         parameter_id: &str,
         display: &str,
     ) -> Result<f64, String> {
-        AudioSupervisor::device_parameter_value_for_text(
-            self,
-            owner,
-            device_id,
-            parameter_id,
-            display,
-        )
-        .map_err(|error| error.to_string())
+        self.query()
+            .device_parameter_value_for_text(owner, device_id, parameter_id, display)
+            .map_err(|error| error.to_string())
     }
 }
 

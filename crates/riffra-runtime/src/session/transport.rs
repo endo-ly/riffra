@@ -11,17 +11,21 @@ pub fn sync_arrangement_runtime<D: RuntimeDriver>(
     context: &SessionContext<'_, D>,
 ) -> Result<riffra_api::output::RuntimeProjectionStatus, String> {
     let canonical = context.project.read().canonical.clone();
+    let mut projected = project_session(
+        &context.library_db,
+        context.built_in_instruments,
+        &canonical.project_id,
+        &canonical.session,
+        &canonical.work,
+        &context.audio.query().quarantined_plugin_paths(),
+    )?;
+    context
+        .plugin_observations
+        .inject_timeline_tokens(&mut projected, context.audio.query().runtime_generation());
     context
         .runtime
         .apply_and_wait(
-            Arc::new(project_session(
-                &context.library_db,
-                context.built_in_instruments,
-                &canonical.project_id,
-                &canonical.session,
-                &canonical.work,
-                &context.audio.quarantined_plugin_paths(),
-            )?),
+            Arc::new(projected),
             riffra_core::ProjectionKey {
                 sequence: canonical.sequence,
                 session_revision: canonical.session.arrangement.revision,
@@ -52,17 +56,21 @@ pub fn prepare_arrangement_candidate<D: RuntimeDriver>(
             current_sequence: current.sequence,
         });
     }
+    let mut projected = project_session(
+        &context.library_db,
+        context.built_in_instruments,
+        &context.snapshot.project_id,
+        candidate,
+        work,
+        &context.audio.query().quarantined_plugin_paths(),
+    )?;
+    context
+        .plugin_observations
+        .inject_timeline_tokens(&mut projected, context.audio.query().runtime_generation());
     context
         .runtime
         .apply_candidate_and_wait(
-            Arc::new(project_session(
-                &context.library_db,
-                context.built_in_instruments,
-                &context.snapshot.project_id,
-                candidate,
-                work,
-                &context.audio.quarantined_plugin_paths(),
-            )?),
+            Arc::new(projected),
             riffra_core::ProjectionKey {
                 sequence: expected_sequence.saturating_add(1),
                 session_revision: candidate.arrangement.revision,

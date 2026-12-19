@@ -5,7 +5,6 @@ use riffra_api::output::{HistoryDiff, ProjectActivationResult, ProjectState, Sco
 use riffra_api::{ControlOutput, ProjectCommand};
 use riffra_control::{ErrorCode, ProtocolError};
 use riffra_core::{CanonicalState, CommitSource, CreativeSession, Origin};
-use riffra_engine::execution::project_session;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -162,6 +161,8 @@ pub(super) fn dispatch(
             )
             .map_err(|error| error.protocol_error())?;
             let canonical = restored.snapshot.canonical.clone();
+            state.sync_plugin_observations();
+            state.plugin_observations.reset_timeline();
             let (mutation, restored) =
                 state.finalize_commit(restored, super::control::PublishOptions::RUNTIME);
             state.set_score_sync(super::state::score_sync_of(
@@ -309,7 +310,7 @@ fn project_state(state: &HostState) -> Result<ProjectState, ProtocolError> {
 }
 
 fn ensure_switch_allowed(state: &HostState) -> Result<(), ProtocolError> {
-    let status = state.audio.status().map_err(audio_error)?;
+    let status = state.audio.query().status().map_err(audio_error)?;
     if status.recording.active || status.recording.processing {
         return Err(command_error("Stop recording before switching Projects."));
     }
@@ -332,12 +333,15 @@ fn activate_project(
     if !state.safe_mode {
         state
             .audio
+            .ephemeral()
             .close_editor_before_project_switch(PROJECT_EDITOR_CLOSE_TIMEOUT)
             .map_err(|error| command_error(error.to_string()))?;
     }
     state.take_closing_plugin_changes(writer)?;
+    state.sync_plugin_observations();
+    state.plugin_observations.reset_timeline();
     if !state.safe_mode
-        && let Err(error) = state.audio.ensure_running_and_reproject(
+        && let Err(error) = state.audio.lifecycle().ensure_running_and_reproject(
             "The audio engine is restarting before the Project switch.",
         )
     {
@@ -415,15 +419,9 @@ fn apply_project_runtime_candidate(
         .runtime
         .apply_candidate_and_wait(
             Arc::new(
-                project_session(
-                    &state.library_db,
-                    state.built_in_instruments.as_ref(),
-                    project_id,
-                    session,
-                    work,
-                    &state.audio.quarantined_plugin_paths(),
-                )
-                .map_err(command_error)?,
+                state
+                    .project_live_session(project_id, session, work)
+                    .map_err(command_error)?,
             ),
             key,
         )
@@ -616,6 +614,9 @@ fn rebuild_score_for(
                 return Err(score_source_changed(path.clone()));
             }
             let key = project_projection_key(current.sequence, &candidate);
+            state.discard_pending_plugin_observations()?;
+            state.sync_plugin_observations();
+            state.plugin_observations.reset_timeline();
             if !state.safe_mode {
                 let mut work = current.work.clone();
                 work.rescale_nearest(candidate.arrangement.timebase.ppq);
@@ -691,7 +692,7 @@ pub(super) fn synchronize_score(
 }
 
 fn ensure_recording_idle(state: &HostState) -> Result<(), ProtocolError> {
-    let status = state.audio.status().map_err(audio_error)?;
+    let status = state.audio.query().status().map_err(audio_error)?;
     if status.recording.active || status.recording.processing {
         return Err(command_error(
             "Stop recording before synchronizing the linked Score.",
@@ -718,15 +719,9 @@ pub(super) fn apply_project_runtime_transition(
         .runtime
         .apply_and_wait(
             Arc::new(
-                project_session(
-                    &state.library_db,
-                    state.built_in_instruments.as_ref(),
-                    project_id,
-                    &canonical.session,
-                    &canonical.work,
-                    &state.audio.quarantined_plugin_paths(),
-                )
-                .map_err(command_error)?,
+                state
+                    .project_live_session(project_id, &canonical.session, &canonical.work)
+                    .map_err(command_error)?,
             ),
             key,
         )
@@ -827,17 +822,24 @@ mod tests {
         *state.plugin_persistence_commands.lock().unwrap() = Some(worker.commands.clone());
         let mut writer = state.project.write(crate::test_support::commit_source());
         let project_id = writer.project().core.project_id().to_owned();
-        state.events.emit(crate::HostEvent::PluginStateFinal(
-            riffra_engine::PluginStateChanged {
-                project_id: project_id.clone(),
-                owner: riffra_core::EffectOwner::Track {
-                    id: "track:1".try_into().unwrap(),
+        state.events.emit(crate::HostEvent::PluginStateObserved(
+            riffra_engine::PluginStateObserved {
+                target: riffra_engine::PluginObservationTarget::Timeline {
+                    project_id: project_id.clone(),
+                    owner: riffra_core::EffectOwner::Track {
+                        id: "track:1".try_into().unwrap(),
+                    },
+                    device_id: riffra_core::DeviceId::new("device:1").unwrap(),
                 },
-                device_id: riffra_core::DeviceId::new("device:1").unwrap(),
-                parameter_values: vec![0.5],
-                state_data: Some("c3RhdGU=".into()),
-                bypassed: false,
-                arrangement_revision: 0,
+                projection_revision: 0,
+                edit_token: 1,
+                state: riffra_engine::RuntimePluginState {
+                    parameter_values: vec![0.5],
+                    state_data: Some("c3RhdGU=".into()),
+                    program_index: None,
+                    bypassed: false,
+                },
+                is_final: true,
                 source_plugin_path: Some("effect.vst3".into()),
             },
         ));

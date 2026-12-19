@@ -3,8 +3,7 @@
 use crate::client_state;
 use riffra_control::HostEventFrame;
 use riffra_engine::{
-    HostEvent, HostEventSink, PluginParameterChanged, PluginStateChanged, RigPluginStateChanged,
-    SharedHostEventSink,
+    HostEvent, HostEventSink, PluginStateChanged, PluginStateObserved, SharedHostEventSink,
 };
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -20,7 +19,7 @@ use std::sync::{Arc, Condvar, Mutex};
 /// Returns a JSON error when the event payload cannot be encoded.
 pub(crate) fn host_event_to_client_frame(
     event: &HostEvent,
-) -> Result<HostEventFrame, serde_json::Error> {
+) -> Result<Option<HostEventFrame>, serde_json::Error> {
     let (event, payload) = match event {
         HostEvent::CanonicalStateChanged(value) => (
             "canonical-state-changed",
@@ -49,32 +48,14 @@ pub(crate) fn host_event_to_client_frame(
             ("recording-finalized", serde_json::to_value(value)?)
         }
         HostEvent::RuntimeRestarted(value) => ("runtime-restarted", serde_json::to_value(value)?),
-        HostEvent::PluginStateChanged(value) => {
-            ("plugin-state-changed", plugin_state_payload(value)?)
-        }
-        HostEvent::PluginStateFinal(value) => ("plugin-state-final", plugin_state_payload(value)?),
+        HostEvent::PluginStateObserved(_) => return Ok(None),
         HostEvent::PluginStateSaved(value) => ("plugin-state-saved", plugin_state_payload(value)?),
-        HostEvent::PluginParameterChanged(value) => {
-            ("plugin-parameter-changed", serde_json::to_value(value)?)
-        }
         HostEvent::RigStateChanged(value) => ("rig-state-changed", serde_json::to_value(value)?),
-        HostEvent::RigPluginStateChanged(value) => {
-            ("rig-plugin-state-changed", rig_plugin_state_payload(value)?)
-        }
-        HostEvent::RigPluginStateFinal(value) => {
-            ("rig-plugin-state-final", rig_plugin_state_payload(value)?)
-        }
     };
-    Ok(HostEventFrame::new(event, payload))
+    Ok(Some(HostEventFrame::new(event, payload)))
 }
 
 fn plugin_state_payload(value: &PluginStateChanged) -> Result<Value, serde_json::Error> {
-    let mut payload = serde_json::to_value(value)?;
-    replace_state_data(&mut payload, value.state_data.as_deref());
-    Ok(payload)
-}
-
-fn rig_plugin_state_payload(value: &RigPluginStateChanged) -> Result<Value, serde_json::Error> {
     let mut payload = serde_json::to_value(value)?;
     replace_state_data(&mut payload, value.state_data.as_deref());
     Ok(payload)
@@ -97,50 +78,28 @@ fn replace_state_data(payload: &mut Value, state_data: Option<&str>) {
 #[derive(Clone, Debug)]
 pub(crate) enum PluginPersistenceEvent {
     RuntimeRestarted,
-    StateChanged(PluginStateChanged),
-    StateFinal(PluginStateChanged),
-    ParameterChanged(PluginParameterChanged),
-    RigStateChanged(RigPluginStateChanged),
-    RigStateFinal(RigPluginStateChanged),
-}
-
-impl PluginPersistenceEvent {
-    pub(crate) fn is_final_state(&self) -> bool {
-        matches!(self, Self::StateFinal(_))
-    }
+    Observed(PluginStateObserved),
 }
 
 fn plugin_persistence_event(event: &HostEvent) -> Option<PluginPersistenceEvent> {
     match event {
-        HostEvent::CanonicalStateChanged(_) => None,
-        HostEvent::ProjectStateChanged(_) => None,
-        HostEvent::ProjectActivated(_) => None,
-        HostEvent::ScoreSyncStatusChanged(_) => None,
-        HostEvent::AuditionStatusChanged(_) => None,
-        HostEvent::RuntimeStartupFinished(_) => None,
-        HostEvent::RuntimeProjectionStatus(_) => None,
-        HostEvent::AudioStatus(_) => None,
-        HostEvent::AudioMeters(_) => None,
-        HostEvent::TransportStatus(_) => None,
-        HostEvent::RecordingFinalized(_) => None,
         HostEvent::RuntimeRestarted(_) => Some(PluginPersistenceEvent::RuntimeRestarted),
-        HostEvent::PluginStateChanged(value) => {
-            Some(PluginPersistenceEvent::StateChanged(value.clone()))
+        HostEvent::PluginStateObserved(value) => {
+            Some(PluginPersistenceEvent::Observed(value.clone()))
         }
-        HostEvent::PluginStateFinal(value) => {
-            Some(PluginPersistenceEvent::StateFinal(value.clone()))
-        }
-        HostEvent::PluginStateSaved(_) => None,
-        HostEvent::PluginParameterChanged(value) => {
-            Some(PluginPersistenceEvent::ParameterChanged(value.clone()))
-        }
-        HostEvent::RigStateChanged(_) => None,
-        HostEvent::RigPluginStateChanged(value) => {
-            Some(PluginPersistenceEvent::RigStateChanged(value.clone()))
-        }
-        HostEvent::RigPluginStateFinal(value) => {
-            Some(PluginPersistenceEvent::RigStateFinal(value.clone()))
-        }
+        HostEvent::CanonicalStateChanged(_)
+        | HostEvent::ProjectStateChanged(_)
+        | HostEvent::ProjectActivated(_)
+        | HostEvent::ScoreSyncStatusChanged(_)
+        | HostEvent::AuditionStatusChanged(_)
+        | HostEvent::RuntimeStartupFinished(_)
+        | HostEvent::RuntimeProjectionStatus(_)
+        | HostEvent::AudioStatus(_)
+        | HostEvent::AudioMeters(_)
+        | HostEvent::TransportStatus(_)
+        | HostEvent::RecordingFinalized(_)
+        | HostEvent::PluginStateSaved(_)
+        | HostEvent::RigStateChanged(_) => None,
     }
 }
 
@@ -368,7 +327,7 @@ impl HostEventSink for HostEventHub {
         };
         let frame = if needs_frame {
             match host_event_to_client_frame(&event) {
-                Ok(frame) => Some(Arc::new(frame)),
+                Ok(frame) => frame.map(Arc::new),
                 Err(error) => {
                     tracing::warn!(error = %error, "local Host event could not be serialized");
                     None
@@ -442,7 +401,8 @@ pub(crate) mod tests {
     use super::*;
     use riffra_core::{CreativeSession, DeviceId, EffectDevice, Vst3Plugin};
     use riffra_engine::{
-        NoopHostEventSink, RecordingPhase, RuntimeRestarted, TransportState, TransportStatus,
+        NoopHostEventSink, PluginObservationTarget, RecordingPhase, RuntimePluginState,
+        RuntimeRestarted, TransportState, TransportStatus,
     };
     use std::time::Instant;
 
@@ -554,7 +514,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn client_frames_reference_plugin_state_by_hash_while_persistence_keeps_raw_data() {
+    fn client_frames_reference_plugin_state_by_hash_while_observations_keep_raw_data() {
         let mut session = CreativeSession::new(1);
         let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
         let mut effect = EffectDevice::new(
@@ -589,14 +549,13 @@ pub(crate) mod tests {
             },
         };
         let expected_hash = client_state::state_body_hash("cHJlc2V0");
-        let expected_rig_hash = client_state::state_body_hash("cmln");
         let shell = Arc::new(RecordingHostEventSink::default());
         let hub = HostEventHub::new(shell.clone());
         let frames = hub.subscribe().unwrap();
         let persistence = hub.subscribe_plugin_persistence().unwrap();
 
         hub.emit(HostEvent::CanonicalStateChanged(canonical));
-        hub.emit(HostEvent::PluginStateChanged(PluginStateChanged {
+        hub.emit(HostEvent::PluginStateSaved(PluginStateChanged {
             project_id: "project-1".into(),
             owner: riffra_core::EffectOwner::Track {
                 id: "track:1".try_into().unwrap(),
@@ -608,12 +567,23 @@ pub(crate) mod tests {
             arrangement_revision: 0,
             source_plugin_path: Some("effect.vst3".into()),
         }));
-        hub.emit(HostEvent::RigPluginStateChanged(RigPluginStateChanged {
-            rig_id: "rig:1".into(),
-            device_id: DeviceId::new("device:2").unwrap(),
-            parameter_values: vec![0.25],
-            state_data: Some("cmln".into()),
-            revision: 1,
+        hub.emit(HostEvent::PluginStateObserved(PluginStateObserved {
+            target: PluginObservationTarget::Timeline {
+                project_id: "project-1".into(),
+                owner: riffra_core::EffectOwner::Track {
+                    id: "track:1".try_into().unwrap(),
+                },
+                device_id: DeviceId::new("device:1").unwrap(),
+            },
+            projection_revision: 2,
+            edit_token: 4,
+            state: RuntimePluginState {
+                parameter_values: vec![0.25],
+                state_data: Some("cHJlc2V0".into()),
+                program_index: None,
+                bypassed: false,
+            },
+            is_final: true,
             source_plugin_path: None,
         }));
 
@@ -625,25 +595,16 @@ pub(crate) mod tests {
             expected_hash
         );
         let plugin_frame = frames.recv().unwrap();
-        assert_eq!(plugin_frame.event, "plugin-state-changed");
+        assert_eq!(plugin_frame.event, "plugin-state-saved");
         assert!(plugin_frame.payload.get("stateData").is_none());
         assert_eq!(plugin_frame.payload["stateHash"], expected_hash);
-        let rig_frame = frames.recv().unwrap();
-        assert_eq!(rig_frame.event, "rig-plugin-state-changed");
-        assert!(rig_frame.payload.get("stateData").is_none());
-        assert_eq!(rig_frame.payload["stateHash"], expected_rig_hash);
+        assert!(try_recv(&frames).is_err());
 
         let raw = persistence.try_recv().unwrap();
         assert!(matches!(
             raw,
-            PluginPersistenceEvent::StateChanged(change)
-                if change.state_data.as_deref() == Some("cHJlc2V0")
-        ));
-        let raw_rig = persistence.try_recv().unwrap();
-        assert!(matches!(
-            raw_rig,
-            PluginPersistenceEvent::RigStateChanged(change)
-                if change.state_data.as_deref() == Some("cmln")
+            PluginPersistenceEvent::Observed(observed)
+                if observed.state.state_data.as_deref() == Some("cHJlc2V0")
         ));
 
         drop(hub);

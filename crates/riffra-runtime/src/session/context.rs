@@ -1,3 +1,5 @@
+use crate::host::HostState;
+use crate::host::observations::PluginObservations;
 use crate::session::adapter::AdapterError;
 use riffra_api::output::{ArrangementMutationResult, ArrangementProjectionOutcome};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
@@ -18,6 +20,7 @@ pub(crate) struct SessionContext<'a, D: RuntimeDriver = AudioSupervisor> {
     pub(crate) source: riffra_core::CommitSource,
     pub(crate) audio: &'a AudioSupervisor,
     pub(crate) runtime: &'a RuntimeReconciler<D>,
+    pub(crate) plugin_observations: Arc<PluginObservations>,
     pub(crate) storage: ProjectFiles,
     pub(crate) data_root: &'a Path,
     pub(crate) library_db: LibraryDb,
@@ -96,6 +99,54 @@ impl<'a, D: RuntimeDriver> SessionContext<'a, D> {
         Ok(())
     }
 
+    /// Commits one edit that invalidates the device's acknowledged native
+    /// edit token before the resulting graph is projected.
+    pub(crate) fn commit_cleared_plugin<T>(
+        &mut self,
+        owner: &riffra_core::EffectOwner,
+        device_id: &riffra_core::DeviceId,
+        edit: impl FnOnce(
+            riffra_core::application::Application<'_, ProjectFiles>,
+        ) -> Result<T, riffra_core::ApplicationError>,
+    ) -> Result<(ArrangementMutationResult, T), AdapterError> {
+        let mut owned;
+        let mutation = {
+            let writer = if let Some(writer) = self.writer.as_mut() {
+                writer
+            } else {
+                owned = self.project.write(self.source.clone());
+                self.validate_snapshot(&owned.project().core.canonical_state())?;
+                &mut owned
+            };
+            let committed = writer.commit(edit)?;
+            let revision = committed.snapshot.canonical.session.arrangement.revision;
+            self.plugin_observations
+                .sync_generation(self.audio.query().runtime_generation());
+            self.plugin_observations.clear_timeline_device(
+                owner.clone(),
+                device_id.clone(),
+                revision,
+            );
+            let value = committed.value;
+            let mutation = (self.publish)(
+                writer,
+                Committed {
+                    snapshot: committed.snapshot,
+                    value: (),
+                },
+            );
+            (mutation, value)
+        };
+        self.release_writer();
+        Ok(mutation)
+    }
+
+    pub(crate) fn reset_plugin_observations(&self) {
+        self.plugin_observations
+            .sync_generation(self.audio.query().runtime_generation());
+        self.plugin_observations.reset_timeline();
+    }
+
     /// Drops the borrowed write lock held for a mutation whose canonical
     /// commit already succeeded, so later stages (runtime waits) do not keep
     /// other canonical readers waiting.
@@ -110,15 +161,17 @@ pub(crate) fn current_session<D: RuntimeDriver>(
     Ok(context.snapshot.session.clone())
 }
 
-pub(crate) fn project_committed<D: RuntimeDriver>(
+pub(crate) fn project_committed(
     canonical: riffra_core::CanonicalState,
-    runtime: &RuntimeReconciler<D>,
-    library_db: &LibraryDb,
-    built_in_instruments: &BuiltInInstrumentCatalog,
-    quarantined_plugin_paths: &[String],
-    safe_mode: bool,
+    state: &HostState,
 ) -> ArrangementMutationResult {
-    if safe_mode {
+    let runtime = state.runtime.as_ref();
+    let plugin_observations = state.plugin_observations.as_ref();
+    let generation = state.runtime_generation();
+    let library_db = &state.library_db;
+    let built_in_instruments = state.built_in_instruments.as_ref();
+    let quarantined_plugin_paths = state.audio.query().quarantined_plugin_paths();
+    if state.safe_mode {
         return ArrangementMutationResult {
             canonical: crate::client_state::canonical_state(&canonical),
             projection: ArrangementProjectionOutcome::NotRequired,
@@ -136,8 +189,15 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
         &canonical.project_id,
         &canonical.session,
         &canonical.work,
-        quarantined_plugin_paths,
+        &quarantined_plugin_paths,
     ) {
+        Ok(mut projected) => {
+            plugin_observations.inject_timeline_tokens(&mut projected, generation);
+            Ok(projected)
+        }
+        Err(message) => Err(message),
+    };
+    let projected = match projected {
         Ok(projected) => projected,
         Err(message) => {
             runtime.fail_projection(message.clone());

@@ -44,6 +44,7 @@ pub(crate) struct HostState {
     pub(super) plugin_persistence_commands:
         Mutex<Option<std::sync::mpsc::Sender<super::persistence::PluginPersistenceCommand>>>,
     pub(super) rig: Mutex<super::rig::RigHost>,
+    pub(crate) plugin_observations: Arc<super::observations::PluginObservations>,
     pub(super) audition: Mutex<Option<super::audition::Audition>>,
     pub(super) audition_epoch: AtomicU64,
     pub(super) audition_rebuild: AtomicU64,
@@ -168,11 +169,12 @@ impl HostState {
                 .map_err(HostError::State)?,
             plugin_catalog: plugins::load(&self.data_root)
                 .map_err(|error| HostError::State(error.to_string()))?,
-            runtime_started: self.audio.startup_completed(),
-            runtime_startup_finished: self.audio.startup_finished(),
+            runtime_started: self.audio.lifecycle().startup_completed(),
+            runtime_startup_finished: self.audio.lifecycle().startup_finished(),
             runtime_projection: self.runtime.status(),
             audio_status: self
                 .audio
+                .query()
                 .status()
                 .map_err(|error| HostError::State(error.to_string()))?,
             recovered: snapshot.recovered,
@@ -243,6 +245,9 @@ mod tests {
                 shutdown_requested: AtomicBool::new(false),
                 plugin_persistence_commands: Mutex::new(None),
                 rig: Mutex::new(super::super::rig::RigHost::new(data_root)),
+                plugin_observations: Arc::new(
+                    super::super::observations::PluginObservations::default(),
+                ),
                 audition: Mutex::new(None),
                 audition_epoch: AtomicU64::new(0),
                 audition_rebuild: AtomicU64::new(0),

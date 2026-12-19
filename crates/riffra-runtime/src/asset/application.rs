@@ -79,6 +79,7 @@ pub(crate) fn preview_asset(
     }
     context
         .audio
+        .ephemeral()
         .preview_sample(
             &path,
             options.start_ms,

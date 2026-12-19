@@ -264,7 +264,7 @@ impl HostDispatcher<'_> {
             },
         )?;
         self.edited(
-            application.persist_plugin_state(
+            application.replace_plugin_state(
                 &params.owner,
                 device_id,
                 params.state.parameter_values,

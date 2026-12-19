@@ -318,6 +318,7 @@ fn track_target(
         plugin_identifier,
         parameter_values,
         state_data,
+        program_index: _,
         disabled_placeholder,
     } = plugin;
     if *disabled_placeholder {

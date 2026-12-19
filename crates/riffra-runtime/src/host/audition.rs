@@ -87,7 +87,7 @@ impl HostState {
         if self.safe_mode {
             return Err(runtime_unavailable("Safe Mode keeps auditioning offline"));
         }
-        let audio = self.audio.status().map_err(audio_error)?;
+        let audio = self.audio.query().status().map_err(audio_error)?;
         if audio.recording.active || audio.recording.processing {
             return Err(command_error(
                 "Stop recording before auditioning a revision.",
@@ -189,7 +189,7 @@ impl HostState {
                 &canonical.project_id,
                 &session,
                 &work,
-                &self.audio.quarantined_plugin_paths(),
+                &self.audio.query().quarantined_plugin_paths(),
             )
             .map(Arc::new)
             .map_err(command_error)
@@ -265,7 +265,7 @@ impl HostState {
                     &canonical.project_id,
                     &audition.session,
                     &work,
-                    &self.audio.quarantined_plugin_paths(),
+                    &self.audio.query().quarantined_plugin_paths(),
                 );
                 if self.audition_rebuild.load(Ordering::Acquire) != revision {
                     return;

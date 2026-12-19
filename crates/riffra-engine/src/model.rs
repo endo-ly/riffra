@@ -91,8 +91,7 @@ pub struct AudioMeterFrame {
 
 /// Plugin state exchanged with the live native engine in the canonical
 /// Base64 representation.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RuntimePluginState {
     pub parameter_values: Vec<f32>,
     pub state_data: Option<String>,
@@ -109,12 +108,7 @@ pub struct CapturedPluginState {
 }
 
 /// Where an observed plugin state belongs.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(
-    tag = "scope",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PluginObservationTarget {
     Timeline {
         project_id: String,
@@ -129,8 +123,7 @@ pub enum PluginObservationTarget {
 
 /// Plugin state captured from an open native plugin editor or a native
 /// program change.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PluginStateObserved {
     pub target: PluginObservationTarget,
     /// Graph revision the native engine applied when the observation occurred.
@@ -140,7 +133,6 @@ pub struct PluginStateObserved {
     pub state: RuntimePluginState,
     /// True for the settled snapshot after an editor closed or a program change.
     pub is_final: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_plugin_path: Option<String>,
 }
 

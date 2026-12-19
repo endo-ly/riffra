@@ -119,6 +119,7 @@ impl HostState {
             source: source.clone(),
             audio: &self.audio,
             runtime: self.runtime.as_ref(),
+            plugin_observations: Arc::clone(&self.plugin_observations),
             storage,
             data_root: &self.data_root,
             library_db: self.library_db.clone(),
@@ -135,9 +136,17 @@ impl HostState {
     /// Mode, a runtime that never projected this key) read the live native
     /// graph directly.
     fn wait_for_device_projection(&self, current: &CanonicalState) -> Result<(), ProtocolError> {
+        self.wait_for_projection_key(current.sequence, current.session.arrangement.revision)
+    }
+
+    fn wait_for_projection_key(
+        &self,
+        sequence: u64,
+        session_revision: u64,
+    ) -> Result<(), ProtocolError> {
         let key = riffra_core::ProjectionKey {
-            sequence: current.sequence,
-            session_revision: current.session.arrangement.revision,
+            sequence,
+            session_revision,
         };
         match self
             .runtime
@@ -416,9 +425,19 @@ impl HostState {
                     &params.new_path,
                 )
             }
-            CanonicalCommand::Undo(_) => session_adapter::undo(&mut context),
-            CanonicalCommand::Redo(_) => session_adapter::redo(&mut context),
+            CanonicalCommand::Undo(_) => {
+                self.discard_pending_plugin_observations()?;
+                context.reset_plugin_observations();
+                session_adapter::undo(&mut context)
+            }
+            CanonicalCommand::Redo(_) => {
+                self.discard_pending_plugin_observations()?;
+                context.reset_plugin_observations();
+                session_adapter::redo(&mut context)
+            }
             CanonicalCommand::HistoryRestore(params) => {
+                self.discard_pending_plugin_observations()?;
+                context.reset_plugin_observations();
                 session_adapter::restore(&mut context, params.revision)
             }
             command @ (CanonicalCommand::MixBusAdd(_)
@@ -536,7 +555,21 @@ impl HostState {
         if result.sequence <= current_sequence {
             return Ok((result.output, result.sequence));
         }
+        let committed_canonical = committed.snapshot.canonical.clone();
+        self.sync_plugin_observations();
+        let plugin_changed = self.plugin_observations.clear_changed_timeline_devices(
+            &snapshot.session,
+            &committed_canonical.session,
+            committed_canonical.session.arrangement.revision,
+        );
         let (mut mutation, ()) = self.finalize_commit(committed, PublishOptions::RUNTIME);
+        if plugin_changed {
+            context.release_writer();
+            self.wait_for_projection_key(
+                committed_canonical.sequence,
+                committed_canonical.session.arrangement.revision,
+            )?;
+        }
         match result.output {
             ControlOutput::BatchMutation(mut batch) => {
                 batch.projection = Some(mutation.projection);
@@ -587,46 +620,10 @@ impl HostState {
         self.wait_for_device_projection(current)?;
         let state = self
             .audio
+            .query()
             .get_plugin_state(owner, device_id)
             .map_err(audio_error)?;
-        plugin_state_snapshot(&self.data_root, &plugin_path, state)
-    }
-
-    /// Applies `next` to the live plugin and persists it, restoring `previous` if persisting fails.
-    fn replace_plugin_state(
-        &self,
-        context: &mut SessionContext<'_>,
-        (owner, device_id): (&riffra_core::EffectOwner, &riffra_core::DeviceId),
-        previous: RuntimePluginState,
-        next: RuntimePluginState,
-    ) -> Result<(ControlOutput, u64), ProtocolError> {
-        context
-            .reacquire_writer()
-            .map_err(|error| error.protocol_error())?;
-        self.audio
-            .set_plugin_state(owner, device_id, next)
-            .map_err(audio_error)?;
-        let persisted = match self.audio.get_plugin_state(owner, device_id) {
-            Ok(state) => state,
-            Err(error) => {
-                let _ = self.audio.set_plugin_state(owner, device_id, previous);
-                return Err(audio_error(error));
-            }
-        };
-        let commit = context.commit(|mut app| {
-            app.persist_plugin_state(
-                owner,
-                device_id,
-                persisted.parameter_values.clone(),
-                persisted.state_data.clone(),
-                persisted.bypassed,
-            )
-        });
-        if let Err(error) = commit {
-            let _ = self.audio.set_plugin_state(owner, device_id, previous);
-            return Err(error.protocol_error());
-        }
-        adapter_mutation(commit.map(|(mutation, _)| mutation))
+        plugin_state_snapshot(&self.data_root, &plugin_path, state.state)
     }
 
     fn dispatch_runtime(
@@ -647,7 +644,7 @@ impl HostState {
                 pid: self.identity().pid,
                 safe_mode: self.safe_mode,
                 data_root: self.data_root.to_string_lossy().into_owned(),
-                runtime_generation: self.audio.runtime_generation(),
+                runtime_generation: self.audio.query().runtime_generation(),
             }),
             RuntimeCommand::HostInfo(_) => ControlOutput::HostInfo(HostInfo {
                 instance_id: self.identity().instance_id.clone(),
@@ -655,7 +652,7 @@ impl HostState {
                 data_root: self.data_root.to_string_lossy().into_owned(),
                 project_name: current.session.project_name.clone(),
                 safe_mode: self.safe_mode,
-                runtime_state: self.audio.status().map_err(audio_error)?.state,
+                runtime_state: self.audio.query().status().map_err(audio_error)?.state,
             }),
             RuntimeCommand::HostBootstrap(_) => ControlOutput::HostBootstrap(Box::new(
                 self.bootstrap()
@@ -715,14 +712,7 @@ impl HostState {
                     // Nothing in flight can produce the requested key anymore;
                     // only a canonical resubmission returns the runtime to a
                     // playable graph.
-                    context::project_committed(
-                        current.clone(),
-                        self.runtime.as_ref(),
-                        &self.library_db,
-                        self.built_in_instruments.as_ref(),
-                        &self.audio.quarantined_plugin_paths(),
-                        self.safe_mode,
-                    );
+                    context::project_committed(current.clone(), self);
                 }
                 ControlOutput::Ok(())
             }
@@ -740,19 +730,26 @@ impl HostState {
                 self.ensure_transport_online()?;
                 self.runtime
                     .stop_and_seek_to_start(|| {
-                        self.audio.seek_timeline(0).map_err(RuntimeError::from)
+                        self.audio
+                            .ephemeral()
+                            .seek_timeline(0)
+                            .map_err(RuntimeError::from)
                     })
                     .map_err(runtime_error)?;
                 ControlOutput::Ok(())
             }
             RuntimeCommand::TransportSeek(params) => {
                 self.ensure_transport_online()?;
-                self.audio.seek_timeline(params.tick).map_err(audio_error)?;
+                self.audio
+                    .ephemeral()
+                    .seek_timeline(params.tick)
+                    .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
             RuntimeCommand::AutomationPreview(params) => {
                 self.ensure_transport_online()?;
                 self.audio
+                    .ephemeral()
                     .preview_automation_value(&params.target, params.value, params.preview_token)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
@@ -810,6 +807,7 @@ impl HostState {
                 // transient and leaves no canonical state behind.
                 if !self.safe_mode {
                     self.audio
+                        .ephemeral()
                         .preview_internal_effect_params(
                             &params.owner,
                             &params.device_id,
@@ -827,18 +825,21 @@ impl HostState {
                     ));
                 }
                 self.audio
+                    .ephemeral()
                     .preview_master_gain_db(params.gain_db)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
             RuntimeCommand::SendLevelPreview(params) => {
                 self.audio
+                    .ephemeral()
                     .preview_send_level(params.send_id.as_str(), params.level_db)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
             RuntimeCommand::SidechainSendLevelPreview(params) => {
                 self.audio
+                    .ephemeral()
                     .preview_send_level(params.sidechain_send_id.as_str(), params.level_db)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
@@ -859,12 +860,13 @@ impl HostState {
                     ));
                 }
                 self.audio
+                    .ephemeral()
                     .preview_channel_mix(&params.owner, params.gain_db, params.pan)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
 
-            RuntimeCommand::AudioStatus(_) => audio_status(self.audio.status())?,
+            RuntimeCommand::AudioStatus(_) => audio_status(self.audio.query().status())?,
             RuntimeCommand::AudioDiagnostics(params) => {
                 ControlOutput::AudioDiagnostics(self.audio_diagnostics(params.debug)?)
             }
@@ -876,6 +878,7 @@ impl HostState {
                 }
                 ControlOutput::AudioProbe(
                     self.audio
+                        .query()
                         .probe_devices(std::time::Duration::from_secs(10), params.refresh)
                         .map_err(command_error)?,
                 )
@@ -888,6 +891,7 @@ impl HostState {
                 }
                 ControlOutput::DeviceChannels(
                     self.audio
+                        .query()
                         .probe_device_channels(
                             &params.driver,
                             &params.input_device,
@@ -921,11 +925,13 @@ impl HostState {
                 self.ensure_external_devices_online()?;
                 ControlOutput::AudioStatus(Box::new(self.set_audio_driver(config)?))
             }
-            RuntimeCommand::EmergencyMute(params) => {
-                audio_status(self.audio.set_emergency_mute_from_user(params.muted))?
-            }
+            RuntimeCommand::EmergencyMute(params) => audio_status(
+                self.audio
+                    .lifecycle()
+                    .set_emergency_mute_from_user(params.muted),
+            )?,
             RuntimeCommand::FeedbackProtectionReset(_) => {
-                audio_status(self.audio.reset_feedback_protection())?
+                audio_status(self.audio.lifecycle().reset_feedback_protection())?
             }
             RuntimeCommand::AssetPreview(params) => {
                 if self.safe_mode {
@@ -953,7 +959,9 @@ impl HostState {
                     .map_err(command_error)?,
                 ))
             }
-            RuntimeCommand::AssetPreviewStop(_) => audio_status(self.audio.stop_preview())?,
+            RuntimeCommand::AssetPreviewStop(_) => {
+                audio_status(self.audio.ephemeral().stop_preview())?
+            }
             RuntimeCommand::InstrumentPreview(params) => {
                 if self.safe_mode {
                     return Err(runtime_unavailable("Safe Mode blocks instrument preview"));
@@ -964,14 +972,14 @@ impl HostState {
                     self.built_in_instruments.as_ref(),
                     &params.instrument_id,
                 )?;
-                audio_status(self.audio.preview_instrument(
+                audio_status(self.audio.ephemeral().preview_instrument(
                     &preview.definition_json,
                     &preview.definition_base_dir,
                     &preview.preview,
                 ))?
             }
             RuntimeCommand::InstrumentPreviewStop(_) => {
-                audio_status(self.audio.stop_instrument_preview())?
+                audio_status(self.audio.ephemeral().stop_instrument_preview())?
             }
             RuntimeCommand::PluginAuditionOpen(params) => {
                 if self.safe_mode {
@@ -982,7 +990,11 @@ impl HostState {
                     std::path::Path::new(&params.plugin_path),
                 )
                 .map_err(command_error)?;
-                audio_status(self.audio.open_plugin_audition(&path, params.window_anchor))?
+                audio_status(
+                    self.audio
+                        .ephemeral()
+                        .open_plugin_audition(&path, params.window_anchor),
+                )?
             }
 
             RuntimeCommand::RigList(_) => ControlOutput::RigState(self.rig_state()?),
@@ -1008,20 +1020,22 @@ impl HostState {
                         "Safe Mode blocks MIDI input; offline MIDI remains available",
                     ));
                 }
-                audio_status(self.audio.enable_midi_listening())?
+                audio_status(self.audio.ephemeral().enable_midi_listening())?
             }
             RuntimeCommand::MidiListeningDisable(_) => {
-                audio_status(self.audio.disable_midi_listening())?
+                audio_status(self.audio.ephemeral().disable_midi_listening())?
             }
             RuntimeCommand::MidiSend(params) => {
                 self.ensure_midi_output_online()?;
                 self.audio
+                    .ephemeral()
                     .send_track_midi(&params.track_id, &params.bytes)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
             }
             RuntimeCommand::MidiTargetSet(params) => {
                 self.audio
+                    .ephemeral()
                     .set_live_midi_target(params.track_id.as_ref())
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
@@ -1029,6 +1043,7 @@ impl HostState {
             RuntimeCommand::MidiPanic(params) => {
                 self.ensure_midi_output_online()?;
                 self.audio
+                    .ephemeral()
                     .panic_track_midi(&params.track_id)
                     .map_err(audio_error)?;
                 ControlOutput::Ok(())
@@ -1088,6 +1103,7 @@ impl HostState {
                         self.wait_for_device_projection(current)?;
                         ControlOutput::DeviceInspection(
                             self.audio
+                                .query()
                                 .inspect_device(&params.owner, &params.device_id)
                                 .map_err(audio_error)?,
                         )
@@ -1102,6 +1118,7 @@ impl HostState {
                         self.wait_for_device_projection(current)?;
                         ControlOutput::DeviceParameters(
                             self.audio
+                                .query()
                                 .list_device_parameters(&params.owner, &params.device_id)
                                 .map_err(audio_error)?,
                         )
@@ -1117,6 +1134,7 @@ impl HostState {
                         ensure_live_device(current, &params.owner, &params.device_id)?;
                         self.wait_for_device_projection(current)?;
                         self.audio
+                            .query()
                             .list_device_parameters(&params.owner, &params.device_id)
                             .map_err(audio_error)?
                     }
@@ -1151,6 +1169,7 @@ impl HostState {
                         ensure_live_device(current, &params.owner, &params.device_id)?;
                         self.wait_for_device_projection(current)?;
                         self.audio
+                            .query()
                             .device_parameter_display_value(
                                 &params.owner,
                                 &params.device_id,
@@ -1167,6 +1186,7 @@ impl HostState {
                 self.wait_for_device_projection(current)?;
                 let presets = self
                     .audio
+                    .query()
                     .list_plugin_programs(&params.owner, &params.device_id)
                     .map_err(audio_error)?
                     .presets;
@@ -1182,6 +1202,7 @@ impl HostState {
                 self.wait_for_device_projection(current)?;
                 let programs = self
                     .audio
+                    .query()
                     .list_plugin_programs(&params.owner, &params.device_id)
                     .map_err(audio_error)?;
                 let current_index = programs.current_index.ok_or_else(|| {
@@ -1202,11 +1223,11 @@ impl HostState {
                         "exactly one of preset or presetIndex is required",
                     ));
                 }
-                let plugin_path =
-                    canonical_plugin_device(current, &params.owner, &params.device_id)?;
+                ensure_live_device(current, &params.owner, &params.device_id)?;
                 self.wait_for_device_projection(current)?;
                 let programs = self
                     .audio
+                    .query()
                     .list_plugin_programs(&params.owner, &params.device_id)
                     .map_err(audio_error)?;
                 let program_index = resolve_plugin_preset(
@@ -1214,53 +1235,64 @@ impl HostState {
                     params.preset.as_deref(),
                     params.preset_index,
                 )?;
-                let previous_program = programs.current_index;
-                let previous_state = self
-                    .audio
-                    .get_plugin_state(&params.owner, &params.device_id)
-                    .map_err(audio_error)?;
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
-                let rollback = || {
-                    if let Some(previous_program) = previous_program {
-                        let _ = self.audio.set_plugin_program(
-                            &params.owner,
-                            &params.device_id,
-                            previous_program,
-                        );
-                    }
-                    let _ = self.audio.set_plugin_state(
-                        &params.owner,
-                        &params.device_id,
-                        previous_state.clone(),
-                    );
-                };
-                let state = self
+                let (mutation, _) = context
+                    .commit_cleared_plugin(&params.owner, &params.device_id, |mut app| {
+                        app.set_plugin_program(&params.owner, &params.device_id, program_index)
+                    })
+                    .map_err(|error| error.protocol_error())?;
+                let program_head = mutation.canonical.history.head.number;
+                let program_sequence = mutation.canonical.sequence;
+                let program_revision = mutation.canonical.session.arrangement.revision;
+                drop(context);
+                self.wait_for_projection_key(program_sequence, program_revision)?;
+                let captured = self
                     .audio
-                    .set_plugin_program(&params.owner, &params.device_id, program_index)
+                    .query()
+                    .get_plugin_state(&params.owner, &params.device_id)
                     .map_err(audio_error)?;
-                let state_snapshot =
-                    match plugin_state_snapshot(&self.data_root, &plugin_path, state) {
-                        Ok(snapshot) => snapshot,
-                        Err(error) => {
-                            rollback();
-                            return Err(error);
-                        }
-                    };
-                let commit = context.commit(|mut app| {
-                    app.persist_plugin_state(
-                        &params.owner,
-                        &params.device_id,
-                        state_snapshot.parameter_values.clone(),
-                        state_snapshot.state_data.clone(),
-                        false,
-                    )
-                });
-                if let Err(error) = commit {
-                    rollback();
-                    return Err(error.protocol_error());
-                }
-                return adapter_mutation(commit.map(|(mutation, _)| mutation));
+                let (converged, converged_sequence, converged_revision) = {
+                    let mut writer = self.project.write(source.clone());
+                    let current_canonical = writer.project().core.canonical_state();
+                    let committed = if current_canonical.project_id == current.project_id
+                        && current_canonical.history.head.number == program_head
+                    {
+                        writer.commit_as(source.clone(), |mut app| {
+                            app.converge_plugin_state(
+                                &params.owner,
+                                &params.device_id,
+                                captured.state.parameter_values.clone(),
+                                captured.state.state_data.clone(),
+                            )
+                        })
+                    } else {
+                        writer.commit_as(source.clone(), |mut app| {
+                            app.apply_plugin_observation(
+                                &params.owner,
+                                &params.device_id,
+                                captured.state.parameter_values.clone(),
+                                captured.state.state_data.clone(),
+                                Some(program_index),
+                            )
+                        })
+                    }
+                    .map_err(|error| command_error(error.to_string()))?;
+                    self.plugin_observations
+                        .sync_generation(self.audio.query().runtime_generation());
+                    self.plugin_observations.record_timeline_token(
+                        params.owner.clone(),
+                        params.device_id.clone(),
+                        captured.edit_token,
+                    );
+                    let mutation = self.finalize_commit(committed, PublishOptions::RUNTIME).0;
+                    let sequence = mutation.canonical.sequence;
+                    let revision = mutation.canonical.session.arrangement.revision;
+                    drop(writer);
+                    (mutation, sequence, revision)
+                };
+                self.wait_for_projection_key(converged_sequence, converged_revision)?;
+                return Ok(mutation_output(converged));
             }
             RuntimeCommand::PluginStateGet(params) => {
                 let state = self.live_plugin_state(current, &params.owner, &params.device_id)?;
@@ -1274,19 +1306,31 @@ impl HostState {
                         .map_err(command_error)?;
                 riffra_catalog::plugins::validate_plugin_state(&params.state, &plugin)
                     .map_err(crate::protocol::plugin_state_error)?;
-                self.wait_for_device_projection(current)?;
-                let previous_state = self
-                    .audio
-                    .get_plugin_state(&params.owner, &params.device_id)
-                    .map_err(audio_error)?;
+                let bypassed = current
+                    .session
+                    .arrangement
+                    .device(&params.owner, &params.device_id)
+                    .map_err(|error| command_error(error.to_string()))?
+                    .bypassed();
+                let next = plugin_state_value(&params.state);
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
-                return self.replace_plugin_state(
-                    &mut context,
-                    (&params.owner, &params.device_id),
-                    previous_state,
-                    plugin_state_value(&params.state),
-                );
+                let (mutation, _) = context
+                    .commit_cleared_plugin(&params.owner, &params.device_id, |mut app| {
+                        app.replace_plugin_state(
+                            &params.owner,
+                            &params.device_id,
+                            next.parameter_values,
+                            next.state_data,
+                            bypassed,
+                        )
+                    })
+                    .map_err(|error| error.protocol_error())?;
+                let sequence = mutation.canonical.sequence;
+                let revision = mutation.canonical.session.arrangement.revision;
+                drop(context);
+                self.wait_for_projection_key(sequence, revision)?;
+                return Ok(mutation_output(mutation));
             }
             RuntimeCommand::PluginStateInspect(params) => {
                 let state = self.live_plugin_state(current, &params.owner, &params.device_id)?;
@@ -1307,24 +1351,39 @@ impl HostState {
                 )
             }
             RuntimeCommand::PluginStatePatch(params) => {
-                let mut state =
-                    self.live_plugin_state(current, &params.owner, &params.device_id)?;
-                let previous_state = plugin_state_value(&state);
-                state.parameter_values.clear();
-                state.state_data = Some(
-                    state_document::patch(state.state_data.as_deref(), &params.operations)
+                canonical_plugin_device(current, &params.owner, &params.device_id)?;
+                let device = current
+                    .session
+                    .arrangement
+                    .device(&params.owner, &params.device_id)
+                    .map_err(|error| command_error(error.to_string()))?;
+                let bypassed = device.bypassed();
+                let plugin = device.plugin().ok_or_else(|| {
+                    command_error("built-in instruments do not expose VST3 plugin controls")
+                })?;
+                let state_data = Some(
+                    state_document::patch(plugin.state_data.as_deref(), &params.operations)
                         .map_err(crate::protocol::plugin_state_document_error)?,
                 );
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
-                return self.replace_plugin_state(
-                    &mut context,
-                    (&params.owner, &params.device_id),
-                    previous_state,
-                    plugin_state_value(&state),
-                );
+                let (mutation, _) = context
+                    .commit_cleared_plugin(&params.owner, &params.device_id, |mut app| {
+                        app.replace_plugin_state(
+                            &params.owner,
+                            &params.device_id,
+                            Vec::new(),
+                            state_data,
+                            bypassed,
+                        )
+                    })
+                    .map_err(|error| error.protocol_error())?;
+                let sequence = mutation.canonical.sequence;
+                let revision = mutation.canonical.session.arrangement.revision;
+                drop(context);
+                self.wait_for_projection_key(sequence, revision)?;
+                return Ok(mutation_output(mutation));
             }
-
             RuntimeCommand::MissingList(_) => ControlOutput::Missing(
                 missing::collect_missing(&self.library_db, &current.session)
                     .map_err(command_error)?,
@@ -1357,10 +1416,11 @@ impl HostState {
             }
             RuntimeCommand::RecordStatus(_) => {
                 let status = if self.safe_mode {
-                    self.audio.status().map_err(audio_error)?
+                    self.audio.query().status().map_err(audio_error)?
                 } else {
                     self.recording_context()?
                         .audio
+                        .query()
                         .refresh_status()
                         .map_err(audio_error)?
                 };
@@ -1676,7 +1736,6 @@ impl HostState {
                 .project_files(&snapshot.canonical.project_id)
                 .map_err(|error| command_error(error.to_string()))?,
             data_root: self.data_root.clone(),
-            built_in_instruments: Arc::clone(&self.built_in_instruments),
             events: Arc::clone(&self.events),
             jobs: self.jobs.clone(),
             safe_mode: self.safe_mode,
@@ -2011,14 +2070,7 @@ impl HostState {
             // canonical intent, so ending the audition afterwards projects the
             // new revision once, and a work state commit never interrupts the
             // audition.
-            context::project_committed(
-                canonical,
-                self.runtime.as_ref(),
-                &self.library_db,
-                self.built_in_instruments.as_ref(),
-                &self.audio.quarantined_plugin_paths(),
-                self.safe_mode,
-            )
+            context::project_committed(canonical, self)
         } else {
             ArrangementMutationResult {
                 canonical: crate::client_state::canonical_state(&canonical),
@@ -2317,6 +2369,7 @@ fn plugin_state_value(state: &PluginStateSnapshot) -> RuntimePluginState {
     RuntimePluginState {
         state_data: state.state_data.clone(),
         parameter_values: state.parameter_values.clone(),
+        program_index: None,
         bypassed: false,
     }
 }

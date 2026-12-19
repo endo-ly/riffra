@@ -440,6 +440,38 @@ impl AppCore {
         Ok(session)
     }
 
+    /// Replaces the content of the current head revision without adding a
+    /// history entry. Used for state that settles after a native operation
+    /// whose revision is already the undo checkpoint.
+    pub(crate) fn amend_head<S: ProjectStorage + ?Sized>(
+        &mut self,
+        storage: &S,
+        edit: impl FnOnce(&mut CreativeSession, &mut WorkState) -> Result<(), ApplicationError>,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
+        let mut session = (*self.snapshot.session).clone();
+        let mut work = (*self.snapshot.work).clone();
+        edit(&mut session, &mut work)?;
+        let (mut candidate, work) = validate_pair(session, work)?;
+        if self.is_unchanged(&mut candidate) {
+            return Ok(Arc::clone(&self.snapshot.session));
+        }
+        storage
+            .check_new_references(&self.snapshot.session, &candidate)
+            .map_err(application_error_from_port)?;
+        let meta = self.history.index().head().clone();
+        let session = Arc::new(candidate);
+        storage
+            .write_revision(&meta, &session)
+            .map_err(application_error_from_port)?;
+        storage
+            .write_history(self.history.index())
+            .map_err(application_error_from_port)?;
+        self.history
+            .adopt(self.history.index().clone(), Arc::clone(&session));
+        self.exchange(session, work);
+        Ok(Arc::clone(&self.snapshot.session))
+    }
+
     /// Stores `candidate`, which differs from the head, as a new revision in
     /// the order the storage format requires: revision, work state, history.
     fn push_revision<S: ProjectStorage + ?Sized>(

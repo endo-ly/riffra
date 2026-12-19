@@ -162,7 +162,7 @@ impl AudioSupervisor {
     }
 
     /// Plugin paths excluded from every live execution projection.
-    pub fn quarantined_plugin_paths(&self) -> Vec<String> {
+    pub(crate) fn quarantined_plugin_paths(&self) -> Vec<String> {
         self.quarantine
             .lock()
             .map(|quarantine| quarantine.plugin_paths())

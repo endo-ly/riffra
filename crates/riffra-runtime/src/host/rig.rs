@@ -5,6 +5,7 @@
 //! switches.
 
 use super::control::{audio_error, command_error};
+use super::observations::PluginObservations;
 use super::*;
 use riffra_api::ControlOutput;
 use riffra_api::output::RigState;
@@ -13,6 +14,7 @@ use riffra_api::params::{
     RigEffectAddParams, RigEffectReorderParams, RigUpdateParams,
 };
 use riffra_core::{Rig, RigPatch};
+use riffra_engine::audio::RigProjectionDriver;
 use riffra_engine::execution::{RigProjection, project_rig};
 use riffra_host::RigStore;
 use std::path::Path;
@@ -79,59 +81,75 @@ impl RigHost {
     /// part of it: the Host owns bypass and sends it with every projection.
     pub(super) fn apply_plugin_change(
         &self,
-        change: &riffra_engine::RigPluginStateChanged,
-        final_capture: bool,
+        observed: &riffra_engine::PluginStateObserved,
+        observations: &PluginObservations,
+        generation: u64,
     ) -> Result<(), String> {
-        let active_matches = self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.id == change.rig_id && active.revision == change.revision);
+        let riffra_engine::PluginObservationTarget::Rig { rig_id, device_id } = &observed.target
+        else {
+            return Ok(());
+        };
+        let active_matches = self.active.as_ref().is_some_and(|active| {
+            active.id == *rig_id && active.revision == observed.projection_revision
+        });
         // The closing snapshot is written before the sidecar acknowledges the
         // stop, but persistence may run after the Host cleared the active rig.
-        let stopped_final =
-            final_capture && self.active.is_none() && self.revision == change.revision;
+        let stopped_final = observed.is_final
+            && self.active.is_none()
+            && self.revision == observed.projection_revision;
         if !active_matches && !stopped_final {
             return Ok(());
         }
-        let mut rig = match self.store.load(&change.rig_id) {
+        let mut rig = match self.store.load(rig_id) {
             Ok(rig) => rig,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(format!("rig could not be loaded: {error}")),
         };
-        let Some(device) = rig
-            .effects
-            .iter()
-            .find(|device| device.id == change.device_id)
-        else {
+        let Some(device) = rig.effects.iter().find(|device| device.id == *device_id) else {
             return Ok(());
         };
         let Some(plugin) = device.as_vst3() else {
             return Ok(());
         };
-        if change
+        if observed
             .source_plugin_path
             .as_deref()
             .is_some_and(|path| !path.is_empty() && path != plugin.path)
         {
-            tracing::debug!(rig_id = %change.rig_id, device_id = %change.device_id,
+            tracing::debug!(rig_id = %rig_id, device_id = %device_id,
                 "discarding rig plugin state captured for another plugin");
             return Ok(());
         }
         let canonical_state_data = plugin.state_data.as_deref().filter(|v| !v.is_empty());
-        let runtime_state_data = change.state_data.as_deref().filter(|v| !v.is_empty());
-        let bypassed = device.bypassed;
-        if plugin.parameter_values == change.parameter_values
+        let runtime_state_data = observed
+            .state
+            .state_data
+            .as_deref()
+            .filter(|v| !v.is_empty());
+        let same_state = plugin.parameter_values == observed.state.parameter_values
             && canonical_state_data == runtime_state_data
-        {
-            return Ok(());
+            && plugin.program_index == observed.state.program_index;
+        if !same_state {
+            let bypassed = device.bypassed;
+            rig.apply_plugin_state(
+                device_id,
+                observed.state.parameter_values.clone(),
+                observed.state.state_data.clone(),
+                bypassed,
+            )?;
+            if let Some(effect) = rig
+                .effects
+                .iter_mut()
+                .find(|effect| effect.id == *device_id)
+                && let Some(plugin) = effect.as_vst3_mut()
+            {
+                plugin.program_index = observed.state.program_index;
+            }
+            save_rig(&self.store, &rig).map_err(|error| error.message)?;
         }
-        rig.apply_plugin_state(
-            &change.device_id,
-            change.parameter_values.clone(),
-            change.state_data.clone(),
-            bypassed,
-        )?;
-        save_rig(&self.store, &rig).map_err(|error| error.message)
+        observations.sync_generation(generation);
+        observations.record_rig_token(rig_id, device_id.clone(), observed.edit_token);
+        Ok(())
     }
 }
 
@@ -214,6 +232,8 @@ impl HostState {
                 command_error(format!("rig plugin state could not be prepared: {error}"))
             })?;
         }
+        self.plugin_observations
+            .inject_rig_tokens(&mut projection, self.runtime_generation());
         self.audio.open_rig(&projection).map_err(audio_error)?;
         host.revision = revision;
         host.active = Some(ActiveRig {
@@ -227,6 +247,7 @@ impl HostState {
     /// Closes the rig editor and stores its closing snapshot.
     fn settle_rig_editor(&self, host: &mut RigHost) -> Result<(), ProtocolError> {
         self.audio
+            .ephemeral()
             .close_rig_editor(RIG_EDITOR_CLOSE_TIMEOUT)
             .map_err(audio_error)?;
         self.take_pending_rig_changes(host)
@@ -236,12 +257,15 @@ impl HostState {
     /// holds the lock across its audio transition.
     pub(super) fn try_apply_rig_plugin_change(
         &self,
-        change: &riffra_engine::RigPluginStateChanged,
-        final_capture: bool,
+        observed: &riffra_engine::PluginStateObserved,
     ) -> Result<(), RigChangeError> {
         match self.rig.try_lock() {
             Ok(host) => host
-                .apply_plugin_change(change, final_capture)
+                .apply_plugin_change(
+                    observed,
+                    self.plugin_observations.as_ref(),
+                    self.runtime_generation(),
+                )
                 .map_err(RigChangeError::Failed),
             Err(std::sync::TryLockError::WouldBlock) => Err(RigChangeError::Busy),
             Err(std::sync::TryLockError::Poisoned(_)) => {
@@ -326,6 +350,7 @@ impl HostState {
         params: riffra_api::params::RigIdParams,
     ) -> Result<ControlOutput, ProtocolError> {
         let mut host = self.lock_rig()?;
+        self.plugin_observations.clear_rig(&params.rig_id);
         if host
             .active
             .as_ref()
@@ -412,6 +437,8 @@ impl HostState {
         &self,
         params: RigDeviceParams,
     ) -> Result<ControlOutput, ProtocolError> {
+        self.plugin_observations
+            .clear_rig_device(&params.rig_id, &params.device_id);
         self.edit_rig(&params.rig_id, |rig| {
             rig.remove_effect(&params.device_id)
                 .map_err(invalid_rig_request)
@@ -422,6 +449,7 @@ impl HostState {
         &self,
         params: RigEffectReorderParams,
     ) -> Result<ControlOutput, ProtocolError> {
+        self.plugin_observations.clear_rig(&params.rig_id);
         self.edit_rig(&params.rig_id, |rig| {
             rig.reorder_effects(&params.device_ids)
                 .map_err(invalid_rig_request)
@@ -432,6 +460,8 @@ impl HostState {
         &self,
         params: RigDeviceBypassParams,
     ) -> Result<ControlOutput, ProtocolError> {
+        self.plugin_observations
+            .clear_rig_device(&params.rig_id, &params.device_id);
         self.edit_rig(&params.rig_id, |rig| {
             rig.set_effect_bypassed(&params.device_id, params.bypassed)
                 .map_err(invalid_rig_request)
@@ -497,8 +527,10 @@ impl HostState {
 
     pub(super) fn stop_rig(&self) -> Result<ControlOutput, ProtocolError> {
         let mut host = self.lock_rig()?;
-        if host.active.is_some() {
+        if let Some(active) = &host.active {
+            let rig_id = active.id.clone();
             self.audio.close_rig().map_err(audio_error)?;
+            self.plugin_observations.clear_rig(&rig_id);
             host.active = None;
         }
         let state = host.state()?;
@@ -537,6 +569,7 @@ impl HostState {
             return Err(invalid_rig_request("a bypassed rig effect has no editor"));
         }
         self.audio
+            .ephemeral()
             .open_rig_editor(&params.device_id, params.window_anchor)
             .map_err(audio_error)?;
         Ok(ControlOutput::Ok(()))
@@ -761,6 +794,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn rig_observation(
+        rig_id: &str,
+        device_id: &riffra_core::DeviceId,
+        parameter_values: Vec<f32>,
+        state_data: Option<String>,
+        projection_revision: u64,
+        edit_token: u64,
+        is_final: bool,
+    ) -> riffra_engine::PluginStateObserved {
+        riffra_engine::PluginStateObserved {
+            target: riffra_engine::PluginObservationTarget::Rig {
+                rig_id: rig_id.to_owned(),
+                device_id: device_id.clone(),
+            },
+            projection_revision,
+            edit_token,
+            state: riffra_engine::RuntimePluginState {
+                parameter_values,
+                state_data,
+                program_index: None,
+                bypassed: false,
+            },
+            is_final,
+            source_plugin_path: None,
+        }
+    }
+
     #[test]
     fn editor_state_is_saved_only_for_the_playing_projection_revision() {
         // Arrange
@@ -789,46 +849,40 @@ mod tests {
 
         // Act
         state
-            .try_apply_rig_plugin_change(
-                &riffra_engine::RigPluginStateChanged {
-                    rig_id: rig_id.clone(),
-                    device_id: device_id.clone(),
-                    parameter_values: vec![0.25],
-                    state_data: Some("state".into()),
-                    revision,
-                    source_plugin_path: None,
-                },
+            .try_apply_rig_plugin_change(&rig_observation(
+                &rig_id,
+                &device_id,
+                vec![0.25],
+                Some("state".into()),
+                revision,
+                1,
                 false,
-            )
+            ))
             .unwrap();
         state
-            .try_apply_rig_plugin_change(
-                &riffra_engine::RigPluginStateChanged {
-                    rig_id: rig_id.clone(),
-                    device_id: device_id.clone(),
-                    parameter_values: vec![0.75],
-                    state_data: None,
-                    revision: 9,
-                    source_plugin_path: None,
-                },
+            .try_apply_rig_plugin_change(&rig_observation(
+                &rig_id,
+                &device_id,
+                vec![0.75],
+                None,
+                9,
+                2,
                 false,
-            )
+            ))
             .unwrap();
         // The closing snapshot may reach persistence after the Host cleared
         // the active rig; it still belongs to the last projection revision.
         state.rig.lock().unwrap().active = None;
         state
-            .try_apply_rig_plugin_change(
-                &riffra_engine::RigPluginStateChanged {
-                    rig_id,
-                    device_id: device_id.clone(),
-                    parameter_values: vec![0.5],
-                    state_data: None,
-                    revision,
-                    source_plugin_path: None,
-                },
+            .try_apply_rig_plugin_change(&rig_observation(
+                &rig_id,
+                &device_id.clone(),
+                vec![0.5],
+                None,
+                revision,
+                3,
                 true,
-            )
+            ))
             .unwrap();
 
         // Assert

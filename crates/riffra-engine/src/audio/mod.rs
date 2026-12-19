@@ -15,6 +15,7 @@ mod command_bus;
 mod commands;
 mod crash;
 mod error;
+mod facades;
 mod lifecycle;
 mod probe;
 mod protocol;
@@ -29,9 +30,10 @@ pub use crash::crash_breadcrumb_path;
 use crash::{RuntimeQuarantine, SidecarRestartBreaker};
 pub use error::NativeErrorDescriptor;
 pub use error::{NativeAudioError, NativeAudioResult};
+pub use facades::{AudioLifecycle, AudioQuery, EphemeralAudioControl, RigProjectionDriver};
 use probe::ProbeCoordinator;
-pub use recovery::AudioDeviceReopenOutcome;
 use recovery::RecoveryState;
+pub use recovery::{AudioDeviceReopenOutcome, RuntimeRestartHandler};
 use sidecar_process::SidecarProcess;
 
 pub(crate) const SIDECAR_READY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -86,7 +88,7 @@ pub struct AudioSupervisor {
 
 impl AudioSupervisor {
     /// Returns the latest native audio status snapshot.
-    pub fn status(&self) -> NativeAudioResult<AudioStatus> {
+    pub(crate) fn status(&self) -> NativeAudioResult<AudioStatus> {
         let mut status = self
             .status
             .lock()
@@ -99,11 +101,11 @@ impl AudioSupervisor {
     }
 
     /// Returns the current native process generation.
-    pub fn runtime_generation(&self) -> u64 {
+    pub(crate) fn runtime_generation(&self) -> u64 {
         self.process.current_generation()
     }
 
-    pub fn mark_startup_completed(&self, generation: u64) -> bool {
+    pub(crate) fn mark_startup_completed(&self, generation: u64) -> bool {
         let Ok(_transition) = self.startup_transition_gate.lock() else {
             return false;
         };
@@ -116,7 +118,7 @@ impl AudioSupervisor {
         true
     }
 
-    pub fn mark_startup_failed(&self) {
+    pub(crate) fn mark_startup_failed(&self) {
         let Ok(_transition) = self.startup_transition_gate.lock() else {
             return;
         };
@@ -124,7 +126,7 @@ impl AudioSupervisor {
             .store(StartupState::Failed as u8, Ordering::Release);
     }
 
-    pub fn mark_startup_pending(&self) {
+    pub(crate) fn mark_startup_pending(&self) {
         let Ok(_transition) = self.startup_transition_gate.lock() else {
             return;
         };
@@ -132,29 +134,29 @@ impl AudioSupervisor {
             .store(StartupState::Pending as u8, Ordering::Release);
     }
 
-    pub fn startup_completed(&self) -> bool {
+    pub(crate) fn startup_completed(&self) -> bool {
         let Ok(_transition) = self.startup_transition_gate.lock() else {
             return false;
         };
         self.startup_state() == StartupState::Completed
     }
 
-    pub fn startup_finished(&self) -> bool {
+    pub(crate) fn startup_finished(&self) -> bool {
         let Ok(_transition) = self.startup_transition_gate.lock() else {
             return false;
         };
         self.startup_state() != StartupState::Pending
     }
 
-    pub fn startup_state(&self) -> StartupState {
+    pub(crate) fn startup_state(&self) -> StartupState {
         StartupState::from_raw(self.startup_state.load(Ordering::Acquire))
     }
 
-    pub fn audio_environment_revision(&self) -> u64 {
+    pub(crate) fn audio_environment_revision(&self) -> u64 {
         self.audio_environment_revision.load(Ordering::Acquire)
     }
 
-    pub fn advance_audio_environment(&self) -> u64 {
+    pub(crate) fn advance_audio_environment(&self) -> u64 {
         let revision = self
             .audio_environment_revision
             .fetch_add(1, Ordering::AcqRel)
@@ -165,7 +167,7 @@ impl AudioSupervisor {
         revision
     }
 
-    pub fn record_projection_duration(&self, duration_ms: u64) {
+    pub(crate) fn record_projection_duration(&self, duration_ms: u64) {
         self.projection_duration_ms
             .store(duration_ms, Ordering::Release);
         if let Ok(mut status) = self.status.lock() {
@@ -173,7 +175,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub fn overlay_diagnostics(&self, status: &mut AudioStatus) {
+    pub(crate) fn overlay_diagnostics(&self, status: &mut AudioStatus) {
         status.diagnostics.audio_environment_revision = self.audio_environment_revision();
         status.diagnostics.projection_duration_ms =
             self.projection_duration_ms.load(Ordering::Acquire);
@@ -219,7 +221,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub fn wait_for_recording_completion(&self, directory: &Path) -> NativeAudioResult<()> {
+    pub(crate) fn wait_for_recording_completion(&self, directory: &Path) -> NativeAudioResult<()> {
         let expected_directory = directory.to_string_lossy();
         let (completion_lock, completion_ready) = &*self.recording_completion;
         let mut completion =
@@ -248,7 +250,7 @@ impl AudioSupervisor {
         }
     }
 
-    pub fn begin_recording_finalization(&self, directory: &Path) -> NativeAudioResult<()> {
+    pub(crate) fn begin_recording_finalization(&self, directory: &Path) -> NativeAudioResult<()> {
         let mut pending = self.recording_finalization_pending.lock().map_err(|_| {
             NativeAudioError::LockPoisoned {
                 resource: "Recording finalization",
@@ -263,7 +265,7 @@ impl AudioSupervisor {
         Ok(())
     }
 
-    pub fn finish_recording_finalization(&self) {
+    pub(crate) fn finish_recording_finalization(&self) {
         if let Ok(mut pending) = self.recording_finalization_pending.lock() {
             *pending = None;
         }

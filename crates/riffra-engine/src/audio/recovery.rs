@@ -50,7 +50,7 @@ impl RecoveryState {
 impl AudioSupervisor {
     /// Installs the Host-owned Runtime restoration callback used after a
     /// completed sidecar replacement.
-    pub fn set_runtime_restart_handler(
+    pub(crate) fn set_runtime_restart_handler(
         &self,
         handler: RuntimeRestartHandler,
     ) -> NativeAudioResult<()> {
@@ -124,7 +124,10 @@ impl AudioSupervisor {
         Ok(())
     }
 
-    pub fn set_restart_preferences(&self, preferences: AudioPreferences) -> NativeAudioResult<()> {
+    pub(crate) fn set_restart_preferences(
+        &self,
+        preferences: AudioPreferences,
+    ) -> NativeAudioResult<()> {
         *self.recovery.restart_preferences.lock().map_err(|_| {
             NativeAudioError::LockPoisoned {
                 resource: "Audio preference",
