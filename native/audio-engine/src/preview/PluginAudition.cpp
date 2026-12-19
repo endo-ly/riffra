@@ -15,7 +15,7 @@ PluginAudition::Use::Use(PluginAudition& owner) noexcept : audition(owner) {
 
 PluginAudition::Use::~Use() { audition.users.fetch_sub(1, std::memory_order_seq_cst); }
 
-void PluginAudition::install(std::shared_ptr<PluginRack> rack, const double sampleRate,
+void PluginAudition::install(std::shared_ptr<LivePluginRack> rack, const double sampleRate,
                              const int blockSize) {
     jassert(owned == nullptr);
     auto next = std::make_unique<Installed>();
@@ -28,7 +28,7 @@ void PluginAudition::install(std::shared_ptr<PluginRack> rack, const double samp
     active.store(owned.get(), std::memory_order_seq_cst);
 }
 
-std::shared_ptr<PluginRack> PluginAudition::uninstall() noexcept {
+std::shared_ptr<LivePluginRack> PluginAudition::uninstall() noexcept {
     if (owned == nullptr) return nullptr;
     owned->rack->allNotesOff();
     owned->stopping.store(true, std::memory_order_release);
@@ -45,7 +45,7 @@ std::shared_ptr<PluginRack> PluginAudition::uninstall() noexcept {
     return removed->rack;
 }
 
-PluginRack* PluginAudition::installed() const noexcept {
+LivePluginRack* PluginAudition::installed() const noexcept {
     return owned != nullptr ? owned->rack.get() : nullptr;
 }
 

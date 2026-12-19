@@ -1,10 +1,13 @@
 #include "PluginChain.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <variant>
 
+#include "BuildingPluginRack.h"
+#include "PluginRackHelpers.h"
 #include "effects/InternalEffectRuntime.h"
 
 namespace riffra {
@@ -85,16 +88,20 @@ const float* const* PluginChainAlignment::delayedDeviceInput(const std::size_t d
     return delayedInputBuffer.getArrayOfReadPointers();
 }
 
-std::shared_ptr<Vst3EffectRuntime> PluginChain::adoptablePlugin(const Reuse& reuse,
-                                                                const Vst3EffectSpec& spec) {
-    if (reuse.previous == nullptr) return nullptr;
+std::shared_ptr<LivePluginRack> PluginChain::reusablePlugin(const Reuse& reuse,
+                                                            const Vst3EffectSpec& spec,
+                                                            const double sampleRate,
+                                                            const int blockSize) {
+    if (reuse.previous == nullptr || reuse.previous->preparedSampleRate != sampleRate ||
+        reuse.previous->preparedBlockSize != blockSize)
+        return nullptr;
     for (const auto& device : reuse.previous->devices) {
         const auto* previous = std::get_if<Vst3EffectSpec>(&device.spec);
         if (previous == nullptr || previous->id != spec.id) continue;
         if (previous->path != spec.path || previous->pluginIdentifier != spec.pluginIdentifier)
             return nullptr;
-        if (reuse.matchPersistedState && !(previous->state == spec.state)) return nullptr;
-        return std::dynamic_pointer_cast<Vst3EffectRuntime>(device.effect);
+        auto runtime = std::dynamic_pointer_cast<Vst3EffectRuntime>(device.effect);
+        return runtime != nullptr ? runtime->sharedRack() : nullptr;
     }
     return nullptr;
 }
@@ -163,31 +170,51 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
             const PluginLoadObserver report = [&](LoadPhase phase) {
                 if (observer) observer(id, path, phase);
             };
-            std::shared_ptr<Vst3EffectRuntime> runtime = adoptablePlugin(reuse, *plugin);
+            std::shared_ptr<Vst3EffectRuntime> runtime;
+            auto existing = reusablePlugin(reuse, *plugin, sampleRate, blockSize);
+            if (existing != nullptr) {
+                const auto branch = classifyPluginReuse(*existing, plugin->state);
+                if (branch != PluginReuseBranch::rebuild) {
+                    if (reuse.applyPendingProjection) {
+                        applyPluginReuse(*existing, plugin->state, branch);
+                    } else {
+                        device.pendingBranch = branch;
+                        device.pendingPluginState = plugin->state;
+                    }
+                    runtime = std::make_shared<Vst3EffectRuntime>(std::move(existing), id);
+                }
+            }
             if (runtime == nullptr) {
-                std::shared_ptr<PluginRack> rack;
+                std::shared_ptr<LivePluginRack> rack;
                 juce::String failure;
                 auto stepCancelled = false;
                 runPluginStep(pluginSteps, [&] {
-                    auto loaded = std::make_shared<PluginRack>();
-                    if (const auto loadError =
-                            loaded->load(path, id, sampleRate, blockSize, mode, sidechain,
-                                         plugin->pluginIdentifier, report)) {
-                        failure = runtimeRole + " device " + id + " failed at " + loadError->scope +
-                                  ": " + loadError->message;
+                    PluginLoadRequest request;
+                    request.path = path;
+                    request.deviceId = id;
+                    request.pluginIdentifier = plugin->pluginIdentifier;
+                    request.mode = mode;
+                    request.sidechainInput = sidechain;
+                    request.observer = report;
+                    auto building =
+                        BuildingPluginRack::load(request, sampleRate, blockSize, failure);
+                    if (!building.has_value()) {
+                        failure = runtimeRole + " device " + id + " failed at " + failure;
                         return;
                     }
                     if (isCancelled()) {
                         stepCancelled = true;
                         return;
                     }
-                    if (!loaded->applyPersistedState(plugin->state, failure, report)) {
-                        const auto stateError = failure;
+                    const auto previousProgram =
+                        existing != nullptr ? existing->persistedProgramIndex() : std::nullopt;
+                    if (!applyBuildingPluginState(*building, plugin->state, previousProgram,
+                                                  failure)) {
                         failure =
-                            runtimeRole + " device " + id + " failed at stateApply: " + stateError;
+                            runtimeRole + " device " + id + " failed at stateApply: " + failure;
                         return;
                     }
-                    rack = std::move(loaded);
+                    rack = std::move(*building).publish();
                 });
                 if (stepCancelled) {
                     error = kLoadCancelledMessage;
@@ -239,6 +266,8 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
                             configuredTargets.end());
     devices = std::move(candidate);
     sidechainTargets = std::move(configuredTargets);
+    preparedSampleRate = sampleRate;
+    preparedBlockSize = blockSize;
     prepareBuffers(blockSize);
     return true;
 }
@@ -272,7 +301,13 @@ bool PluginChain::adopt(const std::vector<EffectDeviceSpec>& values) {
         const auto& spec = values[index];
         auto& device = devices[index];
         if (const auto* plugin = std::get_if<Vst3EffectSpec>(&spec)) {
-            device.effect->setBypassed(plugin->state.bypassed);
+            if (device.pendingPluginState.has_value()) {
+                applyPluginReuse(*device.effect->vst3(), *device.pendingPluginState,
+                                 device.pendingBranch);
+                device.pendingPluginState.reset();
+            } else {
+                device.effect->setBypassed(plugin->state.bypassed);
+            }
         } else {
             static_cast<InternalEffectRuntime*>(device.effect.get())
                 ->applyProjection(std::get<NativeEffectSpec>(spec));
@@ -353,11 +388,6 @@ void PluginChain::resetSidechainState() noexcept {
 
 void PluginChain::reset() noexcept {
     for (auto& device : devices) device.effect->reset();
-}
-
-void PluginChain::release() noexcept {
-    for (auto& device : devices)
-        if (auto* rack = device.effect->vst3()) rack->release();
 }
 
 void PluginChain::clear() noexcept {
@@ -448,26 +478,6 @@ bool PluginChain::setBypassed(const juce::String& deviceId, const bool bypassed)
     return true;
 }
 
-bool PluginChain::setParameter(const juce::String& deviceId, const int parameterIndex,
-                               const float value, juce::String& error) noexcept {
-    auto* rack = findDevice(deviceId);
-    if (rack == nullptr) {
-        error = "Plugin Chain device was not found.";
-        return false;
-    }
-    return rack->setParameter(parameterIndex, value, error);
-}
-
-std::optional<PluginStateData> PluginChain::persistedState(const juce::String& deviceId,
-                                                           juce::String& error) const {
-    const auto* rack = findDevice(deviceId);
-    if (rack == nullptr) {
-        error = "Plugin Chain device was not found.";
-        return std::nullopt;
-    }
-    return rack->persistedState(error);
-}
-
 int PluginChain::latencySamples() const noexcept {
     std::int64_t total = 0;
     for (const auto& device : devices) total += std::max(0, device.effect->latencySamples());
@@ -502,12 +512,12 @@ const EffectRuntime* PluginChain::findRuntime(const juce::String& deviceId) cons
     return found != devices.end() ? found->effect.get() : nullptr;
 }
 
-PluginRack* PluginChain::findDevice(const juce::String& deviceId) noexcept {
+LivePluginRack* PluginChain::findDevice(const juce::String& deviceId) noexcept {
     auto* runtime = findRuntime(deviceId);
     return runtime != nullptr ? runtime->vst3() : nullptr;
 }
 
-const PluginRack* PluginChain::findDevice(const juce::String& deviceId) const noexcept {
+const LivePluginRack* PluginChain::findDevice(const juce::String& deviceId) const noexcept {
     const auto* runtime = findRuntime(deviceId);
     return runtime != nullptr ? runtime->vst3() : nullptr;
 }

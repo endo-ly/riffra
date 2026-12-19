@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "plugins/PluginRackHelpers.h"
+
 namespace riffra {
 
 RigEngine::Use::Use(const RigEngine& owner) noexcept : engine(owner) {
@@ -23,11 +25,32 @@ RigEngine::Use::~Use() {
     if (current != nullptr) current->users.fetch_sub(1, std::memory_order_acq_rel);
 }
 
-bool RigEngine::keepsPreparedChain(const RigProjectionSpec& projection, const double sampleRate,
-                                   const int blockSize) const {
-    return owned != nullptr && owned->projection.rigId == projection.rigId &&
-           owned->sampleRate == sampleRate && owned->blockSize == blockSize &&
-           sameEffectTopology(owned->projection.effects, projection.effects);
+bool RigEngine::projectionReusesDevice(const juce::String& deviceId,
+                                       const RigProjectionSpec& projection, const double sampleRate,
+                                       const int blockSize) const {
+    if (owned == nullptr || owned->sampleRate != sampleRate || owned->blockSize != blockSize ||
+        owned->projection.rigId != projection.rigId)
+        return false;
+    const auto next =
+        std::find_if(projection.effects.begin(), projection.effects.end(),
+                     [&](const auto& effect) { return effectDeviceId(effect) == deviceId; });
+    if (next == projection.effects.end()) return false;
+    const auto previous =
+        std::find_if(owned->projection.effects.begin(), owned->projection.effects.end(),
+                     [&](const auto& effect) { return effectDeviceId(effect) == deviceId; });
+    if (previous == owned->projection.effects.end()) return false;
+    if (const auto* plugin = std::get_if<Vst3EffectSpec>(&*next)) {
+        const auto* existing = std::get_if<Vst3EffectSpec>(&*previous);
+        if (existing == nullptr || existing->path != plugin->path ||
+            existing->pluginIdentifier != plugin->pluginIdentifier)
+            return false;
+        const auto* rack = owned->chain->findDevice(deviceId);
+        return rack != nullptr &&
+               classifyPluginReuse(*rack, plugin->state) != PluginReuseBranch::rebuild;
+    }
+    const auto* native = std::get_if<NativeEffectSpec>(&*next);
+    const auto* existing = std::get_if<NativeEffectSpec>(&*previous);
+    return native != nullptr && existing != nullptr && native->effectType == existing->effectType;
 }
 
 bool RigEngine::install(const RigProjectionSpec& projection, const double sampleRate,
@@ -65,15 +88,8 @@ bool RigEngine::install(const RigProjectionSpec& projection, const double sample
     const auto ownsSameRig = owned != nullptr && owned->projection.rigId == projection.rigId;
     auto chain = std::make_shared<PluginChain>();
     if (!chain->load(projection.effects, {}, sampleRate, blockSize, PluginProcessingMode::realtime,
-                     error, "rig", {}, {}, nullptr,
-                     {ownsSameRig ? owned->chain.get() : nullptr, false}))
+                     error, "rig", {}, {}, nullptr, {ownsSameRig ? owned->chain.get() : nullptr}))
         return false;
-    // Every projection is authoritative for the bypass of the devices it carries.
-    // Plugin state is not applied to a reused chain: it only changes through the
-    // device's editor, which edits the prepared instance directly, and a stored
-    // snapshot can be older than the state the instance already holds.
-    for (const auto& effect : projection.effects)
-        chain->setBypassed(effectDeviceId(effect), effectDeviceBypassed(effect));
 
     auto next = std::make_unique<Installed>();
     next->projection = projection;
@@ -130,7 +146,7 @@ juce::String RigEngine::rigId() {
     return current != nullptr ? current->projection.rigId : juce::String{};
 }
 
-std::shared_ptr<PluginRack> RigEngine::findRack(const juce::String& deviceId) {
+std::shared_ptr<LivePluginRack> RigEngine::findRack(const juce::String& deviceId) {
     const Use use(*this);
     const auto* current = use.get();
     if (current == nullptr) return {};
@@ -139,7 +155,7 @@ std::shared_ptr<PluginRack> RigEngine::findRack(const juce::String& deviceId) {
     if (rack == nullptr) return {};
     // The device is owned by the prepared chain, so the handle keeps the chain
     // alive for as long as its editor, or its captured state, is used.
-    return std::shared_ptr<PluginRack>(std::move(chain), rack);
+    return std::shared_ptr<LivePluginRack>(std::move(chain), rack);
 }
 
 std::uint64_t RigEngine::revision() {

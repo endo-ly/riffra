@@ -5,7 +5,8 @@
 
 #include "EngineModes.h"
 #include "contract/SidecarMessages.h"
-#include "plugins/PluginRack.h"
+#include "plugins/BuildingPluginRack.h"
+#include "plugins/LivePluginRack.h"
 #include "protocol/AudioProtocol.h"
 #include "protocol/ProtocolChannel.h"
 #include "protocol/SidecarWatchdog.h"
@@ -33,10 +34,12 @@ juce::var makeLoadTestResult(const juce::String& path, const bool success,
 
 std::optional<juce::String> validateInstanceCreation(const juce::String& path,
                                                      const juce::String& identifier = {}) {
-    riffra::PluginRack rack;
-    if (const auto loadError = rack.load(path, {}, 44100.0, 512,
-                                         riffra::PluginProcessingMode::realtime, false, identifier))
-        return loadError->message;
+    riffra::PluginLoadRequest request;
+    request.path = path;
+    request.pluginIdentifier = identifier;
+    request.mode = riffra::PluginProcessingMode::realtime;
+    juce::String error;
+    if (!riffra::BuildingPluginRack::load(request, 44100.0, 512, error).has_value()) return error;
     return std::nullopt;
 }
 
@@ -100,14 +103,18 @@ int probeSidechainCapability(const juce::String& path) {
         return 2;
     }
 
-    riffra::PluginRack rack;
-    if (const auto loadError =
-            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false, {})) {
-        writeJson(makeError(path, loadError->message));
+    riffra::PluginLoadRequest request;
+    request.path = path;
+    request.mode = riffra::PluginProcessingMode::realtime;
+    juce::String loadError;
+    auto building = riffra::BuildingPluginRack::load(request, 44100.0, 512, loadError);
+    if (!building.has_value()) {
+        writeJson(makeError(path, loadError));
         return 4;
     }
+    auto rack = std::move(*building).publish();
 
-    const auto capability = rack.status().sidechain;
+    const auto capability = rack->status().sidechain;
     riffra::PluginSidechainCapabilityResultSpec result;
     result.path = path;
     result.sidechain = {capability.available, capability.mono, capability.stereo,
@@ -149,30 +156,48 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
         }
         state.parameterValues.push_back(static_cast<float>(static_cast<double>(item)));
     }
-    riffra::PluginRack rack;
-    if (const auto error =
-            rack.load(path, {}, 44100.0, 512, riffra::PluginProcessingMode::realtime, false, {})) {
-        writeJson(makeError(path, error->message));
-        return 4;
-    }
+    riffra::PluginLoadRequest loadRequest;
+    loadRequest.path = path;
+    loadRequest.mode = riffra::PluginProcessingMode::realtime;
     juce::String error;
-    if ((!state.stateData.isEmpty() || !state.parameterValues.empty()) &&
-        !rack.applyPersistedStateData(state, error)) {
+    auto building = riffra::BuildingPluginRack::load(loadRequest, 44100.0, 512, error);
+    if (!building.has_value()) {
         writeJson(makeError(path, error));
         return 4;
     }
-    // Persisted parameter writes are queued for the audio owner. Flush that queue,
-    // then let the plugin process one block so parameters that reconfigure it, such
+    if (!state.stateData.isEmpty() || !state.parameterValues.empty()) {
+        riffra::PluginStateSpec spec;
+        spec.parameterValues = state.parameterValues;
+        spec.bypassed = state.bypassed;
+        std::optional<juce::TemporaryFile> temporary;
+        if (!state.stateData.isEmpty()) {
+            temporary.emplace(juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("riffra-parameter-state-" +
+                                                juce::Uuid().toString() + ".vststate"));
+            if (!temporary->getFile().replaceWithData(state.stateData.getData(),
+                                                      state.stateData.getSize())) {
+                writeJson(makeError(path, "Plugin state file could not be written."));
+                return 4;
+            }
+            spec.stateFilePath = temporary->getFile().getFullPathName();
+        }
+        if (!building->applyPersistedState(spec, error)) {
+            writeJson(makeError(path, error));
+            return 4;
+        }
+    }
+    auto rack = std::move(*building).publish();
+    // Let the plugin process one block so parameters that reconfigure it, such
     // as an effect type selecting its controls, settle before their names, values,
     // and state are read.
-    rack.setBypassed(true);
+    rack->setBypassed(true);
     juce::AudioBuffer<float> scratch(1, 512);
-    rack.process(nullptr, 0, nullptr, 0, scratch.getArrayOfWritePointers(), 1, 512);
-    rack.setBypassed(false);
+    rack->process(nullptr, 0, nullptr, 0, scratch.getArrayOfWritePointers(), 1, 512);
+    rack->setBypassed(false);
     scratch.clear();
-    rack.process(nullptr, 0, nullptr, 0, scratch.getArrayOfWritePointers(), 1, 512);
-    const auto parameters = rack.parameters();
-    const auto captured = rack.persistedState(error);
+    rack->process(nullptr, 0, nullptr, 0, scratch.getArrayOfWritePointers(), 1, 512);
+    const auto parameters = rack->parameters();
+    const auto captured = rack->captureState(error);
     if (!captured.has_value()) {
         writeJson(makeError(path, error));
         return 4;
@@ -215,7 +240,8 @@ int describeParameters(const juce::String& path, const juce::String& requestPath
             if (parameter.name != name || !matchesIndex) continue;
             juce::String conversionError;
             const auto text = query->getProperty("display").toString();
-            const auto value = rack.resolveParameterDisplay(parameter.index, text, conversionError);
+            const auto value =
+                rack->resolveParameterDisplay(parameter.index, text, false, conversionError);
             riffra::PluginParameterDisplayConversionSpec candidate;
             candidate.index = static_cast<std::uint32_t>(parameter.index);
             if (value) {

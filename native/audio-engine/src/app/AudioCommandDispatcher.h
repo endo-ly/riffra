@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <istream>
 #include <memory>
 #include <optional>
@@ -22,8 +23,9 @@ class MidiInputService;
 class PluginEditorHost;
 class ProtocolOutput;
 class TimelineEngine;
+class LivePluginRack;
 
-/// Owns stdin command decoding and dispatches each typed command.
+/// Owns stdin command decoding and dispatches each typed command into its lane.
 class AudioCommandDispatcher final {
 public:
     struct Context {
@@ -45,51 +47,35 @@ public:
     /// Reads and dispatches command lines until standard input closes.
     void run(std::istream& input);
     void dispatch(const SidecarRequestSpec& request, CommandResponder responder);
-    /// Closes the editors owned by commands and clears the timeline operation
-    /// flag. Lifecycle thread only.
+    /// Closes the editors owned by commands. Lifecycle lane only.
     void closeRuntimeEditors();
 
 private:
     /// Status reported by commands whose response is the full audio status.
     [[nodiscard]] AudioStatusSpec currentStatus() const;
-    /// Rejects a command that must not overlap an Arrangement Graph lifecycle task.
-    [[nodiscard]] bool rejectWhileTimelineBusy(CommandResponder& responder,
-                                               const juce::String& message);
-    /// Rejects Track Device commands while a conflicting Graph or VST lifecycle task is active.
-    [[nodiscard]] bool rejectDeviceCommandWhileTimelineBusy(CommandResponder& responder);
-    /// Fails the request unless the timeline accepted it. A full realtime
-    /// command queue is reported as the retryable `realtimeQueueFull`.
     [[nodiscard]] static bool rejectUnlessAccepted(CommandResponder& responder,
                                                    RealtimeRequest request,
                                                    const juce::String& kind,
                                                    const juce::String& error,
                                                    const juce::String& operation);
-    /// Fails the request when a realtime command could not be queued.
     [[nodiscard]] static bool rejectUnlessQueued(CommandResponder& responder, bool queued,
                                                  const juce::String& operation);
     [[nodiscard]] bool ensureSafeUnmute(MuteReason reason, CommandResponder& responder,
                                         const juce::String& operation);
-    /// Writes captured plugin state for IPC transmission and returns its wire projection.
     [[nodiscard]] std::optional<PluginStateSpec> publishPluginState(const PluginStateData& state,
                                                                     juce::String& error) const;
-    /// Closes the auditioned plug-in's editor and destroys the plug-in.
-    /// Lifecycle thread only.
     void closePluginAudition();
-    /// Closes the rig editor and destroys the playing rig. Lifecycle thread only.
     void closeRig();
-    /// Closes the rig editor without waiting for its final state.
-    /// Lifecycle thread only.
     void closeRigEditor();
-    /// Closes the rig editor and waits for its closing state. Command thread
-    /// only, and only while no lifecycle task runs.
     [[nodiscard]] bool closeRigEditorAndWait(std::chrono::milliseconds timeout,
                                              juce::String& error);
-    /// Forgets the rig editor once it is closed. Lifecycle thread, or the
-    /// command thread while the lifecycle executor is idle.
     void releaseRigEditor();
-    /// Forgets the Track Device editor once it is closed. Lifecycle thread, or
-    /// the command thread while the lifecycle executor is idle.
     void releaseTrackPluginEditor();
+
+    void handleProjection(const ProjectionCommandSpec& command, CommandResponder responder);
+    void handleEphemeral(const EphemeralCommandSpec& command, CommandResponder responder);
+    void handleQuery(const QueryCommandSpec& command, CommandResponder responder);
+    void handleLifecycle(const LifecycleCommandSpec& command, CommandResponder responder);
 
     void handle(const StatusCommand&, CommandResponder responder);
     void handle(const SetEmergencyMuteCommand& command, CommandResponder responder);
@@ -105,15 +91,12 @@ private:
     void handle(const SetLiveMidiTargetCommand& command, CommandResponder responder);
     void handle(const SendTrackMidiCommand& command, CommandResponder responder);
     void handle(const PanicTrackMidiCommand& command, CommandResponder responder);
-    void handle(const SetSendLevelCommand& command, CommandResponder responder);
+    void handle(const PreviewSendLevelCommand& command, CommandResponder responder);
     void handle(const PreviewAutomationValueCommand& command, CommandResponder responder);
-    void handle(const SetChannelMixCommand& command, CommandResponder responder);
-    void handle(const SetDeviceBypassedCommand& command, CommandResponder responder);
+    void handle(const PreviewChannelMixCommand& command, CommandResponder responder);
     void handle(const SetInternalEffectPreviewParamsCommand& command, CommandResponder responder);
-    void handle(const SetDeviceParameterCommand& command, CommandResponder responder);
+    void handle(const PreviewDeviceParameterCommand& command, CommandResponder responder);
     void handle(const GetDeviceCommand& command, CommandResponder responder);
-    void handle(const SetPluginStateCommand& command, CommandResponder responder);
-    void handle(const SetDeviceProgramCommand& command, CommandResponder responder);
     void handle(const OpenPluginEditorCommand& command, CommandResponder responder);
     void handle(const ClosePluginEditorCommand& command, CommandResponder responder);
     void handle(const PreviewSampleCommand& command, CommandResponder responder);
@@ -121,8 +104,6 @@ private:
     void handle(const StopPreviewCommand&, CommandResponder responder);
     void handle(const StopInstrumentPreviewCommand&, CommandResponder responder);
     void handle(const OpenPluginAuditionCommand& command, CommandResponder responder);
-    /// Shows the editor of the plug-in at `path`, loading it unless it is
-    /// already the auditioned one. Lifecycle thread only.
     [[nodiscard]] bool openPluginAudition(const juce::String& path,
                                           std::optional<EditorWindowAnchorSpec> windowAnchor,
                                           juce::String& error);
@@ -130,7 +111,6 @@ private:
     void handle(const CloseRigCommand&, CommandResponder responder);
     void handle(const OpenRigEditorCommand& command, CommandResponder responder);
     void handle(const CloseRigEditorCommand& command, CommandResponder responder);
-    /// Publishes a new rig projection. Lifecycle thread only.
     [[nodiscard]] bool openRig(const RigProjectionSpec& projection, juce::String& error);
     void handle(const StartTakeComparisonCommand& command, CommandResponder responder);
     void handle(const SwitchTakeComparisonVariantCommand& command, CommandResponder responder);
@@ -144,18 +124,14 @@ private:
     std::shared_ptr<PluginEditorHost> trackPluginEditor;
     EffectOwnerSpec pluginEditorOwner;
     juce::String trackPluginEditorDeviceId;
-    /// Whether `trackPluginEditor` exists, readable from the command thread
-    /// while a lifecycle task owns the editor.
-    std::atomic<bool> trackPluginEditorOpen{false};
+    std::uint64_t trackPluginEditorRevision = 0;
     std::shared_ptr<PluginEditorHost> auditionEditor;
     std::shared_ptr<PluginEditorHost> rigEditor;
-    std::shared_ptr<PluginRack> rigEditorRack;
-    /// Whether `rigEditor` exists, readable from the command thread while a
-    /// lifecycle task owns the editor.
-    std::atomic<bool> rigEditorOpen{false};
+    std::shared_ptr<LivePluginRack> rigEditorRack;
+    juce::String rigEditorDeviceId;
+    std::uint64_t rigEditorRevision = 0;
     juce::AudioBuffer<float> comparisonRaw;
     juce::AudioBuffer<float> comparisonProcessed;
-    std::atomic<bool> timelineOperationRunning{false};
 
     friend class AudioCommandDispatcherTestPeer;
 };

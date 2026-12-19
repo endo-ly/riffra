@@ -26,19 +26,10 @@ void AudioCommandDispatcher::handle(const WaitForTimelineIdleCommand& command,
 
 void AudioCommandDispatcher::handle(const PrepareTimelineSnapshotCommand& command,
                                     CommandResponder responder) {
-    if (timelineOperationRunning.load(std::memory_order_acquire)) {
-        context.timelineEngine.cancelSnapshotLoad();
-        responder.fail("timelineBusy",
-                       "A newer Arrangement Graph supersedes the load in progress. The current "
-                       "runtime remains available.",
-                       "runtime.timeline.prepare");
-        return;
-    }
     auto* device = context.deviceController.manager().getCurrentAudioDevice();
     const auto blockSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 0;
     const auto sampleRate = context.pipeline.getSampleRate();
     const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-    timelineOperationRunning.store(true, std::memory_order_release);
     pending->progress({});
     const auto submitted = context.runtimeLifecycle.submitLoad([this, snapshot = command.snapshot,
                                                                 pending, sampleRate, blockSize] {
@@ -54,7 +45,6 @@ void AudioCommandDispatcher::handle(const PrepareTimelineSnapshotCommand& comman
         } catch (...) {
             timelineError = "Arrangement VST3 loading failed with an unknown exception.";
         }
-        timelineOperationRunning.store(false, std::memory_order_release);
         if (result == SnapshotLoadResult::prepared)
             pending->respond(TimelineAckSpec{});
         else if (result == SnapshotLoadResult::cancelled)
@@ -63,7 +53,6 @@ void AudioCommandDispatcher::handle(const PrepareTimelineSnapshotCommand& comman
             pending->fail("timeline", timelineError, "runtime.timeline.prepare");
     });
     if (!submitted) {
-        timelineOperationRunning.store(false, std::memory_order_release);
         pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
                       "runtime.timeline.prepare");
     }
@@ -71,12 +60,7 @@ void AudioCommandDispatcher::handle(const PrepareTimelineSnapshotCommand& comman
 
 void AudioCommandDispatcher::handle(const CommitTimelineSnapshotCommand&,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(responder,
-                                "The Arrangement Graph is still loading a VST3 and cannot be "
-                                "committed yet."))
-        return;
     const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-    timelineOperationRunning.store(true, std::memory_order_release);
     const auto submitted = context.runtimeLifecycle.submit(
         [this, pending] {
             const auto shouldCloseEditor = context.timelineEngine.hasPreparedSnapshot() &&
@@ -90,7 +74,6 @@ void AudioCommandDispatcher::handle(const CommitTimelineSnapshotCommand&,
             }
             juce::String timelineError;
             const auto committed = context.timelineEngine.commitPreparedSnapshot(timelineError);
-            timelineOperationRunning.store(false, std::memory_order_release);
             if (rejectUnlessAccepted(*pending, committed, "timeline", timelineError,
                                      "runtime.timeline.commit"))
                 return;
@@ -98,7 +81,6 @@ void AudioCommandDispatcher::handle(const CommitTimelineSnapshotCommand&,
         },
         kTimelineVstLifecycleTimeout);
     if (!submitted) {
-        timelineOperationRunning.store(false, std::memory_order_release);
         pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
                       "runtime.timeline.commit");
     }
@@ -106,22 +88,15 @@ void AudioCommandDispatcher::handle(const CommitTimelineSnapshotCommand&,
 
 void AudioCommandDispatcher::handle(const DiscardTimelineSnapshotCommand&,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(responder,
-                                "The Arrangement Graph is still loading a VST3 and cannot be "
-                                "discarded yet."))
-        return;
     const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-    timelineOperationRunning.store(true, std::memory_order_release);
     const auto submitted = context.runtimeLifecycle.submit(
         [this, pending] {
             context.timelineEngine.discardPreparedSnapshot();
-            timelineOperationRunning.store(false, std::memory_order_release);
             context.timelineEngine.reclaimRetiredGraphs();
             pending->respond(TimelineAckSpec{});
         },
         std::chrono::seconds(5));
     if (!submitted) {
-        timelineOperationRunning.store(false, std::memory_order_release);
         pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
                       "runtime.timeline.discard");
     }

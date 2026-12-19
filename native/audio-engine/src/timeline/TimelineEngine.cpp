@@ -233,6 +233,14 @@ RealtimeRequest TimelineEngine::commitPreparedSnapshot(juce::String& error) {
             error = "The prepared effect chain does not match the master.";
             return RealtimeRequest::rejected;
         }
+        for (const auto& track : candidate.tracks) {
+            if (!track->pendingInstrumentState.has_value()) continue;
+            auto* instrument = track->runtime->instrument();
+            if (instrument != nullptr && instrument->vst3Rack() != nullptr)
+                applyPluginReuse(*instrument->vst3Rack(), *track->pendingInstrumentState,
+                                 track->pendingInstrumentReuse);
+            track->pendingInstrumentState.reset();
+        }
         RealtimeCommand publish;
         publish.kind = RealtimeCommand::Kind::publishGraph;
         publish.graph = &candidate;
@@ -471,26 +479,6 @@ void TimelineEngine::applyRealtimeCommand(RealtimeState& state,
             break;
         case RealtimeCommand::Kind::clearRecordingSink:
             recordingCapture->clearSink();
-            break;
-        case RealtimeCommand::Kind::applyDeviceParameters:
-            if (state.graph == nullptr || state.graph->serial != command.graphSerial ||
-                command.commandSequence <=
-                    command.pluginRack->cancelledControlSequence.load(std::memory_order_acquire))
-                break;
-            {
-                const juce::SpinLock::ScopedTryLockType lock(command.pluginRack->pluginLock);
-                if (!lock.isLocked()) break;
-                command.pluginRack->requestedControlSequence.store(command.commandSequence,
-                                                                   std::memory_order_release);
-                if (command.parameterIndex >= 0)
-                    command.pluginRack->queueParameterValue(command.parameterIndex,
-                                                            command.parameterValue);
-                command.pluginRack->applyQueuedParameterChanges();
-            }
-            if (state.transport != TransportState::playing ||
-                owner.load(std::memory_order_relaxed) == RealtimeOwner::control ||
-                command.pluginRack->bypassed.load(std::memory_order_acquire))
-                (void)command.pluginRack->processControlBlock();
             break;
         case RealtimeCommand::Kind::deviceStarted:
             state.audioClockSample = 0;
@@ -832,7 +820,7 @@ bool TimelineEngine::previewAutomationValue(const AutomationTargetKind kind, con
                     if (route->sendId == id && id.isNotEmpty()) return apply(route->levelPreview);
                 break;
             case AutomationTargetKind::deviceParameter: {
-                PluginRack* rack = nullptr;
+                LivePluginRack* rack = nullptr;
                 InternalEffectRuntime* internal = nullptr;
                 for (auto& track : graph->tracks) {
                     auto& runtime = *track->runtime;

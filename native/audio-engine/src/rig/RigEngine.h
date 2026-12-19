@@ -25,11 +25,10 @@ public:
     RigEngine& operator=(const RigEngine&) = delete;
 
     // Lifecycle thread only.
-    /// Whether a projection keeps the prepared chain: the same rig, the same
-    /// effects in the same order at the same audio format. An open editor and
-    /// its prepared instances survive such a projection.
-    [[nodiscard]] bool keepsPreparedChain(const RigProjectionSpec& projection, double sampleRate,
-                                          int blockSize) const;
+    /// Whether a projection keeps one prepared device instance and its editor.
+    [[nodiscard]] bool projectionReusesDevice(const juce::String& deviceId,
+                                              const RigProjectionSpec& projection,
+                                              double sampleRate, int blockSize) const;
     /// Publishes the playing projection. A projection that keeps the prepared
     /// chain adopts its instances; plugin state changes through the device's
     /// editor, which edits the prepared instance directly.
@@ -40,7 +39,7 @@ public:
 
     // Any control thread.
     /// The prepared rack of one device, kept alive while the handle exists.
-    [[nodiscard]] std::shared_ptr<PluginRack> findRack(const juce::String& deviceId);
+    [[nodiscard]] std::shared_ptr<LivePluginRack> findRack(const juce::String& deviceId);
     [[nodiscard]] juce::String rigId();
     [[nodiscard]] std::uint64_t revision();
     /// Returns the gain reduction meters of any native compressor in the active rig.

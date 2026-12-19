@@ -21,6 +21,7 @@
 #include "effects/InternalEffectRuntime.h"
 #include "instruments/SonalloyInstrumentRuntime.h"
 #include "instruments/Vst3InstrumentRuntime.h"
+#include "plugins/PluginRackHelpers.h"
 
 namespace riffra {
 namespace {
@@ -200,19 +201,6 @@ std::vector<juce::String> effectDeviceIds(const std::vector<EffectDeviceSpec>& s
     return ids;
 }
 
-/// Adopts the bypass state of the projection on the instances it keeps.
-///
-/// A live bypass mutes resident instances before the projection replaces the
-/// graph, and a projection that fails to commit leaves them muted. Every
-/// projection is therefore authoritative for the bypass state of every
-/// instance it carries.
-void applyProjectedBypass(InstrumentRuntime* instrument,
-                          const std::optional<InstrumentSpec>& spec) {
-    if (instrument == nullptr || !spec.has_value()) return;
-    if (const auto* vst3 = std::get_if<Vst3InstrumentSpec>(&*spec))
-        if (auto* rack = instrument->vst3Rack()) rack->setBypassed(vst3->state.bypassed);
-}
-
 AutomationRuntime prepareAutomation(const AutomationLaneIndex& lanes,
                                     const PreparedTimeline& prepared, AutomationTargetKind kind,
                                     const juce::String& id);
@@ -307,7 +295,7 @@ bool prepareDeviceAutomation(const ExecutionGraph& graph, PreparedTimeline& prep
             return false;
         }
         EffectRuntime* device = nullptr;
-        PluginRack* plugin = nullptr;
+        LivePluginRack* plugin = nullptr;
         InternalEffectRuntime* native = nullptr;
         std::int64_t inputLatency = 0;
         const PluginStateSpec* state = nullptr;
@@ -759,6 +747,10 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     // once published. The instrument block is shared independently, so dropping
     // or restoring it never rebuilds the effect chain.
     std::vector<bool> reuseInstrument(prepared->tracks.size(), false);
+    std::vector<std::shared_ptr<LivePluginRack>> reusedInstrumentRacks(prepared->tracks.size());
+    std::vector<PluginReuseBranch> reusedInstrumentBranches(prepared->tracks.size(),
+                                                            PluginReuseBranch::rebuild);
+    std::vector<std::optional<std::uint32_t>> previousInstrumentProgram(prepared->tracks.size());
     std::vector<std::shared_ptr<PluginChain>> previousEffectChains(prepared->tracks.size());
     engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
         for (auto& track : prepared->tracks)
@@ -773,22 +765,31 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                 continue;
             previousEffectChains[index] = existing->runtime->effectChainHandle();
             track.reuseEffects =
-                canAdoptEffectChain(existing->effects, track.effects) &&
+                sameEffectTopology(existing->effects, track.effects) &&
                 existing->runtime->effects().usesSameSidechainTargets(graph.mixer.sidechainSends);
             if (!track.instrument.has_value() ||
                 !sameInstrumentTopology(existing->instrument, track.instrument) ||
-                !sameInstrumentRuntime(existing->instrument, track.instrument) ||
                 existing->runtime->timelineMidiCapacity() < track.runtime->midiEventCapacity)
                 continue;
+            const auto* vst3 = std::get_if<Vst3InstrumentSpec>(&*track.instrument);
+            if (vst3 == nullptr) {
+                reuseInstrument[index] = true;
+                track.runtime->shareInstrumentWith(*existing->runtime);
+                continue;
+            }
+            auto* existingRack = existing->runtime->instrument() != nullptr
+                                     ? existing->runtime->instrument()->vst3Rack()
+                                     : nullptr;
+            if (existingRack == nullptr) continue;
+            previousInstrumentProgram[index] = existingRack->persistedProgramIndex();
+            const auto branch = classifyPluginReuse(*existingRack, vst3->state);
+            if (branch == PluginReuseBranch::rebuild) continue;
             reuseInstrument[index] = true;
+            track.pendingInstrumentReuse = branch;
+            track.pendingInstrumentState = vst3->state;
             track.runtime->shareInstrumentWith(*existing->runtime);
         }
     });
-    for (std::size_t index = 0; index < prepared->tracks.size(); ++index) {
-        auto& track = *prepared->tracks[index];
-        if (reuseInstrument[index])
-            applyProjectedBypass(track.runtime->instrument(), track.instrument);
-    }
 
     // The cache compiles a definition once per process specification, so tracks
     // sharing a preset wait for one compilation instead of repeating it.
@@ -847,7 +848,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         if (!track.runtime->effects().load(
                 track.effects, graph.mixer.sidechainSends, outputSampleRate, maximumBlockSize,
                 processingMode, error, track.id + "/track-effect", deviceObserver(track.id),
-                pluginSteps, cancellation, {previousEffectChains[index].get(), true, false}))
+                pluginSteps, cancellation, {previousEffectChains[index].get(), false}))
             return false;
         if (reuseInstrument[index]) {
             report(track.id, track.instrumentDeviceId, {}, LoadPhase::deviceReady);
@@ -861,7 +862,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                     vst3->path, track.instrumentDeviceId, outputSampleRate, maximumBlockSize,
                     processingMode, vst3->pluginIdentifier, vst3->state, detail,
                     pluginObserver(track.id, track.instrumentDeviceId, vst3->path), pluginSteps,
-                    cancellation);
+                    cancellation, previousInstrumentProgram[index]);
                 if (runtime == nullptr) {
                     if (wasCancelled()) {
                         error = kLoadCancelledMessage;
@@ -1132,7 +1133,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         });
         if (!bus->effects->load(spec.effects, graph.mixer.sidechainSends, sampleRate, blockSize,
                                 mode, error, spec.id + "/bus-effect", deviceObserver(spec.id),
-                                pluginSteps, cancellation, {previousChain.get(), true, false}))
+                                pluginSteps, cancellation, {previousChain.get(), false}))
             return false;
         bus->prepareIdleSuspension(mode == PluginProcessingMode::realtime, sampleRate);
         prepared.summary.pluginCount += static_cast<std::uint64_t>(bus->effects->size());
@@ -1152,7 +1153,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
     if (!mixer.masterEffects->load(mixer.masterEffectSpecs, graph.mixer.sidechainSends, sampleRate,
                                    blockSize, mode, error, "master-effect",
                                    deviceObserver("master"), pluginSteps, cancellation,
-                                   {previousMasterChain.get(), true, false}))
+                                   {previousMasterChain.get(), false}))
         return false;
     mixer.masterIdleSuspension.prepare(mode == PluginProcessingMode::realtime, sampleRate,
                                        mixer.masterEffects->tailSamples());

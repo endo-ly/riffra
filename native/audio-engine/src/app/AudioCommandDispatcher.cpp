@@ -24,7 +24,6 @@ AudioCommandDispatcher::AudioCommandDispatcher(Context context) : context(contex
             if (!completed)
                 this->context.protocolOutput.writeEvent(
                     FaultSpec{{"recording", error, "recording.stop", {}}});
-            // The stop response reported the state at acceptance; this reports the applied stop.
             this->context.protocolOutput.writeEvent(currentStatus());
         });
 }
@@ -40,14 +39,13 @@ void AudioCommandDispatcher::closeRuntimeEditors() {
     }
     closePluginAudition();
     closeRig();
-    timelineOperationRunning.store(false, std::memory_order_release);
 }
 
 void AudioCommandDispatcher::releaseTrackPluginEditor() {
-    trackPluginEditorOpen.store(false, std::memory_order_release);
     trackPluginEditor.reset();
     pluginEditorOwner = {};
     trackPluginEditorDeviceId.clear();
+    trackPluginEditorRevision = 0;
 }
 
 void AudioCommandDispatcher::run(std::istream& input) {
@@ -74,8 +72,43 @@ void AudioCommandDispatcher::run(std::istream& input) {
 
 void AudioCommandDispatcher::dispatch(const SidecarRequestSpec& request,
                                       CommandResponder responder) {
-    std::visit([this, &responder](const auto& command) { handle(command, std::move(responder)); },
-               request.command);
+    std::visit(
+        [this, &responder](const auto& lane) {
+            using Lane = std::decay_t<decltype(lane)>;
+            if constexpr (std::is_same_v<Lane, ProjectionCommandSpec>)
+                handleProjection(lane, std::move(responder));
+            else if constexpr (std::is_same_v<Lane, EphemeralCommandSpec>)
+                handleEphemeral(lane, std::move(responder));
+            else if constexpr (std::is_same_v<Lane, QueryCommandSpec>)
+                handleQuery(lane, std::move(responder));
+            else
+                handleLifecycle(lane, std::move(responder));
+        },
+        request.command);
+}
+
+void AudioCommandDispatcher::handleProjection(const ProjectionCommandSpec& command,
+                                              CommandResponder responder) {
+    std::visit([this, &responder](const auto& item) { handle(item, std::move(responder)); },
+               command);
+}
+
+void AudioCommandDispatcher::handleEphemeral(const EphemeralCommandSpec& command,
+                                             CommandResponder responder) {
+    std::visit([this, &responder](const auto& item) { handle(item, std::move(responder)); },
+               command);
+}
+
+void AudioCommandDispatcher::handleQuery(const QueryCommandSpec& command,
+                                         CommandResponder responder) {
+    std::visit([this, &responder](const auto& item) { handle(item, std::move(responder)); },
+               command);
+}
+
+void AudioCommandDispatcher::handleLifecycle(const LifecycleCommandSpec& command,
+                                             CommandResponder responder) {
+    std::visit([this, &responder](const auto& item) { handle(item, std::move(responder)); },
+               command);
 }
 
 std::optional<PluginStateSpec> AudioCommandDispatcher::publishPluginState(
@@ -88,20 +121,6 @@ std::optional<PluginStateSpec> AudioCommandDispatcher::publishPluginState(
 AudioStatusSpec AudioCommandDispatcher::currentStatus() const {
     return AudioStatusBuilder::currentStatus(context.deviceController.manager(), context.pipeline,
                                              context.midiInputs.monitor(), context.timelineEngine);
-}
-
-bool AudioCommandDispatcher::rejectWhileTimelineBusy(CommandResponder& responder,
-                                                     const juce::String& message) {
-    if (!timelineOperationRunning.load(std::memory_order_acquire)) return false;
-    responder.fail("timelineBusy", message, "runtime.timeline");
-    return true;
-}
-
-bool AudioCommandDispatcher::rejectDeviceCommandWhileTimelineBusy(CommandResponder& responder) {
-    return rejectWhileTimelineBusy(
-        responder,
-        "A timeline or plug-in lifecycle operation is in progress; Track Device commands are "
-        "unavailable until it completes.");
 }
 
 bool AudioCommandDispatcher::rejectUnlessAccepted(CommandResponder& responder,
@@ -146,7 +165,6 @@ bool AudioCommandDispatcher::ensureSafeUnmute(MuteReason reason, CommandResponde
     return true;
 }
 
-// Muting also silences instruments so held notes do not sound once unmuted.
 void AudioCommandDispatcher::handle(const SetEmergencyMuteCommand& command,
                                     CommandResponder responder) {
     if (command.muted) {

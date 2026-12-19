@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <cmath>
-#include <thread>
 #include <utility>
 
 #include "TimelineEngine.h"
@@ -12,20 +11,9 @@ namespace {
 
 using Track = PreparedTimeline::Track;
 
-class HostEditScope final {
-public:
-    explicit HostEditScope(std::atomic<bool>& flag) : editing(flag) {
-        editing.store(true, std::memory_order_release);
-    }
-    ~HostEditScope() { editing.store(false, std::memory_order_release); }
-
-private:
-    std::atomic<bool>& editing;
-};
-
 /// Finds the plugin rack of a Track device; `nullptr` for built-in instruments
 /// and unknown devices.
-PluginRack* findRack(Track& track, const juce::String& deviceId) noexcept {
+LivePluginRack* findRack(Track& track, const juce::String& deviceId) noexcept {
     auto& runtime = *track.runtime;
     if (runtime.instrumentTrack && track.instrumentDeviceId == deviceId)
         return runtime.instrument() != nullptr ? runtime.instrument()->vst3Rack() : nullptr;
@@ -60,8 +48,8 @@ bool isInstrumentDevice(const Track& track, const juce::String& deviceId) noexce
     return track.runtime->instrumentTrack && track.instrumentDeviceId == deviceId;
 }
 
-PluginRack* findRack(PreparedTimeline& graph, const EffectOwnerSpec& owner,
-                     const juce::String& deviceId) noexcept {
+LivePluginRack* findRack(PreparedTimeline& graph, const EffectOwnerSpec& owner,
+                         const juce::String& deviceId) noexcept {
     if (owner.kind == EffectOwnerKindSpec::master)
         return graph.mixer.masterEffects->findDevice(deviceId);
     if (owner.kind == EffectOwnerKindSpec::bus) {
@@ -77,52 +65,6 @@ bool isInstrumentDevice(const PreparedTimeline& graph, const EffectOwnerSpec& ow
     const auto* track =
         owner.kind == EffectOwnerKindSpec::track ? graph.findTrack(owner.id) : nullptr;
     return track != nullptr && isInstrumentDevice(*track, deviceId);
-}
-
-// Continuous parameters allow drifting by the plugin's normalized float
-// precision; discrete parameters accept the slot the plugin rounds into.
-constexpr float kAppliedParameterTolerance = 1.0e-4f;
-
-std::optional<float> expectedNormalizedValue(const PluginParameterReadback& readback,
-                                             const float requested) {
-    if (!readback.discrete || readback.stepCount < 2) return requested;
-    const auto slots = static_cast<float>(readback.stepCount - 1);
-    const auto slot = std::clamp(std::round(requested * slots), 0.0f, slots);
-    return slot / slots;
-}
-
-/// Verifies that the applied parameter reached the requested value, and that a
-/// requested display string renders equivalently. The plugin is read back on
-/// the message thread after the application block completed, so the default
-/// VST3 synchronization has already published the effective value.
-bool verifyDeviceParameterApplication(PluginRack& rack, const int parameterIndex,
-                                      const float requested,
-                                      const std::optional<juce::String>& requestedDisplay,
-                                      juce::String& error) {
-    const auto readback =
-        juce::MessageManager::callSync([&]() -> std::optional<PluginParameterReadback> {
-            return rack.parameterReadback(parameterIndex, error);
-        }).value_or(std::nullopt);
-    if (!readback.has_value()) return false;
-    const auto expected = expectedNormalizedValue(*readback, requested);
-    if (const auto drift = std::abs(readback->value - *expected);
-        drift > kAppliedParameterTolerance) {
-        error = juce::String::formatted(
-            "Plugin parameter %d did not accept the requested value: requested %.6f, "
-            "effective %.6f.",
-            parameterIndex, requested, readback->value);
-        return false;
-    }
-    if (!requestedDisplay.has_value()) return true;
-    if (!PluginRack::equivalentDisplayText(*requestedDisplay, readback->displayValue,
-                                           readback->label)) {
-        error = juce::String::formatted(
-            "Plugin parameter %d did not accept the requested value: requested \"%s\", "
-            "effective \"%s\".",
-            parameterIndex, requestedDisplay->toRawUTF8(), readback->displayValue.toRawUTF8());
-        return false;
-    }
-    return true;
 }
 
 }  // namespace
@@ -157,11 +99,11 @@ std::uint64_t TimelineEngine::committedRevision() const {
     });
 }
 
-std::shared_ptr<PluginRack> TimelineEngine::deviceHandle(const EffectOwnerSpec& owner,
-                                                         const juce::String& deviceId) const {
+std::shared_ptr<LivePluginRack> TimelineEngine::deviceHandle(const EffectOwnerSpec& owner,
+                                                             const juce::String& deviceId) const {
     return graphRegistry.access([&](const ControlGraphRegistry::State& graphs) {
         auto* graph = graphs.latestCommitted;
-        if (graph == nullptr) return std::shared_ptr<PluginRack>{};
+        if (graph == nullptr) return std::shared_ptr<LivePluginRack>{};
         std::shared_ptr<PluginChain> chain;
         if (owner.kind == EffectOwnerKindSpec::master) {
             chain = graph->mixer.masterEffects;
@@ -173,7 +115,7 @@ std::shared_ptr<PluginRack> TimelineEngine::deviceHandle(const EffectOwnerSpec& 
             chain = track->runtime->effectChainHandle();
         }
         auto* rack = chain != nullptr ? chain->findDevice(deviceId) : nullptr;
-        return rack != nullptr ? std::shared_ptr<PluginRack>(chain, rack) : nullptr;
+        return rack != nullptr ? std::shared_ptr<LivePluginRack>(chain, rack) : nullptr;
     });
 }
 
@@ -186,10 +128,10 @@ bool TimelineEngine::preparedDeviceIsReused(const EffectOwnerSpec& owner,
     });
 }
 
-PluginRack* TimelineEngine::findCommittedRack(const ControlGraphRegistry::State& graphs,
-                                              const EffectOwnerSpec& deviceOwner,
-                                              const juce::String& deviceId, const char* noun,
-                                              juce::String& error) {
+LivePluginRack* TimelineEngine::findCommittedRack(const ControlGraphRegistry::State& graphs,
+                                                  const EffectOwnerSpec& deviceOwner,
+                                                  const juce::String& deviceId, const char* noun,
+                                                  juce::String& error) {
     if (graphs.latestCommitted == nullptr) {
         error = "Arrangement Graph is not loaded.";
         return nullptr;
@@ -235,7 +177,6 @@ std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterStatus(
         error = "Channel Device was not found.";
         return std::nullopt;
     }
-    if (!synchronizeDeviceParameters(*device, error)) return std::nullopt;
     return juce::MessageManager::callSync([&]() -> std::optional<DeviceParametersSpec> {
                DeviceParametersSpec result;
                for (const auto& parameter : device->parameters()) {
@@ -261,7 +202,7 @@ std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterStatus(
 
 std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterValueForText(
     const EffectOwnerSpec& owner, const juce::String& deviceId, const juce::String& parameterId,
-    const juce::String& display, juce::String& error) {
+    const juce::String& display, const bool nearest, juce::String& error) {
     auto parameters = deviceParameterStatus(owner, deviceId, error);
     if (!parameters) return std::nullopt;
     const auto device = deviceHandle(owner, deviceId);
@@ -274,10 +215,10 @@ std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterValueForText(
         error = "automation parameter ID is unavailable";
         return std::nullopt;
     }
-    const auto normalized =
-        juce::MessageManager::callSync([&] {
-            return device->parameterValueForText(static_cast<int>(found->index), display, error);
-        }).value_or(std::nullopt);
+    const auto normalized = juce::MessageManager::callSync([&] {
+                                return device->resolveParameterDisplay(
+                                    static_cast<int>(found->index), display, nearest, error);
+                            }).value_or(std::nullopt);
     if (!normalized) return std::nullopt;
     auto result = *found;
     result.value = *normalized;
@@ -293,10 +234,10 @@ std::optional<DeviceParametersSpec> TimelineEngine::deviceParameterDisplayValue(
         error = "Channel Device was not found.";
         return std::nullopt;
     }
-    const auto display =
-        juce::MessageManager::callSync([&] {
-            return device->parameterDisplayValue(static_cast<int>(parameterIndex), value, error);
-        }).value_or(std::nullopt);
+    const auto display = juce::MessageManager::callSync([&] {
+                             return device->readParameterDisplayValue(
+                                 static_cast<int>(parameterIndex), value, error);
+                         }).value_or(std::nullopt);
     if (!display) return std::nullopt;
     DeviceParameterSpec parameter;
     parameter.index = parameterIndex;
@@ -327,50 +268,23 @@ std::optional<DeviceProgramsSpec> TimelineEngine::deviceProgramStatus(
         .value_or(std::nullopt);
 }
 
-std::optional<PluginStateData> TimelineEngine::devicePersistedState(
+std::optional<CapturedPluginState> TimelineEngine::devicePersistedState(
     const EffectOwnerSpec& deviceOwner, const juce::String& deviceId, juce::String& error) {
     const auto target = deviceHandle(deviceOwner, deviceId);
     if (target == nullptr) {
         error = "Channel Device was not found.";
         return std::nullopt;
     }
-    if (!synchronizeDeviceParameters(*target, error)) return std::nullopt;
-    // The shared handle keeps the rack alive while its state is serialized.
-    return juce::MessageManager::callSync([&]() -> std::optional<PluginStateData> {
-               return capturePersistedState(*target, error);
+    return juce::MessageManager::callSync([&]() -> std::optional<CapturedPluginState> {
+               juce::String captureError;
+               auto state = target->captureState(captureError);
+               if (!state.has_value()) {
+                   error = captureError;
+                   return std::nullopt;
+               }
+               return CapturedPluginState{std::move(*state), target->latestEditToken()};
            })
         .value_or(std::nullopt);
-}
-
-bool TimelineEngine::setDeviceBypassed(const EffectOwnerSpec& deviceOwner,
-                                       const juce::String& deviceId, const bool bypassed,
-                                       juce::String& error) noexcept {
-    return graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
-        if (graphs.latestCommitted == nullptr) {
-            error = "Arrangement Graph is not loaded.";
-            return false;
-        }
-        auto* device = findRack(*graphs.latestCommitted, deviceOwner, deviceId);
-        if (device != nullptr && device->isAutomationActive()) {
-            error = "device state editing is unavailable during automation read";
-            return false;
-        }
-        if (deviceOwner.kind == EffectOwnerKindSpec::track) {
-            auto* track = graphs.latestCommitted->findTrack(deviceOwner.id);
-            if (track != nullptr && isInstrumentDevice(*track, deviceId)) {
-                if (track->runtime->instrument() == nullptr) {
-                    error = "Instrument runtime is not loaded.";
-                    return false;
-                }
-                track->runtime->instrument()->setBypassed(bypassed);
-                return true;
-            }
-        }
-        auto* effect = findCommittedRack(graphs, deviceOwner, deviceId, "bypass", error);
-        if (effect == nullptr) return false;
-        effect->setBypassed(bypassed);
-        return true;
-    });
 }
 
 bool TimelineEngine::previewInternalEffectParams(const EffectOwnerSpec& deviceOwner,
@@ -400,146 +314,28 @@ bool TimelineEngine::previewInternalEffectParams(const EffectOwnerSpec& deviceOw
     });
 }
 
-bool TimelineEngine::synchronizeDeviceParameters(PluginRack& rack, juce::String& error,
-                                                 const int parameterIndex, const float value) {
-    if (rack.isAutomationActive()) return true;
-    if (parameterIndex < 0 && !rack.hasQueuedParameterChanges()) {
-        // Persisted-state and program operations already ran on the message
-        // thread; without queued changes only the cached count and latency
-        // need a refresh.
-        return juce::MessageManager::callSync([&] {
-                   if (!rack.updateParameterCount()) {
-                       error = "The plugin parameter change queue could not be grown.";
-                       return false;
-                   }
-                   rack.refreshPreparedLatencySamples();
-                   rack.notifyHostParameterChanges();
-                   return true;
-               })
-            .value_or(false);
-    }
-    RealtimeCommand command;
-    command.kind = RealtimeCommand::Kind::applyDeviceParameters;
-    command.pluginRack = &rack;
-    command.graphSerial = graphRegistry.access([](const ControlGraphRegistry::State& graphs) {
-        return graphs.latestCommitted != nullptr ? graphs.latestCommitted->serial : 0;
-    });
-    command.parameterIndex = parameterIndex;
-    command.parameterValue = value;
-    auto sequence = submit(command);
-    if (!sequence.has_value()) {
-        error = "The realtime command queue is full.";
-        return false;
-    }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    auto lastSubmit = std::chrono::steady_clock::now();
-    while (rack.completedControlSequence.load(std::memory_order_acquire) < *sequence) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now >= deadline) {
-            rack.cancelledControlSequence.store(*sequence, std::memory_order_release);
-            error = "Plugin parameter application timed out.";
-            return false;
-        }
-        if (now - lastSubmit >= std::chrono::milliseconds(100)) {
-            // The audio thread never waits on pluginLock. If a state edit held
-            // the lock when the command drained, the command was skipped; issue
-            // the same change again now that the critical section has moved on.
-            rack.cancelledControlSequence.store(*sequence, std::memory_order_release);
-            const auto retried = submit(command);
-            if (retried.has_value()) sequence = retried;
-            lastSubmit = now;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return juce::MessageManager::callSync([&] {
-               if (!rack.updateParameterCount()) {
-                   error = "The plugin parameter change queue could not be grown.";
-                   return false;
-               }
-               rack.refreshPreparedLatencySamples();
-               rack.notifyHostParameterChanges();
-               return true;
-           })
-        .value_or(false);
-}
-
-bool TimelineEngine::setDeviceParameter(const EffectOwnerSpec& deviceOwner,
-                                        const juce::String& deviceId, const int parameterIndex,
-                                        const std::optional<float> value, juce::String& error,
-                                        const std::optional<juce::String>& display,
-                                        const bool nearest) {
-    const auto rackOwner = deviceHandle(deviceOwner, deviceId);
-    auto* rack = rackOwner.get();
+bool TimelineEngine::previewDeviceParameter(const EffectOwnerSpec& deviceOwner,
+                                            const juce::String& deviceId, const int parameterIndex,
+                                            const float value, juce::String& error) noexcept {
+    const auto rack = deviceHandle(deviceOwner, deviceId);
     if (rack == nullptr) {
         error = "Channel Device was not found.";
         return false;
     }
-    if (rack->isAutomationActive()) {
-        error = "device state editing is unavailable during automation read";
-        return false;
-    }
+    if (!rack->canEditParameters(error)) return false;
     if (parameterIndex < 0 || static_cast<std::size_t>(parameterIndex) >= rack->parameterCount()) {
         error = "Track Device parameter index is invalid.";
         return false;
     }
-    if (value.has_value() == display.has_value()) {
-        error = "Select exactly one of value or display.";
+    if (!std::isfinite(value)) {
+        error = "Track Device parameter value is not finite.";
         return false;
     }
-    if (nearest && !display.has_value()) {
-        error = "Nearest requires numeric display text.";
+    if (!rack->enqueueParameterUpdate(parameterIndex, value)) {
+        error = "The plugin parameter change queue cannot handle this index.";
         return false;
     }
-    if (!rack->canQueueParameterValue(parameterIndex, error)) return false;
-    auto normalized = value;
-    if (display.has_value()) {
-        normalized =
-            juce::MessageManager::callSync([&] {
-                return rack->parameterValueForText(parameterIndex, *display, error, nearest);
-            }).value_or(std::nullopt);
-        if (!normalized.has_value()) return false;
-    }
-    auto expectedDisplay = display;
-    if (nearest) {
-        expectedDisplay =
-            juce::MessageManager::callSync([&] {
-                return rack->parameterDisplayValue(parameterIndex, *normalized, error);
-            }).value_or(std::nullopt);
-        if (!expectedDisplay.has_value()) return false;
-    }
-    const HostEditScope edit(rack->hostEditInProgress);
-    if (!synchronizeDeviceParameters(*rack, error, parameterIndex, *normalized)) return false;
-    return verifyDeviceParameterApplication(*rack, parameterIndex, *normalized, expectedDisplay,
-                                            error);
-}
-
-bool TimelineEngine::setDevicePersistedState(const EffectOwnerSpec& deviceOwner,
-                                             const juce::String& deviceId,
-                                             const PluginStateSpec& persistedState,
-                                             juce::String& error) {
-    const auto rack = deviceHandle(deviceOwner, deviceId);
-    if (rack == nullptr) {
-        error = "Channel Device was not found.";
-        return false;
-    }
-    const HostEditScope edit(rack->hostEditInProgress);
-    const auto applied = juce::MessageManager::callSync(
-        [&] { return rack->applyPersistedState(persistedState, error); });
-    return applied.value_or(false) && synchronizeDeviceParameters(*rack, error);
-}
-
-bool TimelineEngine::setDeviceProgram(const EffectOwnerSpec& deviceOwner,
-                                      const juce::String& deviceId, const int programIndex,
-                                      juce::String& error) {
-    const auto rack = deviceHandle(deviceOwner, deviceId);
-    if (rack == nullptr) {
-        error = "Channel Device was not found.";
-        return false;
-    }
-    const HostEditScope edit(rack->hostEditInProgress);
-    const auto applied =
-        juce::MessageManager::callSync([&] { return rack->setProgram(programIndex, error); });
-    return applied.value_or(false) && synchronizeDeviceParameters(*rack, error);
+    return true;
 }
 
 }  // namespace riffra

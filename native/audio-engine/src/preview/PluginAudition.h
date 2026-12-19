@@ -5,7 +5,7 @@
 #include <atomic>
 #include <memory>
 
-#include "plugins/PluginRack.h"
+#include "plugins/LivePluginRack.h"
 
 namespace riffra {
 
@@ -24,11 +24,11 @@ public:
     // Lifecycle thread only.
     /// Starts playing `rack`, which must be prepared for `sampleRate` and
     /// blocks of at most `blockSize` frames.
-    void install(std::shared_ptr<PluginRack> rack, double sampleRate, int blockSize);
+    void install(std::shared_ptr<LivePluginRack> rack, double sampleRate, int blockSize);
     /// Fades the installed plug-in out, stops every realtime use of it, and
     /// returns it so the caller destroys it on its own thread.
-    [[nodiscard]] std::shared_ptr<PluginRack> uninstall() noexcept;
-    [[nodiscard]] PluginRack* installed() const noexcept;
+    [[nodiscard]] std::shared_ptr<LivePluginRack> uninstall() noexcept;
+    [[nodiscard]] LivePluginRack* installed() const noexcept;
 
     // MIDI callback threads.
     /// Queues live MIDI for an installed instrument; false when there is none.
@@ -45,7 +45,7 @@ public:
 
 private:
     struct Installed final {
-        std::shared_ptr<PluginRack> rack;
+        std::shared_ptr<LivePluginRack> rack;
         bool instrument = false;
         juce::AudioBuffer<float> renderBuffer;
         double sampleRate = 0.0;

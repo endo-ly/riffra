@@ -13,11 +13,7 @@ namespace riffra {
 namespace {
 
 constexpr auto kTrackDeviceWatchdogTimeout = std::chrono::seconds(10);
-// Sample-based instruments load their sounds before setState returns.
-constexpr auto kPluginStateRestoreWatchdogTimeout = std::chrono::seconds(120);
-// Queue budgets stay below the matching Rust-side response deadlines.
 constexpr auto kTrackDeviceQueueTimeout = std::chrono::seconds(8);
-constexpr auto kDeviceBypassQueueTimeout = std::chrono::seconds(2);
 constexpr auto kPluginEditorWatchdogTimeout = std::chrono::seconds(30);
 constexpr auto kPluginEditorQueueTimeout = std::chrono::seconds(8);
 
@@ -28,205 +24,84 @@ void failExpiredTrackDeviceCommand(const std::shared_ptr<CommandResponder>& pend
 
 }  // namespace
 
-void AudioCommandDispatcher::handle(const SetDeviceBypassedCommand& command,
-                                    CommandResponder responder) {
-    if (rejectDeviceCommandWhileTimelineBusy(responder)) return;
-    const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-
-    const auto submitted = context.runtimeLifecycle.submitWithQueueDeadline(
-        [this, command, pending] {
-            juce::String deviceError;
-            const auto changed = context.timelineEngine.setDeviceBypassed(
-                command.owner, command.deviceId, command.bypassed, deviceError);
-
-            if (changed)
-                pending->respond(DeviceAckSpec{});
-            else
-                pending->fail("trackDevice", deviceError, "track.device.bypass");
-        },
-        kTrackDeviceWatchdogTimeout, kDeviceBypassQueueTimeout,
-        [pending] { failExpiredTrackDeviceCommand(pending, "track.device.bypass"); });
-    if (!submitted) {
-        pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
-                      "track.device.bypass");
-    }
-}
-
 void AudioCommandDispatcher::handle(const SetInternalEffectPreviewParamsCommand& command,
                                     CommandResponder responder) {
-    if (rejectDeviceCommandWhileTimelineBusy(responder)) return;
-    const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-
-    const auto submitted = context.runtimeLifecycle.submitControl(
-        [this, command, pending] {
-            juce::String deviceError;
-            const auto changed = context.timelineEngine.previewInternalEffectParams(
-                command.owner, command.deviceId, command.parameterValues, deviceError);
-
-            if (changed)
-                pending->respond(DeviceAckSpec{});
-            else
-                pending->fail("trackDevice", deviceError, "track.device.nativePreview");
-        },
-        kTrackDeviceWatchdogTimeout, kDeviceBypassQueueTimeout,
-        [pending] { failExpiredTrackDeviceCommand(pending, "track.device.nativePreview"); });
-    if (!submitted) {
-        pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
-                      "track.device.nativePreview");
+    juce::String deviceError;
+    if (context.timelineEngine.previewInternalEffectParams(command.owner, command.deviceId,
+                                                           command.parameterValues, deviceError)) {
+        responder.respond(DeviceAckSpec{});
+        return;
     }
+    responder.fail("trackDevice", deviceError, "track.device.nativePreview");
 }
 
-void AudioCommandDispatcher::handle(const SetDeviceParameterCommand& command,
+void AudioCommandDispatcher::handle(const PreviewDeviceParameterCommand& command,
                                     CommandResponder responder) {
-    if (rejectDeviceCommandWhileTimelineBusy(responder)) return;
-    const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-
-    const auto submitted = context.runtimeLifecycle.submitControl(
-        [this, command, pending] {
-            juce::String deviceError;
-            const auto changed = context.timelineEngine.setDeviceParameter(
-                command.owner, command.deviceId, static_cast<int>(command.parameterIndex),
-                command.value, deviceError, command.display, command.nearest);
-
-            if (changed)
-                pending->respond(DeviceAckSpec{});
-            else
-                pending->fail("trackDevice", deviceError, "track.device.parameter");
-        },
-        kTrackDeviceWatchdogTimeout, kTrackDeviceQueueTimeout,
-        [pending] { failExpiredTrackDeviceCommand(pending, "track.device.parameter"); });
-    if (!submitted) {
-        pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
-                      "track.device.parameter");
+    juce::String deviceError;
+    if (context.timelineEngine.previewDeviceParameter(command.owner, command.deviceId,
+                                                      static_cast<int>(command.parameterIndex),
+                                                      command.value, deviceError)) {
+        responder.respond(DeviceAckSpec{});
+        return;
     }
+    responder.fail("trackDevice", deviceError, "track.device.previewParameter");
 }
 
 void AudioCommandDispatcher::handle(const GetDeviceCommand& command, CommandResponder responder) {
-    if (rejectDeviceCommandWhileTimelineBusy(responder)) return;
-    const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-
-    const auto submitted = context.runtimeLifecycle.submitControl(
-        [this, command, pending] {
-            juce::String deviceError;
-            std::optional<SidecarResponseSpec> result;
-            switch (command.query) {
-                case DeviceQuery::status:
-                    if (auto status = context.timelineEngine.deviceStatus(
-                            command.owner, command.deviceId, deviceError))
-                        result = std::move(*status);
-                    break;
-                case DeviceQuery::parameters:
-                    if (auto parameters = context.timelineEngine.deviceParameterStatus(
-                            command.owner, command.deviceId, deviceError))
-                        result = std::move(*parameters);
-                    break;
-                case DeviceQuery::parameterText:
-                    if (auto value = context.timelineEngine.deviceParameterValueForText(
-                            command.owner, command.deviceId, command.parameterId, command.display,
-                            deviceError))
-                        result = std::move(*value);
-                    break;
-                case DeviceQuery::parameterDisplay:
-                    if (auto value = context.timelineEngine.deviceParameterDisplayValue(
-                            command.owner, command.deviceId, command.parameterIndex,
-                            static_cast<float>(command.parameterValue), deviceError))
-                        result = std::move(*value);
-                    break;
-                case DeviceQuery::programs:
-                    if (auto programs = context.timelineEngine.deviceProgramStatus(
-                            command.owner, command.deviceId, deviceError))
-                        result = std::move(*programs);
-                    break;
-                case DeviceQuery::pluginState:
-                    if (auto state = context.timelineEngine.devicePersistedState(
-                            command.owner, command.deviceId, deviceError))
-                        if (auto wireState = publishPluginState(*state, deviceError))
-                            result = PluginStateResponseSpec{std::move(*wireState)};
-                    break;
-            }
-
-            if (result.has_value())
-                pending->respond(*result);
-            else
-                pending->fail("trackDevice", deviceError, "track.device.inspect");
-        },
-        kTrackDeviceWatchdogTimeout, kTrackDeviceQueueTimeout,
-        [pending] { failExpiredTrackDeviceCommand(pending, "track.device.inspect"); });
-    if (!submitted) {
-        pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
-                      "track.device.inspect");
+    juce::String deviceError;
+    std::optional<SidecarResponseSpec> result;
+    switch (command.query) {
+        case DeviceQuery::status:
+            if (auto status = context.timelineEngine.deviceStatus(command.owner, command.deviceId,
+                                                                  deviceError))
+                result = std::move(*status);
+            break;
+        case DeviceQuery::parameters:
+            if (auto parameters = context.timelineEngine.deviceParameterStatus(
+                    command.owner, command.deviceId, deviceError))
+                result = std::move(*parameters);
+            break;
+        case DeviceQuery::parameterText:
+            if (auto value = context.timelineEngine.deviceParameterValueForText(
+                    command.owner, command.deviceId, command.parameterId, command.display,
+                    command.nearest, deviceError))
+                result = std::move(*value);
+            break;
+        case DeviceQuery::parameterDisplay:
+            if (auto value = context.timelineEngine.deviceParameterDisplayValue(
+                    command.owner, command.deviceId, command.parameterIndex,
+                    static_cast<float>(command.parameterValue), deviceError))
+                result = std::move(*value);
+            break;
+        case DeviceQuery::programs:
+            if (auto programs = context.timelineEngine.deviceProgramStatus(
+                    command.owner, command.deviceId, deviceError))
+                result = std::move(*programs);
+            break;
+        case DeviceQuery::pluginState:
+            if (auto captured = context.timelineEngine.devicePersistedState(
+                    command.owner, command.deviceId, deviceError))
+                if (auto wireState = publishPluginState(captured->state, deviceError))
+                    result = PluginStateResponseSpec{std::move(*wireState), captured->editToken};
+            break;
     }
-}
-
-void AudioCommandDispatcher::handle(const SetPluginStateCommand& command,
-                                    CommandResponder responder) {
-    if (rejectDeviceCommandWhileTimelineBusy(responder)) return;
-    const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-
-    const auto submitted = context.runtimeLifecycle.submitControl(
-        [this, command, pending] {
-            juce::String deviceError;
-            const auto changed = context.timelineEngine.setDevicePersistedState(
-                command.owner, command.deviceId, command.state, deviceError);
-
-            if (changed)
-                pending->respond(DeviceAckSpec{});
-            else
-                pending->fail("trackDevice", deviceError, "track.device.setPluginState");
-        },
-        kPluginStateRestoreWatchdogTimeout, kTrackDeviceQueueTimeout,
-        [pending] { failExpiredTrackDeviceCommand(pending, "track.device.setPluginState"); });
-    if (!submitted) {
-        pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
-                      "track.device.setPluginState");
-    }
-}
-
-void AudioCommandDispatcher::handle(const SetDeviceProgramCommand& command,
-                                    CommandResponder responder) {
-    if (rejectDeviceCommandWhileTimelineBusy(responder)) return;
-    const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-
-    const auto submitted = context.runtimeLifecycle.submitControl(
-        [this, command, pending] {
-            juce::String deviceError;
-            const auto changed = context.timelineEngine.setDeviceProgram(
-                command.owner, command.deviceId, static_cast<int>(command.programIndex),
-                deviceError);
-            const auto state = changed ? context.timelineEngine.devicePersistedState(
-                                             command.owner, command.deviceId, deviceError)
-                                       : std::nullopt;
-
-            auto wireState =
-                state.has_value() ? publishPluginState(*state, deviceError) : std::nullopt;
-            if (wireState.has_value())
-                pending->respond(DeviceProgramChangedSpec{std::move(*wireState)});
-            else
-                pending->fail("trackDevice", deviceError, "track.device.setProgram");
-        },
-        kTrackDeviceWatchdogTimeout, kTrackDeviceQueueTimeout,
-        [pending] { failExpiredTrackDeviceCommand(pending, "track.device.setProgram"); });
-    if (!submitted) {
-        pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
-                      "track.device.setProgram");
-    }
+    if (result.has_value())
+        responder.respond(*result);
+    else
+        responder.fail("trackDevice", deviceError, "track.device.inspect");
 }
 
 void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                                     CommandResponder responder) {
-    if (rejectDeviceCommandWhileTimelineBusy(responder)) return;
     const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-
     const auto submitted = context.runtimeLifecycle.submitWithQueueDeadline(
         [this, command, pending] {
-            auto deviceOwner = context.timelineEngine.deviceHandle(command.owner, command.deviceId);
-            auto* device = deviceOwner.get();
-            if (device == nullptr) {
+            auto rack = context.timelineEngine.deviceHandle(command.owner, command.deviceId);
+            if (rack == nullptr) {
                 pending->fail("trackDevice", "Track Device was not found.",
                               "track.pluginEditor.open");
                 return;
             }
-            const auto sourcePluginPath = device->status().path;
             if (trackPluginEditor != nullptr) {
                 trackPluginEditor->close();
                 if (!trackPluginEditor->waitForClosingState(0)) {
@@ -239,75 +114,46 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
             }
             pluginEditorOwner = command.owner;
             trackPluginEditorDeviceId = command.deviceId;
-            const std::weak_ptr<PluginRack> weakDevice = deviceOwner;
+            trackPluginEditorRevision = context.timelineEngine.committedRevision();
+            const auto openRevision = trackPluginEditorRevision;
+            const std::weak_ptr<LivePluginRack> weakDevice = rack;
             trackPluginEditor = std::make_shared<PluginEditorHost>(
-                std::move(deviceOwner),
-                [this, command, weakDevice] {
-                    const auto stateKey =
-                        "track-state:" + (command.projectId + ":" + command.deviceId).toStdString();
-                    // State events are best-effort latest-value updates. Capacity
-                    // drops and shutdown must never become unbounded control errors.
-                    (void)context.runtimeLifecycle.submitState(
-                        stateKey,
-                        [this, command, weakDevice] {
-                            const auto device = weakDevice.lock();
-                            if (device == nullptr || context.timelineEngine.deviceHandle(
-                                                         command.owner, command.deviceId) != device)
-                                return;
-                            juce::String error;
-                            const auto state = context.timelineEngine.devicePersistedState(
-                                command.owner, command.deviceId, error);
-                            auto wireState = state.has_value() ? publishPluginState(*state, error)
-                                                               : std::nullopt;
-                            if (!wireState.has_value()) {
-                                context.protocolOutput.writeEvent(FaultSpec{
-                                    {"trackDevice", error, "track.pluginEditor.capture", {}}});
-                                return;
-                            }
-                            context.protocolOutput.writeEvent(PluginStateChangedSpec{
-                                command.projectId, command.owner, command.deviceId,
-                                std::move(*wireState), context.timelineEngine.committedRevision()});
-                        },
-                        kTrackDeviceWatchdogTimeout, RuntimeLifecycleExecutor::TaskThread::control);
-                },
-                [this, command, sourcePluginPath](const std::optional<PluginStateData>& state,
-                                                  const juce::String& error) {
-                    // The closing state bypasses the best-effort state lane: once the editor is
-                    // gone, a dropped or skipped update would never be captured again.
-                    juce::String failure = error;
-                    auto wireState =
-                        state.has_value() ? publishPluginState(*state, failure) : std::nullopt;
+                rack,
+                [this, command, weakDevice, openRevision](PluginStateObservation observation) {
+                    const auto device = weakDevice.lock();
+                    if (device == nullptr) return;
+                    if (!observation.isFinal) {
+                        const auto current =
+                            context.timelineEngine.deviceHandle(command.owner, command.deviceId);
+                        if (current == nullptr || current.get() != device.get()) return;
+                    }
+                    juce::String failure = observation.error;
+                    auto wireState = observation.state.has_value()
+                                         ? publishPluginState(*observation.state, failure)
+                                         : std::nullopt;
                     if (!wireState.has_value()) {
                         context.protocolOutput.writeEvent(
                             FaultSpec{{"trackDevice", failure, "track.pluginEditor.capture", {}}});
                         return;
                     }
-                    context.protocolOutput.writeClosingPluginState(PluginStateChangedSpec{
-                        command.projectId, command.owner, command.deviceId, std::move(*wireState),
-                        context.timelineEngine.committedRevision(), true, sourcePluginPath});
-                },
-                [this, command, weakDevice](const int parameterIndex, const float value) {
-                    const auto stateKey =
-                        "track-parameter:" +
-                        (command.projectId + ":" + command.deviceId).toStdString() + ":" +
-                        std::to_string(parameterIndex);
-                    // State events are best-effort latest-value updates. Capacity
-                    // drops and shutdown must never become unbounded control errors.
-                    (void)context.runtimeLifecycle.submitState(
-                        stateKey,
-                        [this, command, parameterIndex, value, weakDevice] {
-                            const auto device = weakDevice.lock();
-                            if (device == nullptr || context.timelineEngine.deviceHandle(
-                                                         command.owner, command.deviceId) != device)
-                                return;
-                            context.protocolOutput.writeEvent(PluginParameterChangedSpec{
-                                command.projectId, command.owner, command.deviceId,
-                                static_cast<std::uint32_t>(parameterIndex), value});
-                        },
-                        kTrackDeviceWatchdogTimeout);
-                },
-                PluginEditorHost::ClosedCallback{});
-            trackPluginEditorOpen.store(true, std::memory_order_release);
+                    const auto current =
+                        context.timelineEngine.deviceHandle(command.owner, command.deviceId);
+                    const auto revision = current != nullptr && current.get() == device.get()
+                                              ? context.timelineEngine.committedRevision()
+                                              : openRevision;
+                    PluginStateObservedSpec observed;
+                    observed.timeline = true;
+                    observed.projectId = command.projectId;
+                    observed.owner = command.owner;
+                    observed.deviceId = command.deviceId;
+                    observed.projectionRevision = revision;
+                    observed.editToken = observation.editToken;
+                    observed.state = std::move(*wireState);
+                    observed.isFinal = observation.isFinal;
+                    if (observation.isFinal && observation.sourcePluginPath.isNotEmpty())
+                        observed.sourcePluginPath = observation.sourcePluginPath;
+                    context.protocolOutput.writePluginStateObserved(observed);
+                });
             juce::String editorError;
             bool opened = false;
             try {
@@ -318,7 +164,6 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
             } catch (...) {
                 editorError = "Track VST3 editor opening failed with an unknown exception.";
             }
-
             if (!opened) {
                 releaseTrackPluginEditor();
                 pending->fail("pluginEditor", editorError, "track.pluginEditor.open");
@@ -336,35 +181,31 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
 
 void AudioCommandDispatcher::handle(const ClosePluginEditorCommand& command,
                                     CommandResponder responder) {
-    // Only a lifecycle task opens an editor, so without one there is no
-    // closing state to capture and no reason to wait for a running Graph load.
-    if (!trackPluginEditorOpen.load(std::memory_order_acquire)) {
-        responder.respond(DeviceAckSpec{});
-        return;
-    }
+    const auto pending = std::make_shared<CommandResponder>(std::move(responder));
     const auto timeout = std::chrono::milliseconds(static_cast<std::int64_t>(command.timeoutMs));
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    // The editor shares the Message Thread with VST lifecycle tasks; closing
-    // it waits until none of them runs.
-    if (!context.runtimeLifecycle.waitForIdle(timeout)) {
-        responder.fail("runtimeLifecycle",
-                       "The VST lifecycle executor did not become idle in time.",
-                       "track.pluginEditor.close");
-        return;
+    const auto submitted = context.runtimeLifecycle.submitWithQueueDeadline(
+        [this, pending, timeout] {
+            if (trackPluginEditor != nullptr) {
+                const auto deadline = std::chrono::steady_clock::now() + timeout;
+                trackPluginEditor->close();
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    deadline - std::chrono::steady_clock::now());
+                if (!trackPluginEditor->waitForClosingState(static_cast<int>(
+                        std::clamp<std::int64_t>(remaining.count(), 0, INT_MAX)))) {
+                    pending->fail("trackDevice", "The closing plugin state could not be captured.",
+                                  "track.pluginEditor.close");
+                    return;
+                }
+                releaseTrackPluginEditor();
+            }
+            pending->respond(DeviceAckSpec{});
+        },
+        kPluginEditorWatchdogTimeout, kPluginEditorQueueTimeout,
+        [pending] { failExpiredTrackDeviceCommand(pending, "track.pluginEditor.close"); });
+    if (!submitted) {
+        pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
+                      "track.pluginEditor.close");
     }
-    if (trackPluginEditor != nullptr) {
-        trackPluginEditor->close();
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-            deadline - std::chrono::steady_clock::now());
-        if (!trackPluginEditor->waitForClosingState(
-                static_cast<int>(std::clamp<std::int64_t>(remaining.count(), 0, INT_MAX)))) {
-            responder.fail("trackDevice", "The closing plugin state could not be captured.",
-                           "track.pluginEditor.close");
-            return;
-        }
-        releaseTrackPluginEditor();
-    }
-    responder.respond(DeviceAckSpec{});
 }
 
 }  // namespace riffra

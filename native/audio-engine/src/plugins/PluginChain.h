@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "EffectRuntime.h"
-#include "PluginRack.h"
+#include "LivePluginRack.h"
 #include "PluginThreadDispatch.h"
 #include "concurrency/CancellationToken.h"
 #include "contract/ExecutionGraph.h"
@@ -61,8 +61,6 @@ class PluginChain;
 /// Prepared instances a chain may adopt instead of loading them again.
 struct PluginChainReuse final {
     const PluginChain* previous = nullptr;
-    /// Whether a plugin's persisted state must also match to adopt its instance.
-    bool matchPersistedState = true;
     /// Whether adopted native effects receive their new projection immediately
     /// during `load` (false when a staged snapshot defers projection until commit).
     bool applyPendingProjection = true;
@@ -93,7 +91,6 @@ public:
     /// order, so the projection can keep editing them without reloading.
     [[nodiscard]] bool sharesDeviceInstancesWith(const PluginChain& other) const noexcept;
     void reset() noexcept;
-    void release() noexcept;
     void clear() noexcept;
     void allNotesOff() noexcept;
     void notifyTransportStopped(const PluginTransportPosition& transport, int numSamples) noexcept;
@@ -105,10 +102,6 @@ public:
                  PluginChainAlignment* inputAlignment = nullptr,
                  const PluginTransportPosition* transport = nullptr) noexcept;
     bool setBypassed(const juce::String& deviceId, bool bypassed) noexcept;
-    bool setParameter(const juce::String& deviceId, int parameterIndex, float value,
-                      juce::String& error) noexcept;
-    [[nodiscard]] std::optional<PluginStateData> persistedState(const juce::String& deviceId,
-                                                                juce::String& error) const;
     [[nodiscard]] int latencySamples() const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;
     [[nodiscard]] int size() const noexcept;
@@ -127,8 +120,8 @@ public:
     [[nodiscard]] EffectRuntime* findRuntime(const juce::String& deviceId) noexcept;
     [[nodiscard]] const EffectRuntime* findRuntime(const juce::String& deviceId) const noexcept;
     /// The prepared plugin of one VST3 device; null for a native effect.
-    [[nodiscard]] PluginRack* findDevice(const juce::String& deviceId) noexcept;
-    [[nodiscard]] const PluginRack* findDevice(const juce::String& deviceId) const noexcept;
+    [[nodiscard]] LivePluginRack* findDevice(const juce::String& deviceId) noexcept;
+    [[nodiscard]] const LivePluginRack* findDevice(const juce::String& deviceId) const noexcept;
     /// The prepared native effect of one device; null for a plugin.
     [[nodiscard]] InternalEffectRuntime* findInternalEffect(const juce::String& deviceId) noexcept;
     /// Moves the analysis state of every native effect forward by `numSamples`
@@ -147,6 +140,8 @@ private:
         std::shared_ptr<EffectRuntime> effect;
         juce::AudioBuffer<float> sidechainBuffer;
         PluginSidechainCapability sidechain;
+        PluginReuseBranch pendingBranch = PluginReuseBranch::rebuild;
+        std::optional<PluginStateSpec> pendingPluginState;
     };
 
     void prepareBuffers(int blockSize) noexcept;
@@ -156,14 +151,18 @@ private:
     [[nodiscard]] static std::vector<juce::String> enabledSidechainTargets(
         const std::vector<juce::String>& deviceIds,
         const std::vector<SidechainSendSpec>& sidechainSends);
-    /// The prepared plugin of a previous chain that `spec` still describes exactly.
-    [[nodiscard]] static std::shared_ptr<Vst3EffectRuntime> adoptablePlugin(
-        const Reuse& reuse, const Vst3EffectSpec& spec);
+    /// The prepared plugin of a previous chain with the same identity and format.
+    [[nodiscard]] static std::shared_ptr<LivePluginRack> reusablePlugin(const Reuse& reuse,
+                                                                        const Vst3EffectSpec& spec,
+                                                                        double sampleRate,
+                                                                        int blockSize);
     /// The prepared native effect of a previous chain that `spec` still describes exactly.
     [[nodiscard]] static std::shared_ptr<InternalEffectRuntime> adoptableInternalEffect(
         const Reuse& reuse, const NativeEffectSpec& spec);
 
     std::vector<Device> devices;
+    double preparedSampleRate = 0.0;
+    int preparedBlockSize = 0;
     std::vector<juce::String> sidechainTargets;
     juce::AudioBuffer<float> scratchBuffer;
 };

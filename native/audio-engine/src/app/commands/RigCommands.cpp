@@ -26,13 +26,7 @@ void failExpiredRigCommand(const std::shared_ptr<CommandResponder>& pending,
 }  // namespace
 
 void AudioCommandDispatcher::handle(const OpenRigCommand& command, CommandResponder responder) {
-    if (rejectWhileTimelineBusy(
-            responder,
-            "The Arrangement Graph is still loading a VST3. The rig can be started when it "
-            "finishes."))
-        return;
     const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-    timelineOperationRunning.store(true, std::memory_order_release);
     const auto submitted = context.runtimeLifecycle.submitWithQueueDeadline(
         [this, projection = command.projection, pending] {
             juce::String error;
@@ -44,7 +38,6 @@ void AudioCommandDispatcher::handle(const OpenRigCommand& command, CommandRespon
             } catch (...) {
                 error = "Starting the rig failed with an unknown exception.";
             }
-            timelineOperationRunning.store(false, std::memory_order_release);
             if (!opened) {
                 pending->fail("rig", error, "rig.start");
                 return;
@@ -52,55 +45,33 @@ void AudioCommandDispatcher::handle(const OpenRigCommand& command, CommandRespon
             pending->respond(RigAckSpec{});
         },
         kRigLoadWatchdogTimeout, kRigCommandQueueTimeout,
-        [this, pending] {
-            timelineOperationRunning.store(false, std::memory_order_release);
-            failExpiredRigCommand(pending, "rig.start");
-        });
+        [pending] { failExpiredRigCommand(pending, "rig.start"); });
     if (!submitted) {
-        timelineOperationRunning.store(false, std::memory_order_release);
         pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.", "rig.start");
     }
 }
 
 void AudioCommandDispatcher::handle(const CloseRigCommand&, CommandResponder responder) {
-    if (rejectWhileTimelineBusy(
-            responder,
-            "The Arrangement Graph is still loading a VST3. The rig can be stopped when it "
-            "finishes."))
-        return;
     const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-    timelineOperationRunning.store(true, std::memory_order_release);
-    // The closing state is captured before the instances are destroyed.
-    juce::String closeError;
-    if (!closeRigEditorAndWait(kRigEditorCloseTimeout, closeError)) {
-        timelineOperationRunning.store(false, std::memory_order_release);
-        pending->fail("rig", closeError, "rig.stop");
-        return;
-    }
     const auto submitted = context.runtimeLifecycle.submitWithQueueDeadline(
         [this, pending] {
+            juce::String closeError;
+            if (!closeRigEditorAndWait(kRigEditorCloseTimeout, closeError)) {
+                pending->fail("rig", closeError, "rig.stop");
+                return;
+            }
             context.pipeline.rig().uninstall();
-            timelineOperationRunning.store(false, std::memory_order_release);
             pending->respond(RigAckSpec{});
         },
         kRigCloseWatchdogTimeout, kRigCommandQueueTimeout,
-        [this, pending] {
-            timelineOperationRunning.store(false, std::memory_order_release);
-            failExpiredRigCommand(pending, "rig.stop");
-        });
+        [pending] { failExpiredRigCommand(pending, "rig.stop"); });
     if (!submitted) {
-        timelineOperationRunning.store(false, std::memory_order_release);
         pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.", "rig.stop");
     }
 }
 
 void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(
-            responder,
-            "The Arrangement Graph is still loading a VST3. The rig editor can be opened when it "
-            "finishes."))
-        return;
     const auto pending = std::make_shared<CommandResponder>(std::move(responder));
     const auto submitted = context.runtimeLifecycle.submitWithQueueDeadline(
         [this, command, pending] {
@@ -114,7 +85,6 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                 pending->fail("rig", "The rig is not playing.", "rig.editor.open");
                 return;
             }
-            const auto sourcePluginPath = rack->status().path;
             if (rigEditor != nullptr) {
                 rigEditor->close();
                 if (!rigEditor->waitForClosingState(0)) {
@@ -125,59 +95,48 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                 releaseRigEditor();
             }
             rigEditorRack = rack;
-            const std::weak_ptr<PluginRack> weakRack = rack;
+            rigEditorDeviceId = command.deviceId;
+            rigEditorRevision = context.pipeline.rig().revision();
+            const auto openRevision = rigEditorRevision;
+            const std::weak_ptr<LivePluginRack> weakRack = rack;
             rigEditor = std::make_shared<PluginEditorHost>(
-                std::move(rack),
-                [this, rigId, deviceId = command.deviceId, weakRack] {
-                    const auto stateKey = "rig-state:" + (rigId + ":" + deviceId).toStdString();
-                    // State events are best-effort latest-value updates. Capacity
-                    // drops and shutdown must never become unbounded control errors.
-                    (void)context.runtimeLifecycle.submitState(
-                        stateKey,
-                        [this, rigId, deviceId, weakRack] {
-                            const auto rack = weakRack.lock();
-                            auto& engine = context.pipeline.rig();
-                            if (rack == nullptr || engine.rigId() != rigId ||
-                                engine.findRack(deviceId) != rack)
-                                return;
-                            const auto revision = engine.revision();
-                            juce::String error;
-                            const auto state = capturePersistedState(*rack, error);
-                            auto wireState = state.has_value() ? publishPluginState(*state, error)
-                                                               : std::nullopt;
-                            if (!wireState.has_value()) {
-                                context.protocolOutput.writeEvent(
-                                    FaultSpec{{"rig", error, "rig.editor.capture", {}}});
-                                return;
-                            }
-                            context.protocolOutput.writeEvent(RigPluginStateChangedSpec{
-                                rigId, deviceId, std::move(*wireState), revision});
-                        },
-                        kRigEditorWatchdogTimeout, RuntimeLifecycleExecutor::TaskThread::control);
-                },
-                [this, rigId, deviceId = command.deviceId, weakRack, sourcePluginPath](
-                    const std::optional<PluginStateData>& state, const juce::String& error) {
-                    const auto rack = weakRack.lock();
+                rack, [this, rigId, deviceId = command.deviceId, weakRack,
+                       openRevision](PluginStateObservation observation) {
+                    const auto rackLocked = weakRack.lock();
+                    if (rackLocked == nullptr) return;
                     auto& engine = context.pipeline.rig();
-                    if (rack == nullptr || engine.rigId() != rigId ||
-                        engine.findRack(deviceId) != rack)
-                        return;
-                    // The closing state bypasses the best-effort state lane: once the editor is
-                    // gone, a dropped or skipped update would never be captured again.
-                    juce::String failure = error;
-                    auto wireState =
-                        state.has_value() ? publishPluginState(*state, failure) : std::nullopt;
+                    if (!observation.isFinal) {
+                        const auto current = engine.findRack(deviceId);
+                        if (engine.rigId() != rigId || current == nullptr ||
+                            current.get() != rackLocked.get())
+                            return;
+                    }
+                    juce::String failure = observation.error;
+                    auto wireState = observation.state.has_value()
+                                         ? publishPluginState(*observation.state, failure)
+                                         : std::nullopt;
                     if (!wireState.has_value()) {
                         context.protocolOutput.writeEvent(
                             FaultSpec{{"rig", failure, "rig.editor.capture", {}}});
                         return;
                     }
-                    context.protocolOutput.writeClosingRigPluginState(
-                        RigPluginStateChangedSpec{rigId, deviceId, std::move(*wireState),
-                                                  engine.revision(), false, sourcePluginPath});
-                },
-                PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{});
-            rigEditorOpen.store(true, std::memory_order_release);
+                    const auto current = engine.findRack(deviceId);
+                    const auto revision = engine.rigId() == rigId && current != nullptr &&
+                                                  current.get() == rackLocked.get()
+                                              ? engine.revision()
+                                              : openRevision;
+                    PluginStateObservedSpec observed;
+                    observed.timeline = false;
+                    observed.rigId = rigId;
+                    observed.deviceId = deviceId;
+                    observed.projectionRevision = revision;
+                    observed.editToken = observation.editToken;
+                    observed.state = std::move(*wireState);
+                    observed.isFinal = observation.isFinal;
+                    if (observation.isFinal && observation.sourcePluginPath.isNotEmpty())
+                        observed.sourcePluginPath = observation.sourcePluginPath;
+                    context.protocolOutput.writePluginStateObserved(observed);
+                });
             juce::String editorError;
             bool opened = false;
             try {
@@ -205,29 +164,33 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
 
 void AudioCommandDispatcher::handle(const CloseRigEditorCommand& command,
                                     CommandResponder responder) {
-    // Without an editor there is no closing state to capture and no reason to
-    // wait for a running Graph load.
-    if (!rigEditorOpen.load(std::memory_order_acquire)) {
-        responder.respond(RigAckSpec{});
-        return;
+    const auto pending = std::make_shared<CommandResponder>(std::move(responder));
+    const auto timeout = std::chrono::milliseconds(static_cast<std::int64_t>(command.timeoutMs));
+    const auto submitted = context.runtimeLifecycle.submitWithQueueDeadline(
+        [this, pending, timeout] {
+            juce::String error;
+            if (!closeRigEditorAndWait(timeout, error)) {
+                pending->fail("rig", error, "rig.editor.close");
+                return;
+            }
+            pending->respond(RigAckSpec{});
+        },
+        kRigEditorWatchdogTimeout, kRigCommandQueueTimeout,
+        [pending] { failExpiredRigCommand(pending, "rig.editor.close"); });
+    if (!submitted) {
+        pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
+                      "rig.editor.close");
     }
-    juce::String error;
-    if (!closeRigEditorAndWait(
-            std::chrono::milliseconds(static_cast<std::int64_t>(command.timeoutMs)), error)) {
-        responder.fail("rig", error, "rig.editor.close");
-        return;
-    }
-    responder.respond(RigAckSpec{});
 }
 
 bool AudioCommandDispatcher::openRig(const RigProjectionSpec& projection, juce::String& error) {
     auto& engine = context.pipeline.rig();
     const auto sampleRate = context.pipeline.getSampleRate();
     const auto blockSize = context.pipeline.getBlockSize();
-    // A rebuilt chain destroys the instances the editor edits, so the editor
-    // and its closing state are taken before the projection is installed.
-    if (rigEditor != nullptr && !engine.keepsPreparedChain(projection, sampleRate, blockSize))
+    if (rigEditor != nullptr && rigEditorRack != nullptr &&
+        !engine.projectionReusesDevice(rigEditorDeviceId, projection, sampleRate, blockSize)) {
         closeRigEditor();
+    }
     return engine.install(projection, sampleRate, blockSize, error);
 }
 
@@ -244,32 +207,25 @@ void AudioCommandDispatcher::closeRigEditor() {
 
 bool AudioCommandDispatcher::closeRigEditorAndWait(const std::chrono::milliseconds timeout,
                                                    juce::String& error) {
-    if (!rigEditorOpen.load(std::memory_order_acquire)) return true;
+    if (rigEditor == nullptr) return true;
     const auto deadline = std::chrono::steady_clock::now() + timeout;
-    // The editor shares the Message Thread with VST lifecycle tasks; closing
-    // it waits until none of them runs.
-    if (!context.runtimeLifecycle.waitForIdle(timeout)) {
-        error = "The VST lifecycle executor did not become idle in time.";
+    rigEditor->close();
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+        deadline - std::chrono::steady_clock::now());
+    if (!rigEditor->waitForClosingState(
+            static_cast<int>(std::clamp<std::int64_t>(remaining.count(), 0, INT_MAX)))) {
+        error = "The closing rig plugin state could not be captured.";
         return false;
     }
-    if (rigEditor != nullptr) {
-        rigEditor->close();
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-            deadline - std::chrono::steady_clock::now());
-        if (!rigEditor->waitForClosingState(
-                static_cast<int>(std::clamp<std::int64_t>(remaining.count(), 0, INT_MAX)))) {
-            error = "The closing rig plugin state could not be captured.";
-            return false;
-        }
-        releaseRigEditor();
-    }
+    releaseRigEditor();
     return true;
 }
 
 void AudioCommandDispatcher::releaseRigEditor() {
-    rigEditorOpen.store(false, std::memory_order_release);
     rigEditor.reset();
     rigEditorRack.reset();
+    rigEditorDeviceId.clear();
+    rigEditorRevision = 0;
 }
 
 }  // namespace riffra

@@ -3,10 +3,12 @@
 #include <JuceHeader.h>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "ExecutionGraph.h"
 #include "ExecutionGraphDecoder.h"
@@ -70,13 +72,13 @@ struct PanicTrackMidiCommand final {
     juce::String trackId;
 };
 
-struct SetChannelMixCommand final {
+struct PreviewChannelMixCommand final {
     EffectOwnerSpec owner;
     std::optional<double> gainDb;
     std::optional<double> pan;
 };
 
-struct SetSendLevelCommand final {
+struct PreviewSendLevelCommand final {
     juce::String sendId;
     double levelDb = 0.0;
 };
@@ -89,12 +91,6 @@ struct PreviewAutomationValueCommand final {
     std::uint64_t previewToken = 0;
 };
 
-struct SetDeviceBypassedCommand final {
-    EffectOwnerSpec owner;
-    juce::String deviceId;
-    bool bypassed = false;
-};
-
 /// Applies transient parameters of one native effect to the running instance.
 struct SetInternalEffectPreviewParamsCommand final {
     EffectOwnerSpec owner;
@@ -102,13 +98,11 @@ struct SetInternalEffectPreviewParamsCommand final {
     std::vector<double> parameterValues;
 };
 
-struct SetDeviceParameterCommand final {
+struct PreviewDeviceParameterCommand final {
     EffectOwnerSpec owner;
     juce::String deviceId;
     std::uint32_t parameterIndex = 0;
-    std::optional<float> value;
-    std::optional<juce::String> display;
-    bool nearest = false;
+    float value = 0.0f;
 };
 
 enum class DeviceQuery {
@@ -128,18 +122,7 @@ struct GetDeviceCommand final {
     double parameterValue = 0.0;
     EffectOwnerSpec owner;
     juce::String deviceId;
-};
-
-struct SetPluginStateCommand final {
-    EffectOwnerSpec owner;
-    juce::String deviceId;
-    PluginStateSpec state;
-};
-
-struct SetDeviceProgramCommand final {
-    EffectOwnerSpec owner;
-    juce::String deviceId;
-    std::uint32_t programIndex = 0;
+    bool nearest = false;
 };
 
 /// Screen point in physical pixels that a native plugin editor window centers on.
@@ -238,19 +221,29 @@ struct StartArrangeRecordingCommand final {
 
 struct StopArrangeRecordingCommand final {};
 
-using SidecarCommandSpec = std::variant<
-    StatusCommand, SetEmergencyMuteCommand, SetFeedbackProtectionCommand,
-    SetEngineTransitionMuteCommand, PreviewMasterGainDbCommand, PrepareTimelineSnapshotCommand,
-    CommitTimelineSnapshotCommand, DiscardTimelineSnapshotCommand, WaitForTimelineIdleCommand,
+using ProjectionCommandSpec =
+    std::variant<PrepareTimelineSnapshotCommand, CommitTimelineSnapshotCommand,
+                 DiscardTimelineSnapshotCommand, WaitForTimelineIdleCommand, OpenRigCommand,
+                 CloseRigCommand>;
+
+using EphemeralCommandSpec = std::variant<
     TransportCommand, SetMidiListeningCommand, SetLiveMidiTargetCommand, SendTrackMidiCommand,
-    PanicTrackMidiCommand, SetChannelMixCommand, SetSendLevelCommand, SetDeviceBypassedCommand,
-    SetInternalEffectPreviewParamsCommand, SetDeviceParameterCommand, PreviewAutomationValueCommand,
-    GetDeviceCommand, SetPluginStateCommand, SetDeviceProgramCommand, OpenPluginEditorCommand,
-    ClosePluginEditorCommand, PreviewSampleCommand, PreviewInstrumentCommand, StopPreviewCommand,
-    StopInstrumentPreviewCommand, OpenPluginAuditionCommand, OpenRigCommand, CloseRigCommand,
-    OpenRigEditorCommand, CloseRigEditorCommand, StartTakeComparisonCommand,
-    SwitchTakeComparisonVariantCommand, StopTakeComparisonCommand, RecoverAudioDeviceCommand,
-    SetAudioDriverCommand, StartArrangeRecordingCommand, StopArrangeRecordingCommand>;
+    PanicTrackMidiCommand, PreviewMasterGainDbCommand, PreviewChannelMixCommand,
+    PreviewSendLevelCommand, PreviewAutomationValueCommand, SetInternalEffectPreviewParamsCommand,
+    PreviewDeviceParameterCommand, OpenPluginEditorCommand, ClosePluginEditorCommand,
+    OpenRigEditorCommand, CloseRigEditorCommand, PreviewSampleCommand, PreviewInstrumentCommand,
+    StopPreviewCommand, StopInstrumentPreviewCommand, OpenPluginAuditionCommand,
+    StartTakeComparisonCommand, SwitchTakeComparisonVariantCommand, StopTakeComparisonCommand,
+    StartArrangeRecordingCommand, StopArrangeRecordingCommand>;
+
+using QueryCommandSpec = std::variant<StatusCommand, GetDeviceCommand>;
+
+using LifecycleCommandSpec =
+    std::variant<SetEmergencyMuteCommand, SetFeedbackProtectionCommand,
+                 SetEngineTransitionMuteCommand, RecoverAudioDeviceCommand, SetAudioDriverCommand>;
+
+using SidecarCommandSpec = std::variant<ProjectionCommandSpec, EphemeralCommandSpec,
+                                        QueryCommandSpec, LifecycleCommandSpec>;
 
 /// One decoded stdin line of the realtime sidecar.
 struct SidecarRequestSpec final {
@@ -259,16 +252,19 @@ struct SidecarRequestSpec final {
 };
 
 /// Every command `type` accepted on stdin.
-inline constexpr std::array<std::string_view, 51> kSidecarCommandTypes{
+inline constexpr std::array<std::string_view, 48> kSidecarCommandTypes{
     "status",
     "setEmergencyMute",
     "setFeedbackProtection",
     "setEngineTransitionMute",
-    "previewMasterGainDb",
+    "recoverAudioDevice",
+    "setAudioDriver",
     "prepareTimelineSnapshot",
     "commitTimelineSnapshot",
     "discardTimelineSnapshot",
     "waitForTimelineIdle",
+    "openRig",
+    "closeRig",
     "playTimeline",
     "pauseTimeline",
     "setTransportStarting",
@@ -279,38 +275,32 @@ inline constexpr std::array<std::string_view, 51> kSidecarCommandTypes{
     "setLiveMidiTarget",
     "sendTrackMidi",
     "panicTrackMidi",
-    "setChannelMix",
-    "setSendLevel",
+    "previewMasterGainDb",
+    "previewChannelMix",
+    "previewSendLevel",
     "previewAutomationValue",
-    "setDeviceBypassed",
     "setInternalEffectPreviewParams",
-    "setDeviceParameter",
+    "previewDeviceParameter",
+    "openPluginEditor",
+    "closePluginEditor",
+    "openRigEditor",
+    "closeRigEditor",
+    "previewSample",
+    "previewInstrument",
+    "stopPreview",
+    "stopInstrumentPreview",
+    "openPluginAudition",
+    "startTakeComparison",
+    "switchTakeComparisonVariant",
+    "stopTakeComparison",
+    "startArrangeRecording",
+    "stopArrangeRecording",
     "getDeviceStatus",
     "getDeviceParameters",
     "getDeviceParameterValueForText",
     "getDeviceParameterDisplayValue",
     "getDevicePrograms",
     "getPluginState",
-    "setPluginState",
-    "setDeviceProgram",
-    "openPluginEditor",
-    "closePluginEditor",
-    "previewSample",
-    "previewInstrument",
-    "stopPreview",
-    "stopInstrumentPreview",
-    "openPluginAudition",
-    "openRig",
-    "closeRig",
-    "openRigEditor",
-    "closeRigEditor",
-    "startTakeComparison",
-    "switchTakeComparisonVariant",
-    "stopTakeComparison",
-    "recoverAudioDevice",
-    "setAudioDriver",
-    "startArrangeRecording",
-    "stopArrangeRecording",
 };
 
 namespace contract_detail {
@@ -422,33 +412,10 @@ inline TakeComparisonVariantSpec projectTakeComparisonVariant(
                                                              : TakeComparisonVariantSpec::raw;
 }
 
-inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSpec& output,
-                           juce::String& error) {
-    if (std::holds_alternative<wire::SidecarCommand::Status>(command.value)) {
-        output = StatusCommand{};
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetEmergencyMute>(&command.value)) {
-        output = SetEmergencyMuteCommand{c->muted};
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetFeedbackProtection>(&command.value)) {
-        output = SetFeedbackProtectionCommand{c->active};
-        return true;
-    }
+inline bool projectProjectionCommand(const wire::ProjectionCommand& command,
+                                     ProjectionCommandSpec& output, juce::String& error) {
     if (const auto* c =
-            std::get_if<wire::SidecarCommand::SetEngineTransitionMute>(&command.value)) {
-        output = SetEngineTransitionMuteCommand{c->active};
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::PreviewMasterGainDb>(&command.value)) {
-        PreviewMasterGainDbCommand result;
-        result.gainDb = c->gainDb;
-        output = result;
-        return true;
-    }
-    if (const auto* c =
-            std::get_if<wire::SidecarCommand::PrepareTimelineSnapshot>(&command.value)) {
+            std::get_if<wire::ProjectionCommand::PrepareTimelineSnapshot>(&command.value)) {
         PrepareTimelineSnapshotCommand result;
         result.snapshot = projectTimelineSnapshot(c->snapshot);
         if (!validateExecutionGraph(result.snapshot.graph, "command.snapshot.graph", error))
@@ -456,79 +423,104 @@ inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSp
         output = std::move(result);
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::CommitTimelineSnapshot>(command.value)) {
+    if (std::holds_alternative<wire::ProjectionCommand::CommitTimelineSnapshot>(command.value)) {
         output = CommitTimelineSnapshotCommand{};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::DiscardTimelineSnapshot>(command.value)) {
+    if (std::holds_alternative<wire::ProjectionCommand::DiscardTimelineSnapshot>(command.value)) {
         output = DiscardTimelineSnapshotCommand{};
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::WaitForTimelineIdle>(&command.value)) {
+    if (const auto* c = std::get_if<wire::ProjectionCommand::WaitForTimelineIdle>(&command.value)) {
         if (c->timeoutMs == 0) return failGraph(error, "command.timeoutMs", "must be positive");
         output = WaitForTimelineIdleCommand{c->timeoutMs};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::PlayTimeline>(command.value)) {
+    if (const auto* c = std::get_if<wire::ProjectionCommand::OpenRig>(&command.value)) {
+        OpenRigCommand result;
+        result.projection = projectRigProjection(c->projection);
+        juce::String projectionError;
+        if (!validateRigProjection(result.projection, projectionError))
+            return failGraph(error, "command.projection", projectionError);
+        output = std::move(result);
+        return true;
+    }
+    if (std::holds_alternative<wire::ProjectionCommand::CloseRig>(command.value)) {
+        output = CloseRigCommand{};
+        return true;
+    }
+    return failGraph(error, "command.type", "unknown projection command");
+}
+
+inline bool projectEphemeralCommand(const wire::EphemeralCommand& command,
+                                    EphemeralCommandSpec& output, juce::String& error) {
+    if (std::holds_alternative<wire::EphemeralCommand::PlayTimeline>(command.value)) {
         output = TransportCommand{TransportCommandKind::play, 0};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::PauseTimeline>(command.value)) {
+    if (std::holds_alternative<wire::EphemeralCommand::PauseTimeline>(command.value)) {
         output = TransportCommand{TransportCommandKind::pause, 0};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::SetTransportStarting>(command.value)) {
+    if (std::holds_alternative<wire::EphemeralCommand::SetTransportStarting>(command.value)) {
         output = TransportCommand{TransportCommandKind::setStarting, 0};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::StopTimeline>(command.value)) {
+    if (std::holds_alternative<wire::EphemeralCommand::StopTimeline>(command.value)) {
         output = TransportCommand{TransportCommandKind::stop, 0};
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SeekTimeline>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::SeekTimeline>(&command.value)) {
         output = TransportCommand{TransportCommandKind::seek, c->tick};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::EnableMidiListening>(command.value)) {
+    if (std::holds_alternative<wire::EphemeralCommand::EnableMidiListening>(command.value)) {
         output = SetMidiListeningCommand{true};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::DisableMidiListening>(command.value)) {
+    if (std::holds_alternative<wire::EphemeralCommand::DisableMidiListening>(command.value)) {
         output = SetMidiListeningCommand{false};
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetLiveMidiTarget>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::SetLiveMidiTarget>(&command.value)) {
         if (c->trackId.has_value() && c->trackId->isEmpty())
             return failGraph(error, "command.trackId", "must not be empty");
         output = SetLiveMidiTargetCommand{c->trackId};
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SendTrackMidi>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::SendTrackMidi>(&command.value)) {
         SendTrackMidiCommand result;
         result.trackId = c->trackId;
         if (!decodeMidiMessage(c->bytes, result.message, error, "command.bytes")) return false;
         output = std::move(result);
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::PanicTrackMidi>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::PanicTrackMidi>(&command.value)) {
         output = PanicTrackMidiCommand{c->trackId};
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetChannelMix>(&command.value)) {
-        SetChannelMixCommand result;
+    if (const auto* c = std::get_if<wire::EphemeralCommand::PreviewMasterGainDb>(&command.value)) {
+        PreviewMasterGainDbCommand result;
+        result.gainDb = c->gainDb;
+        output = result;
+        return true;
+    }
+    if (const auto* c = std::get_if<wire::EphemeralCommand::PreviewChannelMix>(&command.value)) {
+        PreviewChannelMixCommand result;
         result.owner = projectEffectOwner(c->owner);
         result.gainDb = c->gainDb;
         result.pan = c->pan;
         output = result;
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetSendLevel>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::PreviewSendLevel>(&command.value)) {
         if (c->levelDb < -90.0 || c->levelDb > 24.0)
             return failGraph(error, "command.levelDb", "must be between -90 and 24");
-        output = SetSendLevelCommand{c->sendId, c->levelDb};
+        output = PreviewSendLevelCommand{c->sendId, c->levelDb};
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::PreviewAutomationValue>(&command.value)) {
+    if (const auto* c =
+            std::get_if<wire::EphemeralCommand::PreviewAutomationValue>(&command.value)) {
         PreviewAutomationValueCommand result;
         projectAutomationTarget(c->target, result.kind, result.id, result.parameterId);
         result.value = c->value;
@@ -540,16 +532,8 @@ inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSp
         output = std::move(result);
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetDeviceBypassed>(&command.value)) {
-        SetDeviceBypassedCommand result;
-        result.owner = projectEffectOwner(c->owner);
-        result.deviceId = c->deviceId;
-        result.bypassed = c->bypassed;
-        output = result;
-        return true;
-    }
     if (const auto* c =
-            std::get_if<wire::SidecarCommand::SetInternalEffectPreviewParams>(&command.value)) {
+            std::get_if<wire::EphemeralCommand::SetInternalEffectPreviewParams>(&command.value)) {
         SetInternalEffectPreviewParamsCommand result;
         result.owner = projectEffectOwner(c->owner);
         result.deviceId = c->deviceId;
@@ -557,96 +541,19 @@ inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSp
         output = std::move(result);
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetDeviceParameter>(&command.value)) {
-        if (c->value.has_value() == c->display.has_value())
-            return failGraph(error, "command.value", "select exactly one of value or display");
-        if (c->nearest && !c->display.has_value())
-            return failGraph(error, "command.nearest", "requires display text");
-        if (c->value.has_value() && (*c->value < 0.0f || *c->value > 1.0f))
+    if (const auto* c =
+            std::get_if<wire::EphemeralCommand::PreviewDeviceParameter>(&command.value)) {
+        if (!std::isfinite(c->value) || c->value < 0.0f || c->value > 1.0f)
             return failGraph(error, "command.value", "must be between 0 and 1");
-        SetDeviceParameterCommand result;
+        PreviewDeviceParameterCommand result;
         result.owner = projectEffectOwner(c->owner);
         result.deviceId = c->deviceId;
         result.parameterIndex = c->parameterIndex;
         result.value = c->value;
-        result.display = c->display;
-        result.nearest = c->nearest;
         output = std::move(result);
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::GetDeviceStatus>(&command.value)) {
-        GetDeviceCommand result;
-        result.query = DeviceQuery::status;
-        result.owner = projectEffectOwner(c->owner);
-        result.deviceId = c->deviceId;
-        output = result;
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::GetDeviceParameters>(&command.value)) {
-        GetDeviceCommand result;
-        result.query = DeviceQuery::parameters;
-        result.owner = projectEffectOwner(c->owner);
-        result.deviceId = c->deviceId;
-        output = result;
-        return true;
-    }
-    if (const auto* c =
-            std::get_if<wire::SidecarCommand::GetDeviceParameterValueForText>(&command.value)) {
-        GetDeviceCommand result;
-        result.query = DeviceQuery::parameterText;
-        result.owner = projectEffectOwner(c->owner);
-        result.deviceId = c->deviceId;
-        result.parameterId = c->parameterId;
-        result.display = c->display;
-        output = result;
-        return true;
-    }
-    if (const auto* c =
-            std::get_if<wire::SidecarCommand::GetDeviceParameterDisplayValue>(&command.value)) {
-        GetDeviceCommand result;
-        result.query = DeviceQuery::parameterDisplay;
-        result.owner = projectEffectOwner(c->owner);
-        result.deviceId = c->deviceId;
-        result.parameterIndex = c->parameterIndex;
-        result.parameterValue = static_cast<double>(c->value);
-        if (result.parameterValue < 0.0 || result.parameterValue > 1.0)
-            return failGraph(error, "command.value", "must be between 0 and 1");
-        output = result;
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::GetDevicePrograms>(&command.value)) {
-        GetDeviceCommand result;
-        result.query = DeviceQuery::programs;
-        result.owner = projectEffectOwner(c->owner);
-        result.deviceId = c->deviceId;
-        output = result;
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::GetPluginState>(&command.value)) {
-        GetDeviceCommand result;
-        result.query = DeviceQuery::pluginState;
-        result.owner = projectEffectOwner(c->owner);
-        result.deviceId = c->deviceId;
-        output = result;
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetPluginState>(&command.value)) {
-        SetPluginStateCommand result;
-        result.owner = projectEffectOwner(c->owner);
-        result.deviceId = c->deviceId;
-        result.state = projectPluginState(c->state);
-        output = std::move(result);
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetDeviceProgram>(&command.value)) {
-        SetDeviceProgramCommand result;
-        result.owner = projectEffectOwner(c->owner);
-        result.deviceId = c->deviceId;
-        result.programIndex = c->programIndex;
-        output = result;
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::OpenPluginEditor>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::OpenPluginEditor>(&command.value)) {
         OpenPluginEditorCommand result;
         result.projectId = c->projectId;
         result.owner = projectEffectOwner(c->owner);
@@ -656,12 +563,26 @@ inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSp
         output = std::move(result);
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::ClosePluginEditor>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::ClosePluginEditor>(&command.value)) {
         if (c->timeoutMs == 0) return failGraph(error, "command.timeoutMs", "must be positive");
         output = ClosePluginEditorCommand{c->timeoutMs};
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::PreviewSample>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::OpenRigEditor>(&command.value)) {
+        if (c->deviceId.isEmpty()) return failGraph(error, "command.deviceId", "must not be empty");
+        OpenRigEditorCommand result;
+        result.deviceId = c->deviceId;
+        if (c->windowAnchor.has_value())
+            result.windowAnchor = projectWindowAnchor(*c->windowAnchor);
+        output = std::move(result);
+        return true;
+    }
+    if (const auto* c = std::get_if<wire::EphemeralCommand::CloseRigEditor>(&command.value)) {
+        if (c->timeoutMs == 0) return failGraph(error, "command.timeoutMs", "must be positive");
+        output = CloseRigEditorCommand{c->timeoutMs};
+        return true;
+    }
+    if (const auto* c = std::get_if<wire::EphemeralCommand::PreviewSample>(&command.value)) {
         PreviewSampleCommand result;
         result.path = c->path;
         result.startMs = c->startMs;
@@ -671,7 +592,7 @@ inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSp
         output = std::move(result);
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::PreviewInstrument>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::PreviewInstrument>(&command.value)) {
         PreviewInstrumentCommand result;
         result.definitionJson = c->definitionJson;
         result.definitionBaseDir = c->definitionBaseDir;
@@ -680,15 +601,15 @@ inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSp
         output = std::move(result);
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::StopPreview>(command.value)) {
+    if (std::holds_alternative<wire::EphemeralCommand::StopPreview>(command.value)) {
         output = StopPreviewCommand{};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::StopInstrumentPreview>(command.value)) {
+    if (std::holds_alternative<wire::EphemeralCommand::StopInstrumentPreview>(command.value)) {
         output = StopInstrumentPreviewCommand{};
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::OpenPluginAudition>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::OpenPluginAudition>(&command.value)) {
         OpenPluginAuditionCommand result;
         result.path = c->path;
         if (c->windowAnchor.has_value())
@@ -696,34 +617,7 @@ inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSp
         output = std::move(result);
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::OpenRig>(&command.value)) {
-        OpenRigCommand result;
-        result.projection = projectRigProjection(c->projection);
-        juce::String projectionError;
-        if (!validateRigProjection(result.projection, projectionError))
-            return failGraph(error, "command.projection", projectionError);
-        output = std::move(result);
-        return true;
-    }
-    if (std::holds_alternative<wire::SidecarCommand::CloseRig>(command.value)) {
-        output = CloseRigCommand{};
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::OpenRigEditor>(&command.value)) {
-        if (c->deviceId.isEmpty()) return failGraph(error, "command.deviceId", "must not be empty");
-        OpenRigEditorCommand result;
-        result.deviceId = c->deviceId;
-        if (c->windowAnchor.has_value())
-            result.windowAnchor = projectWindowAnchor(*c->windowAnchor);
-        output = std::move(result);
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::CloseRigEditor>(&command.value)) {
-        if (c->timeoutMs == 0) return failGraph(error, "command.timeoutMs", "must be positive");
-        output = CloseRigEditorCommand{c->timeoutMs};
-        return true;
-    }
-    if (const auto* c = std::get_if<wire::SidecarCommand::StartTakeComparison>(&command.value)) {
+    if (const auto* c = std::get_if<wire::EphemeralCommand::StartTakeComparison>(&command.value)) {
         StartTakeComparisonCommand result;
         result.rawPath = c->rawPath;
         result.processedPath = c->processedPath;
@@ -735,19 +629,98 @@ inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSp
         return true;
     }
     if (const auto* c =
-            std::get_if<wire::SidecarCommand::SwitchTakeComparisonVariant>(&command.value)) {
+            std::get_if<wire::EphemeralCommand::SwitchTakeComparisonVariant>(&command.value)) {
         output = SwitchTakeComparisonVariantCommand{projectTakeComparisonVariant(c->variant)};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::StopTakeComparison>(command.value)) {
+    if (std::holds_alternative<wire::EphemeralCommand::StopTakeComparison>(command.value)) {
         output = StopTakeComparisonCommand{};
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::RecoverAudioDevice>(command.value)) {
+    if (const auto* c =
+            std::get_if<wire::EphemeralCommand::StartArrangeRecording>(&command.value)) {
+        StartArrangeRecordingCommand result;
+        result.directory = c->directory;
+        result.countInBeats = c->countInBeats;
+        output = std::move(result);
+        return true;
+    }
+    if (std::holds_alternative<wire::EphemeralCommand::StopArrangeRecording>(command.value)) {
+        output = StopArrangeRecordingCommand{};
+        return true;
+    }
+    return failGraph(error, "command.type", "unknown ephemeral command");
+}
+
+inline bool projectQueryCommand(const wire::QueryCommand& command, QueryCommandSpec& output,
+                                juce::String& error) {
+    if (std::holds_alternative<wire::QueryCommand::Status>(command.value)) {
+        output = StatusCommand{};
+        return true;
+    }
+    if (const auto* c = std::get_if<wire::QueryCommand::GetDeviceStatus>(&command.value)) {
+        output = GetDeviceCommand{DeviceQuery::status,          {},         {}, 0, 0.0,
+                                  projectEffectOwner(c->owner), c->deviceId};
+        return true;
+    }
+    if (const auto* c = std::get_if<wire::QueryCommand::GetDeviceParameters>(&command.value)) {
+        output = GetDeviceCommand{DeviceQuery::parameters,      {},         {}, 0, 0.0,
+                                  projectEffectOwner(c->owner), c->deviceId};
+        return true;
+    }
+    if (const auto* c =
+            std::get_if<wire::QueryCommand::GetDeviceParameterValueForText>(&command.value)) {
+        output = GetDeviceCommand{DeviceQuery::parameterText,   c->parameterId, c->display, 0, 0.0,
+                                  projectEffectOwner(c->owner), c->deviceId,    c->nearest};
+        return true;
+    }
+    if (const auto* c =
+            std::get_if<wire::QueryCommand::GetDeviceParameterDisplayValue>(&command.value)) {
+        if (c->value < 0.0f || c->value > 1.0f)
+            return failGraph(error, "command.value", "must be between 0 and 1");
+        output = GetDeviceCommand{DeviceQuery::parameterDisplay,
+                                  {},
+                                  {},
+                                  c->parameterIndex,
+                                  static_cast<double>(c->value),
+                                  projectEffectOwner(c->owner),
+                                  c->deviceId};
+        return true;
+    }
+    if (const auto* c = std::get_if<wire::QueryCommand::GetDevicePrograms>(&command.value)) {
+        output = GetDeviceCommand{DeviceQuery::programs,        {},         {}, 0, 0.0,
+                                  projectEffectOwner(c->owner), c->deviceId};
+        return true;
+    }
+    if (const auto* c = std::get_if<wire::QueryCommand::GetPluginState>(&command.value)) {
+        output = GetDeviceCommand{DeviceQuery::pluginState,     {},         {}, 0, 0.0,
+                                  projectEffectOwner(c->owner), c->deviceId};
+        return true;
+    }
+    return failGraph(error, "command.type", "unknown query command");
+}
+
+inline bool projectLifecycleCommand(const wire::LifecycleCommand& command,
+                                    LifecycleCommandSpec& output, juce::String& error) {
+    if (const auto* c = std::get_if<wire::LifecycleCommand::SetEmergencyMute>(&command.value)) {
+        output = SetEmergencyMuteCommand{c->muted};
+        return true;
+    }
+    if (const auto* c =
+            std::get_if<wire::LifecycleCommand::SetFeedbackProtection>(&command.value)) {
+        output = SetFeedbackProtectionCommand{c->active};
+        return true;
+    }
+    if (const auto* c =
+            std::get_if<wire::LifecycleCommand::SetEngineTransitionMute>(&command.value)) {
+        output = SetEngineTransitionMuteCommand{c->active};
+        return true;
+    }
+    if (std::holds_alternative<wire::LifecycleCommand::RecoverAudioDevice>(command.value)) {
         output = RecoverAudioDeviceCommand{};
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::SetAudioDriver>(&command.value)) {
+    if (const auto* c = std::get_if<wire::LifecycleCommand::SetAudioDriver>(&command.value)) {
         SetAudioDriverCommand result;
         result.driver = c->driver;
         result.inputDevice = c->inputDevice;
@@ -758,18 +731,36 @@ inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSp
         output = std::move(result);
         return true;
     }
-    if (const auto* c = std::get_if<wire::SidecarCommand::StartArrangeRecording>(&command.value)) {
-        StartArrangeRecordingCommand result;
-        result.directory = c->directory;
-        result.countInBeats = c->countInBeats;
-        output = std::move(result);
+    return failGraph(error, "command.type", "unknown lifecycle command");
+}
+
+inline bool projectCommand(const wire::SidecarCommand& command, SidecarCommandSpec& output,
+                           juce::String& error) {
+    if (const auto* projection = std::get_if<wire::SidecarCommand::Projection>(&command.value)) {
+        ProjectionCommandSpec projected;
+        if (!projectProjectionCommand(projection->payload, projected, error)) return false;
+        output = std::move(projected);
         return true;
     }
-    if (std::holds_alternative<wire::SidecarCommand::StopArrangeRecording>(command.value)) {
-        output = StopArrangeRecordingCommand{};
+    if (const auto* ephemeral = std::get_if<wire::SidecarCommand::Ephemeral>(&command.value)) {
+        EphemeralCommandSpec projected;
+        if (!projectEphemeralCommand(ephemeral->payload, projected, error)) return false;
+        output = std::move(projected);
         return true;
     }
-    return failGraph(error, "command.type", "unknown command");
+    if (const auto* query = std::get_if<wire::SidecarCommand::Query>(&command.value)) {
+        QueryCommandSpec projected;
+        if (!projectQueryCommand(query->payload, projected, error)) return false;
+        output = std::move(projected);
+        return true;
+    }
+    if (const auto* lifecycle = std::get_if<wire::SidecarCommand::Lifecycle>(&command.value)) {
+        LifecycleCommandSpec projected;
+        if (!projectLifecycleCommand(lifecycle->payload, projected, error)) return false;
+        output = std::move(projected);
+        return true;
+    }
+    return failGraph(error, "command.lane", "unknown command lane");
 }
 
 }  // namespace contract_detail

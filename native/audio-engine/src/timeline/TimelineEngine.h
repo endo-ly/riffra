@@ -200,27 +200,21 @@ public:
     bool previewAutomationValue(AutomationTargetKind kind, const juce::String& id,
                                 const juce::String& parameterId, std::optional<float> value,
                                 std::uint64_t previewToken, juce::String& error);
-    bool setDeviceBypassed(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
-                           bool bypassed, juce::String& error) noexcept;
     /// Applies a mid-gesture parameter change to a prepared native effect without
     /// changing the canonical graph.
     bool previewInternalEffectParams(const EffectOwnerSpec& deviceOwner,
                                      const juce::String& deviceId,
                                      std::span<const double> parameterValues,
                                      juce::String& error) noexcept;
-    bool setDeviceParameter(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
-                            int parameterIndex, std::optional<float> value, juce::String& error,
-                            const std::optional<juce::String>& display = {}, bool nearest = false);
-    bool setDeviceProgram(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
-                          int programIndex, juce::String& error);
-    bool setDevicePersistedState(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
-                                 const PluginStateSpec& persistedState, juce::String& error);
+    /// Queues a live-only VST3 parameter preview without touching canonical state.
+    bool previewDeviceParameter(const EffectOwnerSpec& deviceOwner, const juce::String& deviceId,
+                                int parameterIndex, float value, juce::String& error) noexcept;
     [[nodiscard]] std::optional<DeviceStatusSpec> deviceStatus(const EffectOwnerSpec& deviceOwner,
                                                                const juce::String& deviceId,
                                                                juce::String& error) const;
     [[nodiscard]] std::optional<DeviceParametersSpec> deviceParameterValueForText(
         const EffectOwnerSpec& owner, const juce::String& deviceId, const juce::String& parameterId,
-        const juce::String& display, juce::String& error);
+        const juce::String& display, bool nearest, juce::String& error);
     [[nodiscard]] std::optional<DeviceParametersSpec> deviceParameterDisplayValue(
         const EffectOwnerSpec& owner, const juce::String& deviceId, std::uint32_t parameterIndex,
         float value, juce::String& error);
@@ -231,9 +225,9 @@ public:
         juce::String& error) const;
     /// Revision of the latest committed Arrangement Graph.
     [[nodiscard]] std::uint64_t committedRevision() const;
-    [[nodiscard]] std::shared_ptr<PluginRack> deviceHandle(const EffectOwnerSpec& owner,
-                                                           const juce::String& deviceId) const;
-    [[nodiscard]] std::optional<PluginStateData> devicePersistedState(
+    [[nodiscard]] std::shared_ptr<LivePluginRack> deviceHandle(const EffectOwnerSpec& owner,
+                                                               const juce::String& deviceId) const;
+    [[nodiscard]] std::optional<CapturedPluginState> devicePersistedState(
         const EffectOwnerSpec& deviceOwner, const juce::String& deviceId, juce::String& error);
 
     /// Resets the processing state of every VST3 instrument and effect chain of the active
@@ -362,8 +356,6 @@ private:
     void waitUntilApplied(std::uint64_t commandSequence) const;
     void applyRealtimeCommand(RealtimeState& state, const RealtimeCommand& command) noexcept;
     void drainRealtimeCommands(RealtimeState& state) noexcept;
-    bool synchronizeDeviceParameters(PluginRack& rack, juce::String& error, int parameterIndex = -1,
-                                     float value = 0.0f);
     void publishFrame(const RealtimeState& state) noexcept;
     void publishGraph(RealtimeState& state, PreparedTimeline* graph) noexcept;
     void advanceCountIn(RealtimeState& state, int sampleCount) noexcept;
@@ -432,10 +424,9 @@ private:
     [[nodiscard]] static InstrumentProcessContext instrumentProcessContext(
         const PreparedTimeline& timeline, std::int64_t rangeStart, bool playing) noexcept;
     /// Finds a plugin rack in the committed graph. The caller holds the registry lock.
-    [[nodiscard]] static PluginRack* findCommittedRack(const ControlGraphRegistry::State& graphs,
-                                                       const EffectOwnerSpec& deviceOwner,
-                                                       const juce::String& deviceId,
-                                                       const char* noun, juce::String& error);
+    [[nodiscard]] static LivePluginRack* findCommittedRack(
+        const ControlGraphRegistry::State& graphs, const EffectOwnerSpec& deviceOwner,
+        const juce::String& deviceId, const char* noun, juce::String& error);
 
     juce::TimeSliceThread readAheadThread{"Riffra timeline read-ahead"};
     SonalloyInstrumentRuntime::CompiledCache instrumentCache;

@@ -5,7 +5,7 @@
 #include "InstrumentRuntime.h"
 #include "concurrency/CancellationToken.h"
 #include "contract/ExecutionGraph.h"
-#include "plugins/PluginRack.h"
+#include "plugins/LivePluginRack.h"
 #include "plugins/PluginThreadDispatch.h"
 
 namespace riffra {
@@ -20,11 +20,12 @@ public:
         PluginProcessingMode mode, const juce::String& pluginIdentifier,
         const PluginStateSpec& persistedState, juce::String& error,
         const PluginLoadObserver& observer = {}, const PluginStepDispatch& pluginSteps = {},
-        const CancellationToken* cancellation = nullptr);
+        const CancellationToken* cancellation = nullptr,
+        std::optional<std::uint32_t> previousProgramIndex = std::nullopt);
 
     /// Installs an already prepared rack for native integration tests.
     [[nodiscard]] static std::unique_ptr<Vst3InstrumentRuntime> fromRack(
-        std::unique_ptr<PluginRack> rack) noexcept;
+        std::shared_ptr<LivePluginRack> rack) noexcept;
 
     /// Runs silent warm-up blocks to settle lazy DSP initialization before realtime playback.
     void warmUp(double sampleRate, int blockSize) noexcept;
@@ -45,13 +46,13 @@ public:
     [[nodiscard]] std::uint64_t droppedMidiEvents() const noexcept override;
     void setBypassed(bool shouldBypass) noexcept override;
     [[nodiscard]] const char* typeName() const noexcept override { return "VST3"; }
-    [[nodiscard]] PluginRack* vst3Rack() noexcept override;
-    [[nodiscard]] const PluginRack* vst3Rack() const noexcept override;
+    [[nodiscard]] LivePluginRack* vst3Rack() noexcept override;
+    [[nodiscard]] const LivePluginRack* vst3Rack() const noexcept override;
 
 private:
-    explicit Vst3InstrumentRuntime(std::unique_ptr<PluginRack> rack) noexcept;
+    explicit Vst3InstrumentRuntime(std::shared_ptr<LivePluginRack> rack) noexcept;
 
-    std::unique_ptr<PluginRack> rack;
+    std::shared_ptr<LivePluginRack> rack;
 };
 
 }  // namespace riffra

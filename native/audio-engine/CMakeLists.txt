@@ -176,13 +176,16 @@ target_sources(riffra-engine-core PRIVATE
   src/plugins/CrashBreadcrumb.cpp
   src/plugins/CrashBreadcrumb.h
   src/plugins/EffectRuntime.h
+  src/plugins/BuildingPluginRack.cpp
+  src/plugins/BuildingPluginRack.h
+  src/plugins/LivePluginRack.cpp
+  src/plugins/LivePluginRack.h
   src/plugins/PluginChain.cpp
   src/plugins/PluginChain.h
   src/plugins/PluginEditorHost.cpp
   src/plugins/PluginEditorHost.h
-  src/plugins/PluginRack.cpp
-  src/plugins/PluginRack.h
-  src/plugins/PluginRackState.cpp
+  src/plugins/PluginRackHelpers.cpp
+  src/plugins/PluginRackHelpers.h
   src/plugins/PluginThreadDispatch.cpp
   src/plugins/PluginThreadDispatch.h
   src/plugins/PluginTransportPosition.h
@@ -325,6 +328,7 @@ set(RIFFRA_RENDER_JUCE_LIBRARIES
   juce::juce_audio_formats
   juce::juce_audio_processors
   juce::juce_core
+  juce::juce_cryptography
   juce::juce_dsp
   juce::juce_events
   juce::juce_recommended_config_flags

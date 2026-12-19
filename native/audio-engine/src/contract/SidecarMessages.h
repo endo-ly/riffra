@@ -355,18 +355,13 @@ struct DeviceProgramsSpec final {
 
 struct PluginStateResponseSpec final {
     PluginStateSpec state;
-};
-
-/// Completes `setDeviceProgram` with the state the program loaded.
-struct DeviceProgramChangedSpec final {
-    PluginStateSpec state;
+    std::uint64_t editToken = 0;
 };
 
 using SidecarResponseSpec =
     std::variant<AudioStatusSpec, TransportAcceptedSpec, TimelineAckSpec, TimelineIdleAckSpec,
                  MidiAckSpec, MixAckSpec, DeviceAckSpec, RigAckSpec, DeviceStatusSpec,
-                 DeviceParametersSpec, DeviceProgramsSpec, PluginStateResponseSpec,
-                 DeviceProgramChangedSpec>;
+                 DeviceParametersSpec, DeviceProgramsSpec, PluginStateResponseSpec>;
 
 struct SidecarErrorSpec final {
     juce::String kind;
@@ -386,32 +381,18 @@ struct RecordingCompleteSpec final {
     std::optional<juce::String> message;
 };
 
-struct PluginStateChangedSpec final {
+/// Single plugin-editor backflow observation for a Timeline or Rig device.
+struct PluginStateObservedSpec final {
+    bool timeline = true;
     juce::String projectId;
     EffectOwnerSpec owner;
-    juce::String deviceId;
-    PluginStateSpec state;
-    std::uint64_t arrangementRevision = 0;
-    bool finalCapture = false;
-    juce::String sourcePluginPath;
-};
-
-struct PluginParameterChangedSpec final {
-    juce::String projectId;
-    EffectOwnerSpec owner;
-    juce::String deviceId;
-    std::uint32_t parameterIndex = 0;
-    float value = 0.0f;
-};
-
-/// Plugin state captured from a rig's native editor.
-struct RigPluginStateChangedSpec final {
     juce::String rigId;
     juce::String deviceId;
+    std::uint64_t projectionRevision = 0;
+    std::uint64_t editToken = 0;
     PluginStateSpec state;
-    std::uint64_t revision = 0;
-    bool finalCapture = false;
-    juce::String sourcePluginPath;
+    bool isFinal = false;
+    std::optional<juce::String> sourcePluginPath;
 };
 
 struct FaultSpec final {
@@ -432,10 +413,9 @@ struct InputChannelDetailsSpec final {
     std::uint32_t availableInputChannels = 0;
 };
 
-using SidecarEventSpec =
-    std::variant<ReadySpec, AudioStatusSpec, AudioMetersSpec, TransportStatusSpec,
-                 RecordingCompleteSpec, PluginStateChangedSpec, PluginParameterChangedSpec,
-                 FaultSpec, TimelineLoadProgressSpec, RigPluginStateChangedSpec>;
+using SidecarEventSpec = std::variant<ReadySpec, AudioStatusSpec, AudioMetersSpec,
+                                      TransportStatusSpec, RecordingCompleteSpec,
+                                      PluginStateObservedSpec, FaultSpec, TimelineLoadProgressSpec>;
 
 struct OfflineRenderCompleteSpec final {
     std::uint64_t frames = 0;
@@ -444,35 +424,17 @@ struct OfflineRenderCompleteSpec final {
 };
 
 /// Every response `type` written on stdout.
-inline constexpr std::array<std::string_view, 13> kSidecarResponseTypes{
-    "audioStatus",
-    "transportAccepted",
-    "timelineAck",
-    "timelineIdleAck",
-    "midiAck",
-    "mixAck",
-    "deviceAck",
-    "rigAck",
-    "deviceStatus",
-    "deviceParameters",
-    "devicePrograms",
-    "pluginState",
-    "deviceProgramChanged",
+inline constexpr std::array<std::string_view, 12> kSidecarResponseTypes{
+    "audioStatus",    "transportAccepted", "timelineAck", "timelineIdleAck", "midiAck",
+    "mixAck",         "deviceAck",         "rigAck",      "deviceStatus",    "deviceParameters",
+    "devicePrograms", "pluginState",
 };
 
 /// Every event `type` written on stdout.
-inline constexpr std::array<std::string_view, 11> kSidecarEventTypes{
-    "ready",
-    "audioStatus",
-    "audioMeters",
-    "transportStatus",
-    "recordingComplete",
-    "pluginStateChanged",
-    "pluginParameterChanged",
-    "fault",
-    "timelineLoadProgress",
-    "rigPluginStateChanged",
-    "rigPluginStateFinal",
+inline constexpr std::array<std::string_view, 8> kSidecarEventTypes{
+    "ready",           "audioStatus",          "audioMeters",
+    "transportStatus", "recordingComplete",    "pluginStateObserved",
+    "fault",           "timelineLoadProgress",
 };
 
 /// Returns the `type` written for one response.
@@ -482,8 +444,6 @@ inline constexpr std::array<std::string_view, 11> kSidecarEventTypes{
 }
 /// Returns the `type` written for one event.
 [[nodiscard]] inline std::string_view sidecarEventType(const SidecarEventSpec& event) noexcept {
-    if (const auto* rig = std::get_if<RigPluginStateChangedSpec>(&event))
-        return rig->finalCapture ? "rigPluginStateFinal" : "rigPluginStateChanged";
     return kSidecarEventTypes[event.index()];
 }
 
@@ -576,6 +536,7 @@ inline wire::WirePluginState toWirePluginState(const PluginStateSpec& state) {
     wire::WirePluginState result;
     result.parameterValues = state.parameterValues;
     result.stateFilePath = state.stateFilePath;
+    result.programIndex = state.programIndex;
     result.bypassed = state.bypassed;
     return result;
 }
@@ -902,35 +863,32 @@ inline wire::SidecarResponse toWireResponse(const SidecarResponseSpec& response)
     } else if (const auto* pluginState = std::get_if<PluginStateResponseSpec>(&response)) {
         wire::SidecarResponse::PluginState entry;
         entry.state = toWirePluginState(pluginState->state);
-        result.value = std::move(entry);
-    } else if (const auto* programState = std::get_if<DeviceProgramChangedSpec>(&response)) {
-        wire::SidecarResponse::DeviceProgramChanged entry;
-        entry.state = toWirePluginState(programState->state);
+        entry.editToken = pluginState->editToken;
         result.value = std::move(entry);
     }
     return result;
 }
 
-inline wire::SidecarEvent::PluginStateChanged toWirePluginStateChanged(
-    const PluginStateChangedSpec& changed) {
-    wire::SidecarEvent::PluginStateChanged result;
-    result.projectId = changed.projectId;
-    result.owner = toWireEffectOwner(changed.owner);
-    result.deviceId = changed.deviceId;
-    result.state = toWirePluginState(changed.state);
-    result.arrangementRevision = changed.arrangementRevision;
-    return result;
-}
-
-inline wire::SidecarEvent::PluginStateFinal toWirePluginStateFinal(
-    const PluginStateChangedSpec& changed) {
-    wire::SidecarEvent::PluginStateFinal result;
-    result.projectId = changed.projectId;
-    result.owner = toWireEffectOwner(changed.owner);
-    result.deviceId = changed.deviceId;
-    result.state = toWirePluginState(changed.state);
-    result.arrangementRevision = changed.arrangementRevision;
-    result.sourcePluginPath = changed.sourcePluginPath;
+inline wire::SidecarEvent::PluginStateObserved toWirePluginStateObserved(
+    const PluginStateObservedSpec& observed) {
+    wire::SidecarEvent::PluginStateObserved result;
+    if (observed.timeline) {
+        wire::WirePluginObservationTarget::Timeline target;
+        target.projectId = observed.projectId;
+        target.owner = toWireEffectOwner(observed.owner);
+        target.deviceId = observed.deviceId;
+        result.target.value = std::move(target);
+    } else {
+        wire::WirePluginObservationTarget::Rig target;
+        target.rigId = observed.rigId;
+        target.deviceId = observed.deviceId;
+        result.target.value = std::move(target);
+    }
+    result.projectionRevision = observed.projectionRevision;
+    result.editToken = observed.editToken;
+    result.state = toWirePluginState(observed.state);
+    result.isFinal = observed.isFinal;
+    result.sourcePluginPath = observed.sourcePluginPath;
     return result;
 }
 
@@ -953,19 +911,8 @@ inline wire::SidecarEvent toWireEvent(const SidecarEventSpec& event) {
         entry.success = complete->success;
         entry.message = complete->message;
         result.value = std::move(entry);
-    } else if (const auto* changed = std::get_if<PluginStateChangedSpec>(&event)) {
-        if (changed->finalCapture)
-            result.value = toWirePluginStateFinal(*changed);
-        else
-            result.value = toWirePluginStateChanged(*changed);
-    } else if (const auto* parameterChanged = std::get_if<PluginParameterChangedSpec>(&event)) {
-        wire::SidecarEvent::PluginParameterChanged entry;
-        entry.projectId = parameterChanged->projectId;
-        entry.owner = toWireEffectOwner(parameterChanged->owner);
-        entry.deviceId = parameterChanged->deviceId;
-        entry.parameterIndex = parameterChanged->parameterIndex;
-        entry.value = parameterChanged->value;
-        result.value = std::move(entry);
+    } else if (const auto* observed = std::get_if<PluginStateObservedSpec>(&event)) {
+        result.value = toWirePluginStateObserved(*observed);
     } else if (const auto* fault = std::get_if<FaultSpec>(&event)) {
         wire::SidecarEvent::Fault entry;
         entry.kind = fault->error.kind;
@@ -983,23 +930,6 @@ inline wire::SidecarEvent toWireEvent(const SidecarEventSpec& event) {
         entry.progress.completedDevices = progress->progress.completedDevices;
         entry.progress.totalDevices = progress->progress.totalDevices;
         result.value = std::move(entry);
-    } else if (const auto* rig = std::get_if<RigPluginStateChangedSpec>(&event)) {
-        if (rig->finalCapture) {
-            wire::SidecarEvent::RigPluginStateFinal entry;
-            entry.rigId = rig->rigId;
-            entry.deviceId = rig->deviceId;
-            entry.state = toWirePluginState(rig->state);
-            entry.revision = rig->revision;
-            entry.sourcePluginPath = rig->sourcePluginPath;
-            result.value = std::move(entry);
-        } else {
-            wire::SidecarEvent::RigPluginStateChanged entry;
-            entry.rigId = rig->rigId;
-            entry.deviceId = rig->deviceId;
-            entry.state = toWirePluginState(rig->state);
-            entry.revision = rig->revision;
-            result.value = std::move(entry);
-        }
     }
     return result;
 }

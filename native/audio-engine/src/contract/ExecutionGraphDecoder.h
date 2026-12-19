@@ -100,6 +100,8 @@ inline PluginStateSpec projectPluginState(const wire::GraphPluginState& state) {
     result.stateFilePath = state.stateFilePath;
     result.parameterValues = state.parameterValues;
     result.bypassed = state.bypassed;
+    result.programIndex = state.programIndex;
+    result.acknowledgedEditToken = state.acknowledgedEditToken;
     return result;
 }
 
