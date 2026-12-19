@@ -38,8 +38,12 @@ public:
     [[nodiscard]] std::optional<std::uint32_t> persistedProgramIndex() const noexcept {
         return persistedProgramIndexValue;
     }
-    [[nodiscard]] std::string persistedStateHash() const { return persistedStateHashValue; }
-    void updatePersistedStateHash(std::string hash) { persistedStateHashValue = std::move(hash); }
+    [[nodiscard]] std::optional<juce::String> persistedStateFile() const noexcept {
+        return persistedStateFileValue;
+    }
+    void updatePersistedStateFile(std::optional<juce::String> file) noexcept {
+        persistedStateFileValue = std::move(file);
+    }
     [[nodiscard]] std::uint64_t nextEditToken() noexcept;
     [[nodiscard]] std::uint64_t latestEditToken() const noexcept;
 
@@ -77,8 +81,6 @@ public:
     [[nodiscard]] std::uint64_t droppedMidiEvents() const noexcept;
     [[nodiscard]] PluginRackStatus status() const;
     [[nodiscard]] std::vector<PluginParameterInfo> parameters() const;
-    [[nodiscard]] std::optional<PluginParameterReadback> parameterReadback(
-        int index, juce::String& error) const;
     [[nodiscard]] std::optional<float> resolveParameterDisplay(int index, const juce::String& text,
                                                                bool nearest,
                                                                juce::String& error) const;
@@ -104,9 +106,6 @@ public:
     [[nodiscard]] bool isHostEditInProgress() const noexcept {
         return hostEditInProgress.load(std::memory_order_acquire);
     }
-    /// Drains queued parameter changes and processes one control block when the
-    /// callback guard can be acquired. Audio or control thread.
-    [[nodiscard]] bool processControlBlock() noexcept;
     /// Rejects edits while automation owns the static values.
     [[nodiscard]] bool canEditParameters(juce::String& error) const noexcept;
 
@@ -114,7 +113,6 @@ private:
     friend class BuildingPluginRack;
     friend class PluginEditorHost;
     friend class PluginRackTestPeer;
-    friend class TimelineEngine;
 
     static constexpr std::size_t kMaximumPanicMidiEvents = 16 * 3;
     static constexpr std::size_t kMidiEventOverhead = sizeof(std::int32_t) + sizeof(std::uint16_t);
@@ -215,10 +213,6 @@ private:
     void setTransportPosition(const PluginTransportPosition& transport) noexcept;
 
     juce::AudioBuffer<float> controlBuffer;
-    juce::MidiBuffer controlMidi;
-    std::atomic<std::uint64_t> requestedControlSequence{0};
-    std::atomic<std::uint64_t> completedControlSequence{0};
-    std::atomic<std::uint64_t> cancelledControlSequence{0};
 
     std::shared_ptr<juce::AudioProcessor> plugin;
     std::unique_ptr<ParameterQueue> parameterQueue;
@@ -239,7 +233,7 @@ private:
     juce::String pluginPath;
     juce::String pluginName;
     std::optional<std::uint32_t> persistedProgramIndexValue;
-    std::string persistedStateHashValue;
+    std::optional<juce::String> persistedStateFileValue;
     std::atomic<std::uint64_t> editToken{0};
     std::array<char, CrashBreadcrumb::kBufferBytes> processBreadcrumb{};
     std::size_t processBreadcrumbLength = 0;
@@ -259,9 +253,7 @@ private:
     std::atomic<bool> loaded{false};
     std::atomic<std::uint64_t> bypassedBlocks{0};
     std::atomic<std::uint64_t> processedBlocks{0};
-    std::atomic<std::uint64_t> transitionBlocks{0};
     std::atomic<std::uint64_t> loadCount{0};
-    std::atomic<std::uint64_t> destroyCount{0};
     std::atomic<bool> bypassed{false};
     std::atomic<bool> panicPending{false};
     std::atomic<bool> automationActive{false};

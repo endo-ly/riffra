@@ -61,9 +61,6 @@ class PluginChain;
 /// Prepared instances a chain may adopt instead of loading them again.
 struct PluginChainReuse final {
     const PluginChain* previous = nullptr;
-    /// Whether adopted native effects receive their new projection immediately
-    /// during `load` (false when a staged snapshot defers projection until commit).
-    bool applyPendingProjection = true;
 };
 
 /// Ordered execution of one effect chain mixing VST3 plugins and native effects.
@@ -87,11 +84,7 @@ public:
     /// prepared instances it shares with earlier snapshots. Returns false when
     /// the projection needs new instances.
     [[nodiscard]] bool adopt(const std::vector<EffectDeviceSpec>& devices);
-    /// Whether both chains run the same prepared device instances in the same
-    /// order, so the projection can keep editing them without reloading.
-    [[nodiscard]] bool sharesDeviceInstancesWith(const PluginChain& other) const noexcept;
     void reset() noexcept;
-    void clear() noexcept;
     void allNotesOff() noexcept;
     void notifyTransportStopped(const PluginTransportPosition& transport, int numSamples) noexcept;
     void process(const float* const* inputChannels, int inputChannelCount,
@@ -101,7 +94,6 @@ public:
                  std::int64_t timelineSample = 0, bool playing = false,
                  PluginChainAlignment* inputAlignment = nullptr,
                  const PluginTransportPosition* transport = nullptr) noexcept;
-    bool setBypassed(const juce::String& deviceId, bool bypassed) noexcept;
     [[nodiscard]] int latencySamples() const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;
     [[nodiscard]] int size() const noexcept;

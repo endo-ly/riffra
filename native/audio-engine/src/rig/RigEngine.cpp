@@ -90,6 +90,10 @@ bool RigEngine::install(const RigProjectionSpec& projection, const double sample
     if (!chain->load(projection.effects, {}, sampleRate, blockSize, PluginProcessingMode::realtime,
                      error, "rig", {}, {}, nullptr, {ownsSameRig ? owned->chain.get() : nullptr}))
         return false;
+    if (!chain->adopt(projection.effects)) {
+        error = "The rig projection could not be applied to the prepared devices.";
+        return false;
+    }
 
     auto next = std::make_unique<Installed>();
     next->projection = projection;

@@ -97,7 +97,11 @@ TEST(PluginChainTest, BypassesOnlyRequestedDevice) {
     juce::String error;
     auto chain = makeChain(order, error);
     ASSERT_NE(chain, nullptr) << error;
-    ASSERT_TRUE(chain->setBypassed("device-2", true));
+    PluginStateSpec bypassedState;
+    bypassedState.bypassed = true;
+    ASSERT_TRUE(chain->adopt({Vst3EffectSpec{"device-1", {}, {}},
+                              Vst3EffectSpec{"device-2", {}, bypassedState},
+                              Vst3EffectSpec{"device-3", {}, {}}}));
 
     std::array<float, kBlockSize> input{};
     std::array<float, kBlockSize> outputLeft{};
@@ -231,6 +235,7 @@ TEST(PluginChainTest, BranchOneAcknowledgesEditorTokenWithoutReloadingOrRewritin
     ASSERT_TRUE(next.load({changed}, {}, kSampleRate, kBlockSize, PluginProcessingMode::realtime,
                           error, "test", {}, {}, nullptr, {&prepared}))
         << error;
+    ASSERT_TRUE(next.adopt({changed})) << error;
 
     // Assert
     EXPECT_EQ(next.findDevice("device:branch-1"), rack);
@@ -259,6 +264,7 @@ TEST(PluginChainTest, BranchTwoAppliesOnlyChangedParametersWithoutReloading) {
     ASSERT_TRUE(next.load({changed}, {}, kSampleRate, kBlockSize, PluginProcessingMode::realtime,
                           error, "test", {}, {}, nullptr, {&prepared}))
         << error;
+    ASSERT_TRUE(next.adopt({changed})) << error;
     std::array<float, kBlockSize> left{};
     std::array<float, kBlockSize> right{};
     const std::array<float*, 2> outputs{left.data(), right.data()};
@@ -295,13 +301,14 @@ TEST(PluginChainTest, BranchThreeRebuildsWhenTheStateChanges) {
     ASSERT_TRUE(next.load({changed}, {}, kSampleRate, kBlockSize, PluginProcessingMode::realtime,
                           error, "test", {}, {}, nullptr, {&prepared}))
         << error;
+    ASSERT_TRUE(next.adopt({changed})) << error;
 
     // Assert
     auto* rebuilt = next.findDevice("device:branch-3");
     ASSERT_NE(rebuilt, nullptr);
     EXPECT_NE(rebuilt, rack);
     EXPECT_EQ(rebuilt->status().loadCount, 1u);
-    EXPECT_EQ(rebuilt->persistedStateHash(), computePluginStateHash(changed.state.stateFilePath));
+    EXPECT_EQ(rebuilt->persistedStateFile(), changed.state.stateFilePath);
 }
 
 TEST(PluginChainTest, PassesSidechainAudioOnlyToTheTargetedDevice) {

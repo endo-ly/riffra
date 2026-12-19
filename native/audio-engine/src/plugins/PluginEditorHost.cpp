@@ -248,16 +248,19 @@ void PluginEditorHost::scheduleObservation() {
     stateTimer.start();
 }
 
+PluginStateObservation PluginEditorHost::captureObservation(const bool isFinal) {
+    if (isFinal) rack.markStateDirty();
+    PluginStateObservation observation;
+    observation.editToken = rack.nextEditToken();
+    observation.state = rack.captureState(observation.error);
+    observation.isFinal = isFinal;
+    if (isFinal) observation.sourcePluginPath = rack.identity().path;
+    return observation;
+}
+
 void PluginEditorHost::publishObservation() {
     if (!onObservation || rack.isAutomationActive()) return;
-    const auto token = rack.nextEditToken();
-    juce::String error;
-    auto state = rack.captureState(error);
-    PluginStateObservation observation;
-    observation.editToken = token;
-    observation.state = std::move(state);
-    observation.error = error;
-    onObservation(std::move(observation));
+    onObservation(captureObservation(false));
 }
 
 void PluginEditorHost::publishClosingObservation() {
@@ -267,18 +270,7 @@ void PluginEditorHost::publishClosingObservation() {
         return;
     }
     if (rack.isAutomationActive()) return;
-    // Plugins may commit edits while their editor is destroyed and may change their state without
-    // notifying the host, so the closing state is captured fresh from the plugin.
-    rack.markStateDirty();
-    const auto token = rack.nextEditToken();
-    juce::String error;
-    auto state = rack.captureState(error);
-    PluginStateObservation observation;
-    observation.editToken = token;
-    observation.isFinal = true;
-    observation.sourcePluginPath = rack.identity().path;
-    observation.state = std::move(state);
-    observation.error = error;
+    auto observation = captureObservation(true);
     const auto succeeded = observation.state.has_value();
     onObservation(std::move(observation));
     closingSucceeded.store(succeeded, std::memory_order_release);

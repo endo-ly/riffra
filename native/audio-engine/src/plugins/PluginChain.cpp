@@ -175,12 +175,8 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
             if (existing != nullptr) {
                 const auto branch = classifyPluginReuse(*existing, plugin->state);
                 if (branch != PluginReuseBranch::rebuild) {
-                    if (reuse.applyPendingProjection) {
-                        applyPluginReuse(*existing, plugin->state, branch);
-                    } else {
-                        device.pendingBranch = branch;
-                        device.pendingPluginState = plugin->state;
-                    }
+                    device.pendingBranch = branch;
+                    device.pendingPluginState = plugin->state;
                     runtime = std::make_shared<Vst3EffectRuntime>(std::move(existing), id);
                 }
             }
@@ -243,8 +239,6 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
                     discardCandidate();
                     return false;
                 }
-            } else if (reuse.applyPendingProjection) {
-                runtime->applyProjection(*native);
             }
             device.effect = std::move(runtime);
             device.sidechain = device.effect->sidechainCapability();
@@ -317,16 +311,6 @@ bool PluginChain::adopt(const std::vector<EffectDeviceSpec>& values) {
     return true;
 }
 
-bool PluginChain::sharesDeviceInstancesWith(const PluginChain& other) const noexcept {
-    if (devices.size() != other.devices.size()) return false;
-    for (std::size_t index = 0; index < devices.size(); ++index) {
-        if (effectDeviceId(devices[index].spec) != effectDeviceId(other.devices[index].spec) ||
-            devices[index].effect.get() != other.devices[index].effect.get())
-            return false;
-    }
-    return true;
-}
-
 std::vector<juce::String> PluginChain::enabledSidechainTargets(
     const std::vector<juce::String>& deviceIds,
     const std::vector<SidechainSendSpec>& sidechainSends) {
@@ -388,11 +372,6 @@ void PluginChain::resetSidechainState() noexcept {
 
 void PluginChain::reset() noexcept {
     for (auto& device : devices) device.effect->reset();
-}
-
-void PluginChain::clear() noexcept {
-    devices.clear();
-    sidechainTargets.clear();
 }
 
 void PluginChain::allNotesOff() noexcept {
@@ -469,13 +448,6 @@ void PluginChain::process(const float* const* inputChannels, const int inputChan
                                index == 0 ? midi : nullptr, deviceAutomation, timelineSample,
                                playing, transport);
     }
-}
-
-bool PluginChain::setBypassed(const juce::String& deviceId, const bool bypassed) noexcept {
-    auto* runtime = findRuntime(deviceId);
-    if (runtime == nullptr) return false;
-    runtime->setBypassed(bypassed);
-    return true;
 }
 
 int PluginChain::latencySamples() const noexcept {

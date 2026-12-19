@@ -54,6 +54,7 @@ private:
     void scheduleObservation();
     void publishObservation();
     void publishClosingObservation();
+    [[nodiscard]] PluginStateObservation captureObservation(bool isFinal);
 
     class StateTimer final : private juce::Timer {
     public:

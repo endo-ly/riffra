@@ -135,7 +135,6 @@ public:
                                                   const LoadObserver& observer = {});
     RealtimeRequest commitPreparedSnapshot(juce::String& error);
     void discardPreparedSnapshot() noexcept;
-    [[nodiscard]] bool preparedOwnerReusesRuntimeDevices(const EffectOwnerSpec& deviceOwner) const;
     [[nodiscard]] bool preparedDeviceIsReused(const EffectOwnerSpec& owner,
                                               const juce::String& deviceId) const;
     [[nodiscard]] bool hasPreparedSnapshot() const;

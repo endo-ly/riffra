@@ -319,7 +319,6 @@ std::optional<BuildingPluginRack> BuildingPluginRack::load(const PluginLoadReque
     live->panicPending.store(true, std::memory_order_release);
     live->bypassedBlocks.store(0, std::memory_order_release);
     live->processedBlocks.store(0, std::memory_order_release);
-    live->transitionBlocks.store(0, std::memory_order_release);
     live->loaded.store(true, std::memory_order_release);
     live->loadCount.store(1, std::memory_order_release);
     BuildingPluginRack building(std::move(live));
@@ -397,7 +396,8 @@ bool BuildingPluginRack::applyStateData(const PluginStateData& state,
         live->staticParameterValuesLoaded = !restoresOpaqueState;
     }
     live->persistedProgramIndexValue = state.programIndex;
-    live->persistedStateHashValue = computePluginStateHash(stateFilePath);
+    live->persistedStateFileValue =
+        stateFilePath.has_value() && stateFilePath->isNotEmpty() ? stateFilePath : std::nullopt;
     return true;
 }
 
@@ -456,7 +456,7 @@ bool BuildingPluginRack::applyProgram(const std::uint32_t programIndex, juce::St
         }
     }
     live->persistedProgramIndexValue = programIndex;
-    live->persistedStateHashValue.clear();
+    live->persistedStateFileValue.reset();
     return live->updateParameterCount();
 }
 

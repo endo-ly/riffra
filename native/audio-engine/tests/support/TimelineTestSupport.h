@@ -604,8 +604,6 @@ public:
         // Act
         if (engine.loadSnapshot(second, formats, 48'000.0, 32, error, false) !=
                 SnapshotLoadResult::prepared ||
-            !engine.preparedOwnerReusesRuntimeDevices(
-                EffectOwnerSpec{EffectOwnerKindSpec::track, "track:state"}) ||
             !(engine.commitPreparedSnapshot(error) == RealtimeRequest::accepted))
             return false;
 
@@ -788,8 +786,6 @@ public:
         const auto snapshot = makeInstrumentSnapshot("track:audio-device");
         if (!loadTestSnapshot(engine, snapshot, formats, 48'000.0, 256, error) ||
             !loadTestSnapshot(engine, snapshot, formats, 48'000.0, 256, error, false) ||
-            !engine.preparedOwnerReusesRuntimeDevices(
-                EffectOwnerSpec{EffectOwnerKindSpec::track, "track:audio-device"}) ||
             !(engine.commitPreparedSnapshot(error) == RealtimeRequest::accepted))
             return false;
 

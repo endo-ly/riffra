@@ -328,7 +328,6 @@ set(RIFFRA_RENDER_JUCE_LIBRARIES
   juce::juce_audio_formats
   juce::juce_audio_processors
   juce::juce_core
-  juce::juce_cryptography
   juce::juce_dsp
   juce::juce_events
   juce::juce_recommended_config_flags

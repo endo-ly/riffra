@@ -301,23 +301,6 @@ std::string LivePluginRack::crashBreadcrumbPayload(const char* const stage) cons
         {pluginDeviceId.toStdString(), pluginPath.toStdString(), pluginName.toStdString(), stage});
 }
 
-bool LivePluginRack::processControlBlock() noexcept {
-    const juce::SpinLock::ScopedTryLockType lock(callbackGuard);
-    if (!lock.isLocked()) return false;
-    if (plugin == nullptr || controlBuffer.getNumSamples() <= 0) return false;
-    controlBuffer.clear();
-    controlMidi.clear();
-    {
-        const ScopedCrashBreadcrumb breadcrumb(
-            std::string_view(processBreadcrumb.data(), processBreadcrumbLength), false);
-        plugin->processBlock(controlBuffer, controlMidi);
-    }
-    processedBlocks.fetch_add(1, std::memory_order_relaxed);
-    completedControlSequence.store(requestedControlSequence.load(std::memory_order_acquire),
-                                   std::memory_order_release);
-    return true;
-}
-
 void LivePluginRack::process(const float* const* inputChannelData, const int numInputChannels,
                              const float* const* auxInputChannelData, const int numAuxInputChannels,
                              float* const* outputChannelData, const int numOutputChannels,
@@ -436,8 +419,6 @@ void LivePluginRack::process(const float* const* inputChannelData, const int num
         active->processBlock(buffer, processMidi);
     }
     processedBlocks.fetch_add(1, std::memory_order_relaxed);
-    completedControlSequence.store(requestedControlSequence.load(std::memory_order_acquire),
-                                   std::memory_order_release);
 }
 
 void LivePluginRack::setTransportPosition(const PluginTransportPosition& transport) noexcept {
@@ -997,33 +978,6 @@ std::optional<juce::String> LivePluginRack::readParameterDisplayValue(const int 
     return parameterDisplayValue(index, value, error);
 }
 
-std::optional<PluginParameterReadback> LivePluginRack::parameterReadback(
-    const int index, juce::String& error) const {
-    const juce::SpinLock::ScopedLockType lock(callbackGuard);
-    if (plugin == nullptr) {
-        error = "Plugin device parameter state is unavailable.";
-        return std::nullopt;
-    }
-    const auto& parameters = plugin->getParameters();
-    if (index < 0 || static_cast<std::size_t>(index) >= parameters.size() ||
-        parameters[index] == nullptr) {
-        error = "Plugin parameter index is out of range.";
-        return std::nullopt;
-    }
-    auto* parameter = parameters[index];
-    try {
-        const auto value = parameter->getValue();
-        return PluginParameterReadback{
-            value, parameter->getText(value, 96), parameter->getLabel(), parameter->isDiscrete(),
-            parameter->isDiscrete()
-                ? static_cast<std::uint32_t>(std::max(0, parameter->getNumSteps()))
-                : 0u};
-    } catch (...) {
-        error = "Plugin parameter readback failed.";
-        return std::nullopt;
-    }
-}
-
 bool LivePluginRack::updateParameterCount() {
     const juce::SpinLock::ScopedLockType lock(callbackGuard);
     if (plugin == nullptr) return false;
@@ -1053,10 +1007,8 @@ PluginRackStatus LivePluginRack::status() const {
         pluginOutputChannels.load(std::memory_order_acquire),
         bypassedBlocks.load(std::memory_order_acquire),
         processedBlocks.load(std::memory_order_acquire),
-        transitionBlocks.load(std::memory_order_acquire),
         pendingMidi.droppedEvents(),
         loadCount.load(std::memory_order_acquire),
-        destroyCount.load(std::memory_order_acquire),
         {pluginSidechainAvailable.load(std::memory_order_acquire),
          pluginSidechainMono.load(std::memory_order_acquire),
          pluginSidechainStereo.load(std::memory_order_acquire),

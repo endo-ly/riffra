@@ -1,9 +1,8 @@
 #include "PluginRackHelpers.h"
 
-#include <juce_cryptography/juce_cryptography.h>
-
 #include <algorithm>
-#include <string>
+#include <cmath>
+#include <optional>
 
 #include "BuildingPluginRack.h"
 #include "LivePluginRack.h"
@@ -42,15 +41,14 @@ juce::CriticalSection& vst3ModuleLock() {
     return lock;
 }
 
-std::string computePluginStateHash(const std::optional<juce::String>& stateFilePath) {
-    if (!stateFilePath.has_value() || stateFilePath->isEmpty()) return {};
-    const juce::File file(*stateFilePath);
-    juce::MemoryBlock data;
-    if (!file.existsAsFile() || !file.loadFileAsData(data) || data.isEmpty()) return "<unreadable>";
-    const auto encoded = juce::Base64::toBase64(data.getData(), data.getSize());
-    const auto digest = juce::SHA256(encoded.toUTF8()).toHexString().toStdString();
-    return digest.substr(0, 16);
+namespace {
+
+std::optional<juce::String> normalizedStateFile(const std::optional<juce::String>& stateFilePath) {
+    if (!stateFilePath.has_value() || stateFilePath->isEmpty()) return std::nullopt;
+    return *stateFilePath;
 }
+
+}  // namespace
 
 PluginReuseBranch classifyPluginReuse(const LivePluginRack& existing,
                                       const PluginStateSpec& state) {
@@ -59,7 +57,7 @@ PluginReuseBranch classifyPluginReuse(const LivePluginRack& existing,
         state.programIndex == existing.persistedProgramIndex())
         return PluginReuseBranch::acknowledged;
     if (state.programIndex == existing.persistedProgramIndex() &&
-        computePluginStateHash(state.stateFilePath) == existing.persistedStateHash())
+        normalizedStateFile(state.stateFilePath) == existing.persistedStateFile())
         return PluginReuseBranch::parameterUpdate;
     return PluginReuseBranch::rebuild;
 }
@@ -70,7 +68,7 @@ void applyPluginReuse(LivePluginRack& existing, const PluginStateSpec& state,
         existing.setBypassed(state.bypassed);
         if (state.acknowledgedEditToken.has_value() &&
             *state.acknowledgedEditToken == existing.latestEditToken())
-            existing.updatePersistedStateHash(computePluginStateHash(state.stateFilePath));
+            existing.updatePersistedStateFile(normalizedStateFile(state.stateFilePath));
         return;
     }
     if (branch != PluginReuseBranch::parameterUpdate) return;

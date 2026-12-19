@@ -268,28 +268,6 @@ void TimelineEngine::discardPreparedSnapshot() noexcept {
     instrumentCache.trim();
 }
 
-bool TimelineEngine::preparedOwnerReusesRuntimeDevices(const EffectOwnerSpec& deviceOwner) const {
-    return graphRegistry.access([&](const ControlGraphRegistry::State& graphs) {
-        const auto* pending = graphs.pending.get();
-        const auto* committed = graphs.latestCommitted;
-        if (pending == nullptr || committed == nullptr) return false;
-        if (deviceOwner.kind == EffectOwnerKindSpec::master)
-            return pending->mixer.masterEffects->sharesDeviceInstancesWith(
-                *committed->mixer.masterEffects);
-        if (deviceOwner.kind == EffectOwnerKindSpec::bus) {
-            const auto* candidate = pending->mixer.findBus(deviceOwner.id);
-            const auto* current = committed->mixer.findBus(deviceOwner.id);
-            return candidate != nullptr && current != nullptr &&
-                   candidate->effects->sharesDeviceInstancesWith(*current->effects);
-        }
-        const auto* track = pending->findTrack(deviceOwner.id);
-        const auto* current = committed->findTrack(deviceOwner.id);
-        return track != nullptr && current != nullptr &&
-               track->runtime->instrument() == current->runtime->instrument() &&
-               track->runtime->effects().sharesDeviceInstancesWith(current->runtime->effects());
-    });
-}
-
 bool TimelineEngine::hasPreparedSnapshot() const {
     return graphRegistry.access(
         [](const ControlGraphRegistry::State& graphs) { return graphs.pending != nullptr; });

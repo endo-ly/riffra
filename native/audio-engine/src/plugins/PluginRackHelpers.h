@@ -59,10 +59,8 @@ struct PluginRackStatus final {
     int outputChannels = 0;
     std::uint64_t bypassedBlocks = 0;
     std::uint64_t processedBlocks = 0;
-    std::uint64_t transitionBlocks = 0;
     std::uint64_t droppedMidiEvents = 0;
     std::uint64_t loadCount = 0;
-    std::uint64_t destroyCount = 0;
     PluginSidechainCapability sidechain;
 };
 
@@ -94,15 +92,6 @@ struct PluginProgramStatus final {
     /// Program names in index order.
     std::vector<juce::String> names;
     std::optional<juce::String> error;
-};
-
-/// Plugin-reported state of one parameter, read back after an application.
-struct PluginParameterReadback final {
-    float value = 0.0f;
-    juce::String displayValue;
-    juce::String label;
-    bool discrete = false;
-    std::uint32_t stepCount = 0;
 };
 
 /// Immutable-source identity of one prepared plugin instance.
@@ -153,10 +142,6 @@ struct CapturedPluginState final {
 
 /// Process-wide lock around JUCE VST3 module registry interactions.
 [[nodiscard]] juce::CriticalSection& vst3ModuleLock();
-
-/// Content hash of one raw plugin state file, matching the canonical Base64
-/// SHA-256 short hash used by the Host. Empty when no state file is supplied.
-[[nodiscard]] std::string computePluginStateHash(const std::optional<juce::String>& stateFilePath);
 
 /// Reuse branch of one projected plugin state against an existing live rack.
 enum class PluginReuseBranch { acknowledged, parameterUpdate, rebuild };

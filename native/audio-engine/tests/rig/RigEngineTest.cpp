@@ -233,4 +233,29 @@ TEST(RigEngineTest, FadesTheLastBlockToSilenceWhenUninstalledDuringPlayback) {
     EXPECT_EQ(engine.findRack("effect:1"), nullptr);
 }
 
+TEST(RigEngineTest, FailedProjectionDoesNotMutateThePreparedRack) {
+    // Arrange
+    RigEngine engine;
+    juce::String error;
+    ASSERT_TRUE(engine.install(projection({effect("effect:1")}), kSampleRate, kBlockSize, error))
+        << error;
+    const auto prepared = engine.findRack("effect:1");
+    ASSERT_NE(prepared, nullptr);
+    const auto valuesBefore = prepared->readParameterValues();
+    ASSERT_FALSE(valuesBefore.empty());
+
+    // Act: the first device reuses the live rack, then the second fails to load.
+    auto changed = effect("effect:1");
+    changed.state.parameterValues = valuesBefore;
+    changed.state.parameterValues.front() = 0.25f;
+    auto broken = projection({std::move(changed), effect("effect:2", "missing.vst3")});
+    const auto installed = engine.install(broken, kSampleRate, kBlockSize, error);
+
+    // Assert
+    EXPECT_FALSE(installed);
+    EXPECT_FALSE(error.isEmpty());
+    EXPECT_EQ(engine.findRack("effect:1"), prepared);
+    EXPECT_EQ(prepared->readParameterValues(), valuesBefore);
+}
+
 }  // namespace riffra

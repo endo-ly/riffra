@@ -848,7 +848,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
         if (!track.runtime->effects().load(
                 track.effects, graph.mixer.sidechainSends, outputSampleRate, maximumBlockSize,
                 processingMode, error, track.id + "/track-effect", deviceObserver(track.id),
-                pluginSteps, cancellation, {previousEffectChains[index].get(), false}))
+                pluginSteps, cancellation, {previousEffectChains[index].get()}))
             return false;
         if (reuseInstrument[index]) {
             report(track.id, track.instrumentDeviceId, {}, LoadPhase::deviceReady);
@@ -1133,7 +1133,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
         });
         if (!bus->effects->load(spec.effects, graph.mixer.sidechainSends, sampleRate, blockSize,
                                 mode, error, spec.id + "/bus-effect", deviceObserver(spec.id),
-                                pluginSteps, cancellation, {previousChain.get(), false}))
+                                pluginSteps, cancellation, {previousChain.get()}))
             return false;
         bus->prepareIdleSuspension(mode == PluginProcessingMode::realtime, sampleRate);
         prepared.summary.pluginCount += static_cast<std::uint64_t>(bus->effects->size());
@@ -1153,7 +1153,7 @@ bool TimelineSnapshotBuilder::prepareMixer(const ExecutionGraph& graph, Prepared
     if (!mixer.masterEffects->load(mixer.masterEffectSpecs, graph.mixer.sidechainSends, sampleRate,
                                    blockSize, mode, error, "master-effect",
                                    deviceObserver("master"), pluginSteps, cancellation,
-                                   {previousMasterChain.get(), false}))
+                                   {previousMasterChain.get()}))
         return false;
     mixer.masterIdleSuspension.prepare(mode == PluginProcessingMode::realtime, sampleRate,
                                        mixer.masterEffects->tailSamples());
