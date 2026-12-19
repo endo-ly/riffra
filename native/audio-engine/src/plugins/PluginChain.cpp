@@ -200,10 +200,11 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
                         stepCancelled = true;
                         return;
                     }
-                    const auto previousProgram =
-                        existing != nullptr ? existing->persistedProgramIndex() : std::nullopt;
-                    if (!applyBuildingPluginState(*building, plugin->state, previousProgram,
-                                                  failure)) {
+                    const auto replaced =
+                        existing != nullptr
+                            ? std::optional{ReplacedPluginRack{existing->persistedProgramIndex()}}
+                            : std::nullopt;
+                    if (!applyBuildingPluginState(*building, plugin->state, replaced, failure)) {
                         failure =
                             runtimeRole + " device " + id + " failed at stateApply: " + failure;
                         return;

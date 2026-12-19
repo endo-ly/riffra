@@ -747,7 +747,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     // once published. The instrument block is shared independently, so dropping
     // or restoring it never rebuilds the effect chain.
     std::vector<bool> reuseInstrument(prepared->tracks.size(), false);
-    std::vector<std::optional<std::uint32_t>> previousInstrumentProgram(prepared->tracks.size());
+    std::vector<std::optional<ReplacedPluginRack>> replacedInstrumentRacks(prepared->tracks.size());
     std::vector<std::shared_ptr<PluginChain>> previousEffectChains(prepared->tracks.size());
     engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
         for (auto& track : prepared->tracks)
@@ -778,7 +778,8 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                                      ? existing->runtime->instrument()->vst3Rack()
                                      : nullptr;
             if (existingRack == nullptr) continue;
-            previousInstrumentProgram[index] = existingRack->persistedProgramIndex();
+            replacedInstrumentRacks[index] =
+                ReplacedPluginRack{existingRack->persistedProgramIndex()};
             const auto branch = classifyPluginReuse(*existingRack, vst3->state);
             if (!branch.has_value()) continue;
             reuseInstrument[index] = true;
@@ -858,7 +859,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                     vst3->path, track.instrumentDeviceId, outputSampleRate, maximumBlockSize,
                     processingMode, vst3->pluginIdentifier, vst3->state, detail,
                     pluginObserver(track.id, track.instrumentDeviceId, vst3->path), pluginSteps,
-                    cancellation, previousInstrumentProgram[index]);
+                    cancellation, replacedInstrumentRacks[index]);
                 if (runtime == nullptr) {
                     if (wasCancelled()) {
                         error = kLoadCancelledMessage;

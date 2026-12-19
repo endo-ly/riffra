@@ -30,7 +30,6 @@ public:
 
     [[nodiscard]] bool applyPersistedState(const PluginStateSpec& state, juce::String& error);
     [[nodiscard]] bool applyProgram(std::uint32_t programIndex, juce::String& error);
-    void applyParameterValues(const std::vector<float>& values);
     void setBypassed(bool bypassed);
     [[nodiscard]] bool isInstrument() const noexcept;
 
@@ -41,6 +40,7 @@ private:
     friend class PluginRackTestPeer;
     explicit BuildingPluginRack(std::unique_ptr<LivePluginRack> rack) noexcept;
 
+    void applyParameterValues(const std::vector<float>& values);
     [[nodiscard]] bool applyStateData(const PluginStateData& state,
                                       const std::optional<juce::String>& stateFilePath,
                                       juce::String& error) noexcept;

@@ -17,7 +17,7 @@ std::unique_ptr<Vst3InstrumentRuntime> Vst3InstrumentRuntime::create(
     const int blockSize, const PluginProcessingMode mode, const juce::String& pluginIdentifier,
     const PluginStateSpec& persistedState, juce::String& error, const PluginLoadObserver& observer,
     const PluginStepDispatch& pluginSteps, const CancellationToken* cancellation,
-    const std::optional<std::uint32_t> previousProgramIndex) {
+    const std::optional<ReplacedPluginRack>& replaced) {
     std::unique_ptr<Vst3InstrumentRuntime> runtime;
     juce::String failure;
     auto stepCancelled = false;
@@ -39,8 +39,7 @@ std::unique_ptr<Vst3InstrumentRuntime> Vst3InstrumentRuntime::create(
             failure = "The selected VST3 is not an instrument.";
             return;
         }
-        if (!applyBuildingPluginState(*building, persistedState, previousProgramIndex, failure))
-            return;
+        if (!applyBuildingPluginState(*building, persistedState, replaced, failure)) return;
         auto shared = std::move(*building).publish();
         runtime =
             std::unique_ptr<Vst3InstrumentRuntime>(new Vst3InstrumentRuntime(std::move(shared)));

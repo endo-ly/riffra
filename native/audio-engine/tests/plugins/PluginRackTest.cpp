@@ -188,6 +188,47 @@ TEST(PluginRackTest, ChangesAndReportsPluginPrograms) {
     EXPECT_EQ(changed.names[1], "Program 1");
 }
 
+TEST(PluginRackTest, RebuildRestoresStoredStateUnlessTheProgramChangedSinceTheReplacedRack) {
+    // Arrange
+    test::TemporaryDirectory directory;
+    const auto stateFile = directory.get().getChildFile("program.vststate");
+    ASSERT_TRUE(stateFile.replaceWithData("state", 5));
+    juce::MemoryBlock storedState;
+    storedState.append("state", 5);
+    PluginStateSpec state;
+    state.stateFilePath = stateFile.getFullPathName();
+    state.programIndex = 1u;
+    const auto rebuild = [&](const std::optional<ReplacedPluginRack>& replaced,
+                             ProcessorTrace& trace, juce::String& error) {
+        auto building = PluginRackTestPeer::makeBuilding(
+            std::make_unique<TestProcessor>(trace, true), kSampleRate, kBlockSize, error);
+        if (!building.has_value() || !applyBuildingPluginState(*building, state, replaced, error))
+            return std::shared_ptr<LivePluginRack>{};
+        return std::move(*building).publish();
+    };
+    juce::String error;
+    ProcessorTrace loadedTrace;
+    ProcessorTrace sameProgramTrace;
+    ProcessorTrace changedProgramTrace;
+
+    // Act
+    const auto loaded = rebuild(std::nullopt, loadedTrace, error);
+    const auto sameProgram = rebuild(ReplacedPluginRack{1u}, sameProgramTrace, error);
+    const auto changedProgram = rebuild(ReplacedPluginRack{0u}, changedProgramTrace, error);
+
+    // Assert
+    ASSERT_NE(loaded, nullptr) << error;
+    ASSERT_NE(sameProgram, nullptr) << error;
+    ASSERT_NE(changedProgram, nullptr) << error;
+    EXPECT_EQ(loadedTrace.currentProgram, 0);
+    EXPECT_EQ(loaded->captureState(error)->stateData, storedState);
+    EXPECT_EQ(sameProgramTrace.currentProgram, 0);
+    EXPECT_EQ(sameProgram->captureState(error)->stateData, storedState);
+    EXPECT_EQ(changedProgramTrace.currentProgram, 1);
+    EXPECT_NE(changedProgram->captureState(error)->stateData, storedState);
+    EXPECT_EQ(changedProgram->persistedProgramIndex(), std::optional<std::uint32_t>{1u});
+}
+
 TEST(PluginRackTest, GrowsTheParameterChangeQueueWhenThePluginAddsParameters) {
     ProcessorTrace trace;
     juce::String error;

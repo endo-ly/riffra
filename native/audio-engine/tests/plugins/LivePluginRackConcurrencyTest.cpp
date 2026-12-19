@@ -151,7 +151,8 @@ TEST(LivePluginRackConcurrencyTest,
                         fail("building the rebuilt rack failed");
                         return;
                     }
-                    if (!applyBuildingPluginState(*building, state, previousProgram, localError)) {
+                    if (!applyBuildingPluginState(
+                            *building, state, ReplacedPluginRack{previousProgram}, localError)) {
                         fail("applying the rebuilt rack state failed");
                         return;
                     }

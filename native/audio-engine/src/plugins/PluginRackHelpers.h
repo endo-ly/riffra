@@ -159,10 +159,18 @@ struct PendingPluginReuse final {
 /// Applies a staged projection to the existing live rack it was classified against.
 void applyPluginReuse(LivePluginRack& existing, const PendingPluginReuse& reuse);
 
+/// Prepared rack that a rebuilt rack replaces.
+struct ReplacedPluginRack final {
+    std::optional<std::uint32_t> programIndex;
+};
+
 /// Applies a projected state to a rack built because no reuse branch applied.
+/// A program selected since the replaced rack was prepared takes precedence
+/// over the stored state; otherwise the stored state, which already carries
+/// the plugin's program, is restored.
 [[nodiscard]] bool applyBuildingPluginState(BuildingPluginRack& building,
                                             const PluginStateSpec& state,
-                                            std::optional<std::uint32_t> existingProgramIndex,
+                                            const std::optional<ReplacedPluginRack>& replaced,
                                             juce::String& error);
 
 }  // namespace riffra

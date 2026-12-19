@@ -21,7 +21,7 @@ public:
         const PluginStateSpec& persistedState, juce::String& error,
         const PluginLoadObserver& observer = {}, const PluginStepDispatch& pluginSteps = {},
         const CancellationToken* cancellation = nullptr,
-        std::optional<std::uint32_t> previousProgramIndex = std::nullopt);
+        const std::optional<ReplacedPluginRack>& replaced = std::nullopt);
 
     /// Installs an already prepared rack for native integration tests.
     [[nodiscard]] static std::unique_ptr<Vst3InstrumentRuntime> fromRack(

@@ -87,27 +87,14 @@ void applyPluginReuse(LivePluginRack& existing, const PendingPluginReuse& reuse)
 }
 
 bool applyBuildingPluginState(BuildingPluginRack& building, const PluginStateSpec& state,
-                              const std::optional<std::uint32_t> existingProgramIndex,
+                              const std::optional<ReplacedPluginRack>& replaced,
                               juce::String& error) {
-    const auto programChanged =
-        state.programIndex.has_value() && state.programIndex != existingProgramIndex;
-    if (programChanged) {
-        if (!building.applyProgram(*state.programIndex, error)) return false;
-        building.setBypassed(state.bypassed);
-        return true;
-    }
-    if (state.stateFilePath.has_value() && state.stateFilePath->isNotEmpty()) {
-        if (!building.applyPersistedState(state, error)) return false;
-        building.applyParameterValues(state.parameterValues);
-        building.setBypassed(state.bypassed);
-        return true;
-    }
-    if (state.programIndex.has_value()) {
-        if (!building.applyProgram(*state.programIndex, error)) return false;
-        building.setBypassed(state.bypassed);
-        return true;
-    }
-    building.applyParameterValues(state.parameterValues);
+    const auto storesState = normalizedStateFile(state.stateFilePath).has_value();
+    const auto selectsProgram =
+        state.programIndex.has_value() &&
+        (!storesState || (replaced.has_value() && state.programIndex != replaced->programIndex));
+    if (!selectsProgram) return building.applyPersistedState(state, error);
+    if (!building.applyProgram(*state.programIndex, error)) return false;
     building.setBypassed(state.bypassed);
     return true;
 }
