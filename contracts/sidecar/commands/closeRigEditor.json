@@ -1,7 +1,10 @@
 {
   "requestId": 1,
   "command": {
-    "type": "closeRigEditor",
-    "timeoutMs": 30000
+    "lane": "ephemeral",
+    "payload": {
+      "type": "closeRigEditor",
+      "timeoutMs": 30000
+    }
   }
 }

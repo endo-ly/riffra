@@ -229,7 +229,13 @@ pub struct GraphPluginState {
     #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub state_file_path: Option<String>,
     pub parameter_values: Vec<f32>,
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u32>")]
+    pub program_index: Option<u32>,
     pub bypassed: bool,
+    /// Last native edit token accepted into canonical state.
+    /// Cleared to `None` by non-editor changes (API / Undo / Redo).
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u64>")]
+    pub acknowledged_edit_token: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
@@ -424,7 +430,9 @@ mod tests {
         GraphPluginState {
             state_file_path: state_file_path.map(str::to_owned),
             parameter_values: vec![0.25, 0.75],
+            program_index: None,
             bypassed,
+            acknowledged_edit_token: None,
         }
     }
 

@@ -1,0 +1,11 @@
+{
+  "requestId": 1,
+  "command": {
+    "lane": "ephemeral",
+    "payload": {
+      "type": "previewSendLevel",
+      "sendId": "send:1",
+      "levelDb": -6.0
+    }
+  }
+}

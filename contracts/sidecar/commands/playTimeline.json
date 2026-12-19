@@ -1,6 +1,9 @@
 {
   "requestId": 1,
   "command": {
-    "type": "playTimeline"
+    "lane": "ephemeral",
+    "payload": {
+      "type": "playTimeline"
+    }
   }
 }

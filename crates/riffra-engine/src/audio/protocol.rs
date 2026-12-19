@@ -6,14 +6,13 @@ use super::error::{NativeAudioError, NativeAudioResult};
 use super::wire::{
     SIDECAR_PROTOCOL_VERSION, SidecarError, SidecarEvent, SidecarMessage, SidecarResponse,
     WireAudioMeters, WireAudioState, WireAudioStatus, WireInstrumentFault,
-    WirePluginParameterChanged, WirePluginState, WirePluginStateChanged, WireRecordingPhase,
-    WireRecoveryStatus, WireRigPluginStateChanged, WireRigPluginStateFinal, WireTransportState,
-    WireTransportStatus, decode_message, diagnostic_prefix,
+    WirePluginObservationTarget, WirePluginState, WirePluginStateObserved, WireRecordingPhase,
+    WireRecoveryStatus, WireTransportState, WireTransportStatus, decode_message, diagnostic_prefix,
 };
 use crate::HostEvent;
 use crate::model::{
-    AudioMeterFrame, PluginParameterChanged, PluginStateChanged, RecordingPhase,
-    RigPluginStateChanged, RuntimePluginState, TrackAudioMeter, TransportState, TransportStatus,
+    AudioMeterFrame, PluginObservationTarget, PluginStateObserved, RecordingPhase,
+    RuntimePluginState, TrackAudioMeter, TransportState, TransportStatus,
 };
 use riffra_api::output::{
     AudioChannelInfo, AudioDiagnostics, AudioInstrumentFault, AudioInternalEffectMeter, AudioState,
@@ -247,55 +246,30 @@ fn transport_status(status: WireTransportStatus) -> TransportStatus {
     }
 }
 
-fn plugin_state_changed(changed: WirePluginStateChanged) -> NativeAudioResult<PluginStateChanged> {
-    let state = decode_wire_plugin_state(changed.state)?;
-    Ok(PluginStateChanged {
-        project_id: changed.project_id,
-        owner: changed.owner,
-        device_id: changed.device_id,
-        arrangement_revision: changed.arrangement_revision,
-        source_plugin_path: changed.source_plugin_path,
-        parameter_values: state.parameter_values,
-        state_data: state.state_data,
-        bypassed: state.bypassed,
-    })
-}
-
-fn plugin_parameter_changed(changed: WirePluginParameterChanged) -> PluginParameterChanged {
-    PluginParameterChanged {
-        project_id: changed.project_id,
-        owner: changed.owner,
-        device_id: changed.device_id,
-        parameter_index: changed.parameter_index,
-        value: changed.value,
-    }
-}
-
-fn rig_plugin_state_changed(
-    changed: WireRigPluginStateChanged,
-) -> NativeAudioResult<RigPluginStateChanged> {
-    let state = decode_wire_plugin_state(changed.state)?;
-    Ok(RigPluginStateChanged {
-        rig_id: changed.rig_id,
-        device_id: changed.device_id,
-        parameter_values: state.parameter_values,
-        state_data: state.state_data,
-        revision: changed.revision,
-        source_plugin_path: None,
-    })
-}
-
-fn rig_plugin_state_final(
-    changed: WireRigPluginStateFinal,
-) -> NativeAudioResult<RigPluginStateChanged> {
-    let state = decode_wire_plugin_state(changed.state)?;
-    Ok(RigPluginStateChanged {
-        rig_id: changed.rig_id,
-        device_id: changed.device_id,
-        parameter_values: state.parameter_values,
-        state_data: state.state_data,
-        revision: changed.revision,
-        source_plugin_path: Some(changed.source_plugin_path),
+fn plugin_state_observed(
+    observed: WirePluginStateObserved,
+) -> NativeAudioResult<PluginStateObserved> {
+    let target = match observed.target {
+        WirePluginObservationTarget::Timeline {
+            project_id,
+            owner,
+            device_id,
+        } => PluginObservationTarget::Timeline {
+            project_id,
+            owner,
+            device_id,
+        },
+        WirePluginObservationTarget::Rig { rig_id, device_id } => {
+            PluginObservationTarget::Rig { rig_id, device_id }
+        }
+    };
+    Ok(PluginStateObserved {
+        target,
+        projection_revision: observed.projection_revision,
+        edit_token: observed.edit_token,
+        state: decode_wire_plugin_state(observed.state)?,
+        is_final: observed.is_final,
+        source_plugin_path: observed.source_plugin_path,
     })
 }
 
@@ -323,6 +297,7 @@ pub(super) fn decode_wire_plugin_state(
     Ok(RuntimePluginState {
         parameter_values: state.parameter_values,
         state_data,
+        program_index: state.program_index,
         bypassed: state.bypassed,
     })
 }
@@ -423,8 +398,7 @@ impl AudioSupervisor {
             | SidecarResponse::DeviceStatus(_)
             | SidecarResponse::DeviceParameters(_)
             | SidecarResponse::DevicePrograms(_)
-            | SidecarResponse::PluginState(_)
-            | SidecarResponse::DeviceProgramChanged(_) => {}
+            | SidecarResponse::PluginState(_) => {}
         }
     }
 
@@ -487,42 +461,10 @@ impl AudioSupervisor {
             SidecarEvent::RecordingComplete(completion) => {
                 self.record_recording_completion(completion)
             }
-            SidecarEvent::PluginStateChanged(changed) => {
+            SidecarEvent::PluginStateObserved(observed) => {
                 if self.process.current_generation() == generation {
-                    match plugin_state_changed(changed) {
-                        Ok(changed) => self.events.emit(HostEvent::PluginStateChanged(changed)),
-                        Err(error) => self.report_event_error(error),
-                    }
-                }
-            }
-            SidecarEvent::PluginStateFinal(changed) => {
-                if self.process.current_generation() == generation {
-                    match plugin_state_changed(changed) {
-                        Ok(changed) => self.events.emit(HostEvent::PluginStateFinal(changed)),
-                        Err(error) => self.report_event_error(error),
-                    }
-                }
-            }
-            SidecarEvent::PluginParameterChanged(changed) => {
-                if self.process.current_generation() == generation {
-                    self.events
-                        .emit(HostEvent::PluginParameterChanged(plugin_parameter_changed(
-                            changed,
-                        )));
-                }
-            }
-            SidecarEvent::RigPluginStateChanged(changed) => {
-                if self.process.current_generation() == generation {
-                    match rig_plugin_state_changed(changed) {
-                        Ok(changed) => self.events.emit(HostEvent::RigPluginStateChanged(changed)),
-                        Err(error) => self.report_event_error(error),
-                    }
-                }
-            }
-            SidecarEvent::RigPluginStateFinal(changed) => {
-                if self.process.current_generation() == generation {
-                    match rig_plugin_state_final(changed) {
-                        Ok(changed) => self.events.emit(HostEvent::RigPluginStateFinal(changed)),
+                    match plugin_state_observed(observed) {
+                        Ok(observed) => self.events.emit(HostEvent::PluginStateObserved(observed)),
                         Err(error) => self.report_event_error(error),
                     }
                 }
@@ -695,7 +637,7 @@ mod tests {
         ));
         std::fs::write(&state_file, b"state").unwrap();
         let mut event: serde_json::Value =
-            serde_json::from_str(&fixture("event.pluginStateChanged.json")).unwrap();
+            serde_json::from_str(&fixture("event.pluginStateObserved.json")).unwrap();
         event["event"]["state"]["stateFilePath"] = serde_json::json!(state_file.to_string_lossy());
 
         // Act
@@ -704,12 +646,27 @@ mod tests {
         // Assert
         assert!(!state_file.exists());
         let emitted = events.events();
-        let Some(HostEvent::PluginStateChanged(changed)) = emitted.last() else {
+        let Some(HostEvent::PluginStateObserved(observed)) = emitted.last() else {
             panic!("expected a plugin state event");
         };
-        assert_eq!(changed.state_data.as_deref(), Some("c3RhdGU="));
-        assert_eq!(changed.parameter_values, vec![0.25, 0.75]);
-        assert!(!changed.bypassed);
+        assert_eq!(
+            observed.target,
+            PluginObservationTarget::Timeline {
+                project_id: "project-1".into(),
+                owner: riffra_core::EffectOwner::Track {
+                    id: "track-1".try_into().unwrap(),
+                },
+                device_id: riffra_core::DeviceId::new("device-1").unwrap(),
+            }
+        );
+        assert_eq!(observed.projection_revision, 3);
+        assert_eq!(observed.edit_token, 7);
+        assert_eq!(observed.state.state_data.as_deref(), Some("c3RhdGU="));
+        assert_eq!(observed.state.parameter_values, vec![0.25, 0.75]);
+        assert_eq!(observed.state.program_index, Some(1));
+        assert!(!observed.state.bypassed);
+        assert!(!observed.is_final);
+        assert_eq!(observed.source_plugin_path, None);
     }
 
     #[test]
@@ -718,7 +675,7 @@ mod tests {
         let (supervisor, events) = supervisor();
         let generation = supervisor.process.next_generation();
         let mut event: serde_json::Value =
-            serde_json::from_str(&fixture("event.pluginStateChanged.json")).unwrap();
+            serde_json::from_str(&fixture("event.pluginStateObserved.json")).unwrap();
         event["event"]["state"]["stateFilePath"] = serde_json::json!(
             std::env::temp_dir()
                 .join("missing-riffra-plugin-state.vststate")
@@ -733,7 +690,7 @@ mod tests {
             !events
                 .events()
                 .iter()
-                .any(|event| matches!(event, HostEvent::PluginStateChanged(_)))
+                .any(|event| matches!(event, HostEvent::PluginStateObserved(_)))
         );
         assert_eq!(supervisor.status().unwrap().diagnostics.protocol_errors, 1);
         assert!(

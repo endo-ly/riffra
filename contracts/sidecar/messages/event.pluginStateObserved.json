@@ -1,0 +1,28 @@
+{
+  "kind": "event",
+  "event": {
+    "type": "pluginStateObserved",
+    "target": {
+      "scope": "timeline",
+      "projectId": "project-1",
+      "owner": {
+        "kind": "track",
+        "id": "track-1"
+      },
+      "deviceId": "device-1"
+    },
+    "projectionRevision": 3,
+    "editToken": 7,
+    "state": {
+      "parameterValues": [
+        0.25,
+        0.75
+      ],
+      "stateFilePath": "runtime-state/blobs/opaque.vststate",
+      "programIndex": 1,
+      "bypassed": false
+    },
+    "isFinal": false,
+    "sourcePluginPath": null
+  }
+}

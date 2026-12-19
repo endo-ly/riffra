@@ -1,8 +1,11 @@
 {
   "requestId": 1,
   "command": {
-    "type": "startArrangeRecording",
-    "directory": "recordings/take-1",
-    "countInBeats": 4
+    "lane": "ephemeral",
+    "payload": {
+      "type": "startArrangeRecording",
+      "directory": "recordings/take-1",
+      "countInBeats": 4
+    }
   }
 }

@@ -1,7 +1,10 @@
 {
   "requestId": 1,
   "command": {
-    "type": "switchTakeComparisonVariant",
-    "variant": "processed"
+    "lane": "ephemeral",
+    "payload": {
+      "type": "switchTakeComparisonVariant",
+      "variant": "processed"
+    }
   }
 }

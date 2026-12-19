@@ -10,13 +10,15 @@ mod fixtures;
 mod messages;
 
 pub use commands::OfflineRenderEnvelope;
-pub(crate) use commands::{ExpectedResponse, SidecarCommand, TakeComparisonVariant};
+pub(crate) use commands::{
+    EphemeralCommand, ExpectedResponse, LifecycleCommand, ProjectionCommand, QueryCommand,
+    SidecarCommand, TakeComparisonVariant,
+};
 pub(crate) use messages::{
     ProbeMessage, SidecarEvent, SidecarMessage, SidecarResponse, WireAudioChannel, WireAudioMeters,
     WireAudioState, WireAudioStatus, WireInstrumentFault, WireMidiDevice,
-    WirePluginParameterChanged, WirePluginState, WirePluginStateChanged, WireRecordingComplete,
-    WireRecordingPhase, WireRecoveryStatus, WireRigPluginStateChanged, WireRigPluginStateFinal,
-    WireTransportState, WireTransportStatus,
+    WirePluginObservationTarget, WirePluginState, WirePluginStateObserved, WireRecordingComplete,
+    WireRecordingPhase, WireRecoveryStatus, WireTransportState, WireTransportStatus,
 };
 pub use messages::{RenderMessage, SidecarError};
 use serde::{Deserialize, Deserializer, Serialize};

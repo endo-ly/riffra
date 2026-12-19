@@ -98,6 +98,142 @@ struct InstrumentPreviewDefinition final {
     std::vector<InstrumentPreviewNote> notes{};
 };
 
+enum class TakeComparisonVariant { raw, processed };
+
+struct EphemeralCommand final {
+    struct PlayTimeline final {};
+    struct PauseTimeline final {};
+    struct SetTransportStarting final {};
+    struct StopTimeline final {};
+    struct SeekTimeline final {
+        std::uint64_t tick{};
+    };
+    struct EnableMidiListening final {};
+    struct DisableMidiListening final {};
+    struct SetLiveMidiTarget final {
+        std::optional<juce::String> trackId{};
+    };
+    struct SendTrackMidi final {
+        juce::String trackId{};
+        std::vector<std::uint8_t> bytes{};
+    };
+    struct PanicTrackMidi final {
+        juce::String trackId{};
+    };
+    struct PreviewMasterGainDb final {
+        double gainDb{};
+    };
+    struct PreviewChannelMix final {
+        EffectOwner owner{};
+        std::optional<double> gainDb{};
+        std::optional<double> pan{};
+    };
+    struct PreviewSendLevel final {
+        juce::String sendId{};
+        double levelDb{};
+    };
+    struct PreviewAutomationValue final {
+        AutomationTarget target{};
+        std::optional<double> value{};
+        std::uint64_t previewToken{};
+    };
+    struct SetInternalEffectPreviewParams final {
+        EffectOwner owner{};
+        juce::String deviceId{};
+        std::vector<double> parameterValues{};
+    };
+    struct PreviewDeviceParameter final {
+        EffectOwner owner{};
+        juce::String deviceId{};
+        std::uint32_t parameterIndex{};
+        float value{};
+    };
+    struct OpenPluginEditor final {
+        juce::String projectId{};
+        EffectOwner owner{};
+        juce::String deviceId{};
+        std::optional<EditorWindowAnchor> windowAnchor{};
+    };
+    struct ClosePluginEditor final {
+        std::uint64_t timeoutMs{};
+    };
+    struct OpenRigEditor final {
+        juce::String deviceId{};
+        std::optional<EditorWindowAnchor> windowAnchor{};
+    };
+    struct CloseRigEditor final {
+        std::uint64_t timeoutMs{};
+    };
+    struct PreviewSample final {
+        juce::String path{};
+        std::uint64_t startMs{};
+        std::optional<std::uint64_t> endMs{};
+        float gain{};
+        bool loop{};
+    };
+    struct PreviewInstrument final {
+        juce::String definitionJson{};
+        juce::String definitionBaseDir{};
+        InstrumentPreviewDefinition preview{};
+    };
+    struct StopPreview final {};
+    struct StopInstrumentPreview final {};
+    struct OpenPluginAudition final {
+        juce::String path{};
+        std::optional<EditorWindowAnchor> windowAnchor{};
+    };
+    struct StartTakeComparison final {
+        juce::String rawPath{};
+        juce::String processedPath{};
+        std::uint64_t rawStartFrame{};
+        std::uint64_t rawEndFrame{};
+        std::uint64_t processedStartFrame{};
+        std::uint64_t processedEndFrame{};
+    };
+    struct SwitchTakeComparisonVariant final {
+        TakeComparisonVariant variant{};
+    };
+    struct StopTakeComparison final {};
+    struct StartArrangeRecording final {
+        juce::String directory{};
+        std::uint8_t countInBeats{};
+    };
+    struct StopArrangeRecording final {};
+    std::variant<PlayTimeline, PauseTimeline, SetTransportStarting, StopTimeline, SeekTimeline,
+                 EnableMidiListening, DisableMidiListening, SetLiveMidiTarget, SendTrackMidi,
+                 PanicTrackMidi, PreviewMasterGainDb, PreviewChannelMix, PreviewSendLevel,
+                 PreviewAutomationValue, SetInternalEffectPreviewParams, PreviewDeviceParameter,
+                 OpenPluginEditor, ClosePluginEditor, OpenRigEditor, CloseRigEditor, PreviewSample,
+                 PreviewInstrument, StopPreview, StopInstrumentPreview, OpenPluginAudition,
+                 StartTakeComparison, SwitchTakeComparisonVariant, StopTakeComparison,
+                 StartArrangeRecording, StopArrangeRecording>
+        value = PlayTimeline{};
+};
+
+struct LifecycleCommand final {
+    struct SetEmergencyMute final {
+        bool muted{};
+    };
+    struct SetFeedbackProtection final {
+        bool active{};
+    };
+    struct SetEngineTransitionMute final {
+        bool active{};
+    };
+    struct RecoverAudioDevice final {};
+    struct SetAudioDriver final {
+        juce::String driver{};
+        std::optional<juce::String> inputDevice{};
+        std::uint32_t inputChannel{};
+        std::optional<juce::String> outputDevice{};
+        std::optional<std::uint32_t> sampleRate{};
+        std::optional<std::uint32_t> bufferSize{};
+    };
+    std::variant<SetEmergencyMute, SetFeedbackProtection, SetEngineTransitionMute,
+                 RecoverAudioDevice, SetAudioDriver>
+        value = SetEmergencyMute{};
+};
+
 struct OfflineRenderEnvelope final {
     struct RenderTimelineOffline final {
         std::uint32_t protocolVersion{};
@@ -214,6 +350,59 @@ struct ProbeMessage final {
     std::variant<AudioDeviceProbe, DeviceChannels> value = AudioDeviceProbe{};
 };
 
+struct ProjectionCommand final {
+    struct PrepareTimelineSnapshot final {
+        TimelineSnapshot snapshot{};
+    };
+    struct CommitTimelineSnapshot final {};
+    struct DiscardTimelineSnapshot final {};
+    struct WaitForTimelineIdle final {
+        std::uint64_t timeoutMs{};
+    };
+    struct OpenRig final {
+        RigProjection projection{};
+    };
+    struct CloseRig final {};
+    std::variant<PrepareTimelineSnapshot, CommitTimelineSnapshot, DiscardTimelineSnapshot,
+                 WaitForTimelineIdle, OpenRig, CloseRig>
+        value = PrepareTimelineSnapshot{};
+};
+
+struct QueryCommand final {
+    struct Status final {};
+    struct GetDeviceStatus final {
+        EffectOwner owner{};
+        juce::String deviceId{};
+    };
+    struct GetDeviceParameters final {
+        EffectOwner owner{};
+        juce::String deviceId{};
+    };
+    struct GetDeviceParameterValueForText final {
+        EffectOwner owner{};
+        juce::String deviceId{};
+        juce::String parameterId{};
+        juce::String display{};
+    };
+    struct GetDeviceParameterDisplayValue final {
+        EffectOwner owner{};
+        juce::String deviceId{};
+        std::uint32_t parameterIndex{};
+        float value{};
+    };
+    struct GetDevicePrograms final {
+        EffectOwner owner{};
+        juce::String deviceId{};
+    };
+    struct GetPluginState final {
+        EffectOwner owner{};
+        juce::String deviceId{};
+    };
+    std::variant<Status, GetDeviceStatus, GetDeviceParameters, GetDeviceParameterValueForText,
+                 GetDeviceParameterDisplayValue, GetDevicePrograms, GetPluginState>
+        value = Status{};
+};
+
 struct RenderMessage final {
     struct OfflineRenderComplete final {
         std::uint64_t frames{};
@@ -249,197 +438,20 @@ struct RuntimeLoadStep final {
     std::uint32_t totalDevices{};
 };
 
-enum class TakeComparisonVariant { raw, processed };
-
 struct SidecarCommand final {
-    struct Status final {};
-    struct SetEmergencyMute final {
-        bool muted{};
+    struct Projection final {
+        ProjectionCommand payload{};
     };
-    struct SetFeedbackProtection final {
-        bool active{};
+    struct Ephemeral final {
+        EphemeralCommand payload{};
     };
-    struct SetEngineTransitionMute final {
-        bool active{};
+    struct Query final {
+        QueryCommand payload{};
     };
-    struct PreviewMasterGainDb final {
-        double gainDb{};
+    struct Lifecycle final {
+        LifecycleCommand payload{};
     };
-    struct PrepareTimelineSnapshot final {
-        TimelineSnapshot snapshot{};
-    };
-    struct CommitTimelineSnapshot final {};
-    struct DiscardTimelineSnapshot final {};
-    struct WaitForTimelineIdle final {
-        std::uint64_t timeoutMs{};
-    };
-    struct PlayTimeline final {};
-    struct PauseTimeline final {};
-    struct SetTransportStarting final {};
-    struct StopTimeline final {};
-    struct SeekTimeline final {
-        std::uint64_t tick{};
-    };
-    struct EnableMidiListening final {};
-    struct DisableMidiListening final {};
-    struct SetLiveMidiTarget final {
-        std::optional<juce::String> trackId{};
-    };
-    struct SendTrackMidi final {
-        juce::String trackId{};
-        std::vector<std::uint8_t> bytes{};
-    };
-    struct PanicTrackMidi final {
-        juce::String trackId{};
-    };
-    struct SetChannelMix final {
-        EffectOwner owner{};
-        std::optional<double> gainDb{};
-        std::optional<double> pan{};
-    };
-    struct SetSendLevel final {
-        juce::String sendId{};
-        double levelDb{};
-    };
-    struct PreviewAutomationValue final {
-        AutomationTarget target{};
-        std::optional<double> value{};
-        std::uint64_t previewToken{};
-    };
-    struct SetDeviceBypassed final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-        bool bypassed{};
-    };
-    struct SetInternalEffectPreviewParams final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-        std::vector<double> parameterValues{};
-    };
-    struct SetDeviceParameter final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-        std::uint32_t parameterIndex{};
-        std::optional<float> value{};
-        std::optional<juce::String> display{};
-        bool nearest{};
-    };
-    struct GetDeviceStatus final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-    };
-    struct GetDeviceParameters final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-    };
-    struct GetDeviceParameterValueForText final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-        juce::String parameterId{};
-        juce::String display{};
-    };
-    struct GetDeviceParameterDisplayValue final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-        std::uint32_t parameterIndex{};
-        float value{};
-    };
-    struct GetDevicePrograms final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-    };
-    struct GetPluginState final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-    };
-    struct SetPluginState final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-        GraphPluginState state{};
-    };
-    struct SetDeviceProgram final {
-        EffectOwner owner{};
-        juce::String deviceId{};
-        std::uint32_t programIndex{};
-    };
-    struct OpenPluginEditor final {
-        juce::String projectId{};
-        EffectOwner owner{};
-        juce::String deviceId{};
-        std::optional<EditorWindowAnchor> windowAnchor{};
-    };
-    struct ClosePluginEditor final {
-        std::uint64_t timeoutMs{};
-    };
-    struct PreviewSample final {
-        juce::String path{};
-        std::uint64_t startMs{};
-        std::optional<std::uint64_t> endMs{};
-        float gain{};
-        bool loop{};
-    };
-    struct PreviewInstrument final {
-        juce::String definitionJson{};
-        juce::String definitionBaseDir{};
-        InstrumentPreviewDefinition preview{};
-    };
-    struct StopPreview final {};
-    struct StopInstrumentPreview final {};
-    struct OpenPluginAudition final {
-        juce::String path{};
-        std::optional<EditorWindowAnchor> windowAnchor{};
-    };
-    struct OpenRig final {
-        RigProjection projection{};
-    };
-    struct CloseRig final {};
-    struct OpenRigEditor final {
-        juce::String deviceId{};
-        std::optional<EditorWindowAnchor> windowAnchor{};
-    };
-    struct CloseRigEditor final {
-        std::uint64_t timeoutMs{};
-    };
-    struct StartTakeComparison final {
-        juce::String rawPath{};
-        juce::String processedPath{};
-        std::uint64_t rawStartFrame{};
-        std::uint64_t rawEndFrame{};
-        std::uint64_t processedStartFrame{};
-        std::uint64_t processedEndFrame{};
-    };
-    struct SwitchTakeComparisonVariant final {
-        TakeComparisonVariant variant{};
-    };
-    struct StopTakeComparison final {};
-    struct RecoverAudioDevice final {};
-    struct SetAudioDriver final {
-        juce::String driver{};
-        std::optional<juce::String> inputDevice{};
-        std::uint32_t inputChannel{};
-        std::optional<juce::String> outputDevice{};
-        std::optional<std::uint32_t> sampleRate{};
-        std::optional<std::uint32_t> bufferSize{};
-    };
-    struct StartArrangeRecording final {
-        juce::String directory{};
-        std::uint8_t countInBeats{};
-    };
-    struct StopArrangeRecording final {};
-    std::variant<
-        Status, SetEmergencyMute, SetFeedbackProtection, SetEngineTransitionMute,
-        PreviewMasterGainDb, PrepareTimelineSnapshot, CommitTimelineSnapshot,
-        DiscardTimelineSnapshot, WaitForTimelineIdle, PlayTimeline, PauseTimeline,
-        SetTransportStarting, StopTimeline, SeekTimeline, EnableMidiListening, DisableMidiListening,
-        SetLiveMidiTarget, SendTrackMidi, PanicTrackMidi, SetChannelMix, SetSendLevel,
-        PreviewAutomationValue, SetDeviceBypassed, SetInternalEffectPreviewParams,
-        SetDeviceParameter, GetDeviceStatus, GetDeviceParameters, GetDeviceParameterValueForText,
-        GetDeviceParameterDisplayValue, GetDevicePrograms, GetPluginState, SetPluginState,
-        SetDeviceProgram, OpenPluginEditor, ClosePluginEditor, PreviewSample, PreviewInstrument,
-        StopPreview, StopInstrumentPreview, OpenPluginAudition, OpenRig, CloseRig, OpenRigEditor,
-        CloseRigEditor, StartTakeComparison, SwitchTakeComparisonVariant, StopTakeComparison,
-        RecoverAudioDevice, SetAudioDriver, StartArrangeRecording, StopArrangeRecording>
-        value = Status{};
+    std::variant<Projection, Ephemeral, Query, Lifecycle> value = Projection{};
 };
 
 struct SidecarCommandEnvelope final {
@@ -554,9 +566,23 @@ struct WireAudioStatus final {
     WireAudioDiagnostics diagnostics{};
 };
 
+struct WirePluginObservationTarget final {
+    struct Timeline final {
+        juce::String projectId{};
+        EffectOwner owner{};
+        juce::String deviceId{};
+    };
+    struct Rig final {
+        juce::String rigId{};
+        juce::String deviceId{};
+    };
+    std::variant<Timeline, Rig> value = Timeline{};
+};
+
 struct WirePluginState final {
     std::vector<float> parameterValues{};
     std::optional<juce::String> stateFilePath{};
+    std::optional<std::uint32_t> programIndex{};
     bool bypassed{};
 };
 
@@ -650,41 +676,13 @@ struct SidecarEvent final {
         bool success{};
         std::optional<juce::String> message{};
     };
-    struct PluginStateChanged final {
-        juce::String projectId{};
-        EffectOwner owner{};
-        juce::String deviceId{};
+    struct PluginStateObserved final {
+        WirePluginObservationTarget target{};
+        std::uint64_t projectionRevision{};
+        std::uint64_t editToken{};
         WirePluginState state{};
-        std::uint64_t arrangementRevision{};
+        bool isFinal{};
         std::optional<juce::String> sourcePluginPath{};
-    };
-    struct PluginStateFinal final {
-        juce::String projectId{};
-        EffectOwner owner{};
-        juce::String deviceId{};
-        WirePluginState state{};
-        std::uint64_t arrangementRevision{};
-        std::optional<juce::String> sourcePluginPath{};
-    };
-    struct PluginParameterChanged final {
-        juce::String projectId{};
-        EffectOwner owner{};
-        juce::String deviceId{};
-        std::uint32_t parameterIndex{};
-        float value{};
-    };
-    struct RigPluginStateChanged final {
-        juce::String rigId{};
-        juce::String deviceId{};
-        WirePluginState state{};
-        std::uint64_t revision{};
-    };
-    struct RigPluginStateFinal final {
-        juce::String rigId{};
-        juce::String deviceId{};
-        WirePluginState state{};
-        std::uint64_t revision{};
-        juce::String sourcePluginPath{};
     };
     struct Fault final {
         juce::String kind{};
@@ -693,8 +691,7 @@ struct SidecarEvent final {
         juce::var details{};
     };
     std::variant<TimelineLoadProgress, Ready, AudioStatus, AudioMeters, TransportStatus,
-                 RecordingComplete, PluginStateChanged, PluginStateFinal, PluginParameterChanged,
-                 RigPluginStateChanged, RigPluginStateFinal, Fault>
+                 RecordingComplete, PluginStateObserved, Fault>
         value = TimelineLoadProgress{};
 };
 
@@ -787,12 +784,8 @@ struct SidecarResponse final {
     struct PluginState final {
         WirePluginState state{};
     };
-    struct DeviceProgramChanged final {
-        WirePluginState state{};
-    };
     std::variant<AudioStatus, TransportAccepted, TimelineAck, TimelineIdleAck, MidiAck, MixAck,
-                 DeviceAck, RigAck, DeviceStatus, DeviceParameters, DevicePrograms, PluginState,
-                 DeviceProgramChanged>
+                 DeviceAck, RigAck, DeviceStatus, DeviceParameters, DevicePrograms, PluginState>
         value = AudioStatus{};
 };
 
@@ -873,6 +866,18 @@ struct SidecarMessage final {
                                                      juce::String& error);
 [[nodiscard]] juce::var encodeInstrumentPreviewDefinition(const InstrumentPreviewDefinition& value);
 
+[[nodiscard]] bool decodeTakeComparisonVariant(const juce::var& value, const juce::String& path,
+                                               TakeComparisonVariant& output, juce::String& error);
+[[nodiscard]] juce::var encodeTakeComparisonVariant(const TakeComparisonVariant& value);
+
+[[nodiscard]] bool decodeEphemeralCommand(const juce::var& value, const juce::String& path,
+                                          EphemeralCommand& output, juce::String& error);
+[[nodiscard]] juce::var encodeEphemeralCommand(const EphemeralCommand& value);
+
+[[nodiscard]] bool decodeLifecycleCommand(const juce::var& value, const juce::String& path,
+                                          LifecycleCommand& output, juce::String& error);
+[[nodiscard]] juce::var encodeLifecycleCommand(const LifecycleCommand& value);
+
 [[nodiscard]] bool decodeOfflineRenderEnvelope(const juce::var& value, const juce::String& path,
                                                OfflineRenderEnvelope& output, juce::String& error);
 [[nodiscard]] juce::var encodeOfflineRenderEnvelope(const OfflineRenderEnvelope& value);
@@ -918,6 +923,14 @@ struct SidecarMessage final {
                                       ProbeMessage& output, juce::String& error);
 [[nodiscard]] juce::var encodeProbeMessage(const ProbeMessage& value);
 
+[[nodiscard]] bool decodeProjectionCommand(const juce::var& value, const juce::String& path,
+                                           ProjectionCommand& output, juce::String& error);
+[[nodiscard]] juce::var encodeProjectionCommand(const ProjectionCommand& value);
+
+[[nodiscard]] bool decodeQueryCommand(const juce::var& value, const juce::String& path,
+                                      QueryCommand& output, juce::String& error);
+[[nodiscard]] juce::var encodeQueryCommand(const QueryCommand& value);
+
 [[nodiscard]] bool decodeRenderMessage(const juce::var& value, const juce::String& path,
                                        RenderMessage& output, juce::String& error);
 [[nodiscard]] juce::var encodeRenderMessage(const RenderMessage& value);
@@ -929,10 +942,6 @@ struct SidecarMessage final {
 [[nodiscard]] bool decodeRuntimeLoadStep(const juce::var& value, const juce::String& path,
                                          RuntimeLoadStep& output, juce::String& error);
 [[nodiscard]] juce::var encodeRuntimeLoadStep(const RuntimeLoadStep& value);
-
-[[nodiscard]] bool decodeTakeComparisonVariant(const juce::var& value, const juce::String& path,
-                                               TakeComparisonVariant& output, juce::String& error);
-[[nodiscard]] juce::var encodeTakeComparisonVariant(const TakeComparisonVariant& value);
 
 [[nodiscard]] bool decodeSidecarCommand(const juce::var& value, const juce::String& path,
                                         SidecarCommand& output, juce::String& error);
@@ -983,6 +992,12 @@ struct SidecarMessage final {
 [[nodiscard]] bool decodeWireAudioStatus(const juce::var& value, const juce::String& path,
                                          WireAudioStatus& output, juce::String& error);
 [[nodiscard]] juce::var encodeWireAudioStatus(const WireAudioStatus& value);
+
+[[nodiscard]] bool decodeWirePluginObservationTarget(const juce::var& value,
+                                                     const juce::String& path,
+                                                     WirePluginObservationTarget& output,
+                                                     juce::String& error);
+[[nodiscard]] juce::var encodeWirePluginObservationTarget(const WirePluginObservationTarget& value);
 
 [[nodiscard]] bool decodeWirePluginState(const juce::var& value, const juce::String& path,
                                          WirePluginState& output, juce::String& error);

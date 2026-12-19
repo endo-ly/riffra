@@ -1,12 +1,15 @@
 {
   "requestId": 1,
   "command": {
-    "type": "startTakeComparison",
-    "rawPath": "takes/raw.wav",
-    "processedPath": "takes/processed.wav",
-    "rawStartFrame": 0,
-    "rawEndFrame": 48000,
-    "processedStartFrame": 0,
-    "processedEndFrame": 48000
+    "lane": "ephemeral",
+    "payload": {
+      "type": "startTakeComparison",
+      "rawPath": "takes/raw.wav",
+      "processedPath": "takes/processed.wav",
+      "rawStartFrame": 0,
+      "rawEndFrame": 48000,
+      "processedStartFrame": 0,
+      "processedEndFrame": 48000
+    }
   }
 }

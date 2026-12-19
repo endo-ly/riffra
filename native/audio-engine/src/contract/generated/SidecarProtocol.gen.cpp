@@ -54,6 +54,982 @@ static void encodeInline_EffectOwner_Master(JsonObjectWriter& writer,
     static_cast<void>(value);
 }
 
+static bool decodeInline_EphemeralCommand_PlayTimeline(const juce::var& value,
+                                                       const juce::String& path,
+                                                       EphemeralCommand::PlayTimeline& output,
+                                                       juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_PlayTimeline(
+    JsonObjectWriter& writer, const EphemeralCommand::PlayTimeline& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_EphemeralCommand_PauseTimeline(const juce::var& value,
+                                                        const juce::String& path,
+                                                        EphemeralCommand::PauseTimeline& output,
+                                                        juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_PauseTimeline(
+    JsonObjectWriter& writer, const EphemeralCommand::PauseTimeline& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_EphemeralCommand_SetTransportStarting(
+    const juce::var& value, const juce::String& path,
+    EphemeralCommand::SetTransportStarting& output, juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_SetTransportStarting(
+    JsonObjectWriter& writer, const EphemeralCommand::SetTransportStarting& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_EphemeralCommand_StopTimeline(const juce::var& value,
+                                                       const juce::String& path,
+                                                       EphemeralCommand::StopTimeline& output,
+                                                       juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_StopTimeline(
+    JsonObjectWriter& writer, const EphemeralCommand::StopTimeline& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_EphemeralCommand_SeekTimeline(const juce::var& value,
+                                                       const juce::String& path,
+                                                       EphemeralCommand::SeekTimeline& output,
+                                                       juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "tick", path, fieldValue0, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue0, childPath(path, "tick"), output.tick, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "tick"}, error);
+}
+
+static void encodeInline_EphemeralCommand_SeekTimeline(
+    JsonObjectWriter& writer, const EphemeralCommand::SeekTimeline& value) {
+    writer.set("tick", juce::var(static_cast<juce::int64>(value.tick)));
+}
+
+static bool decodeInline_EphemeralCommand_EnableMidiListening(
+    const juce::var& value, const juce::String& path, EphemeralCommand::EnableMidiListening& output,
+    juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_EnableMidiListening(
+    JsonObjectWriter& writer, const EphemeralCommand::EnableMidiListening& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_EphemeralCommand_DisableMidiListening(
+    const juce::var& value, const juce::String& path,
+    EphemeralCommand::DisableMidiListening& output, juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_DisableMidiListening(
+    JsonObjectWriter& writer, const EphemeralCommand::DisableMidiListening& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_EphemeralCommand_SetLiveMidiTarget(
+    const juce::var& value, const juce::String& path, EphemeralCommand::SetLiveMidiTarget& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "trackId", path, fieldValue0, error)) return false;
+    {
+        if (fieldValue0.isVoid()) {
+            output.trackId.reset();
+        } else {
+            output.trackId.emplace();
+            if (!decodeStringValue(fieldValue0, childPath(path, "trackId"), (*output.trackId),
+                                   error))
+                return false;
+        }
+    }
+    return finishObject(value, path, {"type", "trackId"}, error);
+}
+
+static void encodeInline_EphemeralCommand_SetLiveMidiTarget(
+    JsonObjectWriter& writer, const EphemeralCommand::SetLiveMidiTarget& value) {
+    writer.set("trackId", encodeOptional(value.trackId, [](const auto& item) -> juce::var {
+                   return juce::var(item);
+               }));
+}
+
+static bool decodeInline_EphemeralCommand_SendTrackMidi(const juce::var& value,
+                                                        const juce::String& path,
+                                                        EphemeralCommand::SendTrackMidi& output,
+                                                        juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "trackId", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "trackId"), output.trackId, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "bytes", path, fieldValue21, error)) return false;
+    {
+        if (!fieldValue21.isArray()) return fail(error, childPath(path, "bytes"), "expected array");
+        {
+            const auto& items22 = *fieldValue21.getArray();
+            output.bytes.clear();
+            output.bytes.resize(static_cast<std::size_t>(items22.size()));
+            for (int index22 = 0; index22 < items22.size(); ++index22) {
+                if (!decodeUnsignedValue(items22.getReference(index22),
+                                         elementPath(childPath(path, "bytes"), index22),
+                                         output.bytes[static_cast<std::size_t>(index22)], error))
+                    return false;
+            }
+        }
+    }
+    return finishObject(value, path, {"type", "trackId", "bytes"}, error);
+}
+
+static void encodeInline_EphemeralCommand_SendTrackMidi(
+    JsonObjectWriter& writer, const EphemeralCommand::SendTrackMidi& value) {
+    writer.set("trackId", juce::var(value.trackId));
+    writer.set("bytes", encodeArray(value.bytes, [](const auto& item) -> juce::var {
+                   return juce::var(static_cast<juce::int64>(item));
+               }));
+}
+
+static bool decodeInline_EphemeralCommand_PanicTrackMidi(const juce::var& value,
+                                                         const juce::String& path,
+                                                         EphemeralCommand::PanicTrackMidi& output,
+                                                         juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "trackId", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "trackId"), output.trackId, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "trackId"}, error);
+}
+
+static void encodeInline_EphemeralCommand_PanicTrackMidi(
+    JsonObjectWriter& writer, const EphemeralCommand::PanicTrackMidi& value) {
+    writer.set("trackId", juce::var(value.trackId));
+}
+
+static bool decodeInline_EphemeralCommand_PreviewMasterGainDb(
+    const juce::var& value, const juce::String& path, EphemeralCommand::PreviewMasterGainDb& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "gainDb", path, fieldValue0, error)) return false;
+    {
+        if (!decodeDoubleValue(fieldValue0, childPath(path, "gainDb"), output.gainDb, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "gainDb"}, error);
+}
+
+static void encodeInline_EphemeralCommand_PreviewMasterGainDb(
+    JsonObjectWriter& writer, const EphemeralCommand::PreviewMasterGainDb& value) {
+    writer.set("gainDb", juce::var(value.gainDb));
+}
+
+static bool decodeInline_EphemeralCommand_PreviewChannelMix(
+    const juce::var& value, const juce::String& path, EphemeralCommand::PreviewChannelMix& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "gainDb", path, fieldValue21, error)) return false;
+    {
+        if (fieldValue21.isVoid()) {
+            output.gainDb.reset();
+        } else {
+            output.gainDb.emplace();
+            if (!decodeDoubleValue(fieldValue21, childPath(path, "gainDb"), (*output.gainDb),
+                                   error))
+                return false;
+        }
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "pan", path, fieldValue42, error)) return false;
+    {
+        if (fieldValue42.isVoid()) {
+            output.pan.reset();
+        } else {
+            output.pan.emplace();
+            if (!decodeDoubleValue(fieldValue42, childPath(path, "pan"), (*output.pan), error))
+                return false;
+        }
+    }
+    return finishObject(value, path, {"type", "owner", "gainDb", "pan"}, error);
+}
+
+static void encodeInline_EphemeralCommand_PreviewChannelMix(
+    JsonObjectWriter& writer, const EphemeralCommand::PreviewChannelMix& value) {
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("gainDb", encodeOptional(value.gainDb, [](const auto& item) -> juce::var {
+                   return juce::var(item);
+               }));
+    writer.set("pan", encodeOptional(value.pan, [](const auto& item) -> juce::var {
+                   return juce::var(item);
+               }));
+}
+
+static bool decodeInline_EphemeralCommand_PreviewSendLevel(
+    const juce::var& value, const juce::String& path, EphemeralCommand::PreviewSendLevel& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "sendId", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "sendId"), output.sendId, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "levelDb", path, fieldValue21, error)) return false;
+    {
+        if (!decodeDoubleValue(fieldValue21, childPath(path, "levelDb"), output.levelDb, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "sendId", "levelDb"}, error);
+}
+
+static void encodeInline_EphemeralCommand_PreviewSendLevel(
+    JsonObjectWriter& writer, const EphemeralCommand::PreviewSendLevel& value) {
+    writer.set("sendId", juce::var(value.sendId));
+    writer.set("levelDb", juce::var(value.levelDb));
+}
+
+static bool decodeInline_EphemeralCommand_PreviewAutomationValue(
+    const juce::var& value, const juce::String& path,
+    EphemeralCommand::PreviewAutomationValue& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "target", path, fieldValue0, error)) return false;
+    {
+        if (!decodeAutomationTarget(fieldValue0, childPath(path, "target"), output.target, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "value", path, fieldValue21, error)) return false;
+    {
+        if (fieldValue21.isVoid()) {
+            output.value.reset();
+        } else {
+            output.value.emplace();
+            if (!decodeDoubleValue(fieldValue21, childPath(path, "value"), (*output.value), error))
+                return false;
+        }
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "previewToken", path, fieldValue42, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "previewToken"), output.previewToken,
+                                 error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "target", "value", "previewToken"}, error);
+}
+
+static void encodeInline_EphemeralCommand_PreviewAutomationValue(
+    JsonObjectWriter& writer, const EphemeralCommand::PreviewAutomationValue& value) {
+    writer.set("target", encodeAutomationTarget(value.target));
+    writer.set("value", encodeOptional(value.value, [](const auto& item) -> juce::var {
+                   return juce::var(item);
+               }));
+    writer.set("previewToken", juce::var(static_cast<juce::int64>(value.previewToken)));
+}
+
+static bool decodeInline_EphemeralCommand_SetInternalEffectPreviewParams(
+    const juce::var& value, const juce::String& path,
+    EphemeralCommand::SetInternalEffectPreviewParams& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "parameterValues", path, fieldValue42, error)) return false;
+    {
+        if (!fieldValue42.isArray())
+            return fail(error, childPath(path, "parameterValues"), "expected array");
+        {
+            const auto& items43 = *fieldValue42.getArray();
+            output.parameterValues.clear();
+            output.parameterValues.resize(static_cast<std::size_t>(items43.size()));
+            for (int index43 = 0; index43 < items43.size(); ++index43) {
+                if (!decodeDoubleValue(items43.getReference(index43),
+                                       elementPath(childPath(path, "parameterValues"), index43),
+                                       output.parameterValues[static_cast<std::size_t>(index43)],
+                                       error))
+                    return false;
+            }
+        }
+    }
+    return finishObject(value, path, {"type", "owner", "deviceId", "parameterValues"}, error);
+}
+
+static void encodeInline_EphemeralCommand_SetInternalEffectPreviewParams(
+    JsonObjectWriter& writer, const EphemeralCommand::SetInternalEffectPreviewParams& value) {
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("deviceId", juce::var(value.deviceId));
+    writer.set("parameterValues",
+               encodeArray(value.parameterValues,
+                           [](const auto& item) -> juce::var { return juce::var(item); }));
+}
+
+static bool decodeInline_EphemeralCommand_PreviewDeviceParameter(
+    const juce::var& value, const juce::String& path,
+    EphemeralCommand::PreviewDeviceParameter& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "parameterIndex", path, fieldValue42, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "parameterIndex"),
+                                 output.parameterIndex, error))
+            return false;
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "value", path, fieldValue63, error)) return false;
+    {
+        if (!decodeFloatValue(fieldValue63, childPath(path, "value"), output.value, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "owner", "deviceId", "parameterIndex", "value"},
+                        error);
+}
+
+static void encodeInline_EphemeralCommand_PreviewDeviceParameter(
+    JsonObjectWriter& writer, const EphemeralCommand::PreviewDeviceParameter& value) {
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("deviceId", juce::var(value.deviceId));
+    writer.set("parameterIndex", juce::var(static_cast<juce::int64>(value.parameterIndex)));
+    writer.set("value", juce::var(static_cast<double>(value.value)));
+}
+
+static bool decodeInline_EphemeralCommand_OpenPluginEditor(
+    const juce::var& value, const juce::String& path, EphemeralCommand::OpenPluginEditor& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "projectId", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "projectId"), output.projectId, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "owner", path, fieldValue21, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue21, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "deviceId", path, fieldValue42, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue42, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "windowAnchor", path, fieldValue63, error)) return false;
+    {
+        if (fieldValue63.isVoid()) {
+            output.windowAnchor.reset();
+        } else {
+            output.windowAnchor.emplace();
+            if (!decodeEditorWindowAnchor(fieldValue63, childPath(path, "windowAnchor"),
+                                          (*output.windowAnchor), error))
+                return false;
+        }
+    }
+    return finishObject(value, path, {"type", "projectId", "owner", "deviceId", "windowAnchor"},
+                        error);
+}
+
+static void encodeInline_EphemeralCommand_OpenPluginEditor(
+    JsonObjectWriter& writer, const EphemeralCommand::OpenPluginEditor& value) {
+    writer.set("projectId", juce::var(value.projectId));
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("deviceId", juce::var(value.deviceId));
+    writer.set("windowAnchor",
+               encodeOptional(value.windowAnchor, [](const auto& item) -> juce::var {
+                   return encodeEditorWindowAnchor(item);
+               }));
+}
+
+static bool decodeInline_EphemeralCommand_ClosePluginEditor(
+    const juce::var& value, const juce::String& path, EphemeralCommand::ClosePluginEditor& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "timeoutMs", path, fieldValue0, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue0, childPath(path, "timeoutMs"), output.timeoutMs,
+                                 error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "timeoutMs"}, error);
+}
+
+static void encodeInline_EphemeralCommand_ClosePluginEditor(
+    JsonObjectWriter& writer, const EphemeralCommand::ClosePluginEditor& value) {
+    writer.set("timeoutMs", juce::var(static_cast<juce::int64>(value.timeoutMs)));
+}
+
+static bool decodeInline_EphemeralCommand_OpenRigEditor(const juce::var& value,
+                                                        const juce::String& path,
+                                                        EphemeralCommand::OpenRigEditor& output,
+                                                        juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "deviceId", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "windowAnchor", path, fieldValue21, error)) return false;
+    {
+        if (fieldValue21.isVoid()) {
+            output.windowAnchor.reset();
+        } else {
+            output.windowAnchor.emplace();
+            if (!decodeEditorWindowAnchor(fieldValue21, childPath(path, "windowAnchor"),
+                                          (*output.windowAnchor), error))
+                return false;
+        }
+    }
+    return finishObject(value, path, {"type", "deviceId", "windowAnchor"}, error);
+}
+
+static void encodeInline_EphemeralCommand_OpenRigEditor(
+    JsonObjectWriter& writer, const EphemeralCommand::OpenRigEditor& value) {
+    writer.set("deviceId", juce::var(value.deviceId));
+    writer.set("windowAnchor",
+               encodeOptional(value.windowAnchor, [](const auto& item) -> juce::var {
+                   return encodeEditorWindowAnchor(item);
+               }));
+}
+
+static bool decodeInline_EphemeralCommand_CloseRigEditor(const juce::var& value,
+                                                         const juce::String& path,
+                                                         EphemeralCommand::CloseRigEditor& output,
+                                                         juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "timeoutMs", path, fieldValue0, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue0, childPath(path, "timeoutMs"), output.timeoutMs,
+                                 error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "timeoutMs"}, error);
+}
+
+static void encodeInline_EphemeralCommand_CloseRigEditor(
+    JsonObjectWriter& writer, const EphemeralCommand::CloseRigEditor& value) {
+    writer.set("timeoutMs", juce::var(static_cast<juce::int64>(value.timeoutMs)));
+}
+
+static bool decodeInline_EphemeralCommand_PreviewSample(const juce::var& value,
+                                                        const juce::String& path,
+                                                        EphemeralCommand::PreviewSample& output,
+                                                        juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "path", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "path"), output.path, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "startMs", path, fieldValue21, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue21, childPath(path, "startMs"), output.startMs, error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "endMs", path, fieldValue42, error)) return false;
+    {
+        if (fieldValue42.isVoid()) {
+            output.endMs.reset();
+        } else {
+            output.endMs.emplace();
+            if (!decodeUnsignedValue(fieldValue42, childPath(path, "endMs"), (*output.endMs),
+                                     error))
+                return false;
+        }
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "gain", path, fieldValue63, error)) return false;
+    {
+        if (!decodeFloatValue(fieldValue63, childPath(path, "gain"), output.gain, error))
+            return false;
+    }
+    juce::var fieldValue84;
+    if (!readRequiredField(value, "loop", path, fieldValue84, error)) return false;
+    {
+        if (!decodeBoolValue(fieldValue84, childPath(path, "loop"), output.loop, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "path", "startMs", "endMs", "gain", "loop"}, error);
+}
+
+static void encodeInline_EphemeralCommand_PreviewSample(
+    JsonObjectWriter& writer, const EphemeralCommand::PreviewSample& value) {
+    writer.set("path", juce::var(value.path));
+    writer.set("startMs", juce::var(static_cast<juce::int64>(value.startMs)));
+    writer.set("endMs", encodeOptional(value.endMs, [](const auto& item) -> juce::var {
+                   return juce::var(static_cast<juce::int64>(item));
+               }));
+    writer.set("gain", juce::var(static_cast<double>(value.gain)));
+    writer.set("loop", juce::var(value.loop));
+}
+
+static bool decodeInline_EphemeralCommand_PreviewInstrument(
+    const juce::var& value, const juce::String& path, EphemeralCommand::PreviewInstrument& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "definitionJson", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "definitionJson"),
+                               output.definitionJson, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "definitionBaseDir", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "definitionBaseDir"),
+                               output.definitionBaseDir, error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "preview", path, fieldValue42, error)) return false;
+    {
+        if (!decodeInstrumentPreviewDefinition(fieldValue42, childPath(path, "preview"),
+                                               output.preview, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "definitionJson", "definitionBaseDir", "preview"},
+                        error);
+}
+
+static void encodeInline_EphemeralCommand_PreviewInstrument(
+    JsonObjectWriter& writer, const EphemeralCommand::PreviewInstrument& value) {
+    writer.set("definitionJson", juce::var(value.definitionJson));
+    writer.set("definitionBaseDir", juce::var(value.definitionBaseDir));
+    writer.set("preview", encodeInstrumentPreviewDefinition(value.preview));
+}
+
+static bool decodeInline_EphemeralCommand_StopPreview(const juce::var& value,
+                                                      const juce::String& path,
+                                                      EphemeralCommand::StopPreview& output,
+                                                      juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_StopPreview(JsonObjectWriter& writer,
+                                                      const EphemeralCommand::StopPreview& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_EphemeralCommand_StopInstrumentPreview(
+    const juce::var& value, const juce::String& path,
+    EphemeralCommand::StopInstrumentPreview& output, juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_StopInstrumentPreview(
+    JsonObjectWriter& writer, const EphemeralCommand::StopInstrumentPreview& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_EphemeralCommand_OpenPluginAudition(
+    const juce::var& value, const juce::String& path, EphemeralCommand::OpenPluginAudition& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "path", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "path"), output.path, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "windowAnchor", path, fieldValue21, error)) return false;
+    {
+        if (fieldValue21.isVoid()) {
+            output.windowAnchor.reset();
+        } else {
+            output.windowAnchor.emplace();
+            if (!decodeEditorWindowAnchor(fieldValue21, childPath(path, "windowAnchor"),
+                                          (*output.windowAnchor), error))
+                return false;
+        }
+    }
+    return finishObject(value, path, {"type", "path", "windowAnchor"}, error);
+}
+
+static void encodeInline_EphemeralCommand_OpenPluginAudition(
+    JsonObjectWriter& writer, const EphemeralCommand::OpenPluginAudition& value) {
+    writer.set("path", juce::var(value.path));
+    writer.set("windowAnchor",
+               encodeOptional(value.windowAnchor, [](const auto& item) -> juce::var {
+                   return encodeEditorWindowAnchor(item);
+               }));
+}
+
+static bool decodeInline_EphemeralCommand_StartTakeComparison(
+    const juce::var& value, const juce::String& path, EphemeralCommand::StartTakeComparison& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "rawPath", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "rawPath"), output.rawPath, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "processedPath", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "processedPath"), output.processedPath,
+                               error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "rawStartFrame", path, fieldValue42, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "rawStartFrame"),
+                                 output.rawStartFrame, error))
+            return false;
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "rawEndFrame", path, fieldValue63, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue63, childPath(path, "rawEndFrame"), output.rawEndFrame,
+                                 error))
+            return false;
+    }
+    juce::var fieldValue84;
+    if (!readRequiredField(value, "processedStartFrame", path, fieldValue84, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue84, childPath(path, "processedStartFrame"),
+                                 output.processedStartFrame, error))
+            return false;
+    }
+    juce::var fieldValue105;
+    if (!readRequiredField(value, "processedEndFrame", path, fieldValue105, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue105, childPath(path, "processedEndFrame"),
+                                 output.processedEndFrame, error))
+            return false;
+    }
+    return finishObject(value, path,
+                        {"type", "rawPath", "processedPath", "rawStartFrame", "rawEndFrame",
+                         "processedStartFrame", "processedEndFrame"},
+                        error);
+}
+
+static void encodeInline_EphemeralCommand_StartTakeComparison(
+    JsonObjectWriter& writer, const EphemeralCommand::StartTakeComparison& value) {
+    writer.set("rawPath", juce::var(value.rawPath));
+    writer.set("processedPath", juce::var(value.processedPath));
+    writer.set("rawStartFrame", juce::var(static_cast<juce::int64>(value.rawStartFrame)));
+    writer.set("rawEndFrame", juce::var(static_cast<juce::int64>(value.rawEndFrame)));
+    writer.set("processedStartFrame",
+               juce::var(static_cast<juce::int64>(value.processedStartFrame)));
+    writer.set("processedEndFrame", juce::var(static_cast<juce::int64>(value.processedEndFrame)));
+}
+
+static bool decodeInline_EphemeralCommand_SwitchTakeComparisonVariant(
+    const juce::var& value, const juce::String& path,
+    EphemeralCommand::SwitchTakeComparisonVariant& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "variant", path, fieldValue0, error)) return false;
+    {
+        if (!decodeTakeComparisonVariant(fieldValue0, childPath(path, "variant"), output.variant,
+                                         error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "variant"}, error);
+}
+
+static void encodeInline_EphemeralCommand_SwitchTakeComparisonVariant(
+    JsonObjectWriter& writer, const EphemeralCommand::SwitchTakeComparisonVariant& value) {
+    writer.set("variant", encodeTakeComparisonVariant(value.variant));
+}
+
+static bool decodeInline_EphemeralCommand_StopTakeComparison(
+    const juce::var& value, const juce::String& path, EphemeralCommand::StopTakeComparison& output,
+    juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_StopTakeComparison(
+    JsonObjectWriter& writer, const EphemeralCommand::StopTakeComparison& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_EphemeralCommand_StartArrangeRecording(
+    const juce::var& value, const juce::String& path,
+    EphemeralCommand::StartArrangeRecording& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "directory", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "directory"), output.directory, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "countInBeats", path, fieldValue21, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue21, childPath(path, "countInBeats"), output.countInBeats,
+                                 error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "directory", "countInBeats"}, error);
+}
+
+static void encodeInline_EphemeralCommand_StartArrangeRecording(
+    JsonObjectWriter& writer, const EphemeralCommand::StartArrangeRecording& value) {
+    writer.set("directory", juce::var(value.directory));
+    writer.set("countInBeats", juce::var(static_cast<juce::int64>(value.countInBeats)));
+}
+
+static bool decodeInline_EphemeralCommand_StopArrangeRecording(
+    const juce::var& value, const juce::String& path,
+    EphemeralCommand::StopArrangeRecording& output, juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_EphemeralCommand_StopArrangeRecording(
+    JsonObjectWriter& writer, const EphemeralCommand::StopArrangeRecording& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_LifecycleCommand_SetEmergencyMute(
+    const juce::var& value, const juce::String& path, LifecycleCommand::SetEmergencyMute& output,
+    juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "muted", path, fieldValue0, error)) return false;
+    {
+        if (!decodeBoolValue(fieldValue0, childPath(path, "muted"), output.muted, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "muted"}, error);
+}
+
+static void encodeInline_LifecycleCommand_SetEmergencyMute(
+    JsonObjectWriter& writer, const LifecycleCommand::SetEmergencyMute& value) {
+    writer.set("muted", juce::var(value.muted));
+}
+
+static bool decodeInline_LifecycleCommand_SetFeedbackProtection(
+    const juce::var& value, const juce::String& path,
+    LifecycleCommand::SetFeedbackProtection& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "active", path, fieldValue0, error)) return false;
+    {
+        if (!decodeBoolValue(fieldValue0, childPath(path, "active"), output.active, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "active"}, error);
+}
+
+static void encodeInline_LifecycleCommand_SetFeedbackProtection(
+    JsonObjectWriter& writer, const LifecycleCommand::SetFeedbackProtection& value) {
+    writer.set("active", juce::var(value.active));
+}
+
+static bool decodeInline_LifecycleCommand_SetEngineTransitionMute(
+    const juce::var& value, const juce::String& path,
+    LifecycleCommand::SetEngineTransitionMute& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "active", path, fieldValue0, error)) return false;
+    {
+        if (!decodeBoolValue(fieldValue0, childPath(path, "active"), output.active, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "active"}, error);
+}
+
+static void encodeInline_LifecycleCommand_SetEngineTransitionMute(
+    JsonObjectWriter& writer, const LifecycleCommand::SetEngineTransitionMute& value) {
+    writer.set("active", juce::var(value.active));
+}
+
+static bool decodeInline_LifecycleCommand_RecoverAudioDevice(
+    const juce::var& value, const juce::String& path, LifecycleCommand::RecoverAudioDevice& output,
+    juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_LifecycleCommand_RecoverAudioDevice(
+    JsonObjectWriter& writer, const LifecycleCommand::RecoverAudioDevice& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_LifecycleCommand_SetAudioDriver(const juce::var& value,
+                                                         const juce::String& path,
+                                                         LifecycleCommand::SetAudioDriver& output,
+                                                         juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "driver", path, fieldValue0, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue0, childPath(path, "driver"), output.driver, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "inputDevice", path, fieldValue21, error)) return false;
+    {
+        if (fieldValue21.isVoid()) {
+            output.inputDevice.reset();
+        } else {
+            output.inputDevice.emplace();
+            if (!decodeStringValue(fieldValue21, childPath(path, "inputDevice"),
+                                   (*output.inputDevice), error))
+                return false;
+        }
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "inputChannel", path, fieldValue42, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "inputChannel"), output.inputChannel,
+                                 error))
+            return false;
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "outputDevice", path, fieldValue63, error)) return false;
+    {
+        if (fieldValue63.isVoid()) {
+            output.outputDevice.reset();
+        } else {
+            output.outputDevice.emplace();
+            if (!decodeStringValue(fieldValue63, childPath(path, "outputDevice"),
+                                   (*output.outputDevice), error))
+                return false;
+        }
+    }
+    juce::var fieldValue84;
+    if (!readRequiredField(value, "sampleRate", path, fieldValue84, error)) return false;
+    {
+        if (fieldValue84.isVoid()) {
+            output.sampleRate.reset();
+        } else {
+            output.sampleRate.emplace();
+            if (!decodeUnsignedValue(fieldValue84, childPath(path, "sampleRate"),
+                                     (*output.sampleRate), error))
+                return false;
+        }
+    }
+    juce::var fieldValue105;
+    if (!readRequiredField(value, "bufferSize", path, fieldValue105, error)) return false;
+    {
+        if (fieldValue105.isVoid()) {
+            output.bufferSize.reset();
+        } else {
+            output.bufferSize.emplace();
+            if (!decodeUnsignedValue(fieldValue105, childPath(path, "bufferSize"),
+                                     (*output.bufferSize), error))
+                return false;
+        }
+    }
+    return finishObject(value, path,
+                        {"type", "driver", "inputDevice", "inputChannel", "outputDevice",
+                         "sampleRate", "bufferSize"},
+                        error);
+}
+
+static void encodeInline_LifecycleCommand_SetAudioDriver(
+    JsonObjectWriter& writer, const LifecycleCommand::SetAudioDriver& value) {
+    writer.set("driver", juce::var(value.driver));
+    writer.set("inputDevice", encodeOptional(value.inputDevice, [](const auto& item) -> juce::var {
+                   return juce::var(item);
+               }));
+    writer.set("inputChannel", juce::var(static_cast<juce::int64>(value.inputChannel)));
+    writer.set("outputDevice",
+               encodeOptional(value.outputDevice,
+                              [](const auto& item) -> juce::var { return juce::var(item); }));
+    writer.set("sampleRate", encodeOptional(value.sampleRate, [](const auto& item) -> juce::var {
+                   return juce::var(static_cast<juce::int64>(item));
+               }));
+    writer.set("bufferSize", encodeOptional(value.bufferSize, [](const auto& item) -> juce::var {
+                   return juce::var(static_cast<juce::int64>(item));
+               }));
+}
+
 static bool decodeInline_OfflineRenderEnvelope_RenderTimelineOffline(
     const juce::var& value, const juce::String& path,
     OfflineRenderEnvelope::RenderTimelineOffline& output, juce::String& error) {
@@ -529,6 +1505,305 @@ static void encodeInline_ProbeMessage_DeviceChannels(JsonObjectWriter& writer,
                }));
 }
 
+static bool decodeInline_ProjectionCommand_PrepareTimelineSnapshot(
+    const juce::var& value, const juce::String& path,
+    ProjectionCommand::PrepareTimelineSnapshot& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "snapshot", path, fieldValue0, error)) return false;
+    {
+        if (!decodeTimelineSnapshot(fieldValue0, childPath(path, "snapshot"), output.snapshot,
+                                    error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "snapshot"}, error);
+}
+
+static void encodeInline_ProjectionCommand_PrepareTimelineSnapshot(
+    JsonObjectWriter& writer, const ProjectionCommand::PrepareTimelineSnapshot& value) {
+    writer.set("snapshot", encodeTimelineSnapshot(value.snapshot));
+}
+
+static bool decodeInline_ProjectionCommand_CommitTimelineSnapshot(
+    const juce::var& value, const juce::String& path,
+    ProjectionCommand::CommitTimelineSnapshot& output, juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_ProjectionCommand_CommitTimelineSnapshot(
+    JsonObjectWriter& writer, const ProjectionCommand::CommitTimelineSnapshot& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_ProjectionCommand_DiscardTimelineSnapshot(
+    const juce::var& value, const juce::String& path,
+    ProjectionCommand::DiscardTimelineSnapshot& output, juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_ProjectionCommand_DiscardTimelineSnapshot(
+    JsonObjectWriter& writer, const ProjectionCommand::DiscardTimelineSnapshot& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_ProjectionCommand_WaitForTimelineIdle(
+    const juce::var& value, const juce::String& path,
+    ProjectionCommand::WaitForTimelineIdle& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "timeoutMs", path, fieldValue0, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue0, childPath(path, "timeoutMs"), output.timeoutMs,
+                                 error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "timeoutMs"}, error);
+}
+
+static void encodeInline_ProjectionCommand_WaitForTimelineIdle(
+    JsonObjectWriter& writer, const ProjectionCommand::WaitForTimelineIdle& value) {
+    writer.set("timeoutMs", juce::var(static_cast<juce::int64>(value.timeoutMs)));
+}
+
+static bool decodeInline_ProjectionCommand_OpenRig(const juce::var& value, const juce::String& path,
+                                                   ProjectionCommand::OpenRig& output,
+                                                   juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "projection", path, fieldValue0, error)) return false;
+    {
+        if (!decodeRigProjection(fieldValue0, childPath(path, "projection"), output.projection,
+                                 error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "projection"}, error);
+}
+
+static void encodeInline_ProjectionCommand_OpenRig(JsonObjectWriter& writer,
+                                                   const ProjectionCommand::OpenRig& value) {
+    writer.set("projection", encodeRigProjection(value.projection));
+}
+
+static bool decodeInline_ProjectionCommand_CloseRig(const juce::var& value,
+                                                    const juce::String& path,
+                                                    ProjectionCommand::CloseRig& output,
+                                                    juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_ProjectionCommand_CloseRig(JsonObjectWriter& writer,
+                                                    const ProjectionCommand::CloseRig& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_QueryCommand_Status(const juce::var& value, const juce::String& path,
+                                             QueryCommand::Status& output, juce::String& error) {
+    static_cast<void>(output);
+    if (!value.isObject()) return fail(error, path, "expected object");
+    return finishObject(value, path, {"type"}, error);
+}
+
+static void encodeInline_QueryCommand_Status(JsonObjectWriter& writer,
+                                             const QueryCommand::Status& value) {
+    static_cast<void>(writer);
+    static_cast<void>(value);
+}
+
+static bool decodeInline_QueryCommand_GetDeviceStatus(const juce::var& value,
+                                                      const juce::String& path,
+                                                      QueryCommand::GetDeviceStatus& output,
+                                                      juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "owner", "deviceId"}, error);
+}
+
+static void encodeInline_QueryCommand_GetDeviceStatus(JsonObjectWriter& writer,
+                                                      const QueryCommand::GetDeviceStatus& value) {
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("deviceId", juce::var(value.deviceId));
+}
+
+static bool decodeInline_QueryCommand_GetDeviceParameters(const juce::var& value,
+                                                          const juce::String& path,
+                                                          QueryCommand::GetDeviceParameters& output,
+                                                          juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "owner", "deviceId"}, error);
+}
+
+static void encodeInline_QueryCommand_GetDeviceParameters(
+    JsonObjectWriter& writer, const QueryCommand::GetDeviceParameters& value) {
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("deviceId", juce::var(value.deviceId));
+}
+
+static bool decodeInline_QueryCommand_GetDeviceParameterValueForText(
+    const juce::var& value, const juce::String& path,
+    QueryCommand::GetDeviceParameterValueForText& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "parameterId", path, fieldValue42, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue42, childPath(path, "parameterId"), output.parameterId,
+                               error))
+            return false;
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "display", path, fieldValue63, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue63, childPath(path, "display"), output.display, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "owner", "deviceId", "parameterId", "display"},
+                        error);
+}
+
+static void encodeInline_QueryCommand_GetDeviceParameterValueForText(
+    JsonObjectWriter& writer, const QueryCommand::GetDeviceParameterValueForText& value) {
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("deviceId", juce::var(value.deviceId));
+    writer.set("parameterId", juce::var(value.parameterId));
+    writer.set("display", juce::var(value.display));
+}
+
+static bool decodeInline_QueryCommand_GetDeviceParameterDisplayValue(
+    const juce::var& value, const juce::String& path,
+    QueryCommand::GetDeviceParameterDisplayValue& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    juce::var fieldValue42;
+    if (!readRequiredField(value, "parameterIndex", path, fieldValue42, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "parameterIndex"),
+                                 output.parameterIndex, error))
+            return false;
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "value", path, fieldValue63, error)) return false;
+    {
+        if (!decodeFloatValue(fieldValue63, childPath(path, "value"), output.value, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "owner", "deviceId", "parameterIndex", "value"},
+                        error);
+}
+
+static void encodeInline_QueryCommand_GetDeviceParameterDisplayValue(
+    JsonObjectWriter& writer, const QueryCommand::GetDeviceParameterDisplayValue& value) {
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("deviceId", juce::var(value.deviceId));
+    writer.set("parameterIndex", juce::var(static_cast<juce::int64>(value.parameterIndex)));
+    writer.set("value", juce::var(static_cast<double>(value.value)));
+}
+
+static bool decodeInline_QueryCommand_GetDevicePrograms(const juce::var& value,
+                                                        const juce::String& path,
+                                                        QueryCommand::GetDevicePrograms& output,
+                                                        juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "owner", "deviceId"}, error);
+}
+
+static void encodeInline_QueryCommand_GetDevicePrograms(
+    JsonObjectWriter& writer, const QueryCommand::GetDevicePrograms& value) {
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("deviceId", juce::var(value.deviceId));
+}
+
+static bool decodeInline_QueryCommand_GetPluginState(const juce::var& value,
+                                                     const juce::String& path,
+                                                     QueryCommand::GetPluginState& output,
+                                                     juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
+            return false;
+    }
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    {
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "owner", "deviceId"}, error);
+}
+
+static void encodeInline_QueryCommand_GetPluginState(JsonObjectWriter& writer,
+                                                     const QueryCommand::GetPluginState& value) {
+    writer.set("owner", encodeEffectOwner(value.owner));
+    writer.set("deviceId", juce::var(value.deviceId));
+}
+
 static bool decodeInline_RenderMessage_OfflineRenderComplete(
     const juce::var& value, const juce::String& path, RenderMessage::OfflineRenderComplete& output,
     juce::String& error) {
@@ -613,869 +1888,81 @@ static void encodeInline_RenderMessage_Error(JsonObjectWriter& writer,
     writer.set("details", juce::var(value.details));
 }
 
-static bool decodeInline_SidecarCommand_Status(const juce::var& value, const juce::String& path,
-                                               SidecarCommand::Status& output,
-                                               juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_Status(JsonObjectWriter& writer,
-                                               const SidecarCommand::Status& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_SetEmergencyMute(const juce::var& value,
-                                                         const juce::String& path,
-                                                         SidecarCommand::SetEmergencyMute& output,
-                                                         juce::String& error) {
+static bool decodeInline_SidecarCommand_Projection(const juce::var& value, const juce::String& path,
+                                                   SidecarCommand::Projection& output,
+                                                   juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
     juce::var fieldValue0;
-    if (!readRequiredField(value, "muted", path, fieldValue0, error)) return false;
+    if (!readRequiredField(value, "payload", path, fieldValue0, error)) return false;
     {
-        if (!decodeBoolValue(fieldValue0, childPath(path, "muted"), output.muted, error))
+        if (!decodeProjectionCommand(fieldValue0, childPath(path, "payload"), output.payload,
+                                     error))
             return false;
     }
-    return finishObject(value, path, {"type", "muted"}, error);
+    return finishObject(value, path, {"lane", "payload"}, error);
 }
 
-static void encodeInline_SidecarCommand_SetEmergencyMute(
-    JsonObjectWriter& writer, const SidecarCommand::SetEmergencyMute& value) {
-    writer.set("muted", juce::var(value.muted));
+static void encodeInline_SidecarCommand_Projection(JsonObjectWriter& writer,
+                                                   const SidecarCommand::Projection& value) {
+    writer.set("payload", encodeProjectionCommand(value.payload));
 }
 
-static bool decodeInline_SidecarCommand_SetFeedbackProtection(
-    const juce::var& value, const juce::String& path, SidecarCommand::SetFeedbackProtection& output,
+static bool decodeInline_SidecarCommand_Ephemeral(const juce::var& value, const juce::String& path,
+                                                  SidecarCommand::Ephemeral& output,
+                                                  juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "payload", path, fieldValue0, error)) return false;
+    {
+        if (!decodeEphemeralCommand(fieldValue0, childPath(path, "payload"), output.payload, error))
+            return false;
+    }
+    return finishObject(value, path, {"lane", "payload"}, error);
+}
+
+static void encodeInline_SidecarCommand_Ephemeral(JsonObjectWriter& writer,
+                                                  const SidecarCommand::Ephemeral& value) {
+    writer.set("payload", encodeEphemeralCommand(value.payload));
+}
+
+static bool decodeInline_SidecarCommand_Query(const juce::var& value, const juce::String& path,
+                                              SidecarCommand::Query& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "payload", path, fieldValue0, error)) return false;
+    {
+        if (!decodeQueryCommand(fieldValue0, childPath(path, "payload"), output.payload, error))
+            return false;
+    }
+    return finishObject(value, path, {"lane", "payload"}, error);
+}
+
+static void encodeInline_SidecarCommand_Query(JsonObjectWriter& writer,
+                                              const SidecarCommand::Query& value) {
+    writer.set("payload", encodeQueryCommand(value.payload));
+}
+
+static bool decodeInline_SidecarCommand_Lifecycle(const juce::var& value, const juce::String& path,
+                                                  SidecarCommand::Lifecycle& output,
+                                                  juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    juce::var fieldValue0;
+    if (!readRequiredField(value, "payload", path, fieldValue0, error)) return false;
+    {
+        if (!decodeLifecycleCommand(fieldValue0, childPath(path, "payload"), output.payload, error))
+            return false;
+    }
+    return finishObject(value, path, {"lane", "payload"}, error);
+}
+
+static void encodeInline_SidecarCommand_Lifecycle(JsonObjectWriter& writer,
+                                                  const SidecarCommand::Lifecycle& value) {
+    writer.set("payload", encodeLifecycleCommand(value.payload));
+}
+
+static bool decodeInline_WirePluginObservationTarget_Timeline(
+    const juce::var& value, const juce::String& path, WirePluginObservationTarget::Timeline& output,
     juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "active", path, fieldValue0, error)) return false;
-    {
-        if (!decodeBoolValue(fieldValue0, childPath(path, "active"), output.active, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "active"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetFeedbackProtection(
-    JsonObjectWriter& writer, const SidecarCommand::SetFeedbackProtection& value) {
-    writer.set("active", juce::var(value.active));
-}
-
-static bool decodeInline_SidecarCommand_SetEngineTransitionMute(
-    const juce::var& value, const juce::String& path,
-    SidecarCommand::SetEngineTransitionMute& output, juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "active", path, fieldValue0, error)) return false;
-    {
-        if (!decodeBoolValue(fieldValue0, childPath(path, "active"), output.active, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "active"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetEngineTransitionMute(
-    JsonObjectWriter& writer, const SidecarCommand::SetEngineTransitionMute& value) {
-    writer.set("active", juce::var(value.active));
-}
-
-static bool decodeInline_SidecarCommand_PreviewMasterGainDb(
-    const juce::var& value, const juce::String& path, SidecarCommand::PreviewMasterGainDb& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "gainDb", path, fieldValue0, error)) return false;
-    {
-        if (!decodeDoubleValue(fieldValue0, childPath(path, "gainDb"), output.gainDb, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "gainDb"}, error);
-}
-
-static void encodeInline_SidecarCommand_PreviewMasterGainDb(
-    JsonObjectWriter& writer, const SidecarCommand::PreviewMasterGainDb& value) {
-    writer.set("gainDb", juce::var(value.gainDb));
-}
-
-static bool decodeInline_SidecarCommand_PrepareTimelineSnapshot(
-    const juce::var& value, const juce::String& path,
-    SidecarCommand::PrepareTimelineSnapshot& output, juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "snapshot", path, fieldValue0, error)) return false;
-    {
-        if (!decodeTimelineSnapshot(fieldValue0, childPath(path, "snapshot"), output.snapshot,
-                                    error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "snapshot"}, error);
-}
-
-static void encodeInline_SidecarCommand_PrepareTimelineSnapshot(
-    JsonObjectWriter& writer, const SidecarCommand::PrepareTimelineSnapshot& value) {
-    writer.set("snapshot", encodeTimelineSnapshot(value.snapshot));
-}
-
-static bool decodeInline_SidecarCommand_CommitTimelineSnapshot(
-    const juce::var& value, const juce::String& path,
-    SidecarCommand::CommitTimelineSnapshot& output, juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_CommitTimelineSnapshot(
-    JsonObjectWriter& writer, const SidecarCommand::CommitTimelineSnapshot& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_DiscardTimelineSnapshot(
-    const juce::var& value, const juce::String& path,
-    SidecarCommand::DiscardTimelineSnapshot& output, juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_DiscardTimelineSnapshot(
-    JsonObjectWriter& writer, const SidecarCommand::DiscardTimelineSnapshot& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_WaitForTimelineIdle(
-    const juce::var& value, const juce::String& path, SidecarCommand::WaitForTimelineIdle& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "timeoutMs", path, fieldValue0, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue0, childPath(path, "timeoutMs"), output.timeoutMs,
-                                 error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "timeoutMs"}, error);
-}
-
-static void encodeInline_SidecarCommand_WaitForTimelineIdle(
-    JsonObjectWriter& writer, const SidecarCommand::WaitForTimelineIdle& value) {
-    writer.set("timeoutMs", juce::var(static_cast<juce::int64>(value.timeoutMs)));
-}
-
-static bool decodeInline_SidecarCommand_PlayTimeline(const juce::var& value,
-                                                     const juce::String& path,
-                                                     SidecarCommand::PlayTimeline& output,
-                                                     juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_PlayTimeline(JsonObjectWriter& writer,
-                                                     const SidecarCommand::PlayTimeline& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_PauseTimeline(const juce::var& value,
-                                                      const juce::String& path,
-                                                      SidecarCommand::PauseTimeline& output,
-                                                      juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_PauseTimeline(JsonObjectWriter& writer,
-                                                      const SidecarCommand::PauseTimeline& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_SetTransportStarting(
-    const juce::var& value, const juce::String& path, SidecarCommand::SetTransportStarting& output,
-    juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetTransportStarting(
-    JsonObjectWriter& writer, const SidecarCommand::SetTransportStarting& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_StopTimeline(const juce::var& value,
-                                                     const juce::String& path,
-                                                     SidecarCommand::StopTimeline& output,
-                                                     juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_StopTimeline(JsonObjectWriter& writer,
-                                                     const SidecarCommand::StopTimeline& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_SeekTimeline(const juce::var& value,
-                                                     const juce::String& path,
-                                                     SidecarCommand::SeekTimeline& output,
-                                                     juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "tick", path, fieldValue0, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue0, childPath(path, "tick"), output.tick, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "tick"}, error);
-}
-
-static void encodeInline_SidecarCommand_SeekTimeline(JsonObjectWriter& writer,
-                                                     const SidecarCommand::SeekTimeline& value) {
-    writer.set("tick", juce::var(static_cast<juce::int64>(value.tick)));
-}
-
-static bool decodeInline_SidecarCommand_EnableMidiListening(
-    const juce::var& value, const juce::String& path, SidecarCommand::EnableMidiListening& output,
-    juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_EnableMidiListening(
-    JsonObjectWriter& writer, const SidecarCommand::EnableMidiListening& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_DisableMidiListening(
-    const juce::var& value, const juce::String& path, SidecarCommand::DisableMidiListening& output,
-    juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_DisableMidiListening(
-    JsonObjectWriter& writer, const SidecarCommand::DisableMidiListening& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_SetLiveMidiTarget(const juce::var& value,
-                                                          const juce::String& path,
-                                                          SidecarCommand::SetLiveMidiTarget& output,
-                                                          juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "trackId", path, fieldValue0, error)) return false;
-    {
-        if (fieldValue0.isVoid()) {
-            output.trackId.reset();
-        } else {
-            output.trackId.emplace();
-            if (!decodeStringValue(fieldValue0, childPath(path, "trackId"), (*output.trackId),
-                                   error))
-                return false;
-        }
-    }
-    return finishObject(value, path, {"type", "trackId"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetLiveMidiTarget(
-    JsonObjectWriter& writer, const SidecarCommand::SetLiveMidiTarget& value) {
-    writer.set("trackId", encodeOptional(value.trackId, [](const auto& item) -> juce::var {
-                   return juce::var(item);
-               }));
-}
-
-static bool decodeInline_SidecarCommand_SendTrackMidi(const juce::var& value,
-                                                      const juce::String& path,
-                                                      SidecarCommand::SendTrackMidi& output,
-                                                      juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "trackId", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "trackId"), output.trackId, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "bytes", path, fieldValue21, error)) return false;
-    {
-        if (!fieldValue21.isArray()) return fail(error, childPath(path, "bytes"), "expected array");
-        {
-            const auto& items22 = *fieldValue21.getArray();
-            output.bytes.clear();
-            output.bytes.resize(static_cast<std::size_t>(items22.size()));
-            for (int index22 = 0; index22 < items22.size(); ++index22) {
-                if (!decodeUnsignedValue(items22.getReference(index22),
-                                         elementPath(childPath(path, "bytes"), index22),
-                                         output.bytes[static_cast<std::size_t>(index22)], error))
-                    return false;
-            }
-        }
-    }
-    return finishObject(value, path, {"type", "trackId", "bytes"}, error);
-}
-
-static void encodeInline_SidecarCommand_SendTrackMidi(JsonObjectWriter& writer,
-                                                      const SidecarCommand::SendTrackMidi& value) {
-    writer.set("trackId", juce::var(value.trackId));
-    writer.set("bytes", encodeArray(value.bytes, [](const auto& item) -> juce::var {
-                   return juce::var(static_cast<juce::int64>(item));
-               }));
-}
-
-static bool decodeInline_SidecarCommand_PanicTrackMidi(const juce::var& value,
-                                                       const juce::String& path,
-                                                       SidecarCommand::PanicTrackMidi& output,
-                                                       juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "trackId", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "trackId"), output.trackId, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "trackId"}, error);
-}
-
-static void encodeInline_SidecarCommand_PanicTrackMidi(
-    JsonObjectWriter& writer, const SidecarCommand::PanicTrackMidi& value) {
-    writer.set("trackId", juce::var(value.trackId));
-}
-
-static bool decodeInline_SidecarCommand_SetChannelMix(const juce::var& value,
-                                                      const juce::String& path,
-                                                      SidecarCommand::SetChannelMix& output,
-                                                      juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "gainDb", path, fieldValue21, error)) return false;
-    {
-        if (fieldValue21.isVoid()) {
-            output.gainDb.reset();
-        } else {
-            output.gainDb.emplace();
-            if (!decodeDoubleValue(fieldValue21, childPath(path, "gainDb"), (*output.gainDb),
-                                   error))
-                return false;
-        }
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "pan", path, fieldValue42, error)) return false;
-    {
-        if (fieldValue42.isVoid()) {
-            output.pan.reset();
-        } else {
-            output.pan.emplace();
-            if (!decodeDoubleValue(fieldValue42, childPath(path, "pan"), (*output.pan), error))
-                return false;
-        }
-    }
-    return finishObject(value, path, {"type", "owner", "gainDb", "pan"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetChannelMix(JsonObjectWriter& writer,
-                                                      const SidecarCommand::SetChannelMix& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("gainDb", encodeOptional(value.gainDb, [](const auto& item) -> juce::var {
-                   return juce::var(item);
-               }));
-    writer.set("pan", encodeOptional(value.pan, [](const auto& item) -> juce::var {
-                   return juce::var(item);
-               }));
-}
-
-static bool decodeInline_SidecarCommand_SetSendLevel(const juce::var& value,
-                                                     const juce::String& path,
-                                                     SidecarCommand::SetSendLevel& output,
-                                                     juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "sendId", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "sendId"), output.sendId, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "levelDb", path, fieldValue21, error)) return false;
-    {
-        if (!decodeDoubleValue(fieldValue21, childPath(path, "levelDb"), output.levelDb, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "sendId", "levelDb"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetSendLevel(JsonObjectWriter& writer,
-                                                     const SidecarCommand::SetSendLevel& value) {
-    writer.set("sendId", juce::var(value.sendId));
-    writer.set("levelDb", juce::var(value.levelDb));
-}
-
-static bool decodeInline_SidecarCommand_PreviewAutomationValue(
-    const juce::var& value, const juce::String& path,
-    SidecarCommand::PreviewAutomationValue& output, juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "target", path, fieldValue0, error)) return false;
-    {
-        if (!decodeAutomationTarget(fieldValue0, childPath(path, "target"), output.target, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "value", path, fieldValue21, error)) return false;
-    {
-        if (fieldValue21.isVoid()) {
-            output.value.reset();
-        } else {
-            output.value.emplace();
-            if (!decodeDoubleValue(fieldValue21, childPath(path, "value"), (*output.value), error))
-                return false;
-        }
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "previewToken", path, fieldValue42, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue42, childPath(path, "previewToken"), output.previewToken,
-                                 error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "target", "value", "previewToken"}, error);
-}
-
-static void encodeInline_SidecarCommand_PreviewAutomationValue(
-    JsonObjectWriter& writer, const SidecarCommand::PreviewAutomationValue& value) {
-    writer.set("target", encodeAutomationTarget(value.target));
-    writer.set("value", encodeOptional(value.value, [](const auto& item) -> juce::var {
-                   return juce::var(item);
-               }));
-    writer.set("previewToken", juce::var(static_cast<juce::int64>(value.previewToken)));
-}
-
-static bool decodeInline_SidecarCommand_SetDeviceBypassed(const juce::var& value,
-                                                          const juce::String& path,
-                                                          SidecarCommand::SetDeviceBypassed& output,
-                                                          juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "bypassed", path, fieldValue42, error)) return false;
-    {
-        if (!decodeBoolValue(fieldValue42, childPath(path, "bypassed"), output.bypassed, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId", "bypassed"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetDeviceBypassed(
-    JsonObjectWriter& writer, const SidecarCommand::SetDeviceBypassed& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("bypassed", juce::var(value.bypassed));
-}
-
-static bool decodeInline_SidecarCommand_SetInternalEffectPreviewParams(
-    const juce::var& value, const juce::String& path,
-    SidecarCommand::SetInternalEffectPreviewParams& output, juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "parameterValues", path, fieldValue42, error)) return false;
-    {
-        if (!fieldValue42.isArray())
-            return fail(error, childPath(path, "parameterValues"), "expected array");
-        {
-            const auto& items43 = *fieldValue42.getArray();
-            output.parameterValues.clear();
-            output.parameterValues.resize(static_cast<std::size_t>(items43.size()));
-            for (int index43 = 0; index43 < items43.size(); ++index43) {
-                if (!decodeDoubleValue(items43.getReference(index43),
-                                       elementPath(childPath(path, "parameterValues"), index43),
-                                       output.parameterValues[static_cast<std::size_t>(index43)],
-                                       error))
-                    return false;
-            }
-        }
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId", "parameterValues"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetInternalEffectPreviewParams(
-    JsonObjectWriter& writer, const SidecarCommand::SetInternalEffectPreviewParams& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("parameterValues",
-               encodeArray(value.parameterValues,
-                           [](const auto& item) -> juce::var { return juce::var(item); }));
-}
-
-static bool decodeInline_SidecarCommand_SetDeviceParameter(
-    const juce::var& value, const juce::String& path, SidecarCommand::SetDeviceParameter& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "parameterIndex", path, fieldValue42, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue42, childPath(path, "parameterIndex"),
-                                 output.parameterIndex, error))
-            return false;
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "value", path, fieldValue63, error)) return false;
-    {
-        if (fieldValue63.isVoid()) {
-            output.value.reset();
-        } else {
-            output.value.emplace();
-            if (!decodeFloatValue(fieldValue63, childPath(path, "value"), (*output.value), error))
-                return false;
-        }
-    }
-    juce::var fieldValue84;
-    if (!readRequiredField(value, "display", path, fieldValue84, error)) return false;
-    {
-        if (fieldValue84.isVoid()) {
-            output.display.reset();
-        } else {
-            output.display.emplace();
-            if (!decodeStringValue(fieldValue84, childPath(path, "display"), (*output.display),
-                                   error))
-                return false;
-        }
-    }
-    juce::var fieldValue105;
-    if (!readRequiredField(value, "nearest", path, fieldValue105, error)) return false;
-    {
-        if (!decodeBoolValue(fieldValue105, childPath(path, "nearest"), output.nearest, error))
-            return false;
-    }
-    return finishObject(
-        value, path, {"type", "owner", "deviceId", "parameterIndex", "value", "display", "nearest"},
-        error);
-}
-
-static void encodeInline_SidecarCommand_SetDeviceParameter(
-    JsonObjectWriter& writer, const SidecarCommand::SetDeviceParameter& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("parameterIndex", juce::var(static_cast<juce::int64>(value.parameterIndex)));
-    writer.set("value", encodeOptional(value.value, [](const auto& item) -> juce::var {
-                   return juce::var(static_cast<double>(item));
-               }));
-    writer.set("display", encodeOptional(value.display, [](const auto& item) -> juce::var {
-                   return juce::var(item);
-               }));
-    writer.set("nearest", juce::var(value.nearest));
-}
-
-static bool decodeInline_SidecarCommand_GetDeviceStatus(const juce::var& value,
-                                                        const juce::String& path,
-                                                        SidecarCommand::GetDeviceStatus& output,
-                                                        juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId"}, error);
-}
-
-static void encodeInline_SidecarCommand_GetDeviceStatus(
-    JsonObjectWriter& writer, const SidecarCommand::GetDeviceStatus& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-}
-
-static bool decodeInline_SidecarCommand_GetDeviceParameters(
-    const juce::var& value, const juce::String& path, SidecarCommand::GetDeviceParameters& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId"}, error);
-}
-
-static void encodeInline_SidecarCommand_GetDeviceParameters(
-    JsonObjectWriter& writer, const SidecarCommand::GetDeviceParameters& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-}
-
-static bool decodeInline_SidecarCommand_GetDeviceParameterValueForText(
-    const juce::var& value, const juce::String& path,
-    SidecarCommand::GetDeviceParameterValueForText& output, juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "parameterId", path, fieldValue42, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue42, childPath(path, "parameterId"), output.parameterId,
-                               error))
-            return false;
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "display", path, fieldValue63, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue63, childPath(path, "display"), output.display, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId", "parameterId", "display"},
-                        error);
-}
-
-static void encodeInline_SidecarCommand_GetDeviceParameterValueForText(
-    JsonObjectWriter& writer, const SidecarCommand::GetDeviceParameterValueForText& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("parameterId", juce::var(value.parameterId));
-    writer.set("display", juce::var(value.display));
-}
-
-static bool decodeInline_SidecarCommand_GetDeviceParameterDisplayValue(
-    const juce::var& value, const juce::String& path,
-    SidecarCommand::GetDeviceParameterDisplayValue& output, juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "parameterIndex", path, fieldValue42, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue42, childPath(path, "parameterIndex"),
-                                 output.parameterIndex, error))
-            return false;
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "value", path, fieldValue63, error)) return false;
-    {
-        if (!decodeFloatValue(fieldValue63, childPath(path, "value"), output.value, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId", "parameterIndex", "value"},
-                        error);
-}
-
-static void encodeInline_SidecarCommand_GetDeviceParameterDisplayValue(
-    JsonObjectWriter& writer, const SidecarCommand::GetDeviceParameterDisplayValue& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("parameterIndex", juce::var(static_cast<juce::int64>(value.parameterIndex)));
-    writer.set("value", juce::var(static_cast<double>(value.value)));
-}
-
-static bool decodeInline_SidecarCommand_GetDevicePrograms(const juce::var& value,
-                                                          const juce::String& path,
-                                                          SidecarCommand::GetDevicePrograms& output,
-                                                          juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId"}, error);
-}
-
-static void encodeInline_SidecarCommand_GetDevicePrograms(
-    JsonObjectWriter& writer, const SidecarCommand::GetDevicePrograms& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-}
-
-static bool decodeInline_SidecarCommand_GetPluginState(const juce::var& value,
-                                                       const juce::String& path,
-                                                       SidecarCommand::GetPluginState& output,
-                                                       juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId"}, error);
-}
-
-static void encodeInline_SidecarCommand_GetPluginState(
-    JsonObjectWriter& writer, const SidecarCommand::GetPluginState& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-}
-
-static bool decodeInline_SidecarCommand_SetPluginState(const juce::var& value,
-                                                       const juce::String& path,
-                                                       SidecarCommand::SetPluginState& output,
-                                                       juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "state", path, fieldValue42, error)) return false;
-    {
-        if (!decodeGraphPluginState(fieldValue42, childPath(path, "state"), output.state, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId", "state"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetPluginState(
-    JsonObjectWriter& writer, const SidecarCommand::SetPluginState& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("state", encodeGraphPluginState(value.state));
-}
-
-static bool decodeInline_SidecarCommand_SetDeviceProgram(const juce::var& value,
-                                                         const juce::String& path,
-                                                         SidecarCommand::SetDeviceProgram& output,
-                                                         juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "owner", path, fieldValue0, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue0, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "programIndex", path, fieldValue42, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue42, childPath(path, "programIndex"), output.programIndex,
-                                 error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "owner", "deviceId", "programIndex"}, error);
-}
-
-static void encodeInline_SidecarCommand_SetDeviceProgram(
-    JsonObjectWriter& writer, const SidecarCommand::SetDeviceProgram& value) {
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("programIndex", juce::var(static_cast<juce::int64>(value.programIndex)));
-}
-
-static bool decodeInline_SidecarCommand_OpenPluginEditor(const juce::var& value,
-                                                         const juce::String& path,
-                                                         SidecarCommand::OpenPluginEditor& output,
-                                                         juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
     juce::var fieldValue0;
     if (!readRequiredField(value, "projectId", path, fieldValue0, error)) return false;
@@ -1495,533 +1982,40 @@ static bool decodeInline_SidecarCommand_OpenPluginEditor(const juce::var& value,
         if (!decodeStringValue(fieldValue42, childPath(path, "deviceId"), output.deviceId, error))
             return false;
     }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "windowAnchor", path, fieldValue63, error)) return false;
-    {
-        if (fieldValue63.isVoid()) {
-            output.windowAnchor.reset();
-        } else {
-            output.windowAnchor.emplace();
-            if (!decodeEditorWindowAnchor(fieldValue63, childPath(path, "windowAnchor"),
-                                          (*output.windowAnchor), error))
-                return false;
-        }
-    }
-    return finishObject(value, path, {"type", "projectId", "owner", "deviceId", "windowAnchor"},
-                        error);
+    return finishObject(value, path, {"scope", "projectId", "owner", "deviceId"}, error);
 }
 
-static void encodeInline_SidecarCommand_OpenPluginEditor(
-    JsonObjectWriter& writer, const SidecarCommand::OpenPluginEditor& value) {
+static void encodeInline_WirePluginObservationTarget_Timeline(
+    JsonObjectWriter& writer, const WirePluginObservationTarget::Timeline& value) {
     writer.set("projectId", juce::var(value.projectId));
     writer.set("owner", encodeEffectOwner(value.owner));
     writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("windowAnchor",
-               encodeOptional(value.windowAnchor, [](const auto& item) -> juce::var {
-                   return encodeEditorWindowAnchor(item);
-               }));
 }
 
-static bool decodeInline_SidecarCommand_ClosePluginEditor(const juce::var& value,
-                                                          const juce::String& path,
-                                                          SidecarCommand::ClosePluginEditor& output,
-                                                          juce::String& error) {
+static bool decodeInline_WirePluginObservationTarget_Rig(const juce::var& value,
+                                                         const juce::String& path,
+                                                         WirePluginObservationTarget::Rig& output,
+                                                         juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
     juce::var fieldValue0;
-    if (!readRequiredField(value, "timeoutMs", path, fieldValue0, error)) return false;
+    if (!readRequiredField(value, "rigId", path, fieldValue0, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue0, childPath(path, "timeoutMs"), output.timeoutMs,
-                                 error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "timeoutMs"}, error);
-}
-
-static void encodeInline_SidecarCommand_ClosePluginEditor(
-    JsonObjectWriter& writer, const SidecarCommand::ClosePluginEditor& value) {
-    writer.set("timeoutMs", juce::var(static_cast<juce::int64>(value.timeoutMs)));
-}
-
-static bool decodeInline_SidecarCommand_PreviewSample(const juce::var& value,
-                                                      const juce::String& path,
-                                                      SidecarCommand::PreviewSample& output,
-                                                      juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "path", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "path"), output.path, error))
+        if (!decodeStringValue(fieldValue0, childPath(path, "rigId"), output.rigId, error))
             return false;
     }
     juce::var fieldValue21;
-    if (!readRequiredField(value, "startMs", path, fieldValue21, error)) return false;
+    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue21, childPath(path, "startMs"), output.startMs, error))
+        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
             return false;
     }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "endMs", path, fieldValue42, error)) return false;
-    {
-        if (fieldValue42.isVoid()) {
-            output.endMs.reset();
-        } else {
-            output.endMs.emplace();
-            if (!decodeUnsignedValue(fieldValue42, childPath(path, "endMs"), (*output.endMs),
-                                     error))
-                return false;
-        }
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "gain", path, fieldValue63, error)) return false;
-    {
-        if (!decodeFloatValue(fieldValue63, childPath(path, "gain"), output.gain, error))
-            return false;
-    }
-    juce::var fieldValue84;
-    if (!readRequiredField(value, "loop", path, fieldValue84, error)) return false;
-    {
-        if (!decodeBoolValue(fieldValue84, childPath(path, "loop"), output.loop, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "path", "startMs", "endMs", "gain", "loop"}, error);
+    return finishObject(value, path, {"scope", "rigId", "deviceId"}, error);
 }
 
-static void encodeInline_SidecarCommand_PreviewSample(JsonObjectWriter& writer,
-                                                      const SidecarCommand::PreviewSample& value) {
-    writer.set("path", juce::var(value.path));
-    writer.set("startMs", juce::var(static_cast<juce::int64>(value.startMs)));
-    writer.set("endMs", encodeOptional(value.endMs, [](const auto& item) -> juce::var {
-                   return juce::var(static_cast<juce::int64>(item));
-               }));
-    writer.set("gain", juce::var(static_cast<double>(value.gain)));
-    writer.set("loop", juce::var(value.loop));
-}
-
-static bool decodeInline_SidecarCommand_PreviewInstrument(const juce::var& value,
-                                                          const juce::String& path,
-                                                          SidecarCommand::PreviewInstrument& output,
-                                                          juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "definitionJson", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "definitionJson"),
-                               output.definitionJson, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "definitionBaseDir", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "definitionBaseDir"),
-                               output.definitionBaseDir, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "preview", path, fieldValue42, error)) return false;
-    {
-        if (!decodeInstrumentPreviewDefinition(fieldValue42, childPath(path, "preview"),
-                                               output.preview, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "definitionJson", "definitionBaseDir", "preview"},
-                        error);
-}
-
-static void encodeInline_SidecarCommand_PreviewInstrument(
-    JsonObjectWriter& writer, const SidecarCommand::PreviewInstrument& value) {
-    writer.set("definitionJson", juce::var(value.definitionJson));
-    writer.set("definitionBaseDir", juce::var(value.definitionBaseDir));
-    writer.set("preview", encodeInstrumentPreviewDefinition(value.preview));
-}
-
-static bool decodeInline_SidecarCommand_StopPreview(const juce::var& value,
-                                                    const juce::String& path,
-                                                    SidecarCommand::StopPreview& output,
-                                                    juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_StopPreview(JsonObjectWriter& writer,
-                                                    const SidecarCommand::StopPreview& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_StopInstrumentPreview(
-    const juce::var& value, const juce::String& path, SidecarCommand::StopInstrumentPreview& output,
-    juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_StopInstrumentPreview(
-    JsonObjectWriter& writer, const SidecarCommand::StopInstrumentPreview& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_OpenPluginAudition(
-    const juce::var& value, const juce::String& path, SidecarCommand::OpenPluginAudition& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "path", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "path"), output.path, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "windowAnchor", path, fieldValue21, error)) return false;
-    {
-        if (fieldValue21.isVoid()) {
-            output.windowAnchor.reset();
-        } else {
-            output.windowAnchor.emplace();
-            if (!decodeEditorWindowAnchor(fieldValue21, childPath(path, "windowAnchor"),
-                                          (*output.windowAnchor), error))
-                return false;
-        }
-    }
-    return finishObject(value, path, {"type", "path", "windowAnchor"}, error);
-}
-
-static void encodeInline_SidecarCommand_OpenPluginAudition(
-    JsonObjectWriter& writer, const SidecarCommand::OpenPluginAudition& value) {
-    writer.set("path", juce::var(value.path));
-    writer.set("windowAnchor",
-               encodeOptional(value.windowAnchor, [](const auto& item) -> juce::var {
-                   return encodeEditorWindowAnchor(item);
-               }));
-}
-
-static bool decodeInline_SidecarCommand_OpenRig(const juce::var& value, const juce::String& path,
-                                                SidecarCommand::OpenRig& output,
-                                                juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "projection", path, fieldValue0, error)) return false;
-    {
-        if (!decodeRigProjection(fieldValue0, childPath(path, "projection"), output.projection,
-                                 error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "projection"}, error);
-}
-
-static void encodeInline_SidecarCommand_OpenRig(JsonObjectWriter& writer,
-                                                const SidecarCommand::OpenRig& value) {
-    writer.set("projection", encodeRigProjection(value.projection));
-}
-
-static bool decodeInline_SidecarCommand_CloseRig(const juce::var& value, const juce::String& path,
-                                                 SidecarCommand::CloseRig& output,
-                                                 juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_CloseRig(JsonObjectWriter& writer,
-                                                 const SidecarCommand::CloseRig& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_OpenRigEditor(const juce::var& value,
-                                                      const juce::String& path,
-                                                      SidecarCommand::OpenRigEditor& output,
-                                                      juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "deviceId", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "windowAnchor", path, fieldValue21, error)) return false;
-    {
-        if (fieldValue21.isVoid()) {
-            output.windowAnchor.reset();
-        } else {
-            output.windowAnchor.emplace();
-            if (!decodeEditorWindowAnchor(fieldValue21, childPath(path, "windowAnchor"),
-                                          (*output.windowAnchor), error))
-                return false;
-        }
-    }
-    return finishObject(value, path, {"type", "deviceId", "windowAnchor"}, error);
-}
-
-static void encodeInline_SidecarCommand_OpenRigEditor(JsonObjectWriter& writer,
-                                                      const SidecarCommand::OpenRigEditor& value) {
+static void encodeInline_WirePluginObservationTarget_Rig(
+    JsonObjectWriter& writer, const WirePluginObservationTarget::Rig& value) {
+    writer.set("rigId", juce::var(value.rigId));
     writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("windowAnchor",
-               encodeOptional(value.windowAnchor, [](const auto& item) -> juce::var {
-                   return encodeEditorWindowAnchor(item);
-               }));
-}
-
-static bool decodeInline_SidecarCommand_CloseRigEditor(const juce::var& value,
-                                                       const juce::String& path,
-                                                       SidecarCommand::CloseRigEditor& output,
-                                                       juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "timeoutMs", path, fieldValue0, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue0, childPath(path, "timeoutMs"), output.timeoutMs,
-                                 error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "timeoutMs"}, error);
-}
-
-static void encodeInline_SidecarCommand_CloseRigEditor(
-    JsonObjectWriter& writer, const SidecarCommand::CloseRigEditor& value) {
-    writer.set("timeoutMs", juce::var(static_cast<juce::int64>(value.timeoutMs)));
-}
-
-static bool decodeInline_SidecarCommand_StartTakeComparison(
-    const juce::var& value, const juce::String& path, SidecarCommand::StartTakeComparison& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "rawPath", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "rawPath"), output.rawPath, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "processedPath", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "processedPath"), output.processedPath,
-                               error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "rawStartFrame", path, fieldValue42, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue42, childPath(path, "rawStartFrame"),
-                                 output.rawStartFrame, error))
-            return false;
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "rawEndFrame", path, fieldValue63, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue63, childPath(path, "rawEndFrame"), output.rawEndFrame,
-                                 error))
-            return false;
-    }
-    juce::var fieldValue84;
-    if (!readRequiredField(value, "processedStartFrame", path, fieldValue84, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue84, childPath(path, "processedStartFrame"),
-                                 output.processedStartFrame, error))
-            return false;
-    }
-    juce::var fieldValue105;
-    if (!readRequiredField(value, "processedEndFrame", path, fieldValue105, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue105, childPath(path, "processedEndFrame"),
-                                 output.processedEndFrame, error))
-            return false;
-    }
-    return finishObject(value, path,
-                        {"type", "rawPath", "processedPath", "rawStartFrame", "rawEndFrame",
-                         "processedStartFrame", "processedEndFrame"},
-                        error);
-}
-
-static void encodeInline_SidecarCommand_StartTakeComparison(
-    JsonObjectWriter& writer, const SidecarCommand::StartTakeComparison& value) {
-    writer.set("rawPath", juce::var(value.rawPath));
-    writer.set("processedPath", juce::var(value.processedPath));
-    writer.set("rawStartFrame", juce::var(static_cast<juce::int64>(value.rawStartFrame)));
-    writer.set("rawEndFrame", juce::var(static_cast<juce::int64>(value.rawEndFrame)));
-    writer.set("processedStartFrame",
-               juce::var(static_cast<juce::int64>(value.processedStartFrame)));
-    writer.set("processedEndFrame", juce::var(static_cast<juce::int64>(value.processedEndFrame)));
-}
-
-static bool decodeInline_SidecarCommand_SwitchTakeComparisonVariant(
-    const juce::var& value, const juce::String& path,
-    SidecarCommand::SwitchTakeComparisonVariant& output, juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "variant", path, fieldValue0, error)) return false;
-    {
-        if (!decodeTakeComparisonVariant(fieldValue0, childPath(path, "variant"), output.variant,
-                                         error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "variant"}, error);
-}
-
-static void encodeInline_SidecarCommand_SwitchTakeComparisonVariant(
-    JsonObjectWriter& writer, const SidecarCommand::SwitchTakeComparisonVariant& value) {
-    writer.set("variant", encodeTakeComparisonVariant(value.variant));
-}
-
-static bool decodeInline_SidecarCommand_StopTakeComparison(
-    const juce::var& value, const juce::String& path, SidecarCommand::StopTakeComparison& output,
-    juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_StopTakeComparison(
-    JsonObjectWriter& writer, const SidecarCommand::StopTakeComparison& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_RecoverAudioDevice(
-    const juce::var& value, const juce::String& path, SidecarCommand::RecoverAudioDevice& output,
-    juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_RecoverAudioDevice(
-    JsonObjectWriter& writer, const SidecarCommand::RecoverAudioDevice& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
-}
-
-static bool decodeInline_SidecarCommand_SetAudioDriver(const juce::var& value,
-                                                       const juce::String& path,
-                                                       SidecarCommand::SetAudioDriver& output,
-                                                       juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "driver", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "driver"), output.driver, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "inputDevice", path, fieldValue21, error)) return false;
-    {
-        if (fieldValue21.isVoid()) {
-            output.inputDevice.reset();
-        } else {
-            output.inputDevice.emplace();
-            if (!decodeStringValue(fieldValue21, childPath(path, "inputDevice"),
-                                   (*output.inputDevice), error))
-                return false;
-        }
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "inputChannel", path, fieldValue42, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue42, childPath(path, "inputChannel"), output.inputChannel,
-                                 error))
-            return false;
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "outputDevice", path, fieldValue63, error)) return false;
-    {
-        if (fieldValue63.isVoid()) {
-            output.outputDevice.reset();
-        } else {
-            output.outputDevice.emplace();
-            if (!decodeStringValue(fieldValue63, childPath(path, "outputDevice"),
-                                   (*output.outputDevice), error))
-                return false;
-        }
-    }
-    juce::var fieldValue84;
-    if (!readRequiredField(value, "sampleRate", path, fieldValue84, error)) return false;
-    {
-        if (fieldValue84.isVoid()) {
-            output.sampleRate.reset();
-        } else {
-            output.sampleRate.emplace();
-            if (!decodeUnsignedValue(fieldValue84, childPath(path, "sampleRate"),
-                                     (*output.sampleRate), error))
-                return false;
-        }
-    }
-    juce::var fieldValue105;
-    if (!readRequiredField(value, "bufferSize", path, fieldValue105, error)) return false;
-    {
-        if (fieldValue105.isVoid()) {
-            output.bufferSize.reset();
-        } else {
-            output.bufferSize.emplace();
-            if (!decodeUnsignedValue(fieldValue105, childPath(path, "bufferSize"),
-                                     (*output.bufferSize), error))
-                return false;
-        }
-    }
-    return finishObject(value, path,
-                        {"type", "driver", "inputDevice", "inputChannel", "outputDevice",
-                         "sampleRate", "bufferSize"},
-                        error);
-}
-
-static void encodeInline_SidecarCommand_SetAudioDriver(
-    JsonObjectWriter& writer, const SidecarCommand::SetAudioDriver& value) {
-    writer.set("driver", juce::var(value.driver));
-    writer.set("inputDevice", encodeOptional(value.inputDevice, [](const auto& item) -> juce::var {
-                   return juce::var(item);
-               }));
-    writer.set("inputChannel", juce::var(static_cast<juce::int64>(value.inputChannel)));
-    writer.set("outputDevice",
-               encodeOptional(value.outputDevice,
-                              [](const auto& item) -> juce::var { return juce::var(item); }));
-    writer.set("sampleRate", encodeOptional(value.sampleRate, [](const auto& item) -> juce::var {
-                   return juce::var(static_cast<juce::int64>(item));
-               }));
-    writer.set("bufferSize", encodeOptional(value.bufferSize, [](const auto& item) -> juce::var {
-                   return juce::var(static_cast<juce::int64>(item));
-               }));
-}
-
-static bool decodeInline_SidecarCommand_StartArrangeRecording(
-    const juce::var& value, const juce::String& path, SidecarCommand::StartArrangeRecording& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "directory", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "directory"), output.directory, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "countInBeats", path, fieldValue21, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue21, childPath(path, "countInBeats"), output.countInBeats,
-                                 error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "directory", "countInBeats"}, error);
-}
-
-static void encodeInline_SidecarCommand_StartArrangeRecording(
-    JsonObjectWriter& writer, const SidecarCommand::StartArrangeRecording& value) {
-    writer.set("directory", juce::var(value.directory));
-    writer.set("countInBeats", juce::var(static_cast<juce::int64>(value.countInBeats)));
-}
-
-static bool decodeInline_SidecarCommand_StopArrangeRecording(
-    const juce::var& value, const juce::String& path, SidecarCommand::StopArrangeRecording& output,
-    juce::String& error) {
-    static_cast<void>(output);
-    if (!value.isObject()) return fail(error, path, "expected object");
-    return finishObject(value, path, {"type"}, error);
-}
-
-static void encodeInline_SidecarCommand_StopArrangeRecording(
-    JsonObjectWriter& writer, const SidecarCommand::StopArrangeRecording& value) {
-    static_cast<void>(writer);
-    static_cast<void>(value);
 }
 
 static bool decodeInline_SidecarEvent_TimelineLoadProgress(
@@ -2892,278 +2886,72 @@ static void encodeInline_SidecarEvent_RecordingComplete(
                }));
 }
 
-static bool decodeInline_SidecarEvent_PluginStateChanged(const juce::var& value,
-                                                         const juce::String& path,
-                                                         SidecarEvent::PluginStateChanged& output,
-                                                         juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "projectId", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "projectId"), output.projectId, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "owner", path, fieldValue21, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue21, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "deviceId", path, fieldValue42, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue42, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "state", path, fieldValue63, error)) return false;
-    {
-        if (!decodeWirePluginState(fieldValue63, childPath(path, "state"), output.state, error))
-            return false;
-    }
-    juce::var fieldValue84;
-    if (!readRequiredField(value, "arrangementRevision", path, fieldValue84, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue84, childPath(path, "arrangementRevision"),
-                                 output.arrangementRevision, error))
-            return false;
-    }
-    if (objectProperty(value, "sourcePluginPath") != nullptr) {
-        juce::var fieldValue105;
-        if (!readRequiredField(value, "sourcePluginPath", path, fieldValue105, error)) return false;
-        if (fieldValue105.isVoid()) {
-            output.sourcePluginPath.reset();
-        } else {
-            output.sourcePluginPath.emplace();
-            if (!decodeStringValue(fieldValue105, childPath(path, "sourcePluginPath"),
-                                   (*output.sourcePluginPath), error))
-                return false;
-        }
-    } else {
-        output.sourcePluginPath.reset();
-    }
-    return finishObject(value, path,
-                        {"type", "projectId", "owner", "deviceId", "state", "arrangementRevision",
-                         "sourcePluginPath"},
-                        error);
-}
-
-static void encodeInline_SidecarEvent_PluginStateChanged(
-    JsonObjectWriter& writer, const SidecarEvent::PluginStateChanged& value) {
-    writer.set("projectId", juce::var(value.projectId));
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("state", encodeWirePluginState(value.state));
-    writer.set("arrangementRevision",
-               juce::var(static_cast<juce::int64>(value.arrangementRevision)));
-    if (value.sourcePluginPath.has_value()) {
-        writer.set("sourcePluginPath", juce::var(*value.sourcePluginPath));
-    }
-}
-
-static bool decodeInline_SidecarEvent_PluginStateFinal(const juce::var& value,
-                                                       const juce::String& path,
-                                                       SidecarEvent::PluginStateFinal& output,
-                                                       juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "projectId", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "projectId"), output.projectId, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "owner", path, fieldValue21, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue21, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "deviceId", path, fieldValue42, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue42, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "state", path, fieldValue63, error)) return false;
-    {
-        if (!decodeWirePluginState(fieldValue63, childPath(path, "state"), output.state, error))
-            return false;
-    }
-    juce::var fieldValue84;
-    if (!readRequiredField(value, "arrangementRevision", path, fieldValue84, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue84, childPath(path, "arrangementRevision"),
-                                 output.arrangementRevision, error))
-            return false;
-    }
-    if (objectProperty(value, "sourcePluginPath") != nullptr) {
-        juce::var fieldValue105;
-        if (!readRequiredField(value, "sourcePluginPath", path, fieldValue105, error)) return false;
-        if (fieldValue105.isVoid()) {
-            output.sourcePluginPath.reset();
-        } else {
-            output.sourcePluginPath.emplace();
-            if (!decodeStringValue(fieldValue105, childPath(path, "sourcePluginPath"),
-                                   (*output.sourcePluginPath), error))
-                return false;
-        }
-    } else {
-        output.sourcePluginPath.reset();
-    }
-    return finishObject(value, path,
-                        {"type", "projectId", "owner", "deviceId", "state", "arrangementRevision",
-                         "sourcePluginPath"},
-                        error);
-}
-
-static void encodeInline_SidecarEvent_PluginStateFinal(
-    JsonObjectWriter& writer, const SidecarEvent::PluginStateFinal& value) {
-    writer.set("projectId", juce::var(value.projectId));
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("state", encodeWirePluginState(value.state));
-    writer.set("arrangementRevision",
-               juce::var(static_cast<juce::int64>(value.arrangementRevision)));
-    if (value.sourcePluginPath.has_value()) {
-        writer.set("sourcePluginPath", juce::var(*value.sourcePluginPath));
-    }
-}
-
-static bool decodeInline_SidecarEvent_PluginParameterChanged(
-    const juce::var& value, const juce::String& path, SidecarEvent::PluginParameterChanged& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "projectId", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "projectId"), output.projectId, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "owner", path, fieldValue21, error)) return false;
-    {
-        if (!decodeEffectOwner(fieldValue21, childPath(path, "owner"), output.owner, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "deviceId", path, fieldValue42, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue42, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "parameterIndex", path, fieldValue63, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue63, childPath(path, "parameterIndex"),
-                                 output.parameterIndex, error))
-            return false;
-    }
-    juce::var fieldValue84;
-    if (!readRequiredField(value, "value", path, fieldValue84, error)) return false;
-    {
-        if (!decodeFloatValue(fieldValue84, childPath(path, "value"), output.value, error))
-            return false;
-    }
-    return finishObject(
-        value, path, {"type", "projectId", "owner", "deviceId", "parameterIndex", "value"}, error);
-}
-
-static void encodeInline_SidecarEvent_PluginParameterChanged(
-    JsonObjectWriter& writer, const SidecarEvent::PluginParameterChanged& value) {
-    writer.set("projectId", juce::var(value.projectId));
-    writer.set("owner", encodeEffectOwner(value.owner));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("parameterIndex", juce::var(static_cast<juce::int64>(value.parameterIndex)));
-    writer.set("value", juce::var(static_cast<double>(value.value)));
-}
-
-static bool decodeInline_SidecarEvent_RigPluginStateChanged(
-    const juce::var& value, const juce::String& path, SidecarEvent::RigPluginStateChanged& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "rigId", path, fieldValue0, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue0, childPath(path, "rigId"), output.rigId, error))
-            return false;
-    }
-    juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
-    {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
-            return false;
-    }
-    juce::var fieldValue42;
-    if (!readRequiredField(value, "state", path, fieldValue42, error)) return false;
-    {
-        if (!decodeWirePluginState(fieldValue42, childPath(path, "state"), output.state, error))
-            return false;
-    }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "revision", path, fieldValue63, error)) return false;
-    {
-        if (!decodeUnsignedValue(fieldValue63, childPath(path, "revision"), output.revision, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "rigId", "deviceId", "state", "revision"}, error);
-}
-
-static void encodeInline_SidecarEvent_RigPluginStateChanged(
-    JsonObjectWriter& writer, const SidecarEvent::RigPluginStateChanged& value) {
-    writer.set("rigId", juce::var(value.rigId));
-    writer.set("deviceId", juce::var(value.deviceId));
-    writer.set("state", encodeWirePluginState(value.state));
-    writer.set("revision", juce::var(static_cast<juce::int64>(value.revision)));
-}
-
-static bool decodeInline_SidecarEvent_RigPluginStateFinal(const juce::var& value,
+static bool decodeInline_SidecarEvent_PluginStateObserved(const juce::var& value,
                                                           const juce::String& path,
-                                                          SidecarEvent::RigPluginStateFinal& output,
+                                                          SidecarEvent::PluginStateObserved& output,
                                                           juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
     juce::var fieldValue0;
-    if (!readRequiredField(value, "rigId", path, fieldValue0, error)) return false;
+    if (!readRequiredField(value, "target", path, fieldValue0, error)) return false;
     {
-        if (!decodeStringValue(fieldValue0, childPath(path, "rigId"), output.rigId, error))
+        if (!decodeWirePluginObservationTarget(fieldValue0, childPath(path, "target"),
+                                               output.target, error))
             return false;
     }
     juce::var fieldValue21;
-    if (!readRequiredField(value, "deviceId", path, fieldValue21, error)) return false;
+    if (!readRequiredField(value, "projectionRevision", path, fieldValue21, error)) return false;
     {
-        if (!decodeStringValue(fieldValue21, childPath(path, "deviceId"), output.deviceId, error))
+        if (!decodeUnsignedValue(fieldValue21, childPath(path, "projectionRevision"),
+                                 output.projectionRevision, error))
             return false;
     }
     juce::var fieldValue42;
-    if (!readRequiredField(value, "state", path, fieldValue42, error)) return false;
+    if (!readRequiredField(value, "editToken", path, fieldValue42, error)) return false;
     {
-        if (!decodeWirePluginState(fieldValue42, childPath(path, "state"), output.state, error))
+        if (!decodeUnsignedValue(fieldValue42, childPath(path, "editToken"), output.editToken,
+                                 error))
             return false;
     }
     juce::var fieldValue63;
-    if (!readRequiredField(value, "revision", path, fieldValue63, error)) return false;
+    if (!readRequiredField(value, "state", path, fieldValue63, error)) return false;
     {
-        if (!decodeUnsignedValue(fieldValue63, childPath(path, "revision"), output.revision, error))
+        if (!decodeWirePluginState(fieldValue63, childPath(path, "state"), output.state, error))
             return false;
     }
     juce::var fieldValue84;
-    if (!readRequiredField(value, "sourcePluginPath", path, fieldValue84, error)) return false;
+    if (!readRequiredField(value, "isFinal", path, fieldValue84, error)) return false;
     {
-        if (!decodeStringValue(fieldValue84, childPath(path, "sourcePluginPath"),
-                               output.sourcePluginPath, error))
+        if (!decodeBoolValue(fieldValue84, childPath(path, "isFinal"), output.isFinal, error))
             return false;
     }
-    return finishObject(
-        value, path, {"type", "rigId", "deviceId", "state", "revision", "sourcePluginPath"}, error);
+    juce::var fieldValue105;
+    if (!readRequiredField(value, "sourcePluginPath", path, fieldValue105, error)) return false;
+    {
+        if (fieldValue105.isVoid()) {
+            output.sourcePluginPath.reset();
+        } else {
+            output.sourcePluginPath.emplace();
+            if (!decodeStringValue(fieldValue105, childPath(path, "sourcePluginPath"),
+                                   (*output.sourcePluginPath), error))
+                return false;
+        }
+    }
+    return finishObject(value, path,
+                        {"type", "target", "projectionRevision", "editToken", "state", "isFinal",
+                         "sourcePluginPath"},
+                        error);
 }
 
-static void encodeInline_SidecarEvent_RigPluginStateFinal(
-    JsonObjectWriter& writer, const SidecarEvent::RigPluginStateFinal& value) {
-    writer.set("rigId", juce::var(value.rigId));
-    writer.set("deviceId", juce::var(value.deviceId));
+static void encodeInline_SidecarEvent_PluginStateObserved(
+    JsonObjectWriter& writer, const SidecarEvent::PluginStateObserved& value) {
+    writer.set("target", encodeWirePluginObservationTarget(value.target));
+    writer.set("projectionRevision", juce::var(static_cast<juce::int64>(value.projectionRevision)));
+    writer.set("editToken", juce::var(static_cast<juce::int64>(value.editToken)));
     writer.set("state", encodeWirePluginState(value.state));
-    writer.set("revision", juce::var(static_cast<juce::int64>(value.revision)));
-    writer.set("sourcePluginPath", juce::var(value.sourcePluginPath));
+    writer.set("isFinal", juce::var(value.isFinal));
+    writer.set("sourcePluginPath",
+               encodeOptional(value.sourcePluginPath,
+                              [](const auto& item) -> juce::var { return juce::var(item); }));
 }
 
 static bool decodeInline_SidecarEvent_Fault(const juce::var& value, const juce::String& path,
@@ -3886,24 +3674,6 @@ static void encodeInline_SidecarResponse_PluginState(JsonObjectWriter& writer,
     writer.set("state", encodeWirePluginState(value.state));
 }
 
-static bool decodeInline_SidecarResponse_DeviceProgramChanged(
-    const juce::var& value, const juce::String& path, SidecarResponse::DeviceProgramChanged& output,
-    juce::String& error) {
-    if (!value.isObject()) return fail(error, path, "expected object");
-    juce::var fieldValue0;
-    if (!readRequiredField(value, "state", path, fieldValue0, error)) return false;
-    {
-        if (!decodeWirePluginState(fieldValue0, childPath(path, "state"), output.state, error))
-            return false;
-    }
-    return finishObject(value, path, {"type", "state"}, error);
-}
-
-static void encodeInline_SidecarResponse_DeviceProgramChanged(
-    JsonObjectWriter& writer, const SidecarResponse::DeviceProgramChanged& value) {
-    writer.set("state", encodeWirePluginState(value.state));
-}
-
 static bool decodeInline_SidecarMessage_Response(const juce::var& value, const juce::String& path,
                                                  SidecarMessage::Response& output,
                                                  juce::String& error) {
@@ -4553,6 +4323,513 @@ juce::var encodeInstrumentPreviewDefinition(const InstrumentPreviewDefinition& v
     return writer.build();
 }
 
+bool decodeTakeComparisonVariant(const juce::var& value, const juce::String& path,
+                                 TakeComparisonVariant& output, juce::String& error) {
+    if (!value.isString()) return fail(error, path, "expected string");
+    const auto text = value.toString();
+    if (text == "raw") {
+        output = TakeComparisonVariant::raw;
+        return true;
+    }
+    if (text == "processed") {
+        output = TakeComparisonVariant::processed;
+        return true;
+    }
+    return fail(error, path, "unknown value \"" + text + "\"");
+}
+
+juce::var encodeTakeComparisonVariant(const TakeComparisonVariant& value) {
+    switch (value) {
+        case TakeComparisonVariant::raw:
+            return juce::var("raw");
+        case TakeComparisonVariant::processed:
+            return juce::var("processed");
+    }
+    return juce::var();
+}
+
+bool decodeEphemeralCommand(const juce::var& value, const juce::String& path,
+                            EphemeralCommand& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    const auto* const tagValue = objectProperty(value, "type");
+    if (tagValue == nullptr) return fail(error, childPath(path, "type"), "missing required key");
+    if (!tagValue->isString()) return fail(error, childPath(path, "type"), "expected string");
+    const auto tag = tagValue->toString();
+    if (tag == "playTimeline") {
+        EphemeralCommand::PlayTimeline variant;
+        if (!decodeInline_EphemeralCommand_PlayTimeline(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "pauseTimeline") {
+        EphemeralCommand::PauseTimeline variant;
+        if (!decodeInline_EphemeralCommand_PauseTimeline(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "setTransportStarting") {
+        EphemeralCommand::SetTransportStarting variant;
+        if (!decodeInline_EphemeralCommand_SetTransportStarting(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "stopTimeline") {
+        EphemeralCommand::StopTimeline variant;
+        if (!decodeInline_EphemeralCommand_StopTimeline(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "seekTimeline") {
+        EphemeralCommand::SeekTimeline variant;
+        if (!decodeInline_EphemeralCommand_SeekTimeline(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "enableMidiListening") {
+        EphemeralCommand::EnableMidiListening variant;
+        if (!decodeInline_EphemeralCommand_EnableMidiListening(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "disableMidiListening") {
+        EphemeralCommand::DisableMidiListening variant;
+        if (!decodeInline_EphemeralCommand_DisableMidiListening(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "setLiveMidiTarget") {
+        EphemeralCommand::SetLiveMidiTarget variant;
+        if (!decodeInline_EphemeralCommand_SetLiveMidiTarget(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "sendTrackMidi") {
+        EphemeralCommand::SendTrackMidi variant;
+        if (!decodeInline_EphemeralCommand_SendTrackMidi(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "panicTrackMidi") {
+        EphemeralCommand::PanicTrackMidi variant;
+        if (!decodeInline_EphemeralCommand_PanicTrackMidi(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "previewMasterGainDb") {
+        EphemeralCommand::PreviewMasterGainDb variant;
+        if (!decodeInline_EphemeralCommand_PreviewMasterGainDb(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "previewChannelMix") {
+        EphemeralCommand::PreviewChannelMix variant;
+        if (!decodeInline_EphemeralCommand_PreviewChannelMix(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "previewSendLevel") {
+        EphemeralCommand::PreviewSendLevel variant;
+        if (!decodeInline_EphemeralCommand_PreviewSendLevel(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "previewAutomationValue") {
+        EphemeralCommand::PreviewAutomationValue variant;
+        if (!decodeInline_EphemeralCommand_PreviewAutomationValue(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "setInternalEffectPreviewParams") {
+        EphemeralCommand::SetInternalEffectPreviewParams variant;
+        if (!decodeInline_EphemeralCommand_SetInternalEffectPreviewParams(value, path, variant,
+                                                                          error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "previewDeviceParameter") {
+        EphemeralCommand::PreviewDeviceParameter variant;
+        if (!decodeInline_EphemeralCommand_PreviewDeviceParameter(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "openPluginEditor") {
+        EphemeralCommand::OpenPluginEditor variant;
+        if (!decodeInline_EphemeralCommand_OpenPluginEditor(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "closePluginEditor") {
+        EphemeralCommand::ClosePluginEditor variant;
+        if (!decodeInline_EphemeralCommand_ClosePluginEditor(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "openRigEditor") {
+        EphemeralCommand::OpenRigEditor variant;
+        if (!decodeInline_EphemeralCommand_OpenRigEditor(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "closeRigEditor") {
+        EphemeralCommand::CloseRigEditor variant;
+        if (!decodeInline_EphemeralCommand_CloseRigEditor(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "previewSample") {
+        EphemeralCommand::PreviewSample variant;
+        if (!decodeInline_EphemeralCommand_PreviewSample(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "previewInstrument") {
+        EphemeralCommand::PreviewInstrument variant;
+        if (!decodeInline_EphemeralCommand_PreviewInstrument(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "stopPreview") {
+        EphemeralCommand::StopPreview variant;
+        if (!decodeInline_EphemeralCommand_StopPreview(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "stopInstrumentPreview") {
+        EphemeralCommand::StopInstrumentPreview variant;
+        if (!decodeInline_EphemeralCommand_StopInstrumentPreview(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "openPluginAudition") {
+        EphemeralCommand::OpenPluginAudition variant;
+        if (!decodeInline_EphemeralCommand_OpenPluginAudition(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "startTakeComparison") {
+        EphemeralCommand::StartTakeComparison variant;
+        if (!decodeInline_EphemeralCommand_StartTakeComparison(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "switchTakeComparisonVariant") {
+        EphemeralCommand::SwitchTakeComparisonVariant variant;
+        if (!decodeInline_EphemeralCommand_SwitchTakeComparisonVariant(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "stopTakeComparison") {
+        EphemeralCommand::StopTakeComparison variant;
+        if (!decodeInline_EphemeralCommand_StopTakeComparison(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "startArrangeRecording") {
+        EphemeralCommand::StartArrangeRecording variant;
+        if (!decodeInline_EphemeralCommand_StartArrangeRecording(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "stopArrangeRecording") {
+        EphemeralCommand::StopArrangeRecording variant;
+        if (!decodeInline_EphemeralCommand_StopArrangeRecording(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    return fail(error, childPath(path, "type"), "unknown value \"" + tag + "\"");
+}
+
+juce::var encodeEphemeralCommand(const EphemeralCommand& value) {
+    return std::visit(
+        Overloaded{
+            [](const EphemeralCommand::PlayTimeline& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("playTimeline"));
+                encodeInline_EphemeralCommand_PlayTimeline(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::PauseTimeline& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("pauseTimeline"));
+                encodeInline_EphemeralCommand_PauseTimeline(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::SetTransportStarting& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("setTransportStarting"));
+                encodeInline_EphemeralCommand_SetTransportStarting(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::StopTimeline& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("stopTimeline"));
+                encodeInline_EphemeralCommand_StopTimeline(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::SeekTimeline& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("seekTimeline"));
+                encodeInline_EphemeralCommand_SeekTimeline(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::EnableMidiListening& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("enableMidiListening"));
+                encodeInline_EphemeralCommand_EnableMidiListening(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::DisableMidiListening& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("disableMidiListening"));
+                encodeInline_EphemeralCommand_DisableMidiListening(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::SetLiveMidiTarget& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("setLiveMidiTarget"));
+                encodeInline_EphemeralCommand_SetLiveMidiTarget(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::SendTrackMidi& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("sendTrackMidi"));
+                encodeInline_EphemeralCommand_SendTrackMidi(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::PanicTrackMidi& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("panicTrackMidi"));
+                encodeInline_EphemeralCommand_PanicTrackMidi(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::PreviewMasterGainDb& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("previewMasterGainDb"));
+                encodeInline_EphemeralCommand_PreviewMasterGainDb(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::PreviewChannelMix& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("previewChannelMix"));
+                encodeInline_EphemeralCommand_PreviewChannelMix(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::PreviewSendLevel& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("previewSendLevel"));
+                encodeInline_EphemeralCommand_PreviewSendLevel(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::PreviewAutomationValue& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("previewAutomationValue"));
+                encodeInline_EphemeralCommand_PreviewAutomationValue(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::SetInternalEffectPreviewParams& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("setInternalEffectPreviewParams"));
+                encodeInline_EphemeralCommand_SetInternalEffectPreviewParams(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::PreviewDeviceParameter& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("previewDeviceParameter"));
+                encodeInline_EphemeralCommand_PreviewDeviceParameter(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::OpenPluginEditor& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("openPluginEditor"));
+                encodeInline_EphemeralCommand_OpenPluginEditor(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::ClosePluginEditor& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("closePluginEditor"));
+                encodeInline_EphemeralCommand_ClosePluginEditor(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::OpenRigEditor& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("openRigEditor"));
+                encodeInline_EphemeralCommand_OpenRigEditor(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::CloseRigEditor& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("closeRigEditor"));
+                encodeInline_EphemeralCommand_CloseRigEditor(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::PreviewSample& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("previewSample"));
+                encodeInline_EphemeralCommand_PreviewSample(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::PreviewInstrument& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("previewInstrument"));
+                encodeInline_EphemeralCommand_PreviewInstrument(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::StopPreview& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("stopPreview"));
+                encodeInline_EphemeralCommand_StopPreview(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::StopInstrumentPreview& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("stopInstrumentPreview"));
+                encodeInline_EphemeralCommand_StopInstrumentPreview(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::OpenPluginAudition& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("openPluginAudition"));
+                encodeInline_EphemeralCommand_OpenPluginAudition(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::StartTakeComparison& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("startTakeComparison"));
+                encodeInline_EphemeralCommand_StartTakeComparison(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::SwitchTakeComparisonVariant& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("switchTakeComparisonVariant"));
+                encodeInline_EphemeralCommand_SwitchTakeComparisonVariant(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::StopTakeComparison& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("stopTakeComparison"));
+                encodeInline_EphemeralCommand_StopTakeComparison(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::StartArrangeRecording& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("startArrangeRecording"));
+                encodeInline_EphemeralCommand_StartArrangeRecording(writer, variant);
+                return writer.build();
+            },
+            [](const EphemeralCommand::StopArrangeRecording& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("stopArrangeRecording"));
+                encodeInline_EphemeralCommand_StopArrangeRecording(writer, variant);
+                return writer.build();
+            },
+        },
+        value.value);
+}
+
+bool decodeLifecycleCommand(const juce::var& value, const juce::String& path,
+                            LifecycleCommand& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    const auto* const tagValue = objectProperty(value, "type");
+    if (tagValue == nullptr) return fail(error, childPath(path, "type"), "missing required key");
+    if (!tagValue->isString()) return fail(error, childPath(path, "type"), "expected string");
+    const auto tag = tagValue->toString();
+    if (tag == "setEmergencyMute") {
+        LifecycleCommand::SetEmergencyMute variant;
+        if (!decodeInline_LifecycleCommand_SetEmergencyMute(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "setFeedbackProtection") {
+        LifecycleCommand::SetFeedbackProtection variant;
+        if (!decodeInline_LifecycleCommand_SetFeedbackProtection(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "setEngineTransitionMute") {
+        LifecycleCommand::SetEngineTransitionMute variant;
+        if (!decodeInline_LifecycleCommand_SetEngineTransitionMute(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "recoverAudioDevice") {
+        LifecycleCommand::RecoverAudioDevice variant;
+        if (!decodeInline_LifecycleCommand_RecoverAudioDevice(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "setAudioDriver") {
+        LifecycleCommand::SetAudioDriver variant;
+        if (!decodeInline_LifecycleCommand_SetAudioDriver(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    return fail(error, childPath(path, "type"), "unknown value \"" + tag + "\"");
+}
+
+juce::var encodeLifecycleCommand(const LifecycleCommand& value) {
+    return std::visit(
+        Overloaded{
+            [](const LifecycleCommand::SetEmergencyMute& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("setEmergencyMute"));
+                encodeInline_LifecycleCommand_SetEmergencyMute(writer, variant);
+                return writer.build();
+            },
+            [](const LifecycleCommand::SetFeedbackProtection& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("setFeedbackProtection"));
+                encodeInline_LifecycleCommand_SetFeedbackProtection(writer, variant);
+                return writer.build();
+            },
+            [](const LifecycleCommand::SetEngineTransitionMute& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("setEngineTransitionMute"));
+                encodeInline_LifecycleCommand_SetEngineTransitionMute(writer, variant);
+                return writer.build();
+            },
+            [](const LifecycleCommand::RecoverAudioDevice& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("recoverAudioDevice"));
+                encodeInline_LifecycleCommand_RecoverAudioDevice(writer, variant);
+                return writer.build();
+            },
+            [](const LifecycleCommand::SetAudioDriver& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("setAudioDriver"));
+                encodeInline_LifecycleCommand_SetAudioDriver(writer, variant);
+                return writer.build();
+            },
+        },
+        value.value);
+}
+
 bool decodeOfflineRenderEnvelope(const juce::var& value, const juce::String& path,
                                  OfflineRenderEnvelope& output, juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
@@ -5082,6 +5359,203 @@ juce::var encodeProbeMessage(const ProbeMessage& value) {
                       value.value);
 }
 
+bool decodeProjectionCommand(const juce::var& value, const juce::String& path,
+                             ProjectionCommand& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    const auto* const tagValue = objectProperty(value, "type");
+    if (tagValue == nullptr) return fail(error, childPath(path, "type"), "missing required key");
+    if (!tagValue->isString()) return fail(error, childPath(path, "type"), "expected string");
+    const auto tag = tagValue->toString();
+    if (tag == "prepareTimelineSnapshot") {
+        ProjectionCommand::PrepareTimelineSnapshot variant;
+        if (!decodeInline_ProjectionCommand_PrepareTimelineSnapshot(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "commitTimelineSnapshot") {
+        ProjectionCommand::CommitTimelineSnapshot variant;
+        if (!decodeInline_ProjectionCommand_CommitTimelineSnapshot(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "discardTimelineSnapshot") {
+        ProjectionCommand::DiscardTimelineSnapshot variant;
+        if (!decodeInline_ProjectionCommand_DiscardTimelineSnapshot(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "waitForTimelineIdle") {
+        ProjectionCommand::WaitForTimelineIdle variant;
+        if (!decodeInline_ProjectionCommand_WaitForTimelineIdle(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "openRig") {
+        ProjectionCommand::OpenRig variant;
+        if (!decodeInline_ProjectionCommand_OpenRig(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "closeRig") {
+        ProjectionCommand::CloseRig variant;
+        if (!decodeInline_ProjectionCommand_CloseRig(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    return fail(error, childPath(path, "type"), "unknown value \"" + tag + "\"");
+}
+
+juce::var encodeProjectionCommand(const ProjectionCommand& value) {
+    return std::visit(
+        Overloaded{
+            [](const ProjectionCommand::PrepareTimelineSnapshot& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("prepareTimelineSnapshot"));
+                encodeInline_ProjectionCommand_PrepareTimelineSnapshot(writer, variant);
+                return writer.build();
+            },
+            [](const ProjectionCommand::CommitTimelineSnapshot& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("commitTimelineSnapshot"));
+                encodeInline_ProjectionCommand_CommitTimelineSnapshot(writer, variant);
+                return writer.build();
+            },
+            [](const ProjectionCommand::DiscardTimelineSnapshot& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("discardTimelineSnapshot"));
+                encodeInline_ProjectionCommand_DiscardTimelineSnapshot(writer, variant);
+                return writer.build();
+            },
+            [](const ProjectionCommand::WaitForTimelineIdle& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("waitForTimelineIdle"));
+                encodeInline_ProjectionCommand_WaitForTimelineIdle(writer, variant);
+                return writer.build();
+            },
+            [](const ProjectionCommand::OpenRig& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("openRig"));
+                encodeInline_ProjectionCommand_OpenRig(writer, variant);
+                return writer.build();
+            },
+            [](const ProjectionCommand::CloseRig& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("closeRig"));
+                encodeInline_ProjectionCommand_CloseRig(writer, variant);
+                return writer.build();
+            },
+        },
+        value.value);
+}
+
+bool decodeQueryCommand(const juce::var& value, const juce::String& path, QueryCommand& output,
+                        juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    const auto* const tagValue = objectProperty(value, "type");
+    if (tagValue == nullptr) return fail(error, childPath(path, "type"), "missing required key");
+    if (!tagValue->isString()) return fail(error, childPath(path, "type"), "expected string");
+    const auto tag = tagValue->toString();
+    if (tag == "status") {
+        QueryCommand::Status variant;
+        if (!decodeInline_QueryCommand_Status(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "getDeviceStatus") {
+        QueryCommand::GetDeviceStatus variant;
+        if (!decodeInline_QueryCommand_GetDeviceStatus(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "getDeviceParameters") {
+        QueryCommand::GetDeviceParameters variant;
+        if (!decodeInline_QueryCommand_GetDeviceParameters(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "getDeviceParameterValueForText") {
+        QueryCommand::GetDeviceParameterValueForText variant;
+        if (!decodeInline_QueryCommand_GetDeviceParameterValueForText(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "getDeviceParameterDisplayValue") {
+        QueryCommand::GetDeviceParameterDisplayValue variant;
+        if (!decodeInline_QueryCommand_GetDeviceParameterDisplayValue(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "getDevicePrograms") {
+        QueryCommand::GetDevicePrograms variant;
+        if (!decodeInline_QueryCommand_GetDevicePrograms(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "getPluginState") {
+        QueryCommand::GetPluginState variant;
+        if (!decodeInline_QueryCommand_GetPluginState(value, path, variant, error)) return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    return fail(error, childPath(path, "type"), "unknown value \"" + tag + "\"");
+}
+
+juce::var encodeQueryCommand(const QueryCommand& value) {
+    return std::visit(
+        Overloaded{
+            [](const QueryCommand::Status& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("status"));
+                encodeInline_QueryCommand_Status(writer, variant);
+                return writer.build();
+            },
+            [](const QueryCommand::GetDeviceStatus& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("getDeviceStatus"));
+                encodeInline_QueryCommand_GetDeviceStatus(writer, variant);
+                return writer.build();
+            },
+            [](const QueryCommand::GetDeviceParameters& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("getDeviceParameters"));
+                encodeInline_QueryCommand_GetDeviceParameters(writer, variant);
+                return writer.build();
+            },
+            [](const QueryCommand::GetDeviceParameterValueForText& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("getDeviceParameterValueForText"));
+                encodeInline_QueryCommand_GetDeviceParameterValueForText(writer, variant);
+                return writer.build();
+            },
+            [](const QueryCommand::GetDeviceParameterDisplayValue& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("getDeviceParameterDisplayValue"));
+                encodeInline_QueryCommand_GetDeviceParameterDisplayValue(writer, variant);
+                return writer.build();
+            },
+            [](const QueryCommand::GetDevicePrograms& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("getDevicePrograms"));
+                encodeInline_QueryCommand_GetDevicePrograms(writer, variant);
+                return writer.build();
+            },
+            [](const QueryCommand::GetPluginState& variant) -> juce::var {
+                JsonObjectWriter writer;
+                writer.set("type", juce::var("getPluginState"));
+                encodeInline_QueryCommand_GetPluginState(writer, variant);
+                return writer.build();
+            },
+        },
+        value.value);
+}
+
 bool decodeRenderMessage(const juce::var& value, const juce::String& path, RenderMessage& output,
                          juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
@@ -5242,693 +5716,68 @@ juce::var encodeRuntimeLoadStep(const RuntimeLoadStep& value) {
     return writer.build();
 }
 
-bool decodeTakeComparisonVariant(const juce::var& value, const juce::String& path,
-                                 TakeComparisonVariant& output, juce::String& error) {
-    if (!value.isString()) return fail(error, path, "expected string");
-    const auto text = value.toString();
-    if (text == "raw") {
-        output = TakeComparisonVariant::raw;
-        return true;
-    }
-    if (text == "processed") {
-        output = TakeComparisonVariant::processed;
-        return true;
-    }
-    return fail(error, path, "unknown value \"" + text + "\"");
-}
-
-juce::var encodeTakeComparisonVariant(const TakeComparisonVariant& value) {
-    switch (value) {
-        case TakeComparisonVariant::raw:
-            return juce::var("raw");
-        case TakeComparisonVariant::processed:
-            return juce::var("processed");
-    }
-    return juce::var();
-}
-
 bool decodeSidecarCommand(const juce::var& value, const juce::String& path, SidecarCommand& output,
                           juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
-    const auto* const tagValue = objectProperty(value, "type");
-    if (tagValue == nullptr) return fail(error, childPath(path, "type"), "missing required key");
-    if (!tagValue->isString()) return fail(error, childPath(path, "type"), "expected string");
+    const auto* const tagValue = objectProperty(value, "lane");
+    if (tagValue == nullptr) return fail(error, childPath(path, "lane"), "missing required key");
+    if (!tagValue->isString()) return fail(error, childPath(path, "lane"), "expected string");
     const auto tag = tagValue->toString();
-    if (tag == "status") {
-        SidecarCommand::Status variant;
-        if (!decodeInline_SidecarCommand_Status(value, path, variant, error)) return false;
+    if (tag == "projection") {
+        SidecarCommand::Projection variant;
+        if (!decodeInline_SidecarCommand_Projection(value, path, variant, error)) return false;
         output.value = std::move(variant);
         return true;
     }
-    if (tag == "setEmergencyMute") {
-        SidecarCommand::SetEmergencyMute variant;
-        if (!decodeInline_SidecarCommand_SetEmergencyMute(value, path, variant, error))
-            return false;
+    if (tag == "ephemeral") {
+        SidecarCommand::Ephemeral variant;
+        if (!decodeInline_SidecarCommand_Ephemeral(value, path, variant, error)) return false;
         output.value = std::move(variant);
         return true;
     }
-    if (tag == "setFeedbackProtection") {
-        SidecarCommand::SetFeedbackProtection variant;
-        if (!decodeInline_SidecarCommand_SetFeedbackProtection(value, path, variant, error))
-            return false;
+    if (tag == "query") {
+        SidecarCommand::Query variant;
+        if (!decodeInline_SidecarCommand_Query(value, path, variant, error)) return false;
         output.value = std::move(variant);
         return true;
     }
-    if (tag == "setEngineTransitionMute") {
-        SidecarCommand::SetEngineTransitionMute variant;
-        if (!decodeInline_SidecarCommand_SetEngineTransitionMute(value, path, variant, error))
-            return false;
+    if (tag == "lifecycle") {
+        SidecarCommand::Lifecycle variant;
+        if (!decodeInline_SidecarCommand_Lifecycle(value, path, variant, error)) return false;
         output.value = std::move(variant);
         return true;
     }
-    if (tag == "previewMasterGainDb") {
-        SidecarCommand::PreviewMasterGainDb variant;
-        if (!decodeInline_SidecarCommand_PreviewMasterGainDb(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "prepareTimelineSnapshot") {
-        SidecarCommand::PrepareTimelineSnapshot variant;
-        if (!decodeInline_SidecarCommand_PrepareTimelineSnapshot(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "commitTimelineSnapshot") {
-        SidecarCommand::CommitTimelineSnapshot variant;
-        if (!decodeInline_SidecarCommand_CommitTimelineSnapshot(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "discardTimelineSnapshot") {
-        SidecarCommand::DiscardTimelineSnapshot variant;
-        if (!decodeInline_SidecarCommand_DiscardTimelineSnapshot(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "waitForTimelineIdle") {
-        SidecarCommand::WaitForTimelineIdle variant;
-        if (!decodeInline_SidecarCommand_WaitForTimelineIdle(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "playTimeline") {
-        SidecarCommand::PlayTimeline variant;
-        if (!decodeInline_SidecarCommand_PlayTimeline(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "pauseTimeline") {
-        SidecarCommand::PauseTimeline variant;
-        if (!decodeInline_SidecarCommand_PauseTimeline(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setTransportStarting") {
-        SidecarCommand::SetTransportStarting variant;
-        if (!decodeInline_SidecarCommand_SetTransportStarting(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "stopTimeline") {
-        SidecarCommand::StopTimeline variant;
-        if (!decodeInline_SidecarCommand_StopTimeline(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "seekTimeline") {
-        SidecarCommand::SeekTimeline variant;
-        if (!decodeInline_SidecarCommand_SeekTimeline(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "enableMidiListening") {
-        SidecarCommand::EnableMidiListening variant;
-        if (!decodeInline_SidecarCommand_EnableMidiListening(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "disableMidiListening") {
-        SidecarCommand::DisableMidiListening variant;
-        if (!decodeInline_SidecarCommand_DisableMidiListening(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setLiveMidiTarget") {
-        SidecarCommand::SetLiveMidiTarget variant;
-        if (!decodeInline_SidecarCommand_SetLiveMidiTarget(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "sendTrackMidi") {
-        SidecarCommand::SendTrackMidi variant;
-        if (!decodeInline_SidecarCommand_SendTrackMidi(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "panicTrackMidi") {
-        SidecarCommand::PanicTrackMidi variant;
-        if (!decodeInline_SidecarCommand_PanicTrackMidi(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setChannelMix") {
-        SidecarCommand::SetChannelMix variant;
-        if (!decodeInline_SidecarCommand_SetChannelMix(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setSendLevel") {
-        SidecarCommand::SetSendLevel variant;
-        if (!decodeInline_SidecarCommand_SetSendLevel(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "previewAutomationValue") {
-        SidecarCommand::PreviewAutomationValue variant;
-        if (!decodeInline_SidecarCommand_PreviewAutomationValue(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setDeviceBypassed") {
-        SidecarCommand::SetDeviceBypassed variant;
-        if (!decodeInline_SidecarCommand_SetDeviceBypassed(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setInternalEffectPreviewParams") {
-        SidecarCommand::SetInternalEffectPreviewParams variant;
-        if (!decodeInline_SidecarCommand_SetInternalEffectPreviewParams(value, path, variant,
-                                                                        error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setDeviceParameter") {
-        SidecarCommand::SetDeviceParameter variant;
-        if (!decodeInline_SidecarCommand_SetDeviceParameter(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "getDeviceStatus") {
-        SidecarCommand::GetDeviceStatus variant;
-        if (!decodeInline_SidecarCommand_GetDeviceStatus(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "getDeviceParameters") {
-        SidecarCommand::GetDeviceParameters variant;
-        if (!decodeInline_SidecarCommand_GetDeviceParameters(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "getDeviceParameterValueForText") {
-        SidecarCommand::GetDeviceParameterValueForText variant;
-        if (!decodeInline_SidecarCommand_GetDeviceParameterValueForText(value, path, variant,
-                                                                        error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "getDeviceParameterDisplayValue") {
-        SidecarCommand::GetDeviceParameterDisplayValue variant;
-        if (!decodeInline_SidecarCommand_GetDeviceParameterDisplayValue(value, path, variant,
-                                                                        error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "getDevicePrograms") {
-        SidecarCommand::GetDevicePrograms variant;
-        if (!decodeInline_SidecarCommand_GetDevicePrograms(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "getPluginState") {
-        SidecarCommand::GetPluginState variant;
-        if (!decodeInline_SidecarCommand_GetPluginState(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setPluginState") {
-        SidecarCommand::SetPluginState variant;
-        if (!decodeInline_SidecarCommand_SetPluginState(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setDeviceProgram") {
-        SidecarCommand::SetDeviceProgram variant;
-        if (!decodeInline_SidecarCommand_SetDeviceProgram(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "openPluginEditor") {
-        SidecarCommand::OpenPluginEditor variant;
-        if (!decodeInline_SidecarCommand_OpenPluginEditor(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "closePluginEditor") {
-        SidecarCommand::ClosePluginEditor variant;
-        if (!decodeInline_SidecarCommand_ClosePluginEditor(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "previewSample") {
-        SidecarCommand::PreviewSample variant;
-        if (!decodeInline_SidecarCommand_PreviewSample(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "previewInstrument") {
-        SidecarCommand::PreviewInstrument variant;
-        if (!decodeInline_SidecarCommand_PreviewInstrument(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "stopPreview") {
-        SidecarCommand::StopPreview variant;
-        if (!decodeInline_SidecarCommand_StopPreview(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "stopInstrumentPreview") {
-        SidecarCommand::StopInstrumentPreview variant;
-        if (!decodeInline_SidecarCommand_StopInstrumentPreview(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "openPluginAudition") {
-        SidecarCommand::OpenPluginAudition variant;
-        if (!decodeInline_SidecarCommand_OpenPluginAudition(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "openRig") {
-        SidecarCommand::OpenRig variant;
-        if (!decodeInline_SidecarCommand_OpenRig(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "closeRig") {
-        SidecarCommand::CloseRig variant;
-        if (!decodeInline_SidecarCommand_CloseRig(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "openRigEditor") {
-        SidecarCommand::OpenRigEditor variant;
-        if (!decodeInline_SidecarCommand_OpenRigEditor(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "closeRigEditor") {
-        SidecarCommand::CloseRigEditor variant;
-        if (!decodeInline_SidecarCommand_CloseRigEditor(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "startTakeComparison") {
-        SidecarCommand::StartTakeComparison variant;
-        if (!decodeInline_SidecarCommand_StartTakeComparison(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "switchTakeComparisonVariant") {
-        SidecarCommand::SwitchTakeComparisonVariant variant;
-        if (!decodeInline_SidecarCommand_SwitchTakeComparisonVariant(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "stopTakeComparison") {
-        SidecarCommand::StopTakeComparison variant;
-        if (!decodeInline_SidecarCommand_StopTakeComparison(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "recoverAudioDevice") {
-        SidecarCommand::RecoverAudioDevice variant;
-        if (!decodeInline_SidecarCommand_RecoverAudioDevice(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "setAudioDriver") {
-        SidecarCommand::SetAudioDriver variant;
-        if (!decodeInline_SidecarCommand_SetAudioDriver(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "startArrangeRecording") {
-        SidecarCommand::StartArrangeRecording variant;
-        if (!decodeInline_SidecarCommand_StartArrangeRecording(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "stopArrangeRecording") {
-        SidecarCommand::StopArrangeRecording variant;
-        if (!decodeInline_SidecarCommand_StopArrangeRecording(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    return fail(error, childPath(path, "type"), "unknown value \"" + tag + "\"");
+    return fail(error, childPath(path, "lane"), "unknown value \"" + tag + "\"");
 }
 
 juce::var encodeSidecarCommand(const SidecarCommand& value) {
-    return std::visit(
-        Overloaded{
-            [](const SidecarCommand::Status& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("status"));
-                encodeInline_SidecarCommand_Status(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetEmergencyMute& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setEmergencyMute"));
-                encodeInline_SidecarCommand_SetEmergencyMute(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetFeedbackProtection& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setFeedbackProtection"));
-                encodeInline_SidecarCommand_SetFeedbackProtection(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetEngineTransitionMute& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setEngineTransitionMute"));
-                encodeInline_SidecarCommand_SetEngineTransitionMute(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::PreviewMasterGainDb& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("previewMasterGainDb"));
-                encodeInline_SidecarCommand_PreviewMasterGainDb(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::PrepareTimelineSnapshot& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("prepareTimelineSnapshot"));
-                encodeInline_SidecarCommand_PrepareTimelineSnapshot(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::CommitTimelineSnapshot& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("commitTimelineSnapshot"));
-                encodeInline_SidecarCommand_CommitTimelineSnapshot(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::DiscardTimelineSnapshot& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("discardTimelineSnapshot"));
-                encodeInline_SidecarCommand_DiscardTimelineSnapshot(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::WaitForTimelineIdle& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("waitForTimelineIdle"));
-                encodeInline_SidecarCommand_WaitForTimelineIdle(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::PlayTimeline& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("playTimeline"));
-                encodeInline_SidecarCommand_PlayTimeline(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::PauseTimeline& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("pauseTimeline"));
-                encodeInline_SidecarCommand_PauseTimeline(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetTransportStarting& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setTransportStarting"));
-                encodeInline_SidecarCommand_SetTransportStarting(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::StopTimeline& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("stopTimeline"));
-                encodeInline_SidecarCommand_StopTimeline(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SeekTimeline& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("seekTimeline"));
-                encodeInline_SidecarCommand_SeekTimeline(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::EnableMidiListening& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("enableMidiListening"));
-                encodeInline_SidecarCommand_EnableMidiListening(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::DisableMidiListening& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("disableMidiListening"));
-                encodeInline_SidecarCommand_DisableMidiListening(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetLiveMidiTarget& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setLiveMidiTarget"));
-                encodeInline_SidecarCommand_SetLiveMidiTarget(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SendTrackMidi& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("sendTrackMidi"));
-                encodeInline_SidecarCommand_SendTrackMidi(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::PanicTrackMidi& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("panicTrackMidi"));
-                encodeInline_SidecarCommand_PanicTrackMidi(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetChannelMix& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setChannelMix"));
-                encodeInline_SidecarCommand_SetChannelMix(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetSendLevel& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setSendLevel"));
-                encodeInline_SidecarCommand_SetSendLevel(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::PreviewAutomationValue& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("previewAutomationValue"));
-                encodeInline_SidecarCommand_PreviewAutomationValue(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetDeviceBypassed& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setDeviceBypassed"));
-                encodeInline_SidecarCommand_SetDeviceBypassed(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetInternalEffectPreviewParams& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setInternalEffectPreviewParams"));
-                encodeInline_SidecarCommand_SetInternalEffectPreviewParams(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetDeviceParameter& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setDeviceParameter"));
-                encodeInline_SidecarCommand_SetDeviceParameter(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::GetDeviceStatus& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("getDeviceStatus"));
-                encodeInline_SidecarCommand_GetDeviceStatus(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::GetDeviceParameters& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("getDeviceParameters"));
-                encodeInline_SidecarCommand_GetDeviceParameters(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::GetDeviceParameterValueForText& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("getDeviceParameterValueForText"));
-                encodeInline_SidecarCommand_GetDeviceParameterValueForText(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::GetDeviceParameterDisplayValue& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("getDeviceParameterDisplayValue"));
-                encodeInline_SidecarCommand_GetDeviceParameterDisplayValue(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::GetDevicePrograms& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("getDevicePrograms"));
-                encodeInline_SidecarCommand_GetDevicePrograms(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::GetPluginState& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("getPluginState"));
-                encodeInline_SidecarCommand_GetPluginState(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetPluginState& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setPluginState"));
-                encodeInline_SidecarCommand_SetPluginState(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetDeviceProgram& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setDeviceProgram"));
-                encodeInline_SidecarCommand_SetDeviceProgram(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::OpenPluginEditor& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("openPluginEditor"));
-                encodeInline_SidecarCommand_OpenPluginEditor(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::ClosePluginEditor& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("closePluginEditor"));
-                encodeInline_SidecarCommand_ClosePluginEditor(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::PreviewSample& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("previewSample"));
-                encodeInline_SidecarCommand_PreviewSample(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::PreviewInstrument& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("previewInstrument"));
-                encodeInline_SidecarCommand_PreviewInstrument(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::StopPreview& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("stopPreview"));
-                encodeInline_SidecarCommand_StopPreview(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::StopInstrumentPreview& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("stopInstrumentPreview"));
-                encodeInline_SidecarCommand_StopInstrumentPreview(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::OpenPluginAudition& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("openPluginAudition"));
-                encodeInline_SidecarCommand_OpenPluginAudition(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::OpenRig& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("openRig"));
-                encodeInline_SidecarCommand_OpenRig(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::CloseRig& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("closeRig"));
-                encodeInline_SidecarCommand_CloseRig(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::OpenRigEditor& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("openRigEditor"));
-                encodeInline_SidecarCommand_OpenRigEditor(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::CloseRigEditor& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("closeRigEditor"));
-                encodeInline_SidecarCommand_CloseRigEditor(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::StartTakeComparison& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("startTakeComparison"));
-                encodeInline_SidecarCommand_StartTakeComparison(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SwitchTakeComparisonVariant& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("switchTakeComparisonVariant"));
-                encodeInline_SidecarCommand_SwitchTakeComparisonVariant(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::StopTakeComparison& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("stopTakeComparison"));
-                encodeInline_SidecarCommand_StopTakeComparison(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::RecoverAudioDevice& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("recoverAudioDevice"));
-                encodeInline_SidecarCommand_RecoverAudioDevice(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::SetAudioDriver& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("setAudioDriver"));
-                encodeInline_SidecarCommand_SetAudioDriver(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::StartArrangeRecording& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("startArrangeRecording"));
-                encodeInline_SidecarCommand_StartArrangeRecording(writer, variant);
-                return writer.build();
-            },
-            [](const SidecarCommand::StopArrangeRecording& variant) -> juce::var {
-                JsonObjectWriter writer;
-                writer.set("type", juce::var("stopArrangeRecording"));
-                encodeInline_SidecarCommand_StopArrangeRecording(writer, variant);
-                return writer.build();
-            },
-        },
-        value.value);
+    return std::visit(Overloaded{
+                          [](const SidecarCommand::Projection& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("lane", juce::var("projection"));
+                              encodeInline_SidecarCommand_Projection(writer, variant);
+                              return writer.build();
+                          },
+                          [](const SidecarCommand::Ephemeral& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("lane", juce::var("ephemeral"));
+                              encodeInline_SidecarCommand_Ephemeral(writer, variant);
+                              return writer.build();
+                          },
+                          [](const SidecarCommand::Query& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("lane", juce::var("query"));
+                              encodeInline_SidecarCommand_Query(writer, variant);
+                              return writer.build();
+                          },
+                          [](const SidecarCommand::Lifecycle& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("lane", juce::var("lifecycle"));
+                              encodeInline_SidecarCommand_Lifecycle(writer, variant);
+                              return writer.build();
+                          },
+                      },
+                      value.value);
 }
 
 bool decodeSidecarCommandEnvelope(const juce::var& value, const juce::String& path,
@@ -7040,6 +6889,48 @@ juce::var encodeWireAudioStatus(const WireAudioStatus& value) {
     return writer.build();
 }
 
+bool decodeWirePluginObservationTarget(const juce::var& value, const juce::String& path,
+                                       WirePluginObservationTarget& output, juce::String& error) {
+    if (!value.isObject()) return fail(error, path, "expected object");
+    const auto* const tagValue = objectProperty(value, "scope");
+    if (tagValue == nullptr) return fail(error, childPath(path, "scope"), "missing required key");
+    if (!tagValue->isString()) return fail(error, childPath(path, "scope"), "expected string");
+    const auto tag = tagValue->toString();
+    if (tag == "timeline") {
+        WirePluginObservationTarget::Timeline variant;
+        if (!decodeInline_WirePluginObservationTarget_Timeline(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    if (tag == "rig") {
+        WirePluginObservationTarget::Rig variant;
+        if (!decodeInline_WirePluginObservationTarget_Rig(value, path, variant, error))
+            return false;
+        output.value = std::move(variant);
+        return true;
+    }
+    return fail(error, childPath(path, "scope"), "unknown value \"" + tag + "\"");
+}
+
+juce::var encodeWirePluginObservationTarget(const WirePluginObservationTarget& value) {
+    return std::visit(Overloaded{
+                          [](const WirePluginObservationTarget::Timeline& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("scope", juce::var("timeline"));
+                              encodeInline_WirePluginObservationTarget_Timeline(writer, variant);
+                              return writer.build();
+                          },
+                          [](const WirePluginObservationTarget::Rig& variant) -> juce::var {
+                              JsonObjectWriter writer;
+                              writer.set("scope", juce::var("rig"));
+                              encodeInline_WirePluginObservationTarget_Rig(writer, variant);
+                              return writer.build();
+                          },
+                      },
+                      value.value);
+}
+
 bool decodeWirePluginState(const juce::var& value, const juce::String& path,
                            WirePluginState& output, juce::String& error) {
     if (!value.isObject()) return fail(error, path, "expected object");
@@ -7074,12 +6965,25 @@ bool decodeWirePluginState(const juce::var& value, const juce::String& path,
         }
     }
     juce::var fieldValue42;
-    if (!readRequiredField(value, "bypassed", path, fieldValue42, error)) return false;
+    if (!readRequiredField(value, "programIndex", path, fieldValue42, error)) return false;
     {
-        if (!decodeBoolValue(fieldValue42, childPath(path, "bypassed"), output.bypassed, error))
+        if (fieldValue42.isVoid()) {
+            output.programIndex.reset();
+        } else {
+            output.programIndex.emplace();
+            if (!decodeUnsignedValue(fieldValue42, childPath(path, "programIndex"),
+                                     (*output.programIndex), error))
+                return false;
+        }
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "bypassed", path, fieldValue63, error)) return false;
+    {
+        if (!decodeBoolValue(fieldValue63, childPath(path, "bypassed"), output.bypassed, error))
             return false;
     }
-    return finishObject(value, path, {"parameterValues", "stateFilePath", "bypassed"}, error);
+    return finishObject(value, path,
+                        {"parameterValues", "stateFilePath", "programIndex", "bypassed"}, error);
 }
 
 juce::var encodeWirePluginState(const WirePluginState& value) {
@@ -7091,6 +6995,10 @@ juce::var encodeWirePluginState(const WirePluginState& value) {
     writer.set("stateFilePath",
                encodeOptional(value.stateFilePath,
                               [](const auto& item) -> juce::var { return juce::var(item); }));
+    writer.set("programIndex",
+               encodeOptional(value.programIndex, [](const auto& item) -> juce::var {
+                   return juce::var(static_cast<juce::int64>(item));
+               }));
     writer.set("bypassed", juce::var(value.bypassed));
     return writer.build();
 }
@@ -7266,36 +7174,9 @@ bool decodeSidecarEvent(const juce::var& value, const juce::String& path, Sideca
         output.value = std::move(variant);
         return true;
     }
-    if (tag == "pluginStateChanged") {
-        SidecarEvent::PluginStateChanged variant;
-        if (!decodeInline_SidecarEvent_PluginStateChanged(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "pluginStateFinal") {
-        SidecarEvent::PluginStateFinal variant;
-        if (!decodeInline_SidecarEvent_PluginStateFinal(value, path, variant, error)) return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "pluginParameterChanged") {
-        SidecarEvent::PluginParameterChanged variant;
-        if (!decodeInline_SidecarEvent_PluginParameterChanged(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "rigPluginStateChanged") {
-        SidecarEvent::RigPluginStateChanged variant;
-        if (!decodeInline_SidecarEvent_RigPluginStateChanged(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
-    if (tag == "rigPluginStateFinal") {
-        SidecarEvent::RigPluginStateFinal variant;
-        if (!decodeInline_SidecarEvent_RigPluginStateFinal(value, path, variant, error))
+    if (tag == "pluginStateObserved") {
+        SidecarEvent::PluginStateObserved variant;
+        if (!decodeInline_SidecarEvent_PluginStateObserved(value, path, variant, error))
             return false;
         output.value = std::move(variant);
         return true;
@@ -7347,34 +7228,10 @@ juce::var encodeSidecarEvent(const SidecarEvent& value) {
                               encodeInline_SidecarEvent_RecordingComplete(writer, variant);
                               return writer.build();
                           },
-                          [](const SidecarEvent::PluginStateChanged& variant) -> juce::var {
+                          [](const SidecarEvent::PluginStateObserved& variant) -> juce::var {
                               JsonObjectWriter writer;
-                              writer.set("type", juce::var("pluginStateChanged"));
-                              encodeInline_SidecarEvent_PluginStateChanged(writer, variant);
-                              return writer.build();
-                          },
-                          [](const SidecarEvent::PluginStateFinal& variant) -> juce::var {
-                              JsonObjectWriter writer;
-                              writer.set("type", juce::var("pluginStateFinal"));
-                              encodeInline_SidecarEvent_PluginStateFinal(writer, variant);
-                              return writer.build();
-                          },
-                          [](const SidecarEvent::PluginParameterChanged& variant) -> juce::var {
-                              JsonObjectWriter writer;
-                              writer.set("type", juce::var("pluginParameterChanged"));
-                              encodeInline_SidecarEvent_PluginParameterChanged(writer, variant);
-                              return writer.build();
-                          },
-                          [](const SidecarEvent::RigPluginStateChanged& variant) -> juce::var {
-                              JsonObjectWriter writer;
-                              writer.set("type", juce::var("rigPluginStateChanged"));
-                              encodeInline_SidecarEvent_RigPluginStateChanged(writer, variant);
-                              return writer.build();
-                          },
-                          [](const SidecarEvent::RigPluginStateFinal& variant) -> juce::var {
-                              JsonObjectWriter writer;
-                              writer.set("type", juce::var("rigPluginStateFinal"));
-                              encodeInline_SidecarEvent_RigPluginStateFinal(writer, variant);
+                              writer.set("type", juce::var("pluginStateObserved"));
+                              encodeInline_SidecarEvent_PluginStateObserved(writer, variant);
                               return writer.build();
                           },
                           [](const SidecarEvent::Fault& variant) -> juce::var {
@@ -7685,13 +7542,6 @@ bool decodeSidecarResponse(const juce::var& value, const juce::String& path,
         output.value = std::move(variant);
         return true;
     }
-    if (tag == "deviceProgramChanged") {
-        SidecarResponse::DeviceProgramChanged variant;
-        if (!decodeInline_SidecarResponse_DeviceProgramChanged(value, path, variant, error))
-            return false;
-        output.value = std::move(variant);
-        return true;
-    }
     return fail(error, childPath(path, "type"), "unknown value \"" + tag + "\"");
 }
 
@@ -7767,12 +7617,6 @@ juce::var encodeSidecarResponse(const SidecarResponse& value) {
                               JsonObjectWriter writer;
                               writer.set("type", juce::var("pluginState"));
                               encodeInline_SidecarResponse_PluginState(writer, variant);
-                              return writer.build();
-                          },
-                          [](const SidecarResponse::DeviceProgramChanged& variant) -> juce::var {
-                              JsonObjectWriter writer;
-                              writer.set("type", juce::var("deviceProgramChanged"));
-                              encodeInline_SidecarResponse_DeviceProgramChanged(writer, variant);
                               return writer.build();
                           },
                       },

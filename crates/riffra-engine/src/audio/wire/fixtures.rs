@@ -6,9 +6,7 @@
 //! fixtures; every other run checks that they are current.
 
 use super::*;
-use crate::execution::{
-    ExecutionGraph, GraphLoopRange, GraphPluginState, GraphTimebase, TimelineSnapshot,
-};
+use crate::execution::{ExecutionGraph, GraphLoopRange, GraphTimebase, TimelineSnapshot};
 use riffra_api::output::{
     InstrumentPreviewDefinition, InstrumentPreviewNote, InstrumentPreviewTimeSignature,
 };
@@ -22,14 +20,6 @@ fn contract_dir(kind: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../contracts/sidecar")
         .join(kind)
-}
-
-fn plugin_state() -> GraphPluginState {
-    GraphPluginState {
-        state_file_path: Some("runtime-state/blobs/opaque.vststate".into()),
-        parameter_values: vec![0.25, 0.75],
-        bypassed: false,
-    }
 }
 
 fn snapshot() -> TimelineSnapshot {
@@ -71,120 +61,103 @@ fn command_samples() -> Vec<SidecarCommand> {
     let track_id = || riffra_core::TrackId::new("track-1").unwrap();
     let device = || riffra_core::DeviceId::new("device-1").unwrap();
     vec![
-        SidecarCommand::Status,
-        SidecarCommand::SetEmergencyMute { muted: true },
-        SidecarCommand::SetFeedbackProtection { active: false },
-        SidecarCommand::SetEngineTransitionMute { active: true },
-        SidecarCommand::PreviewMasterGainDb { gain_db: -6.0 },
-        SidecarCommand::PrepareTimelineSnapshot {
+        SidecarCommand::Query(QueryCommand::Status),
+        SidecarCommand::Lifecycle(LifecycleCommand::SetEmergencyMute { muted: true }),
+        SidecarCommand::Lifecycle(LifecycleCommand::SetFeedbackProtection { active: false }),
+        SidecarCommand::Lifecycle(LifecycleCommand::SetEngineTransitionMute { active: true }),
+        SidecarCommand::Ephemeral(EphemeralCommand::PreviewMasterGainDb { gain_db: -6.0 }),
+        SidecarCommand::Projection(ProjectionCommand::PrepareTimelineSnapshot {
             snapshot: Box::new(snapshot()),
-        },
-        SidecarCommand::CommitTimelineSnapshot,
-        SidecarCommand::DiscardTimelineSnapshot,
-        SidecarCommand::WaitForTimelineIdle { timeout_ms: 1_500 },
-        SidecarCommand::PlayTimeline,
-        SidecarCommand::PauseTimeline,
-        SidecarCommand::SetTransportStarting,
-        SidecarCommand::StopTimeline,
-        SidecarCommand::SeekTimeline { tick: 960 },
-        SidecarCommand::EnableMidiListening,
-        SidecarCommand::DisableMidiListening,
-        SidecarCommand::SetLiveMidiTarget {
+        }),
+        SidecarCommand::Projection(ProjectionCommand::CommitTimelineSnapshot),
+        SidecarCommand::Projection(ProjectionCommand::DiscardTimelineSnapshot),
+        SidecarCommand::Projection(ProjectionCommand::WaitForTimelineIdle { timeout_ms: 1_500 }),
+        SidecarCommand::Ephemeral(EphemeralCommand::PlayTimeline),
+        SidecarCommand::Ephemeral(EphemeralCommand::PauseTimeline),
+        SidecarCommand::Ephemeral(EphemeralCommand::SetTransportStarting),
+        SidecarCommand::Ephemeral(EphemeralCommand::StopTimeline),
+        SidecarCommand::Ephemeral(EphemeralCommand::SeekTimeline { tick: 960 }),
+        SidecarCommand::Ephemeral(EphemeralCommand::EnableMidiListening),
+        SidecarCommand::Ephemeral(EphemeralCommand::DisableMidiListening),
+        SidecarCommand::Ephemeral(EphemeralCommand::SetLiveMidiTarget {
             track_id: Some(track()),
-        },
-        SidecarCommand::SendTrackMidi {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::SendTrackMidi {
             track_id: track(),
             bytes: vec![0x90, 60, 100],
-        },
-        SidecarCommand::PanicTrackMidi { track_id: track() },
-        SidecarCommand::SetChannelMix {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::PanicTrackMidi { track_id: track() }),
+        SidecarCommand::Ephemeral(EphemeralCommand::PreviewChannelMix {
             owner: riffra_core::EffectOwner::Track { id: track_id() },
             gain_db: Some(-3.0),
             pan: None,
-        },
-        SidecarCommand::SetSendLevel {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::PreviewSendLevel {
             send_id: "send:1".into(),
             level_db: -6.0,
-        },
-        SidecarCommand::PreviewAutomationValue {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::PreviewAutomationValue {
             target: riffra_core::AutomationTarget::TrackMix {
                 track_id: track_id(),
                 parameter: riffra_core::TrackMixParameter::Volume,
             },
             value: Some(-3.0),
             preview_token: 17,
-        },
-        SidecarCommand::SetDeviceBypassed {
-            owner: riffra_core::EffectOwner::Track { id: track_id() },
-            device_id: device(),
-            bypassed: true,
-        },
-        SidecarCommand::SetInternalEffectPreviewParams {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::SetInternalEffectPreviewParams {
             owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             parameter_values: vec![-18.0, 3.5, 120.0],
-        },
-        SidecarCommand::SetDeviceParameter {
-            owner: riffra_core::EffectOwner::Track { id: track_id() },
-            device_id: device(),
-            parameter_index: 2,
-            value: Some(0.5),
-            display: None,
-            nearest: false,
-        },
-        SidecarCommand::GetDeviceStatus {
-            owner: riffra_core::EffectOwner::Track { id: track_id() },
-            device_id: device(),
-        },
-        SidecarCommand::GetDeviceParameters {
-            owner: riffra_core::EffectOwner::Track { id: track_id() },
-            device_id: device(),
-        },
-        SidecarCommand::GetDeviceParameterValueForText {
-            owner: riffra_core::EffectOwner::Track { id: track_id() },
-            device_id: device(),
-            parameter_id: "stable-gain".into(),
-            display: "-6 dB".into(),
-        },
-        SidecarCommand::GetDeviceParameterDisplayValue {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::PreviewDeviceParameter {
             owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             parameter_index: 2,
             value: 0.5,
-        },
-        SidecarCommand::GetDevicePrograms {
+        }),
+        SidecarCommand::Query(QueryCommand::GetDeviceStatus {
             owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
-        },
-        SidecarCommand::GetPluginState {
+        }),
+        SidecarCommand::Query(QueryCommand::GetDeviceParameters {
             owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
-        },
-        SidecarCommand::SetPluginState {
+        }),
+        SidecarCommand::Query(QueryCommand::GetDeviceParameterValueForText {
             owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
-            state: plugin_state(),
-        },
-        SidecarCommand::SetDeviceProgram {
+            parameter_id: "stable-gain".into(),
+            display: "-6 dB".into(),
+        }),
+        SidecarCommand::Query(QueryCommand::GetDeviceParameterDisplayValue {
             owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
-            program_index: 1,
-        },
-        SidecarCommand::OpenPluginEditor {
+            parameter_index: 2,
+            value: 0.5,
+        }),
+        SidecarCommand::Query(QueryCommand::GetDevicePrograms {
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
+            device_id: device(),
+        }),
+        SidecarCommand::Query(QueryCommand::GetPluginState {
+            owner: riffra_core::EffectOwner::Track { id: track_id() },
+            device_id: device(),
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::OpenPluginEditor {
             project_id: "project-1".into(),
             owner: riffra_core::EffectOwner::Track { id: track_id() },
             device_id: device(),
             window_anchor: Some(riffra_api::params::EditorWindowAnchor { x: 1920, y: 540 }),
-        },
-        SidecarCommand::ClosePluginEditor { timeout_ms: 30_000 },
-        SidecarCommand::PreviewSample {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::ClosePluginEditor { timeout_ms: 30_000 }),
+        SidecarCommand::Ephemeral(EphemeralCommand::PreviewSample {
             path: "samples/kick.wav".into(),
             start_ms: 0,
             end_ms: Some(500),
             gain: 1.0,
             looped: false,
-        },
-        SidecarCommand::PreviewInstrument {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::PreviewInstrument {
             definition_json: "{}".into(),
             definition_base_dir: "instruments/piano".into(),
             preview: InstrumentPreviewDefinition {
@@ -202,13 +175,13 @@ fn command_samples() -> Vec<SidecarCommand> {
                     velocity: 100,
                 }],
             },
-        },
-        SidecarCommand::StopPreview,
-        SidecarCommand::OpenPluginAudition {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::StopPreview),
+        SidecarCommand::Ephemeral(EphemeralCommand::OpenPluginAudition {
             path: "plugins/Synth.vst3".into(),
             window_anchor: None,
-        },
-        SidecarCommand::OpenRig {
+        }),
+        SidecarCommand::Projection(ProjectionCommand::OpenRig {
             projection: crate::execution::RigProjection {
                 rig_id: "rig-1".into(),
                 revision: 1,
@@ -216,40 +189,40 @@ fn command_samples() -> Vec<SidecarCommand> {
                 gain_db: -3.0,
                 effects: Vec::new(),
             },
-        },
-        SidecarCommand::CloseRig,
-        SidecarCommand::OpenRigEditor {
+        }),
+        SidecarCommand::Projection(ProjectionCommand::CloseRig),
+        SidecarCommand::Ephemeral(EphemeralCommand::OpenRigEditor {
             device_id: device(),
             window_anchor: Some(riffra_api::params::EditorWindowAnchor { x: -640, y: 400 }),
-        },
-        SidecarCommand::CloseRigEditor { timeout_ms: 30_000 },
-        SidecarCommand::StopInstrumentPreview,
-        SidecarCommand::StartTakeComparison {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::CloseRigEditor { timeout_ms: 30_000 }),
+        SidecarCommand::Ephemeral(EphemeralCommand::StopInstrumentPreview),
+        SidecarCommand::Ephemeral(EphemeralCommand::StartTakeComparison {
             raw_path: "takes/raw.wav".into(),
             processed_path: "takes/processed.wav".into(),
             raw_start_frame: 0,
             raw_end_frame: 48_000,
             processed_start_frame: 0,
             processed_end_frame: 48_000,
-        },
-        SidecarCommand::SwitchTakeComparisonVariant {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::SwitchTakeComparisonVariant {
             variant: TakeComparisonVariant::Processed,
-        },
-        SidecarCommand::StopTakeComparison,
-        SidecarCommand::RecoverAudioDevice,
-        SidecarCommand::SetAudioDriver {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::StopTakeComparison),
+        SidecarCommand::Lifecycle(LifecycleCommand::RecoverAudioDevice),
+        SidecarCommand::Lifecycle(LifecycleCommand::SetAudioDriver {
             driver: "ASIO".into(),
             input_device: Some("Interface".into()),
             input_channel: 0,
             output_device: None,
             sample_rate: Some(48_000),
             buffer_size: None,
-        },
-        SidecarCommand::StartArrangeRecording {
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::StartArrangeRecording {
             directory: "recordings/take-1".into(),
             count_in_beats: 4,
-        },
-        SidecarCommand::StopArrangeRecording,
+        }),
+        SidecarCommand::Ephemeral(EphemeralCommand::StopArrangeRecording),
     ]
 }
 
@@ -259,7 +232,10 @@ fn command_fixtures() -> Vec<(String, String)> {
         .map(|command| {
             let line = encode_command(1, command).unwrap();
             let value = serde_json::from_str::<Value>(&line).unwrap();
-            let name = value["command"]["type"].as_str().unwrap().to_owned();
+            let name = value["command"]["payload"]["type"]
+                .as_str()
+                .unwrap()
+                .to_owned();
             (
                 format!("{name}.json"),
                 serde_json::to_string_pretty(&value).unwrap(),
@@ -328,7 +304,6 @@ fn response_name(response: &SidecarResponse) -> &'static str {
         SidecarResponse::DeviceParameters(_) => "deviceParameters",
         SidecarResponse::DevicePrograms(_) => "devicePrograms",
         SidecarResponse::PluginState(_) => "pluginState",
-        SidecarResponse::DeviceProgramChanged(_) => "deviceProgramChanged",
     }
 }
 
@@ -340,11 +315,7 @@ fn event_name(event: &SidecarEvent) -> &'static str {
         SidecarEvent::AudioMeters(_) => "audioMeters",
         SidecarEvent::TransportStatus(_) => "transportStatus",
         SidecarEvent::RecordingComplete(_) => "recordingComplete",
-        SidecarEvent::PluginStateChanged(_) => "pluginStateChanged",
-        SidecarEvent::PluginStateFinal(_) => "pluginStateFinal",
-        SidecarEvent::PluginParameterChanged(_) => "pluginParameterChanged",
-        SidecarEvent::RigPluginStateChanged(_) => "rigPluginStateChanged",
-        SidecarEvent::RigPluginStateFinal(_) => "rigPluginStateFinal",
+        SidecarEvent::PluginStateObserved(_) => "pluginStateObserved",
         SidecarEvent::Fault(_) => "fault",
     }
 }
@@ -356,7 +327,7 @@ fn render_name(message: &RenderMessage) -> &'static str {
     }
 }
 
-const RESPONSES: [&str; 13] = [
+const RESPONSES: [&str; 12] = [
     "audioStatus",
     "transportAccepted",
     "timelineAck",
@@ -369,20 +340,15 @@ const RESPONSES: [&str; 13] = [
     "deviceParameters",
     "devicePrograms",
     "pluginState",
-    "deviceProgramChanged",
 ];
-const EVENTS: [&str; 12] = [
+const EVENTS: [&str; 8] = [
     "ready",
     "audioStatus",
     "audioMeters",
     "transportStatus",
     "recordingComplete",
-    "pluginStateChanged",
-    "pluginStateFinal",
+    "pluginStateObserved",
     "timelineLoadProgress",
-    "pluginParameterChanged",
-    "rigPluginStateChanged",
-    "rigPluginStateFinal",
     "fault",
 ];
 const RENDER_MESSAGES: [&str; 2] = ["offlineRenderComplete", "error"];
@@ -574,9 +540,6 @@ fn sidecar_message_fixtures_reject_missing_and_unknown_keys() {
             !name.starts_with("pluginScan."),
         );
         for key in keys {
-            if name == "event.pluginStateFinal.json" && key == ["event", "sourcePluginPath"] {
-                continue;
-            }
             let (field, parent) = key.split_last().unwrap();
             let mut mutated = fixture.clone();
             at_path(&mut mutated, parent)

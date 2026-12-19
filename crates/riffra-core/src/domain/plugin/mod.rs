@@ -37,6 +37,10 @@ pub struct Vst3Plugin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub state_data: Option<Arc<str>>,
+    /// Selected program index projected to the native plugin instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub program_index: Option<u32>,
     /// Whether the user disabled this plugin after it was found missing.
     pub disabled_placeholder: bool,
 }
@@ -110,6 +114,7 @@ impl Vst3Plugin {
             plugin_identifier: None,
             parameter_values: Vec::new(),
             state_data: None,
+            program_index: None,
             disabled_placeholder: false,
         }
     }

@@ -1,6 +1,6 @@
 use super::error::{NativeAudioError, NativeAudioResult};
 use super::lifecycle::remaining_timeout;
-use super::wire::SidecarCommand;
+use super::wire::{EphemeralCommand, LifecycleCommand, SidecarCommand};
 use super::{AudioSupervisor, COMMAND_ACK_TIMEOUT};
 use crate::preferences::AudioPreferences;
 use riffra_api::output::AudioStatus;
@@ -109,16 +109,16 @@ impl AudioSupervisor {
             .clone();
         self.request_ack(
             if controls.midi_listening {
-                SidecarCommand::EnableMidiListening
+                SidecarCommand::Ephemeral(EphemeralCommand::EnableMidiListening)
             } else {
-                SidecarCommand::DisableMidiListening
+                SidecarCommand::Ephemeral(EphemeralCommand::DisableMidiListening)
             },
             remaining_timeout(deadline, COMMAND_ACK_TIMEOUT)?,
         )?;
         self.request_ack(
-            SidecarCommand::SetEmergencyMute {
+            SidecarCommand::Lifecycle(LifecycleCommand::SetEmergencyMute {
                 muted: controls.user_emergency_muted,
-            },
+            }),
             remaining_timeout(deadline, COMMAND_ACK_TIMEOUT)?,
         )?;
         Ok(())

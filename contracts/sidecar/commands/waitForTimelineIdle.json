@@ -1,7 +1,10 @@
 {
   "requestId": 1,
   "command": {
-    "type": "waitForTimelineIdle",
-    "timeoutMs": 1500
+    "lane": "projection",
+    "payload": {
+      "type": "waitForTimelineIdle",
+      "timeoutMs": 1500
+    }
   }
 }

@@ -57,8 +57,6 @@ pub(crate) enum SidecarResponse {
     DeviceParameters(WireDeviceParameters),
     DevicePrograms(WireDevicePrograms),
     PluginState(WirePluginStateResponse),
-    /// State of a device after it loaded the requested program.
-    DeviceProgramChanged(WirePluginStateResponse),
 }
 
 impl SidecarResponse {
@@ -77,7 +75,6 @@ impl SidecarResponse {
             Self::DeviceParameters(_) => ExpectedResponse::DeviceParameters,
             Self::DevicePrograms(_) => ExpectedResponse::DevicePrograms,
             Self::PluginState(_) => ExpectedResponse::PluginState,
-            Self::DeviceProgramChanged(_) => ExpectedResponse::DeviceProgramChanged,
         }
     }
 }
@@ -117,11 +114,7 @@ pub(crate) enum SidecarEvent {
     AudioMeters(WireAudioMeters),
     TransportStatus(WireTransportStatus),
     RecordingComplete(WireRecordingComplete),
-    PluginStateChanged(WirePluginStateChanged),
-    PluginStateFinal(WirePluginStateChanged),
-    PluginParameterChanged(WirePluginParameterChanged),
-    RigPluginStateChanged(WireRigPluginStateChanged),
-    RigPluginStateFinal(WireRigPluginStateFinal),
+    PluginStateObserved(WirePluginStateObserved),
     /// A failure that is not tied to a request, such as a lost device.
     Fault(SidecarError),
 }
@@ -381,6 +374,9 @@ pub(crate) struct WirePluginState {
     #[serde(deserialize_with = "nullable")]
     #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) state_file_path: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<u32>")]
+    pub(crate) program_index: Option<u32>,
     pub(crate) bypassed: bool,
 }
 
@@ -457,45 +453,41 @@ pub(crate) struct WireDevicePrograms {
     pub(crate) programs: Vec<WireDeviceProgram>,
 }
 
+/// Scope of one plugin state observed from a native editor or program change.
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
+#[serde(
+    tag = "scope",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum WirePluginObservationTarget {
+    Timeline {
+        project_id: String,
+        owner: riffra_core::EffectOwner,
+        device_id: DeviceId,
+    },
+    Rig {
+        rig_id: String,
+        device_id: DeviceId,
+    },
+}
+
+/// Single backflow report of plugin state changed outside a Rust commit.
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct WirePluginStateChanged {
-    pub(crate) project_id: String,
-    pub(crate) owner: riffra_core::EffectOwner,
-    pub(crate) device_id: DeviceId,
+pub(crate) struct WirePluginStateObserved {
+    pub(crate) target: WirePluginObservationTarget,
+    /// Graph revision the native engine applied when the observation occurred.
+    pub(crate) projection_revision: u64,
+    /// Monotonic edit token incremented by the native rack, never zero.
+    pub(crate) edit_token: u64,
     pub(crate) state: WirePluginState,
-    pub(crate) arrangement_revision: u64,
-    #[serde(default)]
+    /// True for the settled snapshot after an editor closed or a program change.
+    pub(crate) is_final: bool,
+    #[serde(deserialize_with = "nullable")]
+    #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
     pub(crate) source_plugin_path: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct WireRigPluginStateChanged {
-    pub(crate) rig_id: String,
-    pub(crate) device_id: DeviceId,
-    pub(crate) state: WirePluginState,
-    pub(crate) revision: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct WireRigPluginStateFinal {
-    pub(crate) rig_id: String,
-    pub(crate) device_id: DeviceId,
-    pub(crate) state: WirePluginState,
-    pub(crate) revision: u64,
-    pub(crate) source_plugin_path: String,
-}
-
-#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct WirePluginParameterChanged {
-    pub(crate) project_id: String,
-    pub(crate) owner: riffra_core::EffectOwner,
-    pub(crate) device_id: DeviceId,
-    pub(crate) parameter_index: u32,
-    pub(crate) value: f32,
 }
 
 /// The one line written by `riffra-engine --render`.

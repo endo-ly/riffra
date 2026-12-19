@@ -1,8 +1,11 @@
 use super::error::{NativeAudioError, NativeAudioResult};
 use super::recovery::AudioDeviceReopenOutcome;
-use super::wire::{SidecarCommand, SidecarResponse, TakeComparisonVariant};
+use super::wire::{
+    EphemeralCommand, LifecycleCommand, ProjectionCommand, QueryCommand, SidecarCommand,
+    SidecarResponse, TakeComparisonVariant,
+};
 use super::{AUDIO_DEVICE_COMMAND_TIMEOUT, AudioSupervisor, COMMAND_ACK_TIMEOUT};
-use crate::execution::{GraphPluginState, RigProjection, TimelineSnapshot};
+use crate::execution::{RigProjection, TimelineSnapshot};
 use crate::model::RuntimePluginState;
 use riffra_api::output::InstrumentPreviewDefinition;
 use riffra_api::output::RuntimeLoadStep;
@@ -14,7 +17,6 @@ use riffra_api::params::AudioDriverConfig;
 use riffra_core::{AudioTakeVariant, DeviceId, TrackId};
 use serde_json::Value;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 const TRACK_DEVICE_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -22,9 +24,6 @@ const TRACK_DEVICE_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const PLUGIN_AUDITION_TIMEOUT: Duration = Duration::from_secs(45);
 /// The sidecar loads every rig effect before it answers.
 const RIG_TIMEOUT: Duration = Duration::from_secs(45);
-/// The sidecar's queue budget plus its watchdog for a plugin restoring its state; sample-based
-/// instruments load their sounds before returning.
-const PLUGIN_STATE_SET_TIMEOUT: Duration = Duration::from_secs(130);
 
 /// Programs exposed by a Track Device plugin.
 #[derive(Clone, Debug)]
@@ -85,40 +84,6 @@ fn validate_midi_bytes(bytes: &[u8]) -> NativeAudioResult<()> {
     Ok(())
 }
 
-fn contract_plugin_state(
-    data_root: Option<&Path>,
-    state: RuntimePluginState,
-) -> NativeAudioResult<GraphPluginState> {
-    let state_file_path = match state
-        .state_data
-        .as_deref()
-        .filter(|value| !value.is_empty())
-    {
-        Some(encoded) => {
-            let data_root = data_root.ok_or_else(|| {
-                NativeAudioError::native_rejected("The runtime state directory is unavailable.")
-            })?;
-            let encoded: Arc<str> = Arc::from(encoded);
-            let path = riffra_host::runtime_state::materialize_plugin_state(data_root, &encoded)
-                .map_err(|error| {
-                    NativeAudioError::structured(
-                        "runtimeState",
-                        format!("plugin state file could not be written: {error}"),
-                        "runtime.pluginState",
-                        None,
-                    )
-                })?;
-            Some(path.to_string_lossy().into_owned())
-        }
-        None => None,
-    };
-    Ok(GraphPluginState {
-        state_file_path,
-        parameter_values: state.parameter_values,
-        bypassed: state.bypassed,
-    })
-}
-
 fn unexpected(response: &SidecarResponse) -> NativeAudioError {
     NativeAudioError::protocol(format!(
         "unexpected response {:?} was accepted by the command bus",
@@ -174,8 +139,7 @@ impl AudioSupervisor {
         command: SidecarCommand,
     ) -> NativeAudioResult<RuntimePluginState> {
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
-            SidecarResponse::PluginState(response)
-            | SidecarResponse::DeviceProgramChanged(response) => {
+            SidecarResponse::PluginState(response) => {
                 super::protocol::decode_wire_plugin_state(response.state)
             }
             response => Err(unexpected(&response)),
@@ -183,7 +147,11 @@ impl AudioSupervisor {
     }
 
     pub fn refresh_status(&self) -> NativeAudioResult<AudioStatus> {
-        self.request_status(SidecarCommand::Status, "", COMMAND_ACK_TIMEOUT)
+        self.request_status(
+            SidecarCommand::Query(QueryCommand::Status),
+            "",
+            COMMAND_ACK_TIMEOUT,
+        )
     }
 
     pub(crate) fn prepare_timeline_snapshot(
@@ -192,9 +160,9 @@ impl AudioSupervisor {
         progress: &dyn Fn(RuntimeLoadStep),
     ) -> NativeAudioResult<()> {
         match self.request_load(
-            SidecarCommand::PrepareTimelineSnapshot {
+            SidecarCommand::Projection(ProjectionCommand::PrepareTimelineSnapshot {
                 snapshot: Box::new(snapshot.clone()),
-            },
+            }),
             progress,
         )? {
             SidecarResponse::TimelineAck {} => Ok(()),
@@ -204,23 +172,23 @@ impl AudioSupervisor {
 
     pub fn commit_timeline_snapshot(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_ack(
-            SidecarCommand::CommitTimelineSnapshot,
+            SidecarCommand::Projection(ProjectionCommand::CommitTimelineSnapshot),
             timeout.min(COMMAND_ACK_TIMEOUT),
         )
     }
 
     pub fn discard_timeline_snapshot(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_ack(
-            SidecarCommand::DiscardTimelineSnapshot,
+            SidecarCommand::Projection(ProjectionCommand::DiscardTimelineSnapshot),
             timeout.min(COMMAND_ACK_TIMEOUT),
         )
     }
 
     pub fn wait_for_timeline_idle(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_ack(
-            SidecarCommand::WaitForTimelineIdle {
+            SidecarCommand::Projection(ProjectionCommand::WaitForTimelineIdle {
                 timeout_ms: timeout.as_millis().min(u128::from(u64::MAX)) as u64,
-            },
+            }),
             timeout,
         )
     }
@@ -230,99 +198,61 @@ impl AudioSupervisor {
     /// running Graph load, whose result shutdown discards.
     pub fn close_editor_before_shutdown(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_during_shutdown(
-            SidecarCommand::ClosePluginEditor {
+            SidecarCommand::Ephemeral(EphemeralCommand::ClosePluginEditor {
                 timeout_ms: timeout.as_millis().min(u128::from(u64::MAX)) as u64,
-            },
+            }),
             timeout,
         )
         .map(drop)
     }
 
     pub fn close_rig_before_shutdown(&self) -> NativeAudioResult<()> {
-        self.request_during_shutdown(SidecarCommand::CloseRig, Duration::from_secs(10))
-            .map(drop)
+        self.request_during_shutdown(
+            SidecarCommand::Projection(ProjectionCommand::CloseRig),
+            Duration::from_secs(10),
+        )
+        .map(drop)
     }
 
     pub fn close_editor_before_project_switch(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_ack(
-            SidecarCommand::ClosePluginEditor {
+            SidecarCommand::Ephemeral(EphemeralCommand::ClosePluginEditor {
                 timeout_ms: timeout.as_millis().min(u128::from(u64::MAX)) as u64,
-            },
+            }),
             timeout,
         )
     }
 
     pub fn stop_timeline_before_shutdown(&self) -> NativeAudioResult<()> {
-        self.request_during_shutdown(SidecarCommand::StopTimeline, COMMAND_ACK_TIMEOUT)
-            .map(drop)
+        self.request_during_shutdown(
+            SidecarCommand::Ephemeral(EphemeralCommand::StopTimeline),
+            COMMAND_ACK_TIMEOUT,
+        )
+        .map(drop)
     }
 
     pub fn play_timeline(&self) -> NativeAudioResult<()> {
-        self.request_transport(SidecarCommand::PlayTimeline)
+        self.request_transport(SidecarCommand::Ephemeral(EphemeralCommand::PlayTimeline))
     }
 
     pub fn pause_timeline(&self) -> NativeAudioResult<()> {
-        self.request_transport(SidecarCommand::PauseTimeline)
+        self.request_transport(SidecarCommand::Ephemeral(EphemeralCommand::PauseTimeline))
     }
 
     pub fn set_transport_starting(&self) -> NativeAudioResult<()> {
-        self.request_transport(SidecarCommand::SetTransportStarting)
+        self.request_transport(SidecarCommand::Ephemeral(
+            EphemeralCommand::SetTransportStarting,
+        ))
     }
 
     pub fn stop_timeline(&self) -> NativeAudioResult<()> {
-        self.request_transport(SidecarCommand::StopTimeline)
+        self.request_transport(SidecarCommand::Ephemeral(EphemeralCommand::StopTimeline))
     }
 
     pub fn seek_timeline(&self, tick: u64) -> NativeAudioResult<()> {
-        self.request_transport(SidecarCommand::SeekTimeline { tick })
-    }
-
-    pub fn set_device_bypassed(
-        &self,
-        owner: &riffra_core::EffectOwner,
-        device_id: &DeviceId,
-        bypassed: bool,
-    ) -> NativeAudioResult<()> {
-        self.request_ack(
-            SidecarCommand::SetDeviceBypassed {
-                owner: owner.clone(),
-                device_id: device_id.clone(),
-                bypassed,
-            },
-            COMMAND_ACK_TIMEOUT,
-        )
-    }
-
-    pub fn set_device_parameter(
-        &self,
-        owner: &riffra_core::EffectOwner,
-        device_id: &DeviceId,
-        parameter_index: u32,
-        value: Option<f32>,
-        display: Option<String>,
-        nearest: bool,
-    ) -> NativeAudioResult<()> {
-        if nearest && display.is_none() {
-            return Err(NativeAudioError::native_rejected(
-                "nearest requires numeric display text",
-            ));
-        }
-        if value.is_some() == display.is_some() || value.is_some_and(|value| !value.is_finite()) {
-            return Err(NativeAudioError::native_rejected(
-                "select exactly one finite value or display text",
-            ));
-        }
-        self.request_ack(
-            SidecarCommand::SetDeviceParameter {
-                owner: owner.clone(),
-                device_id: device_id.clone(),
-                parameter_index,
-                value: value.map(|value| value.clamp(0.0, 1.0)),
-                display,
-                nearest,
-            },
-            TRACK_DEVICE_COMMAND_TIMEOUT,
-        )
+        self.request_transport(SidecarCommand::Ephemeral(EphemeralCommand::SeekTimeline {
+            tick,
+        }))
     }
 
     pub fn inspect_device(
@@ -330,10 +260,10 @@ impl AudioSupervisor {
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
     ) -> NativeAudioResult<DeviceInspection> {
-        let command = SidecarCommand::GetDeviceStatus {
+        let command = SidecarCommand::Query(QueryCommand::GetDeviceStatus {
             owner: owner.clone(),
             device_id: device_id.clone(),
-        };
+        });
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DeviceStatus(status) => Ok(DeviceInspection {
                 id: device_id.clone(),
@@ -367,12 +297,12 @@ impl AudioSupervisor {
         parameter_id: &str,
         display: &str,
     ) -> NativeAudioResult<f64> {
-        let command = SidecarCommand::GetDeviceParameterValueForText {
+        let command = SidecarCommand::Query(QueryCommand::GetDeviceParameterValueForText {
             owner: owner.clone(),
             device_id: device_id.clone(),
             parameter_id: parameter_id.into(),
             display: display.into(),
-        };
+        });
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DeviceParameters(status) if status.parameters.len() == 1 => {
                 Ok(f64::from(status.parameters[0].value))
@@ -388,11 +318,11 @@ impl AudioSupervisor {
         preview_token: u64,
     ) -> NativeAudioResult<()> {
         match self.request(
-            SidecarCommand::PreviewAutomationValue {
+            SidecarCommand::Ephemeral(EphemeralCommand::PreviewAutomationValue {
                 target: target.clone(),
                 value,
                 preview_token,
-            },
+            }),
             COMMAND_ACK_TIMEOUT,
         )? {
             SidecarResponse::MixAck {} => Ok(()),
@@ -408,12 +338,12 @@ impl AudioSupervisor {
         value: f32,
     ) -> NativeAudioResult<String> {
         match self.request(
-            SidecarCommand::GetDeviceParameterDisplayValue {
+            SidecarCommand::Query(QueryCommand::GetDeviceParameterDisplayValue {
                 owner: owner.clone(),
                 device_id: device_id.clone(),
                 parameter_index,
                 value,
-            },
+            }),
             TRACK_DEVICE_COMMAND_TIMEOUT,
         )? {
             SidecarResponse::DeviceParameters(status) if status.parameters.len() == 1 => {
@@ -428,10 +358,10 @@ impl AudioSupervisor {
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
     ) -> NativeAudioResult<Vec<DeviceParameterInfo>> {
-        let command = SidecarCommand::GetDeviceParameters {
+        let command = SidecarCommand::Query(QueryCommand::GetDeviceParameters {
             owner: owner.clone(),
             device_id: device_id.clone(),
-        };
+        });
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DeviceParameters(status) => Ok(status
                 .parameters
@@ -470,27 +400,10 @@ impl AudioSupervisor {
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
     ) -> NativeAudioResult<RuntimePluginState> {
-        self.request_plugin_state(SidecarCommand::GetPluginState {
+        self.request_plugin_state(SidecarCommand::Query(QueryCommand::GetPluginState {
             owner: owner.clone(),
             device_id: device_id.clone(),
-        })
-    }
-
-    pub fn set_plugin_state(
-        &self,
-        owner: &riffra_core::EffectOwner,
-        device_id: &DeviceId,
-        state: RuntimePluginState,
-    ) -> NativeAudioResult<()> {
-        let state = contract_plugin_state(self.data_root.as_deref(), state)?;
-        self.request_ack(
-            SidecarCommand::SetPluginState {
-                owner: owner.clone(),
-                device_id: device_id.clone(),
-                state,
-            },
-            PLUGIN_STATE_SET_TIMEOUT,
-        )
+        }))
     }
 
     pub fn list_plugin_programs(
@@ -498,10 +411,10 @@ impl AudioSupervisor {
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
     ) -> NativeAudioResult<PluginPrograms> {
-        let command = SidecarCommand::GetDevicePrograms {
+        let command = SidecarCommand::Query(QueryCommand::GetDevicePrograms {
             owner: owner.clone(),
             device_id: device_id.clone(),
-        };
+        });
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DevicePrograms(programs) => Ok(PluginPrograms {
                 current_index: programs.current_index,
@@ -518,20 +431,6 @@ impl AudioSupervisor {
         }
     }
 
-    /// Selects a plugin program and returns the resulting plugin state.
-    pub fn set_plugin_program(
-        &self,
-        owner: &riffra_core::EffectOwner,
-        device_id: &DeviceId,
-        program_index: u32,
-    ) -> NativeAudioResult<RuntimePluginState> {
-        self.request_plugin_state(SidecarCommand::SetDeviceProgram {
-            owner: owner.clone(),
-            device_id: device_id.clone(),
-            program_index,
-        })
-    }
-
     pub fn open_plugin_editor(
         &self,
         project_id: &str,
@@ -540,12 +439,12 @@ impl AudioSupervisor {
         window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     ) -> NativeAudioResult<()> {
         self.request_ack(
-            SidecarCommand::OpenPluginEditor {
+            SidecarCommand::Ephemeral(EphemeralCommand::OpenPluginEditor {
                 project_id: project_id.into(),
                 owner: owner.clone(),
                 device_id: device_id.clone(),
                 window_anchor,
-            },
+            }),
             TRACK_DEVICE_COMMAND_TIMEOUT,
         )
     }
@@ -561,10 +460,10 @@ impl AudioSupervisor {
             ));
         }
         self.request_status(
-            SidecarCommand::StartArrangeRecording {
+            SidecarCommand::Ephemeral(EphemeralCommand::StartArrangeRecording {
                 directory: directory.to_string_lossy().into_owned(),
                 count_in_beats,
-            },
+            }),
             "Arrange recording scheduled on the Native Audio Clock.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -572,7 +471,7 @@ impl AudioSupervisor {
 
     pub fn stop_arrange_recording(&self) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::StopArrangeRecording,
+            SidecarCommand::Ephemeral(EphemeralCommand::StopArrangeRecording),
             "Arrange recording stop accepted on the Native Audio Clock.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -580,9 +479,9 @@ impl AudioSupervisor {
 
     pub fn preview_master_gain_db(&self, gain_db: f64) -> NativeAudioResult<()> {
         self.request_ack(
-            SidecarCommand::PreviewMasterGainDb {
+            SidecarCommand::Ephemeral(EphemeralCommand::PreviewMasterGainDb {
                 gain_db: gain_db.clamp(-90.0, 0.0),
-            },
+            }),
             COMMAND_ACK_TIMEOUT,
         )
     }
@@ -602,16 +501,40 @@ impl AudioSupervisor {
             ));
         }
         match self.request(
-            SidecarCommand::SetInternalEffectPreviewParams {
+            SidecarCommand::Ephemeral(EphemeralCommand::SetInternalEffectPreviewParams {
                 owner: owner.clone(),
                 device_id: device_id.clone(),
                 parameter_values,
-            },
+            }),
             TRACK_DEVICE_COMMAND_TIMEOUT,
         )? {
             SidecarResponse::DeviceAck {} => Ok(()),
             response => Err(unexpected(&response)),
         }
+    }
+
+    /// Sends a transient parameter value to the active plugin instance.
+    pub fn preview_device_parameter(
+        &self,
+        owner: &riffra_core::EffectOwner,
+        device_id: &DeviceId,
+        parameter_index: u32,
+        value: f32,
+    ) -> NativeAudioResult<()> {
+        if !value.is_finite() {
+            return Err(NativeAudioError::native_rejected(
+                "Plugin parameter value must be finite.",
+            ));
+        }
+        self.request_ack(
+            SidecarCommand::Ephemeral(EphemeralCommand::PreviewDeviceParameter {
+                owner: owner.clone(),
+                device_id: device_id.clone(),
+                parameter_index,
+                value: value.clamp(0.0, 1.0),
+            }),
+            TRACK_DEVICE_COMMAND_TIMEOUT,
+        )
     }
 
     /// Applies a transient Track mix change to the active Native graph.
@@ -637,11 +560,11 @@ impl AudioSupervisor {
             ));
         }
         self.request_ack(
-            SidecarCommand::SetChannelMix {
+            SidecarCommand::Ephemeral(EphemeralCommand::PreviewChannelMix {
                 owner: owner.clone(),
                 gain_db: gain_db.map(|value| value.clamp(-90.0, 24.0)),
                 pan: pan.map(|value| value.clamp(-1.0, 1.0)),
-            },
+            }),
             COMMAND_ACK_TIMEOUT,
         )
     }
@@ -653,10 +576,10 @@ impl AudioSupervisor {
             ));
         }
         self.request_ack(
-            SidecarCommand::SetSendLevel {
+            SidecarCommand::Ephemeral(EphemeralCommand::PreviewSendLevel {
                 send_id: send_id.into(),
                 level_db: level_db.clamp(-90.0, 24.0),
-            },
+            }),
             COMMAND_ACK_TIMEOUT,
         )
     }
@@ -670,13 +593,13 @@ impl AudioSupervisor {
         gain: f32,
     ) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::PreviewSample {
+            SidecarCommand::Ephemeral(EphemeralCommand::PreviewSample {
                 path: path.to_string_lossy().into_owned(),
                 start_ms,
                 end_ms,
                 gain: gain.clamp(0.0, 2.0),
                 looped,
-            },
+            }),
             "Sample preview queued through the safety limiter; output remains muted until unmuted.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -689,11 +612,11 @@ impl AudioSupervisor {
         preview: &InstrumentPreviewDefinition,
     ) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::PreviewInstrument {
+            SidecarCommand::Ephemeral(EphemeralCommand::PreviewInstrument {
                 definition_json: definition_json.into(),
                 definition_base_dir: definition_base_dir.to_string_lossy().into_owned(),
                 preview: preview.clone(),
-            },
+            }),
             "Instrument preview started through the realtime runtime.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -712,10 +635,10 @@ impl AudioSupervisor {
         window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     ) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::OpenPluginAudition {
+            SidecarCommand::Ephemeral(EphemeralCommand::OpenPluginAudition {
                 path: path.to_string_lossy().into_owned(),
                 window_anchor,
-            },
+            }),
             "",
             PLUGIN_AUDITION_TIMEOUT,
         )
@@ -728,9 +651,9 @@ impl AudioSupervisor {
     /// Returns an error when the sidecar cannot prepare the projection.
     pub fn open_rig(&self, projection: &RigProjection) -> NativeAudioResult<()> {
         self.request_ack(
-            SidecarCommand::OpenRig {
+            SidecarCommand::Projection(ProjectionCommand::OpenRig {
                 projection: projection.clone(),
-            },
+            }),
             RIG_TIMEOUT,
         )
     }
@@ -741,7 +664,10 @@ impl AudioSupervisor {
     ///
     /// Returns an error when the sidecar does not acknowledge the stop.
     pub fn close_rig(&self) -> NativeAudioResult<()> {
-        self.request_ack(SidecarCommand::CloseRig, TRACK_DEVICE_COMMAND_TIMEOUT)
+        self.request_ack(
+            SidecarCommand::Projection(ProjectionCommand::CloseRig),
+            TRACK_DEVICE_COMMAND_TIMEOUT,
+        )
     }
 
     /// Captures the closing state of the playing rig's editor.
@@ -751,9 +677,9 @@ impl AudioSupervisor {
     /// Returns an error when the sidecar cannot capture the closing state.
     pub fn close_rig_editor(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_ack(
-            SidecarCommand::CloseRigEditor {
+            SidecarCommand::Ephemeral(EphemeralCommand::CloseRigEditor {
                 timeout_ms: timeout.as_millis().min(u128::from(u64::MAX)) as u64,
-            },
+            }),
             timeout,
         )
     }
@@ -769,17 +695,17 @@ impl AudioSupervisor {
         window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     ) -> NativeAudioResult<()> {
         self.request_ack(
-            SidecarCommand::OpenRigEditor {
+            SidecarCommand::Ephemeral(EphemeralCommand::OpenRigEditor {
                 device_id: device_id.clone(),
                 window_anchor,
-            },
+            }),
             TRACK_DEVICE_COMMAND_TIMEOUT,
         )
     }
 
     pub fn stop_preview(&self) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::StopPreview,
+            SidecarCommand::Ephemeral(EphemeralCommand::StopPreview),
             "Sample preview stopped; the source file remains unchanged.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -787,7 +713,7 @@ impl AudioSupervisor {
 
     pub fn stop_instrument_preview(&self) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::StopInstrumentPreview,
+            SidecarCommand::Ephemeral(EphemeralCommand::StopInstrumentPreview),
             "Instrument preview stopped; other previews remain active.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -803,14 +729,14 @@ impl AudioSupervisor {
         processed_end_frame: u64,
     ) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::StartTakeComparison {
+            SidecarCommand::Ephemeral(EphemeralCommand::StartTakeComparison {
                 raw_path: raw_path.to_string_lossy().into_owned(),
                 processed_path: processed_path.to_string_lossy().into_owned(),
                 raw_start_frame,
                 raw_end_frame,
                 processed_start_frame,
                 processed_end_frame,
-            },
+            }),
             "Take comparison started with one synchronized audition voice.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -821,12 +747,12 @@ impl AudioSupervisor {
         variant: AudioTakeVariant,
     ) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::SwitchTakeComparisonVariant {
+            SidecarCommand::Ephemeral(EphemeralCommand::SwitchTakeComparisonVariant {
                 variant: match variant {
                     AudioTakeVariant::Raw => TakeComparisonVariant::Raw,
                     AudioTakeVariant::Processed => TakeComparisonVariant::Processed,
                 },
-            },
+            }),
             "Take comparison variant switched without moving its audition cursor.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -834,7 +760,7 @@ impl AudioSupervisor {
 
     pub fn stop_take_comparison(&self) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::StopTakeComparison,
+            SidecarCommand::Ephemeral(EphemeralCommand::StopTakeComparison),
             "Take comparison stopped.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -842,7 +768,7 @@ impl AudioSupervisor {
 
     pub fn enable_midi_listening(&self) -> NativeAudioResult<AudioStatus> {
         let status = self.request_status(
-            SidecarCommand::EnableMidiListening,
+            SidecarCommand::Ephemeral(EphemeralCommand::EnableMidiListening),
             "MIDI listening enabled; all detected inputs are routed to instruments.",
             COMMAND_ACK_TIMEOUT,
         )?;
@@ -858,7 +784,7 @@ impl AudioSupervisor {
 
     pub fn disable_midi_listening(&self) -> NativeAudioResult<AudioStatus> {
         let status = self.request_status(
-            SidecarCommand::DisableMidiListening,
+            SidecarCommand::Ephemeral(EphemeralCommand::DisableMidiListening),
             "MIDI listening disabled; no external MIDI device is being consumed.",
             COMMAND_ACK_TIMEOUT,
         )?;
@@ -880,10 +806,10 @@ impl AudioSupervisor {
         }
         validate_midi_bytes(bytes)?;
         self.request_ack(
-            SidecarCommand::SendTrackMidi {
+            SidecarCommand::Ephemeral(EphemeralCommand::SendTrackMidi {
                 track_id: track_id.clone(),
                 bytes: bytes.to_vec(),
-            },
+            }),
             COMMAND_ACK_TIMEOUT,
         )
     }
@@ -895,9 +821,9 @@ impl AudioSupervisor {
             ));
         }
         self.request_status(
-            SidecarCommand::SetLiveMidiTarget {
+            SidecarCommand::Ephemeral(EphemeralCommand::SetLiveMidiTarget {
                 track_id: track_id.cloned(),
-            },
+            }),
             "Live MIDI target updated.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -911,9 +837,9 @@ impl AudioSupervisor {
             ));
         }
         self.request_ack(
-            SidecarCommand::PanicTrackMidi {
+            SidecarCommand::Ephemeral(EphemeralCommand::PanicTrackMidi {
                 track_id: track_id.clone(),
-            },
+            }),
             COMMAND_ACK_TIMEOUT,
         )
     }
@@ -922,7 +848,7 @@ impl AudioSupervisor {
         self.reset_sidecar_restart_breaker();
         let expected_generation = self.sidecar_generation();
         match self.request_status(
-            SidecarCommand::RecoverAudioDevice,
+            SidecarCommand::Lifecycle(LifecycleCommand::RecoverAudioDevice),
             "Audio device recovery requested; output remains muted until the device is ready.",
             AUDIO_DEVICE_COMMAND_TIMEOUT,
         ) {
@@ -945,14 +871,14 @@ impl AudioSupervisor {
         &self,
         config: &AudioDriverConfig,
     ) -> NativeAudioResult<AudioDeviceReopenOutcome> {
-        let command = SidecarCommand::SetAudioDriver {
+        let command = SidecarCommand::Lifecycle(LifecycleCommand::SetAudioDriver {
             driver: config.driver.clone(),
             input_device: config.input_device.clone(),
             input_channel: config.input_channel,
             output_device: config.output_device.clone(),
             sample_rate: config.sample_rate,
             buffer_size: config.buffer_size,
-        };
+        });
         let expected_generation = self.sidecar_generation();
         match self.request_status(
             command,
@@ -978,7 +904,7 @@ impl AudioSupervisor {
     /// for future sidecar recovery.
     pub fn set_emergency_mute_from_user(&self, muted: bool) -> NativeAudioResult<AudioStatus> {
         let status = self.request_status(
-            SidecarCommand::SetEmergencyMute { muted },
+            SidecarCommand::Lifecycle(LifecycleCommand::SetEmergencyMute { muted }),
             if muted {
                 "User mute is engaged; saved and recorded data is unaffected."
             } else {
@@ -1000,7 +926,7 @@ impl AudioSupervisor {
     /// preserving every other mute owner.
     pub fn reset_feedback_protection(&self) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::SetFeedbackProtection { active: false },
+            SidecarCommand::Lifecycle(LifecycleCommand::SetFeedbackProtection { active: false }),
             "Feedback protection was released through the safety control.",
             COMMAND_ACK_TIMEOUT,
         )
@@ -1008,7 +934,7 @@ impl AudioSupervisor {
 
     pub fn set_engine_transition_mute(&self, active: bool) -> NativeAudioResult<AudioStatus> {
         self.request_status(
-            SidecarCommand::SetEngineTransitionMute { active },
+            SidecarCommand::Lifecycle(LifecycleCommand::SetEngineTransitionMute { active }),
             if active {
                 "Audio engine transition started; output is muted until the graph is active."
             } else {

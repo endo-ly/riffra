@@ -490,7 +490,9 @@ fn plugin_state(
     Ok(Some(GraphPluginState {
         state_file_path,
         parameter_values: plugin.parameter_values.clone(),
+        program_index: plugin.program_index,
         bypassed: false,
+        acknowledged_edit_token: None,
     }))
 }
 
@@ -968,6 +970,7 @@ mod tests {
         let mut track = Track::audio("track:audio".try_into().unwrap(), "Audio".into());
         let mut device = plugin_device("device:fx", "FX", &plugin_path.to_string_lossy(), false);
         device.as_vst3_mut().unwrap().state_data = Some("c3RhdGU=".into());
+        device.as_vst3_mut().unwrap().program_index = Some(2);
         track.effects.push(device);
         session.arrangement.tracks.push(track);
         let resources = ResolvedResources::for_projection(
@@ -997,6 +1000,8 @@ mod tests {
                     .into_owned()
             )
         );
+        assert_eq!(state.program_index, Some(2));
+        assert_eq!(state.acknowledged_edit_token, None);
         assert_eq!(std::fs::read(state_file_path).unwrap(), b"state");
         let GraphEffectDevice::Vst3 {
             state: repeated_state,

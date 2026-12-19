@@ -1,11 +1,14 @@
 {
   "requestId": 1,
   "command": {
-    "type": "previewSample",
-    "path": "samples/kick.wav",
-    "startMs": 0,
-    "endMs": 500,
-    "gain": 1.0,
-    "loop": false
+    "lane": "ephemeral",
+    "payload": {
+      "type": "previewSample",
+      "path": "samples/kick.wav",
+      "startMs": 0,
+      "endMs": 500,
+      "gain": 1.0,
+      "loop": false
+    }
   }
 }

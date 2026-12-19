@@ -1,11 +1,14 @@
 {
   "requestId": 1,
   "command": {
-    "type": "getDevicePrograms",
-    "owner": {
-      "kind": "track",
-      "id": "track-1"
-    },
-    "deviceId": "device-1"
+    "lane": "query",
+    "payload": {
+      "type": "getDevicePrograms",
+      "owner": {
+        "kind": "track",
+        "id": "track-1"
+      },
+      "deviceId": "device-1"
+    }
   }
 }

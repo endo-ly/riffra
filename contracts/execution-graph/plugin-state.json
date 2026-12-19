@@ -4,5 +4,7 @@
     0.25,
     0.75
   ],
-  "bypassed": true
+  "programIndex": null,
+  "bypassed": true,
+  "acknowledgedEditToken": null
 }

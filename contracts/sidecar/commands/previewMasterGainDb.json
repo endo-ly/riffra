@@ -1,7 +1,10 @@
 {
   "requestId": 1,
   "command": {
-    "type": "previewMasterGainDb",
-    "gainDb": -6.0
+    "lane": "ephemeral",
+    "payload": {
+      "type": "previewMasterGainDb",
+      "gainDb": -6.0
+    }
   }
 }

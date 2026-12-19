@@ -1,50 +1,53 @@
 {
   "requestId": 1,
   "command": {
-    "type": "prepareTimelineSnapshot",
-    "snapshot": {
-      "projectId": "project-1",
-      "revision": 3,
-      "graph": {
-        "mixdown": {
-          "musicalEndTick": 0,
-          "tailSeconds": 0.0,
-          "fadeOutSeconds": 0.0,
-          "pluginWarmUpSeconds": 0.0
-        },
-        "timebase": {
-          "ppq": 960,
-          "tempoChanges": [
-            {
-              "tick": 0,
-              "bpm": 120.0
-            }
-          ],
-          "timeSignatureChanges": [
-            {
-              "tick": 0,
-              "numerator": 4,
-              "denominator": 4
-            }
-          ]
-        },
-        "loopRange": {
-          "enabled": false,
-          "startTick": 0,
-          "endTick": 0
-        },
-        "punchRange": null,
-        "metronomeEnabled": false,
-        "metronomeSound": "beep",
-        "masterGainDb": 0.0,
-        "tracks": [],
-        "mixer": {
-          "masterEffects": [],
-          "buses": [],
-          "sends": [],
-          "sidechainSends": []
-        },
-        "automation": []
+    "lane": "projection",
+    "payload": {
+      "type": "prepareTimelineSnapshot",
+      "snapshot": {
+        "projectId": "project-1",
+        "revision": 3,
+        "graph": {
+          "mixdown": {
+            "musicalEndTick": 0,
+            "tailSeconds": 0.0,
+            "fadeOutSeconds": 0.0,
+            "pluginWarmUpSeconds": 0.0
+          },
+          "timebase": {
+            "ppq": 960,
+            "tempoChanges": [
+              {
+                "tick": 0,
+                "bpm": 120.0
+              }
+            ],
+            "timeSignatureChanges": [
+              {
+                "tick": 0,
+                "numerator": 4,
+                "denominator": 4
+              }
+            ]
+          },
+          "loopRange": {
+            "enabled": false,
+            "startTick": 0,
+            "endTick": 0
+          },
+          "punchRange": null,
+          "metronomeEnabled": false,
+          "metronomeSound": "beep",
+          "masterGainDb": 0.0,
+          "tracks": [],
+          "mixer": {
+            "masterEffects": [],
+            "buses": [],
+            "sends": [],
+            "sidechainSends": []
+          },
+          "automation": []
+        }
       }
     }
   }
