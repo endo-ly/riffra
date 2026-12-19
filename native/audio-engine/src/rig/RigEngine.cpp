@@ -45,8 +45,7 @@ bool RigEngine::projectionReusesDevice(const juce::String& deviceId,
             existing->pluginIdentifier != plugin->pluginIdentifier)
             return false;
         const auto* rack = owned->chain->findDevice(deviceId);
-        return rack != nullptr &&
-               classifyPluginReuse(*rack, plugin->state) != PluginReuseBranch::rebuild;
+        return rack != nullptr && classifyPluginReuse(*rack, plugin->state).has_value();
     }
     const auto* native = std::get_if<NativeEffectSpec>(&*next);
     const auto* existing = std::get_if<NativeEffectSpec>(&*previous);

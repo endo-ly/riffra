@@ -747,9 +747,6 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
     // once published. The instrument block is shared independently, so dropping
     // or restoring it never rebuilds the effect chain.
     std::vector<bool> reuseInstrument(prepared->tracks.size(), false);
-    std::vector<std::shared_ptr<LivePluginRack>> reusedInstrumentRacks(prepared->tracks.size());
-    std::vector<PluginReuseBranch> reusedInstrumentBranches(prepared->tracks.size(),
-                                                            PluginReuseBranch::rebuild);
     std::vector<std::optional<std::uint32_t>> previousInstrumentProgram(prepared->tracks.size());
     std::vector<std::shared_ptr<PluginChain>> previousEffectChains(prepared->tracks.size());
     engine.graphRegistry.access([&](ControlGraphRegistry::State& graphs) {
@@ -783,10 +780,9 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
             if (existingRack == nullptr) continue;
             previousInstrumentProgram[index] = existingRack->persistedProgramIndex();
             const auto branch = classifyPluginReuse(*existingRack, vst3->state);
-            if (branch == PluginReuseBranch::rebuild) continue;
+            if (!branch.has_value()) continue;
             reuseInstrument[index] = true;
-            track.pendingInstrumentReuse = branch;
-            track.pendingInstrumentState = vst3->state;
+            track.pendingInstrumentReuse = PendingPluginReuse{*branch, vst3->state};
             track.runtime->shareInstrumentWith(*existing->runtime);
         }
     });

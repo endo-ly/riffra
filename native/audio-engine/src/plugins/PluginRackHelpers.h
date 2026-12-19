@@ -143,15 +143,21 @@ struct CapturedPluginState final {
 /// Process-wide lock around JUCE VST3 module registry interactions.
 [[nodiscard]] juce::CriticalSection& vst3ModuleLock();
 
-/// Reuse branch of one projected plugin state against an existing live rack.
-enum class PluginReuseBranch { acknowledged, parameterUpdate, rebuild };
+/// How a projected plugin state is applied to an existing live rack.
+enum class PluginReuseBranch { acknowledged, parameterUpdate };
 
-[[nodiscard]] PluginReuseBranch classifyPluginReuse(const LivePluginRack& existing,
-                                                    const PluginStateSpec& state);
+/// Projection staged for an existing live rack until its graph is adopted.
+struct PendingPluginReuse final {
+    PluginReuseBranch branch;
+    PluginStateSpec state;
+};
 
-/// Applies a Branch 1 or Branch 2 projection to an existing live rack.
-void applyPluginReuse(LivePluginRack& existing, const PluginStateSpec& state,
-                      PluginReuseBranch branch);
+/// The reuse branch for `state`, or nothing when the rack must be rebuilt.
+[[nodiscard]] std::optional<PluginReuseBranch> classifyPluginReuse(const LivePluginRack& existing,
+                                                                   const PluginStateSpec& state);
+
+/// Applies a staged projection to the existing live rack it was classified against.
+void applyPluginReuse(LivePluginRack& existing, const PendingPluginReuse& reuse);
 
 /// Applies the Branch 3 projection to a freshly built rack.
 [[nodiscard]] bool applyBuildingPluginState(BuildingPluginRack& building,

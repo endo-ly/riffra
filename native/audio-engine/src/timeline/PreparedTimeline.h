@@ -75,8 +75,7 @@ struct PreparedTimeline final {
         /// Whether the prepared chain can update the committed chain's routing in place.
         bool reuseEffects = false;
         /// Branch 1/2 instrument projection applied atomically at commit.
-        PluginReuseBranch pendingInstrumentReuse = PluginReuseBranch::rebuild;
-        std::optional<PluginStateSpec> pendingInstrumentState;
+        std::optional<PendingPluginReuse> pendingInstrumentReuse;
     };
 
     /// Assigned by the registry when the graph is committed.

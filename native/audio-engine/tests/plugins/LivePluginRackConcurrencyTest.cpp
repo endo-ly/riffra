@@ -119,7 +119,7 @@ TEST(LivePluginRackConcurrencyTest,
                         fail("acknowledged token did not select the no-op reuse branch");
                         return;
                     }
-                    applyPluginReuse(*rack, state, PluginReuseBranch::acknowledged);
+                    applyPluginReuse(*rack, {PluginReuseBranch::acknowledged, state});
                     break;
                 }
                 case 1:
@@ -129,7 +129,7 @@ TEST(LivePluginRackConcurrencyTest,
                         fail("unchanged state file did not select the parameter reuse branch");
                         return;
                     }
-                    applyPluginReuse(*rack, state, PluginReuseBranch::parameterUpdate);
+                    applyPluginReuse(*rack, {PluginReuseBranch::parameterUpdate, state});
                     break;
                 default: {
                     const auto previousProgram = rack->persistedProgramIndex();
@@ -137,7 +137,7 @@ TEST(LivePluginRackConcurrencyTest,
                     state.parameterValues.clear();
                     state.programIndex =
                         previousProgram.has_value() && *previousProgram == 0u ? 1u : 0u;
-                    if (classifyPluginReuse(*rack, state) != PluginReuseBranch::rebuild) {
+                    if (classifyPluginReuse(*rack, state).has_value()) {
                         fail("changed program index did not select the rebuild branch");
                         return;
                     }

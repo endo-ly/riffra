@@ -132,8 +132,8 @@ private:
         std::shared_ptr<EffectRuntime> effect;
         juce::AudioBuffer<float> sidechainBuffer;
         PluginSidechainCapability sidechain;
-        PluginReuseBranch pendingBranch = PluginReuseBranch::rebuild;
-        std::optional<PluginStateSpec> pendingPluginState;
+        /// Projection applied to the reused plugin when the chain is adopted.
+        std::optional<PendingPluginReuse> pendingReuse;
     };
 
     void prepareBuffers(int blockSize) noexcept;

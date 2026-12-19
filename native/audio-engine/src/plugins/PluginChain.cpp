@@ -173,10 +173,8 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
             std::shared_ptr<Vst3EffectRuntime> runtime;
             auto existing = reusablePlugin(reuse, *plugin, sampleRate, blockSize);
             if (existing != nullptr) {
-                const auto branch = classifyPluginReuse(*existing, plugin->state);
-                if (branch != PluginReuseBranch::rebuild) {
-                    device.pendingBranch = branch;
-                    device.pendingPluginState = plugin->state;
+                if (const auto branch = classifyPluginReuse(*existing, plugin->state)) {
+                    device.pendingReuse = PendingPluginReuse{*branch, plugin->state};
                     runtime = std::make_shared<Vst3EffectRuntime>(std::move(existing), id);
                 }
             }
@@ -295,10 +293,9 @@ bool PluginChain::adopt(const std::vector<EffectDeviceSpec>& values) {
         const auto& spec = values[index];
         auto& device = devices[index];
         if (const auto* plugin = std::get_if<Vst3EffectSpec>(&spec)) {
-            if (device.pendingPluginState.has_value()) {
-                applyPluginReuse(*device.effect->vst3(), *device.pendingPluginState,
-                                 device.pendingBranch);
-                device.pendingPluginState.reset();
+            if (device.pendingReuse.has_value()) {
+                applyPluginReuse(*device.effect->vst3(), *device.pendingReuse);
+                device.pendingReuse.reset();
             } else {
                 device.effect->setBypassed(plugin->state.bypassed);
             }

@@ -234,12 +234,11 @@ RealtimeRequest TimelineEngine::commitPreparedSnapshot(juce::String& error) {
             return RealtimeRequest::rejected;
         }
         for (const auto& track : candidate.tracks) {
-            if (!track->pendingInstrumentState.has_value()) continue;
+            if (!track->pendingInstrumentReuse.has_value()) continue;
             auto* instrument = track->runtime->instrument();
             if (instrument != nullptr && instrument->vst3Rack() != nullptr)
-                applyPluginReuse(*instrument->vst3Rack(), *track->pendingInstrumentState,
-                                 track->pendingInstrumentReuse);
-            track->pendingInstrumentState.reset();
+                applyPluginReuse(*instrument->vst3Rack(), *track->pendingInstrumentReuse);
+            track->pendingInstrumentReuse.reset();
         }
         RealtimeCommand publish;
         publish.kind = RealtimeCommand::Kind::publishGraph;
