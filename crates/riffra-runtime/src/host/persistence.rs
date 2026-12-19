@@ -635,6 +635,7 @@ fn flush_plugin_observations(
 mod tests {
     use super::*;
     use crate::events::tests::try_recv;
+    use crate::host::PublishOptions;
     use riffra_core::{CreativeSession, EffectDevice, Track};
 
     fn plugin_host() -> (std::path::PathBuf, Arc<HostState>) {
@@ -728,6 +729,135 @@ mod tests {
             std::iter::from_fn(|| try_recv(&events).ok())
                 .any(|frame| frame.event == "plugin-state-saved")
         );
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn editor_observations_project_the_latest_token_and_discard_stale_revisions() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!(
+            "riffra-plugin-observation-projection-{}",
+            riffra_core::new_instance_id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let plugin_path = root.join("effect.vst3");
+        std::fs::write(&plugin_path, b"plugin").unwrap();
+        let plugin_path = plugin_path.to_string_lossy().into_owned();
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::audio("track:1".try_into().unwrap(), "Track".into());
+        let mut effect = EffectDevice::new(
+            "device:1".try_into().unwrap(),
+            "Effect".into(),
+            plugin_path.clone(),
+        )
+        .unwrap();
+        effect.as_vst3_mut().unwrap().parameter_values = vec![0.0];
+        track.effects.push(effect);
+        session.arrangement.tracks.push(track);
+        let state = HostState::for_test(
+            &root,
+            session,
+            riffra_engine::AudioSupervisor::offline("test"),
+            true,
+        );
+        let project_id = state.project.read().canonical.project_id.clone();
+        let owner = EffectOwner::Track {
+            id: "track:1".try_into().unwrap(),
+        };
+        let device_id: DeviceId = "device:1".try_into().unwrap();
+        let projection = || {
+            let canonical = state.project.read().canonical.clone();
+            let projected = state
+                .project_live_session(&project_id, &canonical.session, &canonical.work)
+                .unwrap();
+            let riffra_engine::execution::GraphEffectDevice::Vst3 { state: plugin, .. } =
+                &projected.snapshot.graph.tracks[0].effects[0]
+            else {
+                panic!("expected a VST3 effect");
+            };
+            plugin.clone()
+        };
+        let observe = |revision: u64, token: u64, values: Vec<f32>| {
+            let mut observed = timeline_observation(
+                &project_id,
+                revision,
+                token,
+                values,
+                Some("c3RhdGU="),
+                None,
+                false,
+            );
+            observed.source_plugin_path = Some(plugin_path.clone());
+            observed
+        };
+
+        // A non-editor change sets the device's stale floor.
+        let mut writer = state.project.write(crate::test_support::commit_source());
+        let committed = writer
+            .commit(|mut app| app.set_device_parameter(&owner, &device_id, 0, 0.1))
+            .unwrap();
+        drop(writer);
+        let (mutation, _) = state.finalize_commit(committed, PublishOptions::RUNTIME);
+        let floor_revision = mutation.canonical.session.arrangement.revision;
+
+        // Act: the first editor observation is committed and carried by the next projection.
+        let mut writer = state.project.write(crate::test_support::commit_source());
+        state
+            .apply_timeline_observation(
+                &mut writer,
+                observe(floor_revision + 1, 4, vec![0.25]),
+                false,
+            )
+            .unwrap();
+        drop(writer);
+
+        // Assert
+        let first = projection();
+        assert_eq!(first.acknowledged_edit_token, Some(4));
+        assert_eq!(first.parameter_values, [0.25]);
+        let state_file = first.state_file_path.clone();
+
+        // Act: a later observation replaces the acknowledged token.
+        let mut writer = state.project.write(crate::test_support::commit_source());
+        state
+            .apply_timeline_observation(
+                &mut writer,
+                observe(floor_revision + 2, 7, vec![0.75]),
+                false,
+            )
+            .unwrap();
+        drop(writer);
+
+        // Assert
+        let latest = projection();
+        assert_eq!(latest.acknowledged_edit_token, Some(7));
+        assert_eq!(latest.parameter_values, [0.75]);
+        assert_eq!(latest.state_file_path, state_file);
+
+        // Act: an observation older than the stale floor is discarded.
+        let mut writer = state.project.write(crate::test_support::commit_source());
+        state
+            .apply_timeline_observation(
+                &mut writer,
+                observe(floor_revision - 1, 9, vec![0.5]),
+                false,
+            )
+            .unwrap();
+        drop(writer);
+
+        // Assert
+        let canonical = state.project.read().canonical.clone();
+        assert_eq!(
+            canonical.session.arrangement.tracks[0].effects[0]
+                .as_vst3()
+                .unwrap()
+                .parameter_values,
+            [0.75]
+        );
+        let stale = projection();
+        assert_eq!(stale.acknowledged_edit_token, Some(7));
+        assert_eq!(stale.parameter_values, [0.75]);
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }

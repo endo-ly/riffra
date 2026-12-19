@@ -35,3 +35,248 @@ impl HostState {
         Ok(projection)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::PublishOptions;
+    use riffra_api::ControlOutput;
+    use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
+    use riffra_control::{ControlRequest, RequestOrigin};
+    use riffra_core::{CreativeSession, DeviceId, EffectDevice, EffectOwner, Track};
+    use riffra_engine::AudioSupervisor;
+    use riffra_engine::execution::{GraphEffectDevice, GraphPluginState};
+    use std::sync::Arc;
+
+    fn plugin_host(
+        label: &str,
+        program_index: Option<u32>,
+    ) -> (
+        std::path::PathBuf,
+        Arc<HostState>,
+        String,
+        EffectOwner,
+        DeviceId,
+    ) {
+        let root = std::env::temp_dir().join(format!(
+            "riffra-projection-{label}-{}",
+            riffra_core::new_instance_id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let plugin_path = root.join("Effect.vst3");
+        std::fs::write(&plugin_path, b"plugin").unwrap();
+        let plugin_path = plugin_path.to_string_lossy().into_owned();
+        riffra_catalog::plugins::save(
+            &root,
+            &ScanReport {
+                root: root.to_string_lossy().into_owned(),
+                started_at_ms: 0,
+                finished_at_ms: 0,
+                plugins: vec![PluginEntry {
+                    id: "effect".into(),
+                    name: "Effect".into(),
+                    vendor: None,
+                    version: None,
+                    identifier: Some("effect-class".into()),
+                    format: PluginFormat::Vst3,
+                    role: Some(PluginRole::Effect),
+                    path: plugin_path.clone(),
+                    bundle: false,
+                    modified_at_ms: None,
+                    scan_state: PluginScanState::Validated,
+                    realtime_warm_up_seconds: None,
+                    plays_own_score: false,
+                }],
+                issues: Vec::new(),
+            },
+        )
+        .unwrap();
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::audio("track:1".try_into().unwrap(), "Track".into());
+        let mut device =
+            EffectDevice::new("device:1".try_into().unwrap(), "Effect".into(), plugin_path)
+                .unwrap();
+        let plugin = device.as_vst3_mut().unwrap();
+        plugin.parameter_values = vec![0.25];
+        plugin.state_data = Some("b2xk".into());
+        plugin.program_index = program_index;
+        track.effects.push(device);
+        session.arrangement.tracks.push(track);
+        let state = HostState::for_test(&root, session, AudioSupervisor::offline("test"), true);
+        let project_id = state.project.read().canonical.project_id.clone();
+        let owner = EffectOwner::Track {
+            id: "track:1".try_into().unwrap(),
+        };
+        let device_id = "device:1".try_into().unwrap();
+        (root, state, project_id, owner, device_id)
+    }
+
+    fn projected_plugin(state: &HostState, project_id: &str) -> GraphPluginState {
+        let canonical = state.project.read().canonical.clone();
+        let projection = state
+            .project_live_session(project_id, &canonical.session, &canonical.work)
+            .unwrap();
+        let GraphEffectDevice::Vst3 { state: plugin, .. } =
+            &projection.snapshot.graph.tracks[0].effects[0]
+        else {
+            panic!("expected a VST3 effect");
+        };
+        plugin.clone()
+    }
+
+    fn dispatch(
+        state: &Arc<HostState>,
+        project_id: &str,
+        command: &str,
+        params: serde_json::Value,
+    ) -> ControlOutput {
+        let response = state.dispatch_request(
+            ControlRequest::new(command, RequestOrigin::Agent, command, params)
+                .with_expected_project_id(project_id.to_owned()),
+        );
+        assert!(response.ok, "{command} failed: {:?}", response.error);
+        ControlOutput::try_from(response.result.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn canonical_device_edits_clear_the_acknowledged_token_without_changing_the_plugin_binary() {
+        // Arrange
+        let (root, state, project_id, owner, device_id) = plugin_host("device-edits", Some(2));
+        let initial = projected_plugin(&state, &project_id);
+        state
+            .plugin_observations
+            .record_timeline_token(owner.clone(), device_id.clone(), 4)
+            .unwrap();
+        assert_eq!(
+            projected_plugin(&state, &project_id).acknowledged_edit_token,
+            Some(4)
+        );
+
+        // Act: the canonical commit behind device.parameter.set.
+        let mut writer = state.project.write(crate::test_support::commit_source());
+        let committed = writer
+            .commit(|mut app| app.set_device_parameter(&owner, &device_id, 0, 0.75))
+            .unwrap();
+        drop(writer);
+        state.finalize_commit(committed, PublishOptions::RUNTIME);
+
+        // Assert
+        let parameter_changed = projected_plugin(&state, &project_id);
+        assert_eq!(parameter_changed.acknowledged_edit_token, None);
+        assert_eq!(parameter_changed.parameter_values, [0.75]);
+        assert_eq!(parameter_changed.state_file_path, initial.state_file_path);
+        assert_eq!(parameter_changed.program_index, Some(2));
+
+        // Act: bypass through the API.
+        state
+            .plugin_observations
+            .record_timeline_token(owner.clone(), device_id.clone(), 5)
+            .unwrap();
+        assert_eq!(
+            projected_plugin(&state, &project_id).acknowledged_edit_token,
+            Some(5)
+        );
+        dispatch(
+            &state,
+            &project_id,
+            "device.bypass",
+            serde_json::json!({
+                "owner": {"kind": "track", "id": "track:1"},
+                "deviceId": "device:1",
+                "bypassed": true,
+            }),
+        );
+
+        // Assert
+        let bypassed = projected_plugin(&state, &project_id);
+        assert_eq!(bypassed.acknowledged_edit_token, None);
+        assert!(bypassed.bypassed);
+
+        // Act: plugin.state.set through the API.
+        state
+            .plugin_observations
+            .record_timeline_token(owner, device_id, 6)
+            .unwrap();
+        assert_eq!(
+            projected_plugin(&state, &project_id).acknowledged_edit_token,
+            Some(6)
+        );
+        let plugin_path = state.project.read().canonical.session.arrangement.tracks[0].effects[0]
+            .as_vst3()
+            .unwrap()
+            .path
+            .clone();
+        dispatch(
+            &state,
+            &project_id,
+            "plugin.state.set",
+            serde_json::json!({
+                "owner": {"kind": "track", "id": "track:1"},
+                "deviceId": "device:1",
+                "state": {
+                    "schemaVersion": 2,
+                    "pluginIdentifier": "effect-class",
+                    "pluginPath": plugin_path,
+                    "parameterValues": [0.5],
+                    "stateData": "bmV3",
+                },
+            }),
+        );
+
+        // Assert
+        let replaced = projected_plugin(&state, &project_id);
+        assert_eq!(replaced.acknowledged_edit_token, None);
+        assert_eq!(replaced.parameter_values, [0.5]);
+        assert_ne!(replaced.state_file_path, initial.state_file_path);
+        assert_eq!(replaced.program_index, None);
+        assert!(replaced.bypassed);
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn history_moves_clear_the_acknowledged_token() {
+        // Arrange
+        let (root, state, project_id, owner, device_id) = plugin_host("history", Some(2));
+        let mut writer = state.project.write(crate::test_support::commit_source());
+        let committed = writer
+            .commit(|mut app| app.set_device_parameter(&owner, &device_id, 0, 0.75))
+            .unwrap();
+        drop(writer);
+        state.finalize_commit(committed, PublishOptions::RUNTIME);
+        state
+            .plugin_observations
+            .record_timeline_token(owner.clone(), device_id.clone(), 7)
+            .unwrap();
+        assert_eq!(
+            projected_plugin(&state, &project_id).acknowledged_edit_token,
+            Some(7)
+        );
+
+        // Act: Undo
+        dispatch(&state, &project_id, "history.undo", serde_json::json!({}));
+
+        // Assert
+        let undone = projected_plugin(&state, &project_id);
+        assert_eq!(undone.acknowledged_edit_token, None);
+        assert_eq!(undone.parameter_values, [0.25]);
+
+        // Act: Redo
+        state
+            .plugin_observations
+            .record_timeline_token(owner, device_id, 8)
+            .unwrap();
+        assert_eq!(
+            projected_plugin(&state, &project_id).acknowledged_edit_token,
+            Some(8)
+        );
+        dispatch(&state, &project_id, "history.redo", serde_json::json!({}));
+
+        // Assert
+        let redone = projected_plugin(&state, &project_id);
+        assert_eq!(redone.acknowledged_edit_token, None);
+        assert_eq!(redone.parameter_values, [0.75]);
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
