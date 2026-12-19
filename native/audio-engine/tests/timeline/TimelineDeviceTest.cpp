@@ -19,16 +19,11 @@ TEST(TimelineEngineTest, KeepsCanonicalTrackStateWhenDeviceRuntimeIsReused) {
                                    std::vector<EffectDeviceSpec>{edited}));
 }
 TEST(TimelineEngineTest, AppliesEditorEditsToTheInstrumentRuntime) {
-    // Arrange
     // Act
     const auto parameter = TimelineEngineTestPeer::editorParameterUpdatesInstrumentRuntime();
-    const auto state = TimelineEngineTestPeer::persistedStateUpdatesInstrumentRuntime();
-    const auto program = TimelineEngineTestPeer::programChangeUpdatesInstrumentRuntime();
 
-    // Assert: a parameter, a persisted state, and a program all reach the runtime.
+    // Assert: a projected parameter change reaches the reused instrument runtime.
     EXPECT_TRUE(parameter);
-    EXPECT_TRUE(state);
-    EXPECT_TRUE(program);
 }
 TEST(TimelineEngineTest, WarmsUpAndResetsPluginDevices) {
     // Arrange
@@ -107,9 +102,7 @@ TEST(TimelineDeviceTest, DroppingTheInstrumentKeepsTheSharedEffectChain) {
 }
 
 TEST(TimelineDeviceTest, AProjectionStatesWhetherASharedDevicePlays) {
-    // Arrange: bypassing mutes the resident instances before the projection
-    // reaches them, so a projection that still carries the device states
-    // that it plays again.
+    // Arrange
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     TimelineEngine engine;
@@ -119,16 +112,31 @@ TEST(TimelineDeviceTest, AProjectionStatesWhetherASharedDevicePlays) {
         vst3Effect("fx:bypass", RIFFRA_TEST_EFFECT_BUNDLE_PATH));
     ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 512, error)) << error;
     const auto trackOwner = EffectOwnerSpec{EffectOwnerKindSpec::track, "track:bypass"};
-    ASSERT_TRUE(engine.setDeviceBypassed(trackOwner, "fx:bypass", true, error)) << error;
-    ASSERT_TRUE(engine.devicePersistedState(trackOwner, "fx:bypass", error)->bypassed);
+    auto* firstGraph = TimelineEngineTestPeer::committedGraph(engine);
+    auto* firstRack = firstGraph->tracks.front()->runtime->effects().findDevice("fx:bypass");
+    ASSERT_NE(firstRack, nullptr);
 
-    // Act: the device returned to the graph without an unbypass command.
-    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 512, error)) << error;
+    // Act: a projection carrying the bypassed state reuses the live instance.
+    auto bypassed = snapshot;
+    bypassed.revision = 2;
+    std::get<Vst3EffectSpec>(bypassed.graph.tracks.front().effects.front()).state.bypassed = true;
+    ASSERT_TRUE(loadTestSnapshot(engine, bypassed, formats, 48'000.0, 512, error)) << error;
 
     // Assert
-    const auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+    auto* graph = TimelineEngineTestPeer::committedGraph(engine);
     ASSERT_TRUE(graph->tracks.front()->reuseEffects);
-    EXPECT_FALSE(engine.devicePersistedState(trackOwner, "fx:bypass", error)->bypassed);
+    EXPECT_EQ(graph->tracks.front()->runtime->effects().findDevice("fx:bypass"), firstRack);
+    const auto bypassedState = engine.devicePersistedState(trackOwner, "fx:bypass", error);
+    ASSERT_TRUE(bypassedState.has_value()) << error;
+    EXPECT_TRUE(bypassedState->state.bypassed);
+
+    // Act: the device playing again keeps the same instance with bypass released.
+    ASSERT_TRUE(loadTestSnapshot(engine, snapshot, formats, 48'000.0, 512, error)) << error;
+    graph = TimelineEngineTestPeer::committedGraph(engine);
+    EXPECT_EQ(graph->tracks.front()->runtime->effects().findDevice("fx:bypass"), firstRack);
+    const auto playingState = engine.devicePersistedState(trackOwner, "fx:bypass", error);
+    ASSERT_TRUE(playingState.has_value()) << error;
+    EXPECT_FALSE(playingState->state.bypassed);
 }
 
 }  // namespace riffra

@@ -84,10 +84,11 @@ TEST(RigEngineTest, ReusesTheChainWhenTheEffectOrderIsUnchanged) {
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
 
-    // Act: the same order carries a new bypass and gain, and a state the store
-    // still held before the editor captured 1.0.
+    // Act: the same order carries a new bypass and gain, and an acknowledged
+    // editor state keeps the prepared instance's parameter values.
     auto stored = effect("effect:2");
     stored.state.parameterValues = {0.0f};
+    stored.state.acknowledgedEditToken = second->nextEditToken();
     ASSERT_TRUE(engine.install(
         projection({effect("effect:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, true), std::move(stored)},
                    -3.0),
@@ -97,7 +98,7 @@ TEST(RigEngineTest, ReusesTheChainWhenTheEffectOrderIsUnchanged) {
     const auto retained = engine.findRack("effect:2");
     ASSERT_NE(bypassed, nullptr);
     ASSERT_NE(retained, nullptr);
-    const auto state = retained->persistedState(error);
+    const auto state = retained->captureState(error);
     const auto output = mixOnce(engine, 0.25f, 0.0f);
 
     // Assert: the prepared instances keep playing, and the stored state did not

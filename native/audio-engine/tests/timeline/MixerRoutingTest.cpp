@@ -103,14 +103,7 @@ TEST(MixerRoutingTest, AutomationFollowsMixerRoutesAndRestoresStaticValuesOnStop
     EXPECT_NEAR(loopLeft[4025], first * std::pow(10.0f, -6.0f / 20.0f), 0.00001f);
 }
 
-TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateMatches) {
-    // Arrange
-    juce::ScopedJuceInitialiser_GUI initialiser;
-    test::TemporaryDirectory directory;
-    const auto source = directory.get().getChildFile("mixer.wav");
-    ASSERT_TRUE(writePcmWave(source, 48'000, 1, 128, 8'192));
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
+TimelineSnapshotSpec makeRealVstMixerSnapshot(const juce::File& source) {
     auto snapshot = makeTestSnapshot();
     AudioClipSpec clip;
     clip.id = "clip:source";
@@ -143,6 +136,18 @@ TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateM
     snapshot.graph.mixer.sends = {
         {"send:first", first.id, returnBus.id, 0.0, SendPositionSpec::preFader, true}};
     snapshot.graph.mixer.masterEffects = {vst3Effect("fx:master", RIFFRA_TEST_EFFECT_BUNDLE_PATH)};
+    return snapshot;
+}
+
+TEST(MixerRoutingTest, AlignsRealVstPathsAndDeliversOutputAdjustedForMasterBypass) {
+    // Arrange
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    test::TemporaryDirectory directory;
+    const auto source = directory.get().getChildFile("mixer.wav");
+    ASSERT_TRUE(writePcmWave(source, 48'000, 1, 128, 8'192));
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const auto snapshot = makeRealVstMixerSnapshot(source);
 
     for (const bool masterBypassed : {false, true}) {
         auto candidate = snapshot;
@@ -192,87 +197,147 @@ TEST(MixerRoutingTest, AlignsRealVstPathsAndReusesDevicesOnlyWhenProjectedStateM
         const auto meters = engine.busMeterSnapshot();
         ASSERT_EQ(meters.size(), 2u);
         EXPECT_GT(meters[0].peakLeft, 0.01);
-        const auto groupEffects = graph->mixer.buses[0]->effects;
-        const auto masterEffects = graph->mixer.masterEffects;
-        const auto groupRack = groupEffects->findDevice("fx:group");
-        const auto masterRack = masterEffects->findDevice("fx:master");
-        ASSERT_NE(groupRack, nullptr);
-        ASSERT_NE(masterRack, nullptr);
-        const auto automatedOwner = EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:group"};
-        const auto staticState = engine.devicePersistedState(automatedOwner, "fx:group", error);
-        ASSERT_TRUE(staticState.has_value()) << error;
-        const auto parameterInfo = groupEffects->findDevice("fx:group")->parameters();
-        ASSERT_TRUE(parameterInfo[0].parameterId.has_value());
-        candidate.graph.automation = {{AutomationTargetKind::deviceParameter,
-                                       "fx:group",
-                                       *parameterInfo[0].parameterId,
-                                       AutomationInterpolationSpec::step,
-                                       {{0, 0.25}}}};
-        candidate.graph.mixer.buses[0].gainDb = -3.0;
-        candidate.graph.mixer.sends[0].levelDb = -6.0;
-        ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
-        graph = TimelineEngineTestPeer::committedGraph(engine);
-        EXPECT_EQ(graph->mixer.buses[0]->effects->findDevice("fx:group"), groupRack);
-        EXPECT_EQ(graph->mixer.masterEffects->findDevice("fx:master"), masterRack);
-        ASSERT_EQ(graph->mixer.buses[0]->deviceAutomation.size(), 1u);
+    }
+}
+
+TEST(MixerRoutingTest, ReusesProjectedDevicesAcrossParameterStateAndBypassChanges) {
+    // Arrange
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    test::TemporaryDirectory directory;
+    const auto source = directory.get().getChildFile("mixer-reuse.wav");
+    ASSERT_TRUE(writePcmWave(source, 48'000, 1, 128, 8'192));
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    auto candidate = makeRealVstMixerSnapshot(source);
+    TimelineEngine engine(true);
+    juce::String error;
+    ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
+    auto* graph = TimelineEngineTestPeer::committedGraph(engine);
+    ASSERT_NE(graph, nullptr);
+    const auto groupEffects = graph->mixer.buses[0]->effects;
+    const auto masterEffects = graph->mixer.masterEffects;
+    const auto groupRack = groupEffects->findDevice("fx:group");
+    const auto masterRack = masterEffects->findDevice("fx:master");
+    ASSERT_NE(groupRack, nullptr);
+    ASSERT_NE(masterRack, nullptr);
+    const auto automatedOwner = EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:group"};
+    const auto staticState = engine.devicePersistedState(automatedOwner, "fx:group", error);
+    ASSERT_TRUE(staticState.has_value()) << error;
+    const auto parameterInfo = groupEffects->findDevice("fx:group")->parameters();
+    ASSERT_TRUE(parameterInfo[0].parameterId.has_value());
+    candidate.graph.automation = {{AutomationTargetKind::deviceParameter,
+                                   "fx:group",
+                                   *parameterInfo[0].parameterId,
+                                   AutomationInterpolationSpec::step,
+                                   {{0, 0.25}}}};
+    candidate.graph.mixer.buses[0].gainDb = -3.0;
+    candidate.graph.mixer.sends[0].levelDb = -6.0;
+    ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
+    graph = TimelineEngineTestPeer::committedGraph(engine);
+    EXPECT_EQ(graph->mixer.buses[0]->effects->findDevice("fx:group"), groupRack);
+    EXPECT_EQ(graph->mixer.masterEffects->findDevice("fx:master"), masterRack);
+    ASSERT_EQ(graph->mixer.buses[0]->deviceAutomation.size(), 1u);
+    juce::AudioBuffer<float> output(2, 64);
+    ASSERT_TRUE(engine.play());
+    engine.mix(output.getArrayOfWritePointers(), 2, 64);
+    EXPECT_EQ(engine.devicePersistedState(automatedOwner, "fx:group", error), staticState);
+    EXPECT_FALSE(engine.previewDeviceParameter(automatedOwner, "fx:group", 0, 0.9f, error));
+    candidate.graph.automation.clear();
+    ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
+    EXPECT_EQ(TimelineEngineTestPeer::committedGraph(engine)->mixer.buses[0]->effects->findDevice(
+                  "fx:group"),
+              groupRack);
+    EXPECT_NEAR(groupRack->parameters()[0].value, staticState->state.parameterValues[0], 0.0001f);
+
+    const auto findSpec = [&candidate](const EffectOwnerSpec& owner,
+                                       const juce::String& id) -> Vst3EffectSpec* {
+        const auto findIn = [&](std::vector<EffectDeviceSpec>& effects) -> Vst3EffectSpec* {
+            for (auto& effect : effects) {
+                auto* plugin = std::get_if<Vst3EffectSpec>(&effect);
+                if (plugin != nullptr && plugin->id == id) return plugin;
+            }
+            return nullptr;
+        };
+        if (owner.kind == EffectOwnerKindSpec::master)
+            return findIn(candidate.graph.mixer.masterEffects);
+        if (owner.kind == EffectOwnerKindSpec::bus) {
+            for (auto& bus : candidate.graph.mixer.buses)
+                if (bus.id == owner.id) return findIn(bus.effects);
+            return nullptr;
+        }
+        for (auto& track : candidate.graph.tracks)
+            if (track.id == owner.id) return findIn(track.effects);
+        return nullptr;
+    };
+    const auto reload = [&] {
+        ++candidate.revision;
+        return loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error);
+    };
+    const std::array<std::pair<EffectOwnerSpec, juce::String>, 3> owners{
+        std::pair{EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:group"}, juce::String("fx:group")},
+        std::pair{EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:return"},
+                  juce::String("fx:return")},
+        std::pair{EffectOwnerSpec{EffectOwnerKindSpec::master, {}}, juce::String("fx:master")}};
+    for (const auto& [owner, id] : owners) {
+        const auto originalState = engine.devicePersistedState(owner, id, error);
+        ASSERT_TRUE(originalState.has_value()) << error;
+        auto* spec = findSpec(owner, id);
+        ASSERT_NE(spec, nullptr);
+        auto parameterValues = originalState->state.parameterValues;
+        ASSERT_FALSE(parameterValues.empty());
+        parameterValues[0] = 0.75f;
+        spec->state.parameterValues = parameterValues;
+        spec->state.acknowledgedEditToken.reset();
+        ASSERT_TRUE(reload()) << error;
         output.clear();
         engine.mix(output.getArrayOfWritePointers(), 2, 64);
-        EXPECT_EQ(engine.devicePersistedState(automatedOwner, "fx:group", error), staticState);
-        EXPECT_FALSE(engine.setDeviceParameter(automatedOwner, "fx:group", 0, 0.9f, error));
-        candidate.graph.automation.clear();
-        ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
-        EXPECT_EQ(
-            TimelineEngineTestPeer::committedGraph(engine)->mixer.buses[0]->effects->findDevice(
-                "fx:group"),
-            groupRack);
-        EXPECT_NEAR(groupRack->parameters()[0].value, staticState->parameterValues[0], 0.0001f);
-        for (const auto& [owner, id] : std::array<std::pair<EffectOwnerSpec, juce::String>, 3>{
-                 std::pair{EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:group"},
-                           juce::String("fx:group")},
-                 std::pair{EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:return"},
-                           juce::String("fx:return")},
-                 std::pair{EffectOwnerSpec{EffectOwnerKindSpec::master, {}},
-                           juce::String("fx:master")}}) {
-            const auto originalState = engine.devicePersistedState(owner, id, error);
-            ASSERT_TRUE(originalState.has_value()) << error;
-            ASSERT_TRUE(engine.setDeviceParameter(owner, id, 0, 0.75f, error)) << error;
-            auto state = engine.devicePersistedState(owner, id, error);
-            ASSERT_TRUE(state.has_value()) << error;
-            ASSERT_EQ(state->parameterValues.size(), originalState->parameterValues.size());
-            for (std::size_t index = 1; index < state->parameterValues.size(); ++index)
-                EXPECT_NEAR(state->parameterValues[index], originalState->parameterValues[index],
-                            0.001f);
-            EXPECT_NEAR(state->parameterValues[0], 0.75f, 0.001f);
-            ASSERT_FALSE(state->stateData.isEmpty());
-            ASSERT_TRUE(engine.setDeviceParameter(owner, id, 0, 0.25f, error));
-            ASSERT_TRUE(engine.setDevicePersistedState(
-                owner, id, persistedStateSpec(*state, directory.get()), error))
-                << error;
-            EXPECT_NEAR(engine.devicePersistedState(owner, id, error)->parameterValues[0], 0.75f,
-                        0.001f);
-            ASSERT_TRUE(engine.setDeviceBypassed(owner, id, true, error));
-            EXPECT_TRUE(engine.devicePersistedState(owner, id, error)->bypassed);
-        }
-        const auto captureState = [&engine, &error, &directory](const EffectOwnerSpec& owner,
-                                                                EffectDeviceSpec& spec) {
-            const auto state = engine.devicePersistedState(owner, effectDeviceId(spec), error);
-            if (state.has_value())
-                std::get<Vst3EffectSpec>(spec).state = persistedStateSpec(*state, directory.get());
-        };
-        for (auto& busSpec : candidate.graph.mixer.buses)
-            for (auto& effect : busSpec.effects)
-                captureState(EffectOwnerSpec{EffectOwnerKindSpec::bus, busSpec.id}, effect);
-        for (auto& effect : candidate.graph.mixer.masterEffects)
-            captureState(EffectOwnerSpec{EffectOwnerKindSpec::master, {}}, effect);
-        candidate.graph.mixer.buses[0].gainDb = -9.0;
-        ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
-        graph = TimelineEngineTestPeer::committedGraph(engine);
-        EXPECT_NE(graph->mixer.buses[0]->effects, groupEffects);
-        EXPECT_NE(graph->mixer.masterEffects, masterEffects);
-        ASSERT_TRUE(engine.setChannelMixControl(
-            EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:group"}, -9.0f, 0.2f, error));
-        ASSERT_TRUE(engine.setSendLevelControl("send:first", -12.0f, error));
+        auto state = engine.devicePersistedState(owner, id, error);
+        ASSERT_TRUE(state.has_value()) << error;
+        ASSERT_EQ(state->state.parameterValues.size(), originalState->state.parameterValues.size());
+        for (std::size_t index = 1; index < state->state.parameterValues.size(); ++index)
+            EXPECT_NEAR(state->state.parameterValues[index],
+                        originalState->state.parameterValues[index], 0.001f);
+        EXPECT_NEAR(state->state.parameterValues[0], 0.75f, 0.001f);
+        ASSERT_FALSE(state->state.stateData.isEmpty());
+
+        spec->state = persistedStateSpec(state->state, directory.get());
+        spec->state.acknowledgedEditToken.reset();
+        ASSERT_TRUE(reload()) << error;
+        output.clear();
+        engine.mix(output.getArrayOfWritePointers(), 2, 64);
+        const auto restoredState = engine.devicePersistedState(owner, id, error);
+        ASSERT_TRUE(restoredState.has_value()) << error;
+        EXPECT_NEAR(restoredState->state.parameterValues[0], 0.75f, 0.001f);
+
+        spec->state.bypassed = true;
+        spec->state.acknowledgedEditToken.reset();
+        ASSERT_TRUE(reload()) << error;
+        output.clear();
+        engine.mix(output.getArrayOfWritePointers(), 2, 64);
+        const auto bypassedState = engine.devicePersistedState(owner, id, error);
+        ASSERT_TRUE(bypassedState.has_value()) << error;
+        EXPECT_TRUE(bypassedState->state.bypassed);
     }
+    const auto captureState = [&engine, &error, &directory](const EffectOwnerSpec& owner,
+                                                            EffectDeviceSpec& spec) {
+        const auto state = engine.devicePersistedState(owner, effectDeviceId(spec), error);
+        if (state.has_value())
+            std::get<Vst3EffectSpec>(spec).state =
+                persistedStateSpec(state->state, directory.get());
+    };
+    for (auto& busSpec : candidate.graph.mixer.buses)
+        for (auto& effect : busSpec.effects)
+            captureState(EffectOwnerSpec{EffectOwnerKindSpec::bus, busSpec.id}, effect);
+    for (auto& effect : candidate.graph.mixer.masterEffects)
+        captureState(EffectOwnerSpec{EffectOwnerKindSpec::master, {}}, effect);
+    candidate.graph.mixer.buses[0].gainDb = -9.0;
+    ASSERT_TRUE(loadTestSnapshot(engine, candidate, formats, 48'000.0, 64, error)) << error;
+    graph = TimelineEngineTestPeer::committedGraph(engine);
+    EXPECT_NE(graph->mixer.buses[0]->effects, groupEffects);
+    EXPECT_NE(graph->mixer.masterEffects, masterEffects);
+    ASSERT_TRUE(engine.setChannelMixControl(EffectOwnerSpec{EffectOwnerKindSpec::bus, "bus:group"},
+                                            -9.0f, 0.2f, error));
+    ASSERT_TRUE(engine.setSendLevelControl("send:first", -12.0f, error));
 }
 
 TEST(MixerRoutingTest, AppliesMuteAndAdditiveSoloToDryAndParallelPaths) {
@@ -1181,7 +1246,7 @@ TEST(MixerRoutingTest, SuspendsSilentBusAndMasterEffectsAndWakesOnActivity) {
     const auto resuspendedMasterBlocks = masterTrace.processBlockCount;
     auto* busRack = graph->mixer.buses[0]->effects->findDevice("fx:bus");
     ASSERT_NE(busRack, nullptr);
-    busRack->enqueueParameterChange(0, 0.25f);
+    busRack->enqueueParameterUpdate(0, 0.25f);
     mixBlocks(1);
 
     // Assert: pending parameter work wakes the Group chain without waking the silent Master.

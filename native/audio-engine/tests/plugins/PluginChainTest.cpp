@@ -7,6 +7,7 @@
 #include "plugins/EffectRuntime.h"
 #include "plugins/PluginChain.h"
 #include "support/TestAudioProcessor.h"
+#include "support/TestSupport.h"
 
 namespace riffra {
 
@@ -178,71 +179,129 @@ TEST(PluginChainTest, DelaysMainInputsOnlyAtTheirPreparedDeviceIndex) {
     EXPECT_EQ(alignment.delayedDeviceInput(2, inputs.data(), 2, 4), nullptr);
 }
 
-TEST(PluginChainTest, MirrorsPersistedStateAndQueuedParameters) {
-    PluginChain playbackState;
-    PluginChain liveState;
-    PluginChain recordingState;
+TEST(PluginChainTest, AppliesQueuedParameterUpdatesAcrossDirtyWordBoundary) {
+    PluginChain chain;
     juce::String error;
-    ASSERT_TRUE(PluginChainTestPeer::addDevice(playbackState, "device-state",
+    ASSERT_TRUE(PluginChainTestPeer::addDevice(chain, "device-state",
                                                std::make_unique<StateTestProcessor>(), kSampleRate,
                                                kBlockSize, error))
         << error;
-    ASSERT_TRUE(PluginChainTestPeer::addDevice(liveState, "device-state",
-                                               std::make_unique<StateTestProcessor>(), kSampleRate,
-                                               kBlockSize, error))
-        << error;
-    ASSERT_TRUE(PluginChainTestPeer::addDevice(recordingState, "device-state",
-                                               std::make_unique<StateTestProcessor>(), kSampleRate,
-                                               kBlockSize, error))
-        << error;
-
-    juce::AudioBuffer<float> output(2, kBlockSize);
-    const auto process = [&](PluginChain& chain) {
-        chain.process(nullptr, 0, output.getArrayOfWritePointers(), 2, kBlockSize);
-    };
-    ASSERT_TRUE(playbackState.setParameter("device-state", 0, 0.75f, error));
-    process(playbackState);
-    const auto captured = playbackState.persistedState("device-state", error);
-    ASSERT_TRUE(captured.has_value()) << error;
-    auto* liveDevice = liveState.findDevice("device-state");
-    ASSERT_NE(liveDevice, nullptr);
-    ASSERT_TRUE(liveDevice->applyPersistedStateData(*captured, error)) << error;
-    process(liveState);
-    const auto liveCaptured = liveState.persistedState("device-state", error);
-    ASSERT_TRUE(liveCaptured.has_value()) << error;
-    const auto& liveValues = liveCaptured->parameterValues;
-    ASSERT_EQ(liveValues.size(), 700u);
-    EXPECT_NEAR(liveValues[0], 0.75f, 0.0001f);
-
+    auto* rack = chain.findDevice("device-state");
+    ASSERT_NE(rack, nullptr);
     const std::array<std::pair<int, float>, 4> queuedParameters{
         std::pair{0, 0.10f},
         std::pair{511, 0.20f},
         std::pair{512, 0.30f},
         std::pair{699, 0.40f},
     };
-    for (const auto [index, value] : queuedParameters) {
-        ASSERT_TRUE(liveState.findDevice("device-state") != nullptr);
-        ASSERT_TRUE(recordingState.findDevice("device-state") != nullptr);
-        liveState.findDevice("device-state")->enqueueParameterChange(index, value);
-        recordingState.findDevice("device-state")->enqueueParameterChange(index, value);
-    }
+    for (const auto [index, value] : queuedParameters)
+        ASSERT_TRUE(rack->enqueueParameterUpdate(index, value));
 
     std::array<float, kBlockSize> outputLeft{};
     std::array<float, kBlockSize> outputRight{};
     const std::array<float*, 2> outputs{outputLeft.data(), outputRight.data()};
-    liveState.process(nullptr, 0, outputs.data(), 2, kBlockSize);
-    recordingState.process(nullptr, 0, outputs.data(), 2, kBlockSize);
-    const auto liveQueued = liveState.persistedState("device-state", error);
-    const auto recordingQueued = recordingState.persistedState("device-state", error);
-    ASSERT_TRUE(liveQueued.has_value());
-    ASSERT_TRUE(recordingQueued.has_value());
-    ASSERT_EQ(liveQueued->parameterValues.size(), 700u);
-    ASSERT_EQ(recordingQueued->parameterValues.size(), 700u);
+    chain.process(nullptr, 0, outputs.data(), 2, kBlockSize);
+    const auto captured = rack->captureState(error);
+    ASSERT_TRUE(captured.has_value()) << error;
+    ASSERT_EQ(captured->parameterValues.size(), 700u);
     for (const auto [index, value] : queuedParameters) {
         const auto offset = static_cast<std::size_t>(index);
-        EXPECT_NEAR(liveQueued->parameterValues[offset], value, 0.0001f);
-        EXPECT_NEAR(recordingQueued->parameterValues[offset], value, 0.0001f);
+        EXPECT_NEAR(captured->parameterValues[offset], value, 0.0001f);
     }
+}
+
+TEST(PluginChainTest, BranchOneAcknowledgesEditorTokenWithoutReloadingOrRewritingValues) {
+    // Arrange
+    PluginChain prepared;
+    juce::String error;
+    const Vst3EffectSpec initial{"device:branch-1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
+    ASSERT_TRUE(prepared.load({initial}, {}, kSampleRate, kBlockSize,
+                              PluginProcessingMode::realtime, error, "test"))
+        << error;
+    auto* rack = prepared.findDevice("device:branch-1");
+    ASSERT_NE(rack, nullptr);
+    const auto token = rack->nextEditToken();
+    const auto valuesBefore = rack->readParameterValues();
+    auto changed = initial;
+    changed.state.acknowledgedEditToken = token;
+    changed.state.parameterValues.assign(valuesBefore.size(), 0.25f);
+
+    // Act
+    PluginChain next;
+    ASSERT_TRUE(next.load({changed}, {}, kSampleRate, kBlockSize, PluginProcessingMode::realtime,
+                          error, "test", {}, {}, nullptr, {&prepared}))
+        << error;
+
+    // Assert
+    EXPECT_EQ(next.findDevice("device:branch-1"), rack);
+    EXPECT_EQ(rack->status().loadCount, 1u);
+    EXPECT_EQ(rack->readParameterValues(), valuesBefore);
+}
+
+TEST(PluginChainTest, BranchTwoAppliesOnlyChangedParametersWithoutReloading) {
+    // Arrange
+    PluginChain prepared;
+    juce::String error;
+    const Vst3EffectSpec initial{"device:branch-2", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
+    ASSERT_TRUE(prepared.load({initial}, {}, kSampleRate, kBlockSize,
+                              PluginProcessingMode::realtime, error, "test"))
+        << error;
+    auto* rack = prepared.findDevice("device:branch-2");
+    ASSERT_NE(rack, nullptr);
+    auto changedValues = rack->readParameterValues();
+    ASSERT_FALSE(changedValues.empty());
+    changedValues.front() = 0.25f;
+    auto changed = initial;
+    changed.state.parameterValues = changedValues;
+
+    // Act
+    PluginChain next;
+    ASSERT_TRUE(next.load({changed}, {}, kSampleRate, kBlockSize, PluginProcessingMode::realtime,
+                          error, "test", {}, {}, nullptr, {&prepared}))
+        << error;
+    std::array<float, kBlockSize> left{};
+    std::array<float, kBlockSize> right{};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+    next.process(nullptr, 0, outputs.data(), 2, kBlockSize);
+
+    // Assert
+    EXPECT_EQ(next.findDevice("device:branch-2"), rack);
+    EXPECT_EQ(rack->status().loadCount, 1u);
+    const auto parameters = rack->parameters();
+    ASSERT_FALSE(parameters.empty());
+    EXPECT_NEAR(parameters.front().value, 0.25f, 0.001f);
+}
+
+TEST(PluginChainTest, BranchThreeRebuildsWhenTheStateChanges) {
+    // Arrange
+    PluginChain prepared;
+    juce::String error;
+    const Vst3EffectSpec initial{"device:branch-3", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
+    ASSERT_TRUE(prepared.load({initial}, {}, kSampleRate, kBlockSize,
+                              PluginProcessingMode::realtime, error, "test"))
+        << error;
+    auto* rack = prepared.findDevice("device:branch-3");
+    ASSERT_NE(rack, nullptr);
+    test::TemporaryDirectory directory;
+    const auto stateFile = directory.get().getChildFile("branch-3.vststate");
+    const std::array<float, 4> values{0.25f, 0.5f, 0.0f, 0.0f};
+    ASSERT_TRUE(stateFile.replaceWithData(values.data(), sizeof(values)));
+    auto changed = initial;
+    changed.state.stateFilePath = stateFile.getFullPathName();
+    changed.state.parameterValues = {values.begin(), values.end()};
+
+    // Act
+    PluginChain next;
+    ASSERT_TRUE(next.load({changed}, {}, kSampleRate, kBlockSize, PluginProcessingMode::realtime,
+                          error, "test", {}, {}, nullptr, {&prepared}))
+        << error;
+
+    // Assert
+    auto* rebuilt = next.findDevice("device:branch-3");
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_NE(rebuilt, rack);
+    EXPECT_EQ(rebuilt->status().loadCount, 1u);
+    EXPECT_EQ(rebuilt->persistedStateHash(), computePluginStateHash(changed.state.stateFilePath));
 }
 
 TEST(PluginChainTest, PassesSidechainAudioOnlyToTheTargetedDevice) {

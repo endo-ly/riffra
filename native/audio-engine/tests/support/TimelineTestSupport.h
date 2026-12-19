@@ -457,7 +457,7 @@ public:
 
     static bool installTrackInstrument(TimelineEngine& engine, const juce::String& trackId,
                                        const juce::String& deviceId,
-                                       std::unique_ptr<PluginRack> rack) {
+                                       std::shared_ptr<LivePluginRack> rack) {
         auto* const graph = committedGraph(engine);
         if (graph == nullptr) return false;
         const auto found =
@@ -631,21 +631,18 @@ public:
                                                           48'000.0, 32, error);
         if (rack == nullptr) return false;
         auto* rackPointer = rack.get();
-        {
-            auto* const graph = committedGraph(engine);
-            if (graph == nullptr || graph->tracks.size() != 1) return false;
-            auto& track = *graph->tracks.front();
-            if (track.runtime == nullptr) return false;
-            track.instrumentDeviceId = "instrument:editor";
-            track.instrument = Vst3InstrumentSpec{"instrument:editor", "test-instrument.vst3", {}};
-            track.runtime->setInstrument(Vst3InstrumentRuntime::fromRack(std::move(rack)));
-        }
-
-        // Act
-        if (!engine.setDeviceParameter(
-                EffectOwnerSpec{EffectOwnerKindSpec::track, "track:editor-instrument"},
-                "instrument:editor", 0, 0.75f, error))
+        if (!installTrackInstrument(engine, "track:editor-instrument", "instrument:editor",
+                                    std::move(rack)))
             return false;
+
+        // Act: a projection carrying changed parameter values reuses the live instrument.
+        auto candidate = makeTestSnapshot();
+        candidate.revision = 2;
+        auto track = makeInstrumentTrack("track:editor-instrument");
+        track.instrument = Vst3InstrumentSpec{
+            "instrument:editor", "test-instrument.vst3", {std::nullopt, {0.75f}, false}};
+        candidate.graph.tracks.push_back(std::move(track));
+        if (!loadTestSnapshot(engine, candidate, formats, 48'000.0, 32, error)) return false;
         if (!engine.play()) return false;
         std::array<float, 32> left{};
         std::array<float, 32> right{};
@@ -653,91 +650,29 @@ public:
         engine.mix(outputs.data(), 2, static_cast<int>(left.size()));
 
         // Assert
-        const auto state = rackPointer->persistedState(error);
+        const auto state = rackPointer->captureState(error);
         if (!state.has_value() || state->parameterValues.empty() ||
             std::abs(state->parameterValues[0] - 0.75f) > 0.0001f)
             return false;
 
         PluginRackTestPeer::addParameterAndPublishCount(
             *rackPointer, new juce::AudioParameterFloat("added", "Added", 0.0f, 1.0f, 0.0f));
-        const auto owner = EffectOwnerSpec{EffectOwnerKindSpec::track, "track:editor-instrument"};
-        if (!engine.setDeviceParameter(owner, "instrument:editor", 700, 1.0f, error)) return false;
-        const auto grown = rackPointer->persistedState(error);
+        std::vector<float> grownValues(701, 0.0f);
+        grownValues[0] = 0.75f;
+        grownValues[700] = 1.0f;
+        auto grownCandidate = makeTestSnapshot();
+        grownCandidate.revision = 3;
+        auto grownTrack = makeInstrumentTrack("track:editor-instrument");
+        grownTrack.instrument = Vst3InstrumentSpec{"instrument:editor",
+                                                   "test-instrument.vst3",
+                                                   {std::nullopt, std::move(grownValues), false}};
+        grownCandidate.graph.tracks.push_back(std::move(grownTrack));
+        if (!loadTestSnapshot(engine, grownCandidate, formats, 48'000.0, 32, error)) return false;
+        engine.mix(outputs.data(), 2, static_cast<int>(left.size()));
+        const auto grown = rackPointer->captureState(error);
         return grown.has_value() && grown->parameterValues.size() == 701u &&
                std::abs(grown->parameterValues[0] - 0.75f) <= 0.0001f &&
                std::abs(grown->parameterValues[700] - 1.0f) <= 0.0001f;
-    }
-
-    static bool persistedStateUpdatesInstrumentRuntime() {
-        // Arrange
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
-        TimelineEngine engine;
-        juce::String error;
-        if (!loadTestSnapshot(engine, makeInstrumentSnapshot("track:plugin-state"), formats,
-                              48'000.0, 32, error))
-            return false;
-
-        auto rack = PluginRackTestPeer::installInstrument(std::make_unique<StateTestProcessor>(),
-                                                          48'000.0, 32, error);
-        if (rack == nullptr) return false;
-        auto* rackPointer = rack.get();
-        {
-            auto* const graph = committedGraph(engine);
-            if (graph == nullptr || graph->tracks.size() != 1) return false;
-            auto& track = *graph->tracks.front();
-            if (track.runtime == nullptr) return false;
-            track.instrumentDeviceId = "instrument:plugin-state";
-            track.instrument =
-                Vst3InstrumentSpec{"instrument:plugin-state", "test-instrument.vst3", {}};
-            track.runtime->setInstrument(Vst3InstrumentRuntime::fromRack(std::move(rack)));
-        }
-        if (!rackPointer->setParameter(0, 0.25f, error)) return false;
-
-        // Act
-        const auto changed = engine.setDevicePersistedState(
-            EffectOwnerSpec{EffectOwnerKindSpec::track, "track:plugin-state"},
-            "instrument:plugin-state", PluginStateSpec{std::nullopt, {0.75f}, false}, error);
-
-        // Assert
-        if (!changed) return false;
-        const auto restored = rackPointer->persistedState(error);
-        return restored.has_value() && !restored->parameterValues.empty() &&
-               std::abs(restored->parameterValues[0] - 0.75f) <= 0.0001f;
-    }
-
-    static bool programChangeUpdatesInstrumentRuntime() {
-        // Arrange
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
-        TimelineEngine engine;
-        juce::String error;
-        if (!loadTestSnapshot(engine, makeInstrumentSnapshot("track:plugin-program"), formats,
-                              48'000.0, 32, error))
-            return false;
-
-        ProcessorTrace trace;
-        auto rack = PluginRackTestPeer::install(std::make_unique<TestProcessor>(trace), 48'000.0,
-                                                32, error);
-        if (rack == nullptr) return false;
-        {
-            auto* const graph = committedGraph(engine);
-            if (graph == nullptr || graph->tracks.size() != 1) return false;
-            auto& track = *graph->tracks.front();
-            if (track.runtime == nullptr) return false;
-            track.instrumentDeviceId = "instrument:plugin-program";
-            track.instrument =
-                Vst3InstrumentSpec{"instrument:plugin-program", "test-instrument.vst3", {}};
-            track.runtime->setInstrument(Vst3InstrumentRuntime::fromRack(std::move(rack)));
-        }
-
-        // Act
-        const auto changed = engine.setDeviceProgram(
-            EffectOwnerSpec{EffectOwnerKindSpec::track, "track:plugin-program"},
-            "instrument:plugin-program", 1, error);
-
-        // Assert
-        return changed && trace.currentProgram == 1;
     }
 
     static bool pluginDevicesWarmUpAndReset() {

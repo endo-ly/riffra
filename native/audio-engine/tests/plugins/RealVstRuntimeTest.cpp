@@ -1,7 +1,9 @@
 #include <JuceHeader.h>
 
+#include <array>
+#include <cmath>
 #include <iostream>
-#include <thread>
+#include <utility>
 
 #include "contract/ExecutionGraph.h"
 #include "instruments/Vst3InstrumentRuntime.h"
@@ -36,6 +38,13 @@ riffra::TimelineSnapshotSpec makeSnapshot(const juce::String& effectPath,
     return snapshot;
 }
 
+riffra::Vst3EffectSpec& audioEffect(riffra::TimelineSnapshotSpec& snapshot) {
+    for (auto& track : snapshot.graph.tracks)
+        if (track.id == "track:audio")
+            return std::get<riffra::Vst3EffectSpec>(track.effects.front());
+    std::abort();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -68,7 +77,7 @@ int main(int argc, char** argv) {
     formats.registerBasicFormats();
     riffra::TimelineEngine engine(true);
     juce::String error;
-    const auto snapshot = makeSnapshot(argv[1], argv[2]);
+    auto snapshot = makeSnapshot(argv[1], argv[2]);
 
     if (engine.loadSnapshot(snapshot, formats, 48'000.0, 512, error, false) !=
         riffra::SnapshotLoadResult::prepared) {
@@ -79,9 +88,8 @@ int main(int argc, char** argv) {
         std::cerr << error << '\n';
         return 1;
     }
-    const auto parameters = engine.deviceParameterStatus(
-        riffra::EffectOwnerSpec{riffra::EffectOwnerKindSpec::track, "track:audio"},
-        "device:audio-effect", error);
+    const riffra::EffectOwnerSpec owner{riffra::EffectOwnerKindSpec::track, "track:audio"};
+    const auto parameters = engine.deviceParameterStatus(owner, "device:audio-effect", error);
     if (!parameters || parameters->parameters.size() < 4) {
         std::cerr << "test effect parameters missing: " << error << '\n';
         return 1;
@@ -96,40 +104,65 @@ int main(int argc, char** argv) {
         std::cerr << "test effect metadata mismatch\n";
         return 1;
     }
-    if (!engine.setDeviceParameter(
-            riffra::EffectOwnerSpec{riffra::EffectOwnerKindSpec::track, "track:audio"},
-            "device:audio-effect", 0, 0.25f, error)) {
+    const auto processRack = [&] {
+        auto rack = engine.deviceHandle(owner, "device:audio-effect");
+        if (rack == nullptr) return;
+        std::array<float, 512> left{};
+        std::array<float, 512> right{};
+        const std::array<float*, 2> outputs{left.data(), right.data()};
+        rack->process(nullptr, 0, nullptr, 0, outputs.data(), 2, 512);
+    };
+
+    auto updated = snapshot;
+    updated.revision = 2;
+    audioEffect(updated).state.parameterValues = {0.25f};
+    if (engine.loadSnapshot(updated, formats, 48'000.0, 512, error) !=
+        riffra::SnapshotLoadResult::prepared) {
         std::cerr << error << '\n';
         return 1;
     }
-    const auto changed = engine.deviceParameterStatus(
-        riffra::EffectOwnerSpec{riffra::EffectOwnerKindSpec::track, "track:audio"},
-        "device:audio-effect", error);
+    processRack();
+    const auto changed = engine.deviceParameterStatus(owner, "device:audio-effect", error);
     if (!changed || changed->parameters[0].value != 0.25f) return 1;
-    if (!engine.setDeviceParameter(
-            riffra::EffectOwnerSpec{riffra::EffectOwnerKindSpec::track, "track:audio"},
-            "device:audio-effect", 2, 0.5f, error)) {
+
+    auto modeChangedSnapshot = snapshot;
+    modeChangedSnapshot.revision = 3;
+    const auto rack = engine.deviceHandle(owner, "device:audio-effect");
+    if (rack == nullptr) return 1;
+    auto values = rack->readParameterValues();
+    if (values.size() < 3) return 1;
+    values[0] = 0.25f;
+    values[2] = 0.5f;
+    audioEffect(modeChangedSnapshot).state.parameterValues = values;
+    if (engine.loadSnapshot(modeChangedSnapshot, formats, 48'000.0, 512, error) !=
+        riffra::SnapshotLoadResult::prepared) {
         std::cerr << error << '\n';
         return 1;
     }
-    const auto modeChanged = engine.deviceParameterStatus(
-        riffra::EffectOwnerSpec{riffra::EffectOwnerKindSpec::track, "track:audio"},
-        "device:audio-effect", error);
+    processRack();
+    const auto modeChanged = engine.deviceParameterStatus(owner, "device:audio-effect", error);
     if (!modeChanged || modeChanged->parameters[2].displayValue != "Warm" ||
         modeChanged->parameters[3].displayValue != "Short" ||
         modeChanged->parameters[3].choices[2].displayValue != "Long") {
         std::cerr << "mode-dependent parameter metadata did not update: " << error << '\n';
         return 1;
     }
-    const riffra::EffectOwnerSpec owner{riffra::EffectOwnerKindSpec::track, "track:audio"};
-    if (!engine.setDeviceParameter(owner, "device:audio-effect", 2, std::nullopt, error, "Warm")) {
+    const auto modeParameterId = modeChanged->parameters[2].parameterId;
+    if (!modeParameterId) {
+        std::cerr << "mode parameter ID is missing\n";
+        return 1;
+    }
+    const auto converted = engine.deviceParameterValueForText(
+        owner, "device:audio-effect", *modeParameterId, "Warm", false, error);
+    if (!converted || converted->parameters.size() != 1u ||
+        std::abs(converted->parameters[0].value - 0.5f) > 0.0001f) {
         std::cerr << "display conversion failed: " << error << '\n';
         return 1;
     }
     for (const auto* invalid : {"unknown", "250 Hz"}) {
         error.clear();
-        if (engine.setDeviceParameter(owner, "device:audio-effect", 2, std::nullopt, error,
-                                      invalid) ||
+        if (engine.deviceParameterValueForText(owner, "device:audio-effect", *modeParameterId,
+                                               invalid, false, error) ||
             engine.deviceParameterStatus(owner, "device:audio-effect", error)
                     ->parameters[2]
                     .value != 0.5f) {
@@ -137,60 +170,22 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    engine.setRealtimeOwner(riffra::RealtimeOwner::audio);
-    while (engine.play().has_value()) {
-    }
-    if (engine.setDeviceParameter(
-            riffra::EffectOwnerSpec{riffra::EffectOwnerKindSpec::track, "track:audio"},
-            "device:audio-effect", 2, 1.0f, error)) {
-        std::cerr << "parameter command unexpectedly accepted by full queue\n";
+    if (!engine.previewDeviceParameter(owner, "device:audio-effect", 2, 0.0f, error)) {
+        std::cerr << error << '\n';
         return 1;
     }
-    engine.setRealtimeOwner(riffra::RealtimeOwner::control);
-    const auto rejected = engine.deviceParameterStatus(
-        riffra::EffectOwnerSpec{riffra::EffectOwnerKindSpec::track, "track:audio"},
-        "device:audio-effect", error);
-    if (!rejected || rejected->parameters[2].displayValue != "Warm") {
-        std::cerr << "rejected parameter command changed plugin state\n";
+    processRack();
+    const auto previewed = engine.deviceParameterStatus(owner, "device:audio-effect", error);
+    if (!previewed || previewed->parameters[2].displayValue != "Clean" ||
+        previewed->parameters[3].displayValue != "Small" ||
+        previewed->parameters[3].choices[2].displayValue != "Large") {
+        std::cerr << "preview parameter metadata did not update: " << error << '\n';
         return 1;
     }
-    engine.setRealtimeOwner(riffra::RealtimeOwner::audio);
-    error.clear();
-    if (engine.setDeviceParameter(owner, "device:audio-effect", 2, 1.0f, error)) {
-        std::cerr << "parameter command completed without a processing owner\n";
+    const auto captured = engine.devicePersistedState(owner, "device:audio-effect", error);
+    if (!captured || captured->editToken != 0) {
+        std::cerr << "plugin state capture failed: " << error << '\n';
         return 1;
     }
-    engine.setRealtimeOwner(riffra::RealtimeOwner::control);
-    if (engine.deviceParameterStatus(owner, "device:audio-effect", error)->parameters[2].value !=
-        0.5f) {
-        std::cerr << "timed-out parameter command was applied late\n";
-        return 1;
-    }
-    engine.setRealtimeOwner(riffra::RealtimeOwner::audio);
-    {
-        std::jthread audio([&](std::stop_token stop) {
-            juce::AudioBuffer<float> output(2, 512);
-            while (!stop.stop_requested()) {
-                (void)engine.beginBlock(512);
-                engine.mix(output.getArrayOfWritePointers(), 2, 512);
-            }
-        });
-        if (!engine.setDeviceParameter(
-                riffra::EffectOwnerSpec{riffra::EffectOwnerKindSpec::track, "track:audio"},
-                "device:audio-effect", 2, 0.0f, error)) {
-            std::cerr << error << '\n';
-            return 1;
-        }
-        const auto realtimeChanged = engine.deviceParameterStatus(
-            riffra::EffectOwnerSpec{riffra::EffectOwnerKindSpec::track, "track:audio"},
-            "device:audio-effect", error);
-        if (!realtimeChanged || realtimeChanged->parameters[2].displayValue != "Clean" ||
-            realtimeChanged->parameters[3].displayValue != "Small" ||
-            realtimeChanged->parameters[3].choices[2].displayValue != "Large") {
-            std::cerr << "realtime mode-dependent metadata did not update: " << error << '\n';
-            return 1;
-        }
-    }
-    engine.setRealtimeOwner(riffra::RealtimeOwner::control);
     return 0;
 }

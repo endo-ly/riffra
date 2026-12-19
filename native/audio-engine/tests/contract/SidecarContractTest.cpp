@@ -42,19 +42,38 @@ TEST(SidecarContractTest, DecodesEveryCommandFixture) {
     }
 }
 
-TEST(SidecarContractTest, NearestRequiresDisplayAndIsDecoded) {
-    auto fixture = commandFixture("setDeviceParameter");
-    setValue(fixture, {"command", "nearest"}, true);
+TEST(SidecarContractTest, PreviewDeviceParameterIsDecodedAndRangeChecked) {
+    auto fixture = commandFixture("previewDeviceParameter");
+    setValue(fixture, {"command", "payload", "value"}, 1.5);
     juce::String error;
     EXPECT_FALSE(decodes(fixture, error));
-    setValue(fixture, {"command", "value"}, juce::var());
-    setValue(fixture, {"command", "display"}, "-4.00 dB");
+    setValue(fixture, {"command", "payload", "value"}, 0.5);
     error.clear();
     SidecarRequestSpec request;
     ASSERT_TRUE(decodeSidecarRequest(fixture, request, error)) << error;
-    const auto* command = std::get_if<SetDeviceParameterCommand>(&request.command);
+    const auto* lane = std::get_if<EphemeralCommandSpec>(&request.command);
+    ASSERT_NE(lane, nullptr);
+    const auto* command = std::get_if<PreviewDeviceParameterCommand>(lane);
     ASSERT_NE(command, nullptr);
+    EXPECT_EQ(command->deviceId, "device-1");
+    EXPECT_EQ(command->parameterIndex, 2u);
+    EXPECT_FLOAT_EQ(command->value, 0.5f);
+}
+
+TEST(SidecarContractTest, GetDeviceParameterValueForTextCarriesNearest) {
+    auto fixture = commandFixture("getDeviceParameterValueForText");
+    setValue(fixture, {"command", "payload", "nearest"}, true);
+    juce::String error;
+    SidecarRequestSpec request;
+    ASSERT_TRUE(decodeSidecarRequest(fixture, request, error)) << error;
+    const auto* lane = std::get_if<QueryCommandSpec>(&request.command);
+    ASSERT_NE(lane, nullptr);
+    const auto* command = std::get_if<GetDeviceCommand>(lane);
+    ASSERT_NE(command, nullptr);
+    EXPECT_EQ(command->query, DeviceQuery::parameterText);
     EXPECT_TRUE(command->nearest);
+    EXPECT_EQ(command->parameterId, "stable-gain");
+    EXPECT_EQ(command->display, "-6 dB");
 }
 
 TEST(SidecarContractTest, RejectsRepresentativeMalformedCommands) {
@@ -69,27 +88,28 @@ TEST(SidecarContractTest, RejectsRepresentativeMalformedCommands) {
     const auto seek = commandFixture("seekTimeline");
     expectRejected("missing requestId", withoutKey(seek, {}, "requestId"));
     expectRejected("unknown root field", withUnknownKey(seek, {}));
-    expectRejected("missing seek tick", withoutKey(seek, {"command"}, "tick"));
-    expectRejected("unknown seek field", withUnknownKey(seek, {"command"}));
+    expectRejected("missing seek tick", withoutKey(seek, {"command", "payload"}, "tick"));
+    expectRejected("unknown seek field", withUnknownKey(seek, {"command", "payload"}));
     auto invalidTick = cloneJson(seek);
-    setValue(invalidTick, {"command", "tick"}, "later");
+    setValue(invalidTick, {"command", "payload", "tick"}, "later");
     expectRejected("invalid seek tick type", invalidTick);
 
     // MIDI bytes have their own required and typed payload.
     const auto midi = commandFixture("sendTrackMidi");
-    expectRejected("missing MIDI bytes", withoutKey(midi, {"command"}, "bytes"));
-    expectRejected("unknown MIDI command field", withUnknownKey(midi, {"command"}));
+    expectRejected("missing MIDI bytes", withoutKey(midi, {"command", "payload"}, "bytes"));
+    expectRejected("unknown MIDI command field", withUnknownKey(midi, {"command", "payload"}));
     auto invalidBytes = cloneJson(midi);
-    setValue(invalidBytes, {"command", "bytes"}, "not-midi-bytes");
+    setValue(invalidBytes, {"command", "payload", "bytes"}, "not-midi-bytes");
     expectRejected("invalid MIDI bytes type", invalidBytes);
 
     // Snapshot commands carry nested objects whose schema is also strict.
     const auto snapshot = commandFixture("prepareTimelineSnapshot");
-    expectRejected("missing execution snapshot", withoutKey(snapshot, {"command"}, "snapshot"));
+    expectRejected("missing execution snapshot",
+                   withoutKey(snapshot, {"command", "payload"}, "snapshot"));
     expectRejected("unknown execution graph field",
-                   withUnknownKey(snapshot, {"command", "snapshot", "graph"}));
+                   withUnknownKey(snapshot, {"command", "payload", "snapshot", "graph"}));
     auto invalidSnapshot = cloneJson(snapshot);
-    setValue(invalidSnapshot, {"command", "snapshot"}, "not-an-object");
+    setValue(invalidSnapshot, {"command", "payload", "snapshot"}, "not-an-object");
     expectRejected("invalid nested snapshot type", invalidSnapshot);
 }
 
@@ -102,19 +122,19 @@ TEST(SidecarContractTest, RejectsInvalidRigProjections) {
     };
 
     auto emptyId = cloneJson(fixture);
-    setValue(emptyId, {"command", "projection", "rigId"}, "");
+    setValue(emptyId, {"command", "payload", "projection", "rigId"}, "");
     expectRejected(emptyId);
 
-    auto unknown = withUnknownKey(fixture, {"command", "projection"});
+    auto unknown = withUnknownKey(fixture, {"command", "payload", "projection"});
     expectRejected(unknown);
 
     auto duplicate = cloneJson(fixture);
     const auto effect = juce::JSON::parse(
-        R"({"id":"effect:1","path":"effect.vst3","state":{"stateFilePath":null,"parameterValues":[],"bypassed":false}})");
+        R"({"id":"effect:1","path":"effect.vst3","state":{"stateFilePath":null,"parameterValues":[],"programIndex":null,"bypassed":false,"acknowledgedEditToken":null}})");
     juce::Array<juce::var> effects;
     effects.add(effect);
     effects.add(effect);
-    setValue(duplicate, {"command", "projection", "effects"}, effects);
+    setValue(duplicate, {"command", "payload", "projection", "effects"}, effects);
     expectRejected(duplicate);
 }
 
@@ -128,7 +148,7 @@ TEST(SidecarContractTest, RejectsMalformedMidiBytes) {
     };
     for (const auto& bytes : invalidBytes) {
         auto mutated = cloneJson(fixture);
-        setValue(mutated, {"command", "bytes"}, bytes);
+        setValue(mutated, {"command", "payload", "bytes"}, bytes);
         juce::String error;
         EXPECT_FALSE(decodes(mutated, error));
     }
@@ -136,7 +156,7 @@ TEST(SidecarContractTest, RejectsMalformedMidiBytes) {
 
 TEST(SidecarContractTest, ReadsTheRequestIdOfAnInvalidCommand) {
     auto invalid = commandFixture("seekTimeline");
-    setValue(invalid, {"command", "tick"}, "later");
+    setValue(invalid, {"command", "payload", "tick"}, "later");
 
     juce::String error;
     EXPECT_FALSE(decodes(invalid, error));

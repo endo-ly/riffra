@@ -98,7 +98,7 @@ TEST(AudioRenderPipelineTest, EmergencyMutePanicsAuditionedInstrumentBeforeUnmut
     auto rack = PluginRackTestPeer::installInstrument(
         std::make_unique<TestInstrumentProcessor>(trace), 48'000.0, kBlockSize, error);
     ASSERT_NE(rack, nullptr) << error;
-    callback.audition().install(std::shared_ptr<PluginRack>(std::move(rack)), 48'000.0, kBlockSize);
+    callback.audition().install(std::move(rack), 48'000.0, kBlockSize);
     ASSERT_TRUE(callback.audition().enqueueMidi(juce::MidiMessage::noteOn(1, 60, 0.8f)));
     std::array<float, kBlockSize> left{};
     std::array<float, kBlockSize> right{};
