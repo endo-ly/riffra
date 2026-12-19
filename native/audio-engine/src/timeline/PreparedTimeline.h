@@ -74,7 +74,7 @@ struct PreparedTimeline final {
         std::optional<InstrumentSpec> instrument;
         /// Whether the prepared chain can update the committed chain's routing in place.
         bool reuseEffects = false;
-        /// Branch 1/2 instrument projection applied atomically at commit.
+        /// Instrument reuse projection applied atomically at commit.
         std::optional<PendingPluginReuse> pendingInstrumentReuse;
     };
 

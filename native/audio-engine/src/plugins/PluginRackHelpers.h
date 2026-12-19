@@ -159,7 +159,7 @@ struct PendingPluginReuse final {
 /// Applies a staged projection to the existing live rack it was classified against.
 void applyPluginReuse(LivePluginRack& existing, const PendingPluginReuse& reuse);
 
-/// Applies the Branch 3 projection to a freshly built rack.
+/// Applies a projected state to a rack built because no reuse branch applied.
 [[nodiscard]] bool applyBuildingPluginState(BuildingPluginRack& building,
                                             const PluginStateSpec& state,
                                             std::optional<std::uint32_t> existingProgramIndex,

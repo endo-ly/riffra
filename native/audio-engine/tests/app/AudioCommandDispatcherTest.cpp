@@ -305,7 +305,7 @@ TEST(AudioCommandDispatcherTest, RigProjectionReusesBranchDevicesAndClosesEditor
         AudioCommandDispatcherTestPeer::setRigEditor(
             dispatcher, std::make_shared<PluginEditorHost>(prepared), prepared, "effect:1");
 
-        // Branch 2: bypass change keeps the prepared chain and editor.
+        // A bypass change keeps the prepared chain and editor.
         if (!send(projectionCommand(OpenRigCommand{rigProjection(rigEffects(true), 2)}))) {
             stopLoop();
             return;
@@ -316,7 +316,7 @@ TEST(AudioCommandDispatcherTest, RigProjectionReusesBranchDevicesAndClosesEditor
             pipeline.rig().findRack("effect:1") == prepared &&
             pipeline.rig().findRack("effect:1")->status().bypassed;
 
-        // Branch 1: acknowledged edit token is a no-op that keeps parameter values.
+        // An acknowledged edit token is a no-op that keeps parameter values.
         const auto token = prepared->nextEditToken();
         auto valuesBefore = prepared->readParameterValues();
         auto acknowledgedState = rigEffects(false, std::nullopt, token);
@@ -331,7 +331,7 @@ TEST(AudioCommandDispatcherTest, RigProjectionReusesBranchDevicesAndClosesEditor
                               pipeline.rig().findRack("effect:1") == prepared &&
                               !valuesAfter.empty() && valuesAfter == valuesBefore;
 
-        // Branch 3: a changed binary state rebuilds the instance and closes its editor.
+        // A changed binary state rebuilds the instance and closes its editor.
         test::TemporaryDirectory directory;
         const auto stateFile = directory.get().getChildFile("rig-state.vststate");
         const std::array<float, 4> restoredValues{0.25f, 0.5f, 0.0f, 0.0f};
