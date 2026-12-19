@@ -377,7 +377,6 @@ pub(crate) struct WirePluginState {
     #[serde(deserialize_with = "nullable")]
     #[schemars(with = "crate::execution::schema::RequiredNullable<u32>")]
     pub(crate) program_index: Option<u32>,
-    pub(crate) bypassed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]

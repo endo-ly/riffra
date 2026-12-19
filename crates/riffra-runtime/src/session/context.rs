@@ -4,7 +4,6 @@ use crate::session::adapter::AdapterError;
 use riffra_api::output::{ArrangementMutationResult, ArrangementProjectionOutcome};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{AppCore, CreativeSession};
-use riffra_engine::execution::project_session;
 use riffra_engine::{AudioSupervisor, RuntimeDriver, RuntimeReconciler};
 use riffra_host::LibraryDb;
 use riffra_host::ProjectFiles;
@@ -139,13 +138,43 @@ impl<'a, D: RuntimeDriver> SessionContext<'a, D> {
             .map_err(|error| AdapterError::CommandFailed(error.to_string()))
     }
 
+    pub(crate) fn project_proposed_session(
+        &self,
+        project_id: &str,
+        session: &CreativeSession,
+        work: &riffra_core::WorkState,
+    ) -> Result<riffra_engine::execution::ProjectedTimeline, String> {
+        crate::host::projection::project_proposed_session(
+            &self.library_db,
+            self.built_in_instruments,
+            self.audio,
+            project_id,
+            session,
+            work,
+        )
+    }
+
+    pub(crate) fn project_live_session(
+        &self,
+        project_id: &str,
+        session: &CreativeSession,
+        work: &riffra_core::WorkState,
+    ) -> Result<riffra_engine::execution::ProjectedTimeline, String> {
+        crate::host::projection::project_live_session(
+            &self.library_db,
+            self.built_in_instruments,
+            self.audio,
+            self.plugin_observations.as_ref(),
+            project_id,
+            session,
+            work,
+        )
+    }
+
     pub(crate) fn reset_plugin_observations(&self) -> Result<(), AdapterError> {
         let generation = self.audio.query().runtime_generation();
         self.plugin_observations
-            .sync_generation(generation)
-            .map_err(|error| AdapterError::command(error.to_string()))?;
-        self.plugin_observations
-            .reset_timeline()
+            .reset_timeline(generation)
             .map_err(|error| AdapterError::command(error.to_string()))
     }
 
@@ -182,11 +211,6 @@ pub(crate) fn project_committed(
     state: &HostState,
 ) -> ArrangementMutationResult {
     let runtime = state.runtime.as_ref();
-    let plugin_observations = state.plugin_observations.as_ref();
-    let generation = state.runtime_generation();
-    let library_db = &state.library_db;
-    let built_in_instruments = state.built_in_instruments.as_ref();
-    let quarantined_plugin_paths = state.audio.query().quarantined_plugin_paths();
     if state.safe_mode {
         return ArrangementMutationResult {
             canonical: crate::client_state::canonical_state(&canonical),
@@ -199,20 +223,8 @@ pub(crate) fn project_committed(
         sequence: canonical.sequence,
         session_revision: canonical.session.arrangement.revision,
     };
-    let projected = match project_session(
-        library_db,
-        built_in_instruments,
-        &canonical.project_id,
-        &canonical.session,
-        &canonical.work,
-        &quarantined_plugin_paths,
-    ) {
-        Ok(mut projected) => plugin_observations
-            .inject_timeline_tokens(&mut projected, generation)
-            .map(|()| projected)
-            .map_err(|error| error.to_string()),
-        Err(message) => Err(message),
-    };
+    let projected =
+        state.project_live_session(&canonical.project_id, &canonical.session, &canonical.work);
     let projected = match projected {
         Ok(projected) => projected,
         Err(message) => {

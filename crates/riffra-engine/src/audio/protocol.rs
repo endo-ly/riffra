@@ -298,7 +298,6 @@ pub(super) fn decode_wire_plugin_state(
         parameter_values: state.parameter_values,
         state_data,
         program_index: state.program_index,
-        bypassed: state.bypassed,
     })
 }
 
@@ -664,7 +663,6 @@ mod tests {
         assert_eq!(observed.state.state_data.as_deref(), Some("c3RhdGU="));
         assert_eq!(observed.state.parameter_values, vec![0.25, 0.75]);
         assert_eq!(observed.state.program_index, Some(1));
-        assert!(!observed.state.bypassed);
         assert!(!observed.is_final);
         assert_eq!(observed.source_plugin_path, None);
     }

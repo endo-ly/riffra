@@ -5,6 +5,7 @@
 //! generation changes or the active Project is replaced.
 
 use riffra_core::{CreativeSession, DeviceId, EffectOwner, Vst3Plugin};
+use riffra_engine::RuntimePluginState;
 use riffra_engine::execution::{
     GraphEffectDevice, GraphInstrument, GraphMixer, ProjectedTimeline, RigProjection,
 };
@@ -29,21 +30,28 @@ pub(crate) struct PluginObservations {
     state: Mutex<ObservationState>,
 }
 
+fn synchronize_generation(state: &mut ObservationState, generation: u64) {
+    if state.generation == generation {
+        return;
+    }
+    state.generation = generation;
+    state.timeline_tokens.clear();
+    state.timeline_floors.clear();
+    state.rig_tokens.clear();
+}
+
 impl PluginObservations {
     fn lock(&self) -> Result<MutexGuard<'_, ObservationState>, PluginObservationError> {
         self.state.lock().map_err(|_| PluginObservationError)
     }
 
-    pub(crate) fn sync_generation(&self, generation: u64) -> Result<(), PluginObservationError> {
+    fn lock_at_generation(
+        &self,
+        generation: u64,
+    ) -> Result<MutexGuard<'_, ObservationState>, PluginObservationError> {
         let mut state = self.lock()?;
-        if state.generation == generation {
-            return Ok(());
-        }
-        state.generation = generation;
-        state.timeline_tokens.clear();
-        state.timeline_floors.clear();
-        state.rig_tokens.clear();
-        Ok(())
+        synchronize_generation(&mut state, generation);
+        Ok(state)
     }
 
     pub(crate) fn record_timeline_token(
@@ -51,8 +59,9 @@ impl PluginObservations {
         owner: EffectOwner,
         device_id: DeviceId,
         edit_token: u64,
+        generation: u64,
     ) -> Result<(), PluginObservationError> {
-        self.lock()?
+        self.lock_at_generation(generation)?
             .timeline_tokens
             .insert((owner, device_id), edit_token);
         Ok(())
@@ -62,8 +71,9 @@ impl PluginObservations {
         &self,
         devices: &[(EffectOwner, DeviceId)],
         invalidated_revision: u64,
+        generation: u64,
     ) -> Result<(), PluginObservationError> {
-        let mut state = self.lock()?;
+        let mut state = self.lock_at_generation(generation)?;
         for key in devices {
             state.timeline_tokens.remove(key);
             let floor = state.timeline_floors.entry(key.clone()).or_default();
@@ -72,8 +82,8 @@ impl PluginObservations {
         Ok(())
     }
 
-    pub(crate) fn reset_timeline(&self) -> Result<(), PluginObservationError> {
-        let mut state = self.lock()?;
+    pub(crate) fn reset_timeline(&self, generation: u64) -> Result<(), PluginObservationError> {
+        let mut state = self.lock_at_generation(generation)?;
         state.timeline_tokens.clear();
         state.timeline_floors.clear();
         Ok(())
@@ -84,8 +94,9 @@ impl PluginObservations {
         owner: &EffectOwner,
         device_id: &DeviceId,
         projection_revision: u64,
+        generation: u64,
     ) -> Result<bool, PluginObservationError> {
-        let state = self.lock()?;
+        let state = self.lock_at_generation(generation)?;
         let floor = state
             .timeline_floors
             .get(&(owner.clone(), device_id.clone()))
@@ -99,8 +110,7 @@ impl PluginObservations {
         projection: &mut ProjectedTimeline,
         generation: u64,
     ) -> Result<(), PluginObservationError> {
-        self.sync_generation(generation)?;
-        let state = self.lock()?;
+        let state = self.lock_at_generation(generation)?;
         let graph = &mut projection.snapshot.graph;
         for track in &mut graph.tracks {
             let owner = EffectOwner::Track {
@@ -128,8 +138,9 @@ impl PluginObservations {
         rig_id: &str,
         device_id: DeviceId,
         edit_token: u64,
+        generation: u64,
     ) -> Result<(), PluginObservationError> {
-        self.lock()?
+        self.lock_at_generation(generation)?
             .rig_tokens
             .insert((rig_id.to_owned(), device_id), edit_token);
         Ok(())
@@ -139,15 +150,22 @@ impl PluginObservations {
         &self,
         rig_id: &str,
         device_id: &DeviceId,
+        generation: u64,
     ) -> Result<(), PluginObservationError> {
-        self.lock()?
+        self.lock_at_generation(generation)?
             .rig_tokens
             .remove(&(rig_id.to_owned(), device_id.clone()));
         Ok(())
     }
 
-    pub(crate) fn clear_rig(&self, rig_id: &str) -> Result<(), PluginObservationError> {
-        self.lock()?.rig_tokens.retain(|(id, _), _| id != rig_id);
+    pub(crate) fn clear_rig(
+        &self,
+        rig_id: &str,
+        generation: u64,
+    ) -> Result<(), PluginObservationError> {
+        self.lock_at_generation(generation)?
+            .rig_tokens
+            .retain(|(id, _), _| id != rig_id);
         Ok(())
     }
 
@@ -156,8 +174,7 @@ impl PluginObservations {
         projection: &mut RigProjection,
         generation: u64,
     ) -> Result<(), PluginObservationError> {
-        self.sync_generation(generation)?;
-        let state = self.lock()?;
+        let state = self.lock_at_generation(generation)?;
         for device in &mut projection.effects {
             if let GraphEffectDevice::Vst3 {
                 id, state: plugin, ..
@@ -171,6 +188,21 @@ impl PluginObservations {
         }
         Ok(())
     }
+}
+
+/// Returns whether the canonical plugin already matches a runtime snapshot.
+pub(crate) fn plugin_state_matches(plugin: &Vst3Plugin, state: &RuntimePluginState) -> bool {
+    let canonical_state_data = plugin
+        .state_data
+        .as_deref()
+        .filter(|value| !value.is_empty());
+    let runtime_state_data = state
+        .state_data
+        .as_deref()
+        .filter(|value| !value.is_empty());
+    plugin.parameter_values == state.parameter_values
+        && canonical_state_data == runtime_state_data
+        && plugin.program_index == state.program_index
 }
 
 /// Lists the VST3 devices whose plugin state or bypass differs between two
@@ -344,12 +376,11 @@ mod tests {
     fn timeline_tokens_are_injected_cleared_and_discarded_on_generation_change() {
         // Arrange
         let observations = PluginObservations::default();
-        observations.sync_generation(1).unwrap();
         let device_id: DeviceId = "device:1".to_owned().try_into().unwrap();
 
         // Act
         observations
-            .record_timeline_token(EffectOwner::Master, device_id.clone(), 9)
+            .record_timeline_token(EffectOwner::Master, device_id.clone(), 9, 1)
             .unwrap();
         let mut projection = timeline_projection(&device_id);
         observations
@@ -362,16 +393,16 @@ mod tests {
             Some(9)
         );
         observations
-            .clear_timeline_devices(&[(EffectOwner::Master, device_id.clone())], 5)
+            .clear_timeline_devices(&[(EffectOwner::Master, device_id.clone())], 5, 1)
             .unwrap();
         assert!(
             observations
-                .timeline_observation_stale(&EffectOwner::Master, &device_id, 4)
+                .timeline_observation_stale(&EffectOwner::Master, &device_id, 4, 1)
                 .unwrap()
         );
         assert!(
             !observations
-                .timeline_observation_stale(&EffectOwner::Master, &device_id, 5)
+                .timeline_observation_stale(&EffectOwner::Master, &device_id, 5, 1)
                 .unwrap()
         );
         let mut projection = timeline_projection(&device_id);
@@ -383,9 +414,8 @@ mod tests {
             None
         );
         observations
-            .record_timeline_token(EffectOwner::Master, device_id.clone(), 11)
+            .record_timeline_token(EffectOwner::Master, device_id.clone(), 11, 1)
             .unwrap();
-        observations.sync_generation(2).unwrap();
         let mut projection = timeline_projection(&device_id);
         observations
             .inject_timeline_tokens(&mut projection, 2)
@@ -451,7 +481,6 @@ mod tests {
     fn rig_tokens_are_injected_and_discarded_on_generation_change() {
         // Arrange
         let observations = PluginObservations::default();
-        observations.sync_generation(1).unwrap();
         let device_id: DeviceId = "device:1".to_owned().try_into().unwrap();
         let mut projection = RigProjection {
             rig_id: "rig:1".into(),
@@ -463,13 +492,12 @@ mod tests {
 
         // Act
         observations
-            .record_rig_token("rig:1", device_id.clone(), 4)
+            .record_rig_token("rig:1", device_id.clone(), 4, 1)
             .unwrap();
         observations.inject_rig_tokens(&mut projection, 1).unwrap();
 
         // Assert
         assert_eq!(token_of(&projection.effects[0]), Some(4));
-        observations.sync_generation(2).unwrap();
         observations.inject_rig_tokens(&mut projection, 2).unwrap();
         assert_eq!(token_of(&projection.effects[0]), None);
     }

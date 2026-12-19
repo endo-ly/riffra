@@ -5,7 +5,7 @@
 //! switches.
 
 use super::control::{audio_error, command_error};
-use super::observations::PluginObservations;
+use super::observations::{PluginObservations, plugin_state_matches};
 use super::persistence::QueuedRigObservation;
 use super::*;
 use riffra_api::ControlOutput;
@@ -119,32 +119,23 @@ impl RigHost {
                 "discarding rig plugin state captured for another plugin");
             return Ok(());
         }
-        let canonical_state_data = plugin.state_data.as_deref().filter(|v| !v.is_empty());
-        let runtime_state_data = observation
-            .state
-            .state_data
-            .as_deref()
-            .filter(|v| !v.is_empty());
-        let same_state = plugin.parameter_values == observation.state.parameter_values
-            && canonical_state_data == runtime_state_data
-            && plugin.program_index == observation.state.program_index;
-        if !same_state {
-            let bypassed = device.bypassed;
+        if !plugin_state_matches(plugin, &observation.state) {
             rig.apply_plugin_state(
                 device_id,
                 observation.state.parameter_values.clone(),
                 observation.state.state_data.clone(),
                 observation.state.program_index,
-                bypassed,
             )?;
             save_rig(&self.store, &rig).map_err(|error| error.message)?;
         }
         if active_matches {
             observations
-                .sync_generation(generation)
-                .map_err(|error| error.to_string())?;
-            observations
-                .record_rig_token(rig_id, device_id.clone(), observation.edit_token)
+                .record_rig_token(
+                    rig_id,
+                    device_id.clone(),
+                    observation.edit_token,
+                    generation,
+                )
                 .map_err(|error| error.to_string())?;
         }
         Ok(())
@@ -350,7 +341,7 @@ impl HostState {
     ) -> Result<ControlOutput, ProtocolError> {
         let mut host = self.lock_rig()?;
         self.plugin_observations
-            .clear_rig(&params.rig_id)
+            .clear_rig(&params.rig_id, self.runtime_generation())
             .map_err(|error| command_error(error.to_string()))?;
         if host
             .active
@@ -439,7 +430,7 @@ impl HostState {
         params: RigDeviceParams,
     ) -> Result<ControlOutput, ProtocolError> {
         self.plugin_observations
-            .clear_rig_device(&params.rig_id, &params.device_id)
+            .clear_rig_device(&params.rig_id, &params.device_id, self.runtime_generation())
             .map_err(|error| command_error(error.to_string()))?;
         self.edit_rig(&params.rig_id, |rig| {
             rig.remove_effect(&params.device_id)
@@ -452,7 +443,7 @@ impl HostState {
         params: RigEffectReorderParams,
     ) -> Result<ControlOutput, ProtocolError> {
         self.plugin_observations
-            .clear_rig(&params.rig_id)
+            .clear_rig(&params.rig_id, self.runtime_generation())
             .map_err(|error| command_error(error.to_string()))?;
         self.edit_rig(&params.rig_id, |rig| {
             rig.reorder_effects(&params.device_ids)
@@ -465,7 +456,7 @@ impl HostState {
         params: RigDeviceBypassParams,
     ) -> Result<ControlOutput, ProtocolError> {
         self.plugin_observations
-            .clear_rig_device(&params.rig_id, &params.device_id)
+            .clear_rig_device(&params.rig_id, &params.device_id, self.runtime_generation())
             .map_err(|error| command_error(error.to_string()))?;
         self.edit_rig(&params.rig_id, |rig| {
             rig.set_effect_bypassed(&params.device_id, params.bypassed)
@@ -536,7 +527,7 @@ impl HostState {
             let rig_id = active.id.clone();
             self.audio.close_rig().map_err(audio_error)?;
             self.plugin_observations
-                .clear_rig(&rig_id)
+                .clear_rig(&rig_id, self.runtime_generation())
                 .map_err(|error| command_error(error.to_string()))?;
             host.active = None;
         }
@@ -820,7 +811,6 @@ mod tests {
                 parameter_values,
                 state_data,
                 program_index: None,
-                bypassed: false,
             },
             is_final,
             source_plugin_path: None,

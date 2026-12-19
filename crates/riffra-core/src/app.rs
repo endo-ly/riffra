@@ -1504,17 +1504,16 @@ mod tests {
         core.application(&storage, commit_source())
             .set_track_instrument(&track_id, Some(instrument))
             .unwrap();
+        let owner = crate::EffectOwner::Track {
+            id: (track_id).to_owned(),
+        };
+        let device = device_id("device:synth");
+        core.application(&storage, commit_source())
+            .replace_plugin_state(&owner, &device, vec![0.25], Some("state".into()))
+            .unwrap();
         let with_state = core
             .application(&storage, commit_source())
-            .persist_plugin_state(
-                &crate::EffectOwner::Track {
-                    id: (track_id).to_owned(),
-                },
-                &device_id("device:synth"),
-                vec![0.25],
-                Some("state".into()),
-                true,
-            )
+            .set_device_bypassed(&owner, &device, true)
             .unwrap();
         let instrument = with_state.arrangement.tracks[0]
             .instrument

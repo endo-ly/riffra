@@ -293,7 +293,7 @@ struct TimelineLoadProgressSpec final {
 struct TimelineIdleAckSpec final {};
 /// Completes `sendTrackMidi` and `panicTrackMidi`.
 struct MidiAckSpec final {};
-/// Completes `setChannelMix` and `setSendLevel`.
+/// Completes `previewChannelMix` and `previewSendLevel`.
 struct MixAckSpec final {};
 /// Completes the Track Device commands that change a device or open its editor.
 struct DeviceAckSpec final {};
@@ -537,7 +537,6 @@ inline wire::WirePluginState toWirePluginState(const PluginStateSpec& state) {
     result.parameterValues = state.parameterValues;
     result.stateFilePath = state.stateFilePath;
     result.programIndex = state.programIndex;
-    result.bypassed = state.bypassed;
     return result;
 }
 

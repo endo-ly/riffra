@@ -584,7 +584,6 @@ struct WirePluginState final {
     std::vector<float> parameterValues{};
     std::optional<juce::String> stateFilePath{};
     std::optional<std::uint32_t> programIndex{};
-    bool bypassed{};
 };
 
 enum class WireRecordingPhase { idle, countingIn, recording, stopping };

@@ -445,15 +445,6 @@ impl AudioLifecycle<'_> {
         self.supervisor.cancel_waits_for_shutdown();
     }
 
-    pub fn restart_sidecar_for_runtime(
-        &self,
-        expected_generation: u64,
-        timeout: Duration,
-    ) -> NativeAudioResult<()> {
-        self.supervisor
-            .restart_sidecar_for_runtime(expected_generation, timeout)
-    }
-
     pub fn ensure_running_and_reproject(&self, starting_message: &str) -> NativeAudioResult<()> {
         self.supervisor
             .ensure_running_and_reproject(starting_message)

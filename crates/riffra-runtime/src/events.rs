@@ -581,7 +581,6 @@ pub(crate) mod tests {
                 parameter_values: vec![0.25],
                 state_data: Some("cHJlc2V0".into()),
                 program_index: None,
-                bypassed: false,
             },
             is_final: true,
             source_plugin_path: None,

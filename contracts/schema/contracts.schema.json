@@ -5894,16 +5894,12 @@
           ],
           "format": "uint32",
           "minimum": 0
-        },
-        "bypassed": {
-          "type": "boolean"
         }
       },
       "required": [
         "parameterValues",
         "stateFilePath",
-        "programIndex",
-        "bypassed"
+        "programIndex"
       ]
     },
     "WireRecordingPhase": {

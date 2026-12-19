@@ -1,4 +1,5 @@
 use super::HostState;
+use super::observations::plugin_state_matches;
 use super::rig::{RigChangeError, RigHost};
 use crate::events::{PluginPersistenceEvent, PluginPersistenceSubscription};
 use riffra_core::{CommitSource, DeviceId, EffectOwner, Origin};
@@ -143,14 +144,11 @@ impl PluginStatePersistenceCoordinator {
                                     let _ = result.send(());
                                 }
                                 PluginPersistenceCommand::DiscardPending { result } => {
-                                    while let Ok(event) = subscription.try_recv() {
-                                        if matches!(event, PluginPersistenceEvent::RuntimeRestarted)
-                                            && let Some(state) = state.upgrade()
-                                            && let Err(error) = state.sync_plugin_observations()
-                                        {
-                                            tracing::error!(%error, "plugin observations could not be synchronized after runtime restart");
-                                        }
-                                    }
+                                    drain_subscription(
+                                        &subscription,
+                                        &mut pending,
+                                        &mut next_order,
+                                    );
                                     pending = PendingObservations::default();
                                     let _ = result.send(());
                                 }
@@ -167,24 +165,14 @@ impl PluginStatePersistenceCoordinator {
                             break;
                         }
                         match subscription.recv_timeout(std::time::Duration::from_millis(24)) {
-                            Ok(PluginPersistenceEvent::RuntimeRestarted) => {
-                                if let Some(state) = state.upgrade()
-                                    && let Err(error) = state.sync_plugin_observations()
-                                {
-                                    tracing::error!(%error, "plugin observations could not be synchronized after runtime restart");
-                                }
-                                pending = PendingObservations::default();
-                            }
-                            Ok(PluginPersistenceEvent::Observed(event)) => {
-                                let final_state = event.is_final;
-                                collect_observation(&mut pending, event, &mut next_order);
+                            Ok(event) => {
+                                let final_state = matches!(
+                                    &event,
+                                    PluginPersistenceEvent::Observed(observed) if observed.is_final
+                                );
+                                apply_subscription_event(event, &mut pending, &mut next_order);
                                 if final_state {
-                                    flush_plugin_observations(
-                                        &state,
-                                        &mut pending,
-                                        false,
-                                        true,
-                                    );
+                                    flush_plugin_observations(&state, &mut pending, false, true);
                                 }
                             }
                             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -224,20 +212,28 @@ impl PluginStatePersistenceCoordinator {
     }
 }
 
+fn apply_subscription_event(
+    event: PluginPersistenceEvent,
+    pending: &mut PendingObservations,
+    next_order: &mut u64,
+) {
+    match event {
+        PluginPersistenceEvent::RuntimeRestarted => {
+            *pending = PendingObservations::default();
+        }
+        PluginPersistenceEvent::Observed(event) => {
+            collect_observation(pending, event, next_order);
+        }
+    }
+}
+
 fn drain_subscription(
     subscription: &PluginPersistenceSubscription,
     pending: &mut PendingObservations,
     next_order: &mut u64,
 ) {
     while let Ok(event) = subscription.try_recv() {
-        match event {
-            PluginPersistenceEvent::RuntimeRestarted => {
-                *pending = PendingObservations::default();
-            }
-            PluginPersistenceEvent::Observed(event) => {
-                collect_observation(pending, event, next_order);
-            }
-        }
+        apply_subscription_event(event, pending, next_order);
     }
 }
 
@@ -447,13 +443,14 @@ impl HostState {
         observation: QueuedTimelineObservation,
         project_runtime: bool,
     ) -> Result<(), String> {
-        self.sync_plugin_observations()?;
+        let generation = self.runtime_generation();
         if self
             .plugin_observations
             .timeline_observation_stale(
                 &observation.owner,
                 &observation.device_id,
                 observation.projection_revision,
+                generation,
             )
             .map_err(|error| error.to_string())?
         {
@@ -488,6 +485,7 @@ impl HostState {
                     observation.owner.clone(),
                     observation.device_id.clone(),
                     observation.edit_token,
+                    generation,
                 )
                 .map_err(|error| error.to_string())?;
             self.confirm_final_plugin_state(&observation, bypassed);
@@ -539,20 +537,6 @@ impl HostState {
                 source_plugin_path: observation.source_plugin_path.clone(),
             }));
     }
-}
-
-fn plugin_state_matches(plugin: &riffra_core::Vst3Plugin, state: &RuntimePluginState) -> bool {
-    let canonical_state_data = plugin
-        .state_data
-        .as_deref()
-        .filter(|value| !value.is_empty());
-    let runtime_state_data = state
-        .state_data
-        .as_deref()
-        .filter(|value| !value.is_empty());
-    plugin.parameter_values == state.parameter_values
-        && canonical_state_data == runtime_state_data
-        && plugin.program_index == state.program_index
 }
 
 /// Returns the source of the revision that stores one device's plugin state.
@@ -685,7 +669,6 @@ mod tests {
                 parameter_values,
                 state_data: state_data.map(str::to_owned),
                 program_index,
-                bypassed: false,
             },
             is_final,
             source_plugin_path: Some("effect.vst3".into()),
@@ -871,10 +854,10 @@ mod tests {
             id: "track:1".try_into().unwrap(),
         };
         let device_id: DeviceId = "device:1".try_into().unwrap();
-        state.plugin_observations.sync_generation(0).unwrap();
+        let generation = state.runtime_generation();
         state
             .plugin_observations
-            .clear_timeline_devices(&[(owner, device_id)], 5)
+            .clear_timeline_devices(&[(owner, device_id)], 5, generation)
             .unwrap();
 
         // Act
@@ -977,7 +960,6 @@ mod tests {
                     parameter_values: vec![0.5],
                     state_data: Some("preset".into()),
                     program_index: None,
-                    bypassed: false,
                 },
                 is_final: true,
                 source_plugin_path: Some("effect.vst3".into()),

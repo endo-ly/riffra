@@ -1,18 +1,76 @@
 //! Live Timeline projection assembly for one Host.
 
 use super::HostState;
+use super::observations::PluginObservations;
+use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{CreativeSession, WorkState};
+use riffra_engine::AudioSupervisor;
 use riffra_engine::execution::{ProjectedTimeline, project_session};
+use riffra_host::LibraryDb;
+
+/// Builds a projection for a proposed Session without observation tokens.
+pub(crate) fn project_proposed_session(
+    library_db: &LibraryDb,
+    built_in_instruments: &BuiltInInstrumentCatalog,
+    audio: &AudioSupervisor,
+    project_id: &str,
+    session: &CreativeSession,
+    work: &WorkState,
+) -> Result<ProjectedTimeline, String> {
+    project_session(
+        library_db,
+        built_in_instruments,
+        project_id,
+        session,
+        work,
+        &audio.query().quarantined_plugin_paths(),
+    )
+}
+
+/// Builds the projection for the live canonical Session, including
+/// acknowledged observation tokens.
+pub(crate) fn project_live_session(
+    library_db: &LibraryDb,
+    built_in_instruments: &BuiltInInstrumentCatalog,
+    audio: &AudioSupervisor,
+    observations: &PluginObservations,
+    project_id: &str,
+    session: &CreativeSession,
+    work: &WorkState,
+) -> Result<ProjectedTimeline, String> {
+    let mut projection = project_proposed_session(
+        library_db,
+        built_in_instruments,
+        audio,
+        project_id,
+        session,
+        work,
+    )?;
+    observations
+        .inject_timeline_tokens(&mut projection, audio.query().runtime_generation())
+        .map_err(|error| error.to_string())?;
+    Ok(projection)
+}
 
 impl HostState {
     pub(crate) fn runtime_generation(&self) -> u64 {
         self.audio.query().runtime_generation()
     }
 
-    pub(crate) fn sync_plugin_observations(&self) -> Result<(), String> {
-        self.plugin_observations
-            .sync_generation(self.runtime_generation())
-            .map_err(|error| error.to_string())
+    pub(crate) fn project_proposed_session(
+        &self,
+        project_id: &str,
+        session: &CreativeSession,
+        work: &WorkState,
+    ) -> Result<ProjectedTimeline, String> {
+        project_proposed_session(
+            &self.library_db,
+            self.built_in_instruments.as_ref(),
+            &self.audio,
+            project_id,
+            session,
+            work,
+        )
     }
 
     pub(crate) fn project_live_session(
@@ -21,18 +79,15 @@ impl HostState {
         session: &CreativeSession,
         work: &WorkState,
     ) -> Result<ProjectedTimeline, String> {
-        let mut projection = project_session(
+        project_live_session(
             &self.library_db,
             self.built_in_instruments.as_ref(),
+            &self.audio,
+            self.plugin_observations.as_ref(),
             project_id,
             session,
             work,
-            &self.audio.query().quarantined_plugin_paths(),
-        )?;
-        self.plugin_observations
-            .inject_timeline_tokens(&mut projection, self.runtime_generation())
-            .map_err(|error| error.to_string())?;
-        Ok(projection)
+        )
     }
 }
 
@@ -44,8 +99,8 @@ mod tests {
     use riffra_api::output::{PluginEntry, PluginFormat, PluginRole, PluginScanState, ScanReport};
     use riffra_control::{ControlRequest, RequestOrigin};
     use riffra_core::{CreativeSession, DeviceId, EffectDevice, EffectOwner, Track};
-    use riffra_engine::AudioSupervisor;
     use riffra_engine::execution::{GraphEffectDevice, GraphPluginState};
+    use riffra_engine::{AudioSupervisor, CapturedPluginState, RuntimePluginState};
     use std::sync::Arc;
 
     fn plugin_host(
@@ -142,10 +197,11 @@ mod tests {
     fn canonical_device_edits_clear_the_acknowledged_token_without_changing_the_plugin_binary() {
         // Arrange
         let (root, state, project_id, owner, device_id) = plugin_host("device-edits", Some(2));
+        let generation = state.runtime_generation();
         let initial = projected_plugin(&state, &project_id);
         state
             .plugin_observations
-            .record_timeline_token(owner.clone(), device_id.clone(), 4)
+            .record_timeline_token(owner.clone(), device_id.clone(), 4, generation)
             .unwrap();
         assert_eq!(
             projected_plugin(&state, &project_id).acknowledged_edit_token,
@@ -170,7 +226,7 @@ mod tests {
         // Act: bypass through the API.
         state
             .plugin_observations
-            .record_timeline_token(owner.clone(), device_id.clone(), 5)
+            .record_timeline_token(owner.clone(), device_id.clone(), 5, generation)
             .unwrap();
         assert_eq!(
             projected_plugin(&state, &project_id).acknowledged_edit_token,
@@ -195,7 +251,7 @@ mod tests {
         // Act: plugin.state.set through the API.
         state
             .plugin_observations
-            .record_timeline_token(owner, device_id, 6)
+            .record_timeline_token(owner, device_id, 6, generation)
             .unwrap();
         assert_eq!(
             projected_plugin(&state, &project_id).acknowledged_edit_token,
@@ -238,6 +294,7 @@ mod tests {
     fn history_moves_clear_the_acknowledged_token() {
         // Arrange
         let (root, state, project_id, owner, device_id) = plugin_host("history", Some(2));
+        let generation = state.runtime_generation();
         let mut writer = state.project.write(crate::test_support::commit_source());
         let committed = writer
             .commit(|mut app| app.set_device_parameter(&owner, &device_id, 0, 0.75))
@@ -246,7 +303,7 @@ mod tests {
         state.finalize_commit(committed, PublishOptions::RUNTIME);
         state
             .plugin_observations
-            .record_timeline_token(owner.clone(), device_id.clone(), 7)
+            .record_timeline_token(owner.clone(), device_id.clone(), 7, generation)
             .unwrap();
         assert_eq!(
             projected_plugin(&state, &project_id).acknowledged_edit_token,
@@ -264,7 +321,7 @@ mod tests {
         // Act: Redo
         state
             .plugin_observations
-            .record_timeline_token(owner, device_id, 8)
+            .record_timeline_token(owner, device_id, 8, generation)
             .unwrap();
         assert_eq!(
             projected_plugin(&state, &project_id).acknowledged_edit_token,
@@ -276,6 +333,50 @@ mod tests {
         let redone = projected_plugin(&state, &project_id);
         assert_eq!(redone.acknowledged_edit_token, None);
         assert_eq!(redone.parameter_values, [0.75]);
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[test]
+    fn program_convergence_acknowledges_the_captured_edit_token() {
+        // Arrange
+        let (root, state, project_id, owner, device_id) = plugin_host("program-convergence", None);
+        let source = crate::test_support::commit_source();
+        let mut writer = state.project.write(source.clone());
+        let committed = writer
+            .commit(|mut app| app.set_plugin_program(&owner, &device_id, 2))
+            .unwrap();
+        drop(writer);
+        let (program_mutation, _) = state.finalize_commit(committed, PublishOptions::RUNTIME);
+        let selected = projected_plugin(&state, &project_id);
+        assert_eq!(selected.program_index, Some(2));
+        assert_eq!(selected.acknowledged_edit_token, None);
+
+        // Act
+        let writer = state.project.write(source.clone());
+        state
+            .converge_plugin_program(
+                writer,
+                &project_id,
+                &owner,
+                &device_id,
+                program_mutation,
+                CapturedPluginState {
+                    state: RuntimePluginState {
+                        parameter_values: vec![0.75],
+                        state_data: Some("bmV3".into()),
+                        program_index: Some(2),
+                    },
+                    edit_token: 9,
+                },
+            )
+            .unwrap();
+
+        // Assert
+        let converged = projected_plugin(&state, &project_id);
+        assert_eq!(converged.program_index, Some(2));
+        assert_eq!(converged.parameter_values, [0.75]);
+        assert_eq!(converged.acknowledged_edit_token, Some(9));
+        assert_ne!(converged.state_file_path, selected.state_file_path);
         drop(state);
         let _ = std::fs::remove_dir_all(root);
     }

@@ -183,22 +183,16 @@ impl HostState {
             job_id: None,
         };
         let started = match mode {
-            AuditionMode::Live => execution::project_session(
-                &self.library_db,
-                self.built_in_instruments.as_ref(),
-                &canonical.project_id,
-                &session,
-                &work,
-                &self.audio.query().quarantined_plugin_paths(),
-            )
-            .map(Arc::new)
-            .map_err(command_error)
-            .and_then(|projection| {
-                self.runtime
-                    .submit_audition(projection, audition.epoch)
-                    .map_err(runtime_error)
-            })
-            .map(|_| self.install_audition(Some(audition))),
+            AuditionMode::Live => self
+                .project_proposed_session(&canonical.project_id, &session, &work)
+                .map(Arc::new)
+                .map_err(command_error)
+                .and_then(|projection| {
+                    self.runtime
+                        .submit_audition(projection, audition.epoch)
+                        .map_err(runtime_error)
+                })
+                .map(|_| self.install_audition(Some(audition))),
             AuditionMode::Rendered => {
                 self.start_audition_render(audition, work, &canonical.project_id)
             }
@@ -259,14 +253,8 @@ impl HostState {
         let work = audition_work(&canonical.work, audition.session.arrangement.timebase.ppq);
         match audition.mode {
             AuditionMode::Live => {
-                let projection = execution::project_session(
-                    &self.library_db,
-                    self.built_in_instruments.as_ref(),
-                    &canonical.project_id,
-                    &audition.session,
-                    &work,
-                    &self.audio.query().quarantined_plugin_paths(),
-                );
+                let projection =
+                    self.project_proposed_session(&canonical.project_id, &audition.session, &work);
                 if self.audition_rebuild.load(Ordering::Acquire) != revision {
                     return;
                 }

@@ -19,8 +19,7 @@
         0.75
       ],
       "stateFilePath": "runtime-state/blobs/opaque.vststate",
-      "programIndex": 1,
-      "bypassed": false
+      "programIndex": 1
     },
     "isFinal": false,
     "sourcePluginPath": null

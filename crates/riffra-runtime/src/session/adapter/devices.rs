@@ -985,17 +985,18 @@ mod tests {
             .unwrap(),
         );
         let core = project(&root, session);
+        let owner = riffra_core::EffectOwner::Track {
+            id: "track:guitar".try_into().unwrap(),
+        };
+        let amp: riffra_core::DeviceId = "device:amp".try_into().unwrap();
         let saved = core
             .write(crate::test_support::commit_source())
             .commit(|mut app| {
-                app.persist_plugin_state(
-                    &riffra_core::EffectOwner::Track {
-                        id: "track:guitar".try_into().unwrap(),
-                    },
-                    &"device:amp".try_into().unwrap(),
+                app.replace_plugin_state(
+                    &owner,
+                    &amp,
                     vec![0.25, 0.75],
                     Some("opaque-state".into()),
-                    true,
                 )
             })
             .unwrap()
@@ -1007,6 +1008,10 @@ mod tests {
                 .parameter_values,
             [0.25, 0.75]
         );
+        let _ = core
+            .write(crate::test_support::commit_source())
+            .commit(|mut app| app.set_device_bypassed(&owner, &amp, true))
+            .unwrap();
         for (owner, id) in [
             (
                 riffra_core::EffectOwner::Bus {
@@ -1016,17 +1021,21 @@ mod tests {
             ),
             (riffra_core::EffectOwner::Master, "device:master"),
         ] {
+            let device: riffra_core::DeviceId = id.try_into().unwrap();
             let _ = core
                 .write(crate::test_support::commit_source())
                 .commit(|mut app| {
-                    app.persist_plugin_state(
+                    app.replace_plugin_state(
                         &owner,
-                        &id.try_into().unwrap(),
+                        &device,
                         vec![0.25, 0.75],
                         Some("opaque-state".into()),
-                        true,
                     )
                 })
+                .unwrap();
+            let _ = core
+                .write(crate::test_support::commit_source())
+                .commit(|mut app| app.set_device_bypassed(&owner, &device, true))
                 .unwrap();
         }
         let restored = core

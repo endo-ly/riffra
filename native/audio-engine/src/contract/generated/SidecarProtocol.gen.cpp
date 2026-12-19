@@ -6991,14 +6991,7 @@ bool decodeWirePluginState(const juce::var& value, const juce::String& path,
                 return false;
         }
     }
-    juce::var fieldValue63;
-    if (!readRequiredField(value, "bypassed", path, fieldValue63, error)) return false;
-    {
-        if (!decodeBoolValue(fieldValue63, childPath(path, "bypassed"), output.bypassed, error))
-            return false;
-    }
-    return finishObject(value, path,
-                        {"parameterValues", "stateFilePath", "programIndex", "bypassed"}, error);
+    return finishObject(value, path, {"parameterValues", "stateFilePath", "programIndex"}, error);
 }
 
 juce::var encodeWirePluginState(const WirePluginState& value) {
@@ -7014,7 +7007,6 @@ juce::var encodeWirePluginState(const WirePluginState& value) {
                encodeOptional(value.programIndex, [](const auto& item) -> juce::var {
                    return juce::var(static_cast<juce::int64>(item));
                }));
-    writer.set("bypassed", juce::var(value.bypassed));
     return writer.build();
 }
 

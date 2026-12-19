@@ -5,6 +5,11 @@ use super::*;
 /// Largest parameter index a VST3 plugin may address.
 pub const MAX_PLUGIN_PARAMETERS: usize = 16_384;
 
+enum PluginProgramUpdate {
+    Preserve,
+    Replace(Option<u32>),
+}
+
 impl<'a, S> Application<'a, S>
 where
     S: ProjectStorage + ?Sized,
@@ -449,25 +454,22 @@ where
         Ok(super::ApplicationMutation::new(session, created_entity_ids))
     }
 
-    /// Persists a complete state snapshot emitted by a native Plugin Editor.
-    ///
-    /// # Errors
-    /// Returns an error for an unknown owner or device, unsupported instrument,
-    /// non-finite parameters, or failed save.
-    pub fn persist_plugin_state(
+    fn update_plugin_state(
         &mut self,
         owner: &crate::EffectOwner,
         device_id: &DeviceId,
         parameter_values: Vec<f32>,
         state_data: Option<String>,
-        bypassed: bool,
+        program: PluginProgramUpdate,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
-            let mut device = find_device_mut(session, owner, device_id)?;
-            device.set_bypassed(bypassed);
-            let plugin = device.into_plugin("internal devices do not expose plugin state")?;
+            let plugin = find_device_mut(session, owner, device_id)?
+                .into_plugin("internal devices do not expose plugin state")?;
             crate::domain::plugin::apply_plugin_state(plugin, parameter_values, state_data)
                 .map_err(ApplicationError::InvalidCommand)?;
+            if let PluginProgramUpdate::Replace(program_index) = program {
+                plugin.program_index = program_index;
+            }
             session.arrangement.revision = session.arrangement.revision.saturating_add(1);
             Ok(())
         })
@@ -486,15 +488,13 @@ where
         state_data: Option<String>,
         program_index: Option<u32>,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
-        self.commit(|session, _work| {
-            let plugin = find_device_mut(session, owner, device_id)?
-                .into_plugin("internal devices do not expose plugin state")?;
-            crate::domain::plugin::apply_plugin_state(plugin, parameter_values, state_data)
-                .map_err(ApplicationError::InvalidCommand)?;
-            plugin.program_index = program_index;
-            session.arrangement.revision = session.arrangement.revision.saturating_add(1);
-            Ok(())
-        })
+        self.update_plugin_state(
+            owner,
+            device_id,
+            parameter_values,
+            state_data,
+            PluginProgramUpdate::Replace(program_index),
+        )
     }
 
     /// Replaces a plugin's persisted state from an explicit state document.
@@ -509,15 +509,13 @@ where
         parameter_values: Vec<f32>,
         state_data: Option<String>,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
-        self.commit(|session, _work| {
-            let plugin = find_device_mut(session, owner, device_id)?
-                .into_plugin("internal devices do not expose plugin state")?;
-            crate::domain::plugin::apply_plugin_state(plugin, parameter_values, state_data)
-                .map_err(ApplicationError::InvalidCommand)?;
-            plugin.program_index = None;
-            session.arrangement.revision = session.arrangement.revision.saturating_add(1);
-            Ok(())
-        })
+        self.update_plugin_state(
+            owner,
+            device_id,
+            parameter_values,
+            state_data,
+            PluginProgramUpdate::Replace(None),
+        )
     }
 
     /// Selects a host-visible plugin program for projection.
@@ -553,14 +551,13 @@ where
         parameter_values: Vec<f32>,
         state_data: Option<String>,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
-        self.commit(|session, _work| {
-            let plugin = find_device_mut(session, owner, device_id)?
-                .into_plugin("internal devices do not expose plugin state")?;
-            crate::domain::plugin::apply_plugin_state(plugin, parameter_values, state_data)
-                .map_err(ApplicationError::InvalidCommand)?;
-            session.arrangement.revision = session.arrangement.revision.saturating_add(1);
-            Ok(())
-        })
+        self.update_plugin_state(
+            owner,
+            device_id,
+            parameter_values,
+            state_data,
+            PluginProgramUpdate::Preserve,
+        )
     }
 
     /// Marks a Track Plugin as a disabled placeholder after it was found missing.

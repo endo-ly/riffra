@@ -2016,7 +2016,7 @@ impl HostState {
         self.finalize_commit_inner(committed, options, None)
     }
 
-    fn converge_plugin_program(
+    pub(super) fn converge_plugin_program(
         &self,
         writer: riffra_host::open_project::ProjectWriter<'_>,
         project_id: &str,
@@ -2028,10 +2028,10 @@ impl HostState {
         let program_head = program_mutation.canonical.history.head.number;
         let program_revision = program_mutation.canonical.session.arrangement.revision;
         let current_canonical = writer.project().core.canonical_state();
-        self.sync_plugin_observations().map_err(command_error)?;
+        let generation = self.runtime_generation();
         let device_changed = self
             .plugin_observations
-            .timeline_observation_stale(owner, device_id, program_revision)
+            .timeline_observation_stale(owner, device_id, program_revision, generation)
             .map_err(|error| command_error(error.to_string()))?;
         if current_canonical.project_id != project_id || device_changed {
             return Ok(program_mutation);
@@ -2100,9 +2100,7 @@ impl HostState {
         } = committed;
         let canonical = snapshot.canonical.clone();
         let observation_result = (|| -> Result<(), String> {
-            self.plugin_observations
-                .sync_generation(self.runtime_generation())
-                .map_err(|error| error.to_string())?;
+            let generation = self.runtime_generation();
             let changed = super::observations::changed_timeline_devices(
                 &previous_session,
                 &canonical.session,
@@ -2118,11 +2116,11 @@ impl HostState {
                 })
                 .collect();
             self.plugin_observations
-                .clear_timeline_devices(&clear, canonical.session.arrangement.revision)
+                .clear_timeline_devices(&clear, canonical.session.arrangement.revision, generation)
                 .map_err(|error| error.to_string())?;
             if let Some((owner, device_id, edit_token)) = acknowledged {
                 self.plugin_observations
-                    .record_timeline_token(owner, device_id, edit_token)
+                    .record_timeline_token(owner, device_id, edit_token, generation)
                     .map_err(|error| error.to_string())?;
             }
             Ok(())
@@ -2449,7 +2447,6 @@ fn plugin_state_value(state: &PluginStateSnapshot) -> RuntimePluginState {
         state_data: state.state_data.clone(),
         parameter_values: state.parameter_values.clone(),
         program_index: None,
-        bypassed: false,
     }
 }
 
@@ -3717,95 +3714,5 @@ mod tests {
         }
         drop(state);
         let _ = std::fs::remove_dir_all(data_root);
-    }
-
-    #[test]
-    fn program_convergence_acknowledges_the_captured_edit_token() {
-        // Arrange
-        let root = std::env::temp_dir().join(format!(
-            "riffra-runtime-program-convergence-{}-{}",
-            std::process::id(),
-            new_instance_id()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let plugin_path = root.join("Effect.vst3");
-        std::fs::write(&plugin_path, b"plugin").unwrap();
-        let mut session = riffra_core::CreativeSession::new(1);
-        let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
-        let mut device = riffra_core::EffectDevice::new(
-            "device:1".try_into().unwrap(),
-            "Effect".into(),
-            plugin_path.to_string_lossy().into_owned(),
-        )
-        .unwrap();
-        let plugin = device.as_vst3_mut().unwrap();
-        plugin.parameter_values = vec![0.25];
-        plugin.state_data = Some("b2xk".into());
-        track.effects.push(device);
-        session.arrangement.tracks.push(track);
-        let state = HostState::for_test(
-            &root,
-            session,
-            riffra_engine::AudioSupervisor::offline("test"),
-            true,
-        );
-        let project_id = state.project.read().canonical.project_id.clone();
-        let owner = riffra_core::EffectOwner::Track {
-            id: "track:1".try_into().unwrap(),
-        };
-        let device_id: riffra_core::DeviceId = "device:1".try_into().unwrap();
-        let source = crate::test_support::commit_source();
-        let projected = |state: &HostState| {
-            let canonical = state.project.read().canonical.clone();
-            let projection = state
-                .project_live_session(&project_id, &canonical.session, &canonical.work)
-                .unwrap();
-            let riffra_engine::execution::GraphEffectDevice::Vst3 { state: plugin, .. } =
-                &projection.snapshot.graph.tracks[0].effects[0]
-            else {
-                panic!("expected a VST3 effect");
-            };
-            plugin.clone()
-        };
-
-        let mut writer = state.project.write(source.clone());
-        let committed = writer
-            .commit(|mut app| app.set_plugin_program(&owner, &device_id, 2))
-            .unwrap();
-        drop(writer);
-        let (program_mutation, _) = state.finalize_commit(committed, PublishOptions::RUNTIME);
-        let selected = projected(&state);
-        assert_eq!(selected.program_index, Some(2));
-        assert_eq!(selected.acknowledged_edit_token, None);
-
-        // Act
-        let writer = state.project.write(source.clone());
-        state
-            .converge_plugin_program(
-                writer,
-                &project_id,
-                &owner,
-                &device_id,
-                program_mutation,
-                riffra_engine::CapturedPluginState {
-                    state: riffra_engine::RuntimePluginState {
-                        parameter_values: vec![0.75],
-                        state_data: Some("bmV3".into()),
-                        program_index: Some(2),
-                        bypassed: false,
-                    },
-                    edit_token: 9,
-                },
-            )
-            .unwrap();
-
-        // Assert
-        let converged = projected(&state);
-        assert_eq!(converged.program_index, Some(2));
-        assert_eq!(converged.parameter_values, [0.75]);
-        assert_eq!(converged.acknowledged_edit_token, Some(9));
-        assert_ne!(converged.state_file_path, selected.state_file_path);
-        drop(state);
-        let _ = std::fs::remove_dir_all(root);
     }
 }

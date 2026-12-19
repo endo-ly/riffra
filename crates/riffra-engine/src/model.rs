@@ -96,7 +96,6 @@ pub struct RuntimePluginState {
     pub parameter_values: Vec<f32>,
     pub state_data: Option<String>,
     pub program_index: Option<u32>,
-    pub bypassed: bool,
 }
 
 /// Plugin state read from the live native rack.

@@ -161,10 +161,9 @@ pub(super) fn dispatch(
             )
             .map_err(|error| error.protocol_error())?;
             let canonical = restored.snapshot.canonical.clone();
-            state.sync_plugin_observations().map_err(command_error)?;
             state
                 .plugin_observations
-                .reset_timeline()
+                .reset_timeline(state.runtime_generation())
                 .map_err(|error| command_error(error.to_string()))?;
             let (mutation, restored) =
                 state.finalize_commit(restored, super::control::PublishOptions::RUNTIME);
@@ -341,10 +340,9 @@ fn activate_project(
             .map_err(|error| command_error(error.to_string()))?;
     }
     state.take_closing_plugin_changes(writer)?;
-    state.sync_plugin_observations().map_err(command_error)?;
     state
         .plugin_observations
-        .reset_timeline()
+        .reset_timeline(state.runtime_generation())
         .map_err(|error| command_error(error.to_string()))?;
     if !state.safe_mode
         && let Err(error) = state.audio.lifecycle().ensure_running_and_reproject(
@@ -428,7 +426,7 @@ fn apply_project_runtime_candidate(
         .apply_candidate_and_wait(
             Arc::new(
                 state
-                    .project_live_session(project_id, session, work)
+                    .project_proposed_session(project_id, session, work)
                     .map_err(command_error)?,
             ),
             key,
@@ -623,10 +621,9 @@ fn rebuild_score_for(
             }
             let key = project_projection_key(current.sequence, &candidate);
             state.discard_pending_plugin_observations()?;
-            state.sync_plugin_observations().map_err(command_error)?;
             state
                 .plugin_observations
-                .reset_timeline()
+                .reset_timeline(state.runtime_generation())
                 .map_err(|error| command_error(error.to_string()))?;
             if !state.safe_mode {
                 let mut work = current.work.clone();
@@ -848,7 +845,6 @@ mod tests {
                     parameter_values: vec![0.5],
                     state_data: Some("c3RhdGU=".into()),
                     program_index: None,
-                    bypassed: false,
                 },
                 is_final: true,
                 source_plugin_path: Some("effect.vst3".into()),
