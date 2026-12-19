@@ -408,7 +408,7 @@ impl crate::dispatcher::LiveDeviceInspector for AudioSupervisor {
         display: &str,
     ) -> Result<f64, String> {
         self.query()
-            .device_parameter_value_for_text(owner, device_id, parameter_id, display)
+            .device_parameter_value_for_text(owner, device_id, parameter_id, display, false)
             .map_err(|error| error.to_string())
     }
 }

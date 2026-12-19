@@ -10,7 +10,8 @@
       },
       "deviceId": "device-1",
       "parameterId": "stable-gain",
-      "display": "-6 dB"
+      "display": "-6 dB",
+      "nearest": false
     }
   }
 }

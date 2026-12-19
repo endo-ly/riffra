@@ -492,6 +492,7 @@ pub fn set_device_parameter(
                 device_id,
                 parameter_id,
                 &display,
+                false,
             )?;
             (value as f32).clamp(0.0, 1.0)
         }

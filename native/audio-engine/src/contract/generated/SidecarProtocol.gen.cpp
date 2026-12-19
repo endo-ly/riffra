@@ -1699,8 +1699,14 @@ static bool decodeInline_QueryCommand_GetDeviceParameterValueForText(
         if (!decodeStringValue(fieldValue63, childPath(path, "display"), output.display, error))
             return false;
     }
-    return finishObject(value, path, {"type", "owner", "deviceId", "parameterId", "display"},
-                        error);
+    juce::var fieldValue84;
+    if (!readRequiredField(value, "nearest", path, fieldValue84, error)) return false;
+    {
+        if (!decodeBoolValue(fieldValue84, childPath(path, "nearest"), output.nearest, error))
+            return false;
+    }
+    return finishObject(value, path,
+                        {"type", "owner", "deviceId", "parameterId", "display", "nearest"}, error);
 }
 
 static void encodeInline_QueryCommand_GetDeviceParameterValueForText(
@@ -1709,6 +1715,7 @@ static void encodeInline_QueryCommand_GetDeviceParameterValueForText(
     writer.set("deviceId", juce::var(value.deviceId));
     writer.set("parameterId", juce::var(value.parameterId));
     writer.set("display", juce::var(value.display));
+    writer.set("nearest", juce::var(value.nearest));
 }
 
 static bool decodeInline_QueryCommand_GetDeviceParameterDisplayValue(

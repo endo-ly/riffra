@@ -182,6 +182,8 @@ pub(crate) enum QueryCommand {
         device_id: DeviceId,
         parameter_id: String,
         display: String,
+        /// Resolves numeric display text to the closest reachable value.
+        nearest: bool,
     },
     GetDeviceParameterDisplayValue {
         owner: riffra_core::EffectOwner,

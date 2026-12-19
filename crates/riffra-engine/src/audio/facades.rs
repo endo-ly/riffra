@@ -327,9 +327,15 @@ impl AudioQuery<'_> {
         device_id: &DeviceId,
         parameter_id: &str,
         display: &str,
+        nearest: bool,
     ) -> NativeAudioResult<f64> {
-        self.supervisor
-            .device_parameter_value_for_text(owner, device_id, parameter_id, display)
+        self.supervisor.device_parameter_value_for_text(
+            owner,
+            device_id,
+            parameter_id,
+            display,
+            nearest,
+        )
     }
 
     pub fn device_parameter_display_value(

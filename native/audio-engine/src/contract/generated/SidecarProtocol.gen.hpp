@@ -383,6 +383,7 @@ struct QueryCommand final {
         juce::String deviceId{};
         juce::String parameterId{};
         juce::String display{};
+        bool nearest{};
     };
     struct GetDeviceParameterDisplayValue final {
         EffectOwner owner{};

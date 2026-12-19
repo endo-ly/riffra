@@ -3664,6 +3664,10 @@
             "display": {
               "type": "string"
             },
+            "nearest": {
+              "type": "boolean",
+              "description": "Resolves numeric display text to the closest reachable value."
+            },
             "type": {
               "type": "string",
               "const": "getDeviceParameterValueForText"
@@ -3674,7 +3678,8 @@
             "owner",
             "deviceId",
             "parameterId",
-            "display"
+            "display",
+            "nearest"
           ]
         },
         {

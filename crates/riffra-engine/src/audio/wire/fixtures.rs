@@ -128,6 +128,7 @@ fn command_samples() -> Vec<SidecarCommand> {
             device_id: device(),
             parameter_id: "stable-gain".into(),
             display: "-6 dB".into(),
+            nearest: false,
         }),
         SidecarCommand::Query(QueryCommand::GetDeviceParameterDisplayValue {
             owner: riffra_core::EffectOwner::Track { id: track_id() },

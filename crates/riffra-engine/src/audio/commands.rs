@@ -287,12 +287,14 @@ impl AudioSupervisor {
         device_id: &DeviceId,
         parameter_id: &str,
         display: &str,
+        nearest: bool,
     ) -> NativeAudioResult<f64> {
         let command = SidecarCommand::Query(QueryCommand::GetDeviceParameterValueForText {
             owner: owner.clone(),
             device_id: device_id.clone(),
             parameter_id: parameter_id.into(),
             display: display.into(),
+            nearest,
         });
         match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
             SidecarResponse::DeviceParameters(status) if status.parameters.len() == 1 => {
