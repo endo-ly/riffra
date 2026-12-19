@@ -462,21 +462,17 @@ impl HostState {
             return Ok(());
         }
         let canonical = writer.project().core.canonical_state();
-        let Ok(device) = canonical
+        let Some((plugin, bypassed)) = canonical
             .session
             .arrangement
             .device(&observation.owner, &observation.device_id)
+            .ok()
+            .and_then(|device| device.plugin().map(|plugin| (plugin, device.bypassed())))
         else {
             tracing::debug!(project_id = %observation.project_id, device_id = %observation.device_id,
                 "discarding plugin state captured before the device left the runtime graph");
             return Ok(());
         };
-        let Some(plugin) = device.plugin() else {
-            tracing::debug!(project_id = %observation.project_id, device_id = %observation.device_id,
-                "discarding plugin state captured before the device left the runtime graph");
-            return Ok(());
-        };
-        let bypassed = device.bypassed();
         if observation
             .source_plugin_path
             .as_deref()
