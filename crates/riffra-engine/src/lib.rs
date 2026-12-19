@@ -16,9 +16,10 @@ pub use audio::{AudioDeviceReopenOutcome, AudioSupervisor, NativeAudioError, Nat
 pub use binaries::RuntimeBinaries;
 pub use events::{HostEvent, HostEventSink, NoopHostEventSink, SharedHostEventSink};
 pub use model::{
-    AudioMeterFrame, BusAudioMeter, PluginObservationTarget, PluginStateChanged,
-    PluginStateObserved, RecordingFinalized, RecordingPhase, RuntimePluginState, RuntimeRestarted,
-    RuntimeStartupFinished, TrackAudioMeter, TransportState, TransportStatus,
+    AudioMeterFrame, BusAudioMeter, CapturedPluginState, PluginObservationTarget,
+    PluginStateChanged, PluginStateObserved, RecordingFinalized, RecordingPhase,
+    RuntimePluginState, RuntimeRestarted, RuntimeStartupFinished, TrackAudioMeter, TransportState,
+    TransportStatus,
 };
 pub use preferences::{
     AudioPreferences, AudioPreferencesStore, access_mode_for_driver,

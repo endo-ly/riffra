@@ -783,6 +783,7 @@ struct SidecarResponse final {
     };
     struct PluginState final {
         WirePluginState state{};
+        std::uint64_t editToken{};
     };
     std::variant<AudioStatus, TransportAccepted, TimelineAck, TimelineIdleAck, MidiAck, MixAck,
                  DeviceAck, RigAck, DeviceStatus, DeviceParameters, DevicePrograms, PluginState>

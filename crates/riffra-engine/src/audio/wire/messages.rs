@@ -384,6 +384,8 @@ pub(crate) struct WirePluginState {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct WirePluginStateResponse {
     pub(crate) state: WirePluginState,
+    /// Latest edit token of the rack when the state was captured.
+    pub(crate) edit_token: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]

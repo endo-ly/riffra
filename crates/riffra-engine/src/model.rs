@@ -100,6 +100,14 @@ pub struct RuntimePluginState {
     pub bypassed: bool,
 }
 
+/// Plugin state read from the live native rack.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CapturedPluginState {
+    pub state: RuntimePluginState,
+    /// Latest editor edit token of the rack when the state was captured.
+    pub edit_token: u64,
+}
+
 /// Where an observed plugin state belongs.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(

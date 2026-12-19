@@ -5117,6 +5117,12 @@
             "state": {
               "$ref": "#/$defs/WirePluginState"
             },
+            "editToken": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0,
+              "description": "Latest edit token of the rack when the state was captured."
+            },
             "type": {
               "type": "string",
               "const": "pluginState"
@@ -5124,7 +5130,8 @@
           },
           "required": [
             "type",
-            "state"
+            "state",
+            "editToken"
           ]
         }
       ],

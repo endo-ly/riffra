@@ -6,7 +6,7 @@ use super::wire::{
 };
 use super::{AUDIO_DEVICE_COMMAND_TIMEOUT, AudioSupervisor, COMMAND_ACK_TIMEOUT};
 use crate::execution::{RigProjection, TimelineSnapshot};
-use crate::model::RuntimePluginState;
+use crate::model::CapturedPluginState;
 use riffra_api::output::InstrumentPreviewDefinition;
 use riffra_api::output::RuntimeLoadStep;
 use riffra_api::output::{
@@ -129,18 +129,6 @@ impl AudioSupervisor {
             SidecarResponse::TransportAccepted { command_sequence } => {
                 tracing::debug!(command_sequence, "native transport command accepted");
                 Ok(())
-            }
-            response => Err(unexpected(&response)),
-        }
-    }
-
-    fn request_plugin_state(
-        &self,
-        command: SidecarCommand,
-    ) -> NativeAudioResult<RuntimePluginState> {
-        match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
-            SidecarResponse::PluginState(response) => {
-                super::protocol::decode_wire_plugin_state(response.state)
             }
             response => Err(unexpected(&response)),
         }
@@ -395,15 +383,23 @@ impl AudioSupervisor {
         }
     }
 
+    /// Captures the live plugin state together with the rack's latest edit token.
     pub fn get_plugin_state(
         &self,
         owner: &riffra_core::EffectOwner,
         device_id: &DeviceId,
-    ) -> NativeAudioResult<RuntimePluginState> {
-        self.request_plugin_state(SidecarCommand::Query(QueryCommand::GetPluginState {
+    ) -> NativeAudioResult<CapturedPluginState> {
+        let command = SidecarCommand::Query(QueryCommand::GetPluginState {
             owner: owner.clone(),
             device_id: device_id.clone(),
-        }))
+        });
+        match self.request(command, TRACK_DEVICE_COMMAND_TIMEOUT)? {
+            SidecarResponse::PluginState(response) => Ok(CapturedPluginState {
+                state: super::protocol::decode_wire_plugin_state(response.state)?,
+                edit_token: response.edit_token,
+            }),
+            response => Err(unexpected(&response)),
+        }
     }
 
     pub fn list_plugin_programs(

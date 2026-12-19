@@ -3666,12 +3666,20 @@ static bool decodeInline_SidecarResponse_PluginState(const juce::var& value,
         if (!decodeWirePluginState(fieldValue0, childPath(path, "state"), output.state, error))
             return false;
     }
-    return finishObject(value, path, {"type", "state"}, error);
+    juce::var fieldValue21;
+    if (!readRequiredField(value, "editToken", path, fieldValue21, error)) return false;
+    {
+        if (!decodeUnsignedValue(fieldValue21, childPath(path, "editToken"), output.editToken,
+                                 error))
+            return false;
+    }
+    return finishObject(value, path, {"type", "state", "editToken"}, error);
 }
 
 static void encodeInline_SidecarResponse_PluginState(JsonObjectWriter& writer,
                                                      const SidecarResponse::PluginState& value) {
     writer.set("state", encodeWirePluginState(value.state));
+    writer.set("editToken", juce::var(static_cast<juce::int64>(value.editToken)));
 }
 
 static bool decodeInline_SidecarMessage_Response(const juce::var& value, const juce::String& path,
