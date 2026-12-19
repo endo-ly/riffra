@@ -136,26 +136,22 @@ impl HostState {
     /// Mode, a runtime that never projected this key) read the live native
     /// graph directly.
     fn wait_for_device_projection(&self, current: &CanonicalState) -> Result<(), ProtocolError> {
-        self.wait_for_projection_key(current.sequence, current.session.arrangement.revision)
+        context::wait_for_projection_key(
+            self.runtime.as_ref(),
+            current.sequence,
+            current.session.arrangement.revision,
+        )
+        .map_err(runtime_error)
     }
 
-    fn wait_for_projection_key(
+    fn reset_plugin_observations_for_history(
         &self,
-        sequence: u64,
-        session_revision: u64,
+        context: &mut SessionContext<'_>,
     ) -> Result<(), ProtocolError> {
-        let key = riffra_core::ProjectionKey {
-            sequence,
-            session_revision,
-        };
-        match self
-            .runtime
-            .wait_for_native_projection(key)
-            .map_err(runtime_error)?
-        {
-            riffra_engine::runtime::ProjectionWait::Ready
-            | riffra_engine::runtime::ProjectionWait::Missing => Ok(()),
-        }
+        self.discard_pending_plugin_observations()?;
+        context
+            .reset_plugin_observations()
+            .map_err(|error| command_error(error.to_string()))
     }
 
     pub(crate) fn dispatch_request(self: &Arc<Self>, request: ControlRequest) -> ControlResponse {
@@ -426,24 +422,15 @@ impl HostState {
                 )
             }
             CanonicalCommand::Undo(_) => {
-                self.discard_pending_plugin_observations()?;
-                context
-                    .reset_plugin_observations()
-                    .map_err(|error| command_error(error.to_string()))?;
+                self.reset_plugin_observations_for_history(&mut context)?;
                 session_adapter::undo(&mut context)
             }
             CanonicalCommand::Redo(_) => {
-                self.discard_pending_plugin_observations()?;
-                context
-                    .reset_plugin_observations()
-                    .map_err(|error| command_error(error.to_string()))?;
+                self.reset_plugin_observations_for_history(&mut context)?;
                 session_adapter::redo(&mut context)
             }
             CanonicalCommand::HistoryRestore(params) => {
-                self.discard_pending_plugin_observations()?;
-                context
-                    .reset_plugin_observations()
-                    .map_err(|error| command_error(error.to_string()))?;
+                self.reset_plugin_observations_for_history(&mut context)?;
                 session_adapter::restore(&mut context, params.revision)
             }
             command @ (CanonicalCommand::MixBusAdd(_)
@@ -570,10 +557,12 @@ impl HostState {
         let (mut mutation, ()) = self.finalize_commit(committed, PublishOptions::RUNTIME);
         if plugin_changed {
             context.release_writer();
-            self.wait_for_projection_key(
+            context::wait_for_projection_key(
+                self.runtime.as_ref(),
                 committed_canonical.sequence,
                 committed_canonical.session.arrangement.revision,
-            )?;
+            )
+            .map_err(runtime_error)?;
         }
         match result.output {
             ControlOutput::BatchMutation(mut batch) => {
@@ -621,7 +610,9 @@ impl HostState {
         owner: &riffra_core::EffectOwner,
         device_id: &riffra_core::DeviceId,
     ) -> Result<PluginStateSnapshot, ProtocolError> {
-        let plugin_path = canonical_plugin_device(current, owner, device_id)?;
+        let plugin_path = canonical_plugin_device(current, owner, device_id)?
+            .path
+            .clone();
         self.wait_for_device_projection(current)?;
         let state = self
             .audio
@@ -769,7 +760,7 @@ impl HostState {
                 else {
                     return Err(ProtocolError::new(
                         ErrorCode::InvalidRequest,
-                        "effect.native.preview targets a native effect; VST3 effects preview through device.parameter.set",
+                        "effect.native.preview targets a native effect; VST3 effects preview through device.parameter.preview",
                     ));
                 };
                 let spec = riffra_core::InternalEffectCatalog::spec(effect.effect_type);
@@ -817,6 +808,27 @@ impl HostState {
                             &params.owner,
                             &params.device_id,
                             params.parameter_values,
+                        )
+                        .map_err(audio_error)?;
+                }
+                ControlOutput::Ok(())
+            }
+            RuntimeCommand::DeviceParameterPreview(params) => {
+                if !params.value.is_finite() {
+                    return Err(ProtocolError::new(
+                        ErrorCode::InvalidRequest,
+                        "plugin parameter value must be finite.",
+                    ));
+                }
+                ensure_live_device(current, &params.owner, &params.device_id)?;
+                if !self.safe_mode {
+                    self.audio
+                        .ephemeral()
+                        .preview_device_parameter(
+                            &params.owner,
+                            &params.device_id,
+                            params.parameter_index,
+                            params.value,
                         )
                         .map_err(audio_error)?;
                 }
@@ -1243,14 +1255,11 @@ impl HostState {
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
                 let (program_mutation, _) = context
-                    .commit(|mut app| {
+                    .commit_and_wait_projection(|mut app| {
                         app.set_plugin_program(&params.owner, &params.device_id, program_index)
                     })
                     .map_err(|error| error.protocol_error())?;
-                let program_sequence = program_mutation.canonical.sequence;
-                let program_revision = program_mutation.canonical.session.arrangement.revision;
                 drop(context);
-                self.wait_for_projection_key(program_sequence, program_revision)?;
                 let captured = self
                     .audio
                     .query()
@@ -1272,37 +1281,26 @@ impl HostState {
                 ControlOutput::PluginState(state)
             }
             RuntimeCommand::PluginStateSet(params) => {
-                let plugin_path =
-                    canonical_plugin_device(current, &params.owner, &params.device_id)?;
+                let plugin = canonical_plugin_device(current, &params.owner, &params.device_id)?;
+                let plugin_path = plugin.path.clone();
                 let plugin =
                     riffra_catalog::plugins::validated_entry_at_path(&self.data_root, &plugin_path)
                         .map_err(command_error)?;
                 riffra_catalog::plugins::validate_plugin_state(&params.state, &plugin)
                     .map_err(crate::protocol::plugin_state_error)?;
-                let bypassed = current
-                    .session
-                    .arrangement
-                    .device(&params.owner, &params.device_id)
-                    .map_err(|error| command_error(error.to_string()))?
-                    .bypassed();
                 let next = plugin_state_value(&params.state);
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
                 let (mutation, _) = context
-                    .commit(|mut app| {
+                    .commit_and_wait_projection(|mut app| {
                         app.replace_plugin_state(
                             &params.owner,
                             &params.device_id,
                             next.parameter_values,
                             next.state_data,
-                            bypassed,
                         )
                     })
                     .map_err(|error| error.protocol_error())?;
-                let sequence = mutation.canonical.sequence;
-                let revision = mutation.canonical.session.arrangement.revision;
-                drop(context);
-                self.wait_for_projection_key(sequence, revision)?;
                 return Ok(mutation_output(mutation));
             }
             RuntimeCommand::PluginStateInspect(params) => {
@@ -1324,16 +1322,7 @@ impl HostState {
                 )
             }
             RuntimeCommand::PluginStatePatch(params) => {
-                canonical_plugin_device(current, &params.owner, &params.device_id)?;
-                let device = current
-                    .session
-                    .arrangement
-                    .device(&params.owner, &params.device_id)
-                    .map_err(|error| command_error(error.to_string()))?;
-                let bypassed = device.bypassed();
-                let plugin = device.plugin().ok_or_else(|| {
-                    command_error("built-in instruments do not expose VST3 plugin controls")
-                })?;
+                let plugin = canonical_plugin_device(current, &params.owner, &params.device_id)?;
                 let state_data = Some(
                     state_document::patch(plugin.state_data.as_deref(), &params.operations)
                         .map_err(crate::protocol::plugin_state_document_error)?,
@@ -1341,20 +1330,15 @@ impl HostState {
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
                 let (mutation, _) = context
-                    .commit(|mut app| {
+                    .commit_and_wait_projection(|mut app| {
                         app.replace_plugin_state(
                             &params.owner,
                             &params.device_id,
                             Vec::new(),
                             state_data,
-                            bypassed,
                         )
                     })
                     .map_err(|error| error.protocol_error())?;
-                let sequence = mutation.canonical.sequence;
-                let revision = mutation.canonical.session.arrangement.revision;
-                drop(context);
-                self.wait_for_projection_key(sequence, revision)?;
                 return Ok(mutation_output(mutation));
             }
             RuntimeCommand::MissingList(_) => ControlOutput::Missing(
@@ -2043,7 +2027,6 @@ impl HostState {
     ) -> Result<ArrangementMutationResult, ProtocolError> {
         let program_head = program_mutation.canonical.history.head.number;
         let program_revision = program_mutation.canonical.session.arrangement.revision;
-        let mut writer = writer;
         let current_canonical = writer.project().core.canonical_state();
         self.sync_plugin_observations().map_err(command_error)?;
         let device_changed = self
@@ -2057,29 +2040,36 @@ impl HostState {
             replace_head: Some(program_head),
             ..writer.source().clone()
         };
-        let committed = writer
-            .commit_as(convergence_source, |mut app| {
-                app.converge_plugin_state(
-                    owner,
-                    device_id,
-                    captured.state.parameter_values.clone(),
-                    captured.state.state_data.clone(),
-                )
-            })
-            .map_err(|error| command_error(error.to_string()))?;
-        let converged = self
-            .finalize_plugin_observation_commit(
+        let owner = owner.clone();
+        let device_id = device_id.clone();
+        let edit_token = captured.edit_token;
+        let publish = |_: &riffra_host::open_project::ProjectWriter<'_>,
+                       committed: riffra_host::open_project::Committed<()>| {
+            self.finalize_plugin_observation_commit(
                 committed,
                 PublishOptions::RUNTIME,
                 owner.clone(),
                 device_id.clone(),
-                captured.edit_token,
+                edit_token,
             )
-            .0;
-        let sequence = converged.canonical.sequence;
-        let revision = converged.canonical.session.arrangement.revision;
-        drop(writer);
-        self.wait_for_projection_key(sequence, revision)?;
+            .0
+        };
+        let mut context = self.session_context(
+            Some(writer),
+            current_canonical,
+            &publish,
+            &convergence_source,
+        )?;
+        let (converged, _) = context
+            .commit_and_wait_projection(|mut app| {
+                app.converge_plugin_state(
+                    &owner,
+                    &device_id,
+                    captured.state.parameter_values.clone(),
+                    captured.state.state_data.clone(),
+                )
+            })
+            .map_err(|error| error.protocol_error())?;
         Ok(converged)
     }
 
@@ -2346,12 +2336,12 @@ pub(super) fn audio_error(error: riffra_engine::NativeAudioError) -> ProtocolErr
     crate::protocol::native_audio_error(&error)
 }
 
-/// Returns the plugin path of a device that holds a resident plugin instance.
-fn canonical_plugin_device(
-    canonical: &CanonicalState,
+/// Returns the plugin device that holds a resident plugin instance.
+fn canonical_plugin_device<'a>(
+    canonical: &'a CanonicalState,
     owner: &riffra_core::EffectOwner,
     device_id: &riffra_core::DeviceId,
-) -> Result<String, ProtocolError> {
+) -> Result<&'a riffra_core::Vst3Plugin, ProtocolError> {
     let device = canonical
         .session
         .arrangement
@@ -2368,7 +2358,7 @@ fn canonical_plugin_device(
     if matches!(device, riffra_core::DeviceRef::Instrument(_)) && device.bypassed() {
         return Err(command_error(BYPASSED_DEVICE_MESSAGE));
     }
-    Ok(plugin.path.clone())
+    Ok(plugin)
 }
 
 /// Rejects a device that cannot serve a plugin operation because it is absent

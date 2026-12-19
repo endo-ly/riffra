@@ -269,7 +269,6 @@ impl HostDispatcher<'_> {
                 device_id,
                 params.state.parameter_values,
                 params.state.state_data,
-                device.bypassed(),
             )?,
             application,
         )

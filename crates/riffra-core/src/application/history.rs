@@ -88,19 +88,16 @@ impl History {
         let mut index = self.index.clone();
         index.entries.truncate(index.cursor + 1);
         let head = index.head();
-        let replaces_head = replace_head == Some(head.number)
-            && index
-                .score_base
-                .as_ref()
-                .is_none_or(|base| base.number != head.number);
-        let coalesces = head.coalesce.is_some()
+        let mergeable_head = index
+            .score_base
+            .as_ref()
+            .is_none_or(|base| base.number != head.number);
+        let replaces_head = replace_head == Some(head.number) && mergeable_head;
+        let coalesces = mergeable_head
+            && head.coalesce.is_some()
             && head.coalesce == meta.coalesce
             && head.origin == meta.origin
-            && meta.created_at_ms.saturating_sub(head.created_at_ms) <= COALESCE_WINDOW_MS
-            && index
-                .score_base
-                .as_ref()
-                .is_none_or(|base| base.number != head.number);
+            && meta.created_at_ms.saturating_sub(head.created_at_ms) <= COALESCE_WINDOW_MS;
         if coalesces || replaces_head {
             index.entries.pop();
         }

@@ -72,28 +72,28 @@ pub enum DeviceRef<'a> {
     Effect(&'a EffectDevice),
 }
 
-impl DeviceRef<'_> {
+impl<'a> DeviceRef<'a> {
     /// Returns the persisted VST3 state of a VST3 instrument or effect.
     ///
     /// Devices that Riffra executes itself have no VST3 state, so callers that
     /// must tell them apart use [`Self::effect`].
-    pub fn plugin(&self) -> Option<&Vst3Plugin> {
+    pub fn plugin(&self) -> Option<&'a Vst3Plugin> {
         match self {
-            Self::Instrument(instrument) => instrument.as_vst3(),
-            Self::Effect(effect) => effect.as_vst3(),
+            Self::Instrument(instrument) => (*instrument).as_vst3(),
+            Self::Effect(effect) => (*effect).as_vst3(),
         }
     }
 
     /// Returns the borrowed channel effect when this device is one.
-    pub fn effect(&self) -> Option<&EffectDevice> {
+    pub fn effect(&self) -> Option<&'a EffectDevice> {
         match self {
-            Self::Effect(effect) => Some(effect),
+            Self::Effect(effect) => Some(*effect),
             Self::Instrument(_) => None,
         }
     }
 
     /// Returns the native effect when this device is a native effect.
-    pub fn internal_effect(&self) -> Option<&InternalEffect> {
+    pub fn internal_effect(&self) -> Option<&'a InternalEffect> {
         self.effect().and_then(EffectDevice::as_internal)
     }
 

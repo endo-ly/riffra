@@ -6,6 +6,7 @@
 
 use super::control::{audio_error, command_error};
 use super::observations::PluginObservations;
+use super::persistence::QueuedRigObservation;
 use super::*;
 use riffra_api::ControlOutput;
 use riffra_api::output::RigState;
@@ -81,22 +82,20 @@ impl RigHost {
     /// part of it: the Host owns bypass and sends it with every projection.
     pub(super) fn apply_plugin_change(
         &self,
-        observed: &riffra_engine::PluginStateObserved,
+        observation: &QueuedRigObservation,
         observations: &PluginObservations,
         generation: u64,
     ) -> Result<(), String> {
-        let riffra_engine::PluginObservationTarget::Rig { rig_id, device_id } = &observed.target
-        else {
-            return Ok(());
-        };
+        let rig_id = &observation.rig_id;
+        let device_id = &observation.device_id;
         let active_matches = self.active.as_ref().is_some_and(|active| {
-            active.id == *rig_id && active.revision == observed.projection_revision
+            active.id == *rig_id && active.revision == observation.projection_revision
         });
         // The closing snapshot is written before the sidecar acknowledges the
         // stop, but persistence may run after the Host cleared the active rig.
-        let stopped_final = observed.is_final
+        let stopped_final = observation.is_final
             && self.active.is_none()
-            && self.revision == observed.projection_revision;
+            && self.revision == observation.projection_revision;
         if !active_matches && !stopped_final {
             return Ok(());
         }
@@ -111,7 +110,7 @@ impl RigHost {
         let Some(plugin) = device.as_vst3() else {
             return Ok(());
         };
-        if observed
+        if observation
             .source_plugin_path
             .as_deref()
             .is_some_and(|path| !path.is_empty() && path != plugin.path)
@@ -121,31 +120,33 @@ impl RigHost {
             return Ok(());
         }
         let canonical_state_data = plugin.state_data.as_deref().filter(|v| !v.is_empty());
-        let runtime_state_data = observed
+        let runtime_state_data = observation
             .state
             .state_data
             .as_deref()
             .filter(|v| !v.is_empty());
-        let same_state = plugin.parameter_values == observed.state.parameter_values
+        let same_state = plugin.parameter_values == observation.state.parameter_values
             && canonical_state_data == runtime_state_data
-            && plugin.program_index == observed.state.program_index;
+            && plugin.program_index == observation.state.program_index;
         if !same_state {
             let bypassed = device.bypassed;
             rig.apply_plugin_state(
                 device_id,
-                observed.state.parameter_values.clone(),
-                observed.state.state_data.clone(),
-                observed.state.program_index,
+                observation.state.parameter_values.clone(),
+                observation.state.state_data.clone(),
+                observation.state.program_index,
                 bypassed,
             )?;
             save_rig(&self.store, &rig).map_err(|error| error.message)?;
         }
-        observations
-            .sync_generation(generation)
-            .map_err(|error| error.to_string())?;
-        observations
-            .record_rig_token(rig_id, device_id.clone(), observed.edit_token)
-            .map_err(|error| error.to_string())?;
+        if active_matches {
+            observations
+                .sync_generation(generation)
+                .map_err(|error| error.to_string())?;
+            observations
+                .record_rig_token(rig_id, device_id.clone(), observation.edit_token)
+                .map_err(|error| error.to_string())?;
+        }
         Ok(())
     }
 }
@@ -255,12 +256,12 @@ impl HostState {
     /// holds the lock across its audio transition.
     pub(super) fn try_apply_rig_plugin_change(
         &self,
-        observed: &riffra_engine::PluginStateObserved,
+        observation: &QueuedRigObservation,
     ) -> Result<(), RigChangeError> {
         match self.rig.try_lock() {
             Ok(host) => host
                 .apply_plugin_change(
-                    observed,
+                    observation,
                     self.plugin_observations.as_ref(),
                     self.runtime_generation(),
                 )
@@ -808,12 +809,11 @@ mod tests {
         projection_revision: u64,
         edit_token: u64,
         is_final: bool,
-    ) -> riffra_engine::PluginStateObserved {
-        riffra_engine::PluginStateObserved {
-            target: riffra_engine::PluginObservationTarget::Rig {
-                rig_id: rig_id.to_owned(),
-                device_id: device_id.clone(),
-            },
+    ) -> QueuedRigObservation {
+        QueuedRigObservation {
+            order: 0,
+            rig_id: rig_id.to_owned(),
+            device_id: device_id.clone(),
             projection_revision,
             edit_token,
             state: riffra_engine::RuntimePluginState {

@@ -100,6 +100,45 @@ impl<'a, D: RuntimeDriver> SessionContext<'a, D> {
         Ok(())
     }
 
+    /// Commits an edit, releases the Project writer, and waits for the
+    /// committed projection to become active.
+    pub(crate) fn commit_and_wait_projection<T>(
+        &mut self,
+        edit: impl FnOnce(
+            riffra_core::application::Application<'_, ProjectFiles>,
+        ) -> Result<T, riffra_core::ApplicationError>,
+    ) -> Result<(ArrangementMutationResult, T), AdapterError> {
+        let (mutation, value) = self.commit(edit)?;
+        self.release_writer_and_wait_projection(&mutation)?;
+        Ok((mutation, value))
+    }
+
+    pub(crate) fn release_writer_and_wait_projection(
+        &mut self,
+        mutation: &ArrangementMutationResult,
+    ) -> Result<(), AdapterError> {
+        self.release_writer_and_wait_key(
+            mutation.canonical.sequence,
+            mutation.canonical.session.arrangement.revision,
+        )
+    }
+
+    pub(crate) fn release_writer_and_wait_current(&mut self) -> Result<(), AdapterError> {
+        let sequence = self.snapshot.sequence;
+        let session_revision = self.snapshot.session.arrangement.revision;
+        self.release_writer_and_wait_key(sequence, session_revision)
+    }
+
+    fn release_writer_and_wait_key(
+        &mut self,
+        sequence: u64,
+        session_revision: u64,
+    ) -> Result<(), AdapterError> {
+        self.release_writer();
+        wait_for_projection_key(self.runtime, sequence, session_revision)
+            .map_err(|error| AdapterError::CommandFailed(error.to_string()))
+    }
+
     pub(crate) fn reset_plugin_observations(&self) -> Result<(), AdapterError> {
         let generation = self.audio.query().runtime_generation();
         self.plugin_observations
@@ -122,6 +161,20 @@ pub(crate) fn current_session<D: RuntimeDriver>(
     context: &SessionContext<'_, D>,
 ) -> Result<CreativeSession, String> {
     Ok(context.snapshot.session.clone())
+}
+
+pub(crate) fn wait_for_projection_key<D: RuntimeDriver>(
+    runtime: &RuntimeReconciler<D>,
+    sequence: u64,
+    session_revision: u64,
+) -> Result<(), riffra_engine::RuntimeError> {
+    match runtime.wait_for_native_projection(riffra_core::ProjectionKey {
+        sequence,
+        session_revision,
+    })? {
+        riffra_engine::runtime::ProjectionWait::Ready
+        | riffra_engine::runtime::ProjectionWait::Missing => Ok(()),
+    }
 }
 
 pub(crate) fn project_committed(

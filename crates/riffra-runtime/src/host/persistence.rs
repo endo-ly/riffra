@@ -44,33 +44,44 @@ pub(super) enum PendingScope {
 /// pending until the caller acknowledges them.
 #[derive(Clone, Debug, Default)]
 pub(super) struct TakenChanges {
-    pub(super) rig: Vec<QueuedObservation>,
-    pub(super) project: Vec<QueuedObservation>,
+    pub(super) rig: Vec<QueuedRigObservation>,
+    pub(super) project: Vec<QueuedTimelineObservation>,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct QueuedObservation {
-    order: u64,
-    event: PluginStateObserved,
+pub(super) struct QueuedTimelineObservation {
+    pub(super) order: u64,
+    pub(super) project_id: String,
+    pub(super) owner: EffectOwner,
+    pub(super) device_id: DeviceId,
+    pub(super) projection_revision: u64,
+    pub(super) edit_token: u64,
+    pub(super) state: RuntimePluginState,
+    pub(super) is_final: bool,
+    pub(super) source_plugin_path: Option<String>,
 }
 
-impl QueuedObservation {
-    fn project_id(&self) -> Option<&str> {
-        match &self.event.target {
-            PluginObservationTarget::Timeline { project_id, .. } => Some(project_id),
-            PluginObservationTarget::Rig { .. } => None,
-        }
-    }
+/// A Rig editor snapshot waiting for the Host rig lock.
+#[derive(Clone, Debug)]
+pub(super) struct QueuedRigObservation {
+    pub(super) order: u64,
+    pub(super) rig_id: String,
+    pub(super) device_id: DeviceId,
+    pub(super) projection_revision: u64,
+    pub(super) edit_token: u64,
+    pub(super) state: RuntimePluginState,
+    pub(super) is_final: bool,
+    pub(super) source_plugin_path: Option<String>,
 }
 
-type ObservationKey = (String, EffectOwner, DeviceId);
+type TimelineObservationKey = (String, EffectOwner, DeviceId);
 
 #[derive(Default)]
 struct PendingObservations {
     /// Rig editor snapshots, coalesced per device.
-    rig: HashMap<(String, DeviceId), QueuedObservation>,
+    rig: HashMap<(String, DeviceId), QueuedRigObservation>,
     /// Project device observations, coalesced per device.
-    project: HashMap<ObservationKey, QueuedObservation>,
+    project: HashMap<TimelineObservationKey, QueuedTimelineObservation>,
 }
 
 impl PendingObservations {
@@ -82,7 +93,7 @@ impl PendingObservations {
                 PendingScope::Project(project_id) => self
                     .project
                     .values()
-                    .filter(|queued| queued.project_id() == Some(project_id.as_str()))
+                    .filter(|queued| &queued.project_id == project_id)
                     .cloned()
                     .collect(),
                 PendingScope::Rig => Vec::new(),
@@ -236,21 +247,50 @@ fn collect_observation(
     next_order: &mut u64,
 ) {
     let order = *next_order;
-    match &event.target {
+    let PluginStateObserved {
+        target,
+        projection_revision,
+        edit_token,
+        state,
+        is_final,
+        source_plugin_path,
+    } = event;
+    match target {
         PluginObservationTarget::Timeline {
             project_id,
             owner,
             device_id,
         } => {
+            let key = (project_id.clone(), owner.clone(), device_id.clone());
             pending.project.insert(
-                (project_id.clone(), owner.clone(), device_id.clone()),
-                QueuedObservation { order, event },
+                key,
+                QueuedTimelineObservation {
+                    order,
+                    project_id,
+                    owner,
+                    device_id,
+                    projection_revision,
+                    edit_token,
+                    state,
+                    is_final,
+                    source_plugin_path,
+                },
             );
         }
         PluginObservationTarget::Rig { rig_id, device_id } => {
+            let key = (rig_id.clone(), device_id.clone());
             pending.rig.insert(
-                (rig_id.clone(), device_id.clone()),
-                QueuedObservation { order, event },
+                key,
+                QueuedRigObservation {
+                    order,
+                    rig_id,
+                    device_id,
+                    projection_revision,
+                    edit_token,
+                    state,
+                    is_final,
+                    source_plugin_path,
+                },
             );
         }
     }
@@ -286,7 +326,7 @@ impl HostState {
         let mut orders = Vec::new();
         let mut failure = None;
         for change in taken.rig {
-            match self.try_apply_rig_plugin_change(&change.event) {
+            match self.try_apply_rig_plugin_change(&change) {
                 Ok(()) => orders.push(change.order),
                 // A rig command owns the lock across its audio transition; the
                 // observation stays pending for the next flush.
@@ -301,8 +341,9 @@ impl HostState {
             if failure.is_some() {
                 break;
             }
-            match self.apply_timeline_observation(writer, change.event, project_runtime) {
-                Ok(()) => orders.push(change.order),
+            let order = change.order;
+            match self.apply_timeline_observation(writer, change, project_runtime) {
+                Ok(()) => orders.push(order),
                 Err(error) => failure = Some(super::control::command_error(error)),
             }
         }
@@ -322,7 +363,7 @@ impl HostState {
         let mut failure = None;
         for change in taken.rig {
             match host.apply_plugin_change(
-                &change.event,
+                &change,
                 self.plugin_observations.as_ref(),
                 self.runtime_generation(),
             ) {
@@ -403,76 +444,72 @@ impl HostState {
     fn apply_timeline_observation(
         &self,
         writer: &mut riffra_host::open_project::ProjectWriter<'_>,
-        observed: PluginStateObserved,
+        observation: QueuedTimelineObservation,
         project_runtime: bool,
     ) -> Result<(), String> {
-        let PluginObservationTarget::Timeline {
-            project_id,
-            owner,
-            device_id,
-        } = &observed.target
-        else {
-            return Ok(());
-        };
-        if project_id != writer.project().core.project_id() {
-            return Ok(());
-        }
         self.sync_plugin_observations()?;
         if self
             .plugin_observations
-            .timeline_observation_stale(owner, device_id, observed.projection_revision)
+            .timeline_observation_stale(
+                &observation.owner,
+                &observation.device_id,
+                observation.projection_revision,
+            )
             .map_err(|error| error.to_string())?
         {
-            tracing::debug!(project_id = %project_id, device_id = %device_id,
+            tracing::debug!(project_id = %observation.project_id, device_id = %observation.device_id,
                 "discarding a stale plugin state observation");
             return Ok(());
         }
         let canonical = writer.project().core.canonical_state();
-        if !accepts_runtime_state(&canonical, owner, device_id) {
-            tracing::debug!(project_id = %project_id, device_id = %device_id,
+        let Ok(device) = canonical
+            .session
+            .arrangement
+            .device(&observation.owner, &observation.device_id)
+        else {
+            tracing::debug!(project_id = %observation.project_id, device_id = %observation.device_id,
                 "discarding plugin state captured before the device left the runtime graph");
             return Ok(());
-        }
-        let bypassed = canonical
-            .session
-            .arrangement
-            .device(owner, device_id)
-            .map_err(|error| error.to_string())?
-            .bypassed();
-        let plugin_path = canonical
-            .session
-            .arrangement
-            .device(owner, device_id)
-            .map_err(|error| error.to_string())?
-            .plugin()
-            .map(|plugin| plugin.path.clone())
-            .ok_or_else(|| "plugin device is unavailable".to_owned())?;
-        if observed
+        };
+        let Some(plugin) = device.plugin() else {
+            tracing::debug!(project_id = %observation.project_id, device_id = %observation.device_id,
+                "discarding plugin state captured before the device left the runtime graph");
+            return Ok(());
+        };
+        let bypassed = device.bypassed();
+        if observation
             .source_plugin_path
             .as_deref()
-            .is_some_and(|path| !path.is_empty() && path != plugin_path)
+            .is_some_and(|path| !path.is_empty() && path != plugin.path)
         {
-            tracing::debug!(project_id = %project_id, device_id = %device_id,
+            tracing::debug!(project_id = %observation.project_id, device_id = %observation.device_id,
                 "discarding plugin state captured for another plugin");
             return Ok(());
         }
-        if canonical_plugin_state_matches(&canonical, owner, device_id, &observed.state) {
+        if plugin_state_matches(plugin, &observation.state) {
             self.plugin_observations
-                .record_timeline_token(owner.clone(), device_id.clone(), observed.edit_token)
+                .record_timeline_token(
+                    observation.owner.clone(),
+                    observation.device_id.clone(),
+                    observation.edit_token,
+                )
                 .map_err(|error| error.to_string())?;
-            self.confirm_final_plugin_state(project_id, owner, device_id, &observed, bypassed);
+            self.confirm_final_plugin_state(&observation, bypassed);
             return Ok(());
         }
         let committed = writer
-            .commit_as(plugin_state_source(owner, device_id), |mut app| {
-                app.apply_plugin_observation(
-                    owner,
-                    device_id,
-                    observed.state.parameter_values.clone(),
-                    observed.state.state_data.clone(),
-                    observed.state.program_index,
-                )
-            })
+            .commit_as(
+                plugin_state_source(&observation.owner, &observation.device_id),
+                |mut app| {
+                    app.apply_plugin_observation(
+                        &observation.owner,
+                        &observation.device_id,
+                        observation.state.parameter_values.clone(),
+                        observation.state.state_data.clone(),
+                        observation.state.program_index,
+                    )
+                },
+            )
             .map_err(|error| error.to_string())?;
         let options = if project_runtime {
             super::control::PublishOptions::RUNTIME
@@ -482,64 +519,33 @@ impl HostState {
         self.finalize_plugin_observation_commit(
             committed,
             options,
-            owner.clone(),
-            device_id.clone(),
-            observed.edit_token,
+            observation.owner.clone(),
+            observation.device_id.clone(),
+            observation.edit_token,
         );
-        self.confirm_final_plugin_state(project_id, owner, device_id, &observed, bypassed);
+        self.confirm_final_plugin_state(&observation, bypassed);
         Ok(())
     }
 
-    fn confirm_final_plugin_state(
-        &self,
-        project_id: &str,
-        owner: &EffectOwner,
-        device_id: &DeviceId,
-        observed: &PluginStateObserved,
-        bypassed: bool,
-    ) {
-        if !observed.is_final {
+    fn confirm_final_plugin_state(&self, observation: &QueuedTimelineObservation, bypassed: bool) {
+        if !observation.is_final {
             return;
         }
         self.events
             .emit(crate::HostEvent::PluginStateSaved(PluginStateChanged {
-                project_id: project_id.to_owned(),
-                owner: owner.clone(),
-                device_id: device_id.clone(),
-                parameter_values: observed.state.parameter_values.clone(),
-                state_data: observed.state.state_data.clone(),
+                project_id: observation.project_id.clone(),
+                owner: observation.owner.clone(),
+                device_id: observation.device_id.clone(),
+                parameter_values: observation.state.parameter_values.clone(),
+                state_data: observation.state.state_data.clone(),
                 bypassed,
-                arrangement_revision: observed.projection_revision,
-                source_plugin_path: observed.source_plugin_path.clone(),
+                arrangement_revision: observation.projection_revision,
+                source_plugin_path: observation.source_plugin_path.clone(),
             }));
     }
 }
 
-/// Whether an observation can still be stored into the canonical device.
-fn accepts_runtime_state(
-    canonical: &riffra_core::CanonicalState,
-    owner: &riffra_core::EffectOwner,
-    device_id: &DeviceId,
-) -> bool {
-    canonical
-        .session
-        .arrangement
-        .device(owner, device_id)
-        .is_ok_and(|device| device.plugin().is_some())
-}
-
-fn canonical_plugin_state_matches(
-    canonical: &riffra_core::CanonicalState,
-    owner: &riffra_core::EffectOwner,
-    device_id: &DeviceId,
-    state: &RuntimePluginState,
-) -> bool {
-    let Ok(device) = canonical.session.arrangement.device(owner, device_id) else {
-        return false;
-    };
-    let Some(plugin) = device.plugin() else {
-        return false;
-    };
+fn plugin_state_matches(plugin: &riffra_core::Vst3Plugin, state: &RuntimePluginState) -> bool {
     let canonical_state_data = plugin
         .state_data
         .as_deref()
@@ -586,7 +592,7 @@ fn flush_plugin_observations(
     let mut rig_changes = pending.rig.drain().collect::<Vec<_>>();
     rig_changes.sort_by_key(|(_, change)| change.order);
     for (key, change) in rig_changes {
-        match state.try_apply_rig_plugin_change(&change.event) {
+        match state.try_apply_rig_plugin_change(&change) {
             Ok(()) => {}
             // A rig command holds the lock while it opens the rig; the next
             // flush retries the snapshot.
@@ -619,12 +625,10 @@ fn flush_plugin_observations(
     let mut project_changes = pending.project.drain().collect::<Vec<_>>();
     project_changes.sort_by_key(|(_, change)| change.order);
     for (_key, change) in project_changes {
-        if change.project_id() != Some(active_project.as_str()) {
+        if change.project_id != active_project {
             continue;
         }
-        if let Err(error) =
-            state.apply_timeline_observation(&mut writer, change.event, project_runtime)
-        {
+        if let Err(error) = state.apply_timeline_observation(&mut writer, change, project_runtime) {
             tracing::warn!(%error, "Host plugin state persistence failed");
         }
     }
@@ -671,15 +675,14 @@ mod tests {
         state_data: Option<&str>,
         program_index: Option<u32>,
         is_final: bool,
-    ) -> PluginStateObserved {
-        PluginStateObserved {
-            target: PluginObservationTarget::Timeline {
-                project_id: project_id.into(),
-                owner: EffectOwner::Track {
-                    id: "track:1".try_into().unwrap(),
-                },
-                device_id: "device:1".try_into().unwrap(),
+    ) -> QueuedTimelineObservation {
+        QueuedTimelineObservation {
+            order: 0,
+            project_id: project_id.into(),
+            owner: EffectOwner::Track {
+                id: "track:1".try_into().unwrap(),
             },
+            device_id: "device:1".try_into().unwrap(),
             projection_revision,
             edit_token,
             state: RuntimePluginState {
@@ -863,7 +866,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_and_foreign_project_observations_are_discarded() {
+    fn stale_observations_are_discarded() {
         // Arrange
         let (root, state) = plugin_host();
         let project_id = state.project.read().canonical.project_id.clone();
@@ -884,10 +887,6 @@ mod tests {
         state
             .apply_timeline_observation(&mut writer, stale, false)
             .unwrap();
-        let foreign = timeline_observation("other-project", 5, 2, vec![0.75], None, None, true);
-        state
-            .apply_timeline_observation(&mut writer, foreign, false)
-            .unwrap();
         drop(writer);
 
         // Assert
@@ -900,6 +899,44 @@ mod tests {
                 .parameter_values,
             [0.0]
         );
+        assert!(
+            std::iter::from_fn(|| try_recv(&events).ok())
+                .all(|frame| frame.event != "plugin-state-saved")
+        );
+        drop(state);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn foreign_project_observations_are_filtered_by_take_and_flush() {
+        // Arrange
+        let (root, state) = plugin_host();
+        let project_id = state.project.read().canonical.project_id.clone();
+        let events = state.event_hub.subscribe().unwrap();
+        let active = timeline_observation(&project_id, 5, 1, vec![0.5], None, None, true);
+        let foreign = timeline_observation("other-project", 5, 2, vec![0.75], None, None, true);
+        let key = |observation: &QueuedTimelineObservation| {
+            (
+                observation.project_id.clone(),
+                observation.owner.clone(),
+                observation.device_id.clone(),
+            )
+        };
+        let mut pending = PendingObservations::default();
+        pending.project.insert(key(&active), active.clone());
+        pending.project.insert(key(&foreign), foreign.clone());
+
+        // Act
+        let taken = pending.take(&PendingScope::Project(project_id.clone()));
+        pending = PendingObservations::default();
+        pending.project.insert(key(&foreign), foreign);
+        flush_plugin_observations(&Arc::downgrade(&state), &mut pending, true, false);
+
+        // Assert
+        assert_eq!(taken.project.len(), 1);
+        assert_eq!(taken.project[0].project_id, project_id);
+        assert!(pending.project.is_empty());
+        assert_eq!(state.project.read().canonical.sequence, 0);
         assert!(
             std::iter::from_fn(|| try_recv(&events).ok())
                 .all(|frame| frame.event != "plugin-state-saved")

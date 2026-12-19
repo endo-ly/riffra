@@ -508,12 +508,10 @@ where
         device_id: &DeviceId,
         parameter_values: Vec<f32>,
         state_data: Option<String>,
-        bypassed: bool,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
-            let mut device = find_device_mut(session, owner, device_id)?;
-            device.set_bypassed(bypassed);
-            let plugin = device.into_plugin("internal devices do not expose plugin state")?;
+            let plugin = find_device_mut(session, owner, device_id)?
+                .into_plugin("internal devices do not expose plugin state")?;
             crate::domain::plugin::apply_plugin_state(plugin, parameter_values, state_data)
                 .map_err(ApplicationError::InvalidCommand)?;
             plugin.program_index = None;

@@ -167,6 +167,7 @@ export type ControlCommandResults = {
   'mixer.channel.preview': OutputValue<'ok'>;
   'automation.preview': OutputValue<'ok'>;
   'effect.native.preview': OutputValue<'ok'>;
+  'device.parameter.preview': OutputValue<'ok'>;
   'audio.status': OutputValue<'audioStatus'>;
   'audio.diagnostics': OutputValue<'audioDiagnostics'>;
   'audio.probe': OutputValue<'audioProbe'>;

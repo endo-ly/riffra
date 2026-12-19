@@ -398,6 +398,7 @@ mod tests {
 
     #[test]
     fn changed_devices_compare_vst3_state_and_bypass_directly() {
+        // Arrange
         let mut session = CreativeSession::new(1);
         let mut track = riffra_core::Track::audio("track:1".try_into().unwrap(), "Track".into());
         let mut effect = riffra_core::EffectDevice::new(
@@ -419,9 +420,15 @@ mod tests {
         let mut bypassed = session.clone();
         bypassed.arrangement.tracks[0].effects[0].bypassed = true;
 
-        assert!(changed_timeline_devices(&session, &renamed).is_empty());
+        // Act
+        let renamed_changes = changed_timeline_devices(&session, &renamed);
+        let parameter_changes = changed_timeline_devices(&session, &parameter_changed);
+        let bypass_changes = changed_timeline_devices(&session, &bypassed);
+
+        // Assert
+        assert!(renamed_changes.is_empty());
         assert_eq!(
-            changed_timeline_devices(&session, &parameter_changed),
+            parameter_changes,
             [(
                 EffectOwner::Track {
                     id: "track:1".try_into().unwrap()
@@ -430,7 +437,7 @@ mod tests {
             )]
         );
         assert_eq!(
-            changed_timeline_devices(&session, &bypassed),
+            bypass_changes,
             [(
                 EffectOwner::Track {
                     id: "track:1".try_into().unwrap()

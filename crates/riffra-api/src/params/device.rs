@@ -126,6 +126,18 @@ pub struct DeviceParameterSetParams {
     pub nearest: bool,
 }
 
+/// Transient VST3 parameter value applied to the running instance.
+///
+/// Canonical state is changed only by device.parameter.set.
+#[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct DeviceParameterPreviewParams {
+    pub owner: riffra_core::EffectOwner,
+    pub device_id: DeviceId,
+    pub parameter_index: u32,
+    pub value: f32,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, TS, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DeviceParameterGetParams {

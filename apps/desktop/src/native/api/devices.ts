@@ -47,6 +47,13 @@ export interface DeviceApi {
     parameterIndex: number,
     value: number,
   ): Promise<ArrangementMutationResult>;
+  /** Auditions a VST3 parameter value without changing canonical state. */
+  previewDeviceParameter(
+    owner: EffectOwner,
+    deviceId: string,
+    parameterIndex: number,
+    value: number,
+  ): Promise<void>;
   /** Applies native effect parameters as one canonical commit. */
   setNativeEffectParams(
     owner: EffectOwner,
@@ -166,6 +173,18 @@ async function setDeviceParameter(
   return result.mutation;
 }
 
+async function previewDeviceParameter(
+  owner: EffectOwner,
+  deviceId: string,
+  parameterIndex: number,
+  value: number,
+): Promise<void> {
+  await dispatchControl({
+    command: 'device.parameter.preview',
+    params: { owner, deviceId, parameterIndex, value },
+  });
+}
+
 async function setNativeEffectParams(
   owner: EffectOwner,
   deviceId: string,
@@ -261,6 +280,7 @@ export const deviceApi: DeviceApi = {
   reorderEffects,
   setDeviceBypassed,
   setDeviceParameter,
+  previewDeviceParameter,
   setNativeEffectParams,
   previewNativeEffectParams,
   openPluginEditor,

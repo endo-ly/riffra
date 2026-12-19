@@ -83,12 +83,20 @@ function ParameterControl({
     [api, formatterOwner, deviceId, parameter.index],
   );
   const automationDisplay = useAutomationValueDisplay(automationValue, formatAutomationValue);
+  const preview = useMemo(
+    () =>
+      parameter.choices.length >= 2
+        ? undefined
+        : (value: number) => api.previewDeviceParameter(owner, deviceId, parameter.index, value),
+    [api, owner, deviceId, parameter.index, parameter.choices.length],
+  );
   const control = usePreviewedValue({
     value: canonicalValue,
     sessionId,
     target: `deviceParameter:${deviceId}:${parameter.index}`,
     disabled,
     commitValue: onCommit,
+    preview,
     onError: () => undefined,
   });
   const name = parameter.name || `Parameter ${parameter.index}`;

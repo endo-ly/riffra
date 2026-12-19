@@ -110,6 +110,7 @@ export type { DeviceParameterFormatParams } from './DeviceParameterFormatParams'
 export type { DeviceParameterGetParams } from './DeviceParameterGetParams';
 export type { DeviceParameterInfo } from './DeviceParameterInfo';
 export type { DeviceParameterMutationResult } from './DeviceParameterMutationResult';
+export type { DeviceParameterPreviewParams } from './DeviceParameterPreviewParams';
 export type { DeviceParameterSetParams } from './DeviceParameterSetParams';
 export type { DeviceParams } from './DeviceParams';
 export type { DeviceSidechainCapability } from './DeviceSidechainCapability';

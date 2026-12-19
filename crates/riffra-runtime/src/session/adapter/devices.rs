@@ -9,6 +9,11 @@ use riffra_core::{DeviceId, TrackId};
 pub(crate) const BYPASSED_DEVICE_MESSAGE: &str =
     "the instrument is bypassed, so no plugin instance is loaded; unbypass the instrument first";
 
+enum ParameterInput {
+    Normalized(f32),
+    Display(String),
+}
+
 fn plugin_device_role(
     session: &riffra_core::CreativeSession,
     device_id: &DeviceId,
@@ -290,47 +295,10 @@ pub fn set_device_bypassed(
     device_id: &DeviceId,
     bypassed: bool,
 ) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
-    let (mutation, _) =
-        context.commit(|mut app| app.set_device_bypassed(owner, device_id, bypassed))?;
-    wait_for_projection_key(
-        context,
-        mutation.canonical.sequence,
-        mutation.canonical.session.arrangement.revision,
-    )?;
+    let (mutation, _) = context.commit_and_wait_projection(|mut app| {
+        app.set_device_bypassed(owner, device_id, bypassed)
+    })?;
     Ok(mutation)
-}
-
-/// Waits for the runtime projection matching the context snapshot before
-/// reading a device on the native timeline, so the read cannot observe a graph
-/// that is being replaced. The wait runs without holding a canonical lock, and
-/// states outside the projection lifecycle (Safe Mode, a runtime that never
-/// projected this key) fall straight through.
-fn wait_for_device_projection<D: RuntimeDriver>(
-    context: &SessionContext<'_, D>,
-) -> Result<(), AdapterError> {
-    wait_for_projection_key(
-        context,
-        context.snapshot.sequence,
-        context.snapshot.session.arrangement.revision,
-    )
-}
-
-fn wait_for_projection_key<D: RuntimeDriver>(
-    context: &SessionContext<'_, D>,
-    sequence: u64,
-    session_revision: u64,
-) -> Result<(), AdapterError> {
-    match context
-        .runtime
-        .wait_for_native_projection(riffra_core::ProjectionKey {
-            sequence,
-            session_revision,
-        })
-        .map_err(|error| AdapterError::CommandFailed(error.to_string()))?
-    {
-        riffra_engine::runtime::ProjectionWait::Ready
-        | riffra_engine::runtime::ProjectionWait::Missing => Ok(()),
-    }
 }
 
 pub fn set_device_parameter(
@@ -342,22 +310,15 @@ pub fn set_device_parameter(
     display: Option<String>,
     nearest: bool,
 ) -> Result<riffra_api::output::DeviceParameterMutationResult, AdapterError> {
-    enum Input {
-        Normalized(f32),
-        Display(String),
-    }
     if nearest && display.is_none() {
         return Err("nearest requires numeric display text".into());
     }
     let input = match (value, display) {
-        (Some(value), None) if value.is_finite() => Input::Normalized(value.clamp(0.0, 1.0)),
-        (Some(_), None) => {
-            return Err("select exactly one finite value or display text".into());
+        (Some(value), None) if value.is_finite() => {
+            ParameterInput::Normalized(value.clamp(0.0, 1.0))
         }
-        (None, None) | (Some(_), Some(_)) => {
-            return Err("select exactly one finite value or display text".into());
-        }
-        (None, Some(display)) => Input::Display(display),
+        (None, Some(display)) => ParameterInput::Display(display),
+        _ => return Err("select exactly one finite value or display text".into()),
     };
     let internal = crate::dispatcher::internal_effect_device(
         &context.snapshot.session.arrangement,
@@ -367,18 +328,13 @@ pub fn set_device_parameter(
     .map_err(AdapterError::command)?
     .map(|(_, effect)| effect.clone());
     if let Some(effect) = internal {
-        let (value, display) = match input {
-            Input::Normalized(value) => (Some(value), None),
-            Input::Display(display) => (None, Some(display)),
-        };
         return set_internal_device_parameter(
             context,
             owner,
             device_id,
             &effect,
             parameter_index,
-            value,
-            display,
+            input,
         );
     }
     {
@@ -401,7 +357,7 @@ pub fn set_device_parameter(
             return Err(AdapterError::command(BYPASSED_DEVICE_MESSAGE));
         }
     }
-    wait_for_device_projection(context)?;
+    context.release_writer_and_wait_current()?;
     let before = context
         .audio
         .query()
@@ -411,8 +367,8 @@ pub fn set_device_parameter(
         .find(|parameter| parameter.index == parameter_index)
         .ok_or_else(|| AdapterError::command("device parameter index is invalid"))?;
     let resolved_value = match input {
-        Input::Normalized(value) => value,
-        Input::Display(display) => {
+        ParameterInput::Normalized(value) => value,
+        ParameterInput::Display(display) => {
             let parameter_id = parameter.parameter_id.as_deref().ok_or_else(|| {
                 AdapterError::command("plugin parameter does not expose a stable parameter ID")
             })?;
@@ -426,14 +382,9 @@ pub fn set_device_parameter(
             (value as f32).clamp(0.0, 1.0)
         }
     };
-    let (mutation, _) = context.commit(|mut app| {
+    let (mutation, _) = context.commit_and_wait_projection(|mut app| {
         app.set_device_parameter(owner, device_id, parameter_index as usize, resolved_value)
     })?;
-    wait_for_projection_key(
-        context,
-        mutation.canonical.sequence,
-        mutation.canonical.session.arrangement.revision,
-    )?;
     let after = context
         .audio
         .query()
@@ -452,12 +403,11 @@ fn set_internal_device_parameter(
     device_id: &DeviceId,
     effect: &riffra_core::InternalEffect,
     parameter_index: u32,
-    value: Option<f32>,
-    display: Option<String>,
+    input: ParameterInput,
 ) -> Result<riffra_api::output::DeviceParameterMutationResult, AdapterError> {
-    let value = match (value, display) {
-        (Some(value), None) => value,
-        _ => {
+    let value = match input {
+        ParameterInput::Normalized(value) => value,
+        ParameterInput::Display(_) => {
             return Err(AdapterError::command(
                 "native effect parameters are set by normalized value or effect.native.set",
             ));
@@ -1118,8 +1068,8 @@ mod tests {
         device.bypassed = true;
         track.effects.push(device);
         session.arrangement.tracks.push(track);
-        // The offline supervisor has no live sidecar, so any live command
-        // fails; bypass changes now travel only through canonical projection.
+        // The offline supervisor has no live sidecar, so bypass changes travel
+        // only through canonical projection.
         let audio = riffra_engine::AudioSupervisor::offline("test");
         let runtime = riffra_engine::RuntimeReconciler::with_status_listener(
             Arc::new(audio.clone()),
