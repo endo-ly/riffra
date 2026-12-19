@@ -45,7 +45,6 @@ void AudioCommandDispatcher::releaseTrackPluginEditor() {
     trackPluginEditor.reset();
     pluginEditorOwner = {};
     trackPluginEditorDeviceId.clear();
-    trackPluginEditorRevision = 0;
 }
 
 void AudioCommandDispatcher::run(std::istream& input) {
@@ -116,6 +115,36 @@ std::optional<PluginStateSpec> AudioCommandDispatcher::publishPluginState(
     PluginStateSpec output;
     if (!context.protocolOutput.publishPluginState(state, output, error)) return std::nullopt;
     return output;
+}
+
+void AudioCommandDispatcher::writePluginStateObservation(
+    const bool timeline, const juce::String& projectId, const EffectOwnerSpec& owner,
+    const juce::String& rigId, const juce::String& deviceId, const std::uint64_t projectionRevision,
+    const PluginStateObservation& observation, const juce::String& faultKind,
+    const juce::String& faultOperation) {
+    juce::String failure = observation.error;
+    auto wireState = observation.state.has_value() ? publishPluginState(*observation.state, failure)
+                                                   : std::nullopt;
+    if (!wireState.has_value()) {
+        context.protocolOutput.writeEvent(FaultSpec{{faultKind, failure, faultOperation, {}}});
+        return;
+    }
+    PluginStateObservedSpec observed;
+    observed.timeline = timeline;
+    if (timeline) {
+        observed.projectId = projectId;
+        observed.owner = owner;
+    } else {
+        observed.rigId = rigId;
+    }
+    observed.deviceId = deviceId;
+    observed.projectionRevision = projectionRevision;
+    observed.editToken = observation.editToken;
+    observed.state = std::move(*wireState);
+    observed.isFinal = observation.isFinal;
+    if (observation.isFinal && observation.sourcePluginPath.isNotEmpty())
+        observed.sourcePluginPath = observation.sourcePluginPath;
+    context.protocolOutput.writePluginStateObserved(observed);
 }
 
 AudioStatusSpec AudioCommandDispatcher::currentStatus() const {

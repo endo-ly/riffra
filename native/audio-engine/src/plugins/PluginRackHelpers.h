@@ -135,10 +135,18 @@ struct CapturedPluginState final {
     bool operator==(const CapturedPluginState&) const = default;
 };
 
+/// Whether a scanned component description matches a scan identifier.
+[[nodiscard]] bool descriptionMatchesIdentifier(const juce::PluginDescription& description,
+                                                const juce::String& identifier);
+
 /// Selects the component matching a scan identifier from the descriptions of
 /// one VST3 bundle, or the first component when no identifier is given.
 [[nodiscard]] std::optional<juce::PluginDescription> selectPluginComponent(
     const juce::OwnedArray<juce::PluginDescription>& descriptions, const juce::String& identifier);
+
+/// Returns the state file path, or nothing when it is absent or empty.
+[[nodiscard]] std::optional<juce::String> normalizedStateFile(
+    const std::optional<juce::String>& stateFilePath);
 
 /// Process-wide lock around JUCE VST3 module registry interactions.
 [[nodiscard]] juce::CriticalSection& vst3ModuleLock();

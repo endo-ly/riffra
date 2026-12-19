@@ -1060,4 +1060,30 @@ TEST(PluginRackTest, KeepsAnEffectUsableWhenItsSidechainLayoutIsUnsupported) {
     EXPECT_EQ(prepared->status().sidechain.channels, 0);
 }
 
+TEST(PluginRackTest, RefreshesPreparedLatencyAfterStateAndProgramBeforePublish) {
+    ProcessorTrace programTrace;
+    programTrace.programLatencySamples = 128;
+    juce::String error;
+    auto programBuilding = PluginRackTestPeer::makeBuilding(
+        std::make_unique<TestProcessor>(programTrace), kSampleRate, kBlockSize, error);
+    ASSERT_TRUE(programBuilding.has_value()) << error;
+    ASSERT_TRUE(programBuilding->applyProgram(1, error)) << error;
+    auto programmed = std::move(*programBuilding).publish();
+    EXPECT_EQ(programmed->latencySamples(), 128);
+
+    test::TemporaryDirectory directory;
+    const auto stateFile = directory.get().getChildFile("latency.vststate");
+    ASSERT_TRUE(stateFile.replaceWithData("state", 5));
+    ProcessorTrace stateTrace;
+    stateTrace.stateLatencySamples = 96;
+    auto stateBuilding = PluginRackTestPeer::makeBuilding(
+        std::make_unique<TestProcessor>(stateTrace), kSampleRate, kBlockSize, error);
+    ASSERT_TRUE(stateBuilding.has_value()) << error;
+    PluginStateSpec state;
+    state.stateFilePath = stateFile.getFullPathName();
+    ASSERT_TRUE(stateBuilding->applyPersistedState(state, error)) << error;
+    auto restored = std::move(*stateBuilding).publish();
+    EXPECT_EQ(restored->latencySamples(), 96);
+}
+
 }  // namespace riffra

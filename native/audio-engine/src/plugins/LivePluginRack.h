@@ -58,6 +58,8 @@ public:
     void setBypassed(bool shouldBypass) noexcept;
     [[nodiscard]] bool enqueueParameterUpdate(int index, float value) noexcept;
     [[nodiscard]] std::vector<float> readParameterValues() const;
+    /// Refreshes the prepared latency from the plugin. Control thread only.
+    void refreshPreparedLatencySamples() noexcept;
     [[nodiscard]] std::optional<PluginStateData> captureState(juce::String& error) const;
     void markStateDirty() noexcept { staticStateDirty.store(true, std::memory_order_release); }
 
@@ -189,7 +191,6 @@ private:
         std::size_t count) noexcept;
     bool allocateParameterQueue(std::size_t count, juce::String& error) noexcept;
     void clearQueuedParameters() noexcept;
-    void refreshPreparedLatencySamples() noexcept;
     [[nodiscard]] juce::AudioProcessorEditor* createEditorIfNeeded(juce::String& error);
     [[nodiscard]] juce::String currentPluginName() const;
     [[nodiscard]] std::string crashBreadcrumbPayload(const char* stage) const;
@@ -197,13 +198,11 @@ private:
         juce::AudioProcessor& processor, double sampleRate, int blockSize,
         PluginProcessingMode mode, bool sidechainInput, ProcessorLayout& layout);
     void adoptProcessorLayout(const ProcessorLayout& layout, int blockSize) noexcept;
-    [[nodiscard]] std::vector<float> currentParameterValues() const;
     void applyQueuedParameterChanges() noexcept;
     void restoreAutomationLocked() noexcept;
     void applyAutomation(std::span<PluginParameterAutomation> bindings, std::int64_t timelineSample,
                          bool playing) noexcept;
     void queueParameterValue(int index, float value) noexcept;
-    [[nodiscard]] bool hasQueuedParameterChanges() const noexcept;
     [[nodiscard]] float latestParameterValue(std::size_t offset,
                                              const juce::AudioProcessorParameter& parameter) const;
     std::optional<float> parameterValueForText(int index, const juce::String& text, bool nearest,

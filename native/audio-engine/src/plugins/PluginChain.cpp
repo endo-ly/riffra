@@ -88,22 +88,47 @@ const float* const* PluginChainAlignment::delayedDeviceInput(const std::size_t d
     return delayedInputBuffer.getArrayOfReadPointers();
 }
 
-std::shared_ptr<LivePluginRack> PluginChain::reusablePlugin(const Reuse& reuse,
-                                                            const Vst3EffectSpec& spec,
-                                                            const double sampleRate,
-                                                            const int blockSize) {
-    if (reuse.previous == nullptr || reuse.previous->preparedSampleRate != sampleRate ||
-        reuse.previous->preparedBlockSize != blockSize)
-        return nullptr;
-    for (const auto& device : reuse.previous->devices) {
-        const auto* previous = std::get_if<Vst3EffectSpec>(&device.spec);
-        if (previous == nullptr || previous->id != spec.id) continue;
-        if (previous->path != spec.path || previous->pluginIdentifier != spec.pluginIdentifier)
-            return nullptr;
+bool PluginChain::samePluginSource(const Vst3EffectSpec& left,
+                                   const Vst3EffectSpec& right) noexcept {
+    return left.path == right.path && left.pluginIdentifier == right.pluginIdentifier;
+}
+
+std::optional<PluginChain::ReusablePlugin> PluginChain::findReusablePlugin(
+    const PluginChain& previous, const Vst3EffectSpec& spec, const double sampleRate,
+    const int blockSize) {
+    if (previous.preparedSampleRate != sampleRate || previous.preparedBlockSize != blockSize)
+        return std::nullopt;
+    for (const auto& device : previous.devices) {
+        const auto* existing = std::get_if<Vst3EffectSpec>(&device.spec);
+        if (existing == nullptr || existing->id != spec.id) continue;
+        if (!samePluginSource(*existing, spec)) return std::nullopt;
         auto runtime = std::dynamic_pointer_cast<Vst3EffectRuntime>(device.effect);
-        return runtime != nullptr ? runtime->sharedRack() : nullptr;
+        if (runtime == nullptr || runtime->sharedRack() == nullptr) return std::nullopt;
+        const auto rack = runtime->sharedRack();
+        return ReusablePlugin{rack, classifyPluginReuse(*rack, spec.state)};
     }
-    return nullptr;
+    return std::nullopt;
+}
+
+bool PluginChain::reusesDevice(const PluginChain& previous, const EffectDeviceSpec& device,
+                               const double sampleRate, const int blockSize) noexcept {
+    if (const auto* plugin = std::get_if<Vst3EffectSpec>(&device)) {
+        const auto candidate = findReusablePlugin(previous, *plugin, sampleRate, blockSize);
+        return candidate.has_value() && candidate->branch.has_value();
+    }
+    const auto* native = std::get_if<NativeEffectSpec>(&device);
+    if (native == nullptr) return false;
+    if (previous.preparedSampleRate != sampleRate || previous.preparedBlockSize != blockSize)
+        return false;
+    for (const auto& existingDevice : previous.devices) {
+        const auto* existing = std::get_if<NativeEffectSpec>(&existingDevice.spec);
+        if (existing == nullptr || existing->id != native->id) continue;
+        const auto runtime =
+            std::dynamic_pointer_cast<InternalEffectRuntime>(existingDevice.effect);
+        return existing->effectType == native->effectType && runtime != nullptr &&
+               runtime->matches(native->effectType);
+    }
+    return false;
 }
 
 std::shared_ptr<InternalEffectRuntime> PluginChain::adoptableInternalEffect(
@@ -171,12 +196,13 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
                 if (observer) observer(id, path, phase);
             };
             std::shared_ptr<Vst3EffectRuntime> runtime;
-            auto existing = reusablePlugin(reuse, *plugin, sampleRate, blockSize);
-            if (existing != nullptr) {
-                if (const auto branch = classifyPluginReuse(*existing, plugin->state)) {
-                    device.pendingReuse = PendingPluginReuse{*branch, plugin->state};
-                    runtime = std::make_shared<Vst3EffectRuntime>(std::move(existing), id);
-                }
+            auto existing = reuse.previous != nullptr ? findReusablePlugin(*reuse.previous, *plugin,
+                                                                           sampleRate, blockSize)
+                                                      : std::nullopt;
+            if (existing.has_value() && existing->branch.has_value()) {
+                existing->rack->refreshPreparedLatencySamples();
+                device.pendingReuse = PendingPluginReuse{*existing->branch, plugin->state};
+                runtime = std::make_shared<Vst3EffectRuntime>(std::move(existing->rack), id);
             }
             if (runtime == nullptr) {
                 std::shared_ptr<LivePluginRack> rack;
@@ -200,10 +226,10 @@ bool PluginChain::load(const std::vector<EffectDeviceSpec>& values,
                         stepCancelled = true;
                         return;
                     }
-                    const auto replaced =
-                        existing != nullptr
-                            ? std::optional{ReplacedPluginRack{existing->persistedProgramIndex()}}
-                            : std::nullopt;
+                    const auto replaced = existing.has_value()
+                                              ? std::optional{ReplacedPluginRack{
+                                                    existing->rack->persistedProgramIndex()}}
+                                              : std::nullopt;
                     if (!applyBuildingPluginState(*building, plugin->state, replaced, failure)) {
                         failure =
                             runtimeRole + " device " + id + " failed at stateApply: " + failure;
@@ -274,9 +300,7 @@ bool PluginChain::adopt(const std::vector<EffectDeviceSpec>& values) {
         if (effectDeviceId(current) != effectDeviceId(next)) return false;
         if (const auto* plugin = std::get_if<Vst3EffectSpec>(&next)) {
             const auto* hosted = std::get_if<Vst3EffectSpec>(&current);
-            if (hosted == nullptr || hosted->path != plugin->path ||
-                hosted->pluginIdentifier != plugin->pluginIdentifier)
-                return false;
+            if (hosted == nullptr || !samePluginSource(*hosted, *plugin)) return false;
         } else {
             const auto* native = std::get_if<NativeEffectSpec>(&next);
             const auto* hosted = std::get_if<NativeEffectSpec>(&current);

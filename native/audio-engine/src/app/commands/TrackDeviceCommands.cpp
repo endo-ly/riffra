@@ -12,8 +12,6 @@
 namespace riffra {
 namespace {
 
-constexpr auto kTrackDeviceWatchdogTimeout = std::chrono::seconds(10);
-constexpr auto kTrackDeviceQueueTimeout = std::chrono::seconds(8);
 constexpr auto kPluginEditorWatchdogTimeout = std::chrono::seconds(30);
 constexpr auto kPluginEditorQueueTimeout = std::chrono::seconds(8);
 
@@ -114,8 +112,7 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
             }
             pluginEditorOwner = command.owner;
             trackPluginEditorDeviceId = command.deviceId;
-            trackPluginEditorRevision = context.timelineEngine.committedRevision();
-            const auto openRevision = trackPluginEditorRevision;
+            const auto openRevision = context.timelineEngine.committedRevision();
             const std::weak_ptr<LivePluginRack> weakDevice = rack;
             trackPluginEditor = std::make_shared<PluginEditorHost>(
                 rack,
@@ -127,32 +124,14 @@ void AudioCommandDispatcher::handle(const OpenPluginEditorCommand& command,
                             context.timelineEngine.deviceHandle(command.owner, command.deviceId);
                         if (current == nullptr || current.get() != device.get()) return;
                     }
-                    juce::String failure = observation.error;
-                    auto wireState = observation.state.has_value()
-                                         ? publishPluginState(*observation.state, failure)
-                                         : std::nullopt;
-                    if (!wireState.has_value()) {
-                        context.protocolOutput.writeEvent(
-                            FaultSpec{{"trackDevice", failure, "track.pluginEditor.capture", {}}});
-                        return;
-                    }
                     const auto current =
                         context.timelineEngine.deviceHandle(command.owner, command.deviceId);
                     const auto revision = current != nullptr && current.get() == device.get()
                                               ? context.timelineEngine.committedRevision()
                                               : openRevision;
-                    PluginStateObservedSpec observed;
-                    observed.timeline = true;
-                    observed.projectId = command.projectId;
-                    observed.owner = command.owner;
-                    observed.deviceId = command.deviceId;
-                    observed.projectionRevision = revision;
-                    observed.editToken = observation.editToken;
-                    observed.state = std::move(*wireState);
-                    observed.isFinal = observation.isFinal;
-                    if (observation.isFinal && observation.sourcePluginPath.isNotEmpty())
-                        observed.sourcePluginPath = observation.sourcePluginPath;
-                    context.protocolOutput.writePluginStateObserved(observed);
+                    writePluginStateObservation(true, command.projectId, command.owner, {},
+                                                command.deviceId, revision, observation,
+                                                "trackDevice", "track.pluginEditor.capture");
                 });
             juce::String editorError;
             bool opened = false;

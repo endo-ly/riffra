@@ -29,6 +29,20 @@ public:
         return true;
     }
 
+    static bool addRack(PluginChain& chain, const juce::String& id, const juce::String& path,
+                        std::shared_ptr<LivePluginRack> rack, double sampleRate, int blockSize) {
+        if (rack == nullptr) return false;
+        chain.prepareBuffers(blockSize);
+        PluginChain::Device device;
+        device.spec = Vst3EffectSpec{id, path, {}};
+        device.effect = std::make_shared<Vst3EffectRuntime>(rack, id);
+        device.sidechain = device.effect->sidechainCapability();
+        chain.devices.push_back(std::move(device));
+        chain.preparedSampleRate = sampleRate;
+        chain.preparedBlockSize = blockSize;
+        return true;
+    }
+
     static void setSidechainTargets(PluginChain& chain,
                                     const std::vector<SidechainSendSpec>& sidechainSends,
                                     const std::vector<juce::String>& deviceIds) {
@@ -214,15 +228,15 @@ TEST(PluginChainTest, AppliesQueuedParameterUpdatesAcrossDirtyWordBoundary) {
     }
 }
 
-TEST(PluginChainTest, BranchOneAcknowledgesEditorTokenWithoutReloadingOrRewritingValues) {
+TEST(PluginChainTest, AcknowledgedTokenKeepsTheRackWithoutRewritingValues) {
     // Arrange
     PluginChain prepared;
     juce::String error;
-    const Vst3EffectSpec initial{"device:branch-1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
+    const Vst3EffectSpec initial{"device:acknowledged", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
     ASSERT_TRUE(prepared.load({initial}, {}, kSampleRate, kBlockSize,
                               PluginProcessingMode::realtime, error, "test"))
         << error;
-    auto* rack = prepared.findDevice("device:branch-1");
+    auto* rack = prepared.findDevice("device:acknowledged");
     ASSERT_NE(rack, nullptr);
     const auto token = rack->nextEditToken();
     const auto valuesBefore = rack->readParameterValues();
@@ -238,20 +252,20 @@ TEST(PluginChainTest, BranchOneAcknowledgesEditorTokenWithoutReloadingOrRewritin
     ASSERT_TRUE(next.adopt({changed})) << error;
 
     // Assert
-    EXPECT_EQ(next.findDevice("device:branch-1"), rack);
+    EXPECT_EQ(next.findDevice("device:acknowledged"), rack);
     EXPECT_EQ(rack->status().loadCount, 1u);
     EXPECT_EQ(rack->readParameterValues(), valuesBefore);
 }
 
-TEST(PluginChainTest, BranchTwoAppliesOnlyChangedParametersWithoutReloading) {
+TEST(PluginChainTest, UnchangedStateFileUpdatesOnlyChangedParameters) {
     // Arrange
     PluginChain prepared;
     juce::String error;
-    const Vst3EffectSpec initial{"device:branch-2", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
+    const Vst3EffectSpec initial{"device:parameter-update", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
     ASSERT_TRUE(prepared.load({initial}, {}, kSampleRate, kBlockSize,
                               PluginProcessingMode::realtime, error, "test"))
         << error;
-    auto* rack = prepared.findDevice("device:branch-2");
+    auto* rack = prepared.findDevice("device:parameter-update");
     ASSERT_NE(rack, nullptr);
     auto changedValues = rack->readParameterValues();
     ASSERT_FALSE(changedValues.empty());
@@ -271,25 +285,25 @@ TEST(PluginChainTest, BranchTwoAppliesOnlyChangedParametersWithoutReloading) {
     next.process(nullptr, 0, outputs.data(), 2, kBlockSize);
 
     // Assert
-    EXPECT_EQ(next.findDevice("device:branch-2"), rack);
+    EXPECT_EQ(next.findDevice("device:parameter-update"), rack);
     EXPECT_EQ(rack->status().loadCount, 1u);
     const auto parameters = rack->parameters();
     ASSERT_FALSE(parameters.empty());
     EXPECT_NEAR(parameters.front().value, 0.25f, 0.001f);
 }
 
-TEST(PluginChainTest, BranchThreeRebuildsWhenTheStateChanges) {
+TEST(PluginChainTest, ChangedStateFileRebuildsTheRack) {
     // Arrange
     PluginChain prepared;
     juce::String error;
-    const Vst3EffectSpec initial{"device:branch-3", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
+    const Vst3EffectSpec initial{"device:rebuilt", RIFFRA_TEST_EFFECT_BUNDLE_PATH, {}};
     ASSERT_TRUE(prepared.load({initial}, {}, kSampleRate, kBlockSize,
                               PluginProcessingMode::realtime, error, "test"))
         << error;
-    auto* rack = prepared.findDevice("device:branch-3");
+    auto* rack = prepared.findDevice("device:rebuilt");
     ASSERT_NE(rack, nullptr);
     test::TemporaryDirectory directory;
-    const auto stateFile = directory.get().getChildFile("branch-3.vststate");
+    const auto stateFile = directory.get().getChildFile("rebuilt-state.vststate");
     const std::array<float, 4> values{0.25f, 0.5f, 0.0f, 0.0f};
     ASSERT_TRUE(stateFile.replaceWithData(values.data(), sizeof(values)));
     auto changed = initial;
@@ -304,11 +318,31 @@ TEST(PluginChainTest, BranchThreeRebuildsWhenTheStateChanges) {
     ASSERT_TRUE(next.adopt({changed})) << error;
 
     // Assert
-    auto* rebuilt = next.findDevice("device:branch-3");
+    auto* rebuilt = next.findDevice("device:rebuilt");
     ASSERT_NE(rebuilt, nullptr);
     EXPECT_NE(rebuilt, rack);
     EXPECT_EQ(rebuilt->status().loadCount, 1u);
     EXPECT_EQ(rebuilt->persistedStateFile(), changed.state.stateFilePath);
+}
+
+TEST(PluginChainTest, RefreshesReusedDeviceLatencyWhenStagingProjection) {
+    ProcessorTrace trace;
+    juce::String error;
+    auto rack = PluginRackTestPeer::install(std::make_unique<TestProcessor>(trace), kSampleRate,
+                                            kBlockSize, error);
+    ASSERT_NE(rack, nullptr) << error;
+    PluginChain prepared;
+    ASSERT_TRUE(PluginChainTestPeer::addRack(prepared, "device:latency", "plugin.vst3", rack,
+                                             kSampleRate, kBlockSize));
+    EXPECT_EQ(prepared.latencySamples(), 0);
+    PluginRackTestPeer::setProcessorLatency(*rack, 128);
+
+    PluginChain next;
+    ASSERT_TRUE(next.load({Vst3EffectSpec{"device:latency", "plugin.vst3", {}}}, {}, kSampleRate,
+                          kBlockSize, PluginProcessingMode::realtime, error, "test", {}, {},
+                          nullptr, {&prepared}))
+        << error;
+    EXPECT_EQ(next.latencySamples(), 128);
 }
 
 TEST(PluginChainTest, PassesSidechainAudioOnlyToTheTargetedDevice) {

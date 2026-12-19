@@ -480,14 +480,6 @@ std::size_t LivePluginRack::parameterCount() const noexcept {
     return cachedParameterCount.load(std::memory_order_acquire);
 }
 
-bool LivePluginRack::hasQueuedParameterChanges() const noexcept {
-    auto* queue = parameterQueue.get();
-    if (queue == nullptr) return false;
-    for (std::size_t word = 0; word < queue->dirtyWordCount; ++word)
-        if (queue->dirtyWords[word].load(std::memory_order_acquire) != 0) return true;
-    return false;
-}
-
 float LivePluginRack::latestParameterValue(const std::size_t offset,
                                            const juce::AudioProcessorParameter& parameter) const {
     const auto* queue = parameterQueue.get();
@@ -514,8 +506,6 @@ std::vector<float> LivePluginRack::readParameterValues() const {
     }
     return values;
 }
-
-std::vector<float> LivePluginRack::currentParameterValues() const { return readParameterValues(); }
 
 bool LivePluginRack::hasPrograms() const noexcept {
     return cachedProgramCount.load(std::memory_order_acquire) > 0;
@@ -626,7 +616,7 @@ std::optional<PluginStateData> LivePluginRack::captureState(juce::String& error)
         (!staticStateDirty.load(std::memory_order_acquire) || isAutomationActive())) {
         if (!staticParameterValuesLoaded && !isAutomationActive()) {
             try {
-                staticState->parameterValues = currentParameterValues();
+                staticState->parameterValues = readParameterValues();
                 staticParameterValuesLoaded = true;
             } catch (...) {
                 error = "VST3 parameter state capture failed.";
@@ -643,7 +633,7 @@ std::optional<PluginStateData> LivePluginRack::captureState(juce::String& error)
         juce::MemoryBlock state;
         plugin->getStateInformation(state);
         if (!state.isEmpty()) result.stateData = std::move(state);
-        result.parameterValues = currentParameterValues();
+        result.parameterValues = readParameterValues();
     } catch (const std::exception& exception) {
         error = "VST3 state capture raised an exception: " + juce::String(exception.what());
         return std::nullopt;

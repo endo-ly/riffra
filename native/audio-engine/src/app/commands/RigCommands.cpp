@@ -96,8 +96,7 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
             }
             rigEditorRack = rack;
             rigEditorDeviceId = command.deviceId;
-            rigEditorRevision = context.pipeline.rig().revision();
-            const auto openRevision = rigEditorRevision;
+            const auto openRevision = context.pipeline.rig().revision();
             const std::weak_ptr<LivePluginRack> weakRack = rack;
             rigEditor = std::make_shared<PluginEditorHost>(
                 rack, [this, rigId, deviceId = command.deviceId, weakRack,
@@ -111,31 +110,13 @@ void AudioCommandDispatcher::handle(const OpenRigEditorCommand& command,
                             current.get() != rackLocked.get())
                             return;
                     }
-                    juce::String failure = observation.error;
-                    auto wireState = observation.state.has_value()
-                                         ? publishPluginState(*observation.state, failure)
-                                         : std::nullopt;
-                    if (!wireState.has_value()) {
-                        context.protocolOutput.writeEvent(
-                            FaultSpec{{"rig", failure, "rig.editor.capture", {}}});
-                        return;
-                    }
                     const auto current = engine.findRack(deviceId);
                     const auto revision = engine.rigId() == rigId && current != nullptr &&
                                                   current.get() == rackLocked.get()
                                               ? engine.revision()
                                               : openRevision;
-                    PluginStateObservedSpec observed;
-                    observed.timeline = false;
-                    observed.rigId = rigId;
-                    observed.deviceId = deviceId;
-                    observed.projectionRevision = revision;
-                    observed.editToken = observation.editToken;
-                    observed.state = std::move(*wireState);
-                    observed.isFinal = observation.isFinal;
-                    if (observation.isFinal && observation.sourcePluginPath.isNotEmpty())
-                        observed.sourcePluginPath = observation.sourcePluginPath;
-                    context.protocolOutput.writePluginStateObserved(observed);
+                    writePluginStateObservation(false, {}, {}, rigId, deviceId, revision,
+                                                observation, "rig", "rig.editor.capture");
                 });
             juce::String editorError;
             bool opened = false;
@@ -225,7 +206,6 @@ void AudioCommandDispatcher::releaseRigEditor() {
     rigEditor.reset();
     rigEditorRack.reset();
     rigEditorDeviceId.clear();
-    rigEditorRevision = 0;
 }
 
 }  // namespace riffra

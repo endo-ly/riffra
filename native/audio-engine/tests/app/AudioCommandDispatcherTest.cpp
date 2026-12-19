@@ -185,7 +185,6 @@ bool readCapturedObservations(const juce::File& file,
         state.parameterValues = observed->state.parameterValues;
         state.stateFilePath = observed->state.stateFilePath;
         state.programIndex = observed->state.programIndex;
-        state.bypassed = observed->state.bypassed;
         observations.push_back({observed->editToken, observed->projectionRevision,
                                 observed->isFinal, std::move(state)});
     }
@@ -258,7 +257,7 @@ TEST(AudioCommandDispatcherTest, CommitAcknowledgesAndRetainsDeferredEditorUntil
     EXPECT_EQ(AudioCommandDispatcherTestPeer::trackPluginEditor(dispatcher), nullptr);
 }
 
-TEST(AudioCommandDispatcherTest, RigProjectionReusesBranchDevicesAndClosesEditorOnRebuild) {
+TEST(AudioCommandDispatcherTest, RigProjectionKeepsReusedEditorAndClosesRebuiltEditor) {
     // Arrange
     juce::ScopedJuceInitialiser_GUI initialiser;
     juce::AudioFormatManager formats;
@@ -274,8 +273,8 @@ TEST(AudioCommandDispatcherTest, RigProjectionReusesBranchDevicesAndClosesEditor
     std::uint64_t requestId = 0;
     std::atomic<bool> answered{false};
     std::shared_ptr<LivePluginRack> prepared;
-    bool branchTwoKeptInstanceAndEditor = false;
-    bool branchOneKeptValues = false;
+    bool parameterUpdateKeptInstanceAndEditor = false;
+    bool acknowledgedKeptValues = false;
     bool rebuildReleasedEditor = false;
     std::thread commands([&] {
         const auto send = [&](SidecarCommandSpec command) {
@@ -311,7 +310,7 @@ TEST(AudioCommandDispatcherTest, RigProjectionReusesBranchDevicesAndClosesEditor
             return;
         }
         answered.store(true, std::memory_order_release);
-        branchTwoKeptInstanceAndEditor =
+        parameterUpdateKeptInstanceAndEditor =
             AudioCommandDispatcherTestPeer::rigEditor(dispatcher) != nullptr &&
             pipeline.rig().findRack("effect:1") == prepared &&
             pipeline.rig().findRack("effect:1")->status().bypassed;
@@ -327,9 +326,9 @@ TEST(AudioCommandDispatcherTest, RigProjectionReusesBranchDevicesAndClosesEditor
             return;
         }
         const auto valuesAfter = prepared->readParameterValues();
-        branchOneKeptValues = AudioCommandDispatcherTestPeer::rigEditor(dispatcher) != nullptr &&
-                              pipeline.rig().findRack("effect:1") == prepared &&
-                              !valuesAfter.empty() && valuesAfter == valuesBefore;
+        acknowledgedKeptValues = AudioCommandDispatcherTestPeer::rigEditor(dispatcher) != nullptr &&
+                                 pipeline.rig().findRack("effect:1") == prepared &&
+                                 !valuesAfter.empty() && valuesAfter == valuesBefore;
 
         // A changed binary state rebuilds the instance and closes its editor.
         test::TemporaryDirectory directory;
@@ -357,8 +356,8 @@ TEST(AudioCommandDispatcherTest, RigProjectionReusesBranchDevicesAndClosesEditor
 
     // Assert
     EXPECT_TRUE(answered.load(std::memory_order_acquire));
-    EXPECT_TRUE(branchTwoKeptInstanceAndEditor);
-    EXPECT_TRUE(branchOneKeptValues);
+    EXPECT_TRUE(parameterUpdateKeptInstanceAndEditor);
+    EXPECT_TRUE(acknowledgedKeptValues);
     EXPECT_TRUE(rebuildReleasedEditor);
 }
 
@@ -605,10 +604,10 @@ TEST(AudioCommandDispatcherTest, EditorObservationRoundTripReusesRackAndAppliesA
         std::uint64_t firstToken = 0;
         std::uint64_t secondToken = 0;
         std::size_t nonFinalObservationCount = 0;
-        bool branchOneReused = false;
-        bool branchOneKeptValues = false;
+        bool acknowledgedReused = false;
+        bool acknowledgedKeptValues = false;
         bool staleAckKeptValues = false;
-        bool apiBranchTwoReused = false;
+        bool apiParameterUpdateReused = false;
         bool apiAppliedValue = false;
     } result;
 
@@ -702,12 +701,12 @@ TEST(AudioCommandDispatcherTest, EditorObservationRoundTripReusesRackAndAppliesA
         acknowledgedState.acknowledgedEditToken = first.editToken;
         if (!commitSnapshot(makeCandidate(2, acknowledgedState))) return;
         const auto afterAcknowledged = activeRack();
-        result.branchOneReused =
+        result.acknowledgedReused =
             afterAcknowledged != nullptr && afterAcknowledged.get() == rack.get();
         const auto valuesAfterAcknowledged = rack->readParameterValues();
-        result.branchOneKeptValues = rack->status().loadCount == 1 &&
-                                     valuesAfterAcknowledged.size() == 1 &&
-                                     std::abs(valuesAfterAcknowledged[0] - 0.8f) < 0.0001f;
+        result.acknowledgedKeptValues = rack->status().loadCount == 1 &&
+                                        valuesAfterAcknowledged.size() == 1 &&
+                                        std::abs(valuesAfterAcknowledged[0] - 0.8f) < 0.0001f;
 
         // Act: a second edit advances latestEditToken past the acknowledged token.
         PluginRackTestPeer::setParameterNotifyingHost(*rack, 0, 0.6f);
@@ -731,7 +730,7 @@ TEST(AudioCommandDispatcherTest, EditorObservationRoundTripReusesRackAndAppliesA
         if (!commitSnapshot(makeCandidate(4, apiState))) return;
         const auto afterApi = activeRack();
         const auto valuesAfterApi = rack->readParameterValues();
-        result.apiBranchTwoReused =
+        result.apiParameterUpdateReused =
             afterApi != nullptr && afterApi.get() == rack.get() && rack->status().loadCount == 1;
         result.apiAppliedValue =
             valuesAfterApi.size() == 1 && std::abs(valuesAfterApi[0] - 0.3f) < 0.0001f;
@@ -758,10 +757,10 @@ TEST(AudioCommandDispatcherTest, EditorObservationRoundTripReusesRackAndAppliesA
 
     // Assert
     ASSERT_TRUE(result.ok) << result.failure;
-    EXPECT_TRUE(result.branchOneReused);
-    EXPECT_TRUE(result.branchOneKeptValues);
+    EXPECT_TRUE(result.acknowledgedReused);
+    EXPECT_TRUE(result.acknowledgedKeptValues);
     EXPECT_TRUE(result.staleAckKeptValues);
-    EXPECT_TRUE(result.apiBranchTwoReused);
+    EXPECT_TRUE(result.apiParameterUpdateReused);
     EXPECT_TRUE(result.apiAppliedValue);
     EXPECT_EQ(result.nonFinalObservationCount, 2u);
     EXPECT_TRUE(editorOpen);

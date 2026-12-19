@@ -8,8 +8,6 @@
 #include <utility>
 #include <vector>
 
-#include "plugins/PluginRackHelpers.h"
-
 namespace riffra {
 
 RigEngine::Use::Use(const RigEngine& owner) noexcept : engine(owner) {
@@ -39,17 +37,7 @@ bool RigEngine::projectionReusesDevice(const juce::String& deviceId,
         std::find_if(owned->projection.effects.begin(), owned->projection.effects.end(),
                      [&](const auto& effect) { return effectDeviceId(effect) == deviceId; });
     if (previous == owned->projection.effects.end()) return false;
-    if (const auto* plugin = std::get_if<Vst3EffectSpec>(&*next)) {
-        const auto* existing = std::get_if<Vst3EffectSpec>(&*previous);
-        if (existing == nullptr || existing->path != plugin->path ||
-            existing->pluginIdentifier != plugin->pluginIdentifier)
-            return false;
-        const auto* rack = owned->chain->findDevice(deviceId);
-        return rack != nullptr && classifyPluginReuse(*rack, plugin->state).has_value();
-    }
-    const auto* native = std::get_if<NativeEffectSpec>(&*next);
-    const auto* existing = std::get_if<NativeEffectSpec>(&*previous);
-    return native != nullptr && existing != nullptr && native->effectType == existing->effectType;
+    return PluginChain::reusesDevice(*owned->chain, *next, sampleRate, blockSize);
 }
 
 bool RigEngine::install(const RigProjectionSpec& projection, const double sampleRate,

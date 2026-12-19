@@ -582,6 +582,7 @@ public:
         if (!TimelineEngineTestPeer::installTrackInstrument(engine, "track:state",
                                                             "instrument:state", std::move(rack)))
             return false;
+        PluginRackTestPeer::setProcessorLatency(*rackPointer, 128);
 
         auto second = makeInstrumentSnapshot("track:state");
         auto& secondTrack = second.graph.tracks.front();
@@ -612,8 +613,9 @@ public:
         if (graph == nullptr || graph->tracks.size() != 1) return false;
         const auto& runtime = *graph->tracks.front()->runtime;
         return runtime.instrument() != nullptr && runtime.instrument()->vst3Rack() == rackPointer &&
-               runtime.gainDb == -6.0f && runtime.pan == 0.5f && runtime.muted && runtime.solo &&
-               runtime.armed && runtime.midiClips.size() == 1 && !runtime.volumeAutomation.empty();
+               runtime.instrument()->latencySamples() == 128 && runtime.gainDb == -6.0f &&
+               runtime.pan == 0.5f && runtime.muted && runtime.solo && runtime.armed &&
+               runtime.midiClips.size() == 1 && !runtime.volumeAutomation.empty();
     }
 
     static bool editorParameterUpdatesInstrumentRuntime() {

@@ -24,6 +24,8 @@ struct ProcessorTrace final {
     int processBlockCount = 0;
     int resetCount = 0;
     int currentProgram = 0;
+    int programLatencySamples = 0;
+    int stateLatencySamples = 0;
     int stateCaptureCount = 0;
     int opaqueState = 0;
     std::function<void()> onProcess;
@@ -84,6 +86,7 @@ public:
     void setCurrentProgram(const int index) override {
         if (trace.failProgramChange) throw std::runtime_error("test program change failure");
         trace.currentProgram = index;
+        if (trace.programLatencySamples > 0) setLatencySamples(trace.programLatencySamples);
     }
     const juce::String getProgramName(const int index) override {
         return "Program " + juce::String(index);
@@ -93,7 +96,9 @@ public:
         ++trace.stateCaptureCount;
         if (trace.opaqueState != 0) state.append(&trace.opaqueState, sizeof(trace.opaqueState));
     }
-    void setStateInformation(const void*, int) override {}
+    void setStateInformation(const void*, int) override {
+        if (trace.stateLatencySamples > 0) setLatencySamples(trace.stateLatencySamples);
+    }
 
 private:
     ProcessorTrace& trace;
@@ -358,6 +363,10 @@ public:
         const auto& parameters = rack.plugin->getParameters();
         if (index < 0 || index >= parameters.size() || parameters[index] == nullptr) return;
         parameters[index]->setValueNotifyingHost(value);
+    }
+
+    static void setProcessorLatency(LivePluginRack& rack, int latency) {
+        rack.plugin->setLatencySamples(latency);
     }
 
     static std::shared_ptr<LivePluginRack> install(std::unique_ptr<juce::AudioProcessor> processor,

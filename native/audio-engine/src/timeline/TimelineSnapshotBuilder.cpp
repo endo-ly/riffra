@@ -782,6 +782,7 @@ bool TimelineSnapshotBuilder::build(const TimelineSnapshotSpec& snapshot,
                 ReplacedPluginRack{existingRack->persistedProgramIndex()};
             const auto branch = classifyPluginReuse(*existingRack, vst3->state);
             if (!branch.has_value()) continue;
+            existingRack->refreshPreparedLatencySamples();
             reuseInstrument[index] = true;
             track.pendingInstrumentReuse = PendingPluginReuse{*branch, vst3->state};
             track.runtime->shareInstrumentWith(*existing->runtime);

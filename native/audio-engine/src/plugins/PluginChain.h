@@ -84,6 +84,10 @@ public:
     /// prepared instances it shares with earlier snapshots. Returns false when
     /// the projection needs new instances.
     [[nodiscard]] bool adopt(const std::vector<EffectDeviceSpec>& devices);
+    /// Whether a projection for `device` reuses the prepared instance of `previous`.
+    [[nodiscard]] static bool reusesDevice(const PluginChain& previous,
+                                           const EffectDeviceSpec& device, double sampleRate,
+                                           int blockSize) noexcept;
     void reset() noexcept;
     void allNotesOff() noexcept;
     void notifyTransportStopped(const PluginTransportPosition& transport, int numSamples) noexcept;
@@ -143,11 +147,16 @@ private:
     [[nodiscard]] static std::vector<juce::String> enabledSidechainTargets(
         const std::vector<juce::String>& deviceIds,
         const std::vector<SidechainSendSpec>& sidechainSends);
-    /// The prepared plugin of a previous chain with the same identity and format.
-    [[nodiscard]] static std::shared_ptr<LivePluginRack> reusablePlugin(const Reuse& reuse,
-                                                                        const Vst3EffectSpec& spec,
-                                                                        double sampleRate,
-                                                                        int blockSize);
+    struct ReusablePlugin final {
+        std::shared_ptr<LivePluginRack> rack;
+        std::optional<PluginReuseBranch> branch;
+    };
+    /// Whether two VST3 projections identify the same plugin source.
+    [[nodiscard]] static bool samePluginSource(const Vst3EffectSpec& left,
+                                               const Vst3EffectSpec& right) noexcept;
+    /// The prepared plugin of a previous chain with the same source and format.
+    [[nodiscard]] static std::optional<ReusablePlugin> findReusablePlugin(
+        const PluginChain& previous, const Vst3EffectSpec& spec, double sampleRate, int blockSize);
     /// The prepared native effect of a previous chain that `spec` still describes exactly.
     [[nodiscard]] static std::shared_ptr<InternalEffectRuntime> adoptableInternalEffect(
         const Reuse& reuse, const NativeEffectSpec& spec);

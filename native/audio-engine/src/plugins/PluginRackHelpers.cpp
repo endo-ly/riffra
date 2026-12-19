@@ -8,7 +8,6 @@
 #include "LivePluginRack.h"
 
 namespace riffra {
-namespace {
 
 bool descriptionMatchesIdentifier(const juce::PluginDescription& description,
                                   const juce::String& identifier) {
@@ -20,8 +19,6 @@ bool descriptionMatchesIdentifier(const juce::PluginDescription& description,
     };
     return endsWithUid(description.uniqueId) || endsWithUid(description.deprecatedUid);
 }
-
-}  // namespace
 
 std::optional<juce::PluginDescription> selectPluginComponent(
     const juce::OwnedArray<juce::PluginDescription>& descriptions, const juce::String& identifier) {
@@ -41,14 +38,10 @@ juce::CriticalSection& vst3ModuleLock() {
     return lock;
 }
 
-namespace {
-
 std::optional<juce::String> normalizedStateFile(const std::optional<juce::String>& stateFilePath) {
     if (!stateFilePath.has_value() || stateFilePath->isEmpty()) return std::nullopt;
     return *stateFilePath;
 }
-
-}  // namespace
 
 std::optional<PluginReuseBranch> classifyPluginReuse(const LivePluginRack& existing,
                                                      const PluginStateSpec& state) {

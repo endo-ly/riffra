@@ -73,15 +73,22 @@ private:
                 host.publishClosingObservation();
                 host.deferredOwner.reset();
             }
-            if (host.observationDirty && !host.rack.isAutomationActive()) {
+            if (host.observationDirty.load(std::memory_order_acquire) &&
+                !host.rack.isAutomationActive()) {
                 const auto now = juce::Time::getMillisecondCounter();
-                if (static_cast<std::uint32_t>(now - host.lastObservationChangeMs.load(
-                                                         std::memory_order_acquire)) >= 400) {
-                    host.observationDirty = false;
-                    host.publishObservation();
+                const auto changedAt = host.lastObservationChangeMs.load(std::memory_order_acquire);
+                if (static_cast<std::uint32_t>(now - changedAt) >= 400 &&
+                    host.observationDirty.exchange(false, std::memory_order_acq_rel)) {
+                    const auto latest =
+                        host.lastObservationChangeMs.load(std::memory_order_acquire);
+                    if (static_cast<std::uint32_t>(now - latest) >= 400)
+                        host.publishObservation();
+                    else
+                        host.observationDirty.store(true, std::memory_order_release);
                 }
             }
-            if (host.window == nullptr && !host.pendingClosingState && !host.observationDirty)
+            if (host.window == nullptr && !host.pendingClosingState &&
+                !host.observationDirty.load(std::memory_order_acquire))
                 stop();
         }
         PluginEditorHost& host;
@@ -91,7 +98,7 @@ private:
     LivePluginRack& rack;
     std::shared_ptr<PluginEditorHost> deferredOwner;
     bool pendingClosingState = false;
-    bool observationDirty = false;
+    std::atomic<bool> observationDirty{false};
     std::atomic<std::uint32_t> lastObservationChangeMs{0};
     mutable juce::WaitableEvent closingCompleted{true};
     std::atomic<bool> closingSucceeded{true};

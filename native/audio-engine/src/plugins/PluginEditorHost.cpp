@@ -220,7 +220,7 @@ void PluginEditorHost::openOnMessageThread(
 bool PluginEditorHost::closeOnMessageThread() {
     jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
     if (window == nullptr) return true;
-    observationDirty = false;
+    observationDirty.store(false, std::memory_order_release);
     stateTimer.stop();
     if (listener != nullptr) rack.removeProcessorListener(*listener);
     try {
@@ -242,10 +242,9 @@ bool PluginEditorHost::closeOnMessageThread() {
 }
 
 void PluginEditorHost::scheduleObservation() {
-    observationDirty = true;
     rack.markStateDirty();
     lastObservationChangeMs.store(juce::Time::getMillisecondCounter(), std::memory_order_release);
-    stateTimer.start();
+    observationDirty.store(true, std::memory_order_release);
 }
 
 PluginStateObservation PluginEditorHost::captureObservation(const bool isFinal) {

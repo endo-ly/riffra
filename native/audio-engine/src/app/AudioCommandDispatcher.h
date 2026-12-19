@@ -24,6 +24,7 @@ class PluginEditorHost;
 class ProtocolOutput;
 class TimelineEngine;
 class LivePluginRack;
+struct PluginStateObservation;
 
 /// Owns stdin command decoding and dispatches each typed command into its lane.
 class AudioCommandDispatcher final {
@@ -64,12 +65,25 @@ private:
                                         const juce::String& operation);
     [[nodiscard]] std::optional<PluginStateSpec> publishPluginState(const PluginStateData& state,
                                                                     juce::String& error) const;
+    /// Writes one editor observation event or its capture fault.
+    void writePluginStateObservation(bool timeline, const juce::String& projectId,
+                                     const EffectOwnerSpec& owner, const juce::String& rigId,
+                                     const juce::String& deviceId, std::uint64_t projectionRevision,
+                                     const PluginStateObservation& observation,
+                                     const juce::String& faultKind,
+                                     const juce::String& faultOperation);
+    /// Closes the auditioned editor and destroys its rack. Lifecycle lane only.
     void closePluginAudition();
+    /// Closes the rig editor and destroys the playing rig. Lifecycle lane only.
     void closeRig();
+    /// Closes the rig editor without capturing its state. Lifecycle lane only.
     void closeRigEditor();
+    /// Closes the rig editor and waits for its closing state. Lifecycle lane only.
     [[nodiscard]] bool closeRigEditorAndWait(std::chrono::milliseconds timeout,
                                              juce::String& error);
+    /// Drops the closed rig editor handle. Lifecycle lane only.
     void releaseRigEditor();
+    /// Drops the closed track editor handle. Lifecycle lane only.
     void releaseTrackPluginEditor();
 
     void handleProjection(const ProjectionCommandSpec& command, CommandResponder responder);
@@ -104,6 +118,7 @@ private:
     void handle(const StopPreviewCommand&, CommandResponder responder);
     void handle(const StopInstrumentPreviewCommand&, CommandResponder responder);
     void handle(const OpenPluginAuditionCommand& command, CommandResponder responder);
+    /// Builds and opens the auditioned rack and editor. Lifecycle lane only.
     [[nodiscard]] bool openPluginAudition(const juce::String& path,
                                           std::optional<EditorWindowAnchorSpec> windowAnchor,
                                           juce::String& error);
@@ -111,6 +126,7 @@ private:
     void handle(const CloseRigCommand&, CommandResponder responder);
     void handle(const OpenRigEditorCommand& command, CommandResponder responder);
     void handle(const CloseRigEditorCommand& command, CommandResponder responder);
+    /// Publishes a rig projection. Lifecycle lane only.
     [[nodiscard]] bool openRig(const RigProjectionSpec& projection, juce::String& error);
     void handle(const StartTakeComparisonCommand& command, CommandResponder responder);
     void handle(const SwitchTakeComparisonVariantCommand& command, CommandResponder responder);
@@ -124,12 +140,10 @@ private:
     std::shared_ptr<PluginEditorHost> trackPluginEditor;
     EffectOwnerSpec pluginEditorOwner;
     juce::String trackPluginEditorDeviceId;
-    std::uint64_t trackPluginEditorRevision = 0;
     std::shared_ptr<PluginEditorHost> auditionEditor;
     std::shared_ptr<PluginEditorHost> rigEditor;
     std::shared_ptr<LivePluginRack> rigEditorRack;
     juce::String rigEditorDeviceId;
-    std::uint64_t rigEditorRevision = 0;
     juce::AudioBuffer<float> comparisonRaw;
     juce::AudioBuffer<float> comparisonProcessed;
 

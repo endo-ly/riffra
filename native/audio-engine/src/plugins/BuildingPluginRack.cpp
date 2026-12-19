@@ -36,17 +36,6 @@ juce::AudioPluginFormatManager& sharedPluginFormatManager() {
 
 juce::VST3PluginFormat& sharedVst3Format() { return *sharedPluginFormats().vst3; }
 
-bool descriptionMatchesIdentifier(const juce::PluginDescription& description,
-                                  const juce::String& identifier) {
-    if (description.matchesIdentifierString(identifier)) return true;
-    if (!identifier.startsWith(description.pluginFormatName + "-" + description.name + "-"))
-        return false;
-    const auto endsWithUid = [&identifier](const int uid) {
-        return identifier.endsWithIgnoreCase("-" + juce::String::toHexString(uid));
-    };
-    return endsWithUid(description.uniqueId) || endsWithUid(description.deprecatedUid);
-}
-
 struct PluginDescriptionCacheEntry final {
     juce::String path;
     juce::String identifier;
@@ -334,10 +323,6 @@ bool BuildingPluginRack::applyStateData(const PluginStateData& state,
         return false;
     }
     const ScopedCrashBreadcrumb breadcrumb(live->crashBreadcrumbPayload("state"), true);
-    if (live->isAutomationActive()) {
-        error = "device state editing is unavailable during automation read";
-        return false;
-    }
     PluginStateData staticProjection;
     try {
         staticProjection = state;
@@ -373,10 +358,6 @@ bool BuildingPluginRack::applyStateData(const PluginStateData& state,
     if (restoresOpaqueState) {
         {
             const juce::SpinLock::ScopedLockType lock(live->callbackGuard);
-            if (live->plugin == nullptr) {
-                error = "No VST3 plugin is loaded.";
-                return false;
-            }
             live->clearQueuedParameters();
             live->staticStateDirty.store(true, std::memory_order_release);
             live->plugin->setStateInformation(state.stateData.getData(),
@@ -396,8 +377,7 @@ bool BuildingPluginRack::applyStateData(const PluginStateData& state,
         live->staticParameterValuesLoaded = !restoresOpaqueState;
     }
     live->persistedProgramIndexValue = state.programIndex;
-    live->persistedStateFileValue =
-        stateFilePath.has_value() && stateFilePath->isNotEmpty() ? stateFilePath : std::nullopt;
+    live->persistedStateFileValue = normalizedStateFile(stateFilePath);
     return true;
 }
 
@@ -411,10 +391,10 @@ bool BuildingPluginRack::applyPersistedState(const PluginStateSpec& state, juce:
         raw.parameterValues = state.parameterValues;
         raw.bypassed = state.bypassed;
         raw.programIndex = state.programIndex;
-        if (state.stateFilePath.has_value() && state.stateFilePath->isNotEmpty()) {
-            const juce::File file(*state.stateFilePath);
+        if (const auto stateFile = normalizedStateFile(state.stateFilePath)) {
+            const juce::File file(*stateFile);
             if (!file.loadFileAsData(raw.stateData)) {
-                error = "VST3 state file could not be read: " + *state.stateFilePath;
+                error = "VST3 state file could not be read: " + *stateFile;
                 return false;
             }
         }
@@ -431,10 +411,6 @@ bool BuildingPluginRack::applyPersistedState(const PluginStateSpec& state, juce:
 bool BuildingPluginRack::applyProgram(const std::uint32_t programIndex, juce::String& error) {
     if (live == nullptr || live->plugin == nullptr) {
         error = "No VST3 plugin is loaded.";
-        return false;
-    }
-    if (live->isAutomationActive()) {
-        error = "device state editing is unavailable during automation read";
         return false;
     }
     {
@@ -490,6 +466,7 @@ bool BuildingPluginRack::isInstrument() const noexcept {
 }
 
 std::shared_ptr<LivePluginRack> BuildingPluginRack::publish() && {
+    if (live != nullptr) live->refreshPreparedLatencySamples();
     return std::shared_ptr<LivePluginRack>(std::move(live));
 }
 
