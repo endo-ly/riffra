@@ -61,6 +61,7 @@ impl<'a, D: RuntimeDriver> SessionContext<'a, D> {
             Committed {
                 snapshot: committed.snapshot,
                 value: (),
+                previous_session: committed.previous_session,
             },
         );
         Ok((mutation, value))
@@ -99,52 +100,14 @@ impl<'a, D: RuntimeDriver> SessionContext<'a, D> {
         Ok(())
     }
 
-    /// Commits one edit that invalidates the device's acknowledged native
-    /// edit token before the resulting graph is projected.
-    pub(crate) fn commit_cleared_plugin<T>(
-        &mut self,
-        owner: &riffra_core::EffectOwner,
-        device_id: &riffra_core::DeviceId,
-        edit: impl FnOnce(
-            riffra_core::application::Application<'_, ProjectFiles>,
-        ) -> Result<T, riffra_core::ApplicationError>,
-    ) -> Result<(ArrangementMutationResult, T), AdapterError> {
-        let mut owned;
-        let mutation = {
-            let writer = if let Some(writer) = self.writer.as_mut() {
-                writer
-            } else {
-                owned = self.project.write(self.source.clone());
-                self.validate_snapshot(&owned.project().core.canonical_state())?;
-                &mut owned
-            };
-            let committed = writer.commit(edit)?;
-            let revision = committed.snapshot.canonical.session.arrangement.revision;
-            self.plugin_observations
-                .sync_generation(self.audio.query().runtime_generation());
-            self.plugin_observations.clear_timeline_device(
-                owner.clone(),
-                device_id.clone(),
-                revision,
-            );
-            let value = committed.value;
-            let mutation = (self.publish)(
-                writer,
-                Committed {
-                    snapshot: committed.snapshot,
-                    value: (),
-                },
-            );
-            (mutation, value)
-        };
-        self.release_writer();
-        Ok(mutation)
-    }
-
-    pub(crate) fn reset_plugin_observations(&self) {
+    pub(crate) fn reset_plugin_observations(&self) -> Result<(), AdapterError> {
+        let generation = self.audio.query().runtime_generation();
         self.plugin_observations
-            .sync_generation(self.audio.query().runtime_generation());
-        self.plugin_observations.reset_timeline();
+            .sync_generation(generation)
+            .map_err(|error| AdapterError::command(error.to_string()))?;
+        self.plugin_observations
+            .reset_timeline()
+            .map_err(|error| AdapterError::command(error.to_string()))
     }
 
     /// Drops the borrowed write lock held for a mutation whose canonical
@@ -191,10 +154,10 @@ pub(crate) fn project_committed(
         &canonical.work,
         &quarantined_plugin_paths,
     ) {
-        Ok(mut projected) => {
-            plugin_observations.inject_timeline_tokens(&mut projected, generation);
-            Ok(projected)
-        }
+        Ok(mut projected) => plugin_observations
+            .inject_timeline_tokens(&mut projected, generation)
+            .map(|()| projected)
+            .map_err(|error| error.to_string()),
         Err(message) => Err(message),
     };
     let projected = match projected {

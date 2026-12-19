@@ -427,17 +427,23 @@ impl HostState {
             }
             CanonicalCommand::Undo(_) => {
                 self.discard_pending_plugin_observations()?;
-                context.reset_plugin_observations();
+                context
+                    .reset_plugin_observations()
+                    .map_err(|error| command_error(error.to_string()))?;
                 session_adapter::undo(&mut context)
             }
             CanonicalCommand::Redo(_) => {
                 self.discard_pending_plugin_observations()?;
-                context.reset_plugin_observations();
+                context
+                    .reset_plugin_observations()
+                    .map_err(|error| command_error(error.to_string()))?;
                 session_adapter::redo(&mut context)
             }
             CanonicalCommand::HistoryRestore(params) => {
                 self.discard_pending_plugin_observations()?;
-                context.reset_plugin_observations();
+                context
+                    .reset_plugin_observations()
+                    .map_err(|error| command_error(error.to_string()))?;
                 session_adapter::restore(&mut context, params.revision)
             }
             command @ (CanonicalCommand::MixBusAdd(_)
@@ -556,12 +562,11 @@ impl HostState {
             return Ok((result.output, result.sequence));
         }
         let committed_canonical = committed.snapshot.canonical.clone();
-        self.sync_plugin_observations();
-        let plugin_changed = self.plugin_observations.clear_changed_timeline_devices(
+        let plugin_changed = !super::observations::changed_timeline_devices(
             &snapshot.session,
             &committed_canonical.session,
-            committed_canonical.session.arrangement.revision,
-        );
+        )
+        .is_empty();
         let (mut mutation, ()) = self.finalize_commit(committed, PublishOptions::RUNTIME);
         if plugin_changed {
             context.release_writer();
@@ -1237,14 +1242,14 @@ impl HostState {
                 )?;
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
-                let (mutation, _) = context
-                    .commit_cleared_plugin(&params.owner, &params.device_id, |mut app| {
+                let (program_mutation, _) = context
+                    .commit(|mut app| {
                         app.set_plugin_program(&params.owner, &params.device_id, program_index)
                     })
                     .map_err(|error| error.protocol_error())?;
-                let program_head = mutation.canonical.history.head.number;
-                let program_sequence = mutation.canonical.sequence;
-                let program_revision = mutation.canonical.session.arrangement.revision;
+                let program_head = program_mutation.canonical.history.head.number;
+                let program_sequence = program_mutation.canonical.sequence;
+                let program_revision = program_mutation.canonical.session.arrangement.revision;
                 drop(context);
                 self.wait_for_projection_key(program_sequence, program_revision)?;
                 let captured = self
@@ -1252,46 +1257,44 @@ impl HostState {
                     .query()
                     .get_plugin_state(&params.owner, &params.device_id)
                     .map_err(audio_error)?;
-                let (converged, converged_sequence, converged_revision) = {
-                    let mut writer = self.project.write(source.clone());
-                    let current_canonical = writer.project().core.canonical_state();
-                    let committed = if current_canonical.project_id == current.project_id
-                        && current_canonical.history.head.number == program_head
-                    {
-                        writer.commit_as(source.clone(), |mut app| {
-                            app.converge_plugin_state(
-                                &params.owner,
-                                &params.device_id,
-                                captured.state.parameter_values.clone(),
-                                captured.state.state_data.clone(),
-                            )
-                        })
-                    } else {
-                        writer.commit_as(source.clone(), |mut app| {
-                            app.apply_plugin_observation(
-                                &params.owner,
-                                &params.device_id,
-                                captured.state.parameter_values.clone(),
-                                captured.state.state_data.clone(),
-                                Some(program_index),
-                            )
-                        })
-                    }
+                let mut writer = self.project.write(source.clone());
+                let current_canonical = writer.project().core.canonical_state();
+                self.sync_plugin_observations().map_err(command_error)?;
+                let device_changed = self
+                    .plugin_observations
+                    .timeline_observation_stale(&params.owner, &params.device_id, program_revision)
                     .map_err(|error| command_error(error.to_string()))?;
-                    self.plugin_observations
-                        .sync_generation(self.audio.query().runtime_generation());
-                    self.plugin_observations.record_timeline_token(
+                if current_canonical.project_id != current.project_id || device_changed {
+                    drop(writer);
+                    return Ok(mutation_output(program_mutation));
+                }
+                let convergence_source = riffra_core::CommitSource {
+                    replace_head: Some(program_head),
+                    ..source.clone()
+                };
+                let committed = writer
+                    .commit_as(convergence_source, |mut app| {
+                        app.converge_plugin_state(
+                            &params.owner,
+                            &params.device_id,
+                            captured.state.parameter_values.clone(),
+                            captured.state.state_data.clone(),
+                        )
+                    })
+                    .map_err(|error| command_error(error.to_string()))?;
+                let converged = self
+                    .finalize_plugin_observation_commit(
+                        committed,
+                        PublishOptions::RUNTIME,
                         params.owner.clone(),
                         params.device_id.clone(),
                         captured.edit_token,
-                    );
-                    let mutation = self.finalize_commit(committed, PublishOptions::RUNTIME).0;
-                    let sequence = mutation.canonical.sequence;
-                    let revision = mutation.canonical.session.arrangement.revision;
-                    drop(writer);
-                    (mutation, sequence, revision)
-                };
-                self.wait_for_projection_key(converged_sequence, converged_revision)?;
+                    )
+                    .0;
+                let sequence = converged.canonical.sequence;
+                let revision = converged.canonical.session.arrangement.revision;
+                drop(writer);
+                self.wait_for_projection_key(sequence, revision)?;
                 return Ok(mutation_output(converged));
             }
             RuntimeCommand::PluginStateGet(params) => {
@@ -1316,7 +1319,7 @@ impl HostState {
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
                 let (mutation, _) = context
-                    .commit_cleared_plugin(&params.owner, &params.device_id, |mut app| {
+                    .commit(|mut app| {
                         app.replace_plugin_state(
                             &params.owner,
                             &params.device_id,
@@ -1368,7 +1371,7 @@ impl HostState {
                 let mut context =
                     self.session_context(writer.take(), current.clone(), &publish, source)?;
                 let (mutation, _) = context
-                    .commit_cleared_plugin(&params.owner, &params.device_id, |mut app| {
+                    .commit(|mut app| {
                         app.replace_plugin_state(
                             &params.owner,
                             &params.device_id,
@@ -2056,7 +2059,63 @@ impl HostState {
         committed: riffra_host::open_project::Committed<T>,
         options: PublishOptions,
     ) -> (ArrangementMutationResult, T) {
-        let canonical = committed.snapshot.canonical.clone();
+        self.finalize_commit_inner(committed, options, None)
+    }
+
+    /// Publishes a commit that acknowledges a native plugin edit token. The
+    /// token is recorded after the common changed-device clearing so the
+    /// resulting projection carries it without clearing the rack's own state.
+    pub(crate) fn finalize_plugin_observation_commit<T>(
+        &self,
+        committed: riffra_host::open_project::Committed<T>,
+        options: PublishOptions,
+        owner: riffra_core::EffectOwner,
+        device_id: riffra_core::DeviceId,
+        edit_token: u64,
+    ) -> (ArrangementMutationResult, T) {
+        self.finalize_commit_inner(committed, options, Some((owner, device_id, edit_token)))
+    }
+
+    fn finalize_commit_inner<T>(
+        &self,
+        committed: riffra_host::open_project::Committed<T>,
+        options: PublishOptions,
+        acknowledged: Option<(riffra_core::EffectOwner, riffra_core::DeviceId, u64)>,
+    ) -> (ArrangementMutationResult, T) {
+        let riffra_host::open_project::Committed {
+            snapshot,
+            value,
+            previous_session,
+        } = committed;
+        let canonical = snapshot.canonical.clone();
+        let observation_result = (|| -> Result<(), String> {
+            self.plugin_observations
+                .sync_generation(self.runtime_generation())
+                .map_err(|error| error.to_string())?;
+            let changed = super::observations::changed_timeline_devices(
+                &previous_session,
+                &canonical.session,
+            );
+            let clear: Vec<_> = changed
+                .into_iter()
+                .filter(|(owner, device_id)| {
+                    !acknowledged
+                        .as_ref()
+                        .is_some_and(|(kept_owner, kept_device, _)| {
+                            kept_owner == owner && kept_device == device_id
+                        })
+                })
+                .collect();
+            self.plugin_observations
+                .clear_timeline_devices(&clear, canonical.session.arrangement.revision)
+                .map_err(|error| error.to_string())?;
+            if let Some((owner, device_id, edit_token)) = acknowledged {
+                self.plugin_observations
+                    .record_timeline_token(owner, device_id, edit_token)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        })();
         library::index::refresh(
             &self.library_db,
             &canonical.project_id,
@@ -2065,25 +2124,34 @@ impl HostState {
         );
         self.events
             .emit(HostEvent::CanonicalStateChanged(canonical.clone()));
-        let mutation = if options.project_runtime {
-            // During an audition the commit's projection only updates the
-            // canonical intent, so ending the audition afterwards projects the
-            // new revision once, and a work state commit never interrupts the
-            // audition.
-            context::project_committed(canonical, self)
-        } else {
-            ArrangementMutationResult {
+        let mutation = match observation_result {
+            Err(message) => {
+                self.runtime.fail_projection(message.clone());
+                ArrangementMutationResult {
+                    canonical: crate::client_state::canonical_state(&canonical),
+                    projection: ArrangementProjectionOutcome::Failed { message },
+                    created_entity_ids: Default::default(),
+                }
+            }
+            Ok(()) if options.project_runtime => {
+                // During an audition the commit's projection only updates the
+                // canonical intent, so ending the audition afterwards projects
+                // the new revision once, and a work state commit never
+                // interrupts the audition.
+                context::project_committed(canonical, self)
+            }
+            Ok(()) => ArrangementMutationResult {
                 canonical: crate::client_state::canonical_state(&canonical),
                 projection: ArrangementProjectionOutcome::NotRequired,
                 created_entity_ids: Default::default(),
-            }
+            },
         };
         self.end_audition_for_revision(mutation.canonical.history.head.number);
         if options.project_runtime {
             self.schedule_audition_rebuild();
         }
         self.notify_score_watch();
-        (mutation, committed.value)
+        (mutation, value)
     }
 
     /// Rebuilds a running audition after the writer is no longer held.
@@ -2276,7 +2344,7 @@ fn canonical_plugin_device(
     let plugin = device
         .plugin()
         .ok_or_else(|| command_error("built-in instruments do not expose VST3 plugin controls"))?;
-    if device.bypassed() {
+    if matches!(device, riffra_core::DeviceRef::Instrument(_)) && device.bypassed() {
         return Err(command_error(BYPASSED_DEVICE_MESSAGE));
     }
     Ok(plugin.path.clone())

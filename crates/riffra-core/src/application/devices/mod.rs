@@ -555,7 +555,7 @@ where
         parameter_values: Vec<f32>,
         state_data: Option<String>,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
-        self.amend_head(|session, _work| {
+        self.commit(|session, _work| {
             let plugin = find_device_mut(session, owner, device_id)?
                 .into_plugin("internal devices do not expose plugin state")?;
             crate::domain::plugin::apply_plugin_state(plugin, parameter_values, state_data)
@@ -775,13 +775,15 @@ mod tests {
             .set_plugin_program(&owner, &device, 2)
             .unwrap();
         let program_head = core.canonical_state().history.head.number;
-        core.application(&storage, commit_source())
+        let mut convergence_source = commit_source();
+        convergence_source.replace_head = Some(program_head);
+        core.application(&storage, convergence_source)
             .converge_plugin_state(&owner, &device, vec![0.75], Some("new".into()))
             .unwrap();
 
         // Assert
         let state = core.canonical_state();
-        assert_eq!(state.history.head.number, program_head);
+        assert_eq!(state.history.head.number, program_head + 1);
         let plugin = state.session.arrangement.tracks[0]
             .instrument
             .as_ref()

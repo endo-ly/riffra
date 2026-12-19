@@ -146,7 +146,7 @@ impl DawHost {
                     (status.started_at_ms, status.completed_at_ms)
                 {
                     projection_audio
-                        .query()
+                        .lifecycle()
                         .record_projection_duration(completed.saturating_sub(started));
                 }
                 runtime_events.emit(HostEvent::RuntimeProjectionStatus(status));

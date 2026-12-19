@@ -282,10 +282,6 @@ impl AudioQuery<'_> {
         self.supervisor.quarantined_plugin_paths()
     }
 
-    pub fn record_projection_duration(&self, duration_ms: u64) {
-        self.supervisor.record_projection_duration(duration_ms);
-    }
-
     pub fn probe_devices(
         &self,
         timeout: Duration,
@@ -367,6 +363,10 @@ impl AudioQuery<'_> {
 }
 
 impl AudioLifecycle<'_> {
+    pub fn record_projection_duration(&self, duration_ms: u64) {
+        self.supervisor.record_projection_duration(duration_ms);
+    }
+
     pub fn startup_completed(&self) -> bool {
         self.supervisor.startup_completed()
     }

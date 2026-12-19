@@ -83,10 +83,16 @@ impl History {
         meta: RevisionMeta,
         linked: bool,
         score_base: bool,
+        replace_head: Option<RevisionNumber>,
     ) -> HistoryIndex {
         let mut index = self.index.clone();
         index.entries.truncate(index.cursor + 1);
         let head = index.head();
+        let replaces_head = replace_head == Some(head.number)
+            && index
+                .score_base
+                .as_ref()
+                .is_none_or(|base| base.number != head.number);
         let coalesces = head.coalesce.is_some()
             && head.coalesce == meta.coalesce
             && head.origin == meta.origin
@@ -95,7 +101,7 @@ impl History {
                 .score_base
                 .as_ref()
                 .is_none_or(|base| base.number != head.number);
-        if coalesces {
+        if coalesces || replaces_head {
             index.entries.pop();
         }
         index.next_number = meta.number + 1;
@@ -196,7 +202,7 @@ mod tests {
         );
 
         // Act
-        let index = history.pushed(meta(5, 10, Origin::Person, None), false, false);
+        let index = history.pushed(meta(5, 10, Origin::Person, None), false, false, None);
 
         // Assert
         assert_eq!(numbers(&index), [1, 2, 5]);
@@ -216,7 +222,12 @@ mod tests {
         );
 
         // Act
-        let index = history.pushed(meta(first + 1, 10_000, Origin::Person, None), false, false);
+        let index = history.pushed(
+            meta(first + 1, 10_000, Origin::Person, None),
+            false,
+            false,
+            None,
+        );
 
         // Assert
         assert_eq!(index.entries.len(), HISTORY_LIMIT);
@@ -246,10 +257,34 @@ mod tests {
         );
 
         // Act and assert
-        assert_eq!(numbers(&history.pushed(merged, false, false)), [2]);
+        assert_eq!(numbers(&history.pushed(merged, false, false, None)), [2]);
         for separate in [other_key, no_key, other_origin, late] {
-            assert_eq!(numbers(&history.pushed(separate, false, false)), [1, 2]);
+            assert_eq!(
+                numbers(&history.pushed(separate, false, false, None)),
+                [1, 2]
+            );
         }
+    }
+
+    #[test]
+    fn an_explicit_replacement_merges_only_into_the_named_head() {
+        // Arrange
+        let history = history_of(
+            vec![
+                meta(1, 1, Origin::Person, None),
+                meta(2, 2, Origin::Person, None),
+            ],
+            1,
+        );
+
+        // Act
+        let replaced = history.pushed(meta(3, 3, Origin::Person, None), false, false, Some(2));
+        let stale = history.pushed(meta(3, 3, Origin::Person, None), false, false, Some(1));
+
+        // Assert
+        assert_eq!(numbers(&replaced), [1, 3]);
+        assert_eq!(replaced.head().number, 3);
+        assert_eq!(numbers(&stale), [1, 2, 3]);
     }
 
     #[test]
@@ -268,6 +303,7 @@ mod tests {
             meta(2, 1_001, Origin::Person, Some("plugin:a")),
             true,
             false,
+            None,
         );
 
         // Assert
@@ -287,8 +323,8 @@ mod tests {
 
         // Act
         let undone = history.moved(0);
-        let pushed = history.pushed(meta(3, 3, Origin::Person, None), true, false);
-        let unlinked = history.pushed(meta(3, 3, Origin::Person, None), false, false);
+        let pushed = history.pushed(meta(3, 3, Origin::Person, None), true, false, None);
+        let unlinked = history.pushed(meta(3, 3, Origin::Person, None), false, false, None);
 
         // Assert
         assert_eq!(undone.score_base, Some(base.clone()));

@@ -4,10 +4,10 @@ use super::*;
 use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{DeviceId, TrackId};
 
-/// Rejects operations that need a resident plugin instance for a device that
-/// is bypassed. Bypassed devices hold no instance in the audio engine.
+/// Rejects plugin operations for a bypassed instrument, which holds no
+/// runtime instance.
 pub(crate) const BYPASSED_DEVICE_MESSAGE: &str =
-    "the device is bypassed, so no plugin instance is loaded; unbypass the device first";
+    "the instrument is bypassed, so no plugin instance is loaded; unbypass the instrument first";
 
 fn plugin_device_role(
     session: &riffra_core::CreativeSession,
@@ -43,56 +43,6 @@ fn plugin_device_role(
                 .any(|effect| &effect.id == device_id)
                 .then_some(riffra_api::output::PluginRole::Effect)
         })
-}
-
-fn device_owner(
-    session: &riffra_core::CreativeSession,
-    device_id: &DeviceId,
-) -> Option<riffra_core::EffectOwner> {
-    for track in &session.arrangement.tracks {
-        if track
-            .instrument
-            .as_ref()
-            .is_some_and(|instrument| &instrument.id == device_id)
-            || track.effects.iter().any(|device| &device.id == device_id)
-        {
-            return Some(riffra_core::EffectOwner::Track {
-                id: track.id.clone(),
-            });
-        }
-    }
-    for bus in &session.arrangement.mixer.buses {
-        if bus.effects.iter().any(|device| &device.id == device_id) {
-            return Some(riffra_core::EffectOwner::Bus { id: bus.id.clone() });
-        }
-    }
-    session
-        .arrangement
-        .mixer
-        .master_effects
-        .iter()
-        .any(|device| &device.id == device_id)
-        .then_some(riffra_core::EffectOwner::Master)
-}
-
-fn clear_device_observation<D: RuntimeDriver>(
-    context: &SessionContext<'_, D>,
-    owner: &riffra_core::EffectOwner,
-    device_id: &DeviceId,
-) {
-    context
-        .plugin_observations
-        .sync_generation(context.audio.query().runtime_generation());
-    context.plugin_observations.clear_timeline_device(
-        owner.clone(),
-        device_id.clone(),
-        context
-            .snapshot
-            .session
-            .arrangement
-            .revision
-            .saturating_add(1),
-    );
 }
 
 fn repair_previous_arrangement<D: RuntimeDriver>(
@@ -215,7 +165,6 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
         .and_then(|track| track.instrument.as_ref())
         .map(|instrument| instrument.id.clone());
     let creates_device = existing_id.is_none();
-    let previous_instrument_id = existing_id.clone();
     let id = match existing_id {
         Some(id) => id,
         None => DeviceId::new(format!("device:instrument:{track_id}"))
@@ -228,12 +177,6 @@ pub(crate) fn set_track_vst3_instrument<D: RuntimeDriver>(
         plugin_identifier,
     )
     .map_err(AdapterError::command)?;
-    if let Some(existing) = &previous_instrument_id {
-        let owner = riffra_core::EffectOwner::Track {
-            id: track_id.clone(),
-        };
-        clear_device_observation(context, &owner, existing);
-    }
     let prepared = context
         .prepare_core()
         .application(&context.storage, context.source.clone())
@@ -251,29 +194,8 @@ pub fn clear_track_instrument(
     context: &mut SessionContext<'_>,
     track_id: &TrackId,
 ) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
-    let session = current_session(context)?;
-    let instrument_id = session
-        .arrangement
-        .tracks
-        .iter()
-        .find(|track| &track.id == track_id)
-        .and_then(|track| track.instrument.as_ref())
-        .map(|instrument| instrument.id.clone());
-    let committed = if let Some(device_id) = instrument_id {
-        let owner = riffra_core::EffectOwner::Track {
-            id: track_id.clone(),
-        };
-        context
-            .commit_cleared_plugin(&owner, &device_id, |mut app| {
-                app.set_track_instrument(track_id, None)
-            })?
-            .0
-    } else {
-        context
-            .commit(|mut app| app.set_track_instrument(track_id, None))?
-            .0
-    };
-    Ok(committed)
+    let committed = context.commit(|mut app| app.set_track_instrument(track_id, None))?;
+    Ok(committed.0)
 }
 
 pub(crate) fn add_effect(
@@ -348,10 +270,8 @@ pub fn remove_effect(
     owner: &riffra_core::EffectOwner,
     device_id: &DeviceId,
 ) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
-    let (committed, _) = context.commit_cleared_plugin(owner, device_id, |mut app| {
-        app.remove_effect(owner, device_id)
-    })?;
-    Ok(committed)
+    let committed = context.commit(|mut app| app.remove_effect(owner, device_id))?;
+    Ok(committed.0)
 }
 
 pub fn reorder_effects(
@@ -370,9 +290,8 @@ pub fn set_device_bypassed(
     device_id: &DeviceId,
     bypassed: bool,
 ) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
-    let (mutation, _) = context.commit_cleared_plugin(owner, device_id, |mut app| {
-        app.set_device_bypassed(owner, device_id, bypassed)
-    })?;
+    let (mutation, _) =
+        context.commit(|mut app| app.set_device_bypassed(owner, device_id, bypassed))?;
     wait_for_projection_key(
         context,
         mutation.canonical.sequence,
@@ -423,12 +342,23 @@ pub fn set_device_parameter(
     display: Option<String>,
     nearest: bool,
 ) -> Result<riffra_api::output::DeviceParameterMutationResult, AdapterError> {
+    enum Input {
+        Normalized(f32),
+        Display(String),
+    }
     if nearest && display.is_none() {
         return Err("nearest requires numeric display text".into());
     }
-    if value.is_some() == display.is_some() || value.is_some_and(|value| !value.is_finite()) {
-        return Err("select exactly one finite value or display text".into());
-    }
+    let input = match (value, display) {
+        (Some(value), None) if value.is_finite() => Input::Normalized(value.clamp(0.0, 1.0)),
+        (Some(_), None) => {
+            return Err("select exactly one finite value or display text".into());
+        }
+        (None, None) | (Some(_), Some(_)) => {
+            return Err("select exactly one finite value or display text".into());
+        }
+        (None, Some(display)) => Input::Display(display),
+    };
     let internal = crate::dispatcher::internal_effect_device(
         &context.snapshot.session.arrangement,
         owner,
@@ -437,7 +367,10 @@ pub fn set_device_parameter(
     .map_err(AdapterError::command)?
     .map(|(_, effect)| effect.clone());
     if let Some(effect) = internal {
-        let value = value.map(|value| value.clamp(0.0, 1.0));
+        let (value, display) = match input {
+            Input::Normalized(value) => (Some(value), None),
+            Input::Display(display) => (None, Some(display)),
+        };
         return set_internal_device_parameter(
             context,
             owner,
@@ -464,7 +397,7 @@ pub fn set_device_parameter(
                 "built-in instruments do not expose parameters",
             ));
         }
-        if device.bypassed() {
+        if matches!(device, riffra_core::DeviceRef::Instrument(_)) && device.bypassed() {
             return Err(AdapterError::command(BYPASSED_DEVICE_MESSAGE));
         }
     }
@@ -476,14 +409,10 @@ pub fn set_device_parameter(
     let parameter = before
         .iter()
         .find(|parameter| parameter.index == parameter_index)
-        .ok_or_else(|| AdapterError::command("device parameter index is invalid"))?
-        .clone();
-    let resolved_value = match (value, display) {
-        (Some(value), None) => value.clamp(0.0, 1.0),
-        (None, Some(display)) if nearest => {
-            resolve_nearest_parameter(context, owner, device_id, &parameter, &display)?
-        }
-        (None, Some(display)) => {
+        .ok_or_else(|| AdapterError::command("device parameter index is invalid"))?;
+    let resolved_value = match input {
+        Input::Normalized(value) => value,
+        Input::Display(display) => {
             let parameter_id = parameter.parameter_id.as_deref().ok_or_else(|| {
                 AdapterError::command("plugin parameter does not expose a stable parameter ID")
             })?;
@@ -492,13 +421,12 @@ pub fn set_device_parameter(
                 device_id,
                 parameter_id,
                 &display,
-                false,
+                nearest,
             )?;
             (value as f32).clamp(0.0, 1.0)
         }
-        (Some(_), Some(_)) | (None, None) => unreachable!("validated above"),
     };
-    let (mutation, _) = context.commit_cleared_plugin(owner, device_id, |mut app| {
+    let (mutation, _) = context.commit(|mut app| {
         app.set_device_parameter(owner, device_id, parameter_index as usize, resolved_value)
     })?;
     wait_for_projection_key(
@@ -516,192 +444,6 @@ pub fn set_device_parameter(
         parameter: Box::new(parameter),
         changed_parameters,
     })
-}
-
-fn resolve_nearest_parameter(
-    context: &SessionContext<'_>,
-    owner: &riffra_core::EffectOwner,
-    device_id: &DeviceId,
-    parameter: &riffra_api::output::DeviceParameterInfo,
-    display: &str,
-) -> Result<f32, AdapterError> {
-    let (requested, requested_unit) = parse_numeric_display(display)
-        .ok_or_else(|| AdapterError::command("nearest requires numeric display text"))?;
-    if !parameter.choices.is_empty() {
-        let mut best: Option<(f64, f32)> = None;
-        for choice in &parameter.choices {
-            let Some((value, unit)) = parse_numeric_display(&choice.display_value) else {
-                continue;
-            };
-            if !units_match(&requested_unit, &unit) {
-                continue;
-            }
-            let distance = (value - requested).abs();
-            if best.is_none_or(|(best_distance, _)| distance < best_distance) {
-                best = Some((distance, choice.value));
-            }
-        }
-        return best.map(|(_, value)| value).ok_or_else(|| {
-            AdapterError::command("plugin display approximation failed: no matching choice")
-        });
-    }
-    let label_unit = normalize_unit(&parameter.label);
-    let fallback_unit = if requested_unit.is_empty() {
-        label_unit
-    } else {
-        requested_unit.clone()
-    };
-    let mut probes = Vec::new();
-    let read = |position: f32| -> Result<f64, AdapterError> {
-        let text = context.audio.query().device_parameter_display_value(
-            owner,
-            device_id,
-            parameter.index,
-            position,
-        )?;
-        if let Some((value, unit)) = parse_numeric_display(&text) {
-            if !units_match(&fallback_unit, &unit) {
-                return Err(AdapterError::command(
-                    "plugin display approximation failed: display has a different unit",
-                ));
-            }
-            return Ok(value);
-        }
-        let normalized = normalize_unit(&text);
-        if fallback_unit == "db"
-            && matches!(
-                normalized.as_str(),
-                "-inf" | "-infinity" | "-infdb" | "-infinitydb"
-            )
-        {
-            return Ok(f64::NEG_INFINITY);
-        }
-        Err(AdapterError::command(
-            "plugin display approximation failed: display is non-numeric",
-        ))
-    };
-    let sample_count = if parameter.discrete && parameter.step_count >= 2 {
-        if parameter.step_count > 4096 {
-            return Err(AdapterError::command(
-                "plugin display approximation failed: unsupported parameter steps",
-            ));
-        }
-        parameter.step_count
-    } else {
-        17
-    };
-    let mut best_position = 0.0_f32;
-    let mut best_error = f64::INFINITY;
-    let mut consider = |position: f32, value: f64| {
-        let distance = (value - requested).abs();
-        if distance < best_error {
-            best_error = distance;
-            best_position = position;
-        }
-    };
-    let mut first = None;
-    let mut last = None;
-    for index in 0..sample_count {
-        let position = index as f32 / (sample_count - 1) as f32;
-        let value = read(position)?;
-        probes.push((position, value));
-        if first.is_none() {
-            first = Some(value);
-        }
-        last = Some(value);
-        consider(position, value);
-    }
-    let increasing = last.unwrap_or(0.0) >= first.unwrap_or(0.0);
-    for pair in probes.windows(2) {
-        let (left, right) = (pair[0].1, pair[1].1);
-        if (increasing && right < left) || (!increasing && right > left) {
-            return Err(AdapterError::command(
-                "plugin display approximation failed: display is not monotonic",
-            ));
-        }
-    }
-    let minimum = first.unwrap_or(0.0).min(last.unwrap_or(0.0));
-    let maximum = first.unwrap_or(0.0).max(last.unwrap_or(0.0));
-    if requested < minimum || requested > maximum {
-        return Err(AdapterError::command(
-            "plugin display approximation failed: requested value is outside the displayed range",
-        ));
-    }
-    if !parameter.discrete {
-        let mut low_position = 0.0_f32;
-        let mut high_position = 1.0_f32;
-        let mut low_value = first.unwrap_or(0.0);
-        let mut high_value = last.unwrap_or(0.0);
-        for _ in 0..24 {
-            let middle_position = (low_position + high_position) * 0.5;
-            if middle_position == low_position || middle_position == high_position {
-                break;
-            }
-            let value = read(middle_position)?;
-            if (increasing && (value < low_value || value > high_value))
-                || (!increasing && (value > low_value || value < high_value))
-            {
-                return Err(AdapterError::command(
-                    "plugin display approximation failed: display is not monotonic",
-                ));
-            }
-            consider(middle_position, value);
-            if (increasing && value < requested) || (!increasing && value > requested) {
-                low_position = middle_position;
-                low_value = value;
-            } else {
-                high_position = middle_position;
-                high_value = value;
-            }
-        }
-    }
-    Ok(best_position)
-}
-
-fn parse_numeric_display(text: &str) -> Option<(f64, String)> {
-    let text = text.trim();
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    if index < bytes.len() && (bytes[index] == b'+' || bytes[index] == b'-') {
-        index += 1;
-    }
-    let mut digits = 0;
-    let mut dot = false;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'0'..=b'9' => {
-                digits += 1;
-                index += 1;
-            }
-            b'.' if !dot => {
-                dot = true;
-                index += 1;
-            }
-            _ => break,
-        }
-    }
-    if digits == 0 {
-        return None;
-    }
-    let value = text[..index].parse::<f64>().ok()?;
-    if !value.is_finite() {
-        return None;
-    }
-    let unit = text[index..].trim();
-    if unit.chars().any(|character| character.is_ascii_digit()) {
-        return None;
-    }
-    Some((value, normalize_unit(unit)))
-}
-
-fn normalize_unit(unit: &str) -> String {
-    unit.trim()
-        .to_ascii_lowercase()
-        .replace(char::is_whitespace, "")
-}
-
-fn units_match(expected: &str, actual: &str) -> bool {
-    expected.is_empty() || actual.is_empty() || expected == actual
 }
 
 fn set_internal_device_parameter(
@@ -794,7 +536,7 @@ pub fn open_plugin_editor(
     if device.plugin().is_none() {
         return Err("built-in instruments do not provide a plugin editor".into());
     }
-    if device.bypassed() {
+    if matches!(device, riffra_core::DeviceRef::Instrument(_)) && device.bypassed() {
         return Err(AdapterError::command(BYPASSED_DEVICE_MESSAGE));
     }
     drop(session);
@@ -855,19 +597,8 @@ pub fn disable_missing_plugin(
     context: &mut SessionContext<'_>,
     device_id: &DeviceId,
 ) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
-    let session = current_session(context)?;
-    let committed = if let Some(owner) = device_owner(&session, device_id) {
-        context
-            .commit_cleared_plugin(&owner, device_id, |mut app| {
-                app.disable_missing_plugin(device_id)
-            })?
-            .0
-    } else {
-        context
-            .commit(|mut app| app.disable_missing_plugin(device_id))?
-            .0
-    };
-    Ok(committed)
+    let committed = context.commit(|mut app| app.disable_missing_plugin(device_id))?;
+    Ok(committed.0)
 }
 
 /// Replaces an unresolved Track Device in place so its chain position and id
@@ -895,9 +626,6 @@ pub(crate) fn replace_missing_track_plugin(
     })?;
     let (name, validated_path, plugin_identifier) =
         plugins::validated_plugin(context.data_root, path, role)?;
-    if let Some(owner) = device_owner(&session, device_id) {
-        clear_device_observation(context, &owner, device_id);
-    }
     let prepared = context
         .prepare_core()
         .application(&context.storage, context.source.clone())

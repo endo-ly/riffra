@@ -354,13 +354,6 @@ where
         Ok(ApplicationMutation::new(session, created_entity_ids))
     }
 
-    fn amend_head<F>(&mut self, edit: F) -> Result<Arc<CreativeSession>, ApplicationError>
-    where
-        F: FnOnce(&mut CreativeSession, &mut WorkState) -> Result<(), ApplicationError>,
-    {
-        self.core.amend_head(self.storage, edit)
-    }
-
     /// Commits the exact Core-produced candidate previously validated by a
     /// host runtime, provided its canonical base is still current.
     ///

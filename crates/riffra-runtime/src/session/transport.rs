@@ -21,7 +21,8 @@ pub fn sync_arrangement_runtime<D: RuntimeDriver>(
     )?;
     context
         .plugin_observations
-        .inject_timeline_tokens(&mut projected, context.audio.query().runtime_generation());
+        .inject_timeline_tokens(&mut projected, context.audio.query().runtime_generation())
+        .map_err(|error| error.to_string())?;
     context
         .runtime
         .apply_and_wait(
@@ -56,7 +57,7 @@ pub fn prepare_arrangement_candidate<D: RuntimeDriver>(
             current_sequence: current.sequence,
         });
     }
-    let mut projected = project_session(
+    let projected = project_session(
         &context.library_db,
         context.built_in_instruments,
         &context.snapshot.project_id,
@@ -64,9 +65,6 @@ pub fn prepare_arrangement_candidate<D: RuntimeDriver>(
         work,
         &context.audio.query().quarantined_plugin_paths(),
     )?;
-    context
-        .plugin_observations
-        .inject_timeline_tokens(&mut projected, context.audio.query().runtime_generation());
     context
         .runtime
         .apply_candidate_and_wait(

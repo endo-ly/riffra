@@ -278,6 +278,7 @@ pub(crate) fn apply_effect_state(
     device_id: &DeviceId,
     parameter_values: Vec<f32>,
     state_data: Option<String>,
+    program_index: Option<u32>,
     bypassed: bool,
 ) -> Result<(), String> {
     let device = find_effect_mut(effects, device_id)?;
@@ -285,6 +286,7 @@ pub(crate) fn apply_effect_state(
         .as_vst3_mut()
         .ok_or("native effects do not expose VST3 plugin state")?;
     apply_plugin_state(plugin, parameter_values, state_data)?;
+    plugin.program_index = program_index;
     device.set_bypassed(bypassed);
     Ok(())
 }

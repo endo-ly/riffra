@@ -6,6 +6,7 @@ pub(crate) mod observations;
 mod persistence;
 mod plugin_scan;
 mod project;
+mod projection;
 mod rig;
 mod score_watch;
 mod state;

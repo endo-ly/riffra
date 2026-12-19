@@ -137,11 +137,16 @@ impl HostDispatcher<'_> {
                     &self.engine,
                     &self.sonalloy,
                 )?;
-                let Committed { snapshot, value } = committed;
+                let Committed {
+                    snapshot,
+                    value,
+                    previous_session,
+                } = committed;
                 let sequence = snapshot.canonical.sequence;
                 self.publish_standalone(Committed {
                     snapshot,
                     value: (),
+                    previous_session,
                 });
                 return Ok(DispatchResult {
                     output: ControlOutput::ScoreRestore(value.restore),
@@ -349,6 +354,7 @@ impl HostDispatcher<'_> {
             ),
         };
         let recovered = next.recovered;
+        let previous_session = writer.project().core.snapshot().session.clone();
         self.project_store
             .as_ref()
             .write_workspace(project_id)
@@ -359,6 +365,7 @@ impl HostDispatcher<'_> {
         self.publish_standalone(Committed {
             snapshot,
             value: (),
+            previous_session,
         });
         let sequence = canonical.sequence;
         Ok(DispatchResult {
@@ -472,6 +479,7 @@ pub(crate) fn restore_score(
         .map_err(|error| DispatchError::CommandFailed(error.to_string()))?;
     Ok(Committed {
         snapshot: committed.snapshot,
+        previous_session: committed.previous_session,
         value: ScoreRestoreOutcome {
             restore: ScoreRestore { path, revision },
             diagnostics,

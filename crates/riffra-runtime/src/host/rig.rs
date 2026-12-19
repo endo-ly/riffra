@@ -135,20 +135,17 @@ impl RigHost {
                 device_id,
                 observed.state.parameter_values.clone(),
                 observed.state.state_data.clone(),
+                observed.state.program_index,
                 bypassed,
             )?;
-            if let Some(effect) = rig
-                .effects
-                .iter_mut()
-                .find(|effect| effect.id == *device_id)
-                && let Some(plugin) = effect.as_vst3_mut()
-            {
-                plugin.program_index = observed.state.program_index;
-            }
             save_rig(&self.store, &rig).map_err(|error| error.message)?;
         }
-        observations.sync_generation(generation);
-        observations.record_rig_token(rig_id, device_id.clone(), observed.edit_token);
+        observations
+            .sync_generation(generation)
+            .map_err(|error| error.to_string())?;
+        observations
+            .record_rig_token(rig_id, device_id.clone(), observed.edit_token)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 }
@@ -233,7 +230,8 @@ impl HostState {
             })?;
         }
         self.plugin_observations
-            .inject_rig_tokens(&mut projection, self.runtime_generation());
+            .inject_rig_tokens(&mut projection, self.runtime_generation())
+            .map_err(|error| command_error(error.to_string()))?;
         self.audio.open_rig(&projection).map_err(audio_error)?;
         host.revision = revision;
         host.active = Some(ActiveRig {
@@ -350,7 +348,9 @@ impl HostState {
         params: riffra_api::params::RigIdParams,
     ) -> Result<ControlOutput, ProtocolError> {
         let mut host = self.lock_rig()?;
-        self.plugin_observations.clear_rig(&params.rig_id);
+        self.plugin_observations
+            .clear_rig(&params.rig_id)
+            .map_err(|error| command_error(error.to_string()))?;
         if host
             .active
             .as_ref()
@@ -438,7 +438,8 @@ impl HostState {
         params: RigDeviceParams,
     ) -> Result<ControlOutput, ProtocolError> {
         self.plugin_observations
-            .clear_rig_device(&params.rig_id, &params.device_id);
+            .clear_rig_device(&params.rig_id, &params.device_id)
+            .map_err(|error| command_error(error.to_string()))?;
         self.edit_rig(&params.rig_id, |rig| {
             rig.remove_effect(&params.device_id)
                 .map_err(invalid_rig_request)
@@ -449,7 +450,9 @@ impl HostState {
         &self,
         params: RigEffectReorderParams,
     ) -> Result<ControlOutput, ProtocolError> {
-        self.plugin_observations.clear_rig(&params.rig_id);
+        self.plugin_observations
+            .clear_rig(&params.rig_id)
+            .map_err(|error| command_error(error.to_string()))?;
         self.edit_rig(&params.rig_id, |rig| {
             rig.reorder_effects(&params.device_ids)
                 .map_err(invalid_rig_request)
@@ -461,7 +464,8 @@ impl HostState {
         params: RigDeviceBypassParams,
     ) -> Result<ControlOutput, ProtocolError> {
         self.plugin_observations
-            .clear_rig_device(&params.rig_id, &params.device_id);
+            .clear_rig_device(&params.rig_id, &params.device_id)
+            .map_err(|error| command_error(error.to_string()))?;
         self.edit_rig(&params.rig_id, |rig| {
             rig.set_effect_bypassed(&params.device_id, params.bypassed)
                 .map_err(invalid_rig_request)
@@ -530,7 +534,9 @@ impl HostState {
         if let Some(active) = &host.active {
             let rig_id = active.id.clone();
             self.audio.close_rig().map_err(audio_error)?;
-            self.plugin_observations.clear_rig(&rig_id);
+            self.plugin_observations
+                .clear_rig(&rig_id)
+                .map_err(|error| command_error(error.to_string()))?;
             host.active = None;
         }
         let state = host.state()?;

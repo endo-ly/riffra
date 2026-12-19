@@ -73,7 +73,7 @@ pub fn project_graph(
                     .flatten()
             };
 
-            let effects = project_effects(&track.effects, resources, &mut diagnostics, false)?;
+            let effects = project_effects(&track.effects, resources, &mut diagnostics)?;
 
             let mut audio_clips: Vec<GraphAudioClip> = audio_clips_by_track
                 .get(track.id.as_str())
@@ -229,7 +229,6 @@ pub fn project_graph(
             &arrangement.mixer.master_effects,
             resources,
             &mut diagnostics,
-            false,
         )?,
         buses: arrangement
             .mixer
@@ -245,7 +244,7 @@ pub fn project_graph(
                     pan_law: bus.pan_law,
                     muted: bus_work.muted,
                     solo: bus_work.solo,
-                    effects: project_effects(&bus.effects, resources, &mut diagnostics, false)?,
+                    effects: project_effects(&bus.effects, resources, &mut diagnostics)?,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?,
@@ -345,7 +344,7 @@ fn project_instrument(
     match source {
         TrackInstrumentSource::Vst3(plugin) => {
             Ok(
-                plugin_state(&instrument.id, plugin, resources, diagnostics)?.map(|state| {
+                plugin_state(&instrument.id, plugin, false, resources, diagnostics)?.map(|state| {
                     GraphInstrument::Vst3 {
                         id: instrument.id.clone(),
                         path: plugin.path.clone(),
@@ -392,21 +391,16 @@ fn project_instrument(
 
 /// Projects the effect chain of one channel in execution order.
 ///
-/// A bypassed VST3 device is applied by the native chain itself, so only a
-/// channel whose chain must carry it — the rig, whose prepared chain survives
-/// projections — passes `include_bypassed`. A native effect is always
-/// projected so that toggling it never reloads the VST3 plugins beside it.
+/// Bypassed devices stay in the graph and carry their canonical bypass flag so
+/// the native chain applies bypass without replacing prepared plugin
+/// instances.
 pub(super) fn project_effects(
     effects: &[riffra_core::EffectDevice],
     resources: &ResolvedResources,
     diagnostics: &mut ProjectionDiagnostics,
-    include_bypassed: bool,
 ) -> Result<Vec<GraphEffectDevice>, String> {
     let mut projected = Vec::new();
-    for device in effects
-        .iter()
-        .filter(|device| include_bypassed || !device.bypassed || device.as_internal().is_some())
-    {
+    for device in effects {
         match &device.source {
             riffra_core::EffectDeviceSource::Internal(internal) => {
                 projected.push(GraphEffectDevice::Internal {
@@ -417,11 +411,11 @@ pub(super) fn project_effects(
                 });
             }
             riffra_core::EffectDeviceSource::Vst3(plugin) => {
-                let Some(mut state) = plugin_state(&device.id, plugin, resources, diagnostics)?
+                let Some(state) =
+                    plugin_state(&device.id, plugin, device.bypassed, resources, diagnostics)?
                 else {
                     continue;
                 };
-                state.bypassed = device.bypassed;
                 projected.push(GraphEffectDevice::Vst3 {
                     id: device.id.clone(),
                     path: plugin.path.clone(),
@@ -451,6 +445,7 @@ fn monitors_audio_input(kind: TrackKind, work: &TrackWork) -> bool {
 fn plugin_state(
     device_id: &riffra_core::DeviceId,
     plugin: &Vst3Plugin,
+    bypassed: bool,
     resources: &ResolvedResources,
     diagnostics: &mut ProjectionDiagnostics,
 ) -> Result<Option<GraphPluginState>, String> {
@@ -491,7 +486,7 @@ fn plugin_state(
         state_file_path,
         parameter_values: plugin.parameter_values.clone(),
         program_index: plugin.program_index,
-        bypassed: false,
+        bypassed,
         acknowledged_edit_token: None,
     }))
 }
@@ -515,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn native_effects_are_projected_even_while_bypassed() {
+    fn bypassed_effects_stay_in_the_graph_with_their_bypass_flag() {
         // Arrange
         let mut native = EffectDevice::internal(
             "device:native".try_into().unwrap(),
@@ -536,11 +531,18 @@ mod tests {
         resources.quarantined_plugin_paths = vec!["internal:compressor:clean".into()];
 
         // Act
-        let projected = project_effects(&effects, &resources, &mut diagnostics, false).unwrap();
+        let projected = project_effects(&effects, &resources, &mut diagnostics).unwrap();
 
         // Assert
-        assert_eq!(projected.len(), 1);
+        assert_eq!(projected.len(), 2);
         match &projected[0] {
+            GraphEffectDevice::Vst3 { id, state, .. } => {
+                assert_eq!(id.as_str(), "device:vst3");
+                assert!(state.bypassed);
+            }
+            device => panic!("unexpected device: {device:?}"),
+        }
+        match &projected[1] {
             GraphEffectDevice::Internal {
                 id,
                 effect_type,
@@ -1420,7 +1422,7 @@ mod tests {
     }
 
     #[test]
-    fn omits_bypassed_devices_and_routes_that_feed_them() {
+    fn keeps_bypassed_effects_while_omitting_bypassed_instruments() {
         // Arrange
         let mut session = CreativeSession::new(1);
         session.arrangement.tracks.push(Track::audio(
@@ -1545,9 +1547,12 @@ mod tests {
             target
                 .effects
                 .iter()
-                .map(|effect| effect.id())
+                .map(|effect| match effect {
+                    GraphEffectDevice::Vst3 { id, state, .. } => (id.as_str(), state.bypassed),
+                    GraphEffectDevice::Internal { .. } => panic!("unexpected internal effect"),
+                })
                 .collect::<Vec<_>>(),
-            ["device:available"]
+            [("device:bypassed", true), ("device:available", false)]
         );
         assert_eq!(
             graph
@@ -1556,7 +1561,7 @@ mod tests {
                 .iter()
                 .map(|send| send.id.as_str())
                 .collect::<Vec<_>>(),
-            ["sidechain:available"]
+            ["sidechain:bypassed", "sidechain:available"]
         );
         assert_eq!(
             graph
@@ -1570,7 +1575,7 @@ mod tests {
                     }
                 })
                 .collect::<Vec<_>>(),
-            ["device:available"]
+            ["device:bypassed", "device:available"]
         );
     }
 }
@@ -1588,7 +1593,7 @@ pub fn project_rig(
     let resources = super::resolve::resolve_effects(data_root, &rig.effects);
     let mut diagnostics = ProjectionDiagnostics::default();
     let effects: Vec<GraphEffectDevice> =
-        project_effects(&rig.effects, &resources, &mut diagnostics, true)?;
+        project_effects(&rig.effects, &resources, &mut diagnostics)?;
     if !diagnostics.missing_device_ids.is_empty() {
         tracing::warn!(
             rig_id = %rig.id,

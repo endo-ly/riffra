@@ -63,14 +63,7 @@ impl QueuedObservation {
     }
 }
 
-#[derive(Hash, Eq, PartialEq)]
-enum ObservationKey {
-    Timeline {
-        project_id: String,
-        owner: EffectOwner,
-        device_id: DeviceId,
-    },
-}
+type ObservationKey = (String, EffectOwner, DeviceId);
 
 #[derive(Default)]
 struct PendingObservations {
@@ -142,8 +135,9 @@ impl PluginStatePersistenceCoordinator {
                                     while let Ok(event) = subscription.try_recv() {
                                         if matches!(event, PluginPersistenceEvent::RuntimeRestarted)
                                             && let Some(state) = state.upgrade()
+                                            && let Err(error) = state.sync_plugin_observations()
                                         {
-                                            state.sync_plugin_observations();
+                                            tracing::error!(%error, "plugin observations could not be synchronized after runtime restart");
                                         }
                                     }
                                     pending = PendingObservations::default();
@@ -153,7 +147,7 @@ impl PluginStatePersistenceCoordinator {
                         }
                         if worker_stop.load(Ordering::Acquire) {
                             drain_subscription(&subscription, &mut pending, &mut next_order);
-                            let _ = flush_plugin_observations(
+                            flush_plugin_observations(
                                 &state,
                                 &mut pending,
                                 true,
@@ -163,17 +157,18 @@ impl PluginStatePersistenceCoordinator {
                         }
                         match subscription.recv_timeout(std::time::Duration::from_millis(24)) {
                             Ok(PluginPersistenceEvent::RuntimeRestarted) => {
-                                if let Some(state) = state.upgrade() {
-                                    state.sync_plugin_observations();
+                                if let Some(state) = state.upgrade()
+                                    && let Err(error) = state.sync_plugin_observations()
+                                {
+                                    tracing::error!(%error, "plugin observations could not be synchronized after runtime restart");
                                 }
                                 pending = PendingObservations::default();
                             }
                             Ok(PluginPersistenceEvent::Observed(event)) => {
                                 let final_state = event.is_final;
-                                if collect_observation(&mut pending, event, &mut next_order)
-                                    && final_state
-                                {
-                                    let _ = flush_plugin_observations(
+                                collect_observation(&mut pending, event, &mut next_order);
+                                if final_state {
+                                    flush_plugin_observations(
                                         &state,
                                         &mut pending,
                                         false,
@@ -182,11 +177,10 @@ impl PluginStatePersistenceCoordinator {
                                 }
                             }
                             Err(mpsc::RecvTimeoutError::Timeout) => {
-                                let _ =
-                                    flush_plugin_observations(&state, &mut pending, false, true);
+                                flush_plugin_observations(&state, &mut pending, false, true);
                             }
                             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                                let _ = flush_plugin_observations(
+                                flush_plugin_observations(
                                     &state,
                                     &mut pending,
                                     true,
@@ -240,7 +234,7 @@ fn collect_observation(
     pending: &mut PendingObservations,
     event: PluginStateObserved,
     next_order: &mut u64,
-) -> bool {
+) {
     let order = *next_order;
     match &event.target {
         PluginObservationTarget::Timeline {
@@ -249,11 +243,7 @@ fn collect_observation(
             device_id,
         } => {
             pending.project.insert(
-                ObservationKey::Timeline {
-                    project_id: project_id.clone(),
-                    owner: owner.clone(),
-                    device_id: device_id.clone(),
-                },
+                (project_id.clone(), owner.clone(), device_id.clone()),
                 QueuedObservation { order, event },
             );
         }
@@ -265,7 +255,6 @@ fn collect_observation(
         }
     }
     *next_order = (*next_order).saturating_add(1);
-    true
 }
 
 impl HostState {
@@ -428,12 +417,12 @@ impl HostState {
         if project_id != writer.project().core.project_id() {
             return Ok(());
         }
-        self.sync_plugin_observations();
-        if self.plugin_observations.timeline_observation_stale(
-            owner,
-            device_id,
-            observed.projection_revision,
-        ) {
+        self.sync_plugin_observations()?;
+        if self
+            .plugin_observations
+            .timeline_observation_stale(owner, device_id, observed.projection_revision)
+            .map_err(|error| error.to_string())?
+        {
             tracing::debug!(project_id = %project_id, device_id = %device_id,
                 "discarding a stale plugin state observation");
             return Ok(());
@@ -468,11 +457,9 @@ impl HostState {
             return Ok(());
         }
         if canonical_plugin_state_matches(&canonical, owner, device_id, &observed.state) {
-            self.plugin_observations.record_timeline_token(
-                owner.clone(),
-                device_id.clone(),
-                observed.edit_token,
-            );
+            self.plugin_observations
+                .record_timeline_token(owner.clone(), device_id.clone(), observed.edit_token)
+                .map_err(|error| error.to_string())?;
             self.confirm_final_plugin_state(project_id, owner, device_id, &observed, bypassed);
             return Ok(());
         }
@@ -487,17 +474,18 @@ impl HostState {
                 )
             })
             .map_err(|error| error.to_string())?;
-        self.plugin_observations.record_timeline_token(
-            owner.clone(),
-            device_id.clone(),
-            observed.edit_token,
-        );
         let options = if project_runtime {
             super::control::PublishOptions::RUNTIME
         } else {
             super::control::PublishOptions::PERSISTENCE_ONLY
         };
-        self.finalize_commit(committed, options);
+        self.finalize_plugin_observation_commit(
+            committed,
+            options,
+            owner.clone(),
+            device_id.clone(),
+            observed.edit_token,
+        );
         self.confirm_final_plugin_state(project_id, owner, device_id, &observed, bypassed);
         Ok(())
     }
@@ -527,9 +515,7 @@ impl HostState {
     }
 }
 
-/// Whether an observation can still be stored into the canonical device. A
-/// device that left the runtime graph, or that was bypassed after the
-/// observation was captured, holds no instance to read.
+/// Whether an observation can still be stored into the canonical device.
 fn accepts_runtime_state(
     canonical: &riffra_core::CanonicalState,
     owner: &riffra_core::EffectOwner,
@@ -539,7 +525,7 @@ fn accepts_runtime_state(
         .session
         .arrangement
         .device(owner, device_id)
-        .is_ok_and(|device| device.plugin().is_some() && !device.bypassed())
+        .is_ok_and(|device| device.plugin().is_some())
 }
 
 fn canonical_plugin_state_matches(
@@ -579,6 +565,7 @@ fn plugin_state_source(owner: &riffra_core::EffectOwner, device_id: &DeviceId) -
         origin: Origin::Person,
         action: "plugin.state".into(),
         coalesce: Some(format!("plugin:{owner}:{device_id}")),
+        replace_head: None,
     }
 }
 
@@ -587,12 +574,11 @@ fn flush_plugin_observations(
     pending: &mut PendingObservations,
     final_flush: bool,
     project_runtime: bool,
-) -> Result<(), String> {
+) {
     let Some(state) = state.upgrade() else {
         *pending = PendingObservations::default();
-        return Ok(());
+        return;
     };
-    let mut failure = None;
 
     // Rig state belongs to the Host, not to the active Project. Saving it
     // never takes the Project write lock, so an open rig editor cannot starve
@@ -609,12 +595,11 @@ fn flush_plugin_observations(
             }
             Err(RigChangeError::Failed(error)) => {
                 tracing::warn!(%error, "Host rig plugin state persistence failed");
-                failure.get_or_insert(error);
             }
         }
     }
     if pending.project.is_empty() {
-        return failure.map_or(Ok(()), Err);
+        return;
     }
 
     let mut writer = if final_flush {
@@ -627,7 +612,7 @@ fn flush_plugin_observations(
             .try_write(CommitSource::new(Origin::Person, "plugin.state"))
         {
             Some(writer) => writer,
-            None => return failure.map_or(Ok(()), Err),
+            None => return,
         }
     };
     let active_project = writer.project().core.project_id().to_owned();
@@ -641,11 +626,9 @@ fn flush_plugin_observations(
             state.apply_timeline_observation(&mut writer, change.event, project_runtime)
         {
             tracing::warn!(%error, "Host plugin state persistence failed");
-            failure.get_or_insert(error);
         }
     }
     drop(writer);
-    failure.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -759,10 +742,11 @@ mod tests {
             id: "track:1".try_into().unwrap(),
         };
         let device_id: DeviceId = "device:1".try_into().unwrap();
-        state.plugin_observations.sync_generation(0);
+        state.plugin_observations.sync_generation(0).unwrap();
         state
             .plugin_observations
-            .clear_timeline_device(owner, device_id, 5);
+            .clear_timeline_devices(&[(owner, device_id)], 5)
+            .unwrap();
 
         // Act
         let mut writer = state.project.write(crate::test_support::commit_source());

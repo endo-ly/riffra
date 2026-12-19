@@ -161,8 +161,11 @@ pub(super) fn dispatch(
             )
             .map_err(|error| error.protocol_error())?;
             let canonical = restored.snapshot.canonical.clone();
-            state.sync_plugin_observations();
-            state.plugin_observations.reset_timeline();
+            state.sync_plugin_observations().map_err(command_error)?;
+            state
+                .plugin_observations
+                .reset_timeline()
+                .map_err(|error| command_error(error.to_string()))?;
             let (mutation, restored) =
                 state.finalize_commit(restored, super::control::PublishOptions::RUNTIME);
             state.set_score_sync(super::state::score_sync_of(
@@ -338,8 +341,11 @@ fn activate_project(
             .map_err(|error| command_error(error.to_string()))?;
     }
     state.take_closing_plugin_changes(writer)?;
-    state.sync_plugin_observations();
-    state.plugin_observations.reset_timeline();
+    state.sync_plugin_observations().map_err(command_error)?;
+    state
+        .plugin_observations
+        .reset_timeline()
+        .map_err(|error| command_error(error.to_string()))?;
     if !state.safe_mode
         && let Err(error) = state.audio.lifecycle().ensure_running_and_reproject(
             "The audio engine is restarting before the Project switch.",
@@ -370,6 +376,7 @@ fn activate_project(
         ),
     };
     let recovered = next.recovered;
+    let previous_session = writer.project().core.snapshot().session.clone();
     state
         .project_store
         .write_workspace(project_id)
@@ -386,6 +393,7 @@ fn activate_project(
         riffra_host::open_project::Committed {
             snapshot,
             value: (),
+            previous_session,
         },
         super::control::PublishOptions::RUNTIME,
     );
@@ -615,8 +623,11 @@ fn rebuild_score_for(
             }
             let key = project_projection_key(current.sequence, &candidate);
             state.discard_pending_plugin_observations()?;
-            state.sync_plugin_observations();
-            state.plugin_observations.reset_timeline();
+            state.sync_plugin_observations().map_err(command_error)?;
+            state
+                .plugin_observations
+                .reset_timeline()
+                .map_err(|error| command_error(error.to_string()))?;
             if !state.safe_mode {
                 let mut work = current.work.clone();
                 work.rescale_nearest(candidate.arrangement.timebase.ppq);
