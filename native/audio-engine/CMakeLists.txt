@@ -594,6 +594,7 @@ if(BUILD_TESTING)
     tests/pipeline/AudioRenderPipelineTest.cpp
     tests/pipeline/AudioSafetyDspTest.cpp
     tests/plugins/CrashBreadcrumbTest.cpp
+    tests/plugins/LivePluginRackConcurrencyTest.cpp
     tests/plugins/PluginChainInternalEffectTest.cpp
     tests/plugins/PluginChainTest.cpp
     tests/plugins/PluginEditorHostTest.cpp

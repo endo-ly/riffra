@@ -1,11 +1,26 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <memory>
+#include <optional>
+#include <string>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include "app/AudioCommandDispatcher.h"
 #include "device/AudioDeviceController.h"
@@ -76,6 +91,105 @@ std::vector<EffectDeviceSpec> rigEffects(const bool bypassed,
 RigProjectionSpec rigProjection(std::vector<EffectDeviceSpec> effects,
                                 const std::uint64_t revision) {
     return RigProjectionSpec{"rig-1", revision, 0, 0.0, std::move(effects)};
+}
+
+struct CapturedPluginObservation final {
+    std::uint64_t editToken = 0;
+    std::uint64_t projectionRevision = 0;
+    bool isFinal = false;
+    PluginStateSpec state;
+};
+
+class StdoutCapture final {
+public:
+    explicit StdoutCapture(const juce::File& file) : path(file.getFullPathName().toStdString()) {
+        std::fflush(stdout);
+#if defined(_WIN32)
+        int fd = -1;
+        if (_sopen_s(&fd, path.c_str(), _O_WRONLY | _O_CREAT | _O_TRUNC | _O_TEXT, _SH_DENYNO,
+                     _S_IREAD | _S_IWRITE) != 0 ||
+            fd < 0)
+            return;
+        saved = _dup(_fileno(stdout));
+        if (saved < 0 || _dup2(fd, _fileno(stdout)) != 0) {
+            if (saved >= 0) _close(saved);
+            saved = -1;
+            _close(fd);
+            return;
+        }
+        _close(fd);
+#else
+        const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) return;
+        saved = ::dup(STDOUT_FILENO);
+        if (saved < 0 || ::dup2(fd, STDOUT_FILENO) < 0) {
+            if (saved >= 0) ::close(saved);
+            saved = -1;
+            ::close(fd);
+            return;
+        }
+        ::close(fd);
+#endif
+        active = true;
+    }
+
+    ~StdoutCapture() { restore(); }
+
+    StdoutCapture(const StdoutCapture&) = delete;
+    StdoutCapture& operator=(const StdoutCapture&) = delete;
+
+    [[nodiscard]] bool valid() const noexcept { return active; }
+
+    void restore() noexcept {
+        if (!active) return;
+        std::fflush(stdout);
+#if defined(_WIN32)
+        _dup2(saved, _fileno(stdout));
+        _close(saved);
+#else
+        ::dup2(saved, STDOUT_FILENO);
+        ::close(saved);
+#endif
+        saved = -1;
+        active = false;
+    }
+
+private:
+    std::string path;
+    int saved = -1;
+    bool active = false;
+};
+
+bool readCapturedObservations(const juce::File& file,
+                              std::vector<CapturedPluginObservation>& observations,
+                              juce::String& error) {
+    observations.clear();
+    const auto text = file.loadFileAsString().toStdString();
+    for (std::size_t start = 0;;) {
+        const auto end = text.find('\n', start);
+        if (end == std::string::npos) break;
+        auto line = text.substr(start, end - start);
+        start = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        wire::SidecarMessage message;
+        if (!wire::decodeSidecarMessage(juce::JSON::parse(juce::String::fromUTF8(line.c_str())), {},
+                                        message, error))
+            return false;
+        const auto* event = std::get_if<wire::SidecarMessage::Event>(&message.value);
+        if (event == nullptr) continue;
+        const auto* observed =
+            std::get_if<wire::SidecarEvent::PluginStateObserved>(&event->event.value);
+        if (observed == nullptr) continue;
+        PluginStateSpec state;
+        state.parameterValues = observed->state.parameterValues;
+        state.stateFilePath = observed->state.stateFilePath;
+        state.programIndex = observed->state.programIndex;
+        state.bypassed = observed->state.bypassed;
+        observations.push_back({observed->editToken, observed->projectionRevision,
+                                observed->isFinal, std::move(state)});
+    }
+    return true;
 }
 
 }  // namespace
@@ -450,6 +564,207 @@ TEST(AudioCommandDispatcherTest, StopWaitDoesNotBlockFurtherCommandDispatch) {
     EXPECT_FALSE(statusReply.isVoid());
     timeline.setRealtimeOwner(RealtimeOwner::control);
     EXPECT_TRUE(pipeline.recording().waitForStopCompletion(std::chrono::seconds(2)));
+}
+
+TEST(AudioCommandDispatcherTest, EditorObservationRoundTripReusesRackAndAppliesApiChanges) {
+    // Arrange
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    TimelineEngine timeline;
+    AudioRenderPipeline pipeline(timeline);
+    AudioDeviceController deviceController(pipeline);
+    MidiInputService midiInputs(pipeline.preview(), pipeline.audition(), timeline);
+    RuntimeLifecycleExecutor lifecycle;
+    test::TemporaryDirectory directory;
+    const auto outputFile = directory.get().getChildFile("protocol-output.log");
+    StdoutCapture capture(outputFile);
+    ASSERT_TRUE(capture.valid());
+    ProtocolOutput protocolOutput;
+    protocolOutput.setStateDirectory(directory.get().getFullPathName());
+    AudioCommandDispatcher dispatcher(
+        {formats, timeline, pipeline, deviceController, midiInputs, lifecycle, protocolOutput});
+    juce::String error;
+    auto initial = makeTestSnapshot();
+    initial.graph.tracks.push_back(makeInstrumentTrack("track:editor"));
+    ASSERT_EQ(timeline.loadSnapshot(initial, formats, 48'000.0, 32, error),
+              SnapshotLoadResult::prepared)
+        << error;
+    ProcessorTrace trace;
+    trace.opaqueState = 42;
+    auto rack = PluginRackTestPeer::install(std::make_unique<TestProcessor>(trace, true, true),
+                                            48'000.0, 32, error);
+    ASSERT_NE(rack, nullptr) << error;
+    ASSERT_TRUE(TimelineEngineTestPeer::installTrackInstrument(timeline, "track:editor",
+                                                               "instrument:editor", rack));
+    const EffectOwnerSpec owner{EffectOwnerKindSpec::track, "track:editor"};
+
+    struct RoundTripResult final {
+        bool ok = false;
+        juce::String failure;
+        std::uint64_t firstToken = 0;
+        std::uint64_t secondToken = 0;
+        std::size_t nonFinalObservationCount = 0;
+        bool branchOneReused = false;
+        bool branchOneKeptValues = false;
+        bool staleAckKeptValues = false;
+        bool apiBranchTwoReused = false;
+        bool apiAppliedValue = false;
+    } result;
+
+    const auto makeCandidate = [](const std::uint64_t revision, const PluginStateSpec& state) {
+        auto snapshot = makeTestSnapshot();
+        snapshot.revision = revision;
+        auto track = makeInstrumentTrack("track:editor");
+        track.instrument =
+            Vst3InstrumentSpec{"instrument:editor", "test-instrument.vst3", state, {}, false, {}};
+        snapshot.graph.tracks.push_back(std::move(track));
+        return snapshot;
+    };
+
+    const auto run = [&] {
+        std::uint64_t requestId = 0;
+        juce::String sendFailure;
+        const auto send = [&](SidecarCommandSpec command) {
+            const auto id = ++requestId;
+            juce::String kind;
+            juce::WaitableEvent done;
+            dispatcher.dispatch({id, std::move(command)},
+                                CommandResponder(id, [&](const juce::var& reply) {
+                                    kind = reply.getProperty("kind", {}).toString();
+                                    if (kind != "response")
+                                        sendFailure = reply.getProperty("message", {}).toString();
+                                    done.signal();
+                                }));
+            return done.wait(10'000) && kind == "response";
+        };
+        const auto require = [&](const bool condition, const juce::String& message) {
+            if (condition) return true;
+            if (result.failure.isEmpty()) result.failure = message;
+            return false;
+        };
+        std::vector<CapturedPluginObservation> observations;
+        const auto refreshObservations = [&] {
+            juce::String parseError;
+            if (!readCapturedObservations(outputFile, observations, parseError)) {
+                require(false, "protocol output decode failed: " + parseError);
+                return false;
+            }
+            return true;
+        };
+        const auto waitForNonFinal = [&](const std::size_t count) {
+            for (int attempt = 0; attempt < 500; ++attempt) {
+                if (!refreshObservations()) return false;
+                const auto nonFinal = static_cast<std::size_t>(
+                    std::count_if(observations.begin(), observations.end(),
+                                  [](const auto& observation) { return !observation.isFinal; }));
+                if (nonFinal >= count) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            return require(false, "timed out waiting for plugin state observation");
+        };
+        const auto currentObservation = [&](const std::size_t ordinal) {
+            std::size_t seen = 0;
+            for (const auto& observation : observations) {
+                if (observation.isFinal) continue;
+                if (seen++ == ordinal) return observation;
+            }
+            return CapturedPluginObservation{};
+        };
+        const auto commitSnapshot = [&](const TimelineSnapshotSpec& snapshot) {
+            juce::String prepareError;
+            if (timeline.loadSnapshot(snapshot, formats, 48'000.0, 32, prepareError, false) !=
+                SnapshotLoadResult::prepared)
+                return require(false, "snapshot prepare failed: " + prepareError);
+            return require(send(projectionCommand(CommitTimelineSnapshotCommand{})),
+                           "snapshot commit failed: " + sendFailure);
+        };
+        const auto activeRack = [&] { return timeline.deviceHandle(owner, "instrument:editor"); };
+
+        if (!require(send(ephemeralCommand(OpenPluginEditorCommand{
+                         "test-project", owner, "instrument:editor", std::nullopt})),
+                     "opening the plugin editor failed: " + sendFailure))
+            return;
+
+        // Act: edit through the test plugin and project the observed state back.
+        PluginRackTestPeer::setParameterNotifyingHost(*rack, 0, 0.8f);
+        if (!waitForNonFinal(1)) return;
+        const auto first = currentObservation(0);
+        result.firstToken = first.editToken;
+        if (!require(first.editToken > 0 && first.projectionRevision == 1 &&
+                         first.state.stateFilePath.has_value() &&
+                         !first.state.stateFilePath->isEmpty() &&
+                         first.state.parameterValues.size() == 1 &&
+                         std::abs(first.state.parameterValues[0] - 0.8f) < 0.0001f,
+                     "first observation did not carry the edited state"))
+            return;
+        auto acknowledgedState = first.state;
+        acknowledgedState.acknowledgedEditToken = first.editToken;
+        if (!commitSnapshot(makeCandidate(2, acknowledgedState))) return;
+        const auto afterAcknowledged = activeRack();
+        result.branchOneReused =
+            afterAcknowledged != nullptr && afterAcknowledged.get() == rack.get();
+        const auto valuesAfterAcknowledged = rack->readParameterValues();
+        result.branchOneKeptValues = rack->status().loadCount == 1 &&
+                                     valuesAfterAcknowledged.size() == 1 &&
+                                     std::abs(valuesAfterAcknowledged[0] - 0.8f) < 0.0001f;
+
+        // Act: a second edit advances latestEditToken past the acknowledged token.
+        PluginRackTestPeer::setParameterNotifyingHost(*rack, 0, 0.6f);
+        if (!waitForNonFinal(2)) return;
+        result.secondToken = currentObservation(1).editToken;
+        if (!require(result.secondToken > result.firstToken,
+                     "second observation did not advance the edit token"))
+            return;
+        if (!commitSnapshot(makeCandidate(3, acknowledgedState))) return;
+        const auto afterStaleAck = activeRack();
+        const auto valuesAfterStaleAck = rack->readParameterValues();
+        result.staleAckKeptValues = afterStaleAck != nullptr && afterStaleAck.get() == rack.get() &&
+                                    rack->status().loadCount == 1 &&
+                                    valuesAfterStaleAck.size() == 1 &&
+                                    std::abs(valuesAfterStaleAck[0] - 0.6f) < 0.0001f;
+
+        // Act: an API parameter projection with the same state file applies only the parameter.
+        auto apiState = first.state;
+        apiState.acknowledgedEditToken.reset();
+        apiState.parameterValues = {0.3f};
+        if (!commitSnapshot(makeCandidate(4, apiState))) return;
+        const auto afterApi = activeRack();
+        const auto valuesAfterApi = rack->readParameterValues();
+        result.apiBranchTwoReused =
+            afterApi != nullptr && afterApi.get() == rack.get() && rack->status().loadCount == 1;
+        result.apiAppliedValue =
+            valuesAfterApi.size() == 1 && std::abs(valuesAfterApi[0] - 0.3f) < 0.0001f;
+        if (!refreshObservations()) return;
+        result.nonFinalObservationCount = static_cast<std::size_t>(
+            std::count_if(observations.begin(), observations.end(),
+                          [](const auto& observation) { return !observation.isFinal; }));
+        result.ok = result.failure.isEmpty();
+    };
+
+    std::thread commands([&] {
+        run();
+        juce::MessageManager::callAsync(
+            [] { juce::MessageManager::getInstance()->stopDispatchLoop(); });
+    });
+    juce::MessageManager::getInstance()->runDispatchLoop();
+    commands.join();
+
+    const auto editor = AudioCommandDispatcherTestPeer::trackPluginEditor(dispatcher);
+    const auto editorOpen = editor != nullptr && editor->isOpen();
+    if (editor != nullptr) (void)editor->close();
+    protocolOutput.stop();
+    capture.restore();
+
+    // Assert
+    ASSERT_TRUE(result.ok) << result.failure;
+    EXPECT_TRUE(result.branchOneReused);
+    EXPECT_TRUE(result.branchOneKeptValues);
+    EXPECT_TRUE(result.staleAckKeptValues);
+    EXPECT_TRUE(result.apiBranchTwoReused);
+    EXPECT_TRUE(result.apiAppliedValue);
+    EXPECT_EQ(result.nonFinalObservationCount, 2u);
+    EXPECT_TRUE(editorOpen);
 }
 
 }  // namespace riffra
