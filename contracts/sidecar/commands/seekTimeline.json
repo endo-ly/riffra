@@ -1,7 +1,10 @@
 {
   "requestId": 1,
   "command": {
-    "type": "seekTimeline",
-    "tick": 960
+    "lane": "ephemeral",
+    "payload": {
+      "type": "seekTimeline",
+      "tick": 960
+    }
   }
 }

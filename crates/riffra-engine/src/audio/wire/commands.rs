@@ -1,13 +1,24 @@
 //! Commands sent to `riffra-engine --serve` and the request sent to `riffra-engine --render`.
 
-use crate::execution::{GraphPluginState, OfflineRenderRequest, RigProjection, TimelineSnapshot};
+use crate::execution::{OfflineRenderRequest, RigProjection, TimelineSnapshot};
 use riffra_api::output::InstrumentPreviewDefinition;
 use riffra_core::{DeviceId, TrackId};
 use serde::Serialize;
 
-/// One command accepted by the realtime sidecar.
+/// One command accepted by the realtime sidecar, grouped by its execution lane.
 ///
 /// `Option` fields serialize as `null`; the sidecar requires every key.
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+#[serde(tag = "lane", content = "payload", rename_all = "camelCase")]
+pub(crate) enum SidecarCommand {
+    Projection(ProjectionCommand),
+    Ephemeral(EphemeralCommand),
+    Query(QueryCommand),
+    Lifecycle(LifecycleCommand),
+}
+
+/// Commands that replace the prepared or active native graph.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 #[serde(
@@ -15,28 +26,24 @@ use serde::Serialize;
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub(crate) enum SidecarCommand {
-    Status,
-    SetEmergencyMute {
-        muted: bool,
-    },
-    SetFeedbackProtection {
-        active: bool,
-    },
-    SetEngineTransitionMute {
-        active: bool,
-    },
-    PreviewMasterGainDb {
-        gain_db: f64,
-    },
-    PrepareTimelineSnapshot {
-        snapshot: Box<TimelineSnapshot>,
-    },
+pub(crate) enum ProjectionCommand {
+    PrepareTimelineSnapshot { snapshot: Box<TimelineSnapshot> },
     CommitTimelineSnapshot,
     DiscardTimelineSnapshot,
-    WaitForTimelineIdle {
-        timeout_ms: u64,
-    },
+    WaitForTimelineIdle { timeout_ms: u64 },
+    OpenRig { projection: RigProjection },
+    CloseRig,
+}
+
+/// Non-persistent realtime controls that never change canonical state.
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum EphemeralCommand {
     PlayTimeline,
     PauseTimeline,
     SetTransportStarting,
@@ -57,14 +64,17 @@ pub(crate) enum SidecarCommand {
     PanicTrackMidi {
         track_id: TrackId,
     },
-    SetChannelMix {
+    PreviewMasterGainDb {
+        gain_db: f64,
+    },
+    PreviewChannelMix {
         owner: riffra_core::EffectOwner,
         #[schemars(with = "crate::execution::schema::RequiredNullable<f64>")]
         gain_db: Option<f64>,
         #[schemars(with = "crate::execution::schema::RequiredNullable<f64>")]
         pan: Option<f64>,
     },
-    SetSendLevel {
+    PreviewSendLevel {
         send_id: String,
         level_db: f64,
     },
@@ -74,63 +84,16 @@ pub(crate) enum SidecarCommand {
         value: Option<f64>,
         preview_token: u64,
     },
-    SetDeviceBypassed {
-        owner: riffra_core::EffectOwner,
-        device_id: DeviceId,
-        bypassed: bool,
-    },
     SetInternalEffectPreviewParams {
         owner: riffra_core::EffectOwner,
         device_id: DeviceId,
         parameter_values: Vec<f64>,
     },
-    SetDeviceParameter {
-        owner: riffra_core::EffectOwner,
-        device_id: DeviceId,
-        parameter_index: u32,
-        #[schemars(with = "crate::execution::schema::RequiredNullable<f32>")]
-        value: Option<f32>,
-        #[schemars(with = "crate::execution::schema::RequiredNullable<String>")]
-        display: Option<String>,
-        nearest: bool,
-    },
-    GetDeviceStatus {
-        owner: riffra_core::EffectOwner,
-        device_id: DeviceId,
-    },
-    GetDeviceParameters {
-        owner: riffra_core::EffectOwner,
-        device_id: DeviceId,
-    },
-    GetDeviceParameterValueForText {
-        owner: riffra_core::EffectOwner,
-        device_id: DeviceId,
-        parameter_id: String,
-        display: String,
-    },
-    GetDeviceParameterDisplayValue {
+    PreviewDeviceParameter {
         owner: riffra_core::EffectOwner,
         device_id: DeviceId,
         parameter_index: u32,
         value: f32,
-    },
-    GetDevicePrograms {
-        owner: riffra_core::EffectOwner,
-        device_id: DeviceId,
-    },
-    GetPluginState {
-        owner: riffra_core::EffectOwner,
-        device_id: DeviceId,
-    },
-    SetPluginState {
-        owner: riffra_core::EffectOwner,
-        device_id: DeviceId,
-        state: GraphPluginState,
-    },
-    SetDeviceProgram {
-        owner: riffra_core::EffectOwner,
-        device_id: DeviceId,
-        program_index: u32,
     },
     OpenPluginEditor {
         project_id: String,
@@ -142,6 +105,16 @@ pub(crate) enum SidecarCommand {
         window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     },
     ClosePluginEditor {
+        timeout_ms: u64,
+    },
+    OpenRigEditor {
+        device_id: DeviceId,
+        #[schemars(
+            with = "crate::execution::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
+        )]
+        window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
+    },
+    CloseRigEditor {
         timeout_ms: u64,
     },
     PreviewSample {
@@ -167,20 +140,6 @@ pub(crate) enum SidecarCommand {
         )]
         window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
     },
-    OpenRig {
-        projection: RigProjection,
-    },
-    CloseRig,
-    OpenRigEditor {
-        device_id: DeviceId,
-        #[schemars(
-            with = "crate::execution::schema::RequiredNullable<riffra_api::params::EditorWindowAnchor>"
-        )]
-        window_anchor: Option<riffra_api::params::EditorWindowAnchor>,
-    },
-    CloseRigEditor {
-        timeout_ms: u64,
-    },
     StartTakeComparison {
         raw_path: String,
         processed_path: String,
@@ -193,6 +152,73 @@ pub(crate) enum SidecarCommand {
         variant: TakeComparisonVariant,
     },
     StopTakeComparison,
+    StartArrangeRecording {
+        directory: String,
+        count_in_beats: u8,
+    },
+    StopArrangeRecording,
+}
+
+/// Side-effect-free native reads.
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum QueryCommand {
+    Status,
+    GetDeviceStatus {
+        owner: riffra_core::EffectOwner,
+        device_id: DeviceId,
+    },
+    GetDeviceParameters {
+        owner: riffra_core::EffectOwner,
+        device_id: DeviceId,
+    },
+    GetDeviceParameterValueForText {
+        owner: riffra_core::EffectOwner,
+        device_id: DeviceId,
+        parameter_id: String,
+        display: String,
+        /// Resolves numeric display text to the closest reachable value.
+        nearest: bool,
+    },
+    GetDeviceParameterDisplayValue {
+        owner: riffra_core::EffectOwner,
+        device_id: DeviceId,
+        parameter_index: u32,
+        value: f32,
+    },
+    GetDevicePrograms {
+        owner: riffra_core::EffectOwner,
+        device_id: DeviceId,
+    },
+    GetPluginState {
+        owner: riffra_core::EffectOwner,
+        device_id: DeviceId,
+    },
+}
+
+/// Audio device and safety controls.
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub(crate) enum LifecycleCommand {
+    SetEmergencyMute {
+        muted: bool,
+    },
+    SetFeedbackProtection {
+        active: bool,
+    },
+    SetEngineTransitionMute {
+        active: bool,
+    },
     RecoverAudioDevice,
     SetAudioDriver {
         driver: String,
@@ -206,11 +232,6 @@ pub(crate) enum SidecarCommand {
         #[schemars(with = "crate::execution::schema::RequiredNullable<u32>")]
         buffer_size: Option<u32>,
     },
-    StartArrangeRecording {
-        directory: String,
-        count_in_beats: u8,
-    },
-    StopArrangeRecording,
 }
 
 /// Audition source selected during take comparison.
@@ -237,21 +258,44 @@ pub(crate) enum ExpectedResponse {
     DeviceParameters,
     DevicePrograms,
     PluginState,
-    DeviceProgramChanged,
 }
 
 impl SidecarCommand {
     /// Returns the only response type that may complete this command.
     pub(crate) fn expected_response(&self) -> ExpectedResponse {
         match self {
-            Self::Status
-            | Self::SetEmergencyMute { .. }
-            | Self::SetFeedbackProtection { .. }
-            | Self::SetEngineTransitionMute { .. }
-            | Self::PreviewMasterGainDb { .. }
-            | Self::EnableMidiListening
+            Self::Projection(command) => command.expected_response(),
+            Self::Ephemeral(command) => command.expected_response(),
+            Self::Query(command) => command.expected_response(),
+            Self::Lifecycle(command) => command.expected_response(),
+        }
+    }
+}
+
+impl ProjectionCommand {
+    fn expected_response(&self) -> ExpectedResponse {
+        match self {
+            Self::PrepareTimelineSnapshot { .. }
+            | Self::CommitTimelineSnapshot
+            | Self::DiscardTimelineSnapshot => ExpectedResponse::TimelineAck,
+            Self::WaitForTimelineIdle { .. } => ExpectedResponse::TimelineIdleAck,
+            Self::OpenRig { .. } | Self::CloseRig => ExpectedResponse::RigAck,
+        }
+    }
+}
+
+impl EphemeralCommand {
+    fn expected_response(&self) -> ExpectedResponse {
+        match self {
+            Self::PlayTimeline
+            | Self::PauseTimeline
+            | Self::SetTransportStarting
+            | Self::StopTimeline
+            | Self::SeekTimeline { .. } => ExpectedResponse::TransportAccepted,
+            Self::EnableMidiListening
             | Self::DisableMidiListening
             | Self::SetLiveMidiTarget { .. }
+            | Self::PreviewMasterGainDb { .. }
             | Self::PreviewSample { .. }
             | Self::PreviewInstrument { .. }
             | Self::StopPreview
@@ -260,40 +304,43 @@ impl SidecarCommand {
             | Self::StartTakeComparison { .. }
             | Self::SwitchTakeComparisonVariant { .. }
             | Self::StopTakeComparison
-            | Self::RecoverAudioDevice
-            | Self::SetAudioDriver { .. }
             | Self::StartArrangeRecording { .. }
             | Self::StopArrangeRecording => ExpectedResponse::AudioStatus,
-            Self::PlayTimeline
-            | Self::PauseTimeline
-            | Self::SetTransportStarting
-            | Self::StopTimeline
-            | Self::SeekTimeline { .. } => ExpectedResponse::TransportAccepted,
-            Self::PrepareTimelineSnapshot { .. }
-            | Self::CommitTimelineSnapshot
-            | Self::DiscardTimelineSnapshot => ExpectedResponse::TimelineAck,
-            Self::WaitForTimelineIdle { .. } => ExpectedResponse::TimelineIdleAck,
             Self::SendTrackMidi { .. } | Self::PanicTrackMidi { .. } => ExpectedResponse::MidiAck,
-            Self::SetChannelMix { .. }
-            | Self::SetSendLevel { .. }
+            Self::PreviewChannelMix { .. }
+            | Self::PreviewSendLevel { .. }
             | Self::PreviewAutomationValue { .. } => ExpectedResponse::MixAck,
-            Self::SetDeviceBypassed { .. }
-            | Self::SetInternalEffectPreviewParams { .. }
-            | Self::SetDeviceParameter { .. }
-            | Self::SetPluginState { .. }
+            Self::SetInternalEffectPreviewParams { .. }
+            | Self::PreviewDeviceParameter { .. }
             | Self::OpenPluginEditor { .. }
             | Self::ClosePluginEditor { .. } => ExpectedResponse::DeviceAck,
-            Self::OpenRig { .. }
-            | Self::CloseRig
-            | Self::OpenRigEditor { .. }
-            | Self::CloseRigEditor { .. } => ExpectedResponse::RigAck,
+            Self::OpenRigEditor { .. } | Self::CloseRigEditor { .. } => ExpectedResponse::RigAck,
+        }
+    }
+}
+
+impl QueryCommand {
+    fn expected_response(&self) -> ExpectedResponse {
+        match self {
+            Self::Status => ExpectedResponse::AudioStatus,
             Self::GetDeviceStatus { .. } => ExpectedResponse::DeviceStatus,
             Self::GetDeviceParameters { .. }
             | Self::GetDeviceParameterValueForText { .. }
             | Self::GetDeviceParameterDisplayValue { .. } => ExpectedResponse::DeviceParameters,
             Self::GetDevicePrograms { .. } => ExpectedResponse::DevicePrograms,
             Self::GetPluginState { .. } => ExpectedResponse::PluginState,
-            Self::SetDeviceProgram { .. } => ExpectedResponse::DeviceProgramChanged,
+        }
+    }
+}
+
+impl LifecycleCommand {
+    fn expected_response(&self) -> ExpectedResponse {
+        match self {
+            Self::SetEmergencyMute { .. }
+            | Self::SetFeedbackProtection { .. }
+            | Self::SetEngineTransitionMute { .. }
+            | Self::RecoverAudioDevice
+            | Self::SetAudioDriver { .. } => ExpectedResponse::AudioStatus,
         }
     }
 }

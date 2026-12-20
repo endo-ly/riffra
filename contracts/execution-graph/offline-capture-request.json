@@ -204,7 +204,9 @@
                 0.25,
                 0.75
               ],
-              "bypassed": false
+              "programIndex": null,
+              "bypassed": false,
+              "acknowledgedEditToken": null
             }
           },
           {
@@ -482,7 +484,9 @@
               0.25,
               0.75
             ],
-            "bypassed": false
+            "programIndex": null,
+            "bypassed": false,
+            "acknowledgedEditToken": null
           },
           "midi": {
             "transposeSemitones": 0,
@@ -564,7 +568,9 @@
               0.25,
               0.75
             ],
-            "bypassed": false
+            "programIndex": null,
+            "bypassed": false,
+            "acknowledgedEditToken": null
           }
         }
       ],
@@ -599,7 +605,9 @@
                   0.25,
                   0.75
                 ],
-                "bypassed": true
+                "programIndex": null,
+                "bypassed": true,
+                "acknowledgedEditToken": null
               }
             }
           ]

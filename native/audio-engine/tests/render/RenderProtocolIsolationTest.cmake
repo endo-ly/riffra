@@ -19,7 +19,7 @@ file(TO_CMAKE_PATH "${DESTINATION}" DESTINATION)
 set(request_template [=[
 {
   "type": "renderTimelineOffline",
-  "protocolVersion": 5,
+  "protocolVersion": 6,
   "request": {
     "graph": {
       "timebase": {"ppq": 960, "tempoChanges": [{"tick": 0, "bpm": 120.0}], "timeSignatureChanges": [{"tick": 0, "numerator": 4, "denominator": 4}]},
@@ -52,7 +52,7 @@ set(request_template [=[
               "id": "effect-isolation",
               "path": "__BUNDLE__",
               "pluginIdentifier": null,
-              "state": {"stateFilePath": null, "parameterValues": [], "bypassed": false}
+              "state": {"stateFilePath": null, "parameterValues": [], "programIndex": null, "bypassed": false, "acknowledgedEditToken": null}
             }
           ],
           "instrument": null,

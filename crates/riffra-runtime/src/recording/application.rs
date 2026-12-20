@@ -35,7 +35,6 @@ use riffra_api::output::{
     ArrangementMutationResult, ArrangementProjectionOutcome, AudioStatus, LibraryAsset,
     RecordingAsset, RecordingCapture, RecordingFinalizationOutcome, RecordingStopResult,
 };
-use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{
     AssetId, AssetKind, AudioClip, AudioTakeVariant, ClipId, CommitSource, CreativeSession,
     MidiClip, Origin, Provenance, ProvenanceOperation, RecordingPassRecord, RecordingSessionId,
@@ -44,7 +43,6 @@ use riffra_core::{
 };
 use riffra_engine::RecordingFinalized;
 use riffra_engine::audio::AudioSupervisor;
-use riffra_engine::execution::project_session;
 use riffra_engine::runtime::RuntimeReconciler;
 use riffra_host::LibraryDb;
 
@@ -57,7 +55,6 @@ pub struct RecordingContext {
     pub(crate) runtime: Arc<RuntimeReconciler<AudioSupervisor>>,
     pub storage: riffra_host::ProjectFiles,
     pub data_root: PathBuf,
-    pub built_in_instruments: Arc<BuiltInInstrumentCatalog>,
     pub events: crate::SharedHostEventSink,
     pub jobs: JobRegistry,
     pub safe_mode: bool,
@@ -124,14 +121,11 @@ fn start_recording_in_session(
         .project_id()
         .map_err(|error| error.to_string())?;
     context.runtime.apply_and_wait(
-        Arc::new(project_session(
-            &context.host.library_db,
-            context.built_in_instruments.as_ref(),
-            &project_id,
-            session,
-            work,
-            &context.audio.quarantined_plugin_paths(),
-        )?),
+        Arc::new(
+            context
+                .host
+                .project_live_session(&project_id, session, work)?,
+        ),
         riffra_core::ProjectionKey {
             sequence: projection.sequence,
             session_revision: session.arrangement.revision,
@@ -139,6 +133,7 @@ fn start_recording_in_session(
     )?;
     let status = context
         .audio
+        .ephemeral()
         .start_arrange_recording(&directory, work.count_in_beats)?;
     let capture = Some(build_startup_capture(
         &directory,
@@ -150,7 +145,7 @@ fn start_recording_in_session(
     if let Some(capture) = capture
         && let Err(error) = riffra_host::recording::save_capture_start(&directory, capture)
     {
-        return match context.audio.stop_arrange_recording() {
+        return match context.audio.ephemeral().stop_arrange_recording() {
             Ok(_) => Err(format!(
                 "Recording capture metadata could not be saved; recording was stopped again: {error}"
             )),
@@ -221,11 +216,11 @@ fn build_startup_capture(
 /// canonical Assets. The take manifest's nested `RecordingCapture` is updated
 /// to point at those Asset IDs so the canonical state is the source of truth.
 pub fn stop_recording(context: &RecordingContext) -> Result<RecordingStopResult, String> {
-    let before = context.audio.refresh_status().ok();
+    let before = context.audio.query().refresh_status().ok();
     let was_active = before
         .as_ref()
         .is_some_and(|status| status.recording.active);
-    let status = context.audio.stop_arrange_recording()?;
+    let status = context.audio.ephemeral().stop_arrange_recording()?;
     if status.recording.cancelled {
         return recording_stop_result(context, status, RecordingFinalizationOutcome::NotRequired);
     }
@@ -245,15 +240,19 @@ pub fn stop_recording(context: &RecordingContext) -> Result<RecordingStopResult,
             );
         };
         let directory_path = PathBuf::from(directory);
-        if let Err(error) = context.audio.begin_recording_finalization(&directory_path) {
+        if let Err(error) = context
+            .audio
+            .ephemeral()
+            .begin_recording_finalization(&directory_path)
+        {
             let error = error.to_string();
             let error = persist_finalization_failure(&directory_path, error);
             return Err(error);
         }
         if let Err(error) = queue_recording_finalization(context, directory_path.clone()) {
             let error = persist_finalization_failure(&directory_path, error);
-            context.audio.finish_recording_finalization();
-            context.audio.emit_status();
+            context.audio.ephemeral().finish_recording_finalization();
+            context.audio.lifecycle().emit_status();
             return Err(error);
         }
         return recording_stop_result(context, status, RecordingFinalizationOutcome::Processing);
@@ -284,6 +283,7 @@ fn queue_recording_finalization(
         .spawn_worker(&worker_id, "riffra-recording-finalize", move || {
             let result = worker_context
                 .audio
+                .ephemeral()
                 .wait_for_recording_completion(&worker_directory)
                 .map_err(|error| error.to_string())
                 .and_then(|()| {
@@ -296,8 +296,11 @@ fn queue_recording_finalization(
                 Ok(result) => Ok(result),
                 Err(error) => Err(persist_finalization_failure(&worker_directory, error)),
             };
-            worker_context.audio.finish_recording_finalization();
-            worker_context.audio.emit_status();
+            worker_context
+                .audio
+                .ephemeral()
+                .finish_recording_finalization();
+            worker_context.audio.lifecycle().emit_status();
             match result {
                 Ok(Some(_)) => {
                     worker_context
@@ -344,7 +347,7 @@ fn recording_stop_result(
     mut audio: AudioStatus,
     finalization: RecordingFinalizationOutcome,
 ) -> Result<RecordingStopResult, String> {
-    context.audio.overlay_diagnostics(&mut audio);
+    context.audio.query().overlay_diagnostics(&mut audio);
     let canonical = context.host.project.read().canonical.clone();
     Ok(RecordingStopResult {
         canonical: crate::client_state::canonical_state(&canonical),
@@ -1821,7 +1824,6 @@ mod tests {
             runtime: Arc::clone(&host.runtime),
             audio: audio.clone(),
             data_root: data_root.to_path_buf(),
-            built_in_instruments: Arc::clone(&host.built_in_instruments),
             events: Arc::new(crate::NoopHostEventSink),
             jobs: crate::jobs::JobRegistry::default(),
             safe_mode,
@@ -1980,7 +1982,7 @@ mod tests {
             } else {
                 assert_eq!(error, "No tracks are armed for recording.");
             }
-            assert!(!audio.status().unwrap().recording.active);
+            assert!(!audio.query().status().unwrap().recording.active);
             assert!(
                 fs::read_dir(root.join("recordings/inbox"))
                     .unwrap()

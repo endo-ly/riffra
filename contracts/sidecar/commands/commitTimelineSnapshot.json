@@ -1,6 +1,9 @@
 {
   "requestId": 1,
   "command": {
-    "type": "commitTimelineSnapshot"
+    "lane": "projection",
+    "payload": {
+      "type": "commitTimelineSnapshot"
+    }
   }
 }

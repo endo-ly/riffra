@@ -505,6 +505,7 @@ fn run(shared: &Weak<HostState>, receiver: Receiver<WatchSignal>, mut backend: E
         }
         if state
             .audio
+            .query()
             .status()
             .is_ok_and(|status| status.recording.active || status.recording.processing)
         {
@@ -871,6 +872,7 @@ mod tests {
         let before = state.project.read().canonical.sequence;
         state
             .audio
+            .ephemeral()
             .begin_recording_finalization(Path::new("recordings/take-1"))
             .unwrap();
 
@@ -880,7 +882,7 @@ mod tests {
         assert_eq!(state.project.read().canonical.sequence, before);
         assert_eq!(state.score_sync_status().state, ScoreSyncState::Reading);
 
-        state.audio.finish_recording_finalization();
+        state.audio.ephemeral().finish_recording_finalization();
         let synced = wait_for_score_state(&state, ScoreSyncState::Synced, Some(before + 1));
         assert_eq!(synced.sequence, Some(before + 1));
         assert_eq!(state.project.read().canonical.sequence, before + 1);

@@ -194,7 +194,7 @@ fn probe_timeout_error() -> String {
 
 impl AudioSupervisor {
     /// Probes devices through the same native executable used by the live runtime.
-    pub fn probe_devices(
+    pub(crate) fn probe_devices(
         &self,
         timeout: Duration,
         refresh: bool,
@@ -224,7 +224,7 @@ impl AudioSupervisor {
     }
 
     /// Probes channel layouts through the live native executable.
-    pub fn probe_device_channels(
+    pub(crate) fn probe_device_channels(
         &self,
         driver: &str,
         input_device: &str,

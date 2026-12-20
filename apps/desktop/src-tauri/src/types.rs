@@ -33,8 +33,8 @@ use riffra_api::output::{
     RenderStemsResult, ScanIssue, ScanReport,
 };
 use riffra_api::params::{
-    AudioDriverConfig, InternalEffectPreviewParams, InternalEffectSetParams, NativeEffectAddSpec,
-    RenderOptions, RenderRange, RenderStemsParams,
+    AudioDriverConfig, DeviceParameterPreviewParams, InternalEffectPreviewParams,
+    InternalEffectSetParams, NativeEffectAddSpec, RenderOptions, RenderRange, RenderStemsParams,
 };
 use riffra_api::{ControlCommand, ControlOutput, typescript_result_map};
 use riffra_core::{
@@ -79,6 +79,7 @@ fn export_types() {
     NativeEffectAddSpec::export_all(&cfg).expect("NativeEffectAddSpec bindings");
     InternalEffectSetParams::export_all(&cfg).expect("InternalEffectSetParams bindings");
     InternalEffectPreviewParams::export_all(&cfg).expect("InternalEffectPreviewParams bindings");
+    DeviceParameterPreviewParams::export_all(&cfg).expect("DeviceParameterPreviewParams bindings");
     ProjectTimebase::export_all(&cfg).expect("ProjectTimebase bindings");
     TimelineLoopRange::export_all(&cfg).expect("TimelineLoopRange bindings");
     TimelineRegion::export_all(&cfg).expect("TimelineRegion bindings");

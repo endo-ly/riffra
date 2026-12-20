@@ -512,6 +512,7 @@ impl<'a> HostDispatcher<'a> {
             riffra_host::open_project::Committed {
                 snapshot: committed.snapshot,
                 value: (),
+                previous_session: committed.previous_session,
             },
         ))
     }

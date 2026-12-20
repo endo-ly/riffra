@@ -3,7 +3,7 @@
 
 use crate::{ProjectFiles, ProjectInitialization};
 use riffra_core::application::Application;
-use riffra_core::{AppCore, ApplicationError, CanonicalState, CommitSource};
+use riffra_core::{AppCore, ApplicationError, CanonicalState, CommitSource, CreativeSession};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 /// An opened Project: its canonical core and on-disk storage.
@@ -177,11 +177,13 @@ impl ProjectWriter<'_> {
         source: CommitSource,
         edit: impl FnOnce(Application<'_, ProjectFiles>) -> Result<T, ApplicationError>,
     ) -> Result<Committed<T>, ApplicationError> {
+        let previous_session = Arc::clone(&self.project.core.snapshot().session);
         let OpenProject { core, storage, .. } = &mut *self.project;
         let value = edit(core.application(storage, source))?;
         Ok(Committed {
             snapshot: self.publish(),
             value,
+            previous_session,
         })
     }
 
@@ -209,6 +211,8 @@ pub struct Committed<T> {
     pub snapshot: Arc<ProjectSnapshot>,
     /// The value the edit returned.
     pub value: T,
+    /// The session published before this commit.
+    pub previous_session: Arc<CreativeSession>,
 }
 
 #[cfg(test)]

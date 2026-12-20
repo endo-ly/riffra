@@ -1,12 +1,15 @@
 {
   "requestId": 1,
   "command": {
-    "type": "sendTrackMidi",
-    "trackId": "track-1",
-    "bytes": [
-      144,
-      60,
-      100
-    ]
+    "lane": "ephemeral",
+    "payload": {
+      "type": "sendTrackMidi",
+      "trackId": "track-1",
+      "bytes": [
+        144,
+        60,
+        100
+      ]
+    }
   }
 }

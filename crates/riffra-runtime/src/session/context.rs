@@ -1,8 +1,9 @@
+use crate::host::HostState;
+use crate::host::observations::PluginObservations;
 use crate::session::adapter::AdapterError;
 use riffra_api::output::{ArrangementMutationResult, ArrangementProjectionOutcome};
 use riffra_catalog::instrument::BuiltInInstrumentCatalog;
 use riffra_core::{AppCore, CreativeSession};
-use riffra_engine::execution::project_session;
 use riffra_engine::{AudioSupervisor, RuntimeDriver, RuntimeReconciler};
 use riffra_host::LibraryDb;
 use riffra_host::ProjectFiles;
@@ -18,6 +19,7 @@ pub(crate) struct SessionContext<'a, D: RuntimeDriver = AudioSupervisor> {
     pub(crate) source: riffra_core::CommitSource,
     pub(crate) audio: &'a AudioSupervisor,
     pub(crate) runtime: &'a RuntimeReconciler<D>,
+    pub(crate) plugin_observations: Arc<PluginObservations>,
     pub(crate) storage: ProjectFiles,
     pub(crate) data_root: &'a Path,
     pub(crate) library_db: LibraryDb,
@@ -58,6 +60,7 @@ impl<'a, D: RuntimeDriver> SessionContext<'a, D> {
             Committed {
                 snapshot: committed.snapshot,
                 value: (),
+                previous_session: committed.previous_session,
             },
         );
         Ok((mutation, value))
@@ -96,6 +99,85 @@ impl<'a, D: RuntimeDriver> SessionContext<'a, D> {
         Ok(())
     }
 
+    /// Commits an edit, releases the Project writer, and waits for the
+    /// committed projection to become active.
+    pub(crate) fn commit_and_wait_projection<T>(
+        &mut self,
+        edit: impl FnOnce(
+            riffra_core::application::Application<'_, ProjectFiles>,
+        ) -> Result<T, riffra_core::ApplicationError>,
+    ) -> Result<(ArrangementMutationResult, T), AdapterError> {
+        let (mutation, value) = self.commit(edit)?;
+        self.release_writer_and_wait_projection(&mutation)?;
+        Ok((mutation, value))
+    }
+
+    pub(crate) fn release_writer_and_wait_projection(
+        &mut self,
+        mutation: &ArrangementMutationResult,
+    ) -> Result<(), AdapterError> {
+        self.release_writer_and_wait_key(
+            mutation.canonical.sequence,
+            mutation.canonical.session.arrangement.revision,
+        )
+    }
+
+    pub(crate) fn release_writer_and_wait_current(&mut self) -> Result<(), AdapterError> {
+        let sequence = self.snapshot.sequence;
+        let session_revision = self.snapshot.session.arrangement.revision;
+        self.release_writer_and_wait_key(sequence, session_revision)
+    }
+
+    fn release_writer_and_wait_key(
+        &mut self,
+        sequence: u64,
+        session_revision: u64,
+    ) -> Result<(), AdapterError> {
+        self.release_writer();
+        wait_for_projection_key(self.runtime, sequence, session_revision)
+            .map_err(|error| AdapterError::CommandFailed(error.to_string()))
+    }
+
+    pub(crate) fn project_proposed_session(
+        &self,
+        project_id: &str,
+        session: &CreativeSession,
+        work: &riffra_core::WorkState,
+    ) -> Result<riffra_engine::execution::ProjectedTimeline, String> {
+        crate::host::projection::project_proposed_session(
+            &self.library_db,
+            self.built_in_instruments,
+            self.audio,
+            project_id,
+            session,
+            work,
+        )
+    }
+
+    pub(crate) fn project_live_session(
+        &self,
+        project_id: &str,
+        session: &CreativeSession,
+        work: &riffra_core::WorkState,
+    ) -> Result<riffra_engine::execution::ProjectedTimeline, String> {
+        crate::host::projection::project_live_session(
+            &self.library_db,
+            self.built_in_instruments,
+            self.audio,
+            self.plugin_observations.as_ref(),
+            project_id,
+            session,
+            work,
+        )
+    }
+
+    pub(crate) fn reset_plugin_observations(&self) -> Result<(), AdapterError> {
+        let generation = self.audio.query().runtime_generation();
+        self.plugin_observations
+            .reset_timeline(generation)
+            .map_err(|error| AdapterError::command(error.to_string()))
+    }
+
     /// Drops the borrowed write lock held for a mutation whose canonical
     /// commit already succeeded, so later stages (runtime waits) do not keep
     /// other canonical readers waiting.
@@ -110,15 +192,26 @@ pub(crate) fn current_session<D: RuntimeDriver>(
     Ok(context.snapshot.session.clone())
 }
 
-pub(crate) fn project_committed<D: RuntimeDriver>(
-    canonical: riffra_core::CanonicalState,
+pub(crate) fn wait_for_projection_key<D: RuntimeDriver>(
     runtime: &RuntimeReconciler<D>,
-    library_db: &LibraryDb,
-    built_in_instruments: &BuiltInInstrumentCatalog,
-    quarantined_plugin_paths: &[String],
-    safe_mode: bool,
+    sequence: u64,
+    session_revision: u64,
+) -> Result<(), riffra_engine::RuntimeError> {
+    match runtime.wait_for_native_projection(riffra_core::ProjectionKey {
+        sequence,
+        session_revision,
+    })? {
+        riffra_engine::runtime::ProjectionWait::Ready
+        | riffra_engine::runtime::ProjectionWait::Missing => Ok(()),
+    }
+}
+
+pub(crate) fn project_committed(
+    canonical: riffra_core::CanonicalState,
+    state: &HostState,
 ) -> ArrangementMutationResult {
-    if safe_mode {
+    let runtime = state.runtime.as_ref();
+    if state.safe_mode {
         return ArrangementMutationResult {
             canonical: crate::client_state::canonical_state(&canonical),
             projection: ArrangementProjectionOutcome::NotRequired,
@@ -130,14 +223,9 @@ pub(crate) fn project_committed<D: RuntimeDriver>(
         sequence: canonical.sequence,
         session_revision: canonical.session.arrangement.revision,
     };
-    let projected = match project_session(
-        library_db,
-        built_in_instruments,
-        &canonical.project_id,
-        &canonical.session,
-        &canonical.work,
-        quarantined_plugin_paths,
-    ) {
+    let projected =
+        state.project_live_session(&canonical.project_id, &canonical.session, &canonical.work);
+    let projected = match projected {
         Ok(projected) => projected,
         Err(message) => {
             runtime.fail_projection(message.clone());

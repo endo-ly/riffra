@@ -317,6 +317,7 @@ mod tests {
                     path: "effect.vst3".into(),
                     parameter_values: vec![],
                     state_data: None,
+                    program_index: None,
                     disabled_placeholder: false,
                 }),
             });

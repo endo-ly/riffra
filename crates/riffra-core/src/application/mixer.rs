@@ -414,16 +414,18 @@ mod tests {
                 .created_entity_ids[&CreatedEntityKind::Devices][0],
         );
         core.application(&storage, commit_source())
-            .persist_plugin_state(
+            .replace_plugin_state(
                 &EffectOwner::Master,
                 &master,
                 vec![0.25],
                 Some("bWFzdGVy".into()),
-                false,
             )
             .unwrap();
         core.application(&storage, commit_source())
-            .persist_plugin_state(&owner, &device, vec![0.75], Some("c3RhdGU=".into()), true)
+            .replace_plugin_state(&owner, &device, vec![0.75], Some("c3RhdGU=".into()))
+            .unwrap();
+        core.application(&storage, commit_source())
+            .set_device_bypassed(&owner, &device, true)
             .unwrap();
         let snapshot = core.canonical_state();
 

@@ -1387,12 +1387,39 @@ bool decodeGraphPluginState(const juce::var& value, const juce::String& path,
         }
     }
     juce::var fieldValue42;
-    if (!readRequiredField(value, "bypassed", path, fieldValue42, error)) return false;
+    if (!readRequiredField(value, "programIndex", path, fieldValue42, error)) return false;
     {
-        if (!decodeBoolValue(fieldValue42, childPath(path, "bypassed"), output.bypassed, error))
+        if (fieldValue42.isVoid()) {
+            output.programIndex.reset();
+        } else {
+            output.programIndex.emplace();
+            if (!decodeUnsignedValue(fieldValue42, childPath(path, "programIndex"),
+                                     (*output.programIndex), error))
+                return false;
+        }
+    }
+    juce::var fieldValue63;
+    if (!readRequiredField(value, "bypassed", path, fieldValue63, error)) return false;
+    {
+        if (!decodeBoolValue(fieldValue63, childPath(path, "bypassed"), output.bypassed, error))
             return false;
     }
-    return finishObject(value, path, {"stateFilePath", "parameterValues", "bypassed"}, error);
+    juce::var fieldValue84;
+    if (!readRequiredField(value, "acknowledgedEditToken", path, fieldValue84, error)) return false;
+    {
+        if (fieldValue84.isVoid()) {
+            output.acknowledgedEditToken.reset();
+        } else {
+            output.acknowledgedEditToken.emplace();
+            if (!decodeUnsignedValue(fieldValue84, childPath(path, "acknowledgedEditToken"),
+                                     (*output.acknowledgedEditToken), error))
+                return false;
+        }
+    }
+    return finishObject(
+        value, path,
+        {"stateFilePath", "parameterValues", "programIndex", "bypassed", "acknowledgedEditToken"},
+        error);
 }
 
 juce::var encodeGraphPluginState(const GraphPluginState& value) {
@@ -1404,7 +1431,15 @@ juce::var encodeGraphPluginState(const GraphPluginState& value) {
                encodeArray(value.parameterValues, [](const auto& item) -> juce::var {
                    return juce::var(static_cast<double>(item));
                }));
+    writer.set("programIndex",
+               encodeOptional(value.programIndex, [](const auto& item) -> juce::var {
+                   return juce::var(static_cast<juce::int64>(item));
+               }));
     writer.set("bypassed", juce::var(value.bypassed));
+    writer.set("acknowledgedEditToken",
+               encodeOptional(value.acknowledgedEditToken, [](const auto& item) -> juce::var {
+                   return juce::var(static_cast<juce::int64>(item));
+               }));
     return writer.build();
 }
 

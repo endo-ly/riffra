@@ -9,7 +9,7 @@
 #include <utility>
 #include <variant>
 
-#include "PluginRack.h"
+#include "LivePluginRack.h"
 #include "PluginTransportPosition.h"
 #include "effects/InternalEffectProcessor.h"
 
@@ -56,16 +56,20 @@ public:
         return {};
     }
     /// The hosted plugin, when this runtime loads one.
-    [[nodiscard]] virtual PluginRack* vst3() noexcept { return nullptr; }
-    [[nodiscard]] virtual const PluginRack* vst3() const noexcept { return nullptr; }
+    [[nodiscard]] virtual LivePluginRack* vst3() noexcept { return nullptr; }
+    [[nodiscard]] virtual const LivePluginRack* vst3() const noexcept { return nullptr; }
 };
 
 /// `EffectRuntime` of a VST3 device, forwarding to its prepared plugin rack.
 class Vst3EffectRuntime final : public EffectRuntime {
 public:
     /// Takes ownership of one prepared rack shared with the chain that prepared it.
-    Vst3EffectRuntime(std::shared_ptr<PluginRack> hostedRack, juce::String device)
+    Vst3EffectRuntime(std::shared_ptr<LivePluginRack> hostedRack, juce::String device)
         : rack(std::move(hostedRack)), id(std::move(device)) {}
+
+    [[nodiscard]] const std::shared_ptr<LivePluginRack>& sharedRack() const noexcept {
+        return rack;
+    }
 
     [[nodiscard]] const juce::String& deviceId() const noexcept override { return id; }
     [[nodiscard]] bool isInternal() const noexcept override { return false; }
@@ -96,11 +100,11 @@ public:
     [[nodiscard]] PluginSidechainCapability sidechainCapability() const noexcept override {
         return rack->status().sidechain;
     }
-    [[nodiscard]] PluginRack* vst3() noexcept override { return rack.get(); }
-    [[nodiscard]] const PluginRack* vst3() const noexcept override { return rack.get(); }
+    [[nodiscard]] LivePluginRack* vst3() noexcept override { return rack.get(); }
+    [[nodiscard]] const LivePluginRack* vst3() const noexcept override { return rack.get(); }
 
 private:
-    std::shared_ptr<PluginRack> rack;
+    std::shared_ptr<LivePluginRack> rack;
     juce::String id;
 };
 

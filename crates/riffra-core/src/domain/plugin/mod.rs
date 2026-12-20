@@ -37,6 +37,10 @@ pub struct Vst3Plugin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub state_data: Option<Arc<str>>,
+    /// Selected program index projected to the native plugin instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub program_index: Option<u32>,
     /// Whether the user disabled this plugin after it was found missing.
     pub disabled_placeholder: bool,
 }
@@ -68,28 +72,28 @@ pub enum DeviceRef<'a> {
     Effect(&'a EffectDevice),
 }
 
-impl DeviceRef<'_> {
+impl<'a> DeviceRef<'a> {
     /// Returns the persisted VST3 state of a VST3 instrument or effect.
     ///
     /// Devices that Riffra executes itself have no VST3 state, so callers that
     /// must tell them apart use [`Self::effect`].
-    pub fn plugin(&self) -> Option<&Vst3Plugin> {
+    pub fn plugin(&self) -> Option<&'a Vst3Plugin> {
         match self {
-            Self::Instrument(instrument) => instrument.as_vst3(),
-            Self::Effect(effect) => effect.as_vst3(),
+            Self::Instrument(instrument) => (*instrument).as_vst3(),
+            Self::Effect(effect) => (*effect).as_vst3(),
         }
     }
 
     /// Returns the borrowed channel effect when this device is one.
-    pub fn effect(&self) -> Option<&EffectDevice> {
+    pub fn effect(&self) -> Option<&'a EffectDevice> {
         match self {
-            Self::Effect(effect) => Some(effect),
+            Self::Effect(effect) => Some(*effect),
             Self::Instrument(_) => None,
         }
     }
 
     /// Returns the native effect when this device is a native effect.
-    pub fn internal_effect(&self) -> Option<&InternalEffect> {
+    pub fn internal_effect(&self) -> Option<&'a InternalEffect> {
         self.effect().and_then(EffectDevice::as_internal)
     }
 
@@ -110,6 +114,7 @@ impl Vst3Plugin {
             plugin_identifier: None,
             parameter_values: Vec::new(),
             state_data: None,
+            program_index: None,
             disabled_placeholder: false,
         }
     }
@@ -273,14 +278,13 @@ pub(crate) fn apply_effect_state(
     device_id: &DeviceId,
     parameter_values: Vec<f32>,
     state_data: Option<String>,
-    bypassed: bool,
+    program_index: Option<u32>,
 ) -> Result<(), String> {
-    let device = find_effect_mut(effects, device_id)?;
-    let plugin = device
+    let plugin = find_effect_mut(effects, device_id)?
         .as_vst3_mut()
         .ok_or("native effects do not expose VST3 plugin state")?;
     apply_plugin_state(plugin, parameter_values, state_data)?;
-    device.set_bypassed(bypassed);
+    plugin.program_index = program_index;
     Ok(())
 }
 

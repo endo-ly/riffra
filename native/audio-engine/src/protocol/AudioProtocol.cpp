@@ -138,6 +138,7 @@ bool ProtocolOutput::publishPluginState(const PluginStateData& state, PluginStat
                                         juce::String& error) const {
     output.parameterValues = state.parameterValues;
     output.bypassed = state.bypassed;
+    output.programIndex = state.programIndex;
     output.stateFilePath.reset();
     if (state.stateData.isEmpty()) return true;
     if (impl->stateDirectory.isEmpty()) {
@@ -170,17 +171,11 @@ void ProtocolOutput::writeEnvelope(const juce::var& envelope) {
 
 void ProtocolOutput::writeEvent(const SidecarEventSpec& event) {
     auto encoded = line(encodeEvent(event));
-    if (const auto* changed = std::get_if<PluginStateChangedSpec>(&event)) {
-        impl->writer.enqueueState(
-            "plugin-state:" + deviceKey(changed->projectId, changed->deviceId), std::move(encoded));
-    } else if (const auto* parameter = std::get_if<PluginParameterChangedSpec>(&event)) {
-        impl->writer.enqueueState(
-            "plugin-parameter:" + deviceKey(parameter->projectId, parameter->deviceId) + ":" +
-                std::to_string(parameter->parameterIndex),
-            std::move(encoded));
-    } else if (const auto* rig = std::get_if<RigPluginStateChangedSpec>(&event)) {
-        impl->writer.enqueueState("rig-plugin-state:" + deviceKey(rig->rigId, rig->deviceId),
-                                  std::move(encoded));
+    if (const auto* observed = std::get_if<PluginStateObservedSpec>(&event)) {
+        const auto key = observed->timeline
+                             ? "plugin-state:" + deviceKey(observed->projectId, observed->deviceId)
+                             : "plugin-state:" + deviceKey(observed->rigId, observed->deviceId);
+        impl->writer.enqueueState(key, std::move(encoded));
     } else if (std::holds_alternative<AudioStatusSpec>(event)) {
         impl->writer.enqueueState("audio-status", std::move(encoded));
     } else if (std::holds_alternative<AudioMetersSpec>(event) ||
@@ -191,16 +186,16 @@ void ProtocolOutput::writeEvent(const SidecarEventSpec& event) {
     }
 }
 
-void ProtocolOutput::writeClosingPluginState(const PluginStateChangedSpec& event) {
-    auto closing = event;
-    closing.finalCapture = true;
-    impl->writer.enqueueClosingState(line(encodeEvent(closing)));
-}
-
-void ProtocolOutput::writeClosingRigPluginState(const RigPluginStateChangedSpec& event) {
-    auto closing = event;
-    closing.finalCapture = true;
-    impl->writer.enqueueClosingState(line(encodeEvent(closing)));
+void ProtocolOutput::writePluginStateObserved(const PluginStateObservedSpec& event) {
+    auto encoded = line(encodeEvent(event));
+    if (event.isFinal) {
+        impl->writer.enqueueClosingState(std::move(encoded));
+    } else {
+        const auto key = event.timeline
+                             ? "plugin-state:" + deviceKey(event.projectId, event.deviceId)
+                             : "plugin-state:" + deviceKey(event.rigId, event.deviceId);
+        impl->writer.enqueueState(std::move(key), std::move(encoded));
+    }
 }
 
 }  // namespace riffra

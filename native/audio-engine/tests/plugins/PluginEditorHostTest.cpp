@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <thread>
+#include <vector>
 
 #include "plugins/PluginEditorHost.h"
 #include "support/TestAudioProcessor.h"
@@ -20,13 +21,13 @@ TEST(PluginEditorHostTest, DefersClosingCaptureUntilAutomationRestoresStaticValu
     juce::ScopedJuceInitialiser_GUI initialiser;
     ProcessorTrace trace;
     juce::String error;
-    auto owned = PluginRackTestPeer::install(std::make_unique<TestProcessor>(trace, true, true),
-                                             kSampleRate, kBlockSize, error);
-    ASSERT_NE(owned, nullptr) << error;
-    std::shared_ptr<PluginRack> rack(std::move(owned));
-    const auto initial = rack->persistedState(error);
+    auto building = PluginRackTestPeer::makeBuilding(
+        std::make_unique<TestProcessor>(trace, true, true), kSampleRate, kBlockSize, error);
+    ASSERT_TRUE(building.has_value()) << error;
+    ASSERT_TRUE(building->applyPersistedState(PluginStateSpec{}, error)) << error;
+    auto rack = std::move(*building).publish();
+    const auto initial = rack->captureState(error);
     ASSERT_TRUE(initial.has_value()) << error;
-    ASSERT_TRUE(rack->applyPersistedStateData(*initial, error)) << error;
     auto parameters = rack->parameters();
     AutomationRuntime lane;
     lane.setPoints({{0, 0.9f}}, true);
@@ -41,10 +42,9 @@ TEST(PluginEditorHostTest, DefersClosingCaptureUntilAutomationRestoresStaticValu
     std::array<float, kBlockSize> left{}, right{};
     const std::array<float*, 2> outputs{left.data(), right.data()};
     std::optional<PluginStateData> captured;
-    auto editor = std::make_shared<PluginEditorHost>(
-        rack, PluginEditorHost::StateCallback{},
-        [&](const auto& state, const auto&) { captured = state; },
-        PluginEditorHost::ParameterCallback{}, PluginEditorHost::ClosedCallback{});
+    auto editor = std::make_shared<PluginEditorHost>(rack, [&](PluginStateObservation observation) {
+        if (observation.isFinal) captured = observation.state;
+    });
     ASSERT_TRUE(editor->open(error)) << error;
     rack->process(nullptr, 0, nullptr, 0, outputs.data(), 2, kBlockSize, nullptr, bindings, 0,
                   true);
@@ -54,7 +54,7 @@ TEST(PluginEditorHostTest, DefersClosingCaptureUntilAutomationRestoresStaticValu
     ASSERT_TRUE(editor->close());
     editor.reset();
     EXPECT_FALSE(captured.has_value());
-    std::weak_ptr<PluginRack> retained = rack;
+    std::weak_ptr<LivePluginRack> retained = rack;
     rack.reset();
     auto pendingRack = retained.lock();
     ASSERT_NE(pendingRack, nullptr);
@@ -86,6 +86,54 @@ TEST(PluginEditorHostTest, ComputesEditorWindowPositionCenteredAndClampedToDispl
               juce::Point<int>(-800, 440));
     EXPECT_EQ(computeEditorWindowPosition({-960, 520}, 2200, 1200, secondaryDisplay),
               juce::Point<int>(-1920, 0));
+}
+
+TEST(PluginEditorHostTest, DebouncesUserEditsAndSuppressesHostAppliedEcho) {
+    juce::ScopedJuceInitialiser_GUI initialiser;
+    ProcessorTrace trace;
+    juce::String error;
+    auto building = PluginRackTestPeer::makeBuilding(
+        std::make_unique<TestProcessor>(trace, true, true), kSampleRate, kBlockSize, error);
+    ASSERT_TRUE(building.has_value()) << error;
+    ASSERT_TRUE(building->applyPersistedState(PluginStateSpec{}, error)) << error;
+    auto rack = std::move(*building).publish();
+    std::vector<PluginStateObservation> observations;
+    auto editor = std::make_shared<PluginEditorHost>(rack, [&](PluginStateObservation observation) {
+        observations.push_back(std::move(observation));
+    });
+    ASSERT_TRUE(editor->open(error)) << error;
+
+    // Act: a host-applied projection parameter must not schedule an observation.
+    ASSERT_TRUE(rack->enqueueParameterUpdate(0, 0.75f));
+    std::array<float, kBlockSize> left{}, right{};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+    rack->process(nullptr, 0, nullptr, 0, outputs.data(), 2, kBlockSize);
+    for (int attempt = 0; attempt < 45; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        juce::Timer::callPendingTimersSynchronously();
+    }
+    EXPECT_TRUE(observations.empty());
+
+    // Act: a user edit is debounced into one observation with a fresh edit token.
+    PluginRackTestPeer::setParameterNotifyingHost(*rack, 0, 0.8f);
+    for (int attempt = 0; attempt < 45; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        juce::Timer::callPendingTimersSynchronously();
+    }
+    ASSERT_EQ(observations.size(), 1u);
+    EXPECT_FALSE(observations.front().isFinal);
+    EXPECT_GT(observations.front().editToken, 0u);
+    ASSERT_TRUE(observations.front().state.has_value());
+    ASSERT_FALSE(observations.front().state->parameterValues.empty());
+    EXPECT_NEAR(observations.front().state->parameterValues[0], 0.8f, 0.0001f);
+
+    // Act: closing emits one final observation.
+    ASSERT_TRUE(editor->close());
+    ASSERT_EQ(observations.size(), 2u);
+    EXPECT_TRUE(observations.back().isFinal);
+    EXPECT_GT(observations.back().editToken, observations.front().editToken);
+    EXPECT_TRUE(observations.back().sourcePluginPath == rack->identity().path);
+    editor.reset();
 }
 
 }  // namespace riffra

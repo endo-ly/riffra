@@ -1,6 +1,9 @@
 {
   "requestId": 1,
   "command": {
-    "type": "closeRig"
+    "lane": "projection",
+    "payload": {
+      "type": "closeRig"
+    }
   }
 }

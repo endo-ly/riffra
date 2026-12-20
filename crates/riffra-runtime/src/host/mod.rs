@@ -2,9 +2,11 @@ mod audio;
 mod audition;
 mod control;
 mod lifecycle;
+pub(crate) mod observations;
 mod persistence;
 mod plugin_scan;
 mod project;
+pub(crate) mod projection;
 mod rig;
 mod score_watch;
 mod state;
@@ -155,6 +157,7 @@ impl DawHost {
     pub fn recording_active(&self) -> bool {
         self.state
             .audio
+            .query()
             .status()
             .map(|status| status.recording.active || status.recording.processing)
             .unwrap_or(false)

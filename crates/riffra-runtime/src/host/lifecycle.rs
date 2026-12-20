@@ -73,7 +73,7 @@ impl AudioStartupGuard {
 impl Drop for AudioStartupGuard {
     fn drop(&mut self) {
         if self.armed {
-            self.audio.force_shutdown();
+            self.audio.lifecycle().force_shutdown();
         }
     }
 }
@@ -145,7 +145,9 @@ impl DawHost {
                 if let (Some(started), Some(completed)) =
                     (status.started_at_ms, status.completed_at_ms)
                 {
-                    projection_audio.record_projection_duration(completed.saturating_sub(started));
+                    projection_audio
+                        .lifecycle()
+                        .record_projection_duration(completed.saturating_sub(started));
                 }
                 runtime_events.emit(HostEvent::RuntimeProjectionStatus(status));
             }),
@@ -183,16 +185,17 @@ impl DawHost {
             shutdown_requested: AtomicBool::new(false),
             plugin_persistence_commands: Mutex::new(None),
             rig: Mutex::new(super::rig::RigHost::new(&config.data_root)),
+            plugin_observations: Arc::new(super::observations::PluginObservations::default()),
             audition: Mutex::new(None),
             audition_epoch: std::sync::atomic::AtomicU64::new(0),
             audition_rebuild: std::sync::atomic::AtomicU64::new(0),
         });
-        if let Err(error) = audio.set_restart_preferences(preferences) {
+        if let Err(error) = audio.lifecycle().set_restart_preferences(preferences) {
             return Err(HostError::State(error.to_string()));
         }
         let host_for_restart = Arc::downgrade(&state);
         if let Err(error) =
-            audio.set_runtime_restart_handler(Arc::new(move |runtime_audio, generation| {
+            audio.lifecycle().set_runtime_restart_handler(Arc::new(move |runtime_audio, generation| {
                 let Some(host) = host_for_restart.upgrade() else {
                     return;
                 };
@@ -200,7 +203,7 @@ impl DawHost {
                     tracing::warn!(generation, error = %error, "audio runtime graph restoration failed after sidecar restart");
                     return;
                 }
-                if let Err(error) = runtime_audio.set_engine_transition_mute(false) {
+                if let Err(error) = runtime_audio.lifecycle().set_engine_transition_mute(false) {
                     tracing::warn!(generation, error = %error, "audio engine transition could not be completed after sidecar restart");
                 }
             }))
@@ -253,7 +256,7 @@ impl DawHost {
     /// Performs the explicit shutdown sequence for the Host.
     pub fn shutdown(&self) {
         self.state.lifecycle.request_shutdown();
-        self.state.audio.cancel_waits_for_shutdown();
+        self.state.audio.lifecycle().cancel_waits_for_shutdown();
         self.state.jobs.cancel_all();
         let mut completed = true;
         if let Ok(mut watch) = self.score_watch.lock()
@@ -265,20 +268,22 @@ impl DawHost {
             completed = false;
             tracing::warn!("Host shutdown continued while an accepted operation was still running");
         }
-        if !self.state.safe_mode && self.state.audio.sidecar_is_ready() {
+        if !self.state.safe_mode && self.state.audio.lifecycle().sidecar_is_ready() {
             if let Err(error) = self
                 .state
                 .audio
+                .lifecycle()
                 .stop_timeline_before_shutdown()
                 .and_then(|()| {
                     self.state
                         .audio
+                        .lifecycle()
                         .close_editor_before_shutdown(std::time::Duration::from_secs(30))
                 })
             {
                 tracing::warn!(%error, "plugin editor state could not be captured before shutdown");
             }
-            if let Err(error) = self.state.audio.close_rig_before_shutdown() {
+            if let Err(error) = self.state.audio.lifecycle().close_rig_before_shutdown() {
                 tracing::warn!(%error, "rig state could not be captured before shutdown");
             }
         }
@@ -287,7 +292,7 @@ impl DawHost {
         {
             persistence.shutdown(false);
         }
-        self.state.audio.force_shutdown();
+        self.state.audio.lifecycle().force_shutdown();
         self.state.event_hub.close();
         let jobs = self.state.jobs.clone();
         completed &= run_bounded("background-jobs", move || jobs.cancel_all_and_wait());
@@ -402,7 +407,7 @@ fn queue_runtime_startup(
             if let Err(error) = &initialized {
                 tracing::warn!(error, "shared runtime startup did not complete");
             }
-            audio.emit_status();
+            audio.lifecycle().emit_status();
             state
                 .events
                 .emit(HostEvent::RuntimeStartupFinished(RuntimeStartupFinished {
@@ -576,6 +581,7 @@ mod tests {
             waiting_host
                 .state
                 .audio
+                .lifecycle()
                 .wait_for_next_generation(u64::MAX, std::time::Duration::from_secs(45))
         });
         waiting_rx.recv().unwrap();

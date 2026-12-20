@@ -94,7 +94,9 @@ struct GraphMixdown final {
 struct GraphPluginState final {
     std::optional<juce::String> stateFilePath{};
     std::vector<float> parameterValues{};
+    std::optional<std::uint32_t> programIndex{};
     bool bypassed{};
+    std::optional<std::uint64_t> acknowledgedEditToken{};
 };
 
 enum class ReverbMode { plate, ambient };

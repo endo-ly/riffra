@@ -1149,6 +1149,7 @@ const voidMethodNames = new Set<keyof NativeApi>([
   'previewSendLevel',
   'previewSidechainSendLevel',
   'previewChannelMix',
+  'previewDeviceParameter',
   'previewNativeEffectParams',
   'openPluginEditor',
   'playTimeline',

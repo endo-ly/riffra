@@ -32,8 +32,7 @@ public:
 
     void writeEnvelope(const juce::var& envelope);
     void writeEvent(const SidecarEventSpec& event);
-    void writeClosingPluginState(const PluginStateChangedSpec& event);
-    void writeClosingRigPluginState(const RigPluginStateChangedSpec& event);
+    void writePluginStateObserved(const PluginStateObservedSpec& event);
 
 private:
     class Impl;

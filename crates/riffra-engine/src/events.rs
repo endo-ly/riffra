@@ -1,6 +1,6 @@
 use crate::model::{
-    AudioMeterFrame, PluginParameterChanged, PluginStateChanged, RecordingFinalized,
-    RigPluginStateChanged, RuntimeRestarted, RuntimeStartupFinished, TransportStatus,
+    AudioMeterFrame, PluginStateChanged, PluginStateObserved, RecordingFinalized, RuntimeRestarted,
+    RuntimeStartupFinished, TransportStatus,
 };
 use riffra_api::output::{
     AudioStatus, AuditionStatus, ProjectActivationResult, ProjectState, RigState,
@@ -35,20 +35,12 @@ pub enum HostEvent {
     RecordingFinalized(RecordingFinalized),
     /// A native runtime generation was replaced.
     RuntimeRestarted(RuntimeRestarted),
-    /// Plugin state captured from an open native plugin editor.
-    PluginStateChanged(PluginStateChanged),
-    /// Final editor snapshot awaiting persistence.
-    PluginStateFinal(PluginStateChanged),
-    /// Final editor snapshot persisted by the Host.
+    /// Plugin state captured from a native editor or program change.
+    PluginStateObserved(PluginStateObserved),
+    /// Plugin state persisted by the Host.
     PluginStateSaved(PluginStateChanged),
-    /// One parameter changed in an open native plugin editor.
-    PluginParameterChanged(PluginParameterChanged),
     /// The Host-owned rig list or its playing rig changed.
     RigStateChanged(RigState),
-    /// Plugin state captured from a rig's native editor.
-    RigPluginStateChanged(RigPluginStateChanged),
-    /// Final editor snapshot of a rig awaiting persistence.
-    RigPluginStateFinal(RigPluginStateChanged),
 }
 
 /// Boundary for turning Host events into a shell-specific event system.

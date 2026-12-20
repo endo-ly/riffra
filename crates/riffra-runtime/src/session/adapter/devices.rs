@@ -4,10 +4,15 @@ use super::*;
 use riffra_core::application::{CreatedEntityIds, CreatedEntityKind};
 use riffra_core::{DeviceId, TrackId};
 
-/// Rejects operations that need a resident plugin instance for a device that
-/// is bypassed. Bypassed devices hold no instance in the audio engine.
+/// Rejects plugin operations for a bypassed instrument, which holds no
+/// runtime instance.
 pub(crate) const BYPASSED_DEVICE_MESSAGE: &str =
-    "the device is bypassed, so no plugin instance is loaded; unbypass the device first";
+    "the instrument is bypassed, so no plugin instance is loaded; unbypass the instrument first";
+
+enum ParameterInput {
+    Normalized(f32),
+    Display(String),
+}
 
 fn plugin_device_role(
     session: &riffra_core::CreativeSession,
@@ -290,62 +295,10 @@ pub fn set_device_bypassed(
     device_id: &DeviceId,
     bypassed: bool,
 ) -> Result<riffra_api::output::ArrangementMutationResult, AdapterError> {
-    let session = current_session(context)?;
-    let previous = session
-        .arrangement
-        .device(owner, device_id)
-        .map_err(|error| AdapterError::command(error.to_string()))?
-        .bypassed();
-    let internal =
-        crate::dispatcher::internal_effect_device(&session.arrangement, owner, device_id)
-            .map_err(AdapterError::command)?
-            .is_some();
-    // Turning bypass on silences the resident instance immediately through
-    // the live command; the projection then drops the device and releases its
-    // instance. Turning bypass off wakes the device through the projection
-    // alone, because a bypassed device holds no instance to unmute. A native
-    // effect stays in the graph while bypassed and crossfades inside the
-    // sidecar chain from the projection, so it needs no live command.
-    let native_applied = !internal && bypassed && !previous;
-    if native_applied {
-        context
-            .audio
-            .set_device_bypassed(owner, device_id, bypassed)?;
-    }
-    let committed = context.commit(|mut app| app.set_device_bypassed(owner, device_id, bypassed));
-    match committed {
-        Ok((mutation, _)) => Ok(mutation),
-        Err(error) => {
-            if native_applied {
-                let _ = context
-                    .audio
-                    .set_device_bypassed(owner, device_id, previous);
-            }
-            Err(error)
-        }
-    }
-}
-
-/// Waits for the runtime projection matching the context snapshot before
-/// touching a device on the native timeline, so the device read and write
-/// cannot observe a graph that is being replaced. The wait runs without
-/// holding a canonical lock, and states outside the projection lifecycle
-/// (Safe Mode, a runtime that never projected this key) fall straight through.
-fn wait_for_device_projection<D: RuntimeDriver>(
-    context: &SessionContext<'_, D>,
-) -> Result<(), AdapterError> {
-    let key = riffra_core::ProjectionKey {
-        sequence: context.snapshot.sequence,
-        session_revision: context.snapshot.session.arrangement.revision,
-    };
-    match context
-        .runtime
-        .wait_for_native_projection(key)
-        .map_err(|error| AdapterError::CommandFailed(error.to_string()))?
-    {
-        riffra_engine::runtime::ProjectionWait::Ready
-        | riffra_engine::runtime::ProjectionWait::Missing => Ok(()),
-    }
+    let (mutation, _) = context.commit_and_wait_projection(|mut app| {
+        app.set_device_bypassed(owner, device_id, bypassed)
+    })?;
+    Ok(mutation)
 }
 
 pub fn set_device_parameter(
@@ -360,10 +313,13 @@ pub fn set_device_parameter(
     if nearest && display.is_none() {
         return Err("nearest requires numeric display text".into());
     }
-    if value.is_some() == display.is_some() || value.is_some_and(|value| !value.is_finite()) {
-        return Err("select exactly one finite value or display text".into());
-    }
-    let value = value.map(|value| value.clamp(0.0, 1.0));
+    let input = match (value, display) {
+        (Some(value), None) if value.is_finite() => {
+            ParameterInput::Normalized(value.clamp(0.0, 1.0))
+        }
+        (None, Some(display)) => ParameterInput::Display(display),
+        _ => return Err("select exactly one finite value or display text".into()),
+    };
     let internal = crate::dispatcher::internal_effect_device(
         &context.snapshot.session.arrangement,
         owner,
@@ -378,8 +334,7 @@ pub fn set_device_parameter(
             device_id,
             &effect,
             parameter_index,
-            value,
-            display,
+            input,
         );
     }
     {
@@ -398,68 +353,48 @@ pub fn set_device_parameter(
                 "built-in instruments do not expose parameters",
             ));
         }
-        if device.bypassed() {
+        if matches!(device, riffra_core::DeviceRef::Instrument(_)) && device.bypassed() {
             return Err(AdapterError::command(BYPASSED_DEVICE_MESSAGE));
         }
     }
-    // The device write only commits after the native graph accepted the
-    // parameter, so verify-then-commit order keeps canonical and native alive
-    // without a post-commit reconciliation against an already mutated state.
-    // The projection wait can block for a long time, so it runs without
-    // holding the canonical write lock; holding it across the wait would
-    // stall every other canonical writer. Afterwards the lock is taken back
-    // and kept through the commit, so the native change, its recorded state,
-    // and the canonical commit cannot interleave with another device writer.
-    context.release_writer();
-    wait_for_device_projection(context)?;
-    context.reacquire_writer()?;
-    let previous = context.audio.get_plugin_state(owner, device_id)?;
-    let before = context.audio.list_device_parameters(owner, device_id)?;
-    if usize::try_from(parameter_index).is_ok_and(|index| index >= previous.parameter_values.len())
-    {
-        return Err(AdapterError::command("device parameter index is invalid"));
-    }
-    let committed: Result<_, AdapterError> = (|| {
-        context.audio.set_device_parameter(
-            owner,
-            device_id,
-            parameter_index,
-            value,
-            display,
-            nearest,
-        )?;
-        let state = context.audio.get_plugin_state(owner, device_id)?;
-        context.commit(|mut app| {
-            app.persist_plugin_state(
+    context.release_writer_and_wait_current()?;
+    let before = context
+        .audio
+        .query()
+        .list_device_parameters(owner, device_id)?;
+    let parameter = before
+        .iter()
+        .find(|parameter| parameter.index == parameter_index)
+        .ok_or_else(|| AdapterError::command("device parameter index is invalid"))?;
+    let resolved_value = match input {
+        ParameterInput::Normalized(value) => value,
+        ParameterInput::Display(display) => {
+            let parameter_id = parameter.parameter_id.as_deref().ok_or_else(|| {
+                AdapterError::command("plugin parameter does not expose a stable parameter ID")
+            })?;
+            let value = context.audio.query().device_parameter_value_for_text(
                 owner,
                 device_id,
-                state.parameter_values,
-                state.state_data,
-                state.bypassed,
-            )
-        })
-    })();
-    match committed {
-        Ok((mutation, _)) => {
-            let after = context.audio.list_device_parameters(owner, device_id)?;
-            let (parameter, changed_parameters) =
-                parameter_changes(&before, after, parameter_index)?;
-            Ok(riffra_api::output::DeviceParameterMutationResult {
-                mutation,
-                parameter: Box::new(parameter),
-                changed_parameters,
-            })
+                parameter_id,
+                &display,
+                nearest,
+            )?;
+            (value as f32).clamp(0.0, 1.0)
         }
-        Err(error) => {
-            if let Err(rollback_error) = context.audio.set_plugin_state(owner, device_id, previous)
-            {
-                return Err(AdapterError::runtime(format!(
-                    "{error}; plugin parameter rollback failed: {rollback_error}"
-                )));
-            }
-            Err(error)
-        }
-    }
+    };
+    let (mutation, _) = context.commit_and_wait_projection(|mut app| {
+        app.set_device_parameter(owner, device_id, parameter_index as usize, resolved_value)
+    })?;
+    let after = context
+        .audio
+        .query()
+        .list_device_parameters(owner, device_id)?;
+    let (parameter, changed_parameters) = parameter_changes(&before, after, parameter_index)?;
+    Ok(riffra_api::output::DeviceParameterMutationResult {
+        mutation,
+        parameter: Box::new(parameter),
+        changed_parameters,
+    })
 }
 
 fn set_internal_device_parameter(
@@ -468,12 +403,11 @@ fn set_internal_device_parameter(
     device_id: &DeviceId,
     effect: &riffra_core::InternalEffect,
     parameter_index: u32,
-    value: Option<f32>,
-    display: Option<String>,
+    input: ParameterInput,
 ) -> Result<riffra_api::output::DeviceParameterMutationResult, AdapterError> {
-    let value = match (value, display) {
-        (Some(value), None) => value,
-        _ => {
+    let value = match input {
+        ParameterInput::Normalized(value) => value,
+        ParameterInput::Display(_) => {
             return Err(AdapterError::command(
                 "native effect parameters are set by normalized value or effect.native.set",
             ));
@@ -552,7 +486,7 @@ pub fn open_plugin_editor(
     if device.plugin().is_none() {
         return Err("built-in instruments do not provide a plugin editor".into());
     }
-    if device.bypassed() {
+    if matches!(device, riffra_core::DeviceRef::Instrument(_)) && device.bypassed() {
         return Err(AdapterError::command(BYPASSED_DEVICE_MESSAGE));
     }
     drop(session);
@@ -562,6 +496,7 @@ pub fn open_plugin_editor(
         .map_err(|error| AdapterError::runtime(error.to_string()))?;
     context
         .audio
+        .ephemeral()
         .open_plugin_editor(&project_id, owner, device_id, window_anchor)?;
     Ok(())
 }
@@ -816,6 +751,7 @@ mod tests {
             source: crate::test_support::commit_source(),
             audio,
             runtime,
+            plugin_observations: Arc::new(crate::host::observations::PluginObservations::default()),
             storage,
             data_root: root,
             library_db: riffra_host::LibraryDb::open(root).unwrap(),
@@ -1049,17 +985,18 @@ mod tests {
             .unwrap(),
         );
         let core = project(&root, session);
+        let owner = riffra_core::EffectOwner::Track {
+            id: "track:guitar".try_into().unwrap(),
+        };
+        let amp: riffra_core::DeviceId = "device:amp".try_into().unwrap();
         let saved = core
             .write(crate::test_support::commit_source())
             .commit(|mut app| {
-                app.persist_plugin_state(
-                    &riffra_core::EffectOwner::Track {
-                        id: "track:guitar".try_into().unwrap(),
-                    },
-                    &"device:amp".try_into().unwrap(),
+                app.replace_plugin_state(
+                    &owner,
+                    &amp,
                     vec![0.25, 0.75],
                     Some("opaque-state".into()),
-                    true,
                 )
             })
             .unwrap()
@@ -1071,6 +1008,10 @@ mod tests {
                 .parameter_values,
             [0.25, 0.75]
         );
+        let _ = core
+            .write(crate::test_support::commit_source())
+            .commit(|mut app| app.set_device_bypassed(&owner, &amp, true))
+            .unwrap();
         for (owner, id) in [
             (
                 riffra_core::EffectOwner::Bus {
@@ -1080,17 +1021,21 @@ mod tests {
             ),
             (riffra_core::EffectOwner::Master, "device:master"),
         ] {
+            let device: riffra_core::DeviceId = id.try_into().unwrap();
             let _ = core
                 .write(crate::test_support::commit_source())
                 .commit(|mut app| {
-                    app.persist_plugin_state(
+                    app.replace_plugin_state(
                         &owner,
-                        &id.try_into().unwrap(),
+                        &device,
                         vec![0.25, 0.75],
                         Some("opaque-state".into()),
-                        true,
                     )
                 })
+                .unwrap();
+            let _ = core
+                .write(crate::test_support::commit_source())
+                .commit(|mut app| app.set_device_bypassed(&owner, &device, true))
                 .unwrap();
         }
         let restored = core
@@ -1114,7 +1059,7 @@ mod tests {
     }
 
     #[test]
-    fn bypass_on_pre_mutes_the_live_device_and_bypass_off_skips_the_live_command() {
+    fn bypass_toggles_canonical_state_without_a_live_command() {
         // Arrange
         let root = std::env::temp_dir().join(format!(
             "riffra-device-bypass-adapter-{}",
@@ -1132,8 +1077,8 @@ mod tests {
         device.bypassed = true;
         track.effects.push(device);
         session.arrangement.tracks.push(track);
-        // The offline supervisor has no live sidecar, so any live command
-        // fails; only commands that skip the live path can succeed.
+        // The offline supervisor has no live sidecar, so bypass changes travel
+        // only through canonical projection.
         let audio = riffra_engine::AudioSupervisor::offline("test");
         let runtime = riffra_engine::RuntimeReconciler::with_status_listener(
             Arc::new(audio.clone()),
@@ -1157,18 +1102,17 @@ mod tests {
         assert!(!mutation.canonical.session.arrangement.tracks[0].effects[0].bypassed);
         drop(context);
 
-        // Turning bypass on keeps the live pre-mute, which the offline
-        // supervisor cannot deliver; the canonical state stays untouched.
+        // Act / Assert: bypassing again commits without any live command.
         let mut context = candidate_context(&root, &runtime, &audio, &core);
-        let error = set_device_bypassed(
+        let mutation = set_device_bypassed(
             &mut context,
             &owner,
             &"device:amp".try_into().unwrap(),
             true,
         )
-        .unwrap_err();
-        assert!(matches!(error, AdapterError::Native(_)));
-        assert!(!core.read().canonical.clone().session.arrangement.tracks[0].effects[0].bypassed);
+        .unwrap();
+        assert!(mutation.canonical.session.arrangement.tracks[0].effects[0].bypassed);
+        assert!(core.read().canonical.session.arrangement.tracks[0].effects[0].bypassed);
         drop(context);
         let _ = std::fs::remove_dir_all(root);
     }

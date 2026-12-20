@@ -498,6 +498,7 @@ describe('DevicesPanel', () => {
       api.listDeviceParameters = parameterReads;
       if (currentEffect.source.type !== 'vst3') throw new Error('expected a VST3 effect');
       const currentSource = currentEffect.source;
+      api.previewDeviceParameter = vi.fn().mockResolvedValue(undefined);
       api.setDeviceParameter = vi.fn(async (_trackId, _deviceId, index, value) => {
         currentParameters[index] = {
           ...currentParameters[index],
@@ -548,6 +549,9 @@ describe('DevicesPanel', () => {
       );
       expect(api.formatDeviceParameterValue).toHaveBeenCalledWith(owner, effect.id, 0, 0.75);
       fireEvent.change(slider, { target: { value: '0.7' } });
+      await waitFor(() =>
+        expect(api.previewDeviceParameter).toHaveBeenLastCalledWith(owner, effect.id, 0, 0.7),
+      );
       expect(api.setDeviceParameter).not.toHaveBeenCalled();
       fireEvent.pointerUp(slider);
       fireEvent.blur(slider);

@@ -6,7 +6,6 @@
 #include <new>
 
 #include "FaultInjection.h"
-#include "PluginRack.h"
 
 namespace riffra {
 
@@ -34,18 +33,17 @@ public:
     explicit ProcessorListener(PluginEditorHost& target) : host(target) {}
 
     void audioProcessorParameterChanged(juce::AudioProcessor*, const int parameterIndex,
-                                        const float newValue) override {
-        if (!host.rack.hostEditInProgress.load(std::memory_order_acquire) &&
-            !host.rack.isAutomationActive())
-            host.queueParameterChange(parameterIndex, newValue);
+                                        const float) override {
+        if (host.rack.isAutomationActive() || host.rack.isHostEditInProgress()) return;
+        if (host.rack.consumeHostAppliedParameter(parameterIndex)) return;
+        host.scheduleObservation();
     }
 
     void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails& details) override {
-        if (host.rack.isAutomationActive() ||
-            host.rack.hostEditInProgress.load(std::memory_order_acquire) ||
+        if (host.rack.isAutomationActive() || host.rack.isHostEditInProgress() ||
             (!details.nonParameterStateChanged && !details.programChanged))
             return;
-        host.markOpaqueStateDirty();
+        host.scheduleObservation();
     }
 
 private:
@@ -91,20 +89,15 @@ private:
     PluginEditorHost& host;
 };
 
-PluginEditorHost::PluginEditorHost(std::shared_ptr<PluginRack> pluginRack,
-                                   StateCallback stateCallback,
-                                   ClosingStateCallback closingStateCallback,
-                                   ParameterCallback parameterCallback,
+PluginEditorHost::PluginEditorHost(std::shared_ptr<LivePluginRack> pluginRack,
+                                   ObservationCallback observationCallback,
                                    ClosedCallback closedCallback)
     : rackOwner(std::move(pluginRack)),
       rack(*rackOwner),
-      onStateChanged(std::move(stateCallback)),
-      onClosingState(std::move(closingStateCallback)),
-      onParameterChanged(std::move(parameterCallback)),
+      onObservation(std::move(observationCallback)),
       onClosed(std::move(closedCallback)),
       listener(std::make_unique<ProcessorListener>(*this)) {
     closingCompleted.signal();
-    resizeParameterQueue();
 }
 
 PluginEditorHost::~PluginEditorHost() {
@@ -117,9 +110,6 @@ PluginEditorHost::~PluginEditorHost() {
         (void)closeOnMessageThread();
         return;
     }
-    // The owner must close the editor before releasing the last shared_ptr.
-    // Deferring a raw `this` capture from a destructor would allow a late
-    // Message Thread callback to access freed state.
     if (window != nullptr) std::_Exit(125);
 }
 
@@ -145,9 +135,6 @@ bool PluginEditorHost::close() {
             },
             ignored) ||
         !closed->load(std::memory_order_acquire)) {
-        // A plugin editor is third-party code. Once its Message Thread
-        // boundary stops responding, destroying it from another thread is
-        // unsafe; the sidecar is the recovery boundary.
         std::_Exit(125);
     }
     return true;
@@ -212,7 +199,7 @@ void PluginEditorHost::openOnMessageThread(
     }
 
     FaultInjection::before(FaultStage::editorOpen);
-    std::unique_ptr<juce::AudioProcessorEditor> editor(rack.createEditor(error));
+    std::unique_ptr<juce::AudioProcessorEditor> editor(rack.createEditorIfNeeded(error));
     if (editor == nullptr) {
         if (error.isEmpty()) error = "The loaded VST3 does not provide an editor.";
         return;
@@ -233,94 +220,60 @@ void PluginEditorHost::openOnMessageThread(
 bool PluginEditorHost::closeOnMessageThread() {
     jassert(juce::MessageManager::getInstance()->isThisTheMessageThread());
     if (window == nullptr) return true;
+    observationDirty.store(false, std::memory_order_release);
     stateTimer.stop();
     if (listener != nullptr) rack.removeProcessorListener(*listener);
-    drainParameterChanges();
     try {
         FaultInjection::before(FaultStage::destroy);
     } catch (...) {
         return false;
     }
     window.reset();
-    if (onClosingState && rack.isAutomationActive()) {
+    if (onObservation && rack.isAutomationActive()) {
         closingSucceeded.store(false, std::memory_order_release);
         closingCompleted.reset();
         pendingClosingState = true;
         deferredOwner = shared_from_this();
         stateTimer.start();
     } else {
-        publishClosingState();
+        publishClosingObservation();
     }
     return true;
 }
 
-void PluginEditorHost::publishClosingState() {
-    opaqueStateDirty.store(false, std::memory_order_release);
-    if (!onClosingState || rack.isAutomationActive()) return;
-    // Plugins may commit edits while their editor is destroyed and may change their state without
-    // notifying the host, so the closing state is captured from the plugin itself.
-    rack.staticStateDirty.store(true, std::memory_order_release);
-    juce::String error;
-    const auto state = rack.persistedState(error);
-    onClosingState(state, error);
-    closingSucceeded.store(state.has_value(), std::memory_order_release);
-    closingCompleted.signal();
+void PluginEditorHost::scheduleObservation() {
+    rack.markStateDirty();
+    lastObservationChangeMs.store(juce::Time::getMillisecondCounter(), std::memory_order_release);
+    observationDirty.store(true, std::memory_order_release);
 }
 
-void PluginEditorHost::queueParameterChange(const int index, const float value) noexcept {
-    if (index < 0 || static_cast<std::size_t>(index) >= parameterCapacity ||
-        parameterValues == nullptr || parameterDirty == nullptr)
+PluginStateObservation PluginEditorHost::captureObservation(const bool isFinal) {
+    if (isFinal) rack.markStateDirty();
+    PluginStateObservation observation;
+    observation.editToken = rack.nextEditToken();
+    observation.state = rack.captureState(observation.error);
+    observation.isFinal = isFinal;
+    if (isFinal) observation.sourcePluginPath = rack.identity().path;
+    return observation;
+}
+
+void PluginEditorHost::publishObservation() {
+    if (!onObservation || rack.isAutomationActive()) return;
+    onObservation(captureObservation(false));
+}
+
+void PluginEditorHost::publishClosingObservation() {
+    if (!onObservation) {
+        closingSucceeded.store(true, std::memory_order_release);
+        closingCompleted.signal();
         return;
-    if (rack.isAutomationActive()) return;
-    rack.staticStateDirty.store(true, std::memory_order_release);
-    const auto offset = static_cast<std::size_t>(index);
-    parameterValues[offset].store(juce::jlimit(0.0f, 1.0f, value), std::memory_order_release);
-    parameterDirty[offset].store(true, std::memory_order_release);
-}
-
-void PluginEditorHost::markOpaqueStateDirty() noexcept {
-    if (rack.isAutomationActive()) return;
-    rack.staticStateDirty.store(true, std::memory_order_release);
-    lastOpaqueStateChangeMs.store(juce::Time::getMillisecondCounter(), std::memory_order_release);
-    opaqueStateDirty.store(true, std::memory_order_release);
-}
-
-void PluginEditorHost::drainParameterChanges() {
-    if (window != nullptr && window->getContentComponent() != nullptr)
-        window->getContentComponent()->setEnabled(!rack.isAutomationActive());
-    if (rack.isAutomationActive()) return;
-    if (!onParameterChanged) return;
-    for (std::size_t index = 0; index < parameterCapacity; ++index) {
-        if (!parameterDirty[index].exchange(false, std::memory_order_acq_rel)) continue;
-        onParameterChanged(static_cast<int>(index),
-                           parameterValues[index].load(std::memory_order_acquire));
     }
-}
-
-void PluginEditorHost::resizeParameterQueue() noexcept {
-    const auto count = rack.parameterCount();
-    if (count == parameterCapacity) return;
-    auto values =
-        std::unique_ptr<std::atomic<float>[]>(new (std::nothrow) std::atomic<float>[count]);
-    auto dirty = std::unique_ptr<std::atomic<bool>[]>(new (std::nothrow) std::atomic<bool>[count]);
-    if (count > 0 && (values == nullptr || dirty == nullptr)) return;
-    for (std::size_t index = 0; index < count; ++index) {
-        values[index].store(0.0f, std::memory_order_relaxed);
-        dirty[index].store(false, std::memory_order_relaxed);
-    }
-    parameterValues = std::move(values);
-    parameterDirty = std::move(dirty);
-    parameterCapacity = count;
-}
-
-void PluginEditorHost::publishStateIfDirty() {
     if (rack.isAutomationActive()) return;
-    if (!onStateChanged || !opaqueStateDirty.load(std::memory_order_acquire)) return;
-    const auto now = juce::Time::getMillisecondCounter();
-    const auto changedAt = lastOpaqueStateChangeMs.load(std::memory_order_acquire);
-    if (static_cast<std::uint32_t>(now - changedAt) < 400) return;
-    opaqueStateDirty.store(false, std::memory_order_release);
-    onStateChanged();
+    auto observation = captureObservation(true);
+    const auto succeeded = observation.state.has_value();
+    onObservation(std::move(observation));
+    closingSucceeded.store(succeeded, std::memory_order_release);
+    closingCompleted.signal();
 }
 
 }  // namespace riffra

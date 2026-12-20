@@ -1,39 +1,48 @@
 #include "Vst3InstrumentRuntime.h"
 
 #include <cmath>
+#include <optional>
 #include <utility>
+
+#include "plugins/BuildingPluginRack.h"
+#include "plugins/PluginRackHelpers.h"
 
 namespace riffra {
 
-Vst3InstrumentRuntime::Vst3InstrumentRuntime(std::unique_ptr<PluginRack> rack) noexcept
+Vst3InstrumentRuntime::Vst3InstrumentRuntime(std::shared_ptr<LivePluginRack> rack) noexcept
     : rack(std::move(rack)) {}
 
 std::unique_ptr<Vst3InstrumentRuntime> Vst3InstrumentRuntime::create(
     const juce::String& path, const juce::String& deviceId, const double sampleRate,
     const int blockSize, const PluginProcessingMode mode, const juce::String& pluginIdentifier,
     const PluginStateSpec& persistedState, juce::String& error, const PluginLoadObserver& observer,
-    const PluginStepDispatch& pluginSteps, const CancellationToken* cancellation) {
+    const PluginStepDispatch& pluginSteps, const CancellationToken* cancellation,
+    const std::optional<ReplacedPluginRack>& replaced) {
     std::unique_ptr<Vst3InstrumentRuntime> runtime;
     juce::String failure;
     auto stepCancelled = false;
     runPluginStep(pluginSteps, [&] {
-        auto rack = std::make_unique<PluginRack>();
-        if (const auto loadError = rack->load(path, deviceId, sampleRate, blockSize, mode, false,
-                                              pluginIdentifier, observer)) {
-            failure = loadError->scope + ": " + loadError->message;
-            return;
-        }
+        PluginLoadRequest request;
+        request.path = path;
+        request.deviceId = deviceId;
+        request.pluginIdentifier = pluginIdentifier;
+        request.mode = mode;
+        request.sidechainInput = false;
+        request.observer = observer;
+        auto building = BuildingPluginRack::load(request, sampleRate, blockSize, failure);
+        if (!building.has_value()) return;
         if (cancellation != nullptr && cancellation->cancelled()) {
             stepCancelled = true;
             return;
         }
-        if (!rack->isInstrument()) {
+        if (!(*building).isInstrument()) {
             failure = "The selected VST3 is not an instrument.";
             return;
         }
-        if (!rack->applyPersistedState(persistedState, failure, observer)) return;
+        if (!applyBuildingPluginState(*building, persistedState, replaced, failure)) return;
+        auto shared = std::move(*building).publish();
         runtime =
-            std::unique_ptr<Vst3InstrumentRuntime>(new Vst3InstrumentRuntime(std::move(rack)));
+            std::unique_ptr<Vst3InstrumentRuntime>(new Vst3InstrumentRuntime(std::move(shared)));
     });
     if (stepCancelled)
         error = kLoadCancelledMessage;
@@ -54,7 +63,7 @@ void Vst3InstrumentRuntime::warmUp(const double sampleRate, const int blockSize)
 }
 
 std::unique_ptr<Vst3InstrumentRuntime> Vst3InstrumentRuntime::fromRack(
-    std::unique_ptr<PluginRack> rack) noexcept {
+    std::shared_ptr<LivePluginRack> rack) noexcept {
     return rack == nullptr
                ? nullptr
                : std::unique_ptr<Vst3InstrumentRuntime>(new Vst3InstrumentRuntime(std::move(rack)));
@@ -114,8 +123,8 @@ void Vst3InstrumentRuntime::setBypassed(const bool shouldBypass) noexcept {
     if (rack != nullptr) rack->setBypassed(shouldBypass);
 }
 
-PluginRack* Vst3InstrumentRuntime::vst3Rack() noexcept { return rack.get(); }
+LivePluginRack* Vst3InstrumentRuntime::vst3Rack() noexcept { return rack.get(); }
 
-const PluginRack* Vst3InstrumentRuntime::vst3Rack() const noexcept { return rack.get(); }
+const LivePluginRack* Vst3InstrumentRuntime::vst3Rack() const noexcept { return rack.get(); }
 
 }  // namespace riffra

@@ -10,7 +10,9 @@
 #include <utility>
 #include <vector>
 
-#include "plugins/PluginRack.h"
+#include "plugins/BuildingPluginRack.h"
+#include "plugins/LivePluginRack.h"
+#include "plugins/PluginRackHelpers.h"
 
 namespace riffra {
 
@@ -22,6 +24,8 @@ struct ProcessorTrace final {
     int processBlockCount = 0;
     int resetCount = 0;
     int currentProgram = 0;
+    int programLatencySamples = 0;
+    int stateLatencySamples = 0;
     int stateCaptureCount = 0;
     int opaqueState = 0;
     std::function<void()> onProcess;
@@ -82,6 +86,7 @@ public:
     void setCurrentProgram(const int index) override {
         if (trace.failProgramChange) throw std::runtime_error("test program change failure");
         trace.currentProgram = index;
+        if (trace.programLatencySamples > 0) setLatencySamples(trace.programLatencySamples);
     }
     const juce::String getProgramName(const int index) override {
         return "Program " + juce::String(index);
@@ -91,7 +96,9 @@ public:
         ++trace.stateCaptureCount;
         if (trace.opaqueState != 0) state.append(&trace.opaqueState, sizeof(trace.opaqueState));
     }
-    void setStateInformation(const void*, int) override {}
+    void setStateInformation(const void*, int) override {
+        if (trace.stateLatencySamples > 0) setLatencySamples(trace.stateLatencySamples);
+    }
 
 private:
     ProcessorTrace& trace;
@@ -337,38 +344,78 @@ private:
 
 class PluginRackTestPeer final {
 public:
-    static std::optional<float> parameterValueForText(const PluginRack& rack, int index,
+    static std::optional<float> parameterValueForText(const LivePluginRack& rack, int index,
                                                       const juce::String& text, bool nearest,
                                                       juce::String& error) {
-        return rack.parameterValueForText(index, text, error, nearest);
+        return rack.parameterValueForText(index, text, nearest, error);
     }
-    static std::optional<juce::String> parameterDisplayValue(const PluginRack& rack, int index,
+    static std::optional<juce::String> parameterDisplayValue(const LivePluginRack& rack, int index,
                                                              float value, juce::String& error) {
         return rack.parameterDisplayValue(index, value, error);
     }
-    static void addParameterAndPublishCount(PluginRack& rack,
+    static void addParameterAndPublishCount(LivePluginRack& rack,
                                             juce::AudioProcessorParameter* parameter) {
         rack.plugin->addParameter(parameter);
         (void)rack.updateParameterCount();
     }
 
-    static std::unique_ptr<PluginRack> install(std::unique_ptr<juce::AudioProcessor> processor,
-                                               double sampleRate, int blockSize,
-                                               juce::String& error, bool isInstrument = false,
-                                               bool sidechain = false) {
+    static void setParameterNotifyingHost(LivePluginRack& rack, int index, float value) {
+        const auto& parameters = rack.plugin->getParameters();
+        if (index < 0 || index >= parameters.size() || parameters[index] == nullptr) return;
+        parameters[index]->setValueNotifyingHost(value);
+    }
+
+    static void setProcessorLatency(LivePluginRack& rack, int latency) {
+        rack.plugin->setLatencySamples(latency);
+    }
+
+    static std::shared_ptr<LivePluginRack> install(std::unique_ptr<juce::AudioProcessor> processor,
+                                                   double sampleRate, int blockSize,
+                                                   juce::String& error, bool isInstrument = false,
+                                                   bool sidechain = false) {
+        auto rack =
+            makeLive(std::move(processor), sampleRate, blockSize, error, isInstrument, sidechain);
+        if (rack == nullptr) return {};
+        return std::shared_ptr<LivePluginRack>(std::move(rack));
+    }
+
+    static bool applyStateData(BuildingPluginRack& building, const PluginStateData& state,
+                               juce::String& error) {
+        return building.applyStateData(state, std::nullopt, error);
+    }
+
+    static std::optional<BuildingPluginRack> makeBuilding(
+        std::unique_ptr<juce::AudioProcessor> processor, double sampleRate, int blockSize,
+        juce::String& error, bool isInstrument = false, bool sidechain = false) {
+        auto rack =
+            makeLive(std::move(processor), sampleRate, blockSize, error, isInstrument, sidechain);
+        if (rack == nullptr) return std::nullopt;
+        return BuildingPluginRack(std::move(rack));
+    }
+
+    static std::shared_ptr<LivePluginRack> installInstrument(
+        std::unique_ptr<juce::AudioProcessor> processor, double sampleRate, int blockSize,
+        juce::String& error) {
+        return install(std::move(processor), sampleRate, blockSize, error, true);
+    }
+
+private:
+    static std::unique_ptr<LivePluginRack> makeLive(std::unique_ptr<juce::AudioProcessor> processor,
+                                                    double sampleRate, int blockSize,
+                                                    juce::String& error, bool isInstrument,
+                                                    bool sidechain) {
         if (processor == nullptr) {
             error = "Test processor was null.";
             return {};
         }
-        PluginRack::ProcessorLayout layout;
-        if (const auto configurationError =
-                PluginRack::configureProcessor(*processor, sampleRate, blockSize,
-                                               PluginProcessingMode::realtime, sidechain, layout)) {
+        LivePluginRack::ProcessorLayout layout;
+        if (const auto configurationError = LivePluginRack::configureProcessor(
+                *processor, sampleRate, blockSize, PluginProcessingMode::realtime, sidechain,
+                layout)) {
             error = configurationError->message;
             return {};
         }
-
-        auto rack = std::make_unique<PluginRack>();
+        std::unique_ptr<LivePluginRack> rack(new LivePluginRack());
         processor->setPlayHead(&rack->playHead);
         rack->plugin = std::move(processor);
         (void)rack->updateParameterCount();
@@ -397,12 +444,6 @@ public:
         rack->loaded.store(true, std::memory_order_release);
         rack->loadCount.store(1, std::memory_order_release);
         return rack;
-    }
-
-    static std::unique_ptr<PluginRack> installInstrument(
-        std::unique_ptr<juce::AudioProcessor> processor, double sampleRate, int blockSize,
-        juce::String& error) {
-        return install(std::move(processor), sampleRate, blockSize, error, true);
     }
 };
 

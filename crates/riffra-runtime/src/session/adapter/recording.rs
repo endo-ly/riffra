@@ -41,6 +41,7 @@ pub fn start_take_comparison(
     drop(session);
     context
         .audio
+        .ephemeral()
         .start_take_comparison(
             Path::new(&raw.content_location),
             Path::new(&processed.content_location),
@@ -58,6 +59,7 @@ pub fn switch_take_comparison_variant(
 ) -> Result<AudioStatus, AdapterError> {
     context
         .audio
+        .ephemeral()
         .switch_take_comparison_variant(variant)
         .map_err(|error| AdapterError::runtime(error.to_string()))
 }
@@ -65,6 +67,7 @@ pub fn switch_take_comparison_variant(
 pub fn stop_take_comparison(context: &mut SessionContext<'_>) -> Result<AudioStatus, AdapterError> {
     context
         .audio
+        .ephemeral()
         .stop_take_comparison()
         .map_err(|error| AdapterError::runtime(error.to_string()))
 }

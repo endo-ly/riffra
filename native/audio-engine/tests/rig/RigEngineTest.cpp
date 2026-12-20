@@ -84,10 +84,11 @@ TEST(RigEngineTest, ReusesTheChainWhenTheEffectOrderIsUnchanged) {
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
 
-    // Act: the same order carries a new bypass and gain, and a state the store
-    // still held before the editor captured 1.0.
+    // Act: the same order carries a new bypass and gain, and an acknowledged
+    // editor state keeps the prepared instance's parameter values.
     auto stored = effect("effect:2");
     stored.state.parameterValues = {0.0f};
+    stored.state.acknowledgedEditToken = second->nextEditToken();
     ASSERT_TRUE(engine.install(
         projection({effect("effect:1", RIFFRA_TEST_EFFECT_BUNDLE_PATH, true), std::move(stored)},
                    -3.0),
@@ -97,7 +98,7 @@ TEST(RigEngineTest, ReusesTheChainWhenTheEffectOrderIsUnchanged) {
     const auto retained = engine.findRack("effect:2");
     ASSERT_NE(bypassed, nullptr);
     ASSERT_NE(retained, nullptr);
-    const auto state = retained->persistedState(error);
+    const auto state = retained->captureState(error);
     const auto output = mixOnce(engine, 0.25f, 0.0f);
 
     // Assert: the prepared instances keep playing, and the stored state did not
@@ -230,6 +231,31 @@ TEST(RigEngineTest, FadesTheLastBlockToSilenceWhenUninstalledDuringPlayback) {
     EXPECT_FLOAT_EQ(lastAudible[0][kBlockSize - 1], 0.0f);
     EXPECT_FALSE(engine.monitorsInput());
     EXPECT_EQ(engine.findRack("effect:1"), nullptr);
+}
+
+TEST(RigEngineTest, FailedProjectionDoesNotMutateThePreparedRack) {
+    // Arrange
+    RigEngine engine;
+    juce::String error;
+    ASSERT_TRUE(engine.install(projection({effect("effect:1")}), kSampleRate, kBlockSize, error))
+        << error;
+    const auto prepared = engine.findRack("effect:1");
+    ASSERT_NE(prepared, nullptr);
+    const auto valuesBefore = prepared->readParameterValues();
+    ASSERT_FALSE(valuesBefore.empty());
+
+    // Act: the first device reuses the live rack, then the second fails to load.
+    auto changed = effect("effect:1");
+    changed.state.parameterValues = valuesBefore;
+    changed.state.parameterValues.front() = 0.25f;
+    auto broken = projection({std::move(changed), effect("effect:2", "missing.vst3")});
+    const auto installed = engine.install(broken, kSampleRate, kBlockSize, error);
+
+    // Assert
+    EXPECT_FALSE(installed);
+    EXPECT_FALSE(error.isEmpty());
+    EXPECT_EQ(engine.findRack("effect:1"), prepared);
+    EXPECT_EQ(prepared->readParameterValues(), valuesBefore);
 }
 
 }  // namespace riffra

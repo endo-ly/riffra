@@ -72,11 +72,10 @@ struct PreparedTimeline final {
         juce::String instrumentDeviceId;
         std::vector<EffectDeviceSpec> effects;
         std::optional<InstrumentSpec> instrument;
-        // The effect chain adopts the prepared instances of the committed graph
-        // when both topology and persisted state match it. A state change
-        // receives newly prepared plugin instances so state application never
-        // mutates a published graph.
+        /// Whether the prepared chain can update the committed chain's routing in place.
         bool reuseEffects = false;
+        /// Instrument reuse projection applied atomically at commit.
+        std::optional<PendingPluginReuse> pendingInstrumentReuse;
     };
 
     /// Assigned by the registry when the graph is committed.
@@ -123,19 +122,19 @@ struct PreparedTimeline final {
     /// Starts automation read on every plugin bound by a lane. Native effects
     /// publish their own analysis state, so only plugins need the handshake.
     void beginAutomationRead() noexcept {
-        visitAutomationPlugins([](PluginRack& rack) { rack.beginAutomationRead(); });
+        visitAutomationPlugins([](LivePluginRack& rack) { rack.beginAutomationRead(); });
     }
 
     /// Restores every plugin's static parameter values after an automation read.
     void restoreAutomation() noexcept {
-        visitAutomationPlugins([](PluginRack& rack) { rack.restoreAutomation(); });
+        visitAutomationPlugins([](LivePluginRack& rack) { rack.restoreAutomation(); });
     }
 
     /// Runs `visit` with the plugin of every lane the graph binds. Instrument
     /// lanes visit the Track's instrument rack; effect lanes visit their effect.
     template <typename Visit>
     void visitAutomationPlugins(Visit&& visit) noexcept {
-        const auto visitRack = [&visit](PluginRack* rack) {
+        const auto visitRack = [&visit](LivePluginRack* rack) {
             if (rack != nullptr) visit(*rack);
         };
         for (auto& track : tracks) {

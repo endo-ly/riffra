@@ -32,10 +32,6 @@ void AudioCommandDispatcher::handle(const SetLiveMidiTargetCommand& command,
 
 void AudioCommandDispatcher::handle(const SendTrackMidiCommand& command,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(
-            responder,
-            "The Arrangement Graph is still changing; targeted MIDI can be retried shortly."))
-        return;
     juce::String timelineError;
     const auto request =
         context.timelineEngine.enqueueTargetedMidi(command.trackId, command.message, timelineError);
@@ -46,10 +42,6 @@ void AudioCommandDispatcher::handle(const SendTrackMidiCommand& command,
 
 void AudioCommandDispatcher::handle(const PanicTrackMidiCommand& command,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(
-            responder,
-            "The Arrangement Graph is still changing; targeted MIDI can be retried shortly."))
-        return;
     juce::String timelineError;
     const auto request = context.timelineEngine.panicTargetedMidi(command.trackId, timelineError);
     if (rejectUnlessAccepted(responder, request, "targetedMidi", timelineError, "midi.panic"))

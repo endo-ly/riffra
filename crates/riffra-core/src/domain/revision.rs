@@ -35,6 +35,9 @@ pub struct CommitSource {
     pub action: String,
     /// Commits with the same key may be merged into one revision.
     pub coalesce: Option<String>,
+    /// When the current head is this revision, the new revision replaces it
+    /// on the history line instead of appending a second undo step.
+    pub replace_head: Option<RevisionNumber>,
 }
 
 impl CommitSource {
@@ -44,6 +47,7 @@ impl CommitSource {
             origin,
             action: action.into(),
             coalesce: None,
+            replace_head: None,
         }
     }
 }

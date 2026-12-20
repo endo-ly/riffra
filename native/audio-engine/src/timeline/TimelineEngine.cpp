@@ -233,6 +233,13 @@ RealtimeRequest TimelineEngine::commitPreparedSnapshot(juce::String& error) {
             error = "The prepared effect chain does not match the master.";
             return RealtimeRequest::rejected;
         }
+        for (const auto& track : candidate.tracks) {
+            if (!track->pendingInstrumentReuse.has_value()) continue;
+            auto* instrument = track->runtime->instrument();
+            if (instrument != nullptr && instrument->vst3Rack() != nullptr)
+                applyPluginReuse(*instrument->vst3Rack(), *track->pendingInstrumentReuse);
+            track->pendingInstrumentReuse.reset();
+        }
         RealtimeCommand publish;
         publish.kind = RealtimeCommand::Kind::publishGraph;
         publish.graph = &candidate;
@@ -258,28 +265,6 @@ void TimelineEngine::discardPreparedSnapshot() noexcept {
     });
     discarded.reset();
     instrumentCache.trim();
-}
-
-bool TimelineEngine::preparedOwnerReusesRuntimeDevices(const EffectOwnerSpec& deviceOwner) const {
-    return graphRegistry.access([&](const ControlGraphRegistry::State& graphs) {
-        const auto* pending = graphs.pending.get();
-        const auto* committed = graphs.latestCommitted;
-        if (pending == nullptr || committed == nullptr) return false;
-        if (deviceOwner.kind == EffectOwnerKindSpec::master)
-            return pending->mixer.masterEffects->sharesDeviceInstancesWith(
-                *committed->mixer.masterEffects);
-        if (deviceOwner.kind == EffectOwnerKindSpec::bus) {
-            const auto* candidate = pending->mixer.findBus(deviceOwner.id);
-            const auto* current = committed->mixer.findBus(deviceOwner.id);
-            return candidate != nullptr && current != nullptr &&
-                   candidate->effects->sharesDeviceInstancesWith(*current->effects);
-        }
-        const auto* track = pending->findTrack(deviceOwner.id);
-        const auto* current = committed->findTrack(deviceOwner.id);
-        return track != nullptr && current != nullptr &&
-               track->runtime->instrument() == current->runtime->instrument() &&
-               track->runtime->effects().sharesDeviceInstancesWith(current->runtime->effects());
-    });
 }
 
 bool TimelineEngine::hasPreparedSnapshot() const {
@@ -471,26 +456,6 @@ void TimelineEngine::applyRealtimeCommand(RealtimeState& state,
             break;
         case RealtimeCommand::Kind::clearRecordingSink:
             recordingCapture->clearSink();
-            break;
-        case RealtimeCommand::Kind::applyDeviceParameters:
-            if (state.graph == nullptr || state.graph->serial != command.graphSerial ||
-                command.commandSequence <=
-                    command.pluginRack->cancelledControlSequence.load(std::memory_order_acquire))
-                break;
-            {
-                const juce::SpinLock::ScopedTryLockType lock(command.pluginRack->pluginLock);
-                if (!lock.isLocked()) break;
-                command.pluginRack->requestedControlSequence.store(command.commandSequence,
-                                                                   std::memory_order_release);
-                if (command.parameterIndex >= 0)
-                    command.pluginRack->queueParameterValue(command.parameterIndex,
-                                                            command.parameterValue);
-                command.pluginRack->applyQueuedParameterChanges();
-            }
-            if (state.transport != TransportState::playing ||
-                owner.load(std::memory_order_relaxed) == RealtimeOwner::control ||
-                command.pluginRack->bypassed.load(std::memory_order_acquire))
-                (void)command.pluginRack->processControlBlock();
             break;
         case RealtimeCommand::Kind::deviceStarted:
             state.audioClockSample = 0;
@@ -832,7 +797,7 @@ bool TimelineEngine::previewAutomationValue(const AutomationTargetKind kind, con
                     if (route->sendId == id && id.isNotEmpty()) return apply(route->levelPreview);
                 break;
             case AutomationTargetKind::deviceParameter: {
-                PluginRack* rack = nullptr;
+                LivePluginRack* rack = nullptr;
                 InternalEffectRuntime* internal = nullptr;
                 for (auto& track : graph->tracks) {
                     auto& runtime = *track->runtime;

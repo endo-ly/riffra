@@ -100,6 +100,8 @@ struct PluginStateSpec final {
     std::optional<juce::String> stateFilePath;
     std::vector<float> parameterValues;
     bool bypassed = false;
+    std::optional<std::uint32_t> programIndex;
+    std::optional<std::uint64_t> acknowledgedEditToken;
     bool operator==(const PluginStateSpec&) const = default;
 };
 
@@ -108,6 +110,7 @@ struct PluginStateData final {
     juce::MemoryBlock stateData;
     std::vector<float> parameterValues;
     bool bypassed = false;
+    std::optional<std::uint32_t> programIndex;
     bool operator==(const PluginStateData&) const = default;
 };
 
@@ -253,20 +256,6 @@ inline bool sameEffectTopology(const std::vector<EffectDeviceSpec>& left,
         const auto* otherNative = std::get_if<NativeEffectSpec>(&other);
         if (native == nullptr || otherNative == nullptr) return false;
         if (!(native->effectType == otherNative->effectType)) return false;
-    }
-    return true;
-}
-
-/// Whether an existing prepared effect chain can adopt `right` without
-/// reloading any device: topology matches and every VST3 device keeps its
-/// persisted state (native parameter and bypass edits apply lock-free).
-inline bool canAdoptEffectChain(const std::vector<EffectDeviceSpec>& left,
-                                const std::vector<EffectDeviceSpec>& right) noexcept {
-    if (!sameEffectTopology(left, right)) return false;
-    for (std::size_t index = 0; index < left.size(); ++index) {
-        const auto* vst3 = std::get_if<Vst3EffectSpec>(&left[index]);
-        if (vst3 == nullptr) continue;
-        if (!(vst3->state == std::get<Vst3EffectSpec>(right[index]).state)) return false;
     }
     return true;
 }

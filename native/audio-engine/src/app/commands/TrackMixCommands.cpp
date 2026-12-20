@@ -12,7 +12,7 @@ std::optional<float> toFloat(const std::optional<double>& value) {
 
 }  // namespace
 
-void AudioCommandDispatcher::handle(const SetChannelMixCommand& command,
+void AudioCommandDispatcher::handle(const PreviewChannelMixCommand& command,
                                     CommandResponder responder) {
     juce::String error;
     if (!context.timelineEngine.setChannelMixControl(command.owner, toFloat(command.gainDb),
@@ -23,7 +23,7 @@ void AudioCommandDispatcher::handle(const SetChannelMixCommand& command,
     responder.respond(MixAckSpec{});
 }
 
-void AudioCommandDispatcher::handle(const SetSendLevelCommand& command,
+void AudioCommandDispatcher::handle(const PreviewSendLevelCommand& command,
                                     CommandResponder responder) {
     juce::String error;
     if (!context.timelineEngine.setSendLevelControl(command.sendId,

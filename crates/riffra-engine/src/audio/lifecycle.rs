@@ -218,17 +218,17 @@ impl AudioSupervisor {
         self.process.next_generation()
     }
 
-    pub fn sidecar_generation(&self) -> u64 {
+    pub(crate) fn sidecar_generation(&self) -> u64 {
         self.process.current_generation()
     }
 
-    pub fn sidecar_is_ready(&self) -> bool {
+    pub(crate) fn sidecar_is_ready(&self) -> bool {
         let generation = self.sidecar_generation();
         generation != 0 && self.process.is_ready(generation)
     }
 
     /// Emits the latest audio status through the Host event sink.
-    pub fn emit_status(&self) {
+    pub(crate) fn emit_status(&self) {
         if let Ok(mut status) = self.status.lock() {
             self.overlay_diagnostics(&mut status);
             self.events
@@ -236,7 +236,11 @@ impl AudioSupervisor {
         }
     }
 
-    pub fn wait_until_ready(&self, generation: u64, timeout: Duration) -> NativeAudioResult<()> {
+    pub(crate) fn wait_until_ready(
+        &self,
+        generation: u64,
+        timeout: Duration,
+    ) -> NativeAudioResult<()> {
         if self.process.is_shutting_down() {
             return Err(NativeAudioError::ShuttingDown);
         }
@@ -269,7 +273,7 @@ impl AudioSupervisor {
         })
     }
 
-    pub fn wait_for_next_generation(
+    pub(crate) fn wait_for_next_generation(
         &self,
         generation: u64,
         timeout: Duration,
@@ -291,7 +295,7 @@ impl AudioSupervisor {
         })
     }
 
-    pub fn sidecar_terminated(&self, generation: u64) -> bool {
+    pub(crate) fn sidecar_terminated(&self, generation: u64) -> bool {
         self.process.is_terminated(generation)
     }
 
@@ -653,7 +657,7 @@ impl AudioSupervisor {
     /// `AudioSupervisor` is cloned by the event monitor, recovery worker, and
     /// Runtime ports. Shutdown therefore must not be tied to `Drop`: releasing
     /// any one of those clones must not stop a sidecar still owned by the app.
-    pub fn force_shutdown(&self) {
+    pub(crate) fn force_shutdown(&self) {
         self.cancel_waits_for_shutdown();
         let _native_command = self.process.command_gate.lock().ok();
         if let Ok(mut slot) = self.process.child.lock()
@@ -666,13 +670,13 @@ impl AudioSupervisor {
         self.clear_crash_breadcrumb();
     }
 
-    pub fn cancel_waits_for_shutdown(&self) {
+    pub(crate) fn cancel_waits_for_shutdown(&self) {
         self.process.begin_shutdown();
         self.fail_recording_completion(NativeAudioError::ShuttingDown);
         fail_pending_requests(&self.command_bus.pending, NativeAudioError::ShuttingDown);
     }
 
-    pub fn restart_sidecar_for_runtime(
+    pub(crate) fn restart_sidecar_for_runtime(
         &self,
         expected_generation: u64,
         timeout: Duration,
@@ -693,7 +697,10 @@ impl AudioSupervisor {
     /// Returns the restart failure when a terminated sidecar cannot be
     /// replaced. A sidecar that has not finished starting is left to the
     /// startup transaction.
-    pub fn ensure_running_and_reproject(&self, starting_message: &str) -> NativeAudioResult<()> {
+    pub(crate) fn ensure_running_and_reproject(
+        &self,
+        starting_message: &str,
+    ) -> NativeAudioResult<()> {
         self.reset_sidecar_restart_breaker();
         if self.process.is_shutting_down() {
             return Ok(());

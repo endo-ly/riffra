@@ -1,6 +1,9 @@
 {
   "requestId": 1,
   "command": {
-    "type": "stopArrangeRecording"
+    "lane": "ephemeral",
+    "payload": {
+      "type": "stopArrangeRecording"
+    }
   }
 }

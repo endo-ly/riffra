@@ -1,8 +1,0 @@
-{
-  "requestId": 1,
-  "command": {
-    "type": "setSendLevel",
-    "sendId": "send:1",
-    "levelDb": -6.0
-  }
-}

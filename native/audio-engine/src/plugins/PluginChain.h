@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "EffectRuntime.h"
-#include "PluginRack.h"
+#include "LivePluginRack.h"
 #include "PluginThreadDispatch.h"
 #include "concurrency/CancellationToken.h"
 #include "contract/ExecutionGraph.h"
@@ -61,11 +61,6 @@ class PluginChain;
 /// Prepared instances a chain may adopt instead of loading them again.
 struct PluginChainReuse final {
     const PluginChain* previous = nullptr;
-    /// Whether a plugin's persisted state must also match to adopt its instance.
-    bool matchPersistedState = true;
-    /// Whether adopted native effects receive their new projection immediately
-    /// during `load` (false when a staged snapshot defers projection until commit).
-    bool applyPendingProjection = true;
 };
 
 /// Ordered execution of one effect chain mixing VST3 plugins and native effects.
@@ -89,12 +84,11 @@ public:
     /// prepared instances it shares with earlier snapshots. Returns false when
     /// the projection needs new instances.
     [[nodiscard]] bool adopt(const std::vector<EffectDeviceSpec>& devices);
-    /// Whether both chains run the same prepared device instances in the same
-    /// order, so the projection can keep editing them without reloading.
-    [[nodiscard]] bool sharesDeviceInstancesWith(const PluginChain& other) const noexcept;
+    /// Whether a projection for `device` reuses the prepared instance of `previous`.
+    [[nodiscard]] static bool reusesDevice(const PluginChain& previous,
+                                           const EffectDeviceSpec& device, double sampleRate,
+                                           int blockSize) noexcept;
     void reset() noexcept;
-    void release() noexcept;
-    void clear() noexcept;
     void allNotesOff() noexcept;
     void notifyTransportStopped(const PluginTransportPosition& transport, int numSamples) noexcept;
     void process(const float* const* inputChannels, int inputChannelCount,
@@ -104,11 +98,6 @@ public:
                  std::int64_t timelineSample = 0, bool playing = false,
                  PluginChainAlignment* inputAlignment = nullptr,
                  const PluginTransportPosition* transport = nullptr) noexcept;
-    bool setBypassed(const juce::String& deviceId, bool bypassed) noexcept;
-    bool setParameter(const juce::String& deviceId, int parameterIndex, float value,
-                      juce::String& error) noexcept;
-    [[nodiscard]] std::optional<PluginStateData> persistedState(const juce::String& deviceId,
-                                                                juce::String& error) const;
     [[nodiscard]] int latencySamples() const noexcept;
     [[nodiscard]] int tailSamples() const noexcept;
     [[nodiscard]] int size() const noexcept;
@@ -127,8 +116,8 @@ public:
     [[nodiscard]] EffectRuntime* findRuntime(const juce::String& deviceId) noexcept;
     [[nodiscard]] const EffectRuntime* findRuntime(const juce::String& deviceId) const noexcept;
     /// The prepared plugin of one VST3 device; null for a native effect.
-    [[nodiscard]] PluginRack* findDevice(const juce::String& deviceId) noexcept;
-    [[nodiscard]] const PluginRack* findDevice(const juce::String& deviceId) const noexcept;
+    [[nodiscard]] LivePluginRack* findDevice(const juce::String& deviceId) noexcept;
+    [[nodiscard]] const LivePluginRack* findDevice(const juce::String& deviceId) const noexcept;
     /// The prepared native effect of one device; null for a plugin.
     [[nodiscard]] InternalEffectRuntime* findInternalEffect(const juce::String& deviceId) noexcept;
     /// Moves the analysis state of every native effect forward by `numSamples`
@@ -147,6 +136,8 @@ private:
         std::shared_ptr<EffectRuntime> effect;
         juce::AudioBuffer<float> sidechainBuffer;
         PluginSidechainCapability sidechain;
+        /// Projection applied to the reused plugin when the chain is adopted.
+        std::optional<PendingPluginReuse> pendingReuse;
     };
 
     void prepareBuffers(int blockSize) noexcept;
@@ -156,14 +147,23 @@ private:
     [[nodiscard]] static std::vector<juce::String> enabledSidechainTargets(
         const std::vector<juce::String>& deviceIds,
         const std::vector<SidechainSendSpec>& sidechainSends);
-    /// The prepared plugin of a previous chain that `spec` still describes exactly.
-    [[nodiscard]] static std::shared_ptr<Vst3EffectRuntime> adoptablePlugin(
-        const Reuse& reuse, const Vst3EffectSpec& spec);
+    struct ReusablePlugin final {
+        std::shared_ptr<LivePluginRack> rack;
+        std::optional<PluginReuseBranch> branch;
+    };
+    /// Whether two VST3 projections identify the same plugin source.
+    [[nodiscard]] static bool samePluginSource(const Vst3EffectSpec& left,
+                                               const Vst3EffectSpec& right) noexcept;
+    /// The prepared plugin of a previous chain with the same source and format.
+    [[nodiscard]] static std::optional<ReusablePlugin> findReusablePlugin(
+        const PluginChain& previous, const Vst3EffectSpec& spec, double sampleRate, int blockSize);
     /// The prepared native effect of a previous chain that `spec` still describes exactly.
     [[nodiscard]] static std::shared_ptr<InternalEffectRuntime> adoptableInternalEffect(
         const Reuse& reuse, const NativeEffectSpec& spec);
 
     std::vector<Device> devices;
+    double preparedSampleRate = 0.0;
+    int preparedBlockSize = 0;
     std::vector<juce::String> sidechainTargets;
     juce::AudioBuffer<float> scratchBuffer;
 };

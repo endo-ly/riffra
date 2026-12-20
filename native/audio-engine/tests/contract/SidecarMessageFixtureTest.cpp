@@ -18,8 +18,13 @@ juce::File messageFixtureDirectory() {
     return juce::File(RIFFRA_SIDECAR_FIXTURE_DIR).getChildFile("messages");
 }
 
-PluginStateSpec pluginState() {
-    return {juce::String("runtime-state/blobs/opaque.vststate"), {0.25f, 0.75f}, false};
+PluginStateSpec pluginState(const std::optional<std::uint32_t> programIndex = std::nullopt) {
+    PluginStateSpec state;
+    state.stateFilePath = juce::String("runtime-state/blobs/opaque.vststate");
+    state.parameterValues = {0.25f, 0.75f};
+    state.bypassed = false;
+    state.programIndex = programIndex;
+    return state;
 }
 
 AudioStatusSpec audioStatus() {
@@ -154,8 +159,7 @@ std::vector<SidecarResponseSpec> responses() {
                          {true, true, true, false, {true, false, true, 2, std::nullopt}}},
         parameters,
         programs,
-        PluginStateResponseSpec{pluginState()},
-        DeviceProgramChangedSpec{pluginState()},
+        PluginStateResponseSpec{pluginState(), 4},
     };
 }
 
@@ -166,13 +170,16 @@ std::vector<SidecarEventSpec> events() {
         audioMeters(),
         transportStatus(),
         RecordingCompleteSpec{"recordings/take-1", false, juce::String("processing failed")},
-        PluginStateChangedSpec{"project-1", EffectOwnerSpec{EffectOwnerKindSpec::track, "track-1"},
-                               "device-1", pluginState()},
-        PluginParameterChangedSpec{"project-1",
-                                   EffectOwnerSpec{EffectOwnerKindSpec::track, "track-1"},
-                                   "device-1", 2, 0.5f},
-        RigPluginStateChangedSpec{"rig-1", "device-1", pluginState(), 3},
-        RigPluginStateChangedSpec{"rig-1", "device-1", pluginState(), 3, true, "Plugin.vst3"},
+        PluginStateObservedSpec{true,
+                                "project-1",
+                                EffectOwnerSpec{EffectOwnerKindSpec::track, "track-1"},
+                                {},
+                                "device-1",
+                                3,
+                                7,
+                                pluginState(1u),
+                                false,
+                                std::nullopt},
         FaultSpec{error()},
         TimelineLoadProgressSpec{
             1, {LoadPhase::restoring, "track-1", "device-1", "Plugin.vst3", 1, 2}},
@@ -190,15 +197,6 @@ std::vector<std::pair<juce::String, juce::var>> messageFixtures() {
         fixtures.emplace_back(
             "event." + juce::String(std::string(sidecarEventType(event)).c_str()) + ".json",
             encodeEvent(event));
-    fixtures.emplace_back(
-        "event.pluginStateFinal.json",
-        encodeEvent(PluginStateChangedSpec{"project-1",
-                                           {EffectOwnerKindSpec::track, "track-1"},
-                                           "device-1",
-                                           pluginState(),
-                                           0,
-                                           true,
-                                           "Plugin.vst3"}));
     fixtures.emplace_back("error.json", encodeError(1, error()));
     fixtures.emplace_back("render.offlineRenderComplete.json",
                           encodeOfflineRenderComplete({96'000, 48'000, {}}));

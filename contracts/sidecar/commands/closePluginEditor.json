@@ -1,7 +1,10 @@
 {
   "requestId": 1,
   "command": {
-    "type": "closePluginEditor",
-    "timeoutMs": 30000
+    "lane": "ephemeral",
+    "payload": {
+      "type": "closePluginEditor",
+      "timeoutMs": 30000
+    }
   }
 }

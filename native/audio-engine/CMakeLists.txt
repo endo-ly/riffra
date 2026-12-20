@@ -176,13 +176,16 @@ target_sources(riffra-engine-core PRIVATE
   src/plugins/CrashBreadcrumb.cpp
   src/plugins/CrashBreadcrumb.h
   src/plugins/EffectRuntime.h
+  src/plugins/BuildingPluginRack.cpp
+  src/plugins/BuildingPluginRack.h
+  src/plugins/LivePluginRack.cpp
+  src/plugins/LivePluginRack.h
   src/plugins/PluginChain.cpp
   src/plugins/PluginChain.h
   src/plugins/PluginEditorHost.cpp
   src/plugins/PluginEditorHost.h
-  src/plugins/PluginRack.cpp
-  src/plugins/PluginRack.h
-  src/plugins/PluginRackState.cpp
+  src/plugins/PluginRackHelpers.cpp
+  src/plugins/PluginRackHelpers.h
   src/plugins/PluginThreadDispatch.cpp
   src/plugins/PluginThreadDispatch.h
   src/plugins/PluginTransportPosition.h
@@ -591,6 +594,7 @@ if(BUILD_TESTING)
     tests/pipeline/AudioRenderPipelineTest.cpp
     tests/pipeline/AudioSafetyDspTest.cpp
     tests/plugins/CrashBreadcrumbTest.cpp
+    tests/plugins/LivePluginRackConcurrencyTest.cpp
     tests/plugins/PluginChainInternalEffectTest.cpp
     tests/plugins/PluginChainTest.cpp
     tests/plugins/PluginEditorHostTest.cpp

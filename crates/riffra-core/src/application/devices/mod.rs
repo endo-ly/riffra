@@ -5,6 +5,11 @@ use super::*;
 /// Largest parameter index a VST3 plugin may address.
 pub const MAX_PLUGIN_PARAMETERS: usize = 16_384;
 
+enum PluginProgramUpdate {
+    Preserve,
+    Replace(Option<u32>),
+}
+
 impl<'a, S> Application<'a, S>
 where
     S: ProjectStorage + ?Sized,
@@ -449,28 +454,110 @@ where
         Ok(super::ApplicationMutation::new(session, created_entity_ids))
     }
 
-    /// Persists a complete state snapshot emitted by a native Plugin Editor.
-    ///
-    /// # Errors
-    /// Returns an error for an unknown owner or device, unsupported instrument,
-    /// non-finite parameters, or failed save.
-    pub fn persist_plugin_state(
+    fn update_plugin_state(
         &mut self,
         owner: &crate::EffectOwner,
         device_id: &DeviceId,
         parameter_values: Vec<f32>,
         state_data: Option<String>,
-        bypassed: bool,
+        program: PluginProgramUpdate,
     ) -> Result<Arc<CreativeSession>, ApplicationError> {
         self.commit(|session, _work| {
-            let mut device = find_device_mut(session, owner, device_id)?;
-            device.set_bypassed(bypassed);
-            let plugin = device.into_plugin("internal devices do not expose plugin state")?;
+            let plugin = find_device_mut(session, owner, device_id)?
+                .into_plugin("internal devices do not expose plugin state")?;
             crate::domain::plugin::apply_plugin_state(plugin, parameter_values, state_data)
                 .map_err(ApplicationError::InvalidCommand)?;
+            if let PluginProgramUpdate::Replace(program_index) = program {
+                plugin.program_index = program_index;
+            }
             session.arrangement.revision = session.arrangement.revision.saturating_add(1);
             Ok(())
         })
+    }
+
+    /// Applies a native state observation captured by a live plugin editor.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown owner or device, non-finite parameter
+    /// values, or failed save.
+    pub fn apply_plugin_observation(
+        &mut self,
+        owner: &crate::EffectOwner,
+        device_id: &DeviceId,
+        parameter_values: Vec<f32>,
+        state_data: Option<String>,
+        program_index: Option<u32>,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
+        self.update_plugin_state(
+            owner,
+            device_id,
+            parameter_values,
+            state_data,
+            PluginProgramUpdate::Replace(program_index),
+        )
+    }
+
+    /// Replaces a plugin's persisted state from an explicit state document.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown owner or device, non-finite parameter
+    /// values, or failed save.
+    pub fn replace_plugin_state(
+        &mut self,
+        owner: &crate::EffectOwner,
+        device_id: &DeviceId,
+        parameter_values: Vec<f32>,
+        state_data: Option<String>,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
+        self.update_plugin_state(
+            owner,
+            device_id,
+            parameter_values,
+            state_data,
+            PluginProgramUpdate::Replace(None),
+        )
+    }
+
+    /// Selects a host-visible plugin program for projection.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown owner or device, a non-VST3 device, or
+    /// failed save.
+    pub fn set_plugin_program(
+        &mut self,
+        owner: &crate::EffectOwner,
+        device_id: &DeviceId,
+        program_index: u32,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
+        self.commit(|session, _work| {
+            let plugin = find_device_mut(session, owner, device_id)?
+                .into_plugin("internal devices do not expose plugin programs")?;
+            plugin.program_index = Some(program_index);
+            session.arrangement.revision = session.arrangement.revision.saturating_add(1);
+            Ok(())
+        })
+    }
+
+    /// Settles the persisted state captured after a projected program change
+    /// into the current program-change revision without adding an undo step.
+    ///
+    /// # Errors
+    /// Returns an error for an unknown owner or device, non-finite parameter
+    /// values, or failed save.
+    pub fn converge_plugin_state(
+        &mut self,
+        owner: &crate::EffectOwner,
+        device_id: &DeviceId,
+        parameter_values: Vec<f32>,
+        state_data: Option<String>,
+    ) -> Result<Arc<CreativeSession>, ApplicationError> {
+        self.update_plugin_state(
+            owner,
+            device_id,
+            parameter_values,
+            state_data,
+            PluginProgramUpdate::Preserve,
+        )
     }
 
     /// Marks a Track Plugin as a disabled placeholder after it was found missing.
@@ -654,6 +741,66 @@ fn remove_sidechain_routes(arrangement: &mut crate::Arrangement, device_id: &Dev
 mod tests {
     use super::*;
     use crate::test_support::{MemoryStorage, app_core, commit_source, device_id, track_id};
+
+    #[test]
+    fn program_convergence_amends_the_program_revision_without_another_undo_step() {
+        // Arrange
+        let mut session = CreativeSession::new(1);
+        let mut track = Track::instrument(track_id("track:keys"), "Keys".into());
+        let mut instrument = TrackInstrument::vst3(
+            device_id("device:synth"),
+            "Synth".into(),
+            "Synth.vst3".into(),
+        )
+        .unwrap();
+        let plugin = instrument.as_vst3_mut().unwrap();
+        plugin.parameter_values = vec![0.25];
+        plugin.state_data = Some("old".into());
+        track.instrument = Some(instrument);
+        session.arrangement.tracks.push(track);
+        let storage = MemoryStorage::default();
+        let mut core = app_core(session);
+        let owner = crate::EffectOwner::Track {
+            id: track_id("track:keys"),
+        };
+        let device = device_id("device:synth");
+
+        // Act
+        core.application(&storage, commit_source())
+            .set_plugin_program(&owner, &device, 2)
+            .unwrap();
+        let program_head = core.canonical_state().history.head.number;
+        let mut convergence_source = commit_source();
+        convergence_source.replace_head = Some(program_head);
+        core.application(&storage, convergence_source)
+            .converge_plugin_state(&owner, &device, vec![0.75], Some("new".into()))
+            .unwrap();
+
+        // Assert
+        let state = core.canonical_state();
+        assert_eq!(state.history.head.number, program_head + 1);
+        let plugin = state.session.arrangement.tracks[0]
+            .instrument
+            .as_ref()
+            .unwrap()
+            .as_vst3()
+            .unwrap();
+        assert_eq!(plugin.program_index, Some(2));
+        assert_eq!(plugin.parameter_values, [0.75]);
+        assert_eq!(plugin.state_data.as_deref(), Some("new"));
+
+        core.application(&storage, commit_source()).undo().unwrap();
+        let undone = core.canonical_state();
+        let plugin = undone.session.arrangement.tracks[0]
+            .instrument
+            .as_ref()
+            .unwrap()
+            .as_vst3()
+            .unwrap();
+        assert_eq!(plugin.program_index, None);
+        assert_eq!(plugin.parameter_values, [0.25]);
+        assert_eq!(plugin.state_data.as_deref(), Some("old"));
+    }
 
     #[test]
     fn device_parameter_rejects_an_index_above_the_plugin_limit() {

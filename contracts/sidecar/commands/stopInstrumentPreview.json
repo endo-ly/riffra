@@ -1,6 +1,9 @@
 {
   "requestId": 1,
   "command": {
-    "type": "stopInstrumentPreview"
+    "lane": "ephemeral",
+    "payload": {
+      "type": "stopInstrumentPreview"
+    }
   }
 }

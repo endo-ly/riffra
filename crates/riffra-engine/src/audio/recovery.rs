@@ -1,6 +1,6 @@
 use super::error::{NativeAudioError, NativeAudioResult};
 use super::lifecycle::remaining_timeout;
-use super::wire::SidecarCommand;
+use super::wire::{EphemeralCommand, LifecycleCommand, SidecarCommand};
 use super::{AudioSupervisor, COMMAND_ACK_TIMEOUT};
 use crate::preferences::AudioPreferences;
 use riffra_api::output::AudioStatus;
@@ -50,7 +50,7 @@ impl RecoveryState {
 impl AudioSupervisor {
     /// Installs the Host-owned Runtime restoration callback used after a
     /// completed sidecar replacement.
-    pub fn set_runtime_restart_handler(
+    pub(crate) fn set_runtime_restart_handler(
         &self,
         handler: RuntimeRestartHandler,
     ) -> NativeAudioResult<()> {
@@ -109,22 +109,25 @@ impl AudioSupervisor {
             .clone();
         self.request_ack(
             if controls.midi_listening {
-                SidecarCommand::EnableMidiListening
+                SidecarCommand::Ephemeral(EphemeralCommand::EnableMidiListening)
             } else {
-                SidecarCommand::DisableMidiListening
+                SidecarCommand::Ephemeral(EphemeralCommand::DisableMidiListening)
             },
             remaining_timeout(deadline, COMMAND_ACK_TIMEOUT)?,
         )?;
         self.request_ack(
-            SidecarCommand::SetEmergencyMute {
+            SidecarCommand::Lifecycle(LifecycleCommand::SetEmergencyMute {
                 muted: controls.user_emergency_muted,
-            },
+            }),
             remaining_timeout(deadline, COMMAND_ACK_TIMEOUT)?,
         )?;
         Ok(())
     }
 
-    pub fn set_restart_preferences(&self, preferences: AudioPreferences) -> NativeAudioResult<()> {
+    pub(crate) fn set_restart_preferences(
+        &self,
+        preferences: AudioPreferences,
+    ) -> NativeAudioResult<()> {
         *self.recovery.restart_preferences.lock().map_err(|_| {
             NativeAudioError::LockPoisoned {
                 resource: "Audio preference",

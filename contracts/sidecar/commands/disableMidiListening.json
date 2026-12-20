@@ -1,6 +1,9 @@
 {
   "requestId": 1,
   "command": {
-    "type": "disableMidiListening"
+    "lane": "ephemeral",
+    "payload": {
+      "type": "disableMidiListening"
+    }
   }
 }

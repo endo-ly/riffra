@@ -1,12 +1,15 @@
 {
   "requestId": 1,
   "command": {
-    "type": "setAudioDriver",
-    "driver": "ASIO",
-    "inputDevice": "Interface",
-    "inputChannel": 0,
-    "outputDevice": null,
-    "sampleRate": 48000,
-    "bufferSize": null
+    "lane": "lifecycle",
+    "payload": {
+      "type": "setAudioDriver",
+      "driver": "ASIO",
+      "inputDevice": "Interface",
+      "inputChannel": 0,
+      "outputDevice": null,
+      "sampleRate": 48000,
+      "bufferSize": null
+    }
   }
 }

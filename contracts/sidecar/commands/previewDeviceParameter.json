@@ -1,0 +1,16 @@
+{
+  "requestId": 1,
+  "command": {
+    "lane": "ephemeral",
+    "payload": {
+      "type": "previewDeviceParameter",
+      "owner": {
+        "kind": "track",
+        "id": "track-1"
+      },
+      "deviceId": "device-1",
+      "parameterIndex": 2,
+      "value": 0.5
+    }
+  }
+}

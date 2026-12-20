@@ -1,6 +1,9 @@
 {
   "requestId": 1,
   "command": {
-    "type": "setTransportStarting"
+    "lane": "ephemeral",
+    "payload": {
+      "type": "setTransportStarting"
+    }
   }
 }

@@ -508,6 +508,7 @@ control_commands! {
         ChannelMixPreview = "mixer.channel.preview" (ChannelMixParams) -> Ok, project;
         AutomationPreview = "automation.preview" (AutomationPreviewParams) -> Ok, project;
         InternalEffectPreview = "effect.native.preview" (InternalEffectPreviewParams) -> Ok, project;
+        DeviceParameterPreview = "device.parameter.preview" (DeviceParameterPreviewParams) -> Ok, project;
 
         AudioStatus = "audio.status" (EmptyParams) -> AudioStatus, host;
         AudioDiagnostics = "audio.diagnostics" (AudioDiagnosticsParams) -> AudioDiagnostics, host;

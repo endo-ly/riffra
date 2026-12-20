@@ -201,14 +201,14 @@ impl Rig {
         device_id: &DeviceId,
         parameter_values: Vec<f32>,
         state_data: Option<String>,
-        bypassed: bool,
+        program_index: Option<u32>,
     ) -> Result<(), String> {
         plugin::apply_effect_state(
             &mut self.effects,
             device_id,
             parameter_values,
             state_data,
-            bypassed,
+            program_index,
         )
     }
 
@@ -301,7 +301,7 @@ mod tests {
             .add_effect("Delay".into(), "Delay.vst3".into())
             .unwrap();
         original
-            .apply_plugin_state(&effect, vec![0.25], Some("state".into()), false)
+            .apply_plugin_state(&effect, vec![0.25], Some("state".into()), None)
             .unwrap();
 
         // Act

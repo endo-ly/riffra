@@ -1,25 +1,28 @@
 {
   "requestId": 1,
   "command": {
-    "type": "previewInstrument",
-    "definitionJson": "{}",
-    "definitionBaseDir": "instruments/piano",
-    "preview": {
-      "tempoBpm": 120.0,
-      "ticksPerBeat": 480,
-      "timeSignature": {
-        "numerator": 4,
-        "denominator": 4
-      },
-      "lengthTicks": 1920,
-      "notes": [
-        {
-          "tick": 0,
-          "durationTicks": 480,
-          "note": 60,
-          "velocity": 100
-        }
-      ]
+    "lane": "ephemeral",
+    "payload": {
+      "type": "previewInstrument",
+      "definitionJson": "{}",
+      "definitionBaseDir": "instruments/piano",
+      "preview": {
+        "tempoBpm": 120.0,
+        "ticksPerBeat": 480,
+        "timeSignature": {
+          "numerator": 4,
+          "denominator": 4
+        },
+        "lengthTicks": 1920,
+        "notes": [
+          {
+            "tick": 0,
+            "durationTicks": 480,
+            "note": 60,
+            "velocity": 100
+          }
+        ]
+      }
     }
   }
 }

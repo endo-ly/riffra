@@ -11,7 +11,7 @@
 
 namespace riffra {
 
-class PluginRack;
+class LivePluginRack;
 struct PluginParameterAutomation;
 
 struct InstrumentProcessContext final {
@@ -80,8 +80,8 @@ public:
     [[nodiscard]] virtual std::uint32_t faultCode() const noexcept { return 0; }
     [[nodiscard]] virtual std::uint64_t droppedMidiEvents() const noexcept { return 0; }
 
-    [[nodiscard]] virtual PluginRack* vst3Rack() noexcept { return nullptr; }
-    [[nodiscard]] virtual const PluginRack* vst3Rack() const noexcept { return nullptr; }
+    [[nodiscard]] virtual LivePluginRack* vst3Rack() noexcept { return nullptr; }
+    [[nodiscard]] virtual const LivePluginRack* vst3Rack() const noexcept { return nullptr; }
 };
 
 }  // namespace riffra

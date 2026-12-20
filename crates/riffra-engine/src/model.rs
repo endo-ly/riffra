@@ -95,10 +95,47 @@ pub struct AudioMeterFrame {
 pub struct RuntimePluginState {
     pub parameter_values: Vec<f32>,
     pub state_data: Option<String>,
-    pub bypassed: bool,
+    pub program_index: Option<u32>,
 }
 
-/// Plugin state captured from an open native plugin editor.
+/// Plugin state read from the live native rack.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CapturedPluginState {
+    pub state: RuntimePluginState,
+    /// Latest editor edit token of the rack when the state was captured.
+    pub edit_token: u64,
+}
+
+/// Where an observed plugin state belongs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PluginObservationTarget {
+    Timeline {
+        project_id: String,
+        owner: riffra_core::EffectOwner,
+        device_id: DeviceId,
+    },
+    Rig {
+        rig_id: String,
+        device_id: DeviceId,
+    },
+}
+
+/// Plugin state captured from an open native plugin editor or a native
+/// program change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginStateObserved {
+    pub target: PluginObservationTarget,
+    /// Graph revision the native engine applied when the observation occurred.
+    pub projection_revision: u64,
+    /// Monotonic edit token incremented by the native rack, never zero.
+    pub edit_token: u64,
+    pub state: RuntimePluginState,
+    /// True for the settled snapshot after an editor closed or a program change.
+    pub is_final: bool,
+    pub source_plugin_path: Option<String>,
+}
+
+/// Plugin state persisted by the Host for UI notification.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginStateChanged {
@@ -113,35 +150,6 @@ pub struct PluginStateChanged {
     /// Plugin path captured when the editor was opened, for final state events.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_plugin_path: Option<String>,
-}
-
-/// One rig's plugin state captured from its native editor.
-///
-/// Bypass is not part of it: the Host owns bypass and sends it with every
-/// projection.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RigPluginStateChanged {
-    pub rig_id: String,
-    pub device_id: DeviceId,
-    pub parameter_values: Vec<f32>,
-    pub state_data: Option<String>,
-    /// Rig projection revision used to capture this snapshot.
-    pub revision: u64,
-    /// Plugin path captured when the editor was opened, for final state events.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_plugin_path: Option<String>,
-}
-
-/// One parameter changed in an open native plugin editor.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct PluginParameterChanged {
-    pub project_id: String,
-    pub owner: riffra_core::EffectOwner,
-    pub device_id: DeviceId,
-    pub parameter_index: u32,
-    pub value: f32,
 }
 
 /// Result of the Host runtime startup handshake.

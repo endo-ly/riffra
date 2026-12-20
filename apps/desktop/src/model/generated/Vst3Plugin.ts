@@ -11,6 +11,10 @@ export type Vst3Plugin = { path: string,
  */
 pluginIdentifier?: string, parameterValues: Array<number>, 
 /**
+ * Selected program index projected to the native plugin instance.
+ */
+programIndex?: number, 
+/**
  * Whether the user disabled this plugin after it was found missing.
  */
 disabledPlaceholder: boolean, };

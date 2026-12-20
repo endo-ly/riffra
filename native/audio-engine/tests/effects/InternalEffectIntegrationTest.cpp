@@ -827,14 +827,16 @@ TEST(InternalEffectIntegrationTest, ReplacesOnlyTheNativeDeviceWhenItsModeChange
         ASSERT_NE(prepared.findInternalEffect("fx:native"), nullptr);
 
         // Act: the device keeps its id but runs another mode of the same kind.
+        const std::vector<EffectDeviceSpec> changedProjection{
+            pluginDevice("fx:first"),
+            nativeEffect("fx:native", toType, effects::test::defaultValues(toType)),
+            pluginDevice("fx:second")};
         PluginChain next;
-        ASSERT_TRUE(
-            next.load({pluginDevice("fx:first"),
-                       nativeEffect("fx:native", toType, effects::test::defaultValues(toType)),
-                       pluginDevice("fx:second")},
-                      {}, kChainSampleRate, kChainBlockSize, PluginProcessingMode::realtime, error,
-                      "test", {}, {}, nullptr, {&prepared, true}))
+        ASSERT_TRUE(next.load(changedProjection, {}, kChainSampleRate, kChainBlockSize,
+                              PluginProcessingMode::realtime, error, "test", {}, {}, nullptr,
+                              {&prepared}))
             << error;
+        ASSERT_TRUE(next.adopt(changedProjection)) << error;
 
         // Assert: neither adjacent plugin reloads, and the native device now
         // runs the new mode.

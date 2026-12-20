@@ -1,16 +1,19 @@
 {
   "requestId": 1,
   "command": {
-    "type": "openPluginEditor",
-    "projectId": "project-1",
-    "owner": {
-      "kind": "track",
-      "id": "track-1"
-    },
-    "deviceId": "device-1",
-    "windowAnchor": {
-      "x": 1920,
-      "y": 540
+    "lane": "ephemeral",
+    "payload": {
+      "type": "openPluginEditor",
+      "projectId": "project-1",
+      "owner": {
+        "kind": "track",
+        "id": "track-1"
+      },
+      "deviceId": "device-1",
+      "windowAnchor": {
+        "x": 1920,
+        "y": 540
+      }
     }
   }
 }

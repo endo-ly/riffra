@@ -63,12 +63,14 @@ TEST(PluginChainInternalEffectTest, KeepsAdjacentPluginsLoadedWhenANativeParamet
     // Act: the projection only changes the native parameter.
     auto changed = effects::test::defaultValues(eqType());
     changed[effects::test::parameterIndex(eqType(), "output_db")] = -12.0;
+    const std::vector<EffectDeviceSpec> changedProjection{
+        pluginDevice("fx:plugin"), nativeEffect("fx:native", eqType(), std::move(changed))};
     PluginChain next;
-    ASSERT_TRUE(next.load(
-        {pluginDevice("fx:plugin"), nativeEffect("fx:native", eqType(), std::move(changed))}, {},
-        kSampleRate, kBlockSize, PluginProcessingMode::realtime, error, "test", {}, {}, nullptr,
-        {&prepared, true}))
+    ASSERT_TRUE(next.load(changedProjection, {}, kSampleRate, kBlockSize,
+                          PluginProcessingMode::realtime, error, "test", {}, {}, nullptr,
+                          {&prepared}))
         << error;
+    ASSERT_TRUE(next.adopt(changedProjection)) << error;
 
     // Assert: no plugin reload, and the native instance keeps its analysis state.
     EXPECT_EQ(next.findDevice("fx:plugin"), rack);
@@ -79,12 +81,14 @@ TEST(PluginChainInternalEffectTest, KeepsAdjacentPluginsLoadedWhenANativeParamet
     // Act / Assert: toggling native bypass also keeps the adjacent plugin loaded.
     auto bypassed = effects::test::defaultValues(eqType());
     bypassed[effects::test::parameterIndex(eqType(), "output_db")] = -12.0;
+    const std::vector<EffectDeviceSpec> bypassedProjection{
+        pluginDevice("fx:plugin"), nativeEffect("fx:native", eqType(), std::move(bypassed), true)};
     PluginChain bypassedChain;
-    ASSERT_TRUE(bypassedChain.load(
-        {pluginDevice("fx:plugin"), nativeEffect("fx:native", eqType(), std::move(bypassed), true)},
-        {}, kSampleRate, kBlockSize, PluginProcessingMode::realtime, error, "test", {}, {}, nullptr,
-        {&next, true}))
+    ASSERT_TRUE(bypassedChain.load(bypassedProjection, {}, kSampleRate, kBlockSize,
+                                   PluginProcessingMode::realtime, error, "test", {}, {}, nullptr,
+                                   {&next}))
         << error;
+    ASSERT_TRUE(bypassedChain.adopt(bypassedProjection)) << error;
     EXPECT_EQ(bypassedChain.findDevice("fx:plugin"), rack);
     EXPECT_EQ(rack->status().loadCount, loads);
     EXPECT_EQ(bypassedChain.findInternalEffect("fx:native"), nativeRuntime);
@@ -109,14 +113,16 @@ TEST(PluginChainInternalEffectTest, ReplacesOnlyTheNativeDeviceWhenItsTypeChange
     ASSERT_NE(prepared.findInternalEffect("fx:native"), nullptr);
 
     // Act: the device keeps its id but runs another catalog entry.
+    const std::vector<EffectDeviceSpec> changedProjection{
+        pluginDevice("fx:first"),
+        nativeEffect("fx:native", utilityType(), effects::test::defaultValues(utilityType())),
+        pluginDevice("fx:second")};
     PluginChain next;
-    ASSERT_TRUE(next.load(
-        {pluginDevice("fx:first"),
-         nativeEffect("fx:native", utilityType(), effects::test::defaultValues(utilityType())),
-         pluginDevice("fx:second")},
-        {}, kSampleRate, kBlockSize, PluginProcessingMode::realtime, error, "test", {}, {}, nullptr,
-        {&prepared, true}))
+    ASSERT_TRUE(next.load(changedProjection, {}, kSampleRate, kBlockSize,
+                          PluginProcessingMode::realtime, error, "test", {}, {}, nullptr,
+                          {&prepared}))
         << error;
+    ASSERT_TRUE(next.adopt(changedProjection)) << error;
 
     // Assert
     EXPECT_EQ(next.findDevice("fx:first"), first);

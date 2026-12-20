@@ -10,19 +10,21 @@ mod fixtures;
 mod messages;
 
 pub use commands::OfflineRenderEnvelope;
-pub(crate) use commands::{ExpectedResponse, SidecarCommand, TakeComparisonVariant};
+pub(crate) use commands::{
+    EphemeralCommand, ExpectedResponse, LifecycleCommand, ProjectionCommand, QueryCommand,
+    SidecarCommand, TakeComparisonVariant,
+};
 pub(crate) use messages::{
     ProbeMessage, SidecarEvent, SidecarMessage, SidecarResponse, WireAudioChannel, WireAudioMeters,
     WireAudioState, WireAudioStatus, WireInstrumentFault, WireMidiDevice,
-    WirePluginParameterChanged, WirePluginState, WirePluginStateChanged, WireRecordingComplete,
-    WireRecordingPhase, WireRecoveryStatus, WireRigPluginStateChanged, WireRigPluginStateFinal,
-    WireTransportState, WireTransportStatus,
+    WirePluginObservationTarget, WirePluginState, WirePluginStateObserved, WireRecordingComplete,
+    WireRecordingPhase, WireRecoveryStatus, WireTransportState, WireTransportStatus,
 };
 pub use messages::{RenderMessage, SidecarError};
 use serde::{Deserialize, Deserializer, Serialize};
 
 /// Protocol version announced by `ready` and required by every sidecar request.
-pub const SIDECAR_PROTOCOL_VERSION: u32 = 5;
+pub const SIDECAR_PROTOCOL_VERSION: u32 = 6;
 
 /// Maximum number of line bytes copied into protocol diagnostics.
 const DIAGNOSTIC_LINE_LIMIT: usize = 256;

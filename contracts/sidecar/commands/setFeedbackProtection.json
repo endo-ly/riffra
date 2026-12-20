@@ -1,7 +1,10 @@
 {
   "requestId": 1,
   "command": {
-    "type": "setFeedbackProtection",
-    "active": false
+    "lane": "lifecycle",
+    "payload": {
+      "type": "setFeedbackProtection",
+      "active": false
+    }
   }
 }

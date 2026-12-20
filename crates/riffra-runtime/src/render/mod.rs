@@ -4139,6 +4139,7 @@ pub(super) mod tests {
                 path: plugin.to_string_lossy().into_owned(),
                 parameter_values: Vec::new(),
                 state_data: None,
+                program_index: None,
                 disabled_placeholder: false,
             }),
         };

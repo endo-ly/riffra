@@ -1,13 +1,16 @@
 {
   "requestId": 1,
   "command": {
-    "type": "previewAutomationValue",
-    "target": {
-      "kind": "trackMix",
-      "trackId": "track-1",
-      "parameter": "volume"
-    },
-    "value": -3.0,
-    "previewToken": 17
+    "lane": "ephemeral",
+    "payload": {
+      "type": "previewAutomationValue",
+      "target": {
+        "kind": "trackMix",
+        "trackId": "track-1",
+        "parameter": "volume"
+      },
+      "value": -3.0,
+      "previewToken": 17
+    }
   }
 }

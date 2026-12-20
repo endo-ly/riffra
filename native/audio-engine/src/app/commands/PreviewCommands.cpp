@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "app/AudioCommandDispatcher.h"
+#include "plugins/BuildingPluginRack.h"
 #include "plugins/PluginEditorHost.h"
 #include "preview/InstrumentPreviewSession.h"
 #include "timeline/TimelineEngine.h"
@@ -71,12 +72,7 @@ bool loadComparisonFile(juce::AudioFormatManager& formatManager, const double ta
 
 void AudioCommandDispatcher::handle(const OpenPluginAuditionCommand& command,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(responder,
-                                "The Arrangement Graph is still loading a VST3. The plug-in can "
-                                "be opened when it finishes."))
-        return;
     const auto pending = std::make_shared<CommandResponder>(std::move(responder));
-    timelineOperationRunning.store(true, std::memory_order_release);
     const auto submitted = context.runtimeLifecycle.submit(
         [this, path = command.path, windowAnchor = command.windowAnchor, pending] {
             juce::String error;
@@ -89,7 +85,6 @@ void AudioCommandDispatcher::handle(const OpenPluginAuditionCommand& command,
                 error = "Opening the VST3 failed with an unknown exception.";
             }
             if (!opened) closePluginAudition();
-            timelineOperationRunning.store(false, std::memory_order_release);
             if (!opened) {
                 pending->fail("pluginAudition", error, "plugin.audition.open");
                 return;
@@ -98,7 +93,6 @@ void AudioCommandDispatcher::handle(const OpenPluginAuditionCommand& command,
         },
         kPluginAuditionTimeout);
     if (!submitted) {
-        timelineOperationRunning.store(false, std::memory_order_release);
         pending->fail("runtimeLifecycle", "The VST lifecycle executor is stopping.",
                       "plugin.audition.open");
     }
@@ -122,16 +116,15 @@ bool AudioCommandDispatcher::openPluginAudition(
         error = "Opening a plug-in requires an active audio device.";
         return false;
     }
-    auto loaded = std::make_shared<PluginRack>();
-    if (const auto loadError = loaded->load(path, {}, sampleRate, blockSize,
-                                            PluginProcessingMode::realtime, false, {}, {})) {
-        error = loadError->scope + ": " + loadError->message;
-        return false;
-    }
+    PluginLoadRequest request;
+    request.path = path;
+    request.mode = PluginProcessingMode::realtime;
+    auto building = BuildingPluginRack::load(request, sampleRate, blockSize, error);
+    if (!building.has_value()) return false;
+    auto loaded = std::move(*building).publish();
     audition.install(loaded, sampleRate, blockSize);
-    auditionEditor = std::make_shared<PluginEditorHost>(
-        std::move(loaded), PluginEditorHost::StateCallback{},
-        PluginEditorHost::ClosingStateCallback{}, PluginEditorHost::ParameterCallback{}, [this] {
+    auditionEditor =
+        std::make_shared<PluginEditorHost>(loaded, PluginEditorHost::ObservationCallback{}, [this] {
             // Closing the window ends the audition; the plug-in is not kept.
             // The audition may have been reopened or replaced before this runs.
             (void)context.runtimeLifecycle.submit(
@@ -155,10 +148,6 @@ void AudioCommandDispatcher::closePluginAudition() {
 
 void AudioCommandDispatcher::handle(const StartTakeComparisonCommand& command,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(responder,
-                                "The Arrangement Graph is still loading a VST3. Take comparison "
-                                "can be retried shortly."))
-        return;
     const auto targetRate = context.pipeline.getSampleRate();
     juce::String comparisonError;
     if (!loadComparisonFile(context.formatManager, targetRate, command.rawPath,
@@ -201,10 +190,6 @@ void AudioCommandDispatcher::handle(const StopTakeComparisonCommand&, CommandRes
 
 void AudioCommandDispatcher::handle(const PreviewSampleCommand& command,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(
-            responder,
-            "The Arrangement Graph is still loading a VST3. Preview can be retried shortly."))
-        return;
     std::unique_ptr<juce::AudioFormatReader> reader(
         command.path.isEmpty() ? nullptr
                                : context.formatManager.createReaderFor(juce::File(command.path)));
@@ -246,10 +231,6 @@ void AudioCommandDispatcher::handle(const PreviewSampleCommand& command,
 
 void AudioCommandDispatcher::handle(const PreviewInstrumentCommand& command,
                                     CommandResponder responder) {
-    if (rejectWhileTimelineBusy(
-            responder,
-            "The Arrangement Graph is still loading a VST3. Preview can be retried shortly."))
-        return;
     if (command.definitionJson.isEmpty() || command.definitionBaseDir.isEmpty()) {
         responder.fail("preview", "Instrument preview definition is unavailable.",
                        "preview.instrument");
