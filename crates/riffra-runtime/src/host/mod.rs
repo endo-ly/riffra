@@ -109,6 +109,7 @@ pub struct DawHost {
     startup: Mutex<Option<std::thread::JoinHandle<()>>>,
     plugin_persistence: Mutex<Option<persistence::PluginStatePersistenceCoordinator>>,
     score_watch: Mutex<Option<Box<score_watch::ScoreWatcher>>>,
+    shutdown_started: AtomicBool,
     _runtime_state: riffra_host::runtime_state::RuntimeStateGuard,
 }
 
@@ -151,16 +152,6 @@ impl DawHost {
     /// Returns whether a connected client requested graceful process shutdown.
     pub fn shutdown_requested(&self) -> bool {
         self.state.shutdown_requested.load(Ordering::Acquire)
-    }
-
-    /// Reports whether the native audio engine is currently capturing input.
-    pub fn recording_active(&self) -> bool {
-        self.state
-            .audio
-            .query()
-            .status()
-            .map(|status| status.recording.active || status.recording.processing)
-            .unwrap_or(false)
     }
 
     /// Returns the Data Root owned by the Host.

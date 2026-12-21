@@ -3,4 +3,12 @@
 /**
  * Identity and health of the Host answering `host.status`.
  */
-export type HostStatus = { instanceId: string, pid: number, safeMode: boolean, dataRoot: string, runtimeGeneration: number, };
+export type HostStatus = { instanceId: string, pid: number, safeMode: boolean, dataRoot: string, runtimeGeneration: number, 
+/**
+ * Whether a render job would be lost if the Host stopped now.
+ */
+rendering: boolean, 
+/**
+ * Whether a recording is being captured or finalized.
+ */
+recording: boolean, };

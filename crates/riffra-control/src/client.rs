@@ -208,6 +208,25 @@ impl LocalHostClient {
         self.request_with_timeout(request, request.timeout_profile.deadline())
     }
 
+    /// Sends one command on its own connection and gives up after `timeout`,
+    /// so a Host that stopped answering cannot hold the caller.
+    ///
+    /// # Errors
+    /// Fails like [`Self::request`], with `timeout` bounding the handshake and
+    /// the response each.
+    pub fn request_within(
+        &self,
+        request: &ControlRequest,
+        timeout: Duration,
+    ) -> Result<ControlResponse, LocalHostClientError> {
+        request
+            .validate()
+            .map_err(|error| LocalHostClientError::InvalidRequest(error.message))?;
+        let mut connection = CommandConnection::dedicated(self.open_command_stream(timeout)?);
+        exchange(&mut connection, request, timeout)
+            .map_err(|error| error.into_client_error(&request.command, timeout))
+    }
+
     fn request_with_timeout(
         &self,
         request: &ControlRequest,
@@ -216,7 +235,8 @@ impl LocalHostClient {
         if request.timeout_profile == RequestTimeoutProfile::Standard {
             self.request_pooled(request, timeout)
         } else {
-            let mut connection = CommandConnection::dedicated(self.open_command_stream()?);
+            let mut connection =
+                CommandConnection::dedicated(self.open_command_stream(HANDSHAKE_TIMEOUT)?);
             exchange(&mut connection, request, timeout)
                 .map_err(|error| error.into_client_error(&request.command, timeout))
         }
@@ -233,9 +253,10 @@ impl LocalHostClient {
             let was_reused = pooled.is_some();
             let mut connection = match pooled {
                 Some(stream) => CommandConnection::pooled(stream, Arc::clone(&self.pool)),
-                None => {
-                    CommandConnection::pooled(self.open_command_stream()?, Arc::clone(&self.pool))
-                }
+                None => CommandConnection::pooled(
+                    self.open_command_stream(HANDSHAKE_TIMEOUT)?,
+                    Arc::clone(&self.pool),
+                ),
             };
             match exchange(&mut connection, request, timeout) {
                 Ok(response) => {
@@ -258,10 +279,13 @@ impl LocalHostClient {
         LocalHostEventStream::connect(self.descriptor.clone())
     }
 
-    fn open_command_stream(&self) -> Result<Box<dyn ReadWrite>, LocalHostClientError> {
+    fn open_command_stream(
+        &self,
+        handshake_timeout: Duration,
+    ) -> Result<Box<dyn ReadWrite>, LocalHostClientError> {
         let mut stream = transport::connect(self.descriptor.endpoint())?;
         transport::write_frame(&mut *stream, &HelloRequest::command())?;
-        let hello: HelloResponse = transport::read_frame_within(&*stream, HANDSHAKE_TIMEOUT)?;
+        let hello: HelloResponse = transport::read_frame_within(&*stream, handshake_timeout)?;
         verify_hello(&self.descriptor, hello)?;
         Ok(stream)
     }

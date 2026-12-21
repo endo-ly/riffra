@@ -10,6 +10,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
+use crate::host_process::ensure_installation_unused;
 use crate::{AppState, NativeCommandError};
 
 /// Returns the version published on the release endpoint, or null when the
@@ -56,9 +57,12 @@ pub(crate) async fn install_app_update(app: AppHandle) -> Result<(), NativeComma
             "no application update is available",
         ));
     };
-    host_connection
-        .ensure_update_shutdown_safe()
-        .map_err(NativeCommandError::command_failed)?;
+    if let Some(work) = host_connection.interrupted_work() {
+        return Err(NativeCommandError::command_failed(format!(
+            "{work} in progress. Install the update when it has finished"
+        )));
+    }
+    ensure_installation_unused().map_err(NativeCommandError::command_failed)?;
     update
         .download_and_install(|_, _| {}, || {})
         .await

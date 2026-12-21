@@ -1,9 +1,42 @@
 use super::*;
+use riffra_control::HOST_SHUTDOWN_BUDGET;
 use riffra_engine::RuntimeStartupFinished;
 use riffra_engine::runtime::RuntimeReconciler;
 use std::time::{Duration, Instant};
 
 const SHUTDOWN_STEP_TIMEOUT: Duration = Duration::from_secs(10);
+const EDITOR_CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Share of the shutdown budget kept for saving what the earlier steps
+/// captured and for releasing the remaining resources.
+const SAVE_RESERVE: Duration = Duration::from_secs(20);
+
+/// Bounds the whole shutdown sequence, so a process waiting for this Host can
+/// rely on [`HOST_SHUTDOWN_BUDGET`].
+struct ShutdownBudget {
+    capture_by: Instant,
+    finish_by: Instant,
+}
+
+impl ShutdownBudget {
+    fn start() -> Self {
+        let started = Instant::now();
+        Self {
+            capture_by: started + (HOST_SHUTDOWN_BUDGET - SAVE_RESERVE),
+            finish_by: started + HOST_SHUTDOWN_BUDGET,
+        }
+    }
+
+    /// Time a step that runs before saving may take.
+    fn before_save(&self, step: Duration) -> Duration {
+        step.min(self.capture_by.saturating_duration_since(Instant::now()))
+    }
+
+    /// Time a step that saves or releases may take.
+    fn before_exit(&self, step: Duration) -> Duration {
+        step.min(self.finish_by.saturating_duration_since(Instant::now()))
+    }
+}
 
 pub(super) struct HostLifecycle {
     gate: RwLock<()>,
@@ -32,9 +65,9 @@ impl HostLifecycle {
     pub(super) fn request_shutdown(&self) {
         self.shutting_down.store(true, Ordering::Release);
     }
-    fn close(&self) -> bool {
+    fn close(&self, timeout: Duration) -> bool {
         self.request_shutdown();
-        let deadline = Instant::now() + SHUTDOWN_STEP_TIMEOUT;
+        let deadline = Instant::now() + timeout;
         loop {
             match self.gate.try_write() {
                 Ok(guard) => {
@@ -249,12 +282,17 @@ impl DawHost {
             startup: Mutex::new(startup),
             plugin_persistence: Mutex::new(Some(plugin_persistence)),
             score_watch: Mutex::new(score_watch.map(Box::new)),
+            shutdown_started: AtomicBool::new(false),
             _runtime_state: runtime_state,
         })
     }
 
-    /// Performs the explicit shutdown sequence for the Host.
+    /// Performs the explicit shutdown sequence for the Host once.
     pub fn shutdown(&self) {
+        if self.shutdown_started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let budget = ShutdownBudget::start();
         self.state.lifecycle.request_shutdown();
         self.state.audio.lifecycle().cancel_waits_for_shutdown();
         self.state.jobs.cancel_all();
@@ -262,44 +300,49 @@ impl DawHost {
         if let Ok(mut watch) = self.score_watch.lock()
             && let Some(watch) = watch.take()
         {
-            completed &= run_bounded("score-watch", move || watch.shutdown());
+            let timeout = budget.before_save(SHUTDOWN_STEP_TIMEOUT);
+            completed &= run_bounded("score-watch", timeout, move || watch.shutdown());
         }
-        if !self.state.lifecycle.close() {
+        if !self
+            .state
+            .lifecycle
+            .close(budget.before_save(SHUTDOWN_STEP_TIMEOUT))
+        {
             completed = false;
             tracing::warn!("Host shutdown continued while an accepted operation was still running");
         }
         if !self.state.safe_mode && self.state.audio.lifecycle().sidecar_is_ready() {
-            if let Err(error) = self
-                .state
-                .audio
-                .lifecycle()
-                .stop_timeline_before_shutdown()
-                .and_then(|()| {
-                    self.state
-                        .audio
-                        .lifecycle()
-                        .close_editor_before_shutdown(std::time::Duration::from_secs(30))
-                })
-            {
+            let audio = self.state.audio.lifecycle();
+            if let Err(error) = audio.stop_timeline_before_shutdown() {
+                tracing::warn!(%error, "playback could not be stopped before shutdown");
+            }
+            let timeout = budget.before_save(EDITOR_CAPTURE_TIMEOUT);
+            if let Err(error) = audio.close_editor_before_shutdown(timeout) {
                 tracing::warn!(%error, "plugin editor state could not be captured before shutdown");
             }
-            if let Err(error) = self.state.audio.lifecycle().close_rig_before_shutdown() {
+            let timeout = budget.before_save(SHUTDOWN_STEP_TIMEOUT);
+            if let Err(error) = audio.close_rig_before_shutdown(timeout) {
                 tracing::warn!(%error, "rig state could not be captured before shutdown");
             }
         }
         if let Ok(mut persistence) = self.plugin_persistence.lock()
             && let Some(persistence) = persistence.take()
         {
-            persistence.shutdown(false);
+            let timeout = budget.before_exit(SAVE_RESERVE);
+            completed &= run_bounded("plugin-state", timeout, move || persistence.shutdown(false));
         }
         self.state.audio.lifecycle().force_shutdown();
         self.state.event_hub.close();
         let jobs = self.state.jobs.clone();
-        completed &= run_bounded("background-jobs", move || jobs.cancel_all_and_wait());
+        let timeout = budget.before_exit(SHUTDOWN_STEP_TIMEOUT);
+        completed &= run_bounded("background-jobs", timeout, move || {
+            jobs.cancel_all_and_wait();
+        });
         if let Ok(mut startup) = self.startup.lock()
             && let Some(startup) = startup.take()
         {
-            completed &= join_bounded(startup, "runtime-startup");
+            let timeout = budget.before_exit(SHUTDOWN_STEP_TIMEOUT);
+            completed &= join_bounded(startup, "runtime-startup", timeout);
         }
         if let Ok(mut control) = self.control.lock()
             && let Some(control) = control.take()
@@ -328,7 +371,11 @@ impl DawHost {
     }
 }
 
-fn run_bounded(label: &'static str, task: impl FnOnce() + Send + 'static) -> bool {
+fn run_bounded(
+    label: &'static str,
+    timeout: Duration,
+    task: impl FnOnce() + Send + 'static,
+) -> bool {
     let (sender, receiver) = std::sync::mpsc::channel();
     match std::thread::Builder::new()
         .name(format!("riffra-host-{label}-shutdown"))
@@ -336,7 +383,7 @@ fn run_bounded(label: &'static str, task: impl FnOnce() + Send + 'static) -> boo
             task();
             let _ = sender.send(());
         }) {
-        Ok(_) if receiver.recv_timeout(SHUTDOWN_STEP_TIMEOUT).is_err() => {
+        Ok(_) if receiver.recv_timeout(timeout).is_err() => {
             tracing::warn!(stage = label, "shutdown stage timed out");
             false
         }
@@ -348,8 +395,12 @@ fn run_bounded(label: &'static str, task: impl FnOnce() + Send + 'static) -> boo
     }
 }
 
-fn join_bounded(handle: std::thread::JoinHandle<()>, label: &'static str) -> bool {
-    let deadline = Instant::now() + SHUTDOWN_STEP_TIMEOUT;
+fn join_bounded(
+    handle: std::thread::JoinHandle<()>,
+    label: &'static str,
+    timeout: Duration,
+) -> bool {
+    let deadline = Instant::now() + timeout;
     while !handle.is_finished() {
         if Instant::now() >= deadline {
             tracing::warn!(stage = label, "shutdown thread timed out");

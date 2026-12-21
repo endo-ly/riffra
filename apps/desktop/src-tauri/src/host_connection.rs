@@ -1,15 +1,15 @@
 //! Desktop-side ownership and routing for the currently connected Host.
 
 use crate::host_process::detached_host_command;
-#[cfg(windows)]
-use crate::host_process::process_executable;
 use crate::model::BootstrapState;
-use riffra_api::output::HostBootstrap;
+use riffra_api::output::{HostBootstrap, HostStatus};
 use riffra_api::params::EmptyParams;
 use riffra_api::{CommandDecodeError, CommandScope, ControlCommand, ControlOutput, RuntimeCommand};
 use riffra_control::{
-    ControlResponse, HostEventFrame, LocalHostClient, LocalHostEventStreamHandle,
-    LocalHostRegistry, ProtocolError, RequestOrigin,
+    ControlRequest, ControlResponse, EXIT_DATA_ROOT_IN_USE, ErrorCode, HOST_SHUTDOWN_BUDGET,
+    HostEventFrame, LocalHostClient, LocalHostClientError, LocalHostEventStreamHandle,
+    LoggedProcess, ProtocolError, RequestOrigin, process_is_alive, process_log_path,
+    transport::TransportError,
 };
 use riffra_core::new_instance_id;
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,16 @@ use ts_rs::TS;
 const EVENT_BUFFER_LIMIT: usize = 512;
 const SHUTDOWN_BARRIER_TIMEOUT: Duration = Duration::from_secs(10);
 const HOST_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
-const HOST_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a Host may take to answer a status or shutdown request.
+const HOST_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const HOST_PROBE_INTERVAL: Duration = Duration::from_millis(100);
+/// How long to wait before starting a Host again while the Data Root is in use.
+const DATA_ROOT_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// How long a Host may stay silent before it counts as stuck.
+const UNRESPONSIVE_HOST_GRACE: Duration = Duration::from_secs(10);
+/// How long a Host may take to exit: its own budget and a margin for the
+/// operating system to end the process.
+const HOST_EXIT_TIMEOUT: Duration = HOST_SHUTDOWN_BUDGET.saturating_add(Duration::from_secs(10));
 
 /// The kind of Host currently used by the Desktop shell.
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, TS)]
@@ -238,35 +247,41 @@ impl OwnedHost {
     }
 
     fn is_alive(&mut self) -> Result<bool, String> {
-        match self.child.try_wait() {
-            Ok(None) => Ok(true),
-            Ok(Some(_)) => Ok(false),
-            Err(error) => Err(format!(
-                "managed Host process status could not be read: {error}"
-            )),
-        }
+        self.exit_status().map(|status| status.is_none())
     }
+
+    fn exit_status(&mut self) -> Result<Option<std::process::ExitStatus>, String> {
+        self.child
+            .try_wait()
+            .map_err(|error| format!("managed Host process status could not be read: {error}"))
+    }
+}
+
+/// What the Desktop finds behind the endpoint published in its Data Root.
+enum HostProbe {
+    Ready(LocalHostClient),
+    /// The Host is shutting down and still owns the Data Root.
+    Stopping {
+        pid: u32,
+    },
+    Unresponsive {
+        pid: u32,
+        error: String,
+    },
+    NotRunning,
+}
+
+/// The Host process this Desktop started.
+enum OwnedHostProcess {
+    Running { pid: u32 },
+    Exited(std::process::ExitStatus),
+    None,
 }
 
 struct PreparedHost {
     active: ActiveHost,
     bootstrap: HostBootstrap,
     reader_error: Option<Arc<Mutex<Option<String>>>>,
-}
-
-#[derive(Debug)]
-enum BootstrapRequestError {
-    Connection(String),
-    Response(String),
-}
-
-impl std::fmt::Display for BootstrapRequestError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Connection(error) => write!(formatter, "Host connection failed: {error}"),
-            Self::Response(error) => formatter.write_str(error),
-        }
-    }
 }
 
 enum ConnectionMessage {
@@ -479,28 +494,36 @@ pub struct HostConnectionManager {
     bootstrap: RwLock<Option<HostBootstrap>>,
     operation_barrier: RwLock<()>,
     connecting: AtomicBool,
+    shutting_down: AtomicBool,
     owned_host: Mutex<Option<OwnedHost>>,
     next_generation: AtomicU64,
     settings: DesktopHostSettings,
-    registry: LocalHostRegistry,
     router: Arc<DesktopEventRouter>,
     messages: Sender<ConnectionMessage>,
 }
 
 impl HostConnectionManager {
-    /// Creates the manager and connects to or starts the Desktop's Host.
+    /// Creates the manager and connects to or starts the Desktop's Host in the
+    /// background. The outcome reaches the shell as a connection change.
+    ///
+    /// # Errors
+    /// Fails when a connection thread cannot be started.
     pub fn open(app: AppHandle, settings: DesktopHostSettings) -> Result<Arc<Self>, String> {
-        Self::start(
-            Arc::new(TauriConnectionOutlet { app }),
-            settings,
-            LocalHostRegistry::current_user(),
-        )
+        let manager = Self::start(Arc::new(TauriConnectionOutlet { app }), settings)?;
+        let connecting = Arc::clone(&manager);
+        thread::Builder::new()
+            .name("riffra-desktop-host-connect".into())
+            .spawn(move || {
+                // A failure is logged and shown by the connection itself.
+                let _ = connecting.reconnect();
+            })
+            .map_err(|error| format!("Desktop Host connection thread could not start: {error}"))?;
+        Ok(manager)
     }
 
     fn start(
         outlet: Arc<dyn ConnectionEventOutlet>,
         settings: DesktopHostSettings,
-        registry: LocalHostRegistry,
     ) -> Result<Arc<Self>, String> {
         let router = DesktopEventRouter::new(outlet);
         let (messages, receiver) = mpsc::channel();
@@ -515,28 +538,15 @@ impl HostConnectionManager {
             bootstrap: RwLock::new(None),
             operation_barrier: RwLock::new(()),
             connecting: AtomicBool::new(false),
+            shutting_down: AtomicBool::new(false),
             owned_host: Mutex::new(None),
-            next_generation: AtomicU64::new(1),
+            next_generation: AtomicU64::new(0),
             settings,
-            registry,
             router,
             messages,
         });
         manager.start_message_loop(receiver)?;
-        manager.initialize()
-    }
-
-    fn initialize(self: &Arc<Self>) -> Result<Arc<Self>, String> {
-        let prepared = match self.prepare_connection(1) {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                self.router.discard(1);
-                return Err(error);
-            }
-        };
-        let (_, old) = self.install_prepared(prepared)?;
-        self.retire_old(old, None);
-        Ok(Arc::clone(self))
+        Ok(manager)
     }
 
     fn start_message_loop(
@@ -603,20 +613,49 @@ impl HostConnectionManager {
                 },
             )
         };
-        let state = {
-            let Ok(active) = self.active.read() else {
-                return;
-            };
-            active.state()
-        };
+        let state = self.active_state();
+        tracing::warn!(reason = ?state.reason, "Desktop lost its Host connection");
         drop(_write);
         if let ActiveHost::Attached { events, .. } = previous {
             events.halt();
         }
+        self.show_disconnected(&state);
+    }
+
+    /// Makes a failed connection attempt the reason the Desktop is
+    /// disconnected. A Host that is still attached stays attached, and an
+    /// attempt cut short by closing the Desktop is not a failure.
+    fn record_connection_failure(&self, error: &str) {
+        if self.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        tracing::error!(%error, "Desktop could not connect to a Host");
+        let Ok(write) = self.operation_barrier.write() else {
+            return;
+        };
+        {
+            let Ok(mut active) = self.active.write() else {
+                return;
+            };
+            let ActiveHost::Disconnected {
+                generation, reason, ..
+            } = &mut *active
+            else {
+                return;
+            };
+            *generation = self.allocate_generation();
+            *reason = error.to_owned();
+        }
+        let state = self.active_state();
+        drop(write);
+        self.show_disconnected(&state);
+    }
+
+    fn show_disconnected(&self, state: &HostConnectionState) {
         let bootstrap = self.bootstrap.read().ok().and_then(|b| b.clone());
-        let bootstrap = bootstrap.map(|bootstrap| self.to_desktop_bootstrap(&state, &bootstrap));
+        let bootstrap = bootstrap.map(|bootstrap| self.to_desktop_bootstrap(state, &bootstrap));
         self.router
-            .invalidate(state.generation, &state, bootstrap.as_ref());
+            .invalidate(state.generation, state, bootstrap.as_ref());
     }
 
     fn install_prepared(
@@ -675,102 +714,132 @@ impl HostConnectionManager {
         })
     }
 
-    fn prepare_connection(&self, generation: u64) -> Result<PreparedHost, String> {
-        if let Some(client) = self.find_running_host()? {
-            return self.prepare_attached(client, generation);
+    /// Attaches to the Host of the Data Root, or starts one once the Data Root
+    /// is free. A Host that is shutting down is waited for, and a stuck Host is
+    /// replaced when this Desktop started it.
+    fn prepare_connection(&self) -> Result<PreparedHost, String> {
+        let release_deadline = Instant::now() + HOST_EXIT_TIMEOUT;
+        let mut startup_deadline = None;
+        let mut silent_since = None;
+        let mut attach_failed = false;
+        loop {
+            if self.shutting_down.load(Ordering::Acquire) {
+                return Err("Desktop is shutting down".into());
+            }
+            match probe_host(&self.settings.data_root) {
+                HostProbe::Ready(client) => {
+                    let generation = self.allocate_generation();
+                    match self.prepare_attached(client, generation) {
+                        Ok(prepared) => return Ok(prepared),
+                        Err(error) => {
+                            self.router.discard(generation);
+                            // The Host may have begun to stop after it
+                            // answered, so look at it once more.
+                            if attach_failed {
+                                return Err(error);
+                            }
+                            attach_failed = true;
+                        }
+                    }
+                }
+                HostProbe::Stopping { pid } => {
+                    silent_since = None;
+                    if Instant::now() >= release_deadline {
+                        self.replace_stuck_host(pid, "it did not finish shutting down")?;
+                    }
+                }
+                HostProbe::Unresponsive { pid, error } => {
+                    let silent_since = *silent_since.get_or_insert_with(Instant::now);
+                    let deadline =
+                        startup_deadline.unwrap_or(silent_since + UNRESPONSIVE_HOST_GRACE);
+                    if Instant::now() >= deadline {
+                        self.replace_stuck_host(pid, &error)?;
+                        if startup_deadline.is_some() {
+                            return Err(self.startup_error(&format!(
+                                "Riffra Host started but did not answer: {error}"
+                            )));
+                        }
+                    }
+                }
+                HostProbe::NotRunning => {
+                    silent_since = None;
+                    match self.owned_host_process()? {
+                        OwnedHostProcess::None => {
+                            self.spawn_managed_host()?;
+                            startup_deadline = Some(Instant::now() + HOST_STARTUP_TIMEOUT);
+                        }
+                        OwnedHostProcess::Running { pid } => {
+                            if let Some(deadline) = startup_deadline {
+                                if Instant::now() >= deadline {
+                                    self.stop_owned_host_with_pid(pid);
+                                    return Err(self.startup_error(&format!(
+                                        "Riffra Host did not start within {} seconds",
+                                        HOST_STARTUP_TIMEOUT.as_secs()
+                                    )));
+                                }
+                            } else if Instant::now() >= release_deadline {
+                                self.replace_stuck_host(pid, "it did not finish shutting down")?;
+                            }
+                        }
+                        OwnedHostProcess::Exited(status) => {
+                            let started_here = startup_deadline.take().is_some();
+                            if started_here && status.code() != Some(EXIT_DATA_ROOT_IN_USE) {
+                                return Err(self
+                                    .startup_error(&format!("Riffra Host stopped with {status}")));
+                            }
+                            if started_here && Instant::now() >= release_deadline {
+                                return Err(self.startup_error(
+                                    "Another Riffra process is still using the Data Root",
+                                ));
+                            }
+                            thread::sleep(DATA_ROOT_RETRY_INTERVAL);
+                        }
+                    }
+                }
+            }
+            thread::sleep(HOST_PROBE_INTERVAL);
         }
-        if self.owned_host_pid()?.is_some() {
-            return Err(
-                "Desktop-managed Riffra Host is running but its control endpoint is unavailable"
-                    .into(),
-            );
+    }
+
+    fn startup_error(&self, message: &str) -> String {
+        format!(
+            "{message}. Details are in {}",
+            process_log_path(&self.settings.data_root, LoggedProcess::Host).display()
+        )
+    }
+
+    /// Stops a stuck Host so another one can take over its Data Root.
+    ///
+    /// # Errors
+    /// Fails when another program started the Host, because only that program's
+    /// user can decide to stop it.
+    fn replace_stuck_host(&self, pid: u32, problem: &str) -> Result<(), String> {
+        let Some(mut owned) = self.take_owned_host_matching(pid) else {
+            return Err(format!(
+                "Riffra Host (PID {pid}) is not responding: {problem}. Stop that process, then reconnect"
+            ));
+        };
+        tracing::warn!(pid, problem, "Replacing the stuck managed Host");
+        force_stop_owned_host(&mut owned, pid);
+        Ok(())
+    }
+
+    fn stop_owned_host_with_pid(&self, pid: u32) {
+        if let Some(mut owned) = self.take_owned_host_matching(pid) {
+            self.stop_owned_host(&mut owned);
         }
-        let owned = self.spawn_managed_host()?;
-        let pid = owned.pid();
-        *self
+    }
+
+    /// Starts the managed Host unless the Desktop is already shutting down,
+    /// which would leave the new process without an owner to stop it.
+    fn spawn_managed_host(&self) -> Result<(), String> {
+        let mut owned = self
             .owned_host
             .lock()
-            .expect("owned Host lock was poisoned") = Some(owned);
-        let deadline = Instant::now() + HOST_STARTUP_TIMEOUT;
-        let mut last_error = None;
-        loop {
-            match self.find_running_host() {
-                Ok(Some(client)) => {
-                    let managed = client.descriptor().pid == pid;
-                    return match self.prepare_attached(client, generation) {
-                        Ok(prepared) => Ok(prepared),
-                        Err(error) => {
-                            if managed {
-                                let owned = self.take_owned_host_matching(pid);
-                                self.stop_owned_host(None, owned);
-                            }
-                            Err(error)
-                        }
-                    };
-                }
-                Ok(None) => {}
-                Err(error) => last_error = Some(error),
-            }
-            match self.owned_host_matches(pid) {
-                Ok(true) => {}
-                Ok(false) => {
-                    return Err(match last_error {
-                        Some(error) => {
-                            format!("Riffra Host exited before it became attachable: {error}")
-                        }
-                        None => "Riffra Host exited before publishing its control endpoint".into(),
-                    });
-                }
-                Err(error) => {
-                    let owned = self.take_owned_host_matching(pid);
-                    self.stop_owned_host(None, owned);
-                    return Err(error);
-                }
-            }
-            if Instant::now() >= deadline {
-                let detail = last_error
-                    .map(|error| format!(": {error}"))
-                    .unwrap_or_default();
-                let owned = self.take_owned_host_matching(pid);
-                self.stop_owned_host(None, owned);
-                return Err(format!(
-                    "Riffra Host did not publish its control endpoint within {} seconds{detail}",
-                    HOST_STARTUP_TIMEOUT.as_secs()
-                ));
-            }
-            thread::sleep(Duration::from_millis(50));
+            .expect("owned Host lock was poisoned");
+        if self.shutting_down.load(Ordering::Acquire) {
+            return Err("Desktop is shutting down".into());
         }
-    }
-
-    fn find_running_host(&self) -> Result<Option<LocalHostClient>, String> {
-        match LocalHostClient::connect_data_root(&self.settings.data_root) {
-            Ok(client) => match request_host_status(&client) {
-                Ok(_) => return Ok(Some(client)),
-                Err(error) => {
-                    tracing::debug!(%error, "Published Host endpoint did not answer host.status");
-                }
-            },
-            Err(error) => {
-                tracing::debug!(%error, "Published Host endpoint could not be reached");
-            }
-        }
-        let discovered = self
-            .registry
-            .discover(|registration| {
-                ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default()))
-                    .into_request(
-                        format!("desktop-discovery-{}", registration.instance_id),
-                        RequestOrigin::Person,
-                    )
-            })
-            .map_err(|error| format!("Local Host discovery failed: {error}"))?;
-        Ok(discovered
-            .into_iter()
-            .find(|host| host.registration.data_root == self.settings.data_root)
-            .map(|host| host.client))
-    }
-
-    fn spawn_managed_host(&self) -> Result<OwnedHost, String> {
         let mut command = detached_host_command(&self.settings.riffra_binary);
         command
             .arg("--data-root")
@@ -796,7 +865,9 @@ impl HostConnectionManager {
                 self.settings.riffra_binary.display()
             )
         })?;
-        Ok(OwnedHost { child })
+        tracing::info!(pid = child.id(), "Managed Host started");
+        *owned = Some(OwnedHost { child });
+        Ok(())
     }
 
     fn prepare_attached(
@@ -857,7 +928,7 @@ impl HostConnectionManager {
             closer,
             reader: Mutex::new(Some(reader)),
         };
-        let bootstrap = match self.request_bootstrap(&client) {
+        let bootstrap = match self.request_bootstrap(&client, generation) {
             Ok(bootstrap) => bootstrap,
             Err(error) => {
                 events.halt();
@@ -889,22 +960,46 @@ impl HostConnectionManager {
     fn request_bootstrap(
         &self,
         client: &LocalHostClient,
-    ) -> Result<HostBootstrap, BootstrapRequestError> {
-        let response = client
-            .request(
-                &ControlCommand::from(RuntimeCommand::HostBootstrap(EmptyParams {})).into_request(
-                    format!("desktop-bootstrap-{}", new_instance_id()),
-                    RequestOrigin::Person,
-                ),
-            )
-            .map_err(|error| BootstrapRequestError::Connection(error.to_string()))?;
-        match response_output(response) {
-            Ok(ControlOutput::HostBootstrap(bootstrap)) => Ok(*bootstrap),
-            Ok(output) => Err(BootstrapRequestError::Response(
-                unexpected_output(output).to_string(),
-            )),
-            Err(error) => Err(BootstrapRequestError::Response(error.to_string())),
+        generation: u64,
+    ) -> Result<HostBootstrap, NativeCommandError> {
+        let request = ControlCommand::from(RuntimeCommand::HostBootstrap(EmptyParams {}))
+            .into_request(
+                format!("desktop-bootstrap-{}", new_instance_id()),
+                RequestOrigin::Person,
+            );
+        match self.request_attached(client, generation, &request)? {
+            ControlOutput::HostBootstrap(bootstrap) => Ok(*bootstrap),
+            output => Err(unexpected_output(output)),
         }
+    }
+
+    /// Sends one command over an attached connection. Only a lost connection
+    /// disconnects the Desktop; a command the Host answers too late does not.
+    fn request_attached(
+        &self,
+        client: &LocalHostClient,
+        generation: u64,
+        request: &ControlRequest,
+    ) -> Result<ControlOutput, NativeCommandError> {
+        let error = match client.request(request) {
+            Ok(response) => return response_output(response),
+            Err(error) => error,
+        };
+        let reason = error.to_string();
+        if is_unanswered(&error) || matches!(error, LocalHostClientError::InvalidRequest(_)) {
+            return Err(NativeCommandError::command_failed(reason));
+        }
+        if self
+            .messages
+            .send(ConnectionMessage::Disconnected {
+                generation,
+                reason: reason.clone(),
+            })
+            .is_err()
+        {
+            tracing::warn!("Desktop Host event loop is unavailable");
+        }
+        Err(NativeCommandError::host_unavailable(reason))
     }
 
     /// Returns the current connection snapshot.
@@ -924,17 +1019,26 @@ impl HostConnectionManager {
     }
 
     /// Reconnects to the running Host or starts one when none is running.
+    ///
+    /// # Errors
+    /// Fails when a connection attempt is already in progress or no Host could
+    /// be attached. The latter also becomes the reason shown to the user.
     pub fn reconnect(&self) -> Result<HostConnectionBootstrap, String> {
         let _operation = self.begin_connection_operation()?;
-        let generation = self.allocate_generation();
-        let prepared = match self.prepare_connection(generation) {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                self.router.discard(generation);
-                return Err(error);
-            }
-        };
-        let new_pid = prepared.active.state().pid;
+        let connected = self.connect();
+        if let Err(error) = &connected {
+            self.record_connection_failure(error);
+        }
+        connected
+    }
+
+    fn connect(&self) -> Result<HostConnectionBootstrap, String> {
+        let prepared = self.prepare_connection()?;
+        let HostConnectionState {
+            pid: new_pid,
+            generation,
+            ..
+        } = prepared.active.state();
         let write = match self.operation_barrier.write() {
             Ok(write) => write,
             Err(_) => {
@@ -986,30 +1090,7 @@ impl HostConnectionManager {
             RequestOrigin::Person,
         );
         request.expected_project_id = expected_project_id;
-        let (output, connection_failed) = match client.request(&request) {
-            Ok(response) => (response_output(response), false),
-            Err(error) => (
-                Err(NativeCommandError::host_unavailable(error.to_string())),
-                true,
-            ),
-        };
-        let output = match output {
-            Ok(output) => output,
-            Err(error) => {
-                if connection_failed
-                    && self
-                        .messages
-                        .send(ConnectionMessage::Disconnected {
-                            generation,
-                            reason: error.message.clone(),
-                        })
-                        .is_err()
-                {
-                    tracing::warn!("Desktop Host event loop is unavailable");
-                }
-                return Err(error);
-            }
-        };
+        let output = self.request_attached(&client, generation, &request)?;
         if let ControlOutput::ProjectActivation(activation) = &output {
             self.router
                 .set_active_project(&activation.project_state.active_project_id);
@@ -1022,6 +1103,7 @@ impl HostConnectionManager {
     /// External Hosts are only disconnected. The wait for in-flight commands
     /// and the managed Host process is bounded.
     pub fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::Release);
         let barrier = acquire_shutdown_barrier(&self.operation_barrier);
         let previous = if barrier.is_some() {
             let Ok(mut active) = self.active.write() else {
@@ -1043,101 +1125,76 @@ impl HostConnectionManager {
             None
         };
         drop(barrier);
-        let owned = self.take_owned_host();
-        match previous {
-            Some(ActiveHost::Attached {
-                client,
-                pid,
-                events,
-                ..
-            }) => {
-                if owned.as_ref().is_some_and(|owned| owned.pid() == pid) {
-                    self.stop_owned_host(Some(&client), owned);
-                } else {
-                    self.stop_owned_host(None, owned);
-                }
-                events.halt();
-            }
-            Some(ActiveHost::Disconnected { .. }) | None => {
-                self.stop_owned_host(None, owned);
-            }
+        if let Some(mut owned) = self.take_owned_host() {
+            self.stop_owned_host(&mut owned);
+        }
+        if let Some(ActiveHost::Attached { events, .. }) = previous {
+            events.halt();
         }
     }
 
-    fn stop_owned_host(&self, client: Option<&LocalHostClient>, owned: Option<OwnedHost>) {
-        let Some(mut owned) = owned else {
-            return;
-        };
+    /// Asks the managed Host to shut down and waits for its process to end.
+    ///
+    /// A Host publishes its endpoint late in its startup and withdraws it
+    /// before its last writes, so an unreachable Host gets time to become
+    /// reachable or to exit before it is terminated.
+    fn stop_owned_host(&self, owned: &mut OwnedHost) {
         let pid = owned.pid();
-        match owned.is_alive() {
-            Ok(true) => {}
-            Ok(false) => return,
-            Err(error) => {
-                tracing::warn!(pid, %error, "Managed Host process status could not be read");
-                force_stop_owned_host(&mut owned, pid);
-                return;
-            }
-        }
-        let connected_client = match client {
-            Some(_) => None,
-            None => connect_owned_host_endpoint(&self.settings.data_root, pid),
-        };
-        let shutdown_requested = match client.or(connected_client.as_ref()) {
-            Some(client) => match send_host_shutdown(client) {
-                Ok(()) => true,
-                Err(error) => {
-                    tracing::warn!(pid, %error, "Managed Host shutdown request failed");
-                    false
-                }
-            },
-            None => false,
-        };
-        if !shutdown_requested {
-            force_stop_owned_host(&mut owned, pid);
-            return;
-        }
-        let deadline = Instant::now() + HOST_SHUTDOWN_TIMEOUT;
+        let mut deadline = Instant::now() + UNRESPONSIVE_HOST_GRACE;
+        let mut requested = false;
         loop {
-            match owned.child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        tracing::warn!(
-                            pid,
-                            timeout_seconds = HOST_SHUTDOWN_TIMEOUT.as_secs(),
-                            "Managed Host did not exit after shutdown; terminating it"
-                        );
-                        force_stop_owned_host(&mut owned, pid);
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(50));
-                }
+            match owned.is_alive() {
+                Ok(true) => {}
+                Ok(false) => return,
                 Err(error) => {
-                    tracing::warn!(pid, %error, "Managed Host process could not be waited for");
-                    force_stop_owned_host(&mut owned, pid);
+                    tracing::warn!(pid, %error, "Managed Host process status could not be read");
+                    force_stop_owned_host(owned, pid);
                     return;
                 }
             }
+            if !requested
+                && let Some(client) = connect_owned_host_endpoint(&self.settings.data_root, pid)
+            {
+                match send_host_shutdown(&client) {
+                    Ok(()) => {
+                        requested = true;
+                        deadline = Instant::now() + HOST_EXIT_TIMEOUT;
+                    }
+                    Err(error) => {
+                        tracing::debug!(pid, %error, "Managed Host shutdown request failed");
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                tracing::warn!(pid, requested, "Managed Host did not exit; terminating it");
+                force_stop_owned_host(owned, pid);
+                return;
+            }
+            thread::sleep(HOST_PROBE_INTERVAL);
         }
     }
 
-    /// Rejects an update while an external Host runs from the installation
-    /// directory, because the installer must replace those binaries on Windows.
-    pub(crate) fn ensure_update_shutdown_safe(&self) -> Result<(), String> {
-        #[cfg(not(windows))]
-        {
-            Ok(())
-        }
-        #[cfg(windows)]
-        {
-            let current_executable = std::env::current_exe().map_err(|error| {
-                format!("Riffra executable path could not be resolved: {error}")
-            })?;
-            let install_directory = current_executable
-                .parent()
-                .ok_or_else(|| "Riffra executable has no parent directory".to_string())?;
-            let managed_pid = self.owned_host_pid()?;
-            reject_external_install_hosts(&self.registry, managed_pid, install_directory)
+    /// Names the work that stopping this Desktop's Host would interrupt.
+    ///
+    /// A Host that does not answer reports none, so it cannot keep the Desktop
+    /// open.
+    pub(crate) fn interrupted_work(&self) -> Option<&'static str> {
+        let Ok(OwnedHostProcess::Running { pid }) = self.owned_host_process() else {
+            return None;
+        };
+        // The Host keeps working even when the Desktop lost its connection.
+        let client = connect_owned_host_endpoint(&self.settings.data_root, pid)?;
+        match request_host_status(&client) {
+            Ok(status) => match (status.recording, status.rendering) {
+                (true, true) => Some("A recording and a render are"),
+                (true, false) => Some("A recording is"),
+                (false, true) => Some("A render is"),
+                (false, false) => None,
+            },
+            Err(error) => {
+                tracing::warn!(?error, "Managed Host did not report its running work");
+                None
+            }
         }
     }
 
@@ -1169,23 +1226,9 @@ impl HostConnectionManager {
             }
         };
         if let Some((client, generation)) = attached {
-            return match self.request_bootstrap(&client) {
-                Ok(bootstrap) => Ok(bootstrap),
-                Err(BootstrapRequestError::Connection(error)) => {
-                    if self
-                        .messages
-                        .send(ConnectionMessage::Disconnected {
-                            generation,
-                            reason: error.clone(),
-                        })
-                        .is_err()
-                    {
-                        tracing::warn!("Desktop Host event loop is unavailable");
-                    }
-                    Err(error)
-                }
-                Err(error) => Err(error.to_string()),
-            };
+            return self
+                .request_bootstrap(&client, generation)
+                .map_err(String::from);
         }
         self.bootstrap
             .read()
@@ -1200,39 +1243,23 @@ impl HostConnectionManager {
             .saturating_add(1)
     }
 
-    fn owned_host_pid(&self) -> Result<Option<u32>, String> {
+    /// Returns the state of the managed Host process and forgets it once its
+    /// exit has been reported.
+    fn owned_host_process(&self) -> Result<OwnedHostProcess, String> {
         let mut owned = self
             .owned_host
             .lock()
             .expect("owned Host lock was poisoned");
         let Some(host) = owned.as_mut() else {
-            return Ok(None);
+            return Ok(OwnedHostProcess::None);
         };
         let pid = host.pid();
-        if host.is_alive()? {
-            Ok(Some(pid))
-        } else {
-            *owned = None;
-            Ok(None)
-        }
-    }
-
-    fn owned_host_matches(&self, pid: u32) -> Result<bool, String> {
-        let mut owned = self
-            .owned_host
-            .lock()
-            .expect("owned Host lock was poisoned");
-        let Some(host) = owned.as_mut() else {
-            return Ok(false);
-        };
-        if host.pid() != pid {
-            return Ok(false);
-        }
-        if host.is_alive()? {
-            Ok(true)
-        } else {
-            *owned = None;
-            Ok(false)
+        match host.exit_status()? {
+            None => Ok(OwnedHostProcess::Running { pid }),
+            Some(status) => {
+                *owned = None;
+                Ok(OwnedHostProcess::Exited(status))
+            }
         }
     }
 
@@ -1257,15 +1284,9 @@ impl HostConnectionManager {
 
     fn retire_old(&self, old: ActiveHost, new_pid: Option<u32>) {
         match old {
-            ActiveHost::Attached {
-                client,
-                pid,
-                events,
-                ..
-            } => {
+            ActiveHost::Attached { pid, events, .. } => {
                 if new_pid != Some(pid) {
-                    let owned = self.take_owned_host_matching(pid);
-                    self.stop_owned_host(Some(&client), owned);
+                    self.stop_owned_host_with_pid(pid);
                 }
                 events.halt();
             }
@@ -1299,19 +1320,15 @@ fn connect_owned_host_endpoint(data_root: &Path, pid: u32) -> Option<LocalHostCl
     match LocalHostClient::connect_data_root(data_root) {
         Ok(client) if client.descriptor().pid == pid => Some(client),
         Ok(client) => {
-            tracing::warn!(
+            tracing::debug!(
                 pid,
                 connected_pid = client.descriptor().pid,
-                "Managed Host control endpoint belongs to another process; skipping shutdown request"
+                "Published endpoint belongs to another Host"
             );
             None
         }
         Err(error) => {
-            tracing::warn!(
-                pid,
-                %error,
-                "Managed Host control endpoint could not be connected for shutdown"
-            );
+            tracing::debug!(pid, %error, "Managed Host publishes no endpoint");
             None
         }
     }
@@ -1328,93 +1345,100 @@ fn force_stop_owned_host(owned: &mut OwnedHost, pid: u32) {
     }
 }
 
-fn request_host_status(client: &LocalHostClient) -> Result<(), String> {
+/// Why a Host did not report its status.
+#[derive(Debug)]
+enum HostStatusError {
+    /// The request reached no Host.
+    Unreachable(String),
+    Unanswered(String),
+    Rejected(NativeCommandError),
+}
+
+fn request_host_status(client: &LocalHostClient) -> Result<HostStatus, HostStatusError> {
+    let request = ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default()))
+        .into_request(
+            format!("desktop-status-{}", new_instance_id()),
+            RequestOrigin::Person,
+        );
     let response = client
-        .request(
-            &ControlCommand::from(RuntimeCommand::HostStatus(EmptyParams::default())).into_request(
-                format!("desktop-status-{}", new_instance_id()),
-                RequestOrigin::Person,
-            ),
-        )
-        .map_err(|error| error.to_string())?;
-    match response_output(response).map_err(|error| error.to_string())? {
-        ControlOutput::HostStatus(_) => Ok(()),
-        output => Err(unexpected_output(output).to_string()),
+        .request_within(&request, HOST_PROBE_TIMEOUT)
+        .map_err(|error| {
+            if is_unanswered(&error) {
+                HostStatusError::Unanswered(error.to_string())
+            } else {
+                HostStatusError::Unreachable(error.to_string())
+            }
+        })?;
+    match response_output(response).map_err(HostStatusError::Rejected)? {
+        ControlOutput::HostStatus(status) => Ok(status),
+        output => Err(HostStatusError::Rejected(unexpected_output(output))),
     }
 }
 
-fn send_host_shutdown(client: &LocalHostClient) -> Result<(), String> {
-    let response = client
-        .request(
-            &ControlCommand::from(RuntimeCommand::HostShutdown(EmptyParams::default()))
-                .into_request(
-                    format!("desktop-shutdown-{}", new_instance_id()),
-                    RequestOrigin::Person,
-                ),
-        )
-        .map_err(|error| error.to_string())?;
-    response_output(response)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+/// Whether a Host accepted the connection but did not answer in time, during
+/// either the handshake or the command.
+fn is_unanswered(error: &LocalHostClientError) -> bool {
+    match error {
+        LocalHostClientError::Unanswered { .. } => true,
+        LocalHostClientError::Transport(TransportError::Io(error)) => {
+            error.kind() == std::io::ErrorKind::TimedOut
+        }
+        LocalHostClientError::Transport(_)
+        | LocalHostClientError::Discovery(_)
+        | LocalHostClientError::InvalidRequest(_)
+        | LocalHostClientError::Handshake(_)
+        | LocalHostClientError::ResponseMismatch { .. } => false,
+    }
 }
 
-#[cfg(windows)]
-fn runs_from_install_directory(pid: u32, install_directory: &Path) -> Result<bool, String> {
-    let executable = process_executable(pid)?;
-    Ok(executable
-        .parent()
-        .is_some_and(|directory| same_directory(directory, install_directory)))
-}
-
-#[cfg(windows)]
-fn same_directory(left: &Path, right: &Path) -> bool {
-    let left = left.to_string_lossy();
-    let right = right.to_string_lossy();
-    left.eq_ignore_ascii_case(&right)
-}
-
-#[cfg(windows)]
-fn external_install_host_error(instance_id: &str, pid: u32) -> String {
-    format!(
-        "Riffra Host {instance_id} (PID {pid}) is running from the installation directory. Stop it before installing an update (for example: riffra --host {instance_id} host shutdown)."
-    )
-}
-
-#[cfg(windows)]
-fn reject_external_install_hosts(
-    registry: &LocalHostRegistry,
-    managed_pid: Option<u32>,
-    install_directory: &Path,
-) -> Result<(), String> {
-    for registration in registry
-        .entries()
-        .map_err(|error| format!("Riffra Host registry could not be read: {error}"))?
-    {
-        if !riffra_control::process_is_alive(registration.pid)
-            || Some(registration.pid) == managed_pid
+fn probe_host(data_root: &Path) -> HostProbe {
+    let client = match LocalHostClient::connect_data_root(data_root) {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::debug!(%error, "Data Root publishes no Host endpoint");
+            return HostProbe::NotRunning;
+        }
+    };
+    let pid = client.descriptor().pid;
+    if !process_is_alive(pid) {
+        return HostProbe::NotRunning;
+    }
+    match request_host_status(&client) {
+        Ok(_) => HostProbe::Ready(client),
+        Err(HostStatusError::Unreachable(error)) => {
+            tracing::debug!(pid, %error, "Published Host endpoint could not be reached");
+            HostProbe::NotRunning
+        }
+        Err(HostStatusError::Rejected(error))
+            if error.code == ErrorCode::HostUnavailable.as_str() =>
         {
-            continue;
+            HostProbe::Stopping { pid }
         }
-        match runs_from_install_directory(registration.pid, install_directory) {
-            Ok(true) => {
-                return Err(external_install_host_error(
-                    &registration.instance_id,
-                    registration.pid,
-                ));
-            }
-            Ok(false) => {}
-            Err(error) => {
-                if riffra_control::process_is_alive(registration.pid) {
-                    tracing::warn!(
-                        pid = registration.pid,
-                        %error,
-                        "External Host process could not be inspected during update preflight; skipping it"
-                    );
-                }
-            }
-        }
+        Err(HostStatusError::Unanswered(error)) => HostProbe::Unresponsive { pid, error },
+        Err(HostStatusError::Rejected(error)) => HostProbe::Unresponsive {
+            pid,
+            error: error.message,
+        },
     }
-    Ok(())
+}
+
+/// Asks a Host to shut down. A Host that is already shutting down, or that
+/// answers too late, may be saving, so neither is a failure.
+fn send_host_shutdown(client: &LocalHostClient) -> Result<(), String> {
+    let request = ControlCommand::from(RuntimeCommand::HostShutdown(EmptyParams::default()))
+        .into_request(
+            format!("desktop-shutdown-{}", new_instance_id()),
+            RequestOrigin::Person,
+        );
+    match client.request_within(&request, HOST_PROBE_TIMEOUT) {
+        Ok(response) => match response_output(response) {
+            Ok(_) => Ok(()),
+            Err(error) if error.code == ErrorCode::HostUnavailable.as_str() => Ok(()),
+            Err(error) => Err(error.to_string()),
+        },
+        Err(error) if is_unanswered(&error) => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 fn response_output(response: ControlResponse) -> Result<ControlOutput, NativeCommandError> {
@@ -1490,14 +1514,12 @@ fn default_vst3_root() -> String {
 mod tests {
     use super::*;
     use riffra_api::output::{
-        ClientCanonicalState, HostStatus, ProjectState, ProjectSummary, RuntimeProjectionStatus,
+        ClientCanonicalState, ProjectState, ProjectSummary, RuntimeProjectionStatus,
         ScoreSyncStatus,
     };
-    #[cfg(windows)]
-    use riffra_control::LocalHostRegistration;
     use riffra_control::{
-        CommandResult, ControlRequest, EndpointDescriptor, ErrorCode, HelloRequest, HelloResponse,
-        LocalControlEndpoint, ProtocolError, publish_endpoint, transport,
+        CommandResult, EndpointDescriptor, HelloRequest, HelloResponse, LocalControlEndpoint,
+        publish_endpoint, transport,
     };
     use riffra_core::{CreativeSession, HistoryState, Origin, RevisionMeta, WorkState};
     use std::path::Path;
@@ -1613,6 +1635,7 @@ mod tests {
     struct FakeHost {
         descriptor: EndpointDescriptor,
         stop: Arc<AtomicBool>,
+        shutting_down: Arc<AtomicBool>,
         shutdown_requests: Arc<AtomicUsize>,
         thread: Option<JoinHandle<()>>,
     }
@@ -1624,11 +1647,13 @@ mod tests {
             let listener = transport::LocalControlListener::bind(descriptor.endpoint())
                 .expect("fake Host listener should bind");
             let stop = Arc::new(AtomicBool::new(false));
+            let shutting_down = Arc::new(AtomicBool::new(false));
             let shutdown_requests = Arc::new(AtomicUsize::new(0));
             let bootstrap = test_bootstrap(data_root);
             let thread = {
                 let descriptor = descriptor.clone();
                 let stop = Arc::clone(&stop);
+                let shutting_down = Arc::clone(&shutting_down);
                 let shutdown_requests = Arc::clone(&shutdown_requests);
                 thread::Builder::new()
                     .name("riffra-desktop-fake-host".into())
@@ -1640,6 +1665,7 @@ mod tests {
                                     let descriptor = descriptor.clone();
                                     let bootstrap = bootstrap.clone();
                                     let stop = Arc::clone(&stop);
+                                    let shutting_down = Arc::clone(&shutting_down);
                                     let shutdown_requests = Arc::clone(&shutdown_requests);
                                     let _ = thread::Builder::new()
                                         .name("riffra-desktop-fake-host-client".into())
@@ -1649,6 +1675,7 @@ mod tests {
                                                 &descriptor,
                                                 &bootstrap,
                                                 &stop,
+                                                &shutting_down,
                                                 &shutdown_requests,
                                             );
                                         });
@@ -1667,6 +1694,7 @@ mod tests {
             Self {
                 descriptor,
                 stop,
+                shutting_down,
                 shutdown_requests,
                 thread: Some(thread),
             }
@@ -1692,6 +1720,7 @@ mod tests {
         descriptor: &EndpointDescriptor,
         bootstrap: &HostBootstrap,
         stop: &AtomicBool,
+        shutting_down: &AtomicBool,
         shutdown_requests: &AtomicUsize,
     ) {
         let hello: HelloRequest = match transport::read_frame(&mut *stream) {
@@ -1719,6 +1748,11 @@ mod tests {
                         Err(_) => return,
                     };
                     let response = match request.command.as_str() {
+                        _ if shutting_down.load(Ordering::Acquire) => ControlResponse::failure(
+                            request.request_id,
+                            Some(0),
+                            ProtocolError::new(ErrorCode::HostUnavailable, "shutting down"),
+                        ),
                         "host.status" => ControlResponse::success(
                             request.request_id,
                             0,
@@ -1728,6 +1762,8 @@ mod tests {
                                 safe_mode: true,
                                 data_root: bootstrap.data_root.to_string_lossy().into_owned(),
                                 runtime_generation: 1,
+                                rendering: false,
+                                recording: false,
                             })),
                         ),
                         "host.bootstrap" => ControlResponse::success(
@@ -1778,23 +1814,26 @@ mod tests {
         }
     }
 
+    fn start_manager(outlet: &Arc<RecordedOutlet>, data_root: &Path) -> Arc<HostConnectionManager> {
+        HostConnectionManager::start(
+            Arc::clone(outlet) as Arc<dyn ConnectionEventOutlet>,
+            settings(data_root.to_path_buf()),
+        )
+        .unwrap()
+    }
+
     #[test]
     fn desktop_attaches_to_a_running_host_and_keeps_it_alive_on_exit() {
         // Arrange
         let data_root = temp_root("attach");
         std::fs::create_dir_all(&data_root).unwrap();
-        let registry_root = temp_root("attach-registry");
         let pid = std::process::id();
         let host = FakeHost::start(&data_root, pid);
         let outlet = Arc::new(RecordedOutlet::default());
 
         // Act
-        let manager = HostConnectionManager::start(
-            Arc::clone(&outlet) as Arc<dyn ConnectionEventOutlet>,
-            settings(data_root.clone()),
-            LocalHostRegistry::at(&registry_root),
-        )
-        .unwrap();
+        let manager = start_manager(&outlet, &data_root);
+        manager.reconnect().unwrap();
         let connected = manager.state();
         let bootstrap = manager.desktop_bootstrap().unwrap();
         let status = manager
@@ -1830,7 +1869,107 @@ mod tests {
         assert!(response.ok);
         drop(host);
         let _ = std::fs::remove_dir_all(data_root);
-        let _ = std::fs::remove_dir_all(registry_root);
+    }
+
+    #[test]
+    fn desktop_waits_for_a_host_that_is_shutting_down() {
+        // Arrange
+        let data_root = temp_root("handover");
+        std::fs::create_dir_all(&data_root).unwrap();
+        let host = FakeHost::start(&data_root, std::process::id());
+        host.shutting_down.store(true, Ordering::Release);
+        let manager = start_manager(&Arc::default(), &data_root);
+        let shutting_down = Arc::clone(&host.shutting_down);
+        let successor = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(400));
+            shutting_down.store(false, Ordering::Release);
+        });
+
+        // Act
+        let connected = manager.reconnect().unwrap();
+
+        // Assert
+        assert_eq!(connected.state.mode, HostConnectionMode::Attached);
+        successor.join().unwrap();
+        manager.shutdown();
+        drop(host);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[test]
+    fn a_host_that_cannot_start_becomes_the_disconnect_reason() {
+        // Arrange
+        let data_root = temp_root("missing-host");
+        std::fs::create_dir_all(&data_root).unwrap();
+        let outlet = Arc::new(RecordedOutlet::default());
+        let manager = start_manager(&outlet, &data_root);
+
+        // Act
+        let error = manager.reconnect().unwrap_err();
+
+        // Assert
+        let state = manager.state();
+        assert_eq!(state.mode, HostConnectionMode::Disconnected);
+        assert!(error.contains("missing-riffra"));
+        assert_eq!(state.reason, Some(error));
+        assert!(state.generation > 0);
+        assert!(outlet.events().iter().any(|event| matches!(
+            event,
+            RecordedEvent::Invalidated { generation } if *generation == state.generation
+        )));
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    /// Starts a process that ends by itself after about `seconds`.
+    fn spawn_process_for(seconds: u32) -> std::process::Child {
+        let mut command = if cfg!(windows) {
+            let mut command = std::process::Command::new("ping");
+            command.args(["-n", &(seconds + 1).to_string(), "127.0.0.1"]);
+            command
+        } else {
+            let mut command = std::process::Command::new("sleep");
+            command.arg(seconds.to_string());
+            command
+        };
+        command.stdout(std::process::Stdio::null()).spawn().unwrap()
+    }
+
+    #[test]
+    fn a_host_that_withdrew_its_endpoint_may_finish_its_last_writes() {
+        // Arrange
+        let data_root = temp_root("finishing-host");
+        let manager = start_manager(&Arc::default(), &data_root);
+        let mut owned = OwnedHost {
+            child: spawn_process_for(1),
+        };
+
+        // Act
+        manager.stop_owned_host(&mut owned);
+
+        // Assert
+        let status = owned.exit_status().unwrap().unwrap();
+        assert!(status.success(), "the Host was terminated: {status}");
+    }
+
+    #[test]
+    fn only_a_stuck_host_started_by_the_desktop_is_replaced() {
+        // Arrange
+        let data_root = temp_root("stuck-host");
+        let manager = start_manager(&Arc::default(), &data_root);
+        let child = spawn_process_for(60);
+        let pid = child.id();
+
+        // Act
+        let external = manager.replace_stuck_host(pid, "no answer");
+        let survived = process_is_alive(pid);
+        *manager.owned_host.lock().unwrap() = Some(OwnedHost { child });
+        let owned = manager.replace_stuck_host(pid, "no answer");
+
+        // Assert
+        assert!(external.unwrap_err().contains(&pid.to_string()));
+        assert!(survived);
+        assert!(owned.is_ok());
+        assert!(!process_is_alive(pid));
     }
 
     #[test]
@@ -1838,15 +1977,10 @@ mod tests {
         // Arrange
         let data_root = temp_root("disconnect");
         std::fs::create_dir_all(&data_root).unwrap();
-        let registry_root = temp_root("disconnect-registry");
         let host = FakeHost::start(&data_root, std::process::id());
         let outlet = Arc::new(RecordedOutlet::default());
-        let manager = HostConnectionManager::start(
-            Arc::clone(&outlet) as Arc<dyn ConnectionEventOutlet>,
-            settings(data_root.clone()),
-            LocalHostRegistry::at(&registry_root),
-        )
-        .unwrap();
+        let manager = start_manager(&outlet, &data_root);
+        manager.reconnect().unwrap();
 
         // Act
         drop(host);
@@ -1872,7 +2006,6 @@ mod tests {
         )));
         manager.shutdown();
         let _ = std::fs::remove_dir_all(data_root);
-        let _ = std::fs::remove_dir_all(registry_root);
     }
 
     #[test]
@@ -1888,38 +2021,5 @@ mod tests {
         assert!(connect_owned_host_endpoint(&data_root, pid.wrapping_add(1)).is_none());
         drop(host);
         let _ = std::fs::remove_dir_all(data_root);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn update_preflight_rejects_external_hosts_from_the_install_directory() {
-        // Arrange
-        let registry_root = temp_root("update-registry");
-        let registry = LocalHostRegistry::at(&registry_root);
-        let pid = std::process::id();
-        let descriptor = EndpointDescriptor::new("external-instance", pid);
-        registry
-            .register(&LocalHostRegistration::from_descriptor(
-                &registry_root,
-                &descriptor,
-                riffra_core::now_ms(),
-            ))
-            .unwrap();
-        let install_directory = std::env::current_exe()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_path_buf();
-
-        // Act
-        let external = reject_external_install_hosts(&registry, None, &install_directory);
-        let managed = reject_external_install_hosts(&registry, Some(pid), &install_directory);
-
-        // Assert
-        let error = external.unwrap_err();
-        assert!(error.contains("external-instance"));
-        assert!(error.contains("host shutdown"));
-        assert!(managed.is_ok());
-        let _ = std::fs::remove_dir_all(registry_root);
     }
 }

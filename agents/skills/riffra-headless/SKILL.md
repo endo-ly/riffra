@@ -47,7 +47,7 @@ riffra --data-root ./riffra-data serve             # 通常モード(Native audi
 riffra --data-root ./riffra-data serve --safe-mode # Safe Mode(音声・MIDI・外部プラグインをオフライン化し Host だけを起動)
 ```
 
-`serve` は終了シグナル(SIGINT / SIGTERM)を受けるまでフォアグラウンドで動作する。エージェントからはバックグラウンドで起動し、`riffra --attach host status` で稼働を確認してから使う。停止は `riffra --attach host shutdown` かプロセスへのシグナルで行う。
+`serve` は終了シグナル(SIGINT / SIGTERM)を受けるまでフォアグラウンドで動作する。エージェントからはバックグラウンドで起動し、`riffra --attach host status` で稼働を確認してから使う。停止は `riffra --attach host shutdown` かプロセスへのシグナルで行う。DataRootが使用中で起動できないときは終了コード3で終わる。起動・停止・失敗の記録は `<data-root>/logs/host.log` に残る。
 
 通常モードは Native audio engine の実行ファイル(`riffra-engine`)を必要とし、無い場合は `native/audio-engine` 配下のbuild scriptでビルドする。Safe Modeではサイドカー不要である。
 

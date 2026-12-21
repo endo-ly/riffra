@@ -194,10 +194,10 @@ impl AudioSupervisor {
         .map(drop)
     }
 
-    pub(crate) fn close_rig_before_shutdown(&self) -> NativeAudioResult<()> {
+    pub(crate) fn close_rig_before_shutdown(&self, timeout: Duration) -> NativeAudioResult<()> {
         self.request_during_shutdown(
             SidecarCommand::Projection(ProjectionCommand::CloseRig),
-            Duration::from_secs(10),
+            timeout,
         )
         .map(drop)
     }

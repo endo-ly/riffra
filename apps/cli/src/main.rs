@@ -20,9 +20,10 @@ use riffra_api::params::{
 };
 use riffra_api::{ControlCommand, RuntimeCommand, compact_agent_response};
 use riffra_control::{
-    CommandResult, ControlRequest, ControlResponse, ErrorCode, ProtocolError, RequestOrigin,
+    CommandResult, ControlRequest, ControlResponse, EXIT_DATA_ROOT_IN_USE, ErrorCode,
+    ProtocolError, RequestOrigin,
 };
-use riffra_runtime::Dispatcher;
+use riffra_runtime::{Dispatcher, HostError};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -32,6 +33,19 @@ enum RunFailure {
     Protocol(Box<ControlResponse>),
     Job(Box<ControlResponse>),
     Local(String),
+    DataRootInUse(String),
+}
+
+impl std::fmt::Display for RunFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Protocol(response) | Self::Job(response) => match &response.error {
+                Some(error) => write!(formatter, "{}: {}", error.code, error.message),
+                None => formatter.write_str("command failed"),
+            },
+            Self::Local(message) | Self::DataRootInUse(message) => formatter.write_str(message),
+        }
+    }
 }
 
 impl From<String> for RunFailure {
@@ -49,6 +63,18 @@ impl From<&str> for RunFailure {
 impl From<ProtocolError> for RunFailure {
     fn from(error: ProtocolError) -> Self {
         Self::Local(format!("{}: {}", error.code, error.message))
+    }
+}
+
+impl From<HostError> for RunFailure {
+    fn from(error: HostError) -> Self {
+        match error {
+            HostError::DataRootInUse => Self::DataRootInUse(error.to_string()),
+            HostError::DataRoot(_)
+            | HostError::Session(_)
+            | HostError::Control(_)
+            | HostError::State(_) => Self::Local(error.to_string()),
+        }
     }
 }
 
@@ -101,6 +127,10 @@ fn main() {
         Err(RunFailure::Local(message)) => {
             eprintln!("riffra: {message}");
             std::process::exit(1);
+        }
+        Err(RunFailure::DataRootInUse(message)) => {
+            eprintln!("riffra: {message}");
+            std::process::exit(EXIT_DATA_ROOT_IN_USE);
         }
     }
 }
@@ -201,8 +231,7 @@ fn run(cli: Cli) -> Result<(), RunFailure> {
         return serve::run(
             data_root.ok_or_else(|| "--data-root is required for serve".to_string())?,
             args.clone(),
-        )
-        .map_err(RunFailure::Local);
+        );
     }
     if let Some(CliCommand::Mcp(args)) = cli.command.as_ref() {
         if attach {

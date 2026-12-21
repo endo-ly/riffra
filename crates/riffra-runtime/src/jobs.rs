@@ -325,6 +325,27 @@ impl JobRegistry {
         Ok(active)
     }
 
+    /// Whether any render has not reached a terminal state.
+    pub(crate) fn rendering(&self) -> bool {
+        let records = self
+            .records
+            .lock()
+            .expect("job registry lock should not be poisoned");
+        records.values().any(|record| {
+            let status = record
+                .status
+                .lock()
+                .expect("job status lock should not be poisoned");
+            matches!(
+                status.kind,
+                JobKind::Render | JobKind::RenderStems | JobKind::RenderCapture
+            ) && matches!(
+                status.state,
+                JobState::Queued | JobState::Running | JobState::Cancelling
+            )
+        })
+    }
+
     pub fn cancel(&self, id: &str) -> Option<JobStatus> {
         let record = self.records.lock().ok()?.get(id).cloned()?;
         if let Ok(mut status) = record.status.lock() {

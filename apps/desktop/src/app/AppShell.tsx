@@ -1,5 +1,5 @@
 import { useSession, useSessionContext } from '@/session/session-context';
-import { selectHostReady, selectShowcaseClean } from '@/session/selectors';
+import { selectHostConnecting, selectHostReady, selectShowcaseClean } from '@/session/selectors';
 import clsx from 'clsx';
 import { useEffect, useState } from 'react';
 import { useAppShortcuts } from '@/app/hooks/useAppShortcuts';
@@ -35,6 +35,8 @@ export function AppShell() {
   const importProject = useSession((state) => state.project.importPackage);
   const hostReason = useSession((state) => state.host.connection.reason);
   const hostConnected = useSession(selectHostReady);
+  const hostConnecting = useSession(selectHostConnecting);
+  const reconnectHost = useSession((state) => state.host.reconnect);
   const viewMode = useSession((state) => state.workspace.viewMode);
   const toggleViewMode = useSession((state) => state.workspace.toggleViewMode);
   const setShowcaseClean = useSession((state) => state.workspace.setShowcaseClean);
@@ -61,10 +63,12 @@ export function AppShell() {
       <BootScreen
         selector={sessionSelector}
         connected={hostConnected}
+        connecting={hostConnecting}
         reason={hostReason}
         error={bootstrapError}
         loading={bootstrapLoading}
         onRetry={retryBootstrap}
+        onReconnect={reconnectHost}
       />
     );
 

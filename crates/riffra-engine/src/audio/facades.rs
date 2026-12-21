@@ -454,8 +454,8 @@ impl AudioLifecycle<'_> {
         self.supervisor.close_editor_before_shutdown(timeout)
     }
 
-    pub fn close_rig_before_shutdown(&self) -> NativeAudioResult<()> {
-        self.supervisor.close_rig_before_shutdown()
+    pub fn close_rig_before_shutdown(&self, timeout: Duration) -> NativeAudioResult<()> {
+        self.supervisor.close_rig_before_shutdown(timeout)
     }
 
     pub fn stop_timeline_before_shutdown(&self) -> NativeAudioResult<()> {

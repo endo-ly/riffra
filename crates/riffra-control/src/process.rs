@@ -1,4 +1,13 @@
-//! Operating-system process inspection helpers.
+//! Process conventions shared by a Host and the processes that start it.
+
+use std::time::Duration;
+
+/// Exit code of a Host that could not start because another Host still owns
+/// its Data Root.
+pub const EXIT_DATA_ROOT_IN_USE: i32 = 3;
+
+/// Longest time a Host takes to shut down, including saving plugin state.
+pub const HOST_SHUTDOWN_BUDGET: Duration = Duration::from_secs(60);
 
 /// Returns whether the operating system still has a live process for `pid`.
 pub fn process_is_alive(pid: u32) -> bool {

@@ -118,6 +118,14 @@ impl HostState {
         &self.identity
     }
 
+    /// Reports whether the native audio engine is capturing or finalizing input.
+    pub(super) fn recording_active(&self) -> riffra_engine::NativeAudioResult<bool> {
+        self.audio
+            .query()
+            .status()
+            .map(|status| status.recording.active || status.recording.processing)
+    }
+
     /// Returns the Host that owns this state, if it is still running.
     pub(super) fn owner(&self) -> Option<Arc<HostState>> {
         self.owner_weak.upgrade()

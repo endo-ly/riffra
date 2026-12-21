@@ -34,6 +34,10 @@ pub struct HostStatus {
     pub safe_mode: bool,
     pub data_root: String,
     pub runtime_generation: u64,
+    /// Whether a render job would be lost if the Host stopped now.
+    pub rendering: bool,
+    /// Whether a recording is being captured or finalized.
+    pub recording: bool,
 }
 
 /// Lightweight Host description used by Host selectors.

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { HostConnectionState, ProjectSummary } from '@/model/generated';
+import { selectHostConnecting } from '@/session/selectors';
 import { useSession, useSessionStore } from '@/session/session-context';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { ContextMenu } from '@/shared/ui/ContextMenu';
@@ -33,6 +34,7 @@ export function ProjectHostSelector() {
   const store = useSessionStore();
   const state = host.connection;
   const reconnecting = host.reconnecting;
+  const connecting = useSession(selectHostConnecting);
   const error = host.error;
   const projectState = project.boot?.projectState ?? null;
   const projectSwitching = project.switching;
@@ -190,7 +192,7 @@ export function ProjectHostSelector() {
     close();
   };
 
-  const hostBusy = reconnecting || projectSwitching;
+  const hostBusy = connecting || projectSwitching;
   const hostDetail =
     state.mode === 'disconnected'
       ? (state.reason ?? 'Host is disconnected')
