@@ -27,6 +27,13 @@ export const selectShowcaseClean = (state: SessionState) =>
 export const selectHostReady = (state: SessionState) =>
   state.host.connection.mode !== 'disconnected' && !state.host.reconnecting;
 /**
+ * Whether a connection attempt is running: the user's, or the one Desktop
+ * startup makes, whose outcome is the first numbered generation.
+ */
+export const selectHostConnecting = (state: SessionState) =>
+  state.host.reconnecting ||
+  (state.host.connection.mode === 'disconnected' && state.host.connection.generation === 0);
+/**
  * Whether editing waits: Riffra is restarting to install an update, the Host
  * is not ready, a Project is opening, or the Runtime is loading devices. Edits
  * made meanwhile would be lost or would restart the load, so the Workspace

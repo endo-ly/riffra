@@ -62,7 +62,13 @@ flowchart TB
 
 ネイティブ子プロセスの寿命は起動した Host に従属させる。Windows では Host 単位の Job Object に入れて Host の消滅とともに終了させ、それ以外の OS では子プロセス側が stdin の切断と `--parent-pid` で渡された親の消滅を監視して自ら終了する。
 
-Desktop は既定 DataRoot で稼働中の Host があればそれへ Attach し、なければ自身の PID を `--managed-by-client-pid` に渡して `riffra serve` を起動してから Attach する。Desktop は自身が起動した Host だけを終了時に `host.shutdown` で停止し、外部起動の Host は切断だけを行う。Desktop が起動する Host は Desktop の Job Object に入れず、Desktop が強制終了された場合も Host がクライアント PID の消滅を検知してグレースフルに終了する。
+Desktop はユーザーごとに 1 つだけ起動し、2 回目の起動は既存のウィンドウを前面に出す。ウィンドウは Host の状態にかかわらず起動時に必ず表示し、Host への接続は裏で進めて、失敗した理由と再接続の操作をウィンドウ内に示す。
+
+Desktop は既定 DataRoot で稼働中の Host があればそれへ Attach し、なければ自身の PID を `--managed-by-client-pid` に渡して `riffra serve` を起動してから Attach する。停止処理中の Host がいる間は DataRoot が空くのを待つ。応答しなくなった Host は、自身が起動したものだけを強制終了して起動し直し、外部起動のものは PID を示して利用者に委ねる。
+
+Desktop は自身が起動した Host だけを終了時に `host.shutdown` で停止し、外部起動の Host は切断だけを行う。停止によって録音か書き出しが中断される場合は、閉じる前に確認する。Desktop が起動する Host は Desktop の Job Object に入れず、Desktop が強制終了された場合も Host がクライアント PID の消滅を検知してグレースフルに終了する。
+
+Desktop と Host は `<data_root>/logs/` の `desktop.log` と `host.log` に起動・停止・失敗を記録する。
 
 ### 2.2 実行モード
 

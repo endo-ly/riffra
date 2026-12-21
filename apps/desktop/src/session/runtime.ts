@@ -323,6 +323,11 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
     })
     .catch((error: unknown) => {
       if (!disposed) store.getState().host.setError(errorText(error));
+    })
+    .finally(() => {
+      // Reading the state only once changes are observed leaves no gap in
+      // which the connection could settle unnoticed.
+      if (!disposed) void store.getState().host.refresh();
     });
   void api
     .onRuntimeStartupFinished((event) => {
@@ -333,7 +338,6 @@ export function bindSessionRuntime(store: SessionStore, api: NativeApi): () => v
       else startupUnlisten = stop;
     })
     .catch(logNativeError('onRuntimeStartupFinished'));
-  void store.getState().host.refresh();
   return () => {
     disposed = true;
     subscriptions.forEach((stop) => stop());

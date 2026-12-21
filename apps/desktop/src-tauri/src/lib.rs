@@ -26,10 +26,16 @@ mod update_commands;
 use host_commands::*;
 use host_connection::{DesktopHostSettings, HostConnectionManager, NativeCommandError};
 use model::BootstrapState;
+use riffra_control::{LoggedProcess, start_process_log};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{Manager, RunEvent};
-use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_window_state::StateFlags;
+
+/// Set while a close request waits for the Host or for the user's answer.
+static CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
 
 struct AppState {
     pub(crate) host_connection: Option<Arc<HostConnectionManager>>,
@@ -94,6 +100,13 @@ fn open_host_connection(app: &tauri::App) -> Result<Arc<HostConnectionManager>, 
         .audio_dir()
         .map_err(|error| format!("User Music folder is unavailable: {error}"))?
         .join("Riffra");
+    if let Err(error) = start_process_log(
+        &data_root,
+        LoggedProcess::Desktop,
+        env!("CARGO_PKG_VERSION"),
+    ) {
+        eprintln!("Riffra Desktop log could not be started: {error}");
+    }
     let resources_root = app
         .path()
         .resource_dir()
@@ -129,13 +142,63 @@ fn initialize(app: &mut tauri::App) -> Result<(), String> {
     Ok(())
 }
 
+/// Brings the main window to the front, whatever state it was left in.
+fn show_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    for result in [window.show(), window.unminimize(), window.set_focus()] {
+        if let Err(error) = result {
+            tracing::warn!(%error, "main window could not be brought to the front");
+        }
+    }
+}
+
+/// Closes the window once the user accepts losing the work its Host is still
+/// doing. Runs on its own thread because it waits for the Host and the user.
+fn close_after_confirmation(window: tauri::Window, host: Arc<HostConnectionManager>) {
+    if CLOSE_PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let closing = window.clone();
+    let spawned = std::thread::Builder::new()
+        .name("riffra-desktop-close".into())
+        .spawn(move || {
+            let confirmed = host.interrupted_work().is_none_or(|work| {
+                closing
+                    .dialog()
+                    .message(format!("{work} in progress. Closing Riffra stops it."))
+                    .title("Close Riffra?")
+                    .kind(MessageDialogKind::Warning)
+                    .buttons(MessageDialogButtons::OkCancelCustom(
+                        "Close Riffra".into(),
+                        "Keep open".into(),
+                    ))
+                    .parent(&closing)
+                    .blocking_show()
+            });
+            CLOSE_PENDING.store(false, Ordering::Release);
+            if confirmed {
+                destroy_window(&closing);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::error!(%error, "running work could not be checked before closing");
+        CLOSE_PENDING.store(false, Ordering::Release);
+        destroy_window(&window);
+    }
+}
+
+fn destroy_window(window: &tauri::Window) {
+    if let Err(error) = window.destroy() {
+        tracing::error!(%error, "main window could not be closed");
+    }
+}
+
 /// Reports a startup failure to the user and exits with a non-zero status
 /// instead of panicking inside the event loop.
 fn report_startup_failure(app: &tauri::App, error: &str) {
     eprintln!("Riffra could not start: {error}");
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
-    }
     let handle = app.handle().clone();
     let message = format!("Riffra could not start.\n\n{error}");
     let spawned = std::thread::Builder::new()
@@ -157,25 +220,49 @@ fn report_startup_failure(app: &tauri::App, error: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = match tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // A development build runs beside the installed application.
+    if !cfg!(debug_assertions) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            show_main_window(app);
+        }));
+    }
+    let app = match builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                // Showing the window belongs to startup, never to a state
+                // left behind by an earlier run.
+                .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
+                .build(),
+        )
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed)
-                && let Some(state) = window.try_state::<AppState>()
-                && let Some(host) = state.host_connection.as_ref()
-            {
-                // The window is actually gone. A Desktop-managed Host is
-                // stopped gracefully; an external Host only loses its
-                // Desktop-side connection.
+            let Some(state) = window.try_state::<AppState>() else {
+                return;
+            };
+            let Some(host) = state.host_connection.as_ref() else {
+                return;
+            };
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                close_after_confirmation(window.clone(), Arc::clone(host));
+            } else if matches!(event, WindowEvent::Destroyed) {
+                // The window is actually gone. Starting Riffra again opens a
+                // new window, which waits for this Host to finish.
+                tauri_plugin_single_instance::destroy(window);
+                // A Desktop-managed Host is stopped gracefully; an external
+                // Host only loses its Desktop-side connection.
                 host.shutdown();
             }
         })
         .setup(|app| {
-            if let Err(error) = initialize(app) {
-                tracing::error!(%error, "Riffra Desktop could not open its Host");
-                report_startup_failure(app, &error);
+            match initialize(app) {
+                Ok(()) => show_main_window(app.handle()),
+                Err(error) => {
+                    tracing::error!(%error, "Riffra Desktop could not start");
+                    report_startup_failure(app, &error);
+                }
             }
             Ok(())
         })
