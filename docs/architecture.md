@@ -60,15 +60,31 @@ flowchart TB
 | `riffra` (CLI)        | Standalone 編集、`serve`、Attached 接続                               | Standalone 時のみ DataRootLease と Core を保持                                                 |
 | `riffra mcp`          | stdio 経由で稼働中 Host を操作する MCP サーバー                       | 接続先 Host へのクライアント状態のみ                                                           |
 
-ネイティブ子プロセスの寿命は起動した Host に従属させる。Windows では Host 単位の Job Object に入れて Host の消滅とともに終了させ、それ以外の OS では子プロセス側が stdin の切断と `--parent-pid` で渡された親の消滅を監視して自ら終了する。
+#### 起動と終了
 
-Desktop はユーザーごとに 1 つだけ起動し、2 回目の起動は既存のウィンドウを前面に出す。ウィンドウは Host の状態にかかわらず起動時に必ず表示し、Host への接続は裏で進めて、失敗した理由と再接続の操作をウィンドウ内に示す。
+| プロセス              | 起動する側 | 通常の終了                        | 起動元が異常終了したとき                                                   |
+| --------------------- | ---------- | --------------------------------- | -------------------------------------------------------------------------- |
+| Desktop               | 利用者     | ウィンドウを閉じる                | —                                                                          |
+| Host (Desktop が起動) | Desktop    | Desktop の終了時に停止            | `--managed-by-client-pid` の PID 消滅を検知し、保存して終了                |
+| Host (外部で起動)     | CLI        | `host.shutdown` か終了シグナル    | 影響なし                                                                   |
+| ネイティブ子プロセス  | Host       | Host の終了時、単発は処理の完了時 | Windows は Job Object、他の OS は stdin 切断と `--parent-pid` の監視で終了 |
 
-Desktop は既定 DataRoot で稼働中の Host があればそれへ Attach し、なければ自身の PID を `--managed-by-client-pid` に渡して `riffra serve` を起動してから Attach する。停止処理中の Host がいる間は DataRoot が空くのを待つ。応答しなくなった Host は、自身が起動したものだけを強制終了して起動し直し、外部起動のものは PID を示して利用者に委ねる。
+- Desktop はユーザーごとに 1 つ。2 回目の起動は既存のウィンドウを前面に出す。
+- 録音・書き出しを中断する終了は、閉じる前に確認する。
+- 起動・停止・失敗の記録先は `<data_root>/logs/` の `desktop.log` と `host.log`。
 
-Desktop は自身が起動した Host だけを終了時に `host.shutdown` で停止し、外部起動の Host は切断だけを行う。停止によって録音か書き出しが中断される場合は、閉じる前に確認する。Desktop が起動する Host は Desktop の Job Object に入れず、Desktop が強制終了された場合も Host がクライアント PID の消滅を検知してグレースフルに終了する。
+#### Host の状態と Desktop の動作
 
-Desktop と Host は `<data_root>/logs/` の `desktop.log` と `host.log` に起動・停止・失敗を記録する。
+ウィンドウは Host の状態によらず表示し、接続は裏で進める。
+
+| 既定 DataRoot の Host     | Desktop の動作               |
+| ------------------------- | ---------------------------- |
+| 稼働中                    | 接続する                     |
+| なし                      | 起動して接続する             |
+| 停止処理中                | 終了を待ち、起動して接続する |
+| 応答なし (Desktop が起動) | 強制終了し、起動し直す       |
+| 応答なし (外部で起動)     | PID を表示し、利用者に委ねる |
+| 起動・接続に失敗          | 理由と再接続ボタンを表示する |
 
 ### 2.2 実行モード
 
