@@ -35,6 +35,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_window_state::StateFlags;
 
 /// Set while a close request waits for the Host or for the user's answer.
+/// Starting Riffra again clears it, which keeps the window open.
 static CLOSE_PENDING: AtomicBool = AtomicBool::new(false);
 
 struct AppState {
@@ -164,8 +165,8 @@ fn close_after_confirmation(window: tauri::Window, host: Arc<HostConnectionManag
     let spawned = std::thread::Builder::new()
         .name("riffra-desktop-close".into())
         .spawn(move || {
-            let confirmed = host.interrupted_work().is_none_or(|work| {
-                closing
+            if let Some(work) = host.interrupted_work() {
+                let confirmed = closing
                     .dialog()
                     .message(format!("{work} in progress. Closing Riffra stops it."))
                     .title("Close Riffra?")
@@ -175,22 +176,35 @@ fn close_after_confirmation(window: tauri::Window, host: Arc<HostConnectionManag
                         "Keep open".into(),
                     ))
                     .parent(&closing)
-                    .blocking_show()
-            });
-            CLOSE_PENDING.store(false, Ordering::Release);
-            if confirmed {
-                destroy_window(&closing);
+                    .blocking_show();
+                // The answer outweighs a start requested while it was awaited.
+                CLOSE_PENDING.store(confirmed, Ordering::Release);
             }
+            finish_close(&closing);
         });
     if let Err(error) = spawned {
         tracing::error!(%error, "running work could not be checked before closing");
-        CLOSE_PENDING.store(false, Ordering::Release);
-        destroy_window(&window);
+        finish_close(&window);
     }
 }
 
-fn destroy_window(window: &tauri::Window) {
-    if let Err(error) = window.destroy() {
+/// Closes the window unless the close request was withdrawn. The decision and
+/// the release of the single-instance lock share the main thread with incoming
+/// start requests, so a new start either keeps this window or opens its own.
+fn finish_close(window: &tauri::Window) {
+    let closing = window.clone();
+    let scheduled = window.run_on_main_thread(move || {
+        if !CLOSE_PENDING.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        tracing::info!("Riffra is closing");
+        // The lock belongs to the application, not to the window.
+        tauri_plugin_single_instance::destroy(closing.app_handle());
+        if let Err(error) = closing.destroy() {
+            tracing::error!(%error, "main window could not be closed");
+        }
+    });
+    if let Err(error) = scheduled {
         tracing::error!(%error, "main window could not be closed");
     }
 }
@@ -224,6 +238,8 @@ pub fn run() {
     // A development build runs beside the installed application.
     if !cfg!(debug_assertions) {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            let kept_open = CLOSE_PENDING.swap(false, Ordering::AcqRel);
+            tracing::info!(kept_open, "Riffra was started again");
             show_main_window(app);
         }));
     }
@@ -248,11 +264,9 @@ pub fn run() {
                 api.prevent_close();
                 close_after_confirmation(window.clone(), Arc::clone(host));
             } else if matches!(event, WindowEvent::Destroyed) {
-                // The window is actually gone. Starting Riffra again opens a
-                // new window, which waits for this Host to finish.
-                tauri_plugin_single_instance::destroy(window);
-                // A Desktop-managed Host is stopped gracefully; an external
-                // Host only loses its Desktop-side connection.
+                // The window is actually gone. A Desktop-managed Host is
+                // stopped gracefully; an external Host only loses its
+                // Desktop-side connection.
                 host.shutdown();
             }
         })

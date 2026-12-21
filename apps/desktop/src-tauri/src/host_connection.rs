@@ -30,6 +30,8 @@ const HOST_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a Host may take to answer a status or shutdown request.
 const HOST_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const HOST_PROBE_INTERVAL: Duration = Duration::from_millis(100);
+/// How long to wait before starting a Host again while the Data Root is in use.
+const DATA_ROOT_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 /// How long a Host may stay silent before it counts as stuck.
 const UNRESPONSIVE_HOST_GRACE: Duration = Duration::from_secs(10);
 /// How long a Host may take to exit: its own budget and a margin for the
@@ -621,8 +623,12 @@ impl HostConnectionManager {
     }
 
     /// Makes a failed connection attempt the reason the Desktop is
-    /// disconnected. A Host that is still attached stays attached.
+    /// disconnected. A Host that is still attached stays attached, and an
+    /// attempt cut short by closing the Desktop is not a failure.
     fn record_connection_failure(&self, error: &str) {
+        if self.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
         tracing::error!(%error, "Desktop could not connect to a Host");
         let Ok(write) = self.operation_barrier.write() else {
             return;
@@ -711,16 +717,31 @@ impl HostConnectionManager {
     /// Attaches to the Host of the Data Root, or starts one once the Data Root
     /// is free. A Host that is shutting down is waited for, and a stuck Host is
     /// replaced when this Desktop started it.
-    fn prepare_connection(&self, generation: u64) -> Result<PreparedHost, String> {
+    fn prepare_connection(&self) -> Result<PreparedHost, String> {
         let release_deadline = Instant::now() + HOST_EXIT_TIMEOUT;
         let mut startup_deadline = None;
         let mut silent_since = None;
+        let mut attach_failed = false;
         loop {
             if self.shutting_down.load(Ordering::Acquire) {
                 return Err("Desktop is shutting down".into());
             }
             match probe_host(&self.settings.data_root) {
-                HostProbe::Ready(client) => return self.prepare_attached(client, generation),
+                HostProbe::Ready(client) => {
+                    let generation = self.allocate_generation();
+                    match self.prepare_attached(client, generation) {
+                        Ok(prepared) => return Ok(prepared),
+                        Err(error) => {
+                            self.router.discard(generation);
+                            // The Host may have begun to stop after it
+                            // answered, so look at it once more.
+                            if attach_failed {
+                                return Err(error);
+                            }
+                            attach_failed = true;
+                        }
+                    }
+                }
                 HostProbe::Stopping { pid } => {
                     silent_since = None;
                     if Instant::now() >= release_deadline {
@@ -733,6 +754,11 @@ impl HostConnectionManager {
                         startup_deadline.unwrap_or(silent_since + UNRESPONSIVE_HOST_GRACE);
                     if Instant::now() >= deadline {
                         self.replace_stuck_host(pid, &error)?;
+                        if startup_deadline.is_some() {
+                            return Err(self.startup_error(&format!(
+                                "Riffra Host started but did not answer: {error}"
+                            )));
+                        }
                     }
                 }
                 HostProbe::NotRunning => {
@@ -766,6 +792,7 @@ impl HostConnectionManager {
                                     "Another Riffra process is still using the Data Root",
                                 ));
                             }
+                            thread::sleep(DATA_ROOT_RETRY_INTERVAL);
                         }
                     }
                 }
@@ -1005,15 +1032,12 @@ impl HostConnectionManager {
     }
 
     fn connect(&self) -> Result<HostConnectionBootstrap, String> {
-        let generation = self.allocate_generation();
-        let prepared = match self.prepare_connection(generation) {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                self.router.discard(generation);
-                return Err(error);
-            }
-        };
-        let new_pid = prepared.active.state().pid;
+        let prepared = self.prepare_connection()?;
+        let HostConnectionState {
+            pid: new_pid,
+            generation,
+            ..
+        } = prepared.active.state();
         let write = match self.operation_barrier.write() {
             Ok(write) => write,
             Err(_) => {
