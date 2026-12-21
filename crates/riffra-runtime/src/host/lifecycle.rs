@@ -328,7 +328,7 @@ impl DawHost {
         if let Ok(mut persistence) = self.plugin_persistence.lock()
             && let Some(persistence) = persistence.take()
         {
-            let timeout = budget.before_exit(SHUTDOWN_STEP_TIMEOUT);
+            let timeout = budget.before_exit(SAVE_RESERVE);
             completed &= run_bounded("plugin-state", timeout, move || persistence.shutdown(false));
         }
         self.state.audio.lifecycle().force_shutdown();

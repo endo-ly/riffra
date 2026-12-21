@@ -825,8 +825,9 @@ impl HostConnectionManager {
     }
 
     fn stop_owned_host_with_pid(&self, pid: u32) {
-        let owned = self.take_owned_host_matching(pid);
-        self.stop_owned_host(None, owned);
+        if let Some(mut owned) = self.take_owned_host_matching(pid) {
+            self.stop_owned_host(&mut owned);
+        }
     }
 
     /// Starts the managed Host unless the Desktop is already shutting down,
@@ -1124,81 +1125,52 @@ impl HostConnectionManager {
             None
         };
         drop(barrier);
-        let owned = self.take_owned_host();
-        match previous {
-            Some(ActiveHost::Attached {
-                client,
-                pid,
-                events,
-                ..
-            }) => {
-                if owned.as_ref().is_some_and(|owned| owned.pid() == pid) {
-                    self.stop_owned_host(Some(&client), owned);
-                } else {
-                    self.stop_owned_host(None, owned);
-                }
-                events.halt();
-            }
-            Some(ActiveHost::Disconnected { .. }) | None => {
-                self.stop_owned_host(None, owned);
-            }
+        if let Some(mut owned) = self.take_owned_host() {
+            self.stop_owned_host(&mut owned);
+        }
+        if let Some(ActiveHost::Attached { events, .. }) = previous {
+            events.halt();
         }
     }
 
-    fn stop_owned_host(&self, client: Option<&LocalHostClient>, owned: Option<OwnedHost>) {
-        let Some(mut owned) = owned else {
-            return;
-        };
+    /// Asks the managed Host to shut down and waits for its process to end.
+    ///
+    /// A Host publishes its endpoint late in its startup and withdraws it
+    /// before its last writes, so an unreachable Host gets time to become
+    /// reachable or to exit before it is terminated.
+    fn stop_owned_host(&self, owned: &mut OwnedHost) {
         let pid = owned.pid();
-        match owned.is_alive() {
-            Ok(true) => {}
-            Ok(false) => return,
-            Err(error) => {
-                tracing::warn!(pid, %error, "Managed Host process status could not be read");
-                force_stop_owned_host(&mut owned, pid);
-                return;
-            }
-        }
-        let connected_client = match client {
-            Some(_) => None,
-            None => connect_owned_host_endpoint(&self.settings.data_root, pid),
-        };
-        let shutdown_requested = match client.or(connected_client.as_ref()) {
-            Some(client) => match send_host_shutdown(client) {
-                Ok(()) => true,
-                Err(error) => {
-                    tracing::warn!(pid, %error, "Managed Host shutdown request failed");
-                    false
-                }
-            },
-            None => false,
-        };
-        if !shutdown_requested {
-            force_stop_owned_host(&mut owned, pid);
-            return;
-        }
-        let deadline = Instant::now() + HOST_EXIT_TIMEOUT;
+        let mut deadline = Instant::now() + UNRESPONSIVE_HOST_GRACE;
+        let mut requested = false;
         loop {
-            match owned.child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        tracing::warn!(
-                            pid,
-                            timeout_seconds = HOST_EXIT_TIMEOUT.as_secs(),
-                            "Managed Host did not exit after shutdown; terminating it"
-                        );
-                        force_stop_owned_host(&mut owned, pid);
-                        return;
-                    }
-                    thread::sleep(Duration::from_millis(50));
-                }
+            match owned.is_alive() {
+                Ok(true) => {}
+                Ok(false) => return,
                 Err(error) => {
-                    tracing::warn!(pid, %error, "Managed Host process could not be waited for");
-                    force_stop_owned_host(&mut owned, pid);
+                    tracing::warn!(pid, %error, "Managed Host process status could not be read");
+                    force_stop_owned_host(owned, pid);
                     return;
                 }
             }
+            if !requested
+                && let Some(client) = connect_owned_host_endpoint(&self.settings.data_root, pid)
+            {
+                match send_host_shutdown(&client) {
+                    Ok(()) => {
+                        requested = true;
+                        deadline = Instant::now() + HOST_EXIT_TIMEOUT;
+                    }
+                    Err(error) => {
+                        tracing::debug!(pid, %error, "Managed Host shutdown request failed");
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                tracing::warn!(pid, requested, "Managed Host did not exit; terminating it");
+                force_stop_owned_host(owned, pid);
+                return;
+            }
+            thread::sleep(HOST_PROBE_INTERVAL);
         }
     }
 
@@ -1207,17 +1179,11 @@ impl HostConnectionManager {
     /// A Host that does not answer reports none, so it cannot keep the Desktop
     /// open.
     pub(crate) fn interrupted_work(&self) -> Option<&'static str> {
-        let client = {
-            let active = self.active.read().ok()?;
-            let ActiveHost::Attached { client, pid, .. } = &*active else {
-                return None;
-            };
-            if !matches!(self.owned_host_process(), Ok(OwnedHostProcess::Running { pid: owned }) if owned == *pid)
-            {
-                return None;
-            }
-            Arc::clone(client)
+        let Ok(OwnedHostProcess::Running { pid }) = self.owned_host_process() else {
+            return None;
         };
+        // The Host keeps working even when the Desktop lost its connection.
+        let client = connect_owned_host_endpoint(&self.settings.data_root, pid)?;
         match request_host_status(&client) {
             Ok(status) => match (status.recording, status.rendering) {
                 (true, true) => Some("A recording and a render are"),
@@ -1318,15 +1284,9 @@ impl HostConnectionManager {
 
     fn retire_old(&self, old: ActiveHost, new_pid: Option<u32>) {
         match old {
-            ActiveHost::Attached {
-                client,
-                pid,
-                events,
-                ..
-            } => {
+            ActiveHost::Attached { pid, events, .. } => {
                 if new_pid != Some(pid) {
-                    let owned = self.take_owned_host_matching(pid);
-                    self.stop_owned_host(Some(&client), owned);
+                    self.stop_owned_host_with_pid(pid);
                 }
                 events.halt();
             }
@@ -1360,19 +1320,15 @@ fn connect_owned_host_endpoint(data_root: &Path, pid: u32) -> Option<LocalHostCl
     match LocalHostClient::connect_data_root(data_root) {
         Ok(client) if client.descriptor().pid == pid => Some(client),
         Ok(client) => {
-            tracing::warn!(
+            tracing::debug!(
                 pid,
                 connected_pid = client.descriptor().pid,
-                "Managed Host control endpoint belongs to another process; skipping shutdown request"
+                "Published endpoint belongs to another Host"
             );
             None
         }
         Err(error) => {
-            tracing::warn!(
-                pid,
-                %error,
-                "Managed Host control endpoint could not be connected for shutdown"
-            );
+            tracing::debug!(pid, %error, "Managed Host publishes no endpoint");
             None
         }
     }
@@ -1964,21 +1920,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(data_root);
     }
 
+    /// Starts a process that ends by itself after about `seconds`.
+    fn spawn_process_for(seconds: u32) -> std::process::Child {
+        let mut command = if cfg!(windows) {
+            let mut command = std::process::Command::new("ping");
+            command.args(["-n", &(seconds + 1).to_string(), "127.0.0.1"]);
+            command
+        } else {
+            let mut command = std::process::Command::new("sleep");
+            command.arg(seconds.to_string());
+            command
+        };
+        command.stdout(std::process::Stdio::null()).spawn().unwrap()
+    }
+
+    #[test]
+    fn a_host_that_withdrew_its_endpoint_may_finish_its_last_writes() {
+        // Arrange
+        let data_root = temp_root("finishing-host");
+        let manager = start_manager(&Arc::default(), &data_root);
+        let mut owned = OwnedHost {
+            child: spawn_process_for(1),
+        };
+
+        // Act
+        manager.stop_owned_host(&mut owned);
+
+        // Assert
+        let status = owned.exit_status().unwrap().unwrap();
+        assert!(status.success(), "the Host was terminated: {status}");
+    }
+
     #[test]
     fn only_a_stuck_host_started_by_the_desktop_is_replaced() {
         // Arrange
         let data_root = temp_root("stuck-host");
         let manager = start_manager(&Arc::default(), &data_root);
-        let mut command = if cfg!(windows) {
-            let mut command = std::process::Command::new("ping");
-            command.args(["-n", "60", "127.0.0.1"]);
-            command
-        } else {
-            let mut command = std::process::Command::new("sleep");
-            command.arg("60");
-            command
-        };
-        let child = command.stdout(std::process::Stdio::null()).spawn().unwrap();
+        let child = spawn_process_for(60);
         let pid = child.id();
 
         // Act
