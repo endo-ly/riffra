@@ -641,6 +641,8 @@ impl HostState {
                 safe_mode: self.safe_mode,
                 data_root: self.data_root.to_string_lossy().into_owned(),
                 runtime_generation: self.audio.query().runtime_generation(),
+                rendering: self.jobs.rendering(),
+                recording: self.recording_active().map_err(audio_error)?,
             }),
             RuntimeCommand::HostInfo(_) => ControlOutput::HostInfo(HostInfo {
                 instance_id: self.identity().instance_id.clone(),

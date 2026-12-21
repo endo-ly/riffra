@@ -1,12 +1,13 @@
+use crate::RunFailure;
 use crate::args::ServeArgs;
 use crate::resources;
-use riffra_control::read_endpoint;
+use riffra_control::{LoggedProcess, read_endpoint, start_process_log};
 use riffra_runtime::{DawHost, HostConfig, NoopHostEventSink};
 use signal_hook::consts::SIGINT;
 #[cfg(unix)]
 use signal_hook::consts::SIGTERM;
 use signal_hook::flag;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -94,28 +95,44 @@ impl Drop for ClientProcessWatch {
 }
 
 /// Runs the foreground live Host until the process receives a termination
-/// signal or its managed client process exits.
-pub fn run(data_root: PathBuf, args: ServeArgs) -> Result<(), String> {
-    let ServeArgs {
-        safe_mode,
-        managed_by_client_pid,
-    } = args;
-    let client_watch = managed_by_client_pid
+/// signal, a client asks it to stop, or its managed client process exits.
+pub fn run(data_root: PathBuf, args: ServeArgs) -> Result<(), RunFailure> {
+    if let Err(error) =
+        start_process_log(&data_root, LoggedProcess::Host, env!("CARGO_PKG_VERSION"))
+    {
+        eprintln!("riffra: {error}");
+    }
+    tracing::info!(
+        data_root = %data_root.display(),
+        safe_mode = args.safe_mode,
+        managed_by_client_pid = args.managed_by_client_pid,
+        "Riffra Host is starting"
+    );
+    let result = serve(&data_root, &args);
+    match &result {
+        Ok(()) => tracing::info!("Riffra Host stopped"),
+        Err(failure) => tracing::error!(%failure, "Riffra Host failed"),
+    }
+    result
+}
+
+fn serve(data_root: &Path, args: &ServeArgs) -> Result<(), RunFailure> {
+    let client_watch = args
+        .managed_by_client_pid
         .map(ClientProcessWatch::new)
         .transpose()?;
     let mut config = HostConfig::new(
-        data_root.clone(),
+        data_root.to_path_buf(),
         resources::built_in_instruments_root()?,
         resources::showcase_resources_root()?,
     )
     .map_err(|error| format!("serve configuration could not be created: {error}"))?;
-    config.safe_mode = safe_mode;
-    let host =
-        DawHost::open(config, Arc::new(NoopHostEventSink)).map_err(|error| error.to_string())?;
-    let descriptor = read_endpoint(&data_root)?;
+    config.safe_mode = args.safe_mode;
+    let host = DawHost::open(config, Arc::new(NoopHostEventSink))?;
+    let descriptor = read_endpoint(data_root)?;
     eprintln!(
         "riffra serve ready: {} (instance {})",
-        riffra_control::endpoint_path(&data_root).display(),
+        riffra_control::endpoint_path(data_root).display(),
         descriptor.instance_id
     );
 
@@ -125,14 +142,19 @@ pub fn run(data_root: PathBuf, args: ServeArgs) -> Result<(), String> {
     #[cfg(unix)]
     flag::register(SIGTERM, Arc::clone(&stopped))
         .map_err(|error| format!("SIGTERM handler could not be installed: {error}"))?;
-    while !stopped.load(Ordering::Acquire)
-        && !host.shutdown_requested()
-        && client_watch
-            .as_ref()
-            .is_none_or(ClientProcessWatch::is_alive)
-    {
+    let reason = loop {
+        if stopped.load(Ordering::Acquire) {
+            break "termination signal";
+        }
+        if host.shutdown_requested() {
+            break "client request";
+        }
+        if client_watch.as_ref().is_some_and(|watch| !watch.is_alive()) {
+            break "managing client exited";
+        }
         std::thread::sleep(Duration::from_millis(100));
-    }
+    };
+    tracing::info!(reason, "Riffra Host is shutting down");
     host.shutdown();
     Ok(())
 }

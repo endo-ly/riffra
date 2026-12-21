@@ -239,7 +239,7 @@ impl HostSessionClient {
                 ProtocolError::new(
                     ErrorCode::HostUnavailable,
                     format!(
-                        "Riffra Host {exited} has exited and no Host is running on {}",
+                        "Riffra Host {exited} has exited and no Host is running on {0}\nstart Riffra Desktop or `riffra --data-root \"{0}\" serve`, then retry",
                         data_root.display()
                     ),
                 )
