@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type {
+  BackgroundJobStatus,
   BootstrapState,
   CreativeSession,
+  HostConnectionState,
   MidiClip,
   ScoreSyncStatus,
   Track,
@@ -19,6 +21,168 @@ describe('host mirror', () => {
   function bootstrapped(boot: BootstrapState) {
     return reduceHostMirror(disconnectedMirrorState(), { type: 'bootstrapped', boot });
   }
+
+  const connection = (generation: number): HostConnectionState => ({
+    mode: 'attached',
+    generation,
+    dataRoot: null,
+    instanceId: null,
+    pid: null,
+    reason: null,
+  });
+
+  const connect = (state: HostMirrorState, generation: number, bootstrap: BootstrapState | null) =>
+    reduceHostMirror(state, {
+      type: 'hostConnectionChanged',
+      state: connection(generation),
+      bootstrap,
+      error: null,
+    });
+
+  it('becomes ready within the connection event that carries the bootstrap', () => {
+    // Arrange
+    const boot = createFakeNativeApi().bootstrapState;
+
+    // Act
+    const state = connect(disconnectedMirrorState(), 1, boot);
+
+    // Assert
+    expect(state.bootstrap.kind).toBe('ready');
+    expect(selectCanonical(state)).toEqual(boot.canonical);
+    expect(state.projectScope.projectId).toBe(boot.projectState.activeProjectId);
+  });
+
+  it('ignores what an older Host connection delivers after a newer one', () => {
+    // Arrange
+    const boot = createFakeNativeApi().bootstrapState;
+    const replaced = connect(connect(disconnectedMirrorState(), 1, boot), 2, null);
+    const canonical = { ...boot.canonical, sequence: boot.canonical.sequence + 1 };
+    const { projectState, recovered } = boot;
+
+    // Act / Assert
+    expect(connect(replaced, 1, boot)).toBe(replaced);
+    expect(reduceHostMirror(replaced, { type: 'canonicalChanged', canonical })).toBe(replaced);
+    expect(
+      reduceHostMirror(replaced, {
+        type: 'projectActivated',
+        activation: { canonical, projectState, recovered },
+      }),
+    ).toBe(replaced);
+    expect(
+      reduceHostMirror(replaced, { type: 'scoreSyncChanged', status: { state: 'unlinked' } }),
+    ).toBe(replaced);
+  });
+
+  it('rejects delayed events of the previous Project after another one is activated', () => {
+    // Arrange
+    const boot = createFakeNativeApi().bootstrapState;
+    const projectA = boot.projectState.activeProjectId;
+    const at = (projectId: string, sequence: number) => ({
+      ...boot.canonical,
+      projectId,
+      sequence,
+    });
+    const activate = (from: HostMirrorState, projectId: string, sequence: number) =>
+      reduceHostMirror(from, {
+        type: 'projectActivated',
+        activation: {
+          canonical: at(projectId, sequence),
+          projectState: { ...boot.projectState, activeProjectId: projectId },
+          recovered: boot.recovered,
+        },
+      });
+    let state = activate(bootstrapped({ ...boot, canonical: at(projectA, 49) }), projectA, 50);
+    state = reduceHostMirror(state, {
+      type: 'scoreSyncChanged',
+      status: { state: 'synced', projectId: projectA, path: 'score.yaml', sequence: 50 },
+    });
+    state = reduceHostMirror(state, {
+      type: 'auditionChanged',
+      status: { state: 'live', revision: 1 },
+    });
+    const scopeOfA = state.projectScope;
+
+    // Act
+    const active = activate(state, 'project:b', 51);
+
+    // Assert
+    expect(active.projectScope.generation).toBe(scopeOfA.generation + 1);
+    expect(active.scoreSync).toBeNull();
+    expect(active.audition).toEqual({ state: 'idle' });
+    expect(activate(active, projectA, 49)).toBe(active);
+    expect(
+      reduceHostMirror(active, { type: 'canonicalChanged', canonical: at(projectA, 49) }),
+    ).toBe(active);
+    expect(
+      reduceHostMirror(active, {
+        type: 'scoreSyncChanged',
+        status: { state: 'failed', projectId: projectA, diagnostics: [] },
+      }),
+    ).toBe(active);
+  });
+
+  it('rejects a projection status of an older operation', () => {
+    // Arrange
+    const initial = disconnectedMirrorState();
+    const newer = reduceHostMirror(initial, {
+      type: 'runtimeProjectionChanged',
+      status: { ...initial.runtimeProjection, state: 'preparing', operationId: 3 },
+    });
+
+    // Act
+    const delayed = reduceHostMirror(newer, {
+      type: 'runtimeProjectionChanged',
+      status: { ...initial.runtimeProjection, state: 'failed', operationId: 2 },
+    });
+
+    // Assert
+    expect(delayed).toBe(newer);
+  });
+
+  it('keeps concurrent jobs apart without moving the foreground job', () => {
+    // Arrange
+    const jobs: BackgroundJobStatus[] = [
+      { kind: 'render', id: 'render', state: 'running', progress: 0.5, message: '', result: null },
+      {
+        kind: 'audition',
+        id: 'audition',
+        state: 'running',
+        progress: null,
+        message: '',
+        result: null,
+      },
+      {
+        kind: 'analysisMeasure',
+        id: 'measure',
+        state: 'running',
+        progress: null,
+        message: '',
+        result: null,
+      },
+      {
+        kind: 'audition',
+        id: 'audition',
+        state: 'completed',
+        progress: 1,
+        message: '',
+        result: 'audition.wav',
+      },
+    ];
+    const tracked = reduceHostMirror(disconnectedMirrorState(), {
+      type: 'foregroundJobChanged',
+      jobId: 'render',
+    });
+
+    // Act
+    const state = jobs.reduce(
+      (current, status) => reduceHostMirror(current, { type: 'jobStatusChanged', status }),
+      tracked,
+    );
+
+    // Assert
+    expect(state.jobsById).toEqual({ render: jobs[0], measure: jobs[2], audition: jobs[3] });
+    expect(state.foregroundJobId).toBe('render');
+  });
 
   it.each(['project', 'session'] as const)(
     'shares bootstrap data only within the same %s scope',

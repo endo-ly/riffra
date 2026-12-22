@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import type { MidiClip } from '@/model/generated';
+import type { MidiClip, MixBus, Track } from '@/model/generated';
 import { asClipId, asTrackId } from '@/model/ids';
 import { createSessionStore } from '@/session/store';
 import { createWorkspaceActions } from '@/session/view/actions';
+import { initialViewState } from '@/session/view/types';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 
 const clip: MidiClip = {
@@ -17,6 +18,27 @@ const clip: MidiClip = {
   events: [],
   muted: false,
   loopEnabled: false,
+};
+
+const track: Track = {
+  id: clip.trackId,
+  name: 'Instrument',
+  kind: 'instrument',
+  gainDb: 0,
+  pan: 0,
+  effects: [],
+  panLaw: 'equalPower',
+  externalAudioSourceTrackIds: [],
+};
+
+const bus: MixBus = {
+  id: 'bus:group',
+  name: 'Group',
+  kind: 'group',
+  gainDb: 0,
+  pan: 0,
+  panLaw: 'equalPower',
+  effects: [],
 };
 
 describe('workspace', () => {
@@ -69,14 +91,65 @@ describe('workspace', () => {
     expect(lower().view).toBe('closed');
   });
 
-  it('keeps the presentation mode across Project changes', () => {
+  it('drops a deleted Track or Bus from the selection and closes its devices', () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    const store = createSessionStore();
+    const workspace = createWorkspaceActions(store.updateView);
+    const { canonical } = api.bootstrapState;
+    const { arrangement } = canonical.session;
+    const accept = (step: number, tracks: Track[], buses: MixBus[]) =>
+      store.dispatchHostEvent({
+        type: 'canonicalChanged',
+        canonical: {
+          ...canonical,
+          sequence: canonical.sequence + step,
+          session: {
+            ...canonical.session,
+            arrangement: { ...arrangement, tracks, mixer: { ...arrangement.mixer, buses } },
+          },
+        },
+      });
+    const view = () => store.getState().view.workspace;
+    store.dispatchHostEvent({ type: 'bootstrapped', boot: api.bootstrapState });
+    accept(1, [track], [bus]);
+    workspace.setSelection({ kind: 'track', trackId: track.id });
+    workspace.openDevices();
+
+    // Act
+    accept(2, [], [bus]);
+
+    // Assert
+    expect(view().selection).toEqual({ kind: 'none' });
+    expect(view().focusedTrackId).toBeNull();
+    expect(view().lower.view).toBe('closed');
+
+    // Act
+    workspace.setSelection({ kind: 'bus', busId: bus.id });
+    workspace.openDevices();
+    accept(3, [], []);
+
+    // Assert
+    expect(view().selection).toEqual({ kind: 'none' });
+    expect(view().lower.view).toBe('closed');
+  });
+
+  it('resets Project editing state but keeps presentation preferences across Projects', () => {
     // Arrange
     const api = createFakeNativeApi();
     const store = createSessionStore();
     const workspace = createWorkspaceActions(store.updateView);
     store.dispatchHostEvent({ type: 'bootstrapped', boot: api.bootstrapState });
+    workspace.focusTrack(track.id);
+    workspace.openMidiEditor(clip.id);
+    store.updateView((view) => ({
+      ...view,
+      historyUi: { ...view.historyUi, selectedRowId: 'row', hasUnreadRevisions: true },
+    }));
     workspace.setViewMode('showcase');
     workspace.setShowcaseColorMode('velocity');
+    workspace.setShowcaseFrame('9:16');
+    workspace.setShowcaseClean(true);
     const boot = structuredClone(api.bootstrapState);
 
     // Act
@@ -94,7 +167,15 @@ describe('workspace', () => {
     });
 
     // Assert
-    expect(store.getState().view.workspace.viewMode).toBe('showcase');
-    expect(store.getState().view.workspace.showcaseColorMode).toBe('velocity');
+    expect(store.getState().view).toEqual({
+      workspace: {
+        ...initialViewState().workspace,
+        viewMode: 'showcase',
+        showcaseColorMode: 'velocity',
+        showcaseFrame: '9:16',
+        showcaseClean: true,
+      },
+      historyUi: initialViewState().historyUi,
+    });
   });
 });
