@@ -247,8 +247,29 @@ impl HostState {
                 project::dispatch(self, ImmediateWriteContext::new(writer), command, current)
             }
             ControlCommand::Runtime(command) => {
-                self.dispatch_runtime(command, current, writer, &source)
+                let reads_audio_status = matches!(
+                    command,
+                    RuntimeCommand::AudioStatus(_) | RuntimeCommand::RecordStatus(_)
+                );
+                let (output, sequence) =
+                    self.dispatch_runtime(command, current, writer, &source)?;
+                if !reads_audio_status {
+                    self.publish_audio_status(&output);
+                }
+                Ok((output, sequence))
             }
+        }
+    }
+
+    /// Reports the audio status a command changed through the Host events, which
+    /// are the only source clients apply it from.
+    fn publish_audio_status(&self, output: &ControlOutput) {
+        if let ControlOutput::AudioStatus(status) = output {
+            self.events.emit(HostEvent::AudioStatus(status.clone()));
+        } else if matches!(output, ControlOutput::RecordingStop(_)) {
+            // Recording finalization runs beside this command and may already
+            // have published a newer status than the one the stop returned.
+            self.audio.lifecycle().emit_status();
         }
     }
 
@@ -3392,6 +3413,69 @@ mod tests {
         }
 
         drop(held);
+        drop(state);
+        let _ = std::fs::remove_dir_all(data_root);
+    }
+
+    #[derive(Default)]
+    struct SupervisorEvents(std::sync::Mutex<Vec<HostEvent>>);
+
+    impl crate::HostEventSink for SupervisorEvents {
+        fn emit(&self, event: HostEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    #[test]
+    fn audio_status_is_published_for_changes_but_not_for_reads() {
+        // Arrange
+        let data_root = std::env::temp_dir().join(format!(
+            "riffra-runtime-audio-status-{}-{}",
+            std::process::id(),
+            new_instance_id()
+        ));
+        let supervisor_events = Arc::new(SupervisorEvents::default());
+        let state = HostState::for_test(
+            &data_root,
+            riffra_core::CreativeSession::new(1),
+            riffra_engine::AudioSupervisor::offline_with_events("test", supervisor_events.clone()),
+            true,
+        );
+        let subscription = state.subscribe_events().unwrap();
+        let published = || {
+            let mut events = Vec::new();
+            while let Ok(frame) = crate::events::tests::try_recv(&subscription) {
+                events.push(frame.event);
+            }
+            events.extend(supervisor_events.0.lock().unwrap().drain(..).map(|event| {
+                assert!(matches!(event, HostEvent::AudioStatus(_)));
+                "audio-status".to_owned()
+            }));
+            events
+        };
+
+        // Act and assert: reads publish nothing
+        for command in ["audio.status", "record.status"] {
+            let response =
+                state.dispatch_request(native_request(&state, command, serde_json::json!({})));
+            assert!(response.ok, "{command}: {:?}", response.error);
+        }
+        assert!(published().is_empty());
+
+        // Act and assert: both results that carry a changed status publish one
+        let status = state.audio.query().status().unwrap();
+        state.publish_audio_status(&ControlOutput::AudioStatus(Box::new(status.clone())));
+        assert_eq!(published(), ["audio-status"]);
+        state.publish_audio_status(&ControlOutput::RecordingStop(Box::new(
+            riffra_api::output::RecordingStopResult {
+                canonical: crate::client_state::canonical_state(&state.canonical().unwrap()),
+                audio: status,
+                projection: ArrangementProjectionOutcome::NotRequired,
+                finalization: riffra_api::output::RecordingFinalizationOutcome::NotRequired,
+            },
+        )));
+        assert_eq!(published(), ["audio-status"]);
+
         drop(state);
         let _ = std::fs::remove_dir_all(data_root);
     }

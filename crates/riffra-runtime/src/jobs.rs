@@ -2,6 +2,7 @@ use riffra_api::output::{
     AnalysisLevelsResult, AnalysisMeasureResult, BackgroundJobStatus, JobKind, JobState,
     RenderCaptureResult, RenderResult, RenderStemsResult, ScanReport,
 };
+use riffra_engine::{HostEvent, NoopHostEventSink, SharedHostEventSink};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -123,23 +124,76 @@ pub fn to_background_status(status: JobStatus) -> Result<BackgroundJobStatus, St
 /// Number of finished jobs whose records are retained.
 const MAX_FINISHED_JOBS: usize = 64;
 
+/// Smallest progress change of a job that subscribers are told about.
+const PUBLISHED_PROGRESS_STEP: f32 = 0.01;
+
+/// The part of a job status subscribers last received.
+struct PublishedStatus {
+    state: JobState,
+    progress: Option<f32>,
+    message: String,
+}
+
+impl PublishedStatus {
+    fn of(status: &JobStatus) -> Self {
+        Self {
+            state: status.state,
+            progress: status.progress,
+            message: status.message.clone(),
+        }
+    }
+
+    /// Whether `status` tells subscribers nothing they do not already know.
+    fn covers(&self, status: &JobStatus) -> bool {
+        let same_progress = match (self.progress, status.progress) {
+            (Some(published), Some(current)) => {
+                (current - published).abs() < PUBLISHED_PROGRESS_STEP
+            }
+            (published, current) => published == current,
+        };
+        self.state == status.state && self.message == status.message && same_progress
+    }
+}
+
 struct JobRecord {
     source_render_id: Option<String>,
+    /// Locked around a transition and its event, so the events of one job
+    /// leave in the order of its transitions. Always taken before `status`.
+    published: Mutex<PublishedStatus>,
     status: Mutex<JobStatus>,
     cancelled: Arc<AtomicBool>,
     finished_order: AtomicU64,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct JobRegistry {
     records: Arc<Mutex<HashMap<String, Arc<JobRecord>>>>,
     workers: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
     sequence: Arc<AtomicU64>,
     completion_sequence: Arc<AtomicU64>,
     render_access: Arc<Mutex<()>>,
+    events: SharedHostEventSink,
+}
+
+impl Default for JobRegistry {
+    fn default() -> Self {
+        Self::new(Arc::new(NoopHostEventSink))
+    }
 }
 
 impl JobRegistry {
+    /// Creates a registry that reports every job transition to `events`.
+    pub(crate) fn new(events: SharedHostEventSink) -> Self {
+        Self {
+            records: Arc::default(),
+            workers: Arc::default(),
+            sequence: Arc::default(),
+            completion_sequence: Arc::default(),
+            render_access: Arc::default(),
+            events,
+        }
+    }
+
     pub fn start(&self, kind: JobKind) -> (String, JobStatus) {
         self.start_with_source(kind, None)
     }
@@ -167,28 +221,30 @@ impl JobRegistry {
         let label = kind.label();
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
         let id = format!("job:{label}:{sequence}");
+        let status = JobStatus {
+            id: id.clone(),
+            kind,
+            state: JobState::Queued,
+            progress: None,
+            message: format!("{label} job queued."),
+            result: None,
+        };
         let record = Arc::new(JobRecord {
             source_render_id,
-            status: Mutex::new(JobStatus {
-                id: id.clone(),
-                kind,
-                state: JobState::Queued,
-                progress: None,
-                message: format!("{label} job queued."),
-                result: None,
-            }),
+            published: Mutex::new(PublishedStatus::of(&status)),
+            status: Mutex::new(status.clone()),
             cancelled: Arc::new(AtomicBool::new(false)),
             finished_order: AtomicU64::new(0),
         });
+        let _publication = record
+            .published
+            .lock()
+            .expect("job publication lock should not be poisoned");
         self.records
             .lock()
             .expect("job registry lock should not be poisoned")
             .insert(id.clone(), Arc::clone(&record));
-        let status = record
-            .status
-            .lock()
-            .expect("job status lock should not be poisoned")
-            .clone();
+        self.emit_snapshot(status.clone());
         (id, status)
     }
 
@@ -253,33 +309,34 @@ impl JobRegistry {
         else {
             return false;
         };
-        let Ok(mut status) = record.status.lock() else {
+        // `None` leaves an already finished job alone.
+        let completed = self.transition(&record, |status| {
+            if record.cancelled.load(Ordering::Acquire) || status.state == JobState::Cancelling {
+                status.state = JobState::Cancelled;
+                status.message = "Job cancelled; no partial result was promoted.".into();
+                status.result = None;
+                self.mark_finished(&record, status);
+                return Some(false);
+            }
+            if matches!(
+                status.state,
+                JobState::Cancelled | JobState::Completed | JobState::Failed
+            ) {
+                return None;
+            }
+            promote();
+            status.state = JobState::Completed;
+            status.progress = Some(1.0);
+            status.message = message.into();
+            status.result = Some(result);
+            self.mark_finished(&record, status);
+            Some(true)
+        });
+        let Some(completed) = completed.flatten() else {
             return false;
         };
-        if record.cancelled.load(Ordering::Acquire) || status.state == JobState::Cancelling {
-            status.state = JobState::Cancelled;
-            status.message = "Job cancelled; no partial result was promoted.".into();
-            status.result = None;
-            self.mark_finished(&record, &status);
-            drop(status);
-            self.reclaim_finished();
-            return false;
-        }
-        if matches!(
-            status.state,
-            JobState::Cancelled | JobState::Completed | JobState::Failed
-        ) {
-            return false;
-        }
-        promote();
-        status.state = JobState::Completed;
-        status.progress = Some(1.0);
-        status.message = message.into();
-        status.result = Some(result);
-        self.mark_finished(&record, &status);
-        drop(status);
         self.reclaim_finished();
-        true
+        completed
     }
 
     pub fn fail(&self, id: &str, message: impl Into<String>) {
@@ -348,7 +405,7 @@ impl JobRegistry {
 
     pub fn cancel(&self, id: &str) -> Option<JobStatus> {
         let record = self.records.lock().ok()?.get(id).cloned()?;
-        if let Ok(mut status) = record.status.lock() {
+        self.transition(&record, |status| {
             if matches!(
                 status.state,
                 JobState::Queued | JobState::Running | JobState::Cancelling
@@ -358,9 +415,8 @@ impl JobRegistry {
                 status.message =
                     "Cancellation requested; the worker is finishing its current block.".into();
             }
-            return Some(status.clone());
-        }
-        None
+            status.clone()
+        })
     }
 
     /// Requests cancellation for every non-terminal job owned by the Host.
@@ -371,16 +427,17 @@ impl JobRegistry {
             .map(|records| records.values().cloned().collect::<Vec<_>>())
             .unwrap_or_default();
         for record in records {
-            if let Ok(mut status) = record.status.lock()
-                && matches!(
+            self.transition(&record, |status| {
+                if matches!(
                     status.state,
                     JobState::Queued | JobState::Running | JobState::Cancelling
-                )
-            {
-                record.cancelled.store(true, Ordering::Release);
-                status.state = JobState::Cancelling;
-                status.message = "Cancellation requested because the Host is shutting down.".into();
-            }
+                ) {
+                    record.cancelled.store(true, Ordering::Release);
+                    status.state = JobState::Cancelling;
+                    status.message =
+                        "Cancellation requested because the Host is shutting down.".into();
+                }
+            });
         }
     }
 
@@ -437,20 +494,54 @@ impl JobRegistry {
         else {
             return;
         };
-        if let Ok(mut status) = record.status.lock()
-            && !matches!(
-                status.state,
-                JobState::Completed | JobState::Failed | JobState::Cancelled
-            )
-        {
-            update(&mut status, &record);
+        let finished = self.transition(&record, |status| {
             if matches!(
                 status.state,
                 JobState::Completed | JobState::Failed | JobState::Cancelled
             ) {
-                self.mark_finished(&record, &status);
-                drop(status);
-                self.reclaim_finished();
+                return false;
+            }
+            update(status, &record);
+            self.mark_finished(&record, status);
+            matches!(
+                status.state,
+                JobState::Completed | JobState::Failed | JobState::Cancelled
+            )
+        });
+        if finished == Some(true) {
+            self.reclaim_finished();
+        }
+    }
+
+    /// Applies one change to a job and reports the status it produced once the
+    /// status lock is released. Returns `None` when the record is unreadable.
+    fn transition<T>(
+        &self,
+        record: &JobRecord,
+        change: impl FnOnce(&mut JobStatus) -> T,
+    ) -> Option<T> {
+        let mut published = record.published.lock().ok()?;
+        let (output, snapshot) = {
+            let mut status = record.status.lock().ok()?;
+            let output = change(&mut status);
+            let snapshot = (!published.covers(&status)).then(|| status.clone());
+            (output, snapshot)
+        };
+        if let Some(snapshot) = snapshot {
+            *published = PublishedStatus::of(&snapshot);
+            self.emit_snapshot(snapshot);
+        }
+        Some(output)
+    }
+
+    fn emit_snapshot(&self, status: JobStatus) {
+        let id = status.id.clone();
+        match to_background_status(status) {
+            Ok(status) => self
+                .events
+                .emit(HostEvent::JobStatusChanged(Box::new(status))),
+            Err(error) => {
+                tracing::warn!(job = %id, %error, "background job status could not be published");
             }
         }
     }
@@ -533,6 +624,101 @@ pub fn serialize_result<T: Serialize>(result: &T) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use riffra_engine::HostEventSink;
+
+    type Published = (String, JobState, Option<f32>, String);
+
+    #[derive(Default)]
+    struct PublishedJobs(Mutex<Vec<Published>>);
+
+    impl PublishedJobs {
+        fn take(&self) -> Vec<Published> {
+            std::mem::take(&mut self.0.lock().unwrap())
+        }
+    }
+
+    impl HostEventSink for PublishedJobs {
+        fn emit(&self, event: HostEvent) {
+            let HostEvent::JobStatusChanged(status) = event else {
+                panic!("the job registry only reports job status");
+            };
+            let payload = serde_json::to_value(&status).unwrap();
+            self.0.lock().unwrap().push((
+                status.id().to_owned(),
+                status.state(),
+                payload["progress"].as_f64().map(|progress| progress as f32),
+                payload["message"].as_str().unwrap().to_owned(),
+            ));
+        }
+    }
+
+    #[test]
+    fn every_job_transition_is_published_in_order_and_small_progress_steps_are_withheld() {
+        // Arrange
+        let published = Arc::new(PublishedJobs::default());
+        let registry = JobRegistry::new(published.clone());
+        let step = |id: &str, state, progress, message: &str| {
+            (id.to_owned(), state, progress, message.to_owned())
+        };
+
+        // Act: progress, completion, and calls a finished job ignores
+        let (id, _) = registry.start(JobKind::Audition);
+        registry.set_running(&id, "running");
+        registry.set_progress(&id, 0.2, "rendering");
+        registry.set_progress(&id, 0.205, "rendering");
+        registry.set_progress(&id, 0.5, "rendering");
+        registry.set_progress(&id, 0.5, "encoding");
+        registry.set_running(&id, "late running");
+        registry.complete(&id, serde_json::json!("audition.wav"), "done");
+        registry.fail(&id, "late failure");
+        registry.cancel(&id);
+
+        // Assert
+        assert_eq!(
+            published.take(),
+            [
+                step(&id, JobState::Queued, None, "audition job queued."),
+                step(&id, JobState::Running, None, "running"),
+                step(&id, JobState::Running, Some(0.2), "rendering"),
+                step(&id, JobState::Running, Some(0.5), "rendering"),
+                step(&id, JobState::Running, Some(0.5), "encoding"),
+                step(&id, JobState::Completed, Some(1.0), "done"),
+            ]
+        );
+
+        // Act: every way a job can end without completing
+        let (failed, _) = registry.start(JobKind::Scan);
+        registry.fail(&failed, "broken");
+        let (cancelled, _) = registry.start(JobKind::Scan);
+        registry.cancel(&cancelled);
+        registry.complete(&cancelled, serde_json::json!({}), "done");
+        let (marked, _) = registry.start(JobKind::Scan);
+        registry.mark_cancelled(&marked);
+        let (shut_down, _) = registry.start(JobKind::Scan);
+        registry.cancel_all();
+        registry.cancel_all();
+
+        // Assert
+        let states = published
+            .take()
+            .into_iter()
+            .map(|(id, state, ..)| (id, state))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            states,
+            [
+                (failed.clone(), JobState::Queued),
+                (failed, JobState::Failed),
+                (cancelled.clone(), JobState::Queued),
+                (cancelled.clone(), JobState::Cancelling),
+                (cancelled, JobState::Cancelled),
+                (marked.clone(), JobState::Queued),
+                (marked, JobState::Cancelled),
+                (shut_down.clone(), JobState::Queued),
+                (shut_down, JobState::Cancelling),
+            ]
+        );
+    }
 
     #[test]
     fn render_sources_are_protected_until_the_worker_reaches_a_terminal_state() {
