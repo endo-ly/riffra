@@ -158,16 +158,16 @@ flowchart TD
 
 フロントエンド(`apps/desktop/src/`)は、画面骨格・機能別モジュール・共有セッション・純粋ドメイン関数・Native 境界を分離し、表示状態と正準状態を混ぜない設計とする。
 
-| 層         | 責務                                                                  |
-| ---------- | --------------------------------------------------------------------- |
-| `app`      | 起動処理、画面骨格、Workspace の組み立てと全体ショートカット          |
-| `features` | 機能ごとの画面と固有状態(timeline / midi-editor / mixer / devices 等) |
-| `session`  | 画面をまたいで共有する接続・Project・Runtime・再生状態のストア        |
-| `native`   | Tauri IPC と capability インターフェースの境界                        |
-| `model`    | Rust から生成した型と純粋な計算関数(React・Tauri 非依存)              |
-| `shared`   | ドメイン非依存の共通 UI 部品・汎用 hook・定数                         |
+| 層         | 責務                                                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------- |
+| `app`      | 起動処理、画面骨格、Workspace の組み立てと全体ショートカット                                      |
+| `features` | 機能ごとの画面と固有状態(timeline / midi-editor / mixer / devices 等)                             |
+| `session`  | Host の写し・ローカル UI 状態・オンデマンド取得・コマンド送信（mirror / view / query / commands） |
+| `native`   | Tauri IPC と capability インターフェースの境界                                                    |
+| `model`    | Rust から生成した型と純粋な計算関数(React・Tauri 非依存)                                          |
+| `shared`   | ドメイン非依存の共通 UI 部品・汎用 hook・定数                                                     |
 
-依存方向は `app` → `features` → `session` → `native` → `model` の一方向とし、`shared` は `model` と `styles` にのみ依存する。`styles` は `app`・`features`・`shared` から参照できる。この層制約は `eslint.config.js` の `no-restricted-imports` で強制され、CI の `npm run verify:fast` / `npm run verify:node` で検証する。
+依存方向は `app` → `features` → `session` → `native` → `model` の一方向とし、`shared` は `model` と `styles` にのみ依存する。`styles` は `app`・`features`・`shared` から参照できる。`session` の内部実装は `@/session` 経由でのみ参照し、`features` 同士の直接依存も禁止する。この層制約は `eslint.config.js` の `no-restricted-imports` で強制され、CI の `npm run verify:fast` / `npm run verify:node` で検証する。
 
 ### 3.4 C++ 音声エンジンの層
 
