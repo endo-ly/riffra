@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LibraryAsset } from '@/model/generated';
-import { toAssetId } from '@/model/asset-id';
-import { useSession, useSessionContext, useSessionStore } from '@/session/session-context';
-import { useSessionRead } from '@/session/hooks/useSessionRead';
+import { asAssetId } from '@/model/ids';
+import { selectActiveProjectId, useMirror, useSessionApi, useSessionQuery } from '@/session';
 import { openMidiFile } from '@/native/dialog';
 import { notify } from '@/shared/notify';
 
@@ -15,10 +14,8 @@ interface UseLibraryOptions {
 const SEARCH_DEBOUNCE_MS = 150;
 
 export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibraryOptions) {
-  const { api } = useSessionContext();
-  const store = useSessionStore();
-  const setAudio = store.getState().audio.setStatus;
-  const projectId = useSession((state) => state.project.boot?.projectState.activeProjectId ?? null);
+  const api = useSessionApi();
+  const projectId = useMirror(selectActiveProjectId);
   const { searchLibrary, updateLibraryAsset: updateAssetMetadata, previewAsset } = api;
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [edited, setEdited] = useState<Record<string, LibraryAsset>>({});
@@ -44,7 +41,7 @@ export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibr
         : null,
     [debouncedQuery, projectId, searchLibrary],
   );
-  const { data, error } = useSessionRead(request);
+  const { data, error } = useSessionQuery(request);
   useEffect(() => {
     if (error) notify.error('Search failed', { cause: error });
   }, [error]);
@@ -70,13 +67,12 @@ export function useLibrary({ query: requestedQuery, onSearchRequested }: UseLibr
     async (asset: LibraryAsset) => {
       if (asset.kind !== 'audio') return;
       try {
-        const next = await previewAsset(toAssetId(asset.id), {});
-        setAudio(next);
+        await previewAsset(asAssetId(asset.id), {});
       } catch (error) {
         notify.error('Preview failed', { cause: error });
       }
     },
-    [previewAsset, setAudio],
+    [previewAsset],
   );
   const importMidi = useCallback(async () => {
     let selected: string | null;

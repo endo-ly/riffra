@@ -2,12 +2,11 @@
 
 import { act, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
-import { TestSessionProvider } from '@/test/support/session-provider';
-import { createSessionStore } from '@/session/store';
+import { TestSessionProvider, createTestSession } from '@/test/support/session-provider';
 import type { FakeNativeApi } from '@/test/support/fake-native-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useInbox } from '@/features/library/hooks/useInbox';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId } from '@/model/ids';
 import { createFakeNativeApi, fakeAudioStatus } from '@/test/support/fake-native-api';
 import type { RecordingAsset } from '@/model/generated';
 import { notify } from '@/shared/notify';
@@ -35,8 +34,8 @@ function recording(id: string, name: string): RecordingAsset {
     processedFile: 'processed.wav',
     rawPath: `C:\\inbox\\${name}\\raw.wav`,
     processedPath: `C:\\inbox\\${name}\\processed.wav`,
-    rawAssetId: toAssetId(`asset:${name}-raw`),
-    processedAssetId: toAssetId(`asset:${name}-processed`),
+    rawAssetId: asAssetId(`asset:${name}-raw`),
+    processedAssetId: asAssetId(`asset:${name}-processed`),
     midiAssetId: null,
     capture: null,
     midiFile: null,
@@ -61,28 +60,24 @@ function recording(id: string, name: string): RecordingAsset {
   };
 }
 
-function renderInbox(
+async function renderInbox(
   api: FakeNativeApi,
   recordings: RecordingAsset[],
   reload = vi.fn().mockResolvedValue(undefined),
   onRelocate = vi.fn(),
 ) {
-  const store = createSessionStore(api);
-  store.setState((state) => ({
-    recording: {
-      ...state.recording,
-      recordings,
-      reload: async () => {
-        await reload();
-        return recordings;
-      },
-    },
-    missing: { ...state.missing, clearRelocated: onRelocate },
-  }));
-  return renderHook(() => useInbox(), {
-    wrapper: ({ children }: { children: ReactNode }) =>
-      createElement(TestSessionProvider, { api, store, children }),
+  const session = createTestSession(api);
+  vi.spyOn(session.actions.recording, 'reload').mockImplementation(async () => {
+    await reload();
+    return recordings;
   });
+  vi.spyOn(session.actions.missing, 'clearRelocated').mockImplementation(onRelocate);
+  const rendered = renderHook(() => useInbox(), {
+    wrapper: ({ children }: { children: ReactNode }) =>
+      createElement(TestSessionProvider, { api, session, children }),
+  });
+  await act(async () => undefined);
+  return rendered;
 }
 
 describe('useInbox', () => {
@@ -115,7 +110,7 @@ describe('useInbox', () => {
     });
     const reload = vi.fn().mockResolvedValue(undefined);
     const onRelocate = vi.fn();
-    const { result } = renderInbox(api, [first, second, third, fourth], reload, onRelocate);
+    const { result } = await renderInbox(api, [first, second, third, fourth], reload, onRelocate);
 
     await act(async () => {
       await result.current.preview(first);
@@ -155,7 +150,7 @@ describe('useInbox', () => {
     });
     const rename = vi.spyOn(api, 'renameRecording');
     const reload = vi.fn().mockResolvedValue(undefined);
-    const { result } = renderInbox(api, [first], reload);
+    const { result } = await renderInbox(api, [first], reload);
 
     let failure: unknown;
     await act(async () => {
@@ -184,7 +179,7 @@ describe('useInbox', () => {
       responses: { previewAsset: fakeAudioStatus() },
     });
     const preview = vi.spyOn(api, 'previewAsset');
-    const { result } = renderInbox(api, [processed, raw]);
+    const { result } = await renderInbox(api, [processed, raw]);
 
     await act(async () => {
       await result.current.preview(processed);
@@ -202,7 +197,7 @@ describe('useInbox', () => {
       recordings: [first],
       responses: { detectDuplicateRecordings: [] },
     });
-    const { result } = renderInbox(api, [first]);
+    const { result } = await renderInbox(api, [first]);
 
     await act(async () => {
       await result.current.detectDuplicates();

@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AudioSettingsDialog } from '@/features/audio/AudioSettingsDialog';
 import { createFakeNativeApi, fakeAudioStatus } from '@/test/support/fake-native-api';
-import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
+import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 import type { AudioDeviceProbe, AudioStatus } from '@/model/generated';
 
 const probe: AudioDeviceProbe = {
@@ -73,10 +73,10 @@ async function renderDialog({
     responses: { probeAudioDevices: activeProbe },
   });
   const onClose = vi.fn();
-  const store = createTestSessionStore(api);
-  await store.getState().audio.refreshDevices(false);
-  renderWithSession(<AudioSettingsDialog onClose={onClose} />, { api, store });
-  return { api, store, onClose };
+  const testSession = createTestSession(api);
+  await testSession.actions.audio.refreshDevices(false);
+  renderWithSession(<AudioSettingsDialog onClose={onClose} />, { api, session: testSession });
+  return { api, session: testSession, onClose };
 }
 
 describe('AudioSettingsDialog', () => {
@@ -133,7 +133,10 @@ describe('AudioSettingsDialog', () => {
       outputDevice: 'Speakers',
       outputChannels: [{ index: 0, name: 'Left' }],
     });
-    const { api, store } = await renderDialog({ probe: passiveProbe, status: audio });
+    const { api, session: testSession } = await renderDialog({
+      probe: passiveProbe,
+      status: audio,
+    });
     const probeChannels = vi
       .spyOn(api, 'probeDeviceChannels')
       .mockResolvedValueOnce({
@@ -167,7 +170,7 @@ describe('AudioSettingsDialog', () => {
     // Assert: a refresh does not repeat the finished probe and reports its failure.
     expect(probeChannels).toHaveBeenCalledOnce();
     api.setResponse('probeAudioDevices', { ...passiveProbe, refreshedAtMs: 2 });
-    await act(() => store.getState().audio.refreshDevices(true));
+    await act(() => testSession.actions.audio.refreshDevices(true));
     await waitFor(() => expect(probeChannels).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('probe failed'));
     await new Promise((resolve) => window.setTimeout(resolve, 50));
@@ -175,7 +178,7 @@ describe('AudioSettingsDialog', () => {
 
     // Act: a later refresh probes the still-unknown interface again.
     api.setResponse('probeAudioDevices', { ...passiveProbe, refreshedAtMs: 3 });
-    await act(() => store.getState().audio.refreshDevices(true));
+    await act(() => testSession.actions.audio.refreshDevices(true));
 
     // Assert: the probe result fills the channel choices.
     await waitFor(() => expect(probeChannels).toHaveBeenCalledTimes(3));
@@ -238,14 +241,16 @@ describe('AudioSettingsDialog', () => {
 
   it('offers recovery while an engine transition keeps the output muted', async () => {
     // Arrange
-    const { api, store } = await renderDialog({
+    const { api, session: testSession } = await renderDialog({
       status: fakeAudioStatus({
         state: 'muted',
         muteReasons: 2,
         message: 'Output stays muted until the audio engine transition finishes.',
       }),
     });
-    act(() => store.getState().runtime.acceptBootstrapStartup(true, true));
+    act(() =>
+      testSession.store.dispatchHostEvent({ type: 'runtimeStartupFinished', succeeded: true }),
+    );
     const recoverAudioDevice = vi.spyOn(api, 'recoverAudioDevice');
     const retryStartupRuntime = vi.spyOn(api, 'retryStartupRuntime');
     const user = userEvent.setup();

@@ -102,7 +102,7 @@ export class CircleOfFifthsView {
         'font-weight': 600,
         'font-family': TOKENS.typography.sans,
       });
-      label.textContent = FIFTHS_LABELS[slotIndex];
+      label.textContent = FIFTHS_LABELS[slotIndex] ?? null;
       svg.append(wedge, label);
       this.slots.push({ wedge, label });
     }
@@ -268,26 +268,28 @@ export class CircleOfFifthsView {
 
     this.nodes.forEach((node, index) => {
       const vertex = vertices[index];
-      if (!vertex) {
+      const point = points[index];
+      if (!vertex || !point) {
         hide(node);
         return;
       }
       const size = vertex.root ? shape.rootRadius : shape.nodeRadius;
-      setCircle(node, points[index], size * (1 + beatPulse * 0.3), presence);
+      setCircle(node, point, size * (1 + beatPulse * 0.3), presence);
     });
 
     const rootIndex = vertices.findIndex((vertex) => vertex.root);
-    if (rootIndex < 0) {
+    const rootPoint = points[rootIndex];
+    if (!rootPoint) {
       hide(this.rootRing);
       hide(this.rootRipple);
       return;
     }
     // Each new root sends one ripple outward from its ring.
-    setCircle(this.rootRing, points[rootIndex], shape.rootRingRadius, presence * 0.7);
+    setCircle(this.rootRing, rootPoint, shape.rootRingRadius, presence * 0.7);
     this.rootRing.setAttribute('stroke-width', '1.2');
     setCircle(
       this.rootRipple,
-      points[rootIndex],
+      rootPoint,
       shape.rootRingRadius * (1 + (1 - attack) * 1.4),
       presence * attack * 0.85,
     );
@@ -382,7 +384,7 @@ function nearestAngle(candidates: readonly number[], target: number): number {
 
 function lastBeatTime(snapshot: VisualSnapshot, timeSec: number): number {
   const index = findFirstAtOrAfter(snapshot.beats, timeSec + 1e-9) - 1;
-  return index < 0 ? Number.NEGATIVE_INFINITY : snapshot.beats[index].t;
+  return snapshot.beats[index]?.t ?? Number.NEGATIVE_INFINITY;
 }
 
 function slotAngle(slot: number): number {

@@ -1,5 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type {
+  SidechainSendId,
+  DeviceId,
   Arrangement,
   ArrangementMutationResult,
   AutomationLane,
@@ -10,20 +12,22 @@ import type {
 } from '@/model/generated';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
-import { useSession, useSessionContext } from '@/session/session-context';
+import { useActiveSession, useMirror, usePreviewedValue, useSessionApi } from '@/session';
 import { useDeviceDetails } from '@/features/devices/hooks/useDeviceDetails';
 import { DeviceSidechainEditor } from './DeviceSidechainEditor';
 import { HostingOptionsEditor } from './HostingOptionsEditor';
 import { automationValueAt } from '@/model/automation';
 import { useAutomationValueDisplay } from '@/shared/hooks/useAutomationValueDisplay';
 import styles from './Devices.module.css';
+import paramStyles from '@/shared/ui/devices/DeviceParameters.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
-import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
+import { useStableEffectOwner } from './hooks/useStableEffectOwner';
+import { nearestChoiceIndex } from './model/nearest-choice';
 
 interface DeviceParameterEditorProps {
   owner: EffectOwner;
-  deviceId: string;
+  deviceId: DeviceId;
   pluginPath: string;
   stateHash?: string;
   pluginEntry?: PluginEntry;
@@ -33,7 +37,7 @@ interface DeviceParameterEditorProps {
   arrangement: Arrangement;
   isInstrument: boolean;
   commit: (operation: Promise<ArrangementMutationResult>) => void;
-  onOpenSidechainAutomation: (sidechainSendId: string) => void;
+  onOpenSidechainAutomation: (sidechainSendId: SidechainSendId) => void;
 }
 
 function ParameterControl({
@@ -49,7 +53,7 @@ function ParameterControl({
 }: {
   parameter: DeviceParameterInfo;
   owner: EffectOwner;
-  deviceId: string;
+  deviceId: DeviceId;
   canonicalValue: number;
   disabled: boolean;
   onCommit: (value: number) => Promise<boolean>;
@@ -57,8 +61,8 @@ function ParameterControl({
   automationLane?: AutomationLane;
   timebase: ProjectTimebase;
 }) {
-  const { api } = useSessionContext();
-  const currentTick = useSession((state) => (automationLane ? state.transport.displayTick : 0));
+  const api = useSessionApi();
+  const currentTick = useMirror((mirror) => (automationLane ? mirror.transportDisplayTick : 0));
   const automated = Boolean(automationLane);
   const automationValue = automationLane
     ? automationValueAt(
@@ -70,13 +74,8 @@ function ParameterControl({
       )
     : undefined;
 
-  const sessionId = useSession((state) => state.project.boot?.canonical.session.sessionId ?? '');
-  const ownerKind = owner.kind;
-  const ownerId = 'id' in owner ? owner.id : null;
-  const formatterOwner = useMemo<EffectOwner>(() => {
-    if (ownerKind === 'master') return { kind: 'master' };
-    return { kind: ownerKind, id: ownerId! };
-  }, [ownerKind, ownerId]);
+  const sessionId = useActiveSession((active) => active.session.sessionId);
+  const formatterOwner = useStableEffectOwner(owner);
   const formatAutomationValue = useCallback(
     (value: number) =>
       api.formatDeviceParameterValue(formatterOwner, deviceId, parameter.index, value),
@@ -100,15 +99,9 @@ function ParameterControl({
     onError: () => undefined,
   });
   const name = parameter.name || `Parameter ${parameter.index}`;
-  const choiceIndex = parameter.choices.reduce(
-    (closest, choice, index, choices) =>
-      Math.abs(choice.value - control.value) < Math.abs(choices[closest].value - control.value)
-        ? index
-        : closest,
-    0,
-  );
+  const choiceIndex = nearestChoiceIndex(parameter.choices, control.value);
   return (
-    <div className={styles.parameter} data-automated={automated}>
+    <div className={paramStyles.parameter} data-automated={automated}>
       <label htmlFor={`parameter-${parameter.index}`} title={name}>
         {name} {automated ? '· AUTO' : ''}
       </label>
@@ -119,7 +112,9 @@ function ParameterControl({
           disabled={disabled}
           value={choiceIndex}
           onChange={(event) => {
-            const value = parameter.choices[Number(event.currentTarget.value)].value;
+            const choice = parameter.choices[Number(event.currentTarget.value)];
+            if (!choice) return;
+            const { value } = choice;
             control.begin();
             control.change(value);
             void control.commit(value);
@@ -149,7 +144,7 @@ function ParameterControl({
           disabled={disabled}
         />
       )}
-      <span className={styles.parameterValue}>
+      <span className={paramStyles.parameterValue}>
         <output title={`${canonicalValue.toFixed(3)} normalized`}>
           {parameter.displayValue
             ? `${parameter.displayValue}${parameter.label ? ` ${parameter.label}` : ''}`
@@ -194,8 +189,8 @@ function ParameterControl({
 }
 
 export function DeviceParameterEditor(props: DeviceParameterEditorProps) {
-  const { api } = useSessionContext();
-  const playing = useSession((state) => state.transport.status?.state === 'playing');
+  const api = useSessionApi();
+  const playing = useMirror((mirror) => mirror.transportStatus?.state === 'playing');
   const { automationLanesByParameter, deviceAutomated } = useMemo(() => {
     const automationLanesByParameter = new Map<string, AutomationLane>();
     let deviceAutomated = false;
@@ -245,7 +240,7 @@ export function DeviceParameterEditor(props: DeviceParameterEditorProps) {
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
       {details && (
         <>
-          <header className={styles.detailsHeader}>
+          <header className={paramStyles.detailsHeader}>
             <strong>{details.inspection.name}</strong>
             {details.parameters.length > 8 && (
               <input
@@ -298,7 +293,7 @@ export function DeviceParameterEditor(props: DeviceParameterEditorProps) {
             onOpenAutomation={props.onOpenSidechainAutomation}
           />
           {visibleParameters.length > 0 && (
-            <div className={styles.parameters} role="group" aria-label="Parameters">
+            <div className={paramStyles.parameters} role="group" aria-label="Parameters">
               {visibleParameters.map((parameter) => {
                 const lane = parameter.parameterId
                   ? automationLanesByParameter.get(parameter.parameterId)

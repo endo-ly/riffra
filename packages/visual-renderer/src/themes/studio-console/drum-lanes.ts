@@ -84,10 +84,11 @@ export function drawDrumLanes(
     const centerY = top + rowHeight * (index + 0.5);
     for (
       let cursor = findFirstAtOrAfter(lane.hits, axis.startSec - 1);
-      cursor < lane.hits.length && lane.hits[cursor].t <= axis.endSec;
+      cursor < lane.hits.length;
       cursor += 1
     ) {
       const hit = lane.hits[cursor];
+      if (!hit || hit.t > axis.endSec) break;
       // Hits are instants: a block is at least as wide as it is tall, and
       // shrinks when sixteenths sit too close to tell apart.
       const sixteenthPx = hit.sixteenthSec * axis.pxPerSec;

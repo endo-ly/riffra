@@ -30,7 +30,8 @@ export function AudioWaveform({
     // how far the loop was stretched.
     const visible: number[] = [];
     for (let index = 0; index < totalPoints && visible.length < 240; index += stride) {
-      visible.push(source[index % source.length]);
+      const point = source[index % source.length];
+      if (point !== undefined) visible.push(point);
     }
     return visible
       .map((value, index) => {

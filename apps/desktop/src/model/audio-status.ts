@@ -64,5 +64,11 @@ function sameFields(a: object, b: object): boolean {
 }
 
 function sameFieldsAll(a: readonly object[], b: readonly object[]): boolean {
-  return a.length === b.length && a.every((item, index) => sameFields(item, b[index]));
+  return (
+    a.length === b.length &&
+    a.every((item, index) => {
+      const other = b[index];
+      return other !== undefined && sameFields(item, other);
+    })
+  );
 }

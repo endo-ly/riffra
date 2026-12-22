@@ -1,7 +1,7 @@
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { usePointerGesture } from '@/shared/hooks/usePointerGesture';
 import { notify } from '@/shared/notify';
-import type { TrackKind } from '@/model/generated';
+import type { TrackId, TrackKind } from '@/model/generated';
 import {
   buildClipMovesFromDelta,
   trackIdAtPointer,
@@ -9,6 +9,7 @@ import {
   type MoveableClip,
   type TrackRowBounds,
 } from '@/features/timeline/model/clip-interactions';
+import { asTrackId } from '@/model/ids';
 
 interface ClipMoveGestureOptions<T extends MoveableClip> {
   event: ReactPointerEvent<HTMLElement>;
@@ -19,19 +20,19 @@ interface ClipMoveGestureOptions<T extends MoveableClip> {
   pixelsPerTick: number;
   snapTick: (tick: number, temporaryOff?: boolean) => number;
   trackRows: readonly TrackRowBounds[];
-  trackIds: readonly string[];
-  trackAcceptsKind: (trackId: string, kind: TrackKind) => boolean;
+  trackIds: readonly TrackId[];
+  trackAcceptsKind: (trackId: TrackId, kind: TrackKind) => boolean;
   setSnapGuide: (tick: number | null) => void;
   startGesture: ReturnType<typeof usePointerGesture>;
   onDuplicate: (anchor: number) => void;
   onMove: (moves: ClipMove[]) => void;
 }
 
-export function readTrackRows(fallbackTrackId: string): TrackRowBounds[] {
+export function readTrackRows(fallbackTrackId: TrackId): TrackRowBounds[] {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-arrange-track]')).map((row) => {
     const bounds = row.getBoundingClientRect();
     return {
-      trackId: row.dataset.trackId ?? fallbackTrackId,
+      trackId: asTrackId(row.dataset.trackId ?? fallbackTrackId),
       top: bounds.top,
       bottom: bounds.bottom,
     };

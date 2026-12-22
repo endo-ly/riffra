@@ -1,6 +1,5 @@
 import type { BackgroundJobStatus } from '@/model/generated';
-import { useSession } from '@/session/session-context';
-import { selectHostReady } from '@/session/selectors';
+import { selectHostReady, useMirror, useSessionActions } from '@/session';
 import { Notice } from '@/shared/ui/message/Notice';
 
 const JOB_TITLES: Record<BackgroundJobStatus['kind'], string> = {
@@ -14,9 +13,11 @@ const JOB_TITLES: Record<BackgroundJobStatus['kind'], string> = {
 };
 
 export function BackgroundJobNotice() {
-  const job = useSession((state) => state.jobs.active);
-  const cancel = useSession((state) => state.jobs.cancel);
-  const hostConnected = useSession(selectHostReady);
+  const job = useMirror(({ foregroundJobId, jobsById }) =>
+    foregroundJobId ? jobsById[foregroundJobId] : undefined,
+  );
+  const { cancel } = useSessionActions().jobs;
+  const hostConnected = useMirror(selectHostReady);
   if (!job || !['queued', 'running', 'cancelling'].includes(job.state)) return null;
   return (
     <Notice

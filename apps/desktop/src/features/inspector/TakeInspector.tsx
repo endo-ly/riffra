@@ -2,11 +2,23 @@ import type { EditorSelection } from '@/model/editor-selection';
 import type {
   ArrangementMutationResult,
   AudioTakeVariant,
+  ClipId,
   CreativeSession,
+  RecordingSessionRecord,
+  RecordingSessionId,
   RecordingTakeRecord,
+  TakeId,
+  TrackId,
 } from '@/model/generated';
+import { asRecordingSessionId } from '@/model/ids';
 import { errorText } from '@/shared/errors';
-import { useSession, useSessionContext, useSessionStore } from '@/session/session-context';
+import {
+  selectHostReady,
+  useMirror,
+  useSessionApi,
+  useSessionCommand,
+  useSessionSnapshot,
+} from '@/session';
 import { Icon } from '@/shared/ui/Icon';
 import clsx from 'clsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,7 +33,7 @@ import {
 } from '@/features/inspector/model/takes';
 
 interface AuditionState {
-  takeId: string;
+  takeId: TakeId;
   variant: AudioTakeVariant;
 }
 
@@ -30,14 +42,20 @@ interface TakeInspectorProps {
   selection: EditorSelection;
   recordingActive: boolean;
   recordingCommandPending: boolean;
-  onRecordAnotherTake: (recordingSessionId: string) => void | Promise<void>;
+  onRecordAnotherTake: (recordingSessionId: RecordingSessionId) => void | Promise<void>;
+}
+
+interface TakeContext {
+  selectedClipIds: ClipId[];
+  selectedTrackId: TrackId;
+  selectedTake: RecordingTakeRecord | undefined;
+  sessions: RecordingSessionRecord[];
+  recordingSession: RecordingSessionRecord;
+  takes: RecordingTakeRecord[];
 }
 
 export function TakeInspector(props: TakeInspectorProps) {
-  const { api, commit: sessionCommit } = useSessionContext();
-  const store = useSessionStore();
-  const previewing = useSession((state) => state.audio.status.previewing);
-  const hostGeneration = useSession((state) => state.host.connection.generation);
+  const hostGeneration = useMirror((mirror) => mirror.hostScope.hostGeneration);
   const { arrangement } = props.session;
   const groupContext = useMemo(() => {
     const selectedClipIds = props.selection.kind === 'clips' ? props.selection.clipIds : [];
@@ -69,19 +87,8 @@ export function TakeInspector(props: TakeInspectorProps) {
     };
   }, [arrangement, props.selection]);
 
-  const [selectedRecordingSessionId, setSelectedRecordingSessionId] = useState<string | null>(null);
-  const preferredSessionId =
-    groupContext?.selectedTake?.sessionId ?? groupContext?.sessions.at(-1)?.id ?? null;
-
-  useEffect(() => {
-    setSelectedRecordingSessionId((current) => {
-      if (groupContext?.selectedTake?.sessionId) return groupContext.selectedTake.sessionId;
-      if (current && groupContext?.sessions.some((session) => session.id === current))
-        return current;
-      return preferredSessionId;
-    });
-  }, [groupContext, preferredSessionId]);
-
+  const [selectedRecordingSessionId, setSelectedRecordingSessionId] =
+    useState<RecordingSessionId | null>(null);
   const recordingSession =
     groupContext?.sessions.find(
       (session) =>
@@ -101,8 +108,35 @@ export function TakeInspector(props: TakeInspectorProps) {
     };
   }, [arrangement, groupContext, recordingSession]);
 
+  if (!context) return null;
+  return (
+    <RecordingTakes
+      key={`${hostGeneration}:${context.recordingSession.id}:${context.selectedTrackId}`}
+      {...props}
+      context={context}
+      onSelectRecordingSession={setSelectedRecordingSessionId}
+    />
+  );
+}
+
+/** The takes of one recording group; remounts, and so stops its audition, with the group. */
+function RecordingTakes({
+  context,
+  onSelectRecordingSession,
+  ...props
+}: TakeInspectorProps & {
+  context: TakeContext;
+  onSelectRecordingSession: (id: RecordingSessionId) => void;
+}) {
+  const api = useSessionApi();
+  const sessionCommit = useSessionCommand();
+  const snapshot = useSessionSnapshot();
+  const previewing = useMirror((mirror) => mirror.audioStatus.previewing);
+  const { arrangement } = props.session;
   const [audition, setAudition] = useState<AuditionState | null>(null);
-  const [sourceVariants, setSourceVariants] = useState<Record<string, AudioTakeVariant>>({});
+  const [sourceVariants, setSourceVariants] = useState<Partial<Record<TakeId, AudioTakeVariant>>>(
+    {},
+  );
   const auditionRef = useRef<AuditionState | null>(null);
   const auditionRequest = useRef(0);
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
@@ -125,26 +159,8 @@ export function TakeInspector(props: TakeInspectorProps) {
   }, []);
 
   useEffect(() => {
-    auditionRef.current = audition;
-  }, [audition]);
-
-  useEffect(() => {
-    resetAudition();
-    setSourceVariants({});
-  }, [hostGeneration, resetAudition]);
-
-  useEffect(() => {
     if (!previewing && auditionRef.current !== null) resetAudition();
   }, [previewing, resetAudition]);
-
-  const contextKey = context
-    ? `${context.recordingSession.id}:${context.selectedTrackId}`
-    : 'no-take-context';
-  useEffect(() => {
-    resetAudition();
-    setSourceVariants({});
-    void stopNativeAudition().catch(() => undefined);
-  }, [contextKey, resetAudition, stopNativeAudition]);
 
   useEffect(() => {
     if (!props.recordingActive && !props.recordingCommandPending) return;
@@ -154,9 +170,9 @@ export function TakeInspector(props: TakeInspectorProps) {
 
   useEffect(
     () => () => {
-      void stopNativeAudition().catch(() => undefined);
+      if (selectHostReady(snapshot().mirror)) void stopNativeAudition().catch(() => undefined);
     },
-    [stopNativeAudition],
+    [snapshot, stopNativeAudition],
   );
 
   const commit = (promise: Promise<ArrangementMutationResult>) => {
@@ -166,8 +182,7 @@ export function TakeInspector(props: TakeInspectorProps) {
 
   const preview = (take: RecordingTakeRecord) => {
     const variant =
-      sourceVariants[take.id] ??
-      defaultVariantForTake(arrangement, take, context?.selectedClipIds ?? []);
+      sourceVariants[take.id] ?? defaultVariantForTake(arrangement, take, context.selectedClipIds);
     const source = sourceForVariant(take, variant);
     if (!source) {
       runOperation(Promise.reject(new Error('This MIDI Take has no audio preview.')));
@@ -198,7 +213,6 @@ export function TakeInspector(props: TakeInspectorProps) {
     });
     runOperation(operation, (status) => {
       if (auditionRequest.current !== requestId || !status) return;
-      store.getState().audio.setStatus(status);
       const nextAudition = { takeId: take.id, variant };
       auditionRef.current = nextAudition;
       setAudition(nextAudition);
@@ -217,7 +231,7 @@ export function TakeInspector(props: TakeInspectorProps) {
     });
   };
 
-  if (!context || context.takes.length === 0) return null;
+  if (context.takes.length === 0) return null;
   const canRecordAnotherTake = !props.recordingActive && !props.recordingCommandPending;
   const startAnotherTake = () => {
     resetAudition();
@@ -251,7 +265,7 @@ export function TakeInspector(props: TakeInspectorProps) {
             aria-label="Recording group"
             disabled={Boolean(context.selectedTake)}
             value={context.recordingSession.id}
-            onChange={(event) => setSelectedRecordingSessionId(event.target.value)}
+            onChange={(event) => onSelectRecordingSession(asRecordingSessionId(event.target.value))}
           >
             {context.sessions.map((session, index) => (
               <option key={session.id} value={session.id}>

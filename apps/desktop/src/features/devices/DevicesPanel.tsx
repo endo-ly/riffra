@@ -1,20 +1,27 @@
-import { useSessionCommand } from '@/session/hooks/useSessionCommand';
 import { errorText } from '@/shared/errors';
 import { useEffect, useState, type CSSProperties } from 'react';
 import type {
   Arrangement,
   ArrangementMutationResult,
+  DeviceId,
   EffectOwner,
   PluginEntry,
   Vst3Plugin,
 } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { useShallow } from 'zustand/react/shallow';
-import { selectMissingDeviceIds } from '@/session/selectors';
+import {
+  selectTrackColor,
+  useActiveSession,
+  useInstrumentMidiInspection,
+  useMirror,
+  useMissingDeviceIds,
+  useSessionActions,
+  useSessionApi,
+  useSessionCommand,
+  useSessionQuery,
+  useView,
+} from '@/session';
 import { ownerSelection, selectionOwner, type EditorSelection } from '@/model/editor-selection';
-import { isNativeEffect, resolveDeviceTarget } from '@/features/devices/model/device-target';
-import { useInstrumentMidiInspection } from '@/session/hooks/useInstrumentMidiInspection';
-import { selectTrackColor } from '@/session/selectors';
+import { isNativeEffect, resolveDeviceTarget } from '@/model/device-target';
 import { DeviceParameterEditor } from './DeviceParameterEditor';
 import { NativeEffectParameterEditor } from './NativeEffectParameterEditor';
 import { DeviceChain } from './DeviceChain';
@@ -22,6 +29,7 @@ import { InstrumentMidiSettingsEditor } from './InstrumentMidiSettingsEditor';
 import controls from '@/shared/ui/controls.module.css';
 import styles from './Devices.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
+import { asTrackId } from '@/model/ids';
 
 function resolveOwnerFromSelection(
   arrangement: Arrangement,
@@ -46,7 +54,8 @@ function encodeOwner(owner: EffectOwner): string {
 function decodeOwner(value: string): EffectOwner {
   if (value === 'master') return { kind: 'master' };
   const [kind, ...rest] = value.split(':');
-  return { kind: kind === 'bus' ? 'bus' : 'track', id: rest.join(':') };
+  const id = rest.join(':');
+  return kind === 'bus' ? { kind, id } : { kind: 'track', id: asTrackId(id) };
 }
 
 function findCatalogPlugin(plugins: PluginEntry[], source: Vst3Plugin): PluginEntry | undefined {
@@ -58,33 +67,33 @@ function findCatalogPlugin(plugins: PluginEntry[], source: Vst3Plugin): PluginEn
 }
 
 export function DevicesPanel() {
-  const session = useSession((state) => state.project.boot!.canonical.session);
-  const selection = useSession((state) => state.workspace.selection);
+  const { session } = useActiveSession();
+  const selection = useView((view) => view.workspace.selection);
   const owner = resolveOwnerFromSelection(session.arrangement, selection);
   const ownerKey = owner ? encodeOwner(owner) : '';
   return <DevicesPanelContent key={`${session.sessionId}:${ownerKey}`} />;
 }
 
 function DevicesPanelContent() {
-  const { api } = useSessionContext();
-  const canonical = useSession((state) => state.project.boot!.canonical);
-  const session = canonical.session;
-  const selection = useSession((state) => state.workspace.selection);
-  const setSelection = useSession((state) => state.workspace.setSelection);
-  const openAutomation = useSession((state) => state.workspace.openAutomation);
-  const catalog = useSession((state) => state.catalog);
-  const missing = useSession((state) => state.missing);
-  const missingDeviceIds = useSession(useShallow(selectMissingDeviceIds));
+  const api = useSessionApi();
+  const { canonical, session } = useActiveSession();
+  const selection = useView((view) => view.workspace.selection);
+  const { workspace, missing } = useSessionActions();
+  const { setSelection, openAutomation } = workspace;
+  const instrumentCatalog = useSessionQuery('catalogInstruments').data;
+  const instruments = instrumentCatalog?.items ?? [];
+  const plugins = useSessionQuery('catalogPlugins').data ?? [];
+  const missingDeviceIds = useMissingDeviceIds();
   const owner = resolveOwnerFromSelection(session.arrangement, selection);
   const target = owner ? resolveDeviceTarget(session.arrangement, owner) : null;
   const sessionCommit = useSessionCommand(JSON.stringify(target?.owner));
   const track = target?.track;
   const defaultDeviceId = track?.instrument?.id ?? target?.effects[0]?.id ?? null;
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(defaultDeviceId);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<DeviceId | null>(defaultDeviceId);
   const [error, setError] = useState<string | null>(null);
   const instrumentLibraryItem =
     track?.instrument?.source.type === 'internal'
-      ? catalog.instruments.items.find((item) => {
+      ? instruments.find((item) => {
           const resource = track.instrument?.source;
           if (resource?.type !== 'internal') return false;
           return resource.resource.type === 'builtInPreset'
@@ -104,10 +113,10 @@ function DevicesPanelContent() {
   const isInstrumentSelected = Boolean(track?.instrument && device?.id === track.instrument.id);
   const plugin = device?.source.type === 'vst3' ? device.source : null;
   const catalogPlugin =
-    isInstrumentSelected && plugin ? findCatalogPlugin(catalog.plugins, plugin) : undefined;
+    isInstrumentSelected && plugin ? findCatalogPlugin(plugins, plugin) : undefined;
   const nativeEffect = isNativeEffect(selectedEffect) ? selectedEffect : null;
   const unavailable = Boolean(
-    plugin && (plugin.disabledPlaceholder || missingDeviceIds.includes(device!.id)),
+    plugin && (plugin.disabledPlaceholder || (!!device && missingDeviceIds.includes(device.id))),
   );
 
   const { inspection: midiInspection, error: inspectionError } = useInstrumentMidiInspection(
@@ -125,7 +134,7 @@ function DevicesPanelContent() {
     setError(null);
     void sessionCommit(operation, { onError: setError });
   };
-  const color = useSession((state) => (track ? selectTrackColor(state, track.id) : null));
+  const color = useMirror((mirror) => (track ? selectTrackColor(mirror, track.id) : null));
   return (
     <div
       className={styles.panel}
@@ -173,8 +182,8 @@ function DevicesPanelContent() {
         {target ? (
           <DeviceChain
             target={target}
-            instruments={catalog.instruments.items}
-            plugins={catalog.plugins}
+            instruments={instruments}
+            plugins={plugins}
             missingDeviceIds={missingDeviceIds}
             selectedDeviceId={effectiveSelectedDeviceId}
             onSelectDevice={setSelectedDeviceId}

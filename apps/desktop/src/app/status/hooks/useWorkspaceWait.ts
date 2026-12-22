@@ -1,5 +1,5 @@
 import type { Track } from '@/model/generated';
-import { useSession } from '@/session/session-context';
+import { selectSession, useMirror } from '@/session';
 import type { WaitCardProps } from '@/shared/ui/message/WaitCard';
 import { instrumentLoading, type InstrumentLoading } from '@/app/status/model/runtime-status';
 
@@ -28,13 +28,12 @@ function loadingProgress(
  * Project's graph is projected after the switch is committed.
  */
 export function useWorkspaceWait(): WaitCardProps | null {
-  const installingUpdate = useSession((state) => state.appUpdate.installing);
-  const host = useSession((state) => state.host);
-  const projectSwitching = useSession((state) => state.project.switching);
-  const projection = useSession((state) => state.runtime.projection);
-  const tracks = useSession(
-    (state) => state.project.boot?.canonical.session.arrangement.tracks ?? NO_TRACKS,
-  );
+  const installingUpdate = useMirror((mirror) => mirror.appUpdate.installing);
+  const connection = useMirror((mirror) => mirror.hostConnection);
+  const reconnecting = useMirror((mirror) => mirror.hostReconnecting);
+  const projectSwitching = useMirror((mirror) => mirror.projectSwitching);
+  const projection = useMirror((mirror) => mirror.runtimeProjection);
+  const tracks = useMirror((mirror) => selectSession(mirror)?.arrangement.tracks ?? NO_TRACKS);
   // Installing shuts the Host down, so the Host states it causes are not
   // reasons of their own.
   if (installingUpdate) {
@@ -43,18 +42,18 @@ export function useWorkspaceWait(): WaitCardProps | null {
       message: 'Riffra restarts when the update is installed.',
     };
   }
-  if (host.reconnecting) {
+  if (reconnecting) {
     return {
       title: 'Connecting to Host',
       message: 'Editing resumes when the Host is ready.',
     };
   }
-  if (host.connection.mode === 'disconnected') {
+  if (connection.mode === 'disconnected') {
     return {
       title: 'Host disconnected',
       message: 'Reconnect from the Host menu to continue.',
       waiting: false,
-      detail: host.connection.reason ?? undefined,
+      detail: connection.reason ?? undefined,
     };
   }
   const loading = instrumentLoading(projection, tracks);

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type {
+  ClipId,
   ArrangementMutationResult,
   MidiClip,
   MidiNote,
@@ -9,7 +10,7 @@ import type {
 import { countOffGridNotes, snapClipTick, type SnapGrid } from '@/model/clip-grid';
 import { snapToBar } from '@/model/timebase';
 import { isEditableTypingTarget } from '@/shared/input';
-import { useSession, useSessionContext } from '@/session/session-context';
+import { selectSession, useMirror, useSessionApi, useSessionCommand } from '@/session';
 import { notify } from '@/shared/notify';
 import type { ContextMenuItem } from '@/shared/ui/ContextMenu';
 import { PITCH_HIGH, PITCH_LOW, pitchFromClientY } from '@/features/midi-editor/model/pitch-grid';
@@ -41,7 +42,8 @@ const EMPTY_NOTES: MidiNote[] = [];
 /** Note selection, editing commands and the note context menu of the MIDI editor. */
 export function useNoteEditing(options: NoteEditingOptions) {
   const { clip, snap, snapTicks, beatTicks, timebase, pixelsPerTick, rowHeight } = options;
-  const { api, commit } = useSessionContext();
+  const api = useSessionApi();
+  const commit = useSessionCommand();
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [lastNoteLength, setLastNoteLength] = useState<number | null>(null);
   const [velocityDraft, setVelocityDraft] = useState(96);
@@ -54,8 +56,8 @@ export function useNoteEditing(options: NoteEditingOptions) {
     notes: (Omit<MidiNoteInput, 'startTick'> & { relativeStartTick: number })[];
   } | null>(null);
 
-  const hostGeneration = useSession((state) => state.host.connection.generation);
-  const sessionId = useSession((state) => state.project.boot?.canonical.session.sessionId);
+  const hostGeneration = useMirror((mirror) => mirror.hostScope.hostGeneration);
+  const sessionId = useMirror((mirror) => selectSession(mirror)?.sessionId);
   const editGeneration = useRef(0);
   useEffect(() => {
     editGeneration.current += 1;
@@ -85,9 +87,9 @@ export function useNoteEditing(options: NoteEditingOptions) {
   }, [selectedVelocity]);
 
   const mutations = {
-    insertNotes: (clipId: string, inputs: MidiNoteInput[]) =>
+    insertNotes: (clipId: ClipId, inputs: MidiNoteInput[]) =>
       commit(api.insertMidiNotes(clipId, inputs)),
-    updateNote: (clipId: string, note: MidiNote) =>
+    updateNote: (clipId: ClipId, note: MidiNote) =>
       commit(
         api.updateMidiNote(clipId, note.id, {
           note: note.note,
@@ -96,7 +98,7 @@ export function useNoteEditing(options: NoteEditingOptions) {
           velocity: note.velocity,
         }),
       ),
-    updateNotes: (clipId: string, updates: { noteId: string; patch: Partial<MidiNote> }[]) =>
+    updateNotes: (clipId: ClipId, updates: { noteId: string; patch: Partial<MidiNote> }[]) =>
       commit(
         api.updateMidiNotes(
           clipId,
@@ -179,7 +181,8 @@ export function useNoteEditing(options: NoteEditingOptions) {
     direction: 'left' | 'right' | 'up' | 'down',
     pitchStep = 1,
   ): NoteEdit | null => {
-    if (!clip || selectedNotes.length === 0) return null;
+    const [first] = selectedNotes;
+    if (!clip || !first) return null;
     const timeStep = snapTicks || beatTicks;
     const requestedPitchDelta =
       direction === 'up' ? pitchStep : direction === 'down' ? -pitchStep : 0;
@@ -191,7 +194,7 @@ export function useNoteEditing(options: NoteEditingOptions) {
         : Math.max(requestedPitchDelta, PITCH_LOW - lowestSelectedPitch);
     let timeDelta = direction === 'left' ? -timeStep : direction === 'right' ? timeStep : 0;
     if (timeDelta !== 0 && snapTicks > 0) {
-      const anchor = selectedNotes[0].startTick;
+      const anchor = first.startTick;
       const units = (clip.startTick + anchor) / snapTicks;
       const next = direction === 'left' ? Math.ceil(units) - 1 : Math.floor(units) + 1;
       timeDelta = next * snapTicks - clip.startTick - anchor;
@@ -199,7 +202,6 @@ export function useNoteEditing(options: NoteEditingOptions) {
     timeDelta = Math.max(-Math.min(...selectedNotes.map((note) => note.startTick)), timeDelta);
     if (pitchDelta === 0 && timeDelta === 0) return null;
     if (pitchDelta !== 0) {
-      const first = selectedNotes[0];
       options.auditionNote(first.note + pitchDelta, first.velocity, first.durationTicks);
     }
     return mutations.updateNotes(

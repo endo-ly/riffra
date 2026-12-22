@@ -1,20 +1,29 @@
 import { playbackProblem } from '@/app/status/model/runtime-status';
 import { isEngineTransitionMuteActive } from '@/model/audio-status';
-import { useSession } from '@/session/session-context';
-import { selectHostReady } from '@/session/selectors';
+import { selectBoot, selectHostReady, useMirror, useSessionActions } from '@/session';
 import { Notice } from '@/shared/ui/message/Notice';
+import { useShallow } from 'zustand/react/shallow';
 
 function plural(count: number, noun: string) {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 export function PlaybackNotice() {
-  const runtime = useSession((state) => state.runtime);
-  const audio = useSession((state) => state.audio);
-  const safeMode = useSession((state) => state.project.boot?.safeMode ?? false);
-  const hostConnected = useSession(selectHostReady);
+  const mirror = useMirror(
+    useShallow((state) => ({
+      runtimeProjection: state.runtimeProjection,
+      runtimeProjectionFailure: state.runtimeProjectionFailure,
+      projectionRetrying: state.projectionRetrying,
+      runtimeStarted: state.runtimeStarted,
+      runtimeStartupFinished: state.runtimeStartupFinished,
+      audioStatus: state.audioStatus,
+    })),
+  );
+  const { runtime, audio } = useSessionActions();
+  const safeMode = useMirror((state) => selectBoot(state)?.safeMode ?? false);
+  const hostConnected = useMirror(selectHostReady);
   if (safeMode) return null;
-  const problem = playbackProblem(runtime);
+  const problem = playbackProblem(mirror);
   if (problem) {
     if (problem.kind === 'failed') {
       return (
@@ -51,12 +60,12 @@ export function PlaybackNotice() {
       />
     );
   }
-  if (runtime.startupFinished && !runtime.started) {
+  if (mirror.runtimeStartupFinished && !mirror.runtimeStarted) {
     return (
       <Notice
         tone="danger"
         title="Audio startup did not finish"
-        message={audio.status.message || 'The audio engine could not restore playback.'}
+        message={mirror.audioStatus.message || 'The audio engine could not restore playback.'}
         actions={[
           {
             label: 'Retry startup',
@@ -70,28 +79,28 @@ export function PlaybackNotice() {
   const recoverAction = [
     { label: 'Recover audio', onClick: () => void audio.recover(), disabled: !hostConnected },
   ];
-  if (audio.status.state === 'faulted') {
+  if (mirror.audioStatus.state === 'faulted') {
     return (
       <Notice
         tone="danger"
         title="Audio engine fault"
-        message={audio.status.message || 'The audio engine stopped unexpectedly.'}
+        message={mirror.audioStatus.message || 'The audio engine stopped unexpectedly.'}
         actions={recoverAction}
       />
     );
   }
   if (
-    runtime.startupFinished &&
-    runtime.projection.state !== 'preparing' &&
-    audio.status.state === 'muted' &&
-    isEngineTransitionMuteActive(audio.status)
+    mirror.runtimeStartupFinished &&
+    mirror.runtimeProjection.state !== 'preparing' &&
+    mirror.audioStatus.state === 'muted' &&
+    isEngineTransitionMuteActive(mirror.audioStatus)
   ) {
     return (
       <Notice
         tone="warning"
         title="Audio is muted"
         message={
-          audio.status.message ||
+          mirror.audioStatus.message ||
           'The audio engine transition has not finished; output stays muted.'
         }
         actions={recoverAction}

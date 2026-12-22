@@ -3,15 +3,19 @@ import type { MixBusPatch } from '@/model/generated';
 import type { MixBus } from '@/model/generated';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { formatGainDb, formatPan } from '@/model/mix';
-import { selectBusWork } from '@/session/selectors';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { useChannelMixValue } from '@/session/hooks/useChannelMixValue';
+import {
+  selectBusWork,
+  useChannelMixValue,
+  useMirror,
+  useSessionApi,
+  useSessionCommand,
+} from '@/session';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
 import styles from './Mixer.module.css';
 import { MixerEffectSlots } from './MixerEffectSlots';
-import { MixerMeter } from './MixerMeter';
+import { BusMixerMeter } from './MixerMeter';
 
 interface Props {
   sessionId: string;
@@ -28,9 +32,10 @@ interface Props {
 }
 
 export function MixerBusChannelStrip(props: Props) {
-  const { api, commit: sessionCommit } = useSessionContext();
+  const api = useSessionApi();
+  const sessionCommit = useSessionCommand();
   const { bus } = props;
-  const busWork = useSession((state) => selectBusWork(state, bus.id));
+  const busWork = useMirror((mirror) => selectBusWork(mirror, bus.id));
   const [renaming, setRenaming] = useState(false);
   const gain = useChannelMixValue(bus, 'gainDb', props);
   const pan = useChannelMixValue(bus, 'pan', props);
@@ -117,7 +122,7 @@ export function MixerBusChannelStrip(props: Props) {
         />
       </label>
       <div className={styles.mixControl}>
-        <MixerMeter owner={{ kind: 'bus', id: bus.id }} />
+        <BusMixerMeter busId={bus.id} />
         <label className={styles.faderControl}>
           <span className={styles.faderLabel}>GAIN</span>
           <ValueSlider

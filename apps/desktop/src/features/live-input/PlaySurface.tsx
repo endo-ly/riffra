@@ -1,5 +1,10 @@
-import { useSession } from '@/session/session-context';
-import { selectTrackColor, selectTrackWork } from '@/session/selectors';
+import {
+  selectTrackColor,
+  selectTrackWork,
+  useActiveSession,
+  useMirror,
+  useSessionActions,
+} from '@/session';
 import type { CSSProperties } from 'react';
 import { drumPadByNote } from '@/features/live-input/model/drum-map';
 import {
@@ -7,6 +12,7 @@ import {
   MUSICAL_TYPING_MIN_OCTAVE,
 } from '@/features/live-input/model/musical-typing';
 import { midiNoteName } from '@/model/midi';
+import { asTrackId } from '@/model/ids';
 import type { LivePlay } from '@/features/live-input/hooks/useLivePlay';
 import { LIVE_PLAY_BLOCKED_REASON } from '@/features/live-input/hooks/useLivePlay';
 import {
@@ -24,14 +30,13 @@ import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 
 /** The on-screen keyboard and drum pads for the Focused Instrument Track. */
 export function PlaySurface({ play }: { play: LivePlay }) {
-  const tracks = useSession((state) => state.project.boot!.canonical.session.arrangement.tracks);
-  const audio = useSession((state) => state.audio.status);
-  const setSelection = useSession((state) => state.workspace.setSelection);
-  const openDevices = useSession((state) => state.workspace.openDevices);
+  const tracks = useActiveSession((active) => active.session.arrangement.tracks);
+  const audio = useMirror((mirror) => mirror.audioStatus);
+  const { setSelection, openDevices } = useSessionActions().workspace;
   const { track, settings } = play;
   const instrumentTracks = tracks.filter((item) => item.kind === 'instrument');
-  const trackColor = useSession((state) => (track ? selectTrackColor(state, track.id) : null));
-  const armed = useSession((state) => (track ? selectTrackWork(state, track.id).armed : false));
+  const trackColor = useMirror((mirror) => (track ? selectTrackColor(mirror, track.id) : null));
+  const armed = useMirror((mirror) => (track ? selectTrackWork(mirror, track.id).armed : false));
   const onChooseInstrument = () => {
     if (!track) return;
     setSelection({ kind: 'track', trackId: track.id });
@@ -39,7 +44,7 @@ export function PlaySurface({ play }: { play: LivePlay }) {
   };
   const onSelectTrack = (trackId: string) => {
     if (!trackId) return;
-    setSelection({ kind: 'track', trackId });
+    setSelection({ kind: 'track', trackId: asTrackId(trackId) });
   };
   if (!track || play.availability === 'noTrack') {
     return (

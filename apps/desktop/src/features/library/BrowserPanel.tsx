@@ -1,6 +1,18 @@
 import { useMemo, useState, type DragEvent } from 'react';
-import type { LibraryAsset, PluginEntry, RecordingAsset } from '@/model/generated';
-import { useSession } from '@/session/session-context';
+import type {
+  InstrumentCollection,
+  InstrumentLibraryItem,
+  LibraryAsset,
+  PluginEntry,
+  RecordingAsset,
+} from '@/model/generated';
+import {
+  useActiveSession,
+  useMirror,
+  useSessionActions,
+  useSessionQuery,
+  useView,
+} from '@/session';
 import { useInstrumentPreview } from '@/features/library/hooks/useInstrumentPreview';
 import { useLibrary } from '@/features/library/hooks/useLibrary';
 import { useInbox } from '@/features/library/hooks/useInbox';
@@ -24,17 +36,24 @@ import {
 import { FolderRow, ItemRow } from './BrowserRows';
 import styles from './BrowserPanel.module.css';
 
+const NO_INSTRUMENTS: InstrumentLibraryItem[] = [];
+const NO_CATEGORIES: string[] = [];
+const NO_COLLECTIONS: InstrumentCollection[] = [];
+const NO_PLUGINS: PluginEntry[] = [];
+const NO_RECORDINGS: RecordingAsset[] = [];
+
 export function BrowserPanel({ onApply }: { onApply: (placement: BrowserPlacement) => void }) {
-  const project = useSession((state) => state.project);
-  const catalog = useSession((state) => state.catalog);
-  const recording = useSession((state) => state.recording);
-  const selection = useSession((state) => state.workspace.selection);
+  const { boot, session } = useActiveSession();
+  const projectSwitching = useMirror((mirror) => mirror.projectSwitching);
+  const { catalog } = useSessionActions();
+  const instrumentCatalog = useSessionQuery('catalogInstruments');
+  const plugins = useSessionQuery('catalogPlugins').data ?? NO_PLUGINS;
+  const recordings = useSessionQuery('recordings').data ?? NO_RECORDINGS;
+  const selection = useView((view) => view.workspace.selection);
   const [query, setQuery] = useState('');
   const selectedTrack =
     selection.kind === 'track'
-      ? (project.boot?.canonical.session.arrangement.tracks.find(
-          (track) => track.id === selection.trackId,
-        ) ?? null)
+      ? (session.arrangement.tracks.find((track) => track.id === selection.trackId) ?? null)
       : null;
   const libraryHook = useLibrary({ query, onSearchRequested: setQuery });
   const library = {
@@ -46,7 +65,10 @@ export function BrowserPanel({ onApply }: { onApply: (placement: BrowserPlacemen
   };
   const preview = useInstrumentPreview();
   const instruments = {
-    ...catalog.instruments,
+    items: instrumentCatalog.data?.items ?? NO_INSTRUMENTS,
+    categories: instrumentCatalog.data?.categories ?? NO_CATEGORIES,
+    collections: instrumentCatalog.data?.collections ?? NO_COLLECTIONS,
+    loading: instrumentCatalog.loading,
     ...preview,
     toggleFavorite: catalog.toggleFavorite,
     setCategory: catalog.setCategory,
@@ -55,10 +77,9 @@ export function BrowserPanel({ onApply }: { onApply: (placement: BrowserPlacemen
     renameCollection: catalog.renameCollection,
     deleteCollection: catalog.deleteCollection,
     setCollectionMembership: catalog.setCollectionMembership,
-    reload: catalog.reloadInstruments,
   };
   const inbox = useInbox();
-  const safeMode = project.boot?.safeMode ?? false;
+  const { safeMode } = boot;
   const openPlugin = (plugin: PluginEntry) => void catalog.openPluginAudition(plugin);
 
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
@@ -75,16 +96,10 @@ export function BrowserPanel({ onApply }: { onApply: (placement: BrowserPlacemen
       instruments: instruments.items,
       categories: instruments.categories,
       collections: instruments.collections,
-      plugins: catalog.plugins,
-      recordings: recording.recordings,
+      plugins,
+      recordings,
     }),
-    [
-      instruments.categories,
-      instruments.collections,
-      instruments.items,
-      catalog.plugins,
-      recording.recordings,
-    ],
+    [instruments.categories, instruments.collections, instruments.items, plugins, recordings],
   );
   const tree = useMemo(() => buildBrowserTree(sources), [sources]);
   const searching = query.trim().length > 0;
@@ -103,7 +118,7 @@ export function BrowserPanel({ onApply }: { onApply: (placement: BrowserPlacemen
   );
 
   const placementForItem = (item: BrowserItem) =>
-    placementFor(item, selectedTrack, !!project.switching);
+    placementFor(item, selectedTrack, projectSwitching);
   const actionForItem = (item: BrowserItem) =>
     actionFor(item, {
       safeMode: safeMode,

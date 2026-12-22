@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useSession } from '@/session/session-context';
+import { useSessionActions } from '@/session';
 import { isEditableTypingTarget } from '@/shared/input';
 
 /**
@@ -7,7 +7,7 @@ import { isEditableTypingTarget } from '@/shared/input';
  * computer keyboard toggle that reaches the focused Instrument Track.
  */
 export function useWorkspaceShortcuts(toggleComputerKeyboard: () => void) {
-  const togglePlayback = useSession((state) => state.transport.togglePlayback);
+  const { togglePlayback } = useSessionActions().transport;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;

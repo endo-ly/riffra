@@ -5,7 +5,7 @@ import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PluginPicker } from '@/features/devices/PluginPicker';
+import { PluginPicker } from '@/shared/ui/devices/PluginPicker';
 import { NATIVE_EFFECTS } from '@/model/native-effects';
 
 afterEach(cleanup);
@@ -141,7 +141,7 @@ describe('PluginPicker', () => {
     expect(onSelectInstrument).toHaveBeenCalledWith('builtin:01-clean-sub-bass');
 
     fireEvent.click(screen.getByRole('button', { name: 'User Piano — A user instrument.' }));
-    expect(onSelectInstrument).toHaveBeenCalledWith(instruments[1].id);
+    expect(onSelectInstrument).toHaveBeenCalledWith(instruments[1]!.id);
 
     fireEvent.click(screen.getByRole('button', { name: 'External Keys — Example Vendor' }));
     expect(onSelectPlugin).toHaveBeenCalledWith(plugins[0]);

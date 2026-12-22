@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
 import type { LibraryAsset, RecordingAsset } from '@/model/generated';
 import type { InboxController } from '@/features/library/hooks/useInbox';
-import type { CatalogSlice } from '@/session/slices/catalog';
+import type { SessionActions } from '@/session';
 import { browserItemName, type BrowserItem } from '@/features/library/model/browser-tree';
 import styles from './BrowserPanel.module.css';
 
@@ -13,10 +13,9 @@ interface BrowserItemEditorProps {
   item: BrowserItem;
   edit: BrowserItemEdit;
   instruments: Pick<
-    CatalogSlice,
+    SessionActions['catalog'],
     'setTags' | 'setCategory' | 'createCollection' | 'setCollectionMembership'
-  > &
-    Pick<CatalogSlice['instruments'], 'categories'>;
+  > & { categories: string[] };
   inbox: InboxController;
   onUpdateAsset: (asset: LibraryAsset, tag: string | null, note: string | null) => void;
   onDone: () => void;

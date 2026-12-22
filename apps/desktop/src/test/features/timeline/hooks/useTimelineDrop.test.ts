@@ -10,14 +10,14 @@ import type { DragEvent } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ArrangementMutationResult } from '@/model/generated';
 import { HostConnectionChangedError } from '@/native/invoke';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId, asTrackId } from '@/model/ids';
 import {
   RIFFRA_ASSET_MIME,
   RIFFRA_INSTRUMENT_MIME,
   RIFFRA_PLUGIN_MIME,
 } from '@/shared/browser-drag';
 import { useTimelineDrop } from '@/features/timeline/hooks/useTimelineDrop';
-import type { SessionCommit } from '@/session/commit';
+import type { SessionCommit } from '@/session';
 import { ToastStack } from '@/shared/ui/message/ToastStack';
 
 afterEach(() => cleanup());
@@ -29,7 +29,7 @@ function mutation(createdEntityIds: Record<string, string[]> = {}): ArrangementM
 function dropApi(overrides: { importMidiBytes?: () => Promise<AssetId> } = {}) {
   const api = createFakeNativeApi({
     responses: {
-      importMidiBytes: overrides.importMidiBytes ?? (() => toAssetId('asset:midi')),
+      importMidiBytes: overrides.importMidiBytes ?? (() => asAssetId('asset:midi')),
       addAudioClipToArrangement: () => mutation(),
       addMidiClipToArrangement: () => mutation(),
       createInstrumentTrack: () => mutation({ tracks: ['track:new'] }),
@@ -108,7 +108,7 @@ function browserDropEvent(mime: string, payload: unknown): DragEvent {
 
 describe('useArrangeDrop', () => {
   it('imports an OS MIDI file and places it on the selected Instrument Track', async () => {
-    const api = dropApi({ importMidiBytes: vi.fn(async () => toAssetId('asset:lead')) });
+    const api = dropApi({ importMidiBytes: vi.fn(async () => asAssetId('asset:lead')) });
     const commit = commitStub();
     const { result } = renderHook(
       () =>
@@ -123,7 +123,7 @@ describe('useArrangeDrop', () => {
 
     // Act
     act(() => {
-      result.current.handleDrop(event, 'track:instrument', 'instrument');
+      result.current.handleDrop(event, asTrackId('track:instrument'), 'instrument');
     });
 
     // Assert
@@ -132,7 +132,7 @@ describe('useArrangeDrop', () => {
         'asset:lead',
         'lead',
         undefined,
-        'track:instrument',
+        asTrackId('track:instrument'),
       ),
     );
     expect(result.current.isOsFileDrag(event)).toBe(true);
@@ -145,7 +145,7 @@ describe('useArrangeDrop', () => {
     const api = dropApi({
       importMidiBytes: vi.fn(
         () =>
-          new Promise<ReturnType<typeof toAssetId>>((_resolve, reject) => {
+          new Promise<ReturnType<typeof asAssetId>>((_resolve, reject) => {
             rejectImport = reject;
           }),
       ),
@@ -164,7 +164,7 @@ describe('useArrangeDrop', () => {
 
     // Act
     act(() => {
-      result.current.handleDrop(event, 'track:instrument', 'instrument');
+      result.current.handleDrop(event, asTrackId('track:instrument'), 'instrument');
     });
     await waitFor(() => expect(api.importMidiBytes).toHaveBeenCalled());
     rejectImport?.(new HostConnectionChangedError());
@@ -197,13 +197,13 @@ describe('useArrangeDrop', () => {
     act(() => {
       result.current.handleDrop(
         browserDropEvent(RIFFRA_INSTRUMENT_MIME, payload),
-        'track:instrument',
+        asTrackId('track:instrument'),
         'instrument',
       );
     });
     await waitFor(() =>
       expect(api.applyInstrument).toHaveBeenCalledWith(
-        'track:instrument',
+        asTrackId('track:instrument'),
         'builtin:01-clean-sub-bass',
       ),
     );
@@ -226,7 +226,7 @@ describe('useArrangeDrop', () => {
     act(() => {
       result.current.handleDrop(
         browserDropEvent(RIFFRA_INSTRUMENT_MIME, payload),
-        'track:audio',
+        asTrackId('track:audio'),
         'audio',
       );
     });
@@ -255,7 +255,7 @@ describe('useArrangeDrop', () => {
     });
 
     act(() => {
-      result.current.handleDrop(event, 'track:audio', 'audio');
+      result.current.handleDrop(event, asTrackId('track:audio'), 'audio');
     });
 
     await waitFor(() =>
@@ -283,7 +283,7 @@ describe('useArrangeDrop', () => {
     act(() => {
       result.current.handleDrop(
         browserDropEvent(RIFFRA_PLUGIN_MIME, payload),
-        'track:keys',
+        asTrackId('track:keys'),
         'instrument',
       );
     });

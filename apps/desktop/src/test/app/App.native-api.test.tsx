@@ -1,3 +1,4 @@
+import { asTrackId } from '@/model/ids';
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
@@ -5,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '@/app/App';
-import { createSessionStore } from '@/session/store';
+import { createSession } from '@/session/session-context';
 import { bindSessionRuntime } from '@/session/runtime';
 import {
   createFakeNativeApi,
@@ -144,7 +145,7 @@ describe('App native boundary', () => {
 
   it('shows a runtime restart notification without replaying session commands', async () => {
     const api = createFakeNativeApi();
-    const stop = bindSessionRuntime(createSessionStore(api), api);
+    const stop = bindSessionRuntime(createSession(api));
     render(<ToastStack />);
     await waitFor(() => expect(api.calls).toContain('onRuntimeRestarted'));
     const callsBeforeRestart = [...api.calls];
@@ -216,7 +217,7 @@ describe('App native boundary', () => {
     newer.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:newest',
+      id: asTrackId('track:newest'),
       name: 'Newest Track',
       kind: 'audio',
       gainDb: 0,
@@ -227,7 +228,7 @@ describe('App native boundary', () => {
     older.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:older',
+      id: asTrackId('track:older'),
       name: 'Older Track',
       kind: 'audio',
       gainDb: 0,
@@ -294,13 +295,13 @@ describe('App native boundary', () => {
 
   it('stays silent when the startup check fails and reports a failed manual check', async () => {
     const api = createFakeNativeApi({ failures: { checkForAppUpdate: new Error('offline') } });
-    const appUpdate = () => createSessionStore(api).getState().appUpdate;
+    const { appUpdate } = createSession(api).actions;
     render(<ToastStack />);
 
-    await act(() => appUpdate().checkOnStartup());
+    await act(() => appUpdate.checkOnStartup());
     expect(screen.queryByText('Update check failed')).not.toBeInTheDocument();
 
-    await act(() => appUpdate().checkNow());
+    await act(() => appUpdate.checkNow());
 
     expect(screen.getByText('Update check failed')).toBeInTheDocument();
   });

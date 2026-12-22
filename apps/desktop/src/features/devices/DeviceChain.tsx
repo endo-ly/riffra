@@ -1,28 +1,29 @@
 import { Fragment, useState } from 'react';
 import type {
   ArrangementMutationResult,
+  DeviceId,
   InstrumentLibraryItem,
   PluginEntry,
 } from '@/model/generated';
 import { NATIVE_EFFECTS } from '@/model/native-effects';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
-import { useSessionContext } from '@/session/session-context';
-import { PluginPicker } from './PluginPicker';
-import type { DeviceTarget } from '@/features/devices/model/device-target';
+import { useSessionApi } from '@/session';
+import { PluginPicker } from '@/shared/ui/devices/PluginPicker';
+import type { DeviceTarget } from '@/model/device-target';
 import styles from './Devices.module.css';
 
 interface DeviceChainProps {
   target: DeviceTarget;
   instruments: InstrumentLibraryItem[];
   plugins: PluginEntry[];
-  missingDeviceIds: string[];
-  selectedDeviceId: string | null;
-  onSelectDevice: (id: string) => void;
+  missingDeviceIds: DeviceId[];
+  selectedDeviceId: DeviceId | null;
+  onSelectDevice: (id: DeviceId) => void;
   commit: (operation: Promise<ArrangementMutationResult>) => void;
   runOperation: (operation: Promise<unknown>) => void;
-  onDisableMissingPlugin: (id: string) => Promise<void>;
-  onReplaceMissingPlugin: (id: string, path: string) => Promise<void>;
+  onDisableMissingPlugin: (id: DeviceId) => Promise<void>;
+  onReplaceMissingPlugin: (id: DeviceId, path: string) => Promise<void>;
   onRescanMissingPlugins: () => Promise<void>;
 }
 
@@ -37,21 +38,24 @@ function FlowArrow() {
 
 export function DeviceChain(props: DeviceChainProps) {
   const { target } = props;
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const { track, owner, effects } = target;
   const [picker, setPicker] = useState<'instrument' | 'effect' | null>(null);
   const [replaceTarget, setReplaceTarget] = useState<{
-    id: string;
+    id: DeviceId;
     role: 'instrument' | 'effect';
   } | null>(null);
   const devices = [
     ...(track?.instrument ? [{ ...track.instrument, role: 'instrument' as const }] : []),
     ...effects.map((device) => ({ ...device, role: 'effect' as const })),
   ];
-  const reorder = (id: string, direction: number) => {
+  const reorder = (id: DeviceId, direction: number) => {
     const ids = effects.map((device) => device.id);
     const index = ids.indexOf(id);
-    [ids[index], ids[index + direction]] = [ids[index + direction], ids[index]];
+    const other = ids[index + direction];
+    if (index < 0 || other === undefined) return;
+    ids[index] = other;
+    ids[index + direction] = id;
     props.commit(api.reorderEffects(owner, ids));
   };
   return (

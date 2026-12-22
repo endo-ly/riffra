@@ -2,15 +2,20 @@ import { useEffect } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import { isEditableTypingTarget, isInteractiveControlTarget, isPrimaryMod } from '@/shared/input';
 import { hasOpenOverlay } from '@/shared/ui/overlayStack';
-import { useSessionStore } from '@/session/session-context';
-import { selectHostReady, selectWorkspaceWaiting } from '@/session/selectors';
+import {
+  selectHostReady,
+  selectWorkspaceWaiting,
+  useSessionActions,
+  useSessionSnapshot,
+} from '@/session';
 
 export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>>) {
-  const store = useSessionStore();
+  const snapshot = useSessionSnapshot();
+  const actions = useSessionActions();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const state = store.getState();
-      const { project, audio } = state;
+      const { mirror, view } = snapshot();
+      const { project, audio, workspace, transport } = actions;
       const typing = isEditableTypingTarget(event.target);
       // The view only changes what is shown, so these work whatever the Host is doing,
       // and they follow the physical key so an active IME cannot hide them.
@@ -23,14 +28,14 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
         !typing &&
         !hasOpenOverlay();
       if (plainKey && event.code === 'KeyV') {
-        state.workspace.toggleViewMode();
+        workspace.toggleViewMode();
         return;
       }
-      if (plainKey && event.code === 'KeyH' && state.workspace.viewMode === 'showcase') {
-        state.workspace.setShowcaseClean(!state.workspace.showcaseClean);
+      if (plainKey && event.code === 'KeyH' && view.workspace.viewMode === 'showcase') {
+        workspace.setShowcaseClean(!view.workspace.showcaseClean);
         return;
       }
-      if (!selectHostReady(state)) return;
+      if (!selectHostReady(mirror)) return;
       if (isPrimaryMod(event) && event.shiftKey && event.key.toLowerCase() === 'm') {
         event.preventDefault();
         void audio.toggleMute();
@@ -41,15 +46,15 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
         setCommandOpen((open) => !open);
         return;
       }
-      if (selectWorkspaceWaiting(state)) return;
+      if (selectWorkspaceWaiting(mirror)) return;
       if (isPrimaryMod(event) && !event.shiftKey && !typing && event.key.toLowerCase() === 'b') {
         event.preventDefault();
-        state.workspace.toggleBrowser();
+        workspace.toggleBrowser();
         return;
       }
       if (isPrimaryMod(event) && !event.shiftKey && !typing && event.key.toLowerCase() === 'i') {
         event.preventDefault();
-        state.workspace.toggleInspector();
+        workspace.toggleInspector();
         return;
       }
       if (isPrimaryMod(event) && !typing && event.key.toLowerCase() === 'z') {
@@ -64,7 +69,7 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
       }
       if (
         event.key === ' ' &&
-        state.workspace.viewMode === 'showcase' &&
+        view.workspace.viewMode === 'showcase' &&
         !event.defaultPrevented &&
         !isPrimaryMod(event) &&
         !event.altKey &&
@@ -74,10 +79,10 @@ export function useAppShortcuts(setCommandOpen: Dispatch<SetStateAction<boolean>
         !isInteractiveControlTarget(event.target)
       ) {
         event.preventDefault();
-        void state.transport.togglePlayback();
+        void transport.togglePlayback();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [store, setCommandOpen]);
+  }, [snapshot, actions, setCommandOpen]);
 }

@@ -9,6 +9,7 @@ import type {
 } from '@/model/generated';
 import { canonicalState } from '@/native/preview/fixtures';
 import { selectCanonical } from '@/session/mirror/selectors';
+import { ActiveSessionBoundary } from '@/session/mirror/active-session';
 import { createSession, type Session } from '@/session/session-context';
 import { SessionScopeProvider } from '@/session/session-provider';
 import { createFakeNativeApi, type FakeNativeApi } from './fake-native-api';
@@ -62,7 +63,12 @@ export function TestSessionProvider({
   session?: Session;
 }) {
   const [provided] = useState(() => session ?? createTestSession(api));
-  return <SessionScopeProvider session={provided}>{children}</SessionScopeProvider>;
+  return (
+    <SessionScopeProvider session={provided}>
+      {/* A session without a bootstrap renders what the app shows outside the boundary. */}
+      <ActiveSessionBoundary fallback={children}>{children}</ActiveSessionBoundary>
+    </SessionScopeProvider>
+  );
 }
 
 interface RenderWithSessionOptions extends Omit<RenderOptions, 'wrapper'> {

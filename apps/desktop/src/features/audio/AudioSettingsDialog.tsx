@@ -1,7 +1,7 @@
 import { errorText } from '@/shared/errors';
-import { useSession } from '@/session/session-context';
+import { selectBoot, useMirror, useSessionActions, useSessionQuery } from '@/session';
 import { useEffect, useRef, useState } from 'react';
-import type { AudioStatus } from '@/model/generated';
+import type { AudioDeviceProbe, AudioStatus } from '@/model/generated';
 import {
   audioBufferSizeOptions,
   audioSampleRateOptions,
@@ -20,29 +20,54 @@ import surface from '@/shared/ui/Surface.module.css';
 import styles from './AudioSettingsDialog.module.css';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 
+const UNPROBED: AudioDeviceProbe = {
+  drivers: [],
+  refreshedAtMs: 0,
+  message: 'Audio device list has not been refreshed.',
+};
+
 export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
-  const audioSlice = useSession((state) => state.audio);
-  const recording = useSession((state) => state.recording);
-  const audio = audioSlice.status;
-  const probe = audioSlice.probe;
-  const safeMode = useSession((state) => state.project.boot?.safeMode ?? false);
-  const startupStarted = useSession((state) => state.runtime.started);
-  const startupFinished = useSession((state) => state.runtime.startupFinished);
-  const preparing = useSession((state) => state.runtime.projection.state === 'preparing');
+  const { data, error } = useSessionQuery('audioDeviceProbe');
+  return (
+    <AudioSettingsForm
+      // The draft starts from the device list, so the first result starts it over.
+      key={data ? 'probed' : 'unprobed'}
+      probe={data ?? UNPROBED}
+      probeError={error}
+      onClose={onClose}
+    />
+  );
+}
+
+function AudioSettingsForm({
+  probe,
+  probeError,
+  onClose,
+}: {
+  probe: AudioDeviceProbe;
+  probeError: string | null;
+  onClose: () => void;
+}) {
+  const audio = useMirror((mirror) => mirror.audioStatus);
+  const safeMode = useMirror((mirror) => selectBoot(mirror)?.safeMode ?? false);
+  const startupStarted = useMirror((mirror) => mirror.runtimeStarted);
+  const startupFinished = useMirror((mirror) => mirror.runtimeStartupFinished);
+  const preparing = useMirror((mirror) => mirror.runtimeProjection.state === 'preparing');
+  const commandPending = useMirror(
+    (mirror) => mirror.recordingCommandPending || mirror.recordingStopPending,
+  );
+  const {
+    refreshDevices: onRefresh,
+    probeChannels: onProbeChannels,
+    selectDriver: onApply,
+    recover: onRecover,
+    retryStartup: onRetryStartup,
+  } = useSessionActions().audio;
   const engineTransitionMuted =
     startupFinished && !preparing && audio.state === 'muted' && isEngineTransitionMuteActive(audio);
   const showRecover =
     !safeMode && (audio.state === 'faulted' || audio.state === 'offline' || engineTransitionMuted);
-  const recordingActive =
-    audio.recording.active ||
-    audio.recording.processing ||
-    recording.commandPending ||
-    recording.stopPending;
-  const onRefresh = audioSlice.refreshDevices;
-  const onProbeChannels = audioSlice.probeChannels;
-  const onApply = audioSlice.selectDriver;
-  const onRecover = audioSlice.recover;
-  const onRetryStartup = audioSlice.retryStartup;
+  const recordingActive = audio.recording.active || audio.recording.processing || commandPending;
 
   const [initialProbe] = useState(() => mergeAudioStatusChannels(probe, audio));
   const [availableProbe, setAvailableProbe] = useState(initialProbe);
@@ -467,12 +492,14 @@ export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
             )}
           </>
         )}
-        {error && <InlineMessage tone="danger">{error}</InlineMessage>}
+        {(error ?? probeError) && (
+          <InlineMessage tone="danger">{error ?? probeError}</InlineMessage>
+        )}
       </div>
     </Dialog>
   );
 }
 
 function statusLabel(state: AudioStatus['state']): string {
-  return state === 'ready' ? 'Ready' : state[0].toUpperCase() + state.slice(1);
+  return state === 'ready' ? 'Ready' : state.charAt(0).toUpperCase() + state.slice(1);
 }

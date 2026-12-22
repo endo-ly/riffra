@@ -1,7 +1,6 @@
-import { useSessionCommand } from '@/session/hooks/useSessionCommand';
 import { snapToBar } from '@/model/timebase';
 import { useCallback, useMemo, useRef, type MutableRefObject } from 'react';
-import type { AudioAnalysis, CreativeSession, WorkState } from '@/model/generated';
+import type { AudioAnalysis, ClipId, CreativeSession, WorkState } from '@/model/generated';
 import type { EditorSelection } from '@/model/editor-selection';
 import { type TimelineTool, TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
 import { timelineObjectEndTick } from '@/model/clip-time';
@@ -10,9 +9,9 @@ import { isEditableTypingTarget } from '@/shared/input';
 import { idsInClientRect } from '@/shared/rect-selection';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
 import { useClipInteractions } from './useClipInteractions';
-import { useSessionContext } from '@/session/session-context';
-import type { SessionCommit } from '@/session/commit';
+import { useSessionApi, useSessionCommand, type SessionCommit } from '@/session';
 import { notify } from '@/shared/notify';
+import { asClipId } from '@/model/ids';
 export type EditorCommit = SessionCommit;
 
 interface UseTimelineEditorOptions {
@@ -45,13 +44,13 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
     [selection],
   );
   const setSelectedClipIds = useCallback(
-    (ids: string[]) =>
+    (ids: ClipId[]) =>
       setSelection(ids.length ? { kind: 'clips', clipIds: ids } : { kind: 'none' }),
     [setSelection],
   );
   const { arrangement } = session;
   const { timebase } = arrangement;
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const sessionCommit = useSessionCommand(JSON.stringify(selection));
   const startGesture = usePointerGesture();
   const commit: EditorCommit = sessionCommit;
@@ -83,7 +82,7 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
     element.style.width = `${rect.width}px`;
     element.style.height = `${rect.height}px`;
   };
-  const clipboardRef = useRef<{ audioIds: string[]; midiIds: string[] }>({
+  const clipboardRef = useRef<{ audioIds: ClipId[]; midiIds: ClipId[] }>({
     audioIds: [],
     midiIds: [],
   });
@@ -137,7 +136,7 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
   const { pasteTimelineClips, removeTimelineClips } = api;
 
   const selectClip = useCallback(
-    (clipId: string, append = false) => {
+    (clipId: ClipId, append = false) => {
       setSelectedClipIds(
         append
           ? selectedClipIds.includes(clipId)
@@ -173,7 +172,7 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
       const nextIds = idsInClientRect(
         timeline,
         '[data-clip-id]',
-        (element) => element.dataset.clipId,
+        (element) => (element.dataset.clipId ? asClipId(element.dataset.clipId) : undefined),
         {
           left: Math.min(originX, pointer.clientX),
           right: Math.max(originX, pointer.clientX),
@@ -229,10 +228,12 @@ export function useTimelineEditor(options: UseTimelineEditorOptions) {
           ),
         ).then((next) => {
           if (next)
-            setSelectedClipIds([
-              ...(next.createdEntityIds.audioClips ?? []),
-              ...(next.createdEntityIds.midiClips ?? []),
-            ]);
+            setSelectedClipIds(
+              [
+                ...(next.createdEntityIds.audioClips ?? []),
+                ...(next.createdEntityIds.midiClips ?? []),
+              ].map(asClipId),
+            );
         });
       } else if (event.ctrlKey && key === 'd' && selectedClipIds.length) {
         event.preventDefault();

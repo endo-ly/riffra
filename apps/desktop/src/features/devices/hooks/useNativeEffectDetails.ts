@@ -1,13 +1,12 @@
-import { useSessionCommand } from '@/session/hooks/useSessionCommand';
-import { useSessionRead } from '@/session/hooks/useSessionRead';
 import { useCallback, useMemo, useState } from 'react';
 import type {
+  DeviceId,
   ArrangementMutationResult,
   DeviceInspection,
   DeviceParameterInfo,
   EffectOwner,
 } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
+import { useSessionApi, useSessionCommand, useSessionQuery } from '@/session';
 
 interface NativeEffectDetails {
   inspection: DeviceInspection;
@@ -32,10 +31,10 @@ interface NativeEffectDetailsResult {
  */
 export function useNativeEffectDetails(
   owner: EffectOwner,
-  deviceId: string,
+  deviceId: DeviceId,
   revision: string,
 ): NativeEffectDetailsResult {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const sessionCommit = useSessionCommand(JSON.stringify([owner, deviceId]));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -53,7 +52,7 @@ export function useNativeEffectDetails(
     }),
     [api, owner, deviceId, revision],
   );
-  const read = useSessionRead(request, { keepPrevious: true });
+  const read = useSessionQuery(request, { keepPrevious: true });
   const mutate = useCallback(
     async (operation: () => Promise<ArrangementMutationResult>) => {
       setSaving(true);

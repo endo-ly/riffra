@@ -31,7 +31,7 @@ export function renderWorkspace(api: FakeNativeApi, options: WorkspaceRenderOpti
         <WorkspaceWait />
         <PlaybackNotice />
         <ProjectBoundRegion>
-          <EditorWorkspace />
+          <EditorWorkspace onOpenMixdown={() => undefined} />
         </ProjectBoundRegion>
         <ToastStack />
       </>

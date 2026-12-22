@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Ref } from 'react';
-import type { MidiNote } from '@/model/generated';
+import type { ClipId, MidiNote } from '@/model/generated';
 import { midiNoteName } from '@/model/midi';
 import { usePointerGesture } from '@/shared/hooks/usePointerGesture';
 import styles from './MidiEditorPanel.module.css';
@@ -20,10 +20,10 @@ interface MidiVelocityLaneProps {
   playheadRef: Ref<HTMLElement>;
   onSelectNoteIds: (noteIds: string[]) => void;
   onUpdateNotes?: (
-    clipId: string,
+    clipId: ClipId,
     updates: { noteId: string; patch: Partial<MidiNote> }[],
   ) => void | PromiseLike<unknown>;
-  clipId: string;
+  clipId: ClipId;
   onFocus?: () => void;
   onVelocityChange?: (value: number) => void;
 }

@@ -97,19 +97,20 @@ export function buildSessionReadModel(
   return {
     session,
     tracksById:
-      old?.tracks === next.tracks
-        ? previous!.tracksById
+      previous && old?.tracks === next.tracks
+        ? previous.tracksById
         : new Map(next.tracks.map((track) => [track.id, track])),
-    midiClipsById: midiUnchanged
-      ? previous!.midiClipsById
-      : new Map(next.midiClips.map((clip) => [clip.id, clip])),
+    midiClipsById:
+      previous && midiUnchanged
+        ? previous.midiClipsById
+        : new Map(next.midiClips.map((clip) => [clip.id, clip])),
     clipsByTrack:
-      audioUnchanged && midiUnchanged
-        ? previous!.clipsByTrack
+      previous && audioUnchanged && midiUnchanged
+        ? previous.clipsByTrack
         : groupClips(next.audioClips, next.midiClips, previous?.clipsByTrack),
     dependencyKey:
-      audioUnchanged && old?.tracks === next.tracks && old?.mixer === next.mixer
-        ? previous!.dependencyKey
+      previous && audioUnchanged && old?.tracks === next.tracks && old?.mixer === next.mixer
+        ? previous.dependencyKey
         : dependencyKey(session),
   };
 }

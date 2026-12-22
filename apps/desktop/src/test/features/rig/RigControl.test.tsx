@@ -1,3 +1,4 @@
+import { asTrackId, asDeviceId } from '@/model/ids';
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
@@ -8,12 +9,12 @@ import { DEFAULT_TRACK_WORK } from '@/model/work';
 import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { RigControl } from '@/features/rig/RigControl';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
+import { createTestSession, TestSessionProvider } from '@/test/support/session-provider';
 
 afterEach(cleanup);
 
 const effect = {
-  id: 'effect:delay',
+  id: asDeviceId('effect:delay'),
   name: 'Delay',
   bypassed: false,
   source: {
@@ -39,7 +40,7 @@ const bassRig = rig({ id: 'rig:2', name: 'Bass Rig', effects: [] });
 
 function monitoringTrack(name = 'Gtr'): Track {
   return {
-    id: 'track:1',
+    id: asTrackId('track:1'),
     name,
     kind: 'audio',
     gainDb: 0,
@@ -72,16 +73,18 @@ function renderRig(
     bootstrapState: { canonical: canonicalState(session, work) },
     rigState,
   });
-  const store = createTestSessionStore(api, { session, work });
-  store.getState().rig.accept(rigState);
-  api.onRigStateChanged((state) => store.getState().rig.accept(state));
-  store.getState().catalog.acceptPlugins(plugins);
+  const testSession = createTestSession(api, { session, work });
+  testSession.store.dispatchHostEvent({ type: 'rigStateChanged', state: rigState });
+  api.onRigStateChanged((state) =>
+    testSession.store.dispatchHostEvent({ type: 'rigStateChanged', state: state }),
+  );
+  api.plugins = plugins;
   render(
-    <TestSessionProvider api={api} store={store}>
+    <TestSessionProvider api={api} session={testSession}>
       <RigControl />
     </TestSessionProvider>,
   );
-  return { api, store };
+  return { api, session: testSession };
 }
 
 function plugin(name: string): PluginEntry {
@@ -213,7 +216,7 @@ describe('RigControl', () => {
     const session = defaultSession();
     session.arrangement.tracks = [monitoringTrack()];
     const work = defaultWork();
-    work.tracks['track:1'] = {
+    work.tracks[asTrackId('track:1')] = {
       ...DEFAULT_TRACK_WORK,
       monitoring: 'on',
       audioInput: { channelIndex: 0 },

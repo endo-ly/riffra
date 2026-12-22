@@ -51,6 +51,19 @@ export function useView<T>(selector: (view: ViewState) => T): T {
   return useStore(useSessionContext().store, (state) => selector(state.view));
 }
 
+/** The session's Host API, for domain calls that have no dedicated action. */
+export function useSessionApi(): NativeApi {
+  return useSessionContext().api;
+}
+
+/** A stable reader of the latest state, for event handlers and teardown. */
+export function useSessionSnapshot(): () => {
+  readonly mirror: HostMirrorState;
+  readonly view: ViewState;
+} {
+  return useSessionContext().store.getState;
+}
+
 /** The commands of the session; the object never changes. */
 export function useSessionActions(): SessionActions {
   return useSessionContext().actions;

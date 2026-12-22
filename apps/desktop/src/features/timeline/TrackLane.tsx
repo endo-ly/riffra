@@ -6,15 +6,14 @@ import {
   type TimelineAudioItem,
   type TimelineMidiItem,
 } from '@/features/timeline/model/timeline-layout';
-import { selectTrackWork } from '@/session/selectors';
-import { useSession } from '@/session/session-context';
+import { selectTrackWork, useMirror } from '@/session';
 import { isBrowserItemDrag } from '@/shared/browser-drag';
 import type { TimelineTrackProps } from './TimelineTrack';
 import styles from './TrackLane.module.css';
 
 export function TrackLane(props: TimelineTrackProps) {
   const [dragOver, setDragOver] = useState(false);
-  const trackWork = useSession((state) => selectTrackWork(state, props.track.id));
+  const trackWork = useMirror((mirror) => selectTrackWork(mirror, props.track.id));
   const audioItems = props.timeline.items.filter(
     (item): item is TimelineAudioItem => item.kind === 'audio',
   );

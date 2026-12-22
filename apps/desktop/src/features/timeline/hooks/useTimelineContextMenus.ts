@@ -5,10 +5,11 @@ import type {
   Marker,
   MidiClip,
   ProjectTimebase,
+  TrackId,
   TrackKind,
   WorkState,
 } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
+import { useSessionApi } from '@/session';
 import type { ContextMenuItem } from '@/shared/ui/ContextMenu';
 import { notify } from '@/shared/notify';
 import { countOffGridNotes, snapGridTicks, type SnapGrid } from '@/model/clip-grid';
@@ -26,11 +27,11 @@ interface UseTimelineContextMenusOptions {
   snap: SnapGrid;
   timebase: ProjectTimebase;
   displayTickRef: MutableRefObject<number>;
-  onOpenDevices: (trackId: string) => void;
+  onOpenDevices: (trackId: TrackId) => void;
   addTrack: (kind: TrackKind) => Promise<ArrangementMutationResult | null>;
-  deleteTrack: (trackId: string, name: string, clipCount: number) => void;
-  trackClipCounts: Map<string, number>;
-  createEmptyMidiClip: (trackId: string, rawTick: number) => Promise<void>;
+  deleteTrack: (trackId: TrackId, name: string, clipCount: number) => void;
+  trackClipCounts: Map<TrackId, number>;
+  createEmptyMidiClip: (trackId: TrackId, rawTick: number) => Promise<void>;
 }
 
 export function useTimelineContextMenus({
@@ -48,7 +49,7 @@ export function useTimelineContextMenus({
   trackClipCounts,
   createEmptyMidiClip,
 }: UseTimelineContextMenusOptions) {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -309,7 +310,7 @@ export function useTimelineContextMenus({
     });
   };
 
-  const openTrackAreaContextMenu = (event: React.MouseEvent, trackId: string | null, tick = 0) => {
+  const openTrackAreaContextMenu = (event: React.MouseEvent, trackId: TrackId | null, tick = 0) => {
     event.preventDefault();
     const track = trackId ? arrangement.tracks.find((item) => item.id === trackId) : undefined;
     if (trackId && !track) return;

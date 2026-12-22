@@ -1,5 +1,6 @@
 import { useCallback, useMemo, type ReactNode } from 'react';
 import type {
+  DeviceId,
   AutomationLane,
   ClientCanonicalState,
   DeviceParameterInfo,
@@ -7,13 +8,15 @@ import type {
   ProjectTimebase,
 } from '@/model/generated';
 import { automationValueAt, effectDevice } from '@/model/automation';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
+import { useActiveSession, useMirror, usePreviewedValue, useSessionApi } from '@/session';
 import { useAutomationValueDisplay } from '@/shared/hooks/useAutomationValueDisplay';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
 import styles from './Devices.module.css';
+import paramStyles from '@/shared/ui/devices/DeviceParameters.module.css';
+import { useStableEffectOwner } from './hooks/useStableEffectOwner';
+import { nearestChoiceIndex } from './model/nearest-choice';
 
 interface NativeParameter extends DeviceParameterInfo {
   parameterId: string;
@@ -96,7 +99,7 @@ function projectionTemplate(
 }
 
 /** Automation lanes of one device keyed by stable parameter ID. */
-function useAutomationLanes(lanes: readonly AutomationLane[], deviceId: string) {
+function useAutomationLanes(lanes: readonly AutomationLane[], deviceId: DeviceId) {
   return useMemo(() => {
     const byParameter = new Map<string, AutomationLane>();
     for (const lane of lanes) {
@@ -120,19 +123,14 @@ function useAutomationReadout(
   timebase: ProjectTimebase,
   normalizedValue: number,
   owner: EffectOwner,
-  deviceId: string,
+  deviceId: DeviceId,
 ): AutomationReadout {
-  const { api } = useSessionContext();
-  const currentTick = useSession((state) => (lane ? state.transport.displayTick : 0));
+  const api = useSessionApi();
+  const currentTick = useMirror((mirror) => (lane ? mirror.transportDisplayTick : 0));
   const value = lane
     ? automationValueAt(lane.points, lane.interpolation, currentTick, normalizedValue, timebase)
     : undefined;
-  const ownerKind = owner.kind;
-  const ownerId = 'id' in owner ? owner.id : null;
-  const formatterOwner = useMemo<EffectOwner>(() => {
-    if (ownerKind === 'master') return { kind: 'master' };
-    return { kind: ownerKind, id: ownerId! };
-  }, [ownerKind, ownerId]);
+  const formatterOwner = useStableEffectOwner(owner);
   const format = useCallback(
     (normalized: number) =>
       api.formatDeviceParameterValue(formatterOwner, deviceId, parameter.index, normalized),
@@ -157,12 +155,12 @@ interface ParameterRowProps {
 function ParameterRow(props: ParameterRowProps) {
   const name = props.parameter.name || `Parameter ${props.parameter.index}`;
   return (
-    <div className={styles.parameter} data-automated={props.automated}>
+    <div className={paramStyles.parameter} data-automated={props.automated}>
       <label htmlFor={`native-parameter-${props.parameter.index}`} title={name}>
         {name} {props.automated ? '· AUTO' : ''}
       </label>
       {props.children}
-      <span className={styles.parameterValue}>
+      <span className={paramStyles.parameterValue}>
         <output title={name}>{props.readout}</output>
         {props.automationValue !== undefined && (
           <output aria-label={`${name} current automation value`}>
@@ -200,7 +198,7 @@ function ParameterRow(props: ParameterRowProps) {
 interface ParameterControlProps {
   parameter: NativeParameter;
   owner: EffectOwner;
-  deviceId: string;
+  deviceId: DeviceId;
   orderedParameters: readonly DeviceParameterInfo[];
   lane?: AutomationLane;
   timebase: ProjectTimebase;
@@ -212,9 +210,9 @@ interface ParameterControlProps {
 }
 
 function ContinuousParameter(props: ParameterControlProps) {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const { parameter } = props;
-  const sessionId = useSession((state) => state.project.boot?.canonical.session.sessionId ?? '');
+  const sessionId = useActiveSession((active) => active.session.sessionId);
   const canonical = typeof parameter.nativeValue === 'number' ? parameter.nativeValue : undefined;
   const min = parameter.min ?? 0;
   const max = parameter.max ?? 1;
@@ -316,13 +314,7 @@ function DiscreteParameter(props: ParameterControlProps) {
   );
   const enabled =
     typeof parameter.nativeValue === 'boolean' ? parameter.nativeValue : parameter.value >= 0.5;
-  const choiceIndex = parameter.choices.reduce(
-    (closest, choice, index, choices) =>
-      Math.abs(choice.value - parameter.value) < Math.abs(choices[closest].value - parameter.value)
-        ? index
-        : closest,
-    0,
-  );
+  const choiceIndex = nearestChoiceIndex(parameter.choices, parameter.value);
   return (
     <ParameterRow
       parameter={parameter}
@@ -342,7 +334,7 @@ function DiscreteParameter(props: ParameterControlProps) {
           disabled={props.disabled}
           onChange={(event) => {
             const choice = parameter.choices[Number(event.currentTarget.value)];
-            props.onCommit(parameter, choice.value);
+            if (choice) props.onCommit(parameter, choice.value);
           }}
         >
           {parameter.choices.map((choice, index) => (
@@ -369,7 +361,7 @@ function DiscreteParameter(props: ParameterControlProps) {
 interface NativeParameterListProps {
   parameters: readonly DeviceParameterInfo[];
   owner: EffectOwner;
-  deviceId: string;
+  deviceId: DeviceId;
   automationLanes: readonly AutomationLane[];
   timebase: ProjectTimebase;
   disabled: boolean;
@@ -389,7 +381,7 @@ export function NativeParameterList(props: NativeParameterListProps) {
   const addressable = useMemo(() => orderedParameters.filter(isAddressable), [orderedParameters]);
   if (addressable.length === 0) return null;
   return (
-    <div className={styles.parameters} role="group" aria-label="Parameters">
+    <div className={paramStyles.parameters} role="group" aria-label="Parameters">
       {addressable.map((parameter) => {
         const shared: ParameterControlProps = {
           parameter,

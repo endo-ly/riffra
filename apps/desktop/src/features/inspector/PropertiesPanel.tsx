@@ -1,7 +1,8 @@
 import { clipDurationTicks } from '@/model/clip-time';
+import type { ClipId, RecordingSessionId } from '@/model/generated';
 import { tickToMusicalPosition } from '@/model/time-format';
 import { useShallow } from 'zustand/react/shallow';
-import { useSession, useSessionContext } from '@/session/session-context';
+import { useActiveSession, useMirror, useSessionActions, useSessionApi, useView } from '@/session';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
 import { AudioClipInspector } from './AudioClipInspector';
@@ -12,27 +13,22 @@ import { TakeInspector } from './TakeInspector';
 import { TrackInspector } from './TrackInspector';
 
 export function PropertiesPanel() {
-  const { api } = useSessionContext();
-  const session = useSession((state) => state.project.boot!.canonical.session);
-  const editorSelection = useSession((state) => state.workspace.selection);
-  const setSelection = useSession((state) => state.workspace.setSelection);
-  const setInspectorOpen = useSession((state) => state.workspace.setInspectorOpen);
-  const openDevices = useSession((state) => state.workspace.openDevices);
-  const audioInputs = useSession(
-    useShallow((state) => ({
-      inputChannels: state.audio.status.inputChannels,
-      midiInputs: state.audio.status.midiInputs,
+  const api = useSessionApi();
+  const { session } = useActiveSession();
+  const editorSelection = useView((view) => view.workspace.selection);
+  const { workspace, recording } = useSessionActions();
+  const { setSelection, setInspectorOpen, openDevices } = workspace;
+  const audioInputs = useMirror(
+    useShallow((mirror) => ({
+      inputChannels: mirror.audioStatus.inputChannels,
+      midiInputs: mirror.audioStatus.midiInputs,
     })),
   );
-  const recording = useSession(
-    useShallow((state) => ({
-      start: state.recording.start,
-      commandPending: state.recording.commandPending,
-      stopPending: state.recording.stopPending,
-    })),
+  const recordingCommandPending = useMirror(
+    (mirror) => mirror.recordingCommandPending || mirror.recordingStopPending,
   );
-  const recordingActive = useSession(
-    (state) => state.audio.status.recording.active || state.audio.status.recording.processing,
+  const recordingActive = useMirror(
+    (mirror) => mirror.audioStatus.recording.active || mirror.audioStatus.recording.processing,
   );
   const selectedTrackId = editorSelection.kind === 'track' ? editorSelection.trackId : undefined;
   const selectedTrack = session.arrangement.tracks.find((track) => track.id === selectedTrackId);
@@ -45,11 +41,10 @@ export function PropertiesPanel() {
     .map((clip) => clip.id);
   const selectedAudioClipCount = selectedAudioClipIds.length;
   const selectedMidiClipCount = selectedMidiClipIds.length;
-  const recordingCommandPending = recording.commandPending || recording.stopPending;
-  const recordAnotherTake = async (recordingSessionId: string) => {
+  const recordAnotherTake = async (recordingSessionId: RecordingSessionId) => {
     await recording.start(recordingSessionId);
   };
-  const setSelectedClipIds = (clipIds: string[]) =>
+  const setSelectedClipIds = (clipIds: ClipId[]) =>
     setSelection(clipIds.length ? { kind: 'clips', clipIds } : { kind: 'none' });
   const takeInspector = (
     <TakeInspector
@@ -104,6 +99,7 @@ export function PropertiesPanel() {
         ) : selectedAudioClipCount === 1 ? (
           <>
             <AudioClipInspector
+              key={selectedAudioClipIds[0]}
               session={session}
               selectedClipIds={selectedAudioClipIds}
               setSelectedClipIds={setSelectedClipIds}

@@ -429,7 +429,7 @@ describe('Showcase integration', () => {
       outputPath: 'C:\\exports\\song-visual\\master.wav',
     });
     expect(exportVisual.mock.invocationCallOrder[0]).toBeLessThan(
-      startRenderJob.mock.invocationCallOrder[0],
+      startRenderJob.mock.invocationCallOrder[0]!,
     );
   });
 });

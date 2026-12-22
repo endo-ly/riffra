@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 import type {
+  SidechainSendId,
+  DeviceId,
   Arrangement,
   ArrangementMutationResult,
   AutomationLane,
@@ -8,17 +10,18 @@ import type {
   InternalEffectType,
   InternalParamValue,
 } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
+import { useMirror, useSessionApi } from '@/session';
 import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 import { DeviceSidechainEditor } from './DeviceSidechainEditor';
-import { NativeEffectModeSelect } from './NativeEffectModeSelect';
+import { NativeEffectModeSelect } from '@/shared/ui/devices/NativeEffectModeSelect';
 import { NativeParameterList } from './NativeParameterControls';
 import { useNativeEffectDetails } from './hooks/useNativeEffectDetails';
 import styles from './Devices.module.css';
+import paramStyles from '@/shared/ui/devices/DeviceParameters.module.css';
 
 interface NativeEffectParameterEditorProps {
   owner: EffectOwner;
-  deviceId: string;
+  deviceId: DeviceId;
   name: string;
   effectType: InternalEffectType;
   /** Committed parameter map; the catalog list is re-read when it changes. */
@@ -28,13 +31,13 @@ interface NativeEffectParameterEditorProps {
   commit: (operation: Promise<ArrangementMutationResult>) => void;
   onError: (message: string) => void;
   onOpenAutomation: (parameter: DeviceParameterInfo) => void;
-  onOpenSidechainAutomation: (sidechainSendId: string) => void;
+  onOpenSidechainAutomation: (sidechainSendId: SidechainSendId) => void;
 }
 
 /** Parameters of one native effect: catalog rows, live preview, one commit per edit. */
 export function NativeEffectParameterEditor(props: NativeEffectParameterEditorProps) {
-  const { api } = useSessionContext();
-  const playing = useSession((state) => state.transport.status?.state === 'playing');
+  const api = useSessionApi();
+  const playing = useMirror((mirror) => mirror.transportStatus?.state === 'playing');
   const automated = useMemo(
     () =>
       props.automationLanes.some(
@@ -63,7 +66,7 @@ export function NativeEffectParameterEditor(props: NativeEffectParameterEditorPr
       aria-label="Native effect parameters"
       aria-busy={loading || saving}
     >
-      <header className={styles.detailsHeader}>
+      <header className={paramStyles.detailsHeader}>
         <strong>{props.name}</strong>
         <NativeEffectModeSelect
           effectType={props.effectType}

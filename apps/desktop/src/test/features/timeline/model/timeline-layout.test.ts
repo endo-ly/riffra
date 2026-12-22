@@ -7,7 +7,7 @@ import {
   timelineLengthTicks,
 } from '@/features/timeline/model/timeline-layout';
 import { countOffGridNotes, clipGridTicks, snapClipTick, snapGridTicks } from '@/model/clip-grid';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId, asClipId, asTrackId, asAutomationLaneId } from '@/model/ids';
 
 const timebase = {
   ppq: 960,
@@ -19,7 +19,7 @@ describe('arrange timeline layout', () => {
   it('includes large automation sets in the timeline extent', () => {
     const session = defaultSession();
     session.arrangement.automationLanes = Array.from({ length: 20 }, (_, lane) => ({
-      id: `lane:${lane}`,
+      id: asAutomationLaneId(`lane:${lane}`),
       target: { kind: 'masterGain' },
       interpolation: 'linear',
       points: Array.from({ length: 10000 }, (_, index) => ({
@@ -91,10 +91,10 @@ describe('arrange timeline layout', () => {
 
   it('uses one lane namespace for overlapping Audio and MIDI items', () => {
     const audioClip: AudioClip = {
-      id: 'clip:audio',
+      id: asClipId('clip:audio'),
       name: 'Audio',
-      trackId: 'track:shared',
-      assetId: toAssetId('asset:audio'),
+      trackId: asTrackId('track:shared'),
+      assetId: asAssetId('asset:audio'),
       startTick: 0,
       sourceRange: { start: 0, end: 48_000 },
       sourceSampleRate: 48_000,
@@ -110,9 +110,9 @@ describe('arrange timeline layout', () => {
     };
     const midiClip: MidiClip = {
       instrumentControlEvents: [],
-      id: 'clip:midi',
+      id: asClipId('clip:midi'),
       name: 'MIDI',
-      trackId: 'track:shared',
+      trackId: asTrackId('track:shared'),
       startTick: 0,
       durationTicks: 1_920,
       notes: [],
@@ -121,7 +121,11 @@ describe('arrange timeline layout', () => {
       loopEnabled: false,
     };
 
-    const otherClip = { ...midiClip, id: 'clip:other', trackId: 'track:other' };
+    const otherClip = {
+      ...midiClip,
+      id: asClipId('clip:other'),
+      trackId: asTrackId('track:other'),
+    };
     const timelines = buildTrackTimelines(
       new Map([
         ['track:shared', { audio: [audioClip], midi: [midiClip] }],
@@ -144,9 +148,9 @@ describe('arrange timeline layout', () => {
   it('reuses a lane for adjacent items and orders equal starts deterministically', () => {
     const midiClip = (id: string, startTick: number, durationTicks: number): MidiClip => ({
       instrumentControlEvents: [],
-      id,
+      id: asClipId(id),
       name: id,
-      trackId: 'track:shared',
+      trackId: asTrackId('track:shared'),
       startTick,
       durationTicks,
       notes: [],

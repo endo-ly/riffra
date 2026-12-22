@@ -1,3 +1,4 @@
+import { asTrackId, asDeviceId, asClipId } from '@/model/ids';
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
@@ -16,13 +17,13 @@ describe('LiveInput', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:live',
+      id: asTrackId('track:live'),
       name: 'Live Keys',
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
       instrument: {
-        id: 'device:live',
+        id: asDeviceId('device:live'),
         name: 'Fake Synth',
         bypassed: false,
         midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
@@ -37,9 +38,9 @@ describe('LiveInput', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:live',
+      id: asClipId('clip:live'),
       name: 'Live Clip',
-      trackId: 'track:live',
+      trackId: asTrackId('track:live'),
       startTick: 0,
       durationTicks: 1_920,
       notes: [],
@@ -102,13 +103,13 @@ describe('LiveInput', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:live',
+      id: asTrackId('track:live'),
       name: 'Live Keys',
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
       instrument: {
-        id: 'device:live',
+        id: asDeviceId('device:live'),
         name: 'Fake Synth',
         bypassed: false,
         midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
@@ -123,9 +124,9 @@ describe('LiveInput', () => {
     });
     session.arrangement.midiClips.push({
       instrumentControlEvents: [],
-      id: 'clip:live',
+      id: asClipId('clip:live'),
       name: 'Live Clip',
-      trackId: 'track:live',
+      trackId: asTrackId('track:live'),
       startTick: 0,
       durationTicks: 1_920,
       notes: [],
@@ -163,7 +164,7 @@ describe('LiveInput', () => {
       {
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
-        id: 'track:audio',
+        id: asTrackId('track:audio'),
         name: 'Audio Track',
         kind: 'audio',
         gainDb: 0,
@@ -173,13 +174,13 @@ describe('LiveInput', () => {
       {
         externalAudioSourceTrackIds: [],
         panLaw: 'equalPower' as const,
-        id: 'track:live',
+        id: asTrackId('track:live'),
         name: 'Live Keys',
         kind: 'instrument',
         gainDb: 0,
         pan: 0,
         instrument: {
-          id: 'device:live',
+          id: asDeviceId('device:live'),
           name: 'Fake Synth',
           bypassed: false,
           midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
@@ -243,7 +244,7 @@ describe('LiveInput', () => {
     const playable = (id: string, name: string) => ({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id,
+      id: asTrackId(id),
       name,
       kind: 'instrument' as const,
       gainDb: 0,
@@ -252,7 +253,7 @@ describe('LiveInput', () => {
       monitoring: 'off' as const,
       midiInput: {},
       instrument: {
-        id: `device:${id}`,
+        id: asDeviceId(`device:${id}`),
         name: 'Fake Synth',
         bypassed: false,
         midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },
@@ -300,13 +301,13 @@ describe('LiveInput', () => {
     session.arrangement.tracks.push({
       externalAudioSourceTrackIds: [],
       panLaw: 'equalPower' as const,
-      id: 'track:live',
+      id: asTrackId('track:live'),
       name: 'Live Keys',
       kind: 'instrument',
       gainDb: 0,
       pan: 0,
       instrument: {
-        id: 'device:live',
+        id: asDeviceId('device:live'),
         name: 'Fake Synth',
         bypassed: false,
         midi: { transposeSemitones: 0, playableNotes: null, keyswitches: [] },

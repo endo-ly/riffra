@@ -1,10 +1,8 @@
 import type { ReactNode } from 'react';
 import type { SendPosition } from '@/model/generated';
-import { MIX_GAIN_DB } from '@/model/mix';
-import { formatGainDb } from '@/model/mix';
-import type { PreviewedValue } from '@/session/hooks/usePreviewedValue';
+import { MIX_GAIN_DB, formatGainDb } from '@/model/mix';
 import { Icon } from '@/shared/ui/Icon';
-import { ValueSlider } from '@/shared/ui/ValueSlider';
+import { ValueSlider, type ValueControl } from '@/shared/ui/ValueSlider';
 import controls from '@/shared/ui/controls.module.css';
 import styles from './SendRow.module.css';
 
@@ -13,7 +11,7 @@ interface SendRowProps {
   label: string;
   /** Where the signal goes or comes from: a name or a picker. */
   endpoint: ReactNode;
-  level: PreviewedValue;
+  level: ValueControl;
   position: SendPosition;
   enabled: boolean;
   removeLabel: string;

@@ -1,14 +1,13 @@
 import type { ReactNode } from 'react';
-import { selectHostReady } from '@/session/selectors';
-import { useSession } from '@/session/session-context';
+import { selectHostReady, useMirror } from '@/session';
 import styles from './ProjectBoundRegion.module.css';
 
 /** Rebuilds its content for each Project and disables its controls while the Host is away. */
 export function ProjectBoundRegion({ children }: { children: ReactNode }) {
-  const connected = useSession(selectHostReady);
-  const scope = useSession((state) => state.scope);
+  const connected = useMirror(selectHostReady);
+  const generation = useMirror((mirror) => mirror.projectScope.generation);
   return (
-    <fieldset key={scope.generation} className={styles.projectBoundRegion} disabled={!connected}>
+    <fieldset key={generation} className={styles.projectBoundRegion} disabled={!connected}>
       {children}
     </fieldset>
   );

@@ -1,10 +1,25 @@
-import type { ProjectTimebase } from './generated';
+import type { ProjectTimebase, TempoChange, TimeSignatureChange } from './generated';
+
+const MISSING_INITIAL_CHANGE = 'timebase must contain a tempo and a meter change at tick 0';
+
+/** The tempo the Project starts in. */
+export function initialTempo(timebase: ProjectTimebase): TempoChange {
+  const [change] = timebase.tempoChanges;
+  if (!change) throw new Error(MISSING_INITIAL_CHANGE);
+  return change;
+}
+
+/** The meter the Project starts in. */
+export function initialTimeSignature(timebase: ProjectTimebase): TimeSignatureChange {
+  const [change] = timebase.timeSignatureChanges;
+  if (!change) throw new Error(MISSING_INITIAL_CHANGE);
+  return change;
+}
 
 /** Integrates the canonical tempo segments before converting to samples. */
 export function ticksToSeconds(tick: number, timebase: ProjectTimebase): number {
   let seconds = 0;
-  for (let index = 0; index < timebase.tempoChanges.length; index++) {
-    const change = timebase.tempoChanges[index];
+  for (const [index, change] of timebase.tempoChanges.entries()) {
     const end = Math.min(tick, timebase.tempoChanges[index + 1]?.tick ?? tick);
     if (end > change.tick) seconds += ((end - change.tick) * 60) / (timebase.ppq * change.bpm);
     if (end === tick) break;
@@ -15,8 +30,7 @@ export function ticksToSeconds(tick: number, timebase: ProjectTimebase): number 
 /** Inverts the same tempo segments, rounding only the final tick. */
 export function secondsToTicks(seconds: number, timebase: ProjectTimebase): number {
   let remaining = Math.max(0, seconds);
-  for (let index = 0; index < timebase.tempoChanges.length; index++) {
-    const change = timebase.tempoChanges[index];
+  for (const [index, change] of timebase.tempoChanges.entries()) {
     const next = timebase.tempoChanges[index + 1];
     const duration = next
       ? ((next.tick - change.tick) * 60) / (timebase.ppq * change.bpm)
@@ -30,7 +44,7 @@ export function secondsToTicks(seconds: number, timebase: ProjectTimebase): numb
 
 /** A meter change starts the next bar, including a preceding truncated bar. */
 export function meterSegment(timebase: ProjectTimebase, query: { tick: number } | { bar: number }) {
-  let change = timebase.timeSignatureChanges[0];
+  let change = initialTimeSignature(timebase);
   let firstBar = 1;
   for (const next of timebase.timeSignatureChanges.slice(1)) {
     if (change.numerator === next.numerator && change.denominator === next.denominator) continue;
@@ -138,11 +152,11 @@ export function framesToTicks(frames: number, sampleRate: number, timebase: Proj
 }
 
 export function ticksPerBeat(timebase: ProjectTimebase) {
-  return (timebase.ppq * 4) / timebase.timeSignatureChanges[0].denominator;
+  return (timebase.ppq * 4) / initialTimeSignature(timebase).denominator;
 }
 
 export function ticksPerBar(timebase: ProjectTimebase) {
-  return ticksPerBeat(timebase) * timebase.timeSignatureChanges[0].numerator;
+  return ticksPerBeat(timebase) * initialTimeSignature(timebase).numerator;
 }
 
 export function rescaleTick(tick: number, fromPpq: number, toPpq: number): number {

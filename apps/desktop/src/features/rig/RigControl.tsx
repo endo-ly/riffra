@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NATIVE_EFFECTS } from '@/model/native-effects';
-import { useSession } from '@/session/session-context';
-import { PluginPicker } from '@/features/devices/PluginPicker';
+import { useMirror, useSessionActions, useSessionQuery } from '@/session';
+import { PluginPicker } from '@/shared/ui/devices/PluginPicker';
 import type { Rig } from '@/model/generated';
 import { ConfirmDialog } from '@/shared/ui/ConfirmDialog';
 import { RigPanel } from './RigPanel';
@@ -10,14 +10,14 @@ import styles from './RigControl.module.css';
 
 /** The rig section of the global bar and the panel it opens. */
 export function RigControl() {
-  const rig = useSession((state) => state.rig);
-  const plugins = useSession((state) => state.catalog.plugins);
+  const { rig } = useSessionActions();
+  const { rigs, activeRigId, lastPlayedRigId } = useMirror((mirror) => mirror.rigState);
+  const plugins = useSessionQuery('catalogPlugins').data ?? [];
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pickerRigId, setPickerRigId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Rig | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const { rigs, activeRigId, lastPlayedRigId } = rig.state;
   const find = (rigId: string | null) => rigs.find((item) => item.id === rigId);
   const active = find(activeRigId) ?? null;
   const selected = find(selectedId) ?? active ?? find(lastPlayedRigId) ?? rigs[0] ?? null;

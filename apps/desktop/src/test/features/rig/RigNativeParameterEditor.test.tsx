@@ -1,3 +1,4 @@
+import { asDeviceId } from '@/model/ids';
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
@@ -7,12 +8,12 @@ import type { EffectDevice, Rig } from '@/model/generated';
 import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import { RigNativeParameterEditor } from '@/features/rig/RigNativeParameterEditor';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
+import { createTestSession, TestSessionProvider } from '@/test/support/session-provider';
 
 afterEach(cleanup);
 
 const effect: EffectDevice = {
-  id: 'effect:rig-comp',
+  id: asDeviceId('effect:rig-comp'),
   name: 'Compressor',
   bypassed: false,
   source: {
@@ -76,17 +77,17 @@ function renderRigEditor() {
     activeRigId: null,
     lastPlayedRigId: null,
   }));
-  const store = createTestSessionStore(api, {
+  const testSession = createTestSession(api, {
     session: defaultSession(),
     work: defaultWork(),
   });
-  store.getState().rig.accept(rigState);
+  testSession.store.dispatchHostEvent({ type: 'rigStateChanged', state: rigState });
   render(
-    <TestSessionProvider api={api} store={store}>
+    <TestSessionProvider api={api} session={testSession}>
       <RigNativeParameterEditor rigId={rig.id} effect={effect} />
     </TestSessionProvider>,
   );
-  return { api, store };
+  return { api, session: testSession };
 }
 
 describe('RigNativeParameterEditor', () => {

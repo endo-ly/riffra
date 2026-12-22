@@ -1,8 +1,7 @@
 import type { ArrangementMutationResult, ClientCanonicalState, Send } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
-import { usePreviewedValue } from '@/session/hooks/usePreviewedValue';
+import { usePreviewedValue, useSessionApi } from '@/session';
 import { useCallback, type ReactNode } from 'react';
-import { SendRow } from './SendRow';
+import { SendRow } from '@/shared/ui/audio/SendRow';
 
 interface ReturnSendControlsProps {
   sessionId: string;
@@ -18,7 +17,7 @@ interface ReturnSendControlsProps {
 
 /** Owns the editable level for one Track-to-Return send. */
 export function ReturnSendControls(props: ReturnSendControlsProps) {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const read = useCallback(
     (canonical: ClientCanonicalState) =>
       canonical.session.arrangement.mixer.sends.find((send) => send.id === props.send.id)?.levelDb,

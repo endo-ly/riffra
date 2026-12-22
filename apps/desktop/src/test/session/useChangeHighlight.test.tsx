@@ -1,14 +1,13 @@
+import { asTrackId, asClipId } from '@/model/ids';
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  matchMidiClipChangeHighlight,
-  useChangeHighlight,
-} from '@/features/history/hooks/useChangeHighlight';
+import { matchMidiClipChangeHighlight, useChangeHighlight } from '@/session';
 import type { HistoryDiff, HistoryList, MidiClip, RevisionMeta } from '@/model/generated';
 import { canonicalState, defaultHistory, defaultSession } from '@/native/preview/fixtures';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
+import { createTestSession, TestSessionProvider } from '@/test/support/session-provider';
+import { loadHistory } from '@/test/support/load-history';
 
 afterEach(cleanup);
 
@@ -23,14 +22,14 @@ describe('useChangeHighlight', () => {
     const entries = [rev(1, 'person'), rev(2, 'agent')];
     const list: HistoryList = { entries, head: 2, scoreBase: null };
     const diff: HistoryDiff = {
-      from: entries[0],
-      to: entries[1],
+      from: entries[0]!,
+      to: entries[1]!,
       ppq: 480,
       changes: [
         {
           subject: {
             kind: 'note',
-            trackId: 'track:bass',
+            trackId: asTrackId('track:bass'),
             before: null,
             after: { startTick: 1920, durationTicks: 240, pitch: 48, velocity: 100, channel: 0 },
           },
@@ -41,7 +40,7 @@ describe('useChangeHighlight', () => {
         {
           subject: {
             kind: 'note',
-            trackId: 'track:bass',
+            trackId: asTrackId('track:bass'),
             before: { startTick: 2160, durationTicks: 240, pitch: 50, velocity: 90, channel: 0 },
             after: { startTick: 2400, durationTicks: 240, pitch: 50, velocity: 90, channel: 0 },
           },
@@ -52,7 +51,7 @@ describe('useChangeHighlight', () => {
         {
           subject: {
             kind: 'note',
-            trackId: 'track:bass',
+            trackId: asTrackId('track:bass'),
             before: { startTick: 2880, durationTicks: 240, pitch: 52, velocity: 80, channel: 0 },
             after: { startTick: 2880, durationTicks: 240, pitch: 52, velocity: 110, channel: 0 },
           },
@@ -63,7 +62,7 @@ describe('useChangeHighlight', () => {
         {
           subject: {
             kind: 'note',
-            trackId: 'track:bass',
+            trackId: asTrackId('track:bass'),
             before: { startTick: 3120, durationTicks: 120, pitch: 55, velocity: 96, channel: 0 },
             after: null,
           },
@@ -80,7 +79,7 @@ describe('useChangeHighlight', () => {
       ],
       groups: [
         {
-          trackId: 'track:bass',
+          trackId: asTrackId('track:bass'),
           range: { startTick: 1920, endTick: 3840 },
           changes: [0, 1, 2, 3],
           notesAdded: 1,
@@ -105,39 +104,41 @@ describe('useChangeHighlight', () => {
     });
     api.setResponse('listHistory', list);
     api.setResponse('diffHistory', diff);
-    const store = createTestSessionStore(api, {
+    const testSession = createTestSession(api, {
       session,
       history: defaultHistory({ head: entries[1] }),
     });
-    await store.getState().history.refreshList();
-    store.getState().workspace.toggleLowerView('history');
+    await loadHistory(testSession);
+    testSession.actions.workspace.toggleLowerView('history');
 
     const { result } = renderHook(() => useChangeHighlight(), {
       wrapper: ({ children }) => (
-        <TestSessionProvider api={api} store={store}>
+        <TestSessionProvider api={api} session={testSession}>
           {children}
         </TestSessionProvider>
       ),
     });
 
     // Act & Assert: track group produces lane highlight and rescaled note outlines
-    act(() => store.getState().history.selectGroup(0));
-    expect(result.current).toEqual({
-      trackId: 'track:bass',
-      range: { startTick: 3840, endTick: 7680 },
-      afterNotes: [
-        { startTick: 3840, durationTicks: 480, pitch: 48, velocity: 100, channel: 0 },
-        { startTick: 4800, durationTicks: 480, pitch: 50, velocity: 90, channel: 0 },
-        { startTick: 5760, durationTicks: 480, pitch: 52, velocity: 110, channel: 0 },
-      ],
-      beforeNotes: [
-        { startTick: 4320, durationTicks: 480, pitch: 50, velocity: 90, channel: 0 },
-        { startTick: 6240, durationTicks: 240, pitch: 55, velocity: 96, channel: 0 },
-      ],
-    });
+    act(() => testSession.actions.history.selectGroup(0));
+    await waitFor(() =>
+      expect(result.current).toEqual({
+        trackId: 'track:bass',
+        range: { startTick: 3840, endTick: 7680 },
+        afterNotes: [
+          { startTick: 3840, durationTicks: 480, pitch: 48, velocity: 100, channel: 0 },
+          { startTick: 4800, durationTicks: 480, pitch: 50, velocity: 90, channel: 0 },
+          { startTick: 5760, durationTicks: 480, pitch: 52, velocity: 110, channel: 0 },
+        ],
+        beforeNotes: [
+          { startTick: 4320, durationTicks: 480, pitch: 50, velocity: 90, channel: 0 },
+          { startTick: 6240, durationTicks: 240, pitch: 55, velocity: 96, channel: 0 },
+        ],
+      }),
+    );
 
     // Act & Assert: song-level group produces ruler highlight (trackId null)
-    act(() => store.getState().history.selectGroup(1));
+    act(() => testSession.actions.history.selectGroup(1));
     expect(result.current).toEqual({
       trackId: null,
       range: { startTick: 7680, endTick: 11520 },
@@ -146,31 +147,31 @@ describe('useChangeHighlight', () => {
     });
 
     // Act & Assert: deselect clears highlight
-    act(() => store.getState().history.selectGroup(null));
+    act(() => testSession.actions.history.selectGroup(null));
     expect(result.current).toBeNull();
 
     // Act & Assert: highlight persists when switching to MIDI editor, clears on other tabs or collapse
-    act(() => store.getState().history.selectGroup(0));
+    act(() => testSession.actions.history.selectGroup(0));
     expect(result.current).not.toBeNull();
-    act(() => store.getState().workspace.toggleLowerView('midiEditor'));
+    act(() => testSession.actions.workspace.toggleLowerView('midiEditor'));
     expect(result.current).not.toBeNull();
-    act(() => store.getState().workspace.setLowerCollapsed(true));
+    act(() => testSession.actions.workspace.setLowerCollapsed(true));
     expect(result.current).toBeNull();
 
     act(() => {
-      store.getState().workspace.setLowerCollapsed(false);
-      store.getState().workspace.toggleLowerView('history');
-      store.getState().history.selectGroup(0);
+      testSession.actions.workspace.setLowerCollapsed(false);
+      testSession.actions.workspace.toggleLowerView('history');
+      testSession.actions.history.selectGroup(0);
     });
     expect(result.current).not.toBeNull();
-    act(() => store.getState().workspace.toggleLowerView('mixer'));
+    act(() => testSession.actions.workspace.toggleLowerView('mixer'));
     expect(result.current).toBeNull();
   });
 
   it('matches clip-relative after notes and before ghost notes only for the highlighted track', () => {
     // Arrange
     const highlight = {
-      trackId: 'track:bass',
+      trackId: asTrackId('track:bass'),
       range: { startTick: 3840, endTick: 7680 },
       afterNotes: [
         { startTick: 4080, durationTicks: 480, pitch: 48, velocity: 100, channel: 0 },
@@ -182,9 +183,9 @@ describe('useChangeHighlight', () => {
       ],
     };
     const bassClip: MidiClip = {
-      id: 'clip:bass',
+      id: asClipId('clip:bass'),
       name: 'Bass',
-      trackId: 'track:bass',
+      trackId: asTrackId('track:bass'),
       startTick: 3840,
       durationTicks: 3840,
       notes: [
@@ -210,7 +211,11 @@ describe('useChangeHighlight', () => {
       muted: false,
       loopEnabled: false,
     };
-    const otherTrackClip: MidiClip = { ...bassClip, id: 'clip:lead', trackId: 'track:lead' };
+    const otherTrackClip: MidiClip = {
+      ...bassClip,
+      id: asClipId('clip:lead'),
+      trackId: asTrackId('track:lead'),
+    };
 
     // Act
     const matched = matchMidiClipChangeHighlight(highlight, bassClip);

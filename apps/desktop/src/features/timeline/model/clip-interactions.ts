@@ -1,9 +1,16 @@
-import type { AudioClip, FrameRange, MidiClip, ProjectTimebase } from '@/model/generated';
+import type {
+  ClipId,
+  TrackId,
+  AudioClip,
+  FrameRange,
+  MidiClip,
+  ProjectTimebase,
+} from '@/model/generated';
 import { framesToTicks, ticksToFrames } from '@/model/timebase';
 import { clipDurationTicks, midiClipDurationTicks } from '@/model/clip-time';
 
 export interface TrackRowBounds {
-  trackId: string;
+  trackId: TrackId;
   top: number;
   bottom: number;
 }
@@ -11,16 +18,16 @@ export interface TrackRowBounds {
 export type MoveableClip = Pick<AudioClip, 'id' | 'startTick' | 'trackId'>;
 
 export interface ClipMove {
-  clipId: string;
+  clipId: ClipId;
   startTick: number;
-  trackId: string;
+  trackId: TrackId;
 }
 
 export function trackIdAtPointer(
   rows: readonly TrackRowBounds[],
   clientY: number,
-  fallbackTrackId: string,
-): string {
+  fallbackTrackId: TrackId,
+): TrackId {
   let trackId = fallbackTrackId;
   for (const row of rows) {
     if (clientY >= row.top && clientY <= row.bottom) trackId = row.trackId;
@@ -30,10 +37,10 @@ export function trackIdAtPointer(
 
 export function buildClipMovesFromDelta<T extends Pick<AudioClip, 'id' | 'startTick' | 'trackId'>>(
   selected: readonly T[],
-  originTrackId: string,
-  pendingTrackId: string,
+  originTrackId: TrackId,
+  pendingTrackId: TrackId,
   deltaTick: number,
-  trackIds: readonly string[],
+  trackIds: readonly TrackId[],
 ): ClipMove[] {
   const originIndex = trackIds.indexOf(originTrackId);
   const targetIndex = trackIds.indexOf(pendingTrackId);

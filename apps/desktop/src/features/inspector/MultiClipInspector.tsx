@@ -1,6 +1,6 @@
 import { timelineObjectEndTick } from '@/model/clip-time';
-import type { ArrangementMutationResult, CreativeSession } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
+import type { ArrangementMutationResult, ClipId, CreativeSession } from '@/model/generated';
+import { useSessionApi, useSessionCommand } from '@/session';
 import { Icon } from '@/shared/ui/Icon';
 import clsx from 'clsx';
 import { useMemo, useState } from 'react';
@@ -10,13 +10,14 @@ import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 
 interface MultiClipInspectorProps {
   session: CreativeSession;
-  selectedAudioClipIds: string[];
-  selectedMidiClipIds: string[];
-  setSelectedClipIds: (ids: string[]) => void;
+  selectedAudioClipIds: ClipId[];
+  selectedMidiClipIds: ClipId[];
+  setSelectedClipIds: (ids: ClipId[]) => void;
 }
 
 export function MultiClipInspector(props: MultiClipInspectorProps) {
-  const { api, commit: sessionCommit } = useSessionContext();
+  const api = useSessionApi();
+  const sessionCommit = useSessionCommand();
   const [message, setMessage] = useState<string | null>(null);
   const audioClips = useMemo(
     () =>
@@ -72,7 +73,10 @@ export function MultiClipInspector(props: MultiClipInspectorProps) {
             <button
               type="button"
               className={clsx(sharedStyles.smallButton, sharedStyles.accent)}
-              onClick={() => run(api.crossfadeAudioClips(audioClips[0].id, audioClips[1].id))}
+              onClick={() => {
+                const [first, second] = audioClips;
+                if (first && second) run(api.crossfadeAudioClips(first.id, second.id));
+              }}
             >
               Crossfade
             </button>

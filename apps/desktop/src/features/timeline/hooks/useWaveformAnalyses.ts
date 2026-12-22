@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AudioAnalysis, AudioClip, AssetId } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { useSessionRead } from '@/session/hooks/useSessionRead';
+import { selectActiveProjectId, useMirror, useSessionApi, useSessionQuery } from '@/session';
+import { asAssetId, typedKeys } from '@/model/ids';
 
 interface AnalysisCache {
   projectId: string;
@@ -9,13 +9,13 @@ interface AnalysisCache {
 }
 
 export function useWaveformAnalyses(clips: AudioClip[]) {
-  const { api } = useSessionContext();
-  const projectId = useSession((state) => state.project.boot?.projectState.activeProjectId ?? '');
+  const api = useSessionApi();
+  const projectId = useMirror((mirror) => selectActiveProjectId(mirror) ?? '');
   const assetKey = Array.from(new Set(clips.map((clip) => clip.assetId)))
     .sort()
     .join('\u0000');
   const assetIds = useMemo(
-    () => (assetKey ? (assetKey.split('\u0000') as AssetId[]) : []),
+    () => (assetKey ? assetKey.split('\u0000').map(asAssetId) : []),
     [assetKey],
   );
   const cache = useRef<AnalysisCache>({ projectId, entries: {} });
@@ -45,7 +45,7 @@ export function useWaveformAnalyses(clips: AudioClip[]) {
         : null,
     [api, assetIds, assetKey, attempt, projectId],
   );
-  const { data, error } = useSessionRead(request);
+  const { data, error } = useSessionQuery(request);
   useEffect(() => {
     if (!error || attempt >= 3) return;
     const timer = window.setTimeout(() => setAttempt((value) => value + 1), 1000);
@@ -60,7 +60,7 @@ export function useWaveformAnalyses(clips: AudioClip[]) {
     const current = cache.current;
     if (current.projectId !== projectId) return;
     const present = new Set(assetIds);
-    for (const assetId of Object.keys(current.entries) as AssetId[]) {
+    for (const assetId of typedKeys<AssetId>(current.entries)) {
       if (!present.has(assetId)) delete current.entries[assetId];
     }
   }, [assetIds, projectId]);

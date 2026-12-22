@@ -1,11 +1,11 @@
 import type { EditorCommit } from './useTimelineEditor';
 import { useCallback, type DragEvent } from 'react';
-import type { TrackKind } from '@/model/generated';
+import type { TrackId, TrackKind } from '@/model/generated';
 import { readBrowserDrag } from '@/shared/browser-drag';
 import { TRACK_HEADER_WIDTH } from '@/features/timeline/model/timeline-layout';
 import { resolvePlacementTarget } from '@/model/placement';
 import { usePlaceBrowserItem } from './usePlaceBrowserItem';
-import { useSessionContext } from '@/session/session-context';
+import { useSessionApi } from '@/session';
 import { notify } from '@/shared/notify';
 
 type TimelineSnapTick = (raw: number, temporaryOff?: boolean) => number;
@@ -20,10 +20,10 @@ const isOsFileDrag = (event: DragEvent) => event.dataTransfer.types.includes('Fi
 
 /** Coordinates Browser item and OS MIDI-file drops in the Arrange workspace. */
 export function useTimelineDrop({ commit, pixelsPerTick, snapTick }: UseTimelineDropOptions) {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const { place } = usePlaceBrowserItem(commit);
   const handleBrowserDrop = useCallback(
-    async (event: DragEvent, trackId?: string, trackKind?: TrackKind): Promise<void> => {
+    async (event: DragEvent, trackId?: TrackId, trackKind?: TrackKind): Promise<void> => {
       const placement = readBrowserDrag(event.dataTransfer);
       if (typeof placement === 'string') {
         notify.info(placement);
@@ -51,7 +51,7 @@ export function useTimelineDrop({ commit, pixelsPerTick, snapTick }: UseTimeline
   );
 
   const handleOsMidiDrop = useCallback(
-    async (files: FileList, trackId?: string, trackKind?: TrackKind): Promise<void> => {
+    async (files: FileList, trackId?: TrackId, trackKind?: TrackKind): Promise<void> => {
       if (trackKind === 'audio') {
         notify.info('MIDI clips go on instrument tracks');
         return;
@@ -74,7 +74,7 @@ export function useTimelineDrop({ commit, pixelsPerTick, snapTick }: UseTimeline
   );
 
   const handleDrop = useCallback(
-    (event: DragEvent, trackId?: string, trackKind?: TrackKind): void => {
+    (event: DragEvent, trackId?: TrackId, trackKind?: TrackKind): void => {
       event.preventDefault();
       if (event.dataTransfer.files?.length) {
         void handleOsMidiDrop(event.dataTransfer.files, trackId, trackKind);

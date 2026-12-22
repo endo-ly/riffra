@@ -2,7 +2,6 @@ import { musicalGridTicks, tickToBarBeat, ticksPerBar, ticksPerBeat } from '@/mo
 import { barLabelInterval, MIN_BAR_LABEL_PIXELS, showsBeatGrid } from '@/model/clip-grid';
 import type { Ref } from 'react';
 import type { ProjectTimebase } from '@/model/generated';
-import { formatMusicalPosition } from '@/model/time-format';
 import styles from './MidiEditorPanel.module.css';
 
 interface MidiEditorRulerProps {
@@ -18,10 +17,8 @@ interface MidiEditorRulerProps {
  * Downbeats read as the bar number; a mid-bar clip start includes the beat.
  */
 function barLabel(tick: number, timebase: ProjectTimebase): string {
-  const [bar, beat] = formatMusicalPosition(tick, timebase).split('.');
-  return tickToBarBeat(tick, timebase).beat === 1 && tickToBarBeat(tick, timebase).offset === 0
-    ? bar
-    : `${bar}.${beat}`;
+  const { bar, beat, offset } = tickToBarBeat(tick, timebase);
+  return beat === 1 && offset === 0 ? `${bar}` : `${bar}.${beat}`;
 }
 
 export function MidiEditorRuler(props: MidiEditorRulerProps) {

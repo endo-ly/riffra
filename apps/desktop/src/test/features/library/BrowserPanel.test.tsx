@@ -1,7 +1,8 @@
+import { asTrackId } from '@/model/ids';
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BrowserPanel } from '@/features/library/BrowserPanel';
@@ -14,7 +15,7 @@ import type {
   Track,
 } from '@/model/generated';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
+import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 import { defaultSession } from '@/native/preview/fixtures';
 import type { BrowserPlacement } from '@/model/placement';
 import { RIFFRA_PLUGIN_MIME } from '@/shared/browser-drag';
@@ -94,7 +95,7 @@ const take = {
 const keysTrack: Track = {
   externalAudioSourceTrackIds: [],
   panLaw: 'equalPower',
-  id: 'track:keys',
+  id: asTrackId('track:keys'),
   name: 'Keys',
   kind: 'instrument',
   gainDb: 0,
@@ -119,14 +120,13 @@ async function renderBrowser({
   onApply?: (placement: BrowserPlacement) => void;
   plugins?: PluginEntry[];
 } = {}) {
-  const store = createTestSessionStore(api, { session: browserSession(selectedTrack) });
-  store.getState().catalog.acceptPlugins(plugins);
-  await store.getState().catalog.reloadInstruments();
-  await store.getState().recording.reload();
+  const testSession = createTestSession(api, { session: browserSession(selectedTrack) });
+  api.plugins = plugins;
   if (selectedTrack)
-    store.getState().workspace.setSelection({ kind: 'track', trackId: selectedTrack.id });
-  renderWithSession(<BrowserPanel onApply={onApply} />, { api, store });
-  return { api, store, onApply };
+    testSession.actions.workspace.setSelection({ kind: 'track', trackId: selectedTrack.id });
+  renderWithSession(<BrowserPanel onApply={onApply} />, { api, session: testSession });
+  await act(async () => undefined);
+  return { api, session: testSession, onApply };
 }
 
 const treeItem = (name: string) => screen.getByRole('treeitem', { name: new RegExp(`^${name}`) });

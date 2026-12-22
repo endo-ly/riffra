@@ -55,7 +55,7 @@ export function CommandPalette({ items, onClose }: CommandPaletteProps) {
       </label>
       {items.map((item, index) => (
         <Fragment key={item.label}>
-          {(index === 0 || items[index - 1].section !== item.section) && (
+          {items[index - 1]?.section !== item.section && (
             <span className={`${surface.eyebrow} ${styles.eyebrow}`}>{item.section}</span>
           )}
           <button

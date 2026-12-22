@@ -70,18 +70,21 @@ export function useSessionQuery(
   { keepPrevious = false, enabled = true }: SessionQueryOptions = {},
 ): SessionQueryResult<unknown> {
   const { api, store, queries } = useSessionContext();
-  const hostScope = useMirror((mirror) => mirror.hostScope);
-  const projectScope = useMirror((mirror) => mirror.projectScope);
-  const ready = useMirror(selectHostReady);
-  const dependencyKey = useMirror((mirror) => mirror.readModel?.dependencyKey);
-  const headNumber = useMirror((mirror) => selectCanonical(mirror)?.history.head.number);
-
   const name = typeof target === 'string' ? target : null;
   const request = typeof target === 'object' && target && 'load' in target ? target : null;
   const diff = typeof target === 'object' && target && 'name' in target ? target : null;
   const diffFrom = diff?.from;
   const diffTo = diff?.to;
   const diffFromNumber = diff?.fromNumber;
+  const hostScope = useMirror((mirror) => mirror.hostScope);
+  const projectScope = useMirror((mirror) => mirror.projectScope);
+  const ready = useMirror(selectHostReady);
+  const dependencyKey = useMirror((mirror) =>
+    name === 'missingDependencies' ? mirror.readModel?.dependencyKey : undefined,
+  );
+  const headNumber = useMirror((mirror) =>
+    name === 'historyList' ? selectCanonical(mirror)?.history.head.number : undefined,
+  );
 
   const definition = useMemo((): QueryDefinition<unknown> | null => {
     if (request) return { ...request, scope: 'project' };

@@ -160,7 +160,7 @@ describe('audio settings drafts', () => {
         sampleRate: 48_000,
         bufferSize: 128,
       },
-      probe.drivers[1],
+      probe.drivers[1]!,
     );
 
     expect(selectedDraft).toEqual({
@@ -220,11 +220,11 @@ describe('audio settings drafts', () => {
       outputChannels: [{ index: 0, name: 'Monitor 1' }],
     });
 
-    expect(lazyMerged.drivers[0].inputs[0].channels).toEqual([
+    expect(lazyMerged.drivers[0]!.inputs[0]!.channels).toEqual([
       { index: 0, name: 'Analogue 1' },
       { index: 1, name: 'Analogue 2' },
     ]);
-    expect(lazyMerged.drivers[0].outputs[0].channels).toEqual([{ index: 0, name: 'Monitor 1' }]);
+    expect(lazyMerged.drivers[0]!.outputs[0]!.channels).toEqual([{ index: 0, name: 'Monitor 1' }]);
     expect(
       isAudioSettingsDraftValid(
         {
@@ -260,8 +260,12 @@ describe('audio settings drafts', () => {
       }),
     );
 
-    expect(runtimeMerged.drivers[1].inputs[0].channels).toEqual([{ index: 1, name: 'Analogue 2' }]);
-    expect(runtimeMerged.drivers[1].outputs[0].channels).toEqual([{ index: 0, name: 'Monitor 1' }]);
+    expect(runtimeMerged.drivers[1]!.inputs[0]!.channels).toEqual([
+      { index: 1, name: 'Analogue 2' },
+    ]);
+    expect(runtimeMerged.drivers[1]!.outputs[0]!.channels).toEqual([
+      { index: 0, name: 'Monitor 1' },
+    ]);
   });
 });
 

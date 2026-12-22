@@ -12,7 +12,7 @@ import {
 import { drawChordLane } from './chord-lane';
 import { drawDrumLanes, type IndexedDrumLane } from './drum-lanes';
 import { drawLitBlock } from './lit-block';
-import { type GlowColor, TOKENS, velocityColor } from './tokens';
+import { type GlowColor, TOKENS, velocityColor, trackColor } from './tokens';
 
 const BLACK_KEY_PCS = new Set([1, 3, 6, 8, 10]);
 const BLACK_KEY_RATIO = 0.62;
@@ -217,12 +217,9 @@ function drawBeatGrid(
   const { grid } = TOKENS.timeline;
   const beats = cache.snapshot.beats;
   ctx.font = `500 10px ${typography.mono}`;
-  for (
-    let index = findFirstAtOrAfter(beats, axis.startSec);
-    index < beats.length && beats[index].t <= axis.endSec;
-    index += 1
-  ) {
+  for (let index = findFirstAtOrAfter(beats, axis.startSec); index < beats.length; index += 1) {
     const beat = beats[index];
+    if (!beat || beat.t > axis.endSec) break;
     const x = Math.round(axis.toX(beat.t)) + 0.5;
     ctx.strokeStyle = beat.downbeat ? grid.barLine : grid.beatLine;
     ctx.lineWidth = 1;
@@ -284,10 +281,12 @@ function drawNotes(
       (item) => item.note.startSec,
       axis.startSec - cache.maxNoteDurationSec,
     );
-    index < notes.length && notes[index].note.startSec <= axis.endSec;
+    index < notes.length;
     index += 1
   ) {
-    const { note, trackIndex, category } = notes[index];
+    const indexed = notes[index];
+    if (!indexed || indexed.note.startSec > axis.endSec) break;
+    const { note, trackIndex, category } = indexed;
     if (note.endSec < axis.startSec) continue;
 
     const highlighted =
@@ -336,10 +335,11 @@ function drawSustainLane(
       (sustain) => sustain.startSec,
       axis.startSec - cache.maxSustainDurationSec,
     );
-    index < sustains.length && sustains[index].startSec <= axis.endSec;
+    index < sustains.length;
     index += 1
   ) {
     const sustain = sustains[index];
+    if (!sustain || sustain.startSec > axis.endSec) break;
     if (sustain.endSec < axis.startSec) continue;
     const x = axis.toX(sustain.startSec);
     const barWidth = axis.toX(sustain.endSec) - x;
@@ -392,5 +392,5 @@ function resolveNoteColor(note: VisualNote, trackIndex: number, colorMode: Color
   if (colorMode === 'velocity') {
     return velocityColor(note.velocity);
   }
-  return TOKENS.tracks[trackIndex % TOKENS.tracks.length];
+  return trackColor(trackIndex);
 }

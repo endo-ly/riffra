@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useSession } from '@/session/session-context';
+import { useSessionActions } from '@/session';
 import { Icon } from '@/shared/ui/Icon';
 import styles from './CleanDisplayExit.module.css';
 
@@ -10,7 +10,7 @@ const HIDE_DELAY_MS = 2000;
  * while the pointer moves over the Showcase and hides again shortly after.
  */
 export function CleanDisplayExit() {
-  const setShowcaseClean = useSession((state) => state.workspace.setShowcaseClean);
+  const { setShowcaseClean } = useSessionActions().workspace;
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(false);
 

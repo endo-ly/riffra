@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react';
-import type { MidiClip } from '@/model/generated';
+import type { ClipId, MidiClip } from '@/model/generated';
 import styles from './TimelineClip.module.css';
 
 interface MidiClipViewProps {
@@ -8,7 +8,7 @@ interface MidiClipViewProps {
   lane: number;
   laneHeight: number;
   selected: boolean;
-  onSelect: (clipId: string, append?: boolean) => void;
+  onSelect: (clipId: ClipId, append?: boolean) => void;
   onMove: (event: React.PointerEvent<HTMLButtonElement>, clip: MidiClip) => void;
   onTrim: (
     event: React.PointerEvent<HTMLSpanElement>,

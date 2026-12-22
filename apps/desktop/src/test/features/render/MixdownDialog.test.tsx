@@ -1,8 +1,8 @@
-import { createTestSessionStore, TestSessionProvider } from '@/test/support/session-provider';
+import { createTestSession, TestSessionProvider } from '@/test/support/session-provider';
 // @vitest-environment jsdom
 import type { MixdownSettings, RenderResult, RenderSettingsPatch } from '@/model/generated';
 import { canonicalState, defaultSession, defaultWork } from '@/native/preview/fixtures';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId } from '@/model/ids';
 import { createFakeNativeApi } from '@/test/support/fake-native-api';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -28,14 +28,6 @@ it('starts an unchanged mixdown render without committing a settings mutation', 
     result: null,
   }));
   api.startRenderJob = startRenderJob;
-  api.getBackgroundJob = vi.fn(async () => ({
-    kind: 'render' as const,
-    id: 'job:render',
-    state: 'running' as const,
-    progress: 0,
-    message: 'rendering',
-    result: null,
-  }));
   render(
     <TestSessionProvider api={api}>
       <MixdownDialog session={session} work={defaultWork()} onClose={() => undefined} />
@@ -94,7 +86,7 @@ it.each(['measured', 'unavailable'] as const)(
             : { state, reason: 'loudness meter could not be initialized' },
       },
       warnings: state === 'measured' ? [] : ['sample peak exceeds 0 dbfs'],
-      assetId: toAssetId('asset:output'),
+      assetId: asAssetId('asset:output'),
       projectId: null,
       createdAtMs: null,
       path: 'C:/renders/final.wav',
@@ -117,25 +109,17 @@ it.each(['measured', 'unavailable'] as const)(
     const startRenderJob = vi.fn(async () => ({
       kind: 'render' as const,
       id: 'job:render',
-      state: 'running' as const,
-      progress: 0,
-      message: 'rendering',
-      result: null,
-    }));
-    api.startRenderJob = startRenderJob;
-    api.getBackgroundJob = vi.fn(async () => ({
-      kind: 'render' as const,
-      id: 'job:render',
       state: 'completed' as const,
       progress: 1,
       message: 'completed',
       result,
     }));
+    api.startRenderJob = startRenderJob;
     function Harness() {
       const [current, setCurrent] = useState(structuredClone(session));
       const [currentWork, setCurrentWork] = useState(structuredClone(work));
-      const [store] = useState(() =>
-        createTestSessionStore(api, {
+      const [testSession] = useState(() =>
+        createTestSession(api, {
           applyCanonical: (canonical) => {
             setCurrent(canonical.session);
             setCurrentWork(canonical.work);
@@ -143,7 +127,7 @@ it.each(['measured', 'unavailable'] as const)(
         }),
       );
       return (
-        <TestSessionProvider api={api} store={store}>
+        <TestSessionProvider api={api} session={testSession}>
           <MixdownDialog session={current} work={currentWork} onClose={() => undefined} />
         </TestSessionProvider>
       );
@@ -169,7 +153,7 @@ it.each(['measured', 'unavailable'] as const)(
     expect(setRenderSettings).toHaveBeenCalledOnce();
     expect(startRenderJob).toHaveBeenCalledOnce();
     expect(setRenderSettings.mock.invocationCallOrder[0]).toBeLessThan(
-      startRenderJob.mock.invocationCallOrder[0],
+      startRenderJob.mock.invocationCallOrder[0]!,
     );
     if (state === 'measured') {
       expect(screen.getByText('-16.12 LUFS')).toBeInTheDocument();
@@ -231,24 +215,21 @@ it('does not report a user-cancelled render as an error', async () => {
     message: 'rendering',
     result: null,
   }));
-  api.cancelBackgroundJob = vi.fn(async () => ({
-    kind: 'render' as const,
-    id: 'job:cancel',
-    state: 'cancelled' as const,
-    progress: 0,
-    message: 'Cancelled by user',
-    result: null,
-  }));
-  api.getBackgroundJob = vi.fn(async () => ({
-    kind: 'render' as const,
-    id: 'job:cancel',
-    state: 'cancelled' as const,
-    progress: 0,
-    message: 'Cancelled by user',
-    result: null,
-  }));
+  const testSession = createTestSession(api);
+  api.cancelBackgroundJob = vi.fn(async () => {
+    const status = {
+      kind: 'render' as const,
+      id: 'job:cancel',
+      state: 'cancelled' as const,
+      progress: 0,
+      message: 'Cancelled by user',
+      result: null,
+    };
+    testSession.store.dispatchHostEvent({ type: 'jobStatusChanged', status });
+    return status;
+  });
   render(
-    <TestSessionProvider api={api}>
+    <TestSessionProvider api={api} session={testSession}>
       <MixdownDialog session={session} work={work} onClose={() => undefined} />
     </TestSessionProvider>,
   );

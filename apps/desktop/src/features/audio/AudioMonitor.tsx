@@ -1,13 +1,11 @@
 import { MASTER_GAIN_DB } from '@/model/mix';
-import { useSession } from '@/session/session-context';
-import { useAudioMeters } from '@/session/audio-meters';
+import { useActiveSession, useAudioMeters, useMasterGainValue } from '@/session';
 import { Meter } from '@/shared/ui/Meter';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
-import { useMasterGainValue } from '@/session/hooks/useMasterGainValue';
 import styles from './AudioMonitor.module.css';
 
 export function AudioMonitor({ disabled }: { disabled?: boolean }) {
-  const session = useSession((state) => state.project.boot!.canonical.session);
+  const { session } = useActiveSession();
   const meters = useAudioMeters();
   const master = useMasterGainValue(session, { disabled });
 

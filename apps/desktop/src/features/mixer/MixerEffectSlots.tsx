@@ -1,6 +1,6 @@
-import type { EffectDevice, EffectOwner, Track } from '@/model/generated';
-import { useSessionContext } from '@/session/session-context';
-import { canOpenInstrumentEditor } from '@/features/devices/model/device-target';
+import type { DeviceId, EffectDevice, EffectOwner, Track } from '@/model/generated';
+import { useSessionApi } from '@/session';
+import { canOpenInstrumentEditor } from '@/model/device-target';
 import { HostConnectionChangedError } from '@/native/invoke';
 import { errorText } from '@/shared/errors';
 import { Icon } from '@/shared/ui/Icon';
@@ -24,11 +24,11 @@ export function MixerEffectSlots({
   onError,
   track,
 }: MixerEffectSlotsProps) {
-  const { api } = useSessionContext();
+  const api = useSessionApi();
   const instrument = track?.instrument;
   const instrumentEditorReady = track ? canOpenInstrumentEditor(track, missingDeviceIds) : false;
 
-  const openEditor = (deviceId: string) => {
+  const openEditor = (deviceId: DeviceId) => {
     void api.openPluginEditor(owner, deviceId).catch((failure: unknown) => {
       if (failure instanceof HostConnectionChangedError) return;
       onError?.(errorText(failure));

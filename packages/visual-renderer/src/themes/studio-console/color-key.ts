@@ -1,6 +1,6 @@
 import type { VisualSnapshot } from '../../generated';
 import type { ColorMode, ViewState } from '../../types';
-import { TOKENS, VELOCITY_RAMP } from './tokens';
+import { TOKENS, trackColor, VELOCITY_LEGEND } from './tokens';
 import { melodicTracks } from './piano-roll';
 
 const MAX_LEGEND_ITEMS = TOKENS.tracks.length;
@@ -84,8 +84,7 @@ export class ColorKeyView {
     this.lastLegendKey = key;
 
     const entries = legendEntries(colorMode, tracks);
-    for (let index = 0; index < this.legendItems.length; index += 1) {
-      const node = this.legendItems[index];
+    for (const [index, node] of this.legendItems.entries()) {
       const entry = entries[index];
       node.item.hidden = !entry;
       if (!entry) continue;
@@ -102,8 +101,6 @@ const HARMONY_LABELS = [
   ['nonChord', 'Passing'],
 ] as const;
 
-const VELOCITY_LABELS = ['Soft', 'Medium', 'Strong', 'Peak'] as const;
-
 function legendEntries(
   colorMode: ColorMode,
   tracks: readonly { name: string }[],
@@ -112,10 +109,10 @@ function legendEntries(
     return HARMONY_LABELS.map(([role, label]) => ({ label, color: TOKENS.harmony[role].fill }));
   }
   if (colorMode === 'velocity') {
-    return VELOCITY_RAMP.map((color, index) => ({ label: VELOCITY_LABELS[index], color }));
+    return VELOCITY_LEGEND;
   }
   return tracks.map((track, index) => ({
     label: track.name,
-    color: TOKENS.tracks[index % TOKENS.tracks.length].fill,
+    color: trackColor(index).fill,
   }));
 }

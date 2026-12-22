@@ -1,7 +1,15 @@
 import { notify } from '@/shared/notify';
 import { useCallback, useEffect, useState } from 'react';
 import type { LibraryAsset, RecordingAsset } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
+import {
+  selectActiveProjectId,
+  useMirror,
+  useSessionActions,
+  useSessionApi,
+  useSessionQuery,
+} from '@/session';
+
+const NO_RECORDINGS: RecordingAsset[] = [];
 
 /**
  * Drives the Inbox preservation zone (LIB-003): every unorganized take can be
@@ -10,13 +18,12 @@ import { useSession, useSessionContext } from '@/session/session-context';
  * the inbox list through `reload` so the UI always reflects the filesystem.
  */
 export function useInbox() {
-  const { api } = useSessionContext();
-  const hostGeneration = useSession((state) => state.host.connection.generation);
-  const projectId = useSession((state) => state.project.boot?.projectState.activeProjectId ?? null);
-  const recording = useSession((state) => state.recording);
-  const missing = useSession((state) => state.missing);
-  const recordings = recording.recordings;
-  const reload = recording.reload;
+  const api = useSessionApi();
+  const hostGeneration = useMirror((mirror) => mirror.hostScope.hostGeneration);
+  const projectId = useMirror(selectActiveProjectId);
+  const recordings = useSessionQuery('recordings').data ?? NO_RECORDINGS;
+  const { recording, missing } = useSessionActions();
+  const { reload } = recording;
   const onRelocate = missing.clearRelocated;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [duplicateGroups, setDuplicateGroups] = useState<string[][]>([]);

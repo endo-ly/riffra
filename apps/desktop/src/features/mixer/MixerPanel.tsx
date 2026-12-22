@@ -1,13 +1,22 @@
-import { useSessionCommand } from '@/session/hooks/useSessionCommand';
-import type { ArrangementMutationResult, EffectOwner, MixBus, MixBusKind } from '@/model/generated';
-import { useSession, useSessionContext } from '@/session/session-context';
-import { useShallow } from 'zustand/react/shallow';
-import { selectMissingDeviceIds } from '@/session/selectors';
+import type {
+  ArrangementMutationResult,
+  EffectOwner,
+  MixBus,
+  MixBusKind,
+  TrackId,
+} from '@/model/generated';
+import {
+  useActiveSession,
+  useMissingDeviceIds,
+  useSessionActions,
+  useSessionApi,
+  useSessionCommand,
+  useView,
+} from '@/session';
 import { ownerSelection, selectionOwner } from '@/model/editor-selection';
 import { Icon } from '@/shared/ui/Icon';
 import controls from '@/shared/ui/controls.module.css';
 import { useMemo, useState } from 'react';
-import { MixdownDialog } from '@/features/render/MixdownDialog';
 import { indexMixer } from './model/mixer-index';
 import styles from './Mixer.module.css';
 import { MixerBusChannelStrip } from './MixerBusChannelStrip';
@@ -24,16 +33,13 @@ function nextBusName(buses: readonly MixBus[], kind: MixBusKind) {
   return `${prefix} ${index}`;
 }
 
-export function MixerPanel() {
-  const { api } = useSessionContext();
+export function MixerPanel({ onOpenMixdown }: { onOpenMixdown: () => void }) {
+  const api = useSessionApi();
   const sessionCommit = useSessionCommand();
-  const session = useSession((state) => state.project.boot!.canonical.session);
-  const work = useSession((state) => state.project.boot!.canonical.work);
-  const workspaceSelection = useSession((state) => state.workspace.selection);
-  const setSelection = useSession((state) => state.workspace.setSelection);
-  const openDevices = useSession((state) => state.workspace.openDevices);
-  const openAutomation = useSession((state) => state.workspace.openAutomation);
-  const missingDeviceIds = useSession(useShallow(selectMissingDeviceIds));
+  const { session, readModel } = useActiveSession();
+  const workspaceSelection = useView((view) => view.workspace.selection);
+  const { setSelection, openDevices, openAutomation } = useSessionActions().workspace;
+  const missingDeviceIds = useMissingDeviceIds();
   const selectedTrackId = workspaceSelection.kind === 'track' ? workspaceSelection.trackId : null;
   const selectedOwner = selectionOwner(workspaceSelection);
   const selectOwner = (owner: EffectOwner) => setSelection(ownerSelection(owner));
@@ -41,25 +47,23 @@ export function MixerPanel() {
     selectOwner(owner);
     openDevices();
   };
-  const selectTrack = (trackId: string) => setSelection({ kind: 'track', trackId });
-  const openTrackDevices = (trackId: string) => {
+  const selectTrack = (trackId: TrackId) => setSelection({ kind: 'track', trackId });
+  const openTrackDevices = (trackId: TrackId) => {
     selectTrack(trackId);
     openDevices();
   };
   const { arrangement } = session;
-  const tracksById = useSession((state) => state.readModel!.tracksById);
+  const { tracksById } = readModel;
   const { trackLanes, busNames, sendCounts, automatedBusIds, busesByKind } = useMemo(
     () => indexMixer(arrangement.automationLanes, arrangement.mixer.buses, arrangement.mixer.sends),
     [arrangement.automationLanes, arrangement.mixer.buses, arrangement.mixer.sends],
   );
-  const [routingTrackId, setRoutingTrackId] = useState<string | null>(null);
+  const [routingTrackId, setRoutingTrackId] = useState<TrackId | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mixdownOpen, setMixdownOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const commitMutation = sessionCommit;
   const commit = (operation: Promise<ArrangementMutationResult>) => {
     setError(null);
-    void commitMutation(operation, { onError: setError });
+    void sessionCommit(operation, { onError: setError });
   };
   const addBus = async (kind: MixBusKind) => {
     if (busy) return;
@@ -67,7 +71,7 @@ export function MixerPanel() {
     setError(null);
     try {
       const name = nextBusName(arrangement.mixer.buses, kind);
-      await commitMutation(api.addMixBus(name, kind), { onError: setError });
+      await sessionCommit(api.addMixBus(name, kind), { onError: setError });
     } finally {
       setBusy(false);
     }
@@ -148,21 +152,13 @@ export function MixerPanel() {
 
       <MixerMasterChannelStrip
         onOpenAutomation={() => openAutomation({ kind: 'masterGain' })}
-        onOpenMixdown={() => setMixdownOpen(true)}
+        onOpenMixdown={onOpenMixdown}
         onOpenDevices={() => openOwnerDevices({ kind: 'master' })}
         onError={setError}
         missingDeviceIds={missingDeviceIds}
         session={session}
       />
       {error && <InlineMessage tone="danger">{error}</InlineMessage>}
-      {mixdownOpen && (
-        <MixdownDialog
-          key={session.sessionId}
-          session={session}
-          work={work}
-          onClose={() => setMixdownOpen(false)}
-        />
-      )}
       {routingTrack && (
         <MixerRouting
           sessionId={session.sessionId}

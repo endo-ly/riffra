@@ -56,8 +56,8 @@ function alpha([r, g, b]: Rgb, opacity: number): string {
 }
 
 function mix(from: Rgb, to: Rgb, amount: number): Rgb {
-  const channel = (index: number) => Math.round(from[index] + (to[index] - from[index]) * amount);
-  return [channel(0), channel(1), channel(2)];
+  const channel = (start: number, end: number) => Math.round(start + (end - start) * amount);
+  return [channel(from[0], to[0]), channel(from[1], to[1]), channel(from[2], to[2])];
 }
 
 /** Derives every state of a lit block from its hue, so all blocks glow alike. */
@@ -123,12 +123,13 @@ const harmony = {
 } satisfies Record<ChordRole | 'fallback', GlowColor>;
 
 /** Velocity color ramp, from soft to peak. */
-const velocityStops: readonly { readonly at: number; readonly hue: Rgb }[] = [
-  { at: 0, hue: [66, 98, 152] },
-  { at: 0.4, hue: [72, 186, 214] },
-  { at: 0.72, hue: [242, 178, 86] },
-  { at: 1, hue: [255, 114, 126] },
-];
+const velocityStops: readonly { readonly at: number; readonly label: string; readonly hue: Rgb }[] =
+  [
+    { at: 0, label: 'Soft', hue: [66, 98, 152] },
+    { at: 0.4, label: 'Medium', hue: [72, 186, 214] },
+    { at: 0.72, label: 'Strong', hue: [242, 178, 86] },
+    { at: 1, label: 'Peak', hue: [255, 114, 126] },
+  ];
 
 const typography = {
   sans: "'Riffra Inter', 'Riffra Music', sans-serif",
@@ -271,8 +272,14 @@ export function velocityColor(velocity: number): GlowColor {
   );
   const lower = velocityStops[upperIndex - 1];
   const upper = velocityStops[upperIndex];
+  if (!lower || !upper) throw new Error('the velocity ramp needs a stop on both sides');
   return glowColor(mix(lower.hue, upper.hue, (ratio - lower.at) / (upper.at - lower.at)));
 }
 
-/** The velocity ramp's stops as CSS colors, softest first. */
-export const VELOCITY_RAMP: readonly string[] = velocityStops.map((stop) => rgb(stop.hue));
+/** The velocity ramp's stops as legend entries, softest first. */
+export const VELOCITY_LEGEND = velocityStops.map(({ label, hue }) => ({ label, color: rgb(hue) }));
+
+/** Returns the color of the Track at a position; the palette repeats. */
+export function trackColor(trackIndex: number): GlowColor {
+  return tracks[trackIndex % tracks.length] ?? glowColor(CYAN);
+}

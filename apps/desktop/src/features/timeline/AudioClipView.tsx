@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import type { AudioAnalysis, AudioClip, ProjectTimebase } from '@/model/generated';
+import type { ClipId, AudioAnalysis, AudioClip, ProjectTimebase } from '@/model/generated';
 import { AudioWaveform } from './AudioWaveform';
 import { clipDurationTicks } from '@/model/clip-time';
 import styles from './TimelineClip.module.css';
@@ -13,7 +13,7 @@ interface AudioClipViewProps {
   laneHeight: number;
   selected: boolean;
   missing: boolean;
-  onSelect: (clipId: string, append?: boolean) => void;
+  onSelect: (clipId: ClipId, append?: boolean) => void;
   onMove: (event: React.PointerEvent<HTMLButtonElement>, clip: AudioClip) => void;
   onTrim: (
     event: React.PointerEvent<HTMLSpanElement>,

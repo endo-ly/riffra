@@ -11,6 +11,7 @@ import {
 } from '@/features/live-input/model/musical-typing';
 import { isEditableTypingTarget } from '@/shared/input';
 import { useHeldMidiNotes } from './useHeldMidiNotes';
+import type { TrackId } from '@/model/generated';
 
 interface UseMusicalTypingOptions {
   /** When false, all listeners detach and any held notes are released. */
@@ -20,9 +21,9 @@ interface UseMusicalTypingOptions {
   /** Velocity 0-127 sent with each Note On. */
   velocity?: number;
   /** The Instrument Track that receives encoded MIDI bytes. */
-  targetTrackId: string | null;
+  targetTrackId: TrackId | null;
   /** Receives encoded MIDI bytes for the target Instrument Track. */
-  sendMidi: (trackId: string, bytes: number[]) => void | Promise<void>;
+  sendMidi: (trackId: TrackId, bytes: number[]) => void | Promise<void>;
   /** Called when the user presses Z or X to shift the octave down or up. */
   onOctaveChange?: (delta: number) => void;
 }

@@ -1,3 +1,4 @@
+import { createSession } from '@/session/session-context';
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
@@ -9,7 +10,7 @@ import { defaultProjectState } from '@/native/preview/fixtures';
 import { openProjectPackage } from '@/native/dialog';
 import { ProjectHostSelector } from '@/features/project/ProjectHostSelector';
 import { createFakeNativeApi, type FakeNativeApi } from '@/test/support/fake-native-api';
-import { createTestSessionStore, renderWithSession } from '@/test/support/session-provider';
+import { createTestSession, renderWithSession } from '@/test/support/session-provider';
 
 vi.mock('@/native/dialog', () => ({
   openProjectPackage: vi.fn().mockResolvedValue(null),
@@ -52,12 +53,13 @@ async function renderSelector({
     hostConnection: state,
     responses: { getHostConnectionState: state },
   });
-  const store = createTestSessionStore(api);
-  store.getState().host.adoptConnection(state);
-  if (hostError) store.getState().host.setError(hostError);
-  if (projectState === null) store.getState().project.reset();
-  renderWithSession(<ProjectHostSelector />, { api, store });
-  return { api, store };
+  // Without a Project state the app has connected but not yet bootstrapped.
+  const testSession = projectState === null ? createSession(api) : createTestSession(api);
+  const { store } = testSession;
+  store.dispatchHostEvent({ type: 'hostConnectionChanged', state, bootstrap: null, error: null });
+  if (hostError) store.dispatchHostEvent({ type: 'hostErrorChanged', error: hostError });
+  renderWithSession(<ProjectHostSelector />, { api, session: testSession });
+  return { api, session: testSession };
 }
 
 describe('ProjectHostSelector', () => {
@@ -294,7 +296,7 @@ describe('ProjectHostSelector', () => {
     await user.click(screen.getByRole('button', { name: /Unreadable Project/ }));
 
     await waitFor(() =>
-      expect(openProject).toHaveBeenCalledWith(projectState.projects[1].projectId),
+      expect(openProject).toHaveBeenCalledWith(projectState.projects[1]!.projectId),
     );
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(

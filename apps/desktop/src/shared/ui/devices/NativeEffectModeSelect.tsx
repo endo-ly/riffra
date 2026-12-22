@@ -7,7 +7,7 @@ import {
   type NativeEffectMode,
 } from '@/model/native-effects';
 import controls from '@/shared/ui/controls.module.css';
-import styles from './Devices.module.css';
+import styles from './DeviceParameters.module.css';
 
 interface NativeEffectModeSelectProps {
   effectType: InternalEffectType;

@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { ProjectTimebase } from '@/model/generated';
+import type { TrackId, ClipId, ProjectTimebase } from '@/model/generated';
 import { ticksToSeconds } from '@/model/timebase';
 import { encodeNoteOff, encodeNoteOn } from '@/model/midi';
 import { PITCH_HIGH, PITCH_LOW } from '@/features/midi-editor/model/pitch-grid';
 
 interface Options {
-  clipId: string | undefined;
-  trackId: string | null;
+  clipId: ClipId | undefined;
+  trackId: TrackId | null;
   previewEnabled: boolean;
   previewAvailable: boolean;
   velocity: number;
   timebase: ProjectTimebase;
   clipStartTick: number;
-  onSendMidi?: (trackId: string, bytes: number[]) => Promise<unknown>;
-  onPanicMidi?: (trackId: string) => Promise<unknown>;
+  onSendMidi?: (trackId: TrackId, bytes: number[]) => Promise<unknown>;
+  onPanicMidi?: (trackId: TrackId) => Promise<unknown>;
 }
 export function useMidiPreview({
   clipId,
@@ -57,7 +57,7 @@ export function useMidiPreview({
   // keyboard preview above, each audition schedules its own note-off so a
   // single placed note rings briefly and can never hang the instrument.
   const auditionTimersRef = useRef(
-    new Map<number, { timeout: ReturnType<typeof setTimeout>; trackId: string }>(),
+    new Map<number, { timeout: ReturnType<typeof setTimeout>; trackId: TrackId }>(),
   );
   const auditionMsForTicks = useCallback(
     (durationTicks: number) => {

@@ -377,3 +377,29 @@ it('follows the History head and reads each diff once', async () => {
   act(() => history.selectRow('rev:2'));
   expect(diffSpy).toHaveBeenCalledTimes(3);
 });
+
+it('does not rerender a Host query when only the History head advances', async () => {
+  // Arrange
+  const { session, mirror, wrapper } = setup();
+  let renders = 0;
+  const { result } = renderHook(
+    () => {
+      renders += 1;
+      return useSessionQuery('catalogPlugins');
+    },
+    { wrapper },
+  );
+  await waitFor(() => expect(result.current.data).not.toBeNull());
+  const settled = renders;
+
+  // Act
+  act(() => {
+    const boot = structuredClone(selectBoot(mirror())!);
+    boot.canonical.sequence += 1;
+    boot.canonical.history.head.number += 1;
+    session.store.dispatchHostEvent({ type: 'canonicalChanged', canonical: boot.canonical });
+  });
+
+  // Assert
+  expect(renders).toBe(settled);
+});

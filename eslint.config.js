@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs';
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
@@ -48,15 +49,38 @@ function layerImportPatterns(fromLayer, forbiddenLayers) {
   }));
 }
 
-function desktopLayerConfig(layer) {
+/** `app` and `features` reach the session only through its public entry. */
+const SESSION_INTERNAL_PATTERN = {
+  group: ['@/session/*', '**/../session/*'],
+  message: 'Import the session through @/session.',
+};
+
+const FEATURE_NAMES = readdirSync(new URL('apps/desktop/src/features', import.meta.url), {
+  withFileTypes: true,
+})
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name);
+
+function crossFeaturePattern(feature) {
+  return {
+    group: FEATURE_NAMES.filter((name) => name !== feature).flatMap((name) => [
+      `@/features/${name}`,
+      `@/features/${name}/**`,
+      `**/../${name}/**`,
+    ]),
+    message: `the ${feature} feature must not import another feature.`,
+  };
+}
+
+function desktopLayerConfig(layer, extraPatterns = [], directory = layer) {
   const restrictedImports = {
-    patterns: layerImportPatterns(layer, LAYER_FORBIDDEN_IMPORTS[layer]),
+    patterns: [...layerImportPatterns(layer, LAYER_FORBIDDEN_IMPORTS[layer]), ...extraPatterns],
   };
   if (layer !== 'native') {
     restrictedImports.paths = TAURI_RESTRICTED_PATHS;
   }
   return {
-    files: [`apps/desktop/src/${layer}/**/*.{ts,tsx}`],
+    files: [`apps/desktop/src/${directory}/**/*.{ts,tsx}`],
     rules: {
       'no-restricted-imports': ['error', restrictedImports],
     },
@@ -106,15 +130,15 @@ export default tseslint.config(
     },
     rules: {
       'react-hooks/rules-of-hooks': 'error',
-      'react-hooks/exhaustive-deps': 'warn',
+      'react-hooks/exhaustive-deps': 'error',
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
       'unused-imports/no-unused-imports': 'error',
       '@typescript-eslint/no-unused-vars': 'off',
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/await-thenable': 'error',
-      '@typescript-eslint/no-misused-promises': 'warn',
-      '@typescript-eslint/consistent-type-imports': 'warn',
+      '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/consistent-type-imports': 'error',
       'no-restricted-imports': [
         'error',
         {
@@ -123,7 +147,15 @@ export default tseslint.config(
       ],
     },
   },
-  ...['app', 'features', 'session', 'native', 'shared', 'model'].map(desktopLayerConfig),
+  desktopLayerConfig('app', [SESSION_INTERNAL_PATTERN]),
+  ...FEATURE_NAMES.map((feature) =>
+    desktopLayerConfig(
+      'features',
+      [SESSION_INTERNAL_PATTERN, crossFeaturePattern(feature)],
+      `features/${feature}`,
+    ),
+  ),
+  ...['session', 'native', 'shared', 'model'].map((layer) => desktopLayerConfig(layer)),
   {
     files: ['apps/desktop/src/test/**/*.{ts,tsx}'],
     rules: {

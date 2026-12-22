@@ -1,9 +1,14 @@
 import { clipDurationTicks } from '@/model/clip-time';
 import { formatMusicalLength } from '@/model/time-format';
-import type { ArrangementMutationResult, AudioClip, CreativeSession } from '@/model/generated';
+import type {
+  ArrangementMutationResult,
+  AudioClip,
+  ClipId,
+  CreativeSession,
+} from '@/model/generated';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { formatGainDb, formatPan } from '@/model/mix';
-import { useSession, useSessionContext } from '@/session/session-context';
+import { selectTrackColor, useMirror, useSessionApi, useSessionCommand } from '@/session';
 import { useClipMixValue } from '@/features/inspector/hooks/useClipMixValue';
 import {
   createAudioClipDrafts,
@@ -15,8 +20,7 @@ import { Icon } from '@/shared/ui/Icon';
 import type { ContextMenuItem } from '@/shared/ui/ContextMenu';
 import { MenuButton } from '@/shared/ui/MenuButton';
 import clsx from 'clsx';
-import { useEffect, useState, type CSSProperties } from 'react';
-import { selectTrackColor } from '@/session/selectors';
+import { useState, type CSSProperties } from 'react';
 import { ClipToggles } from './ClipToggles';
 import styles from './Inspector.module.css';
 import { MixValueField } from './MixValueField';
@@ -25,31 +29,23 @@ import { InlineMessage } from '@/shared/ui/message/InlineMessage';
 
 interface AudioClipInspectorProps {
   session: CreativeSession;
-  selectedClipIds: string[];
-  setSelectedClipIds: (ids: string[]) => void;
+  selectedClipIds: ClipId[];
+  setSelectedClipIds: (ids: ClipId[]) => void;
   onSetLoopToClip?: (clip: AudioClip) => Promise<ArrangementMutationResult>;
 }
 
 export function AudioClipInspector(props: AudioClipInspectorProps) {
-  const { api, commit: sessionCommit } = useSessionContext();
+  const api = useSessionApi();
+  const sessionCommit = useSessionCommand();
   const selected = props.session.arrangement.audioClips.filter((clip) =>
     props.selectedClipIds.includes(clip.id),
   );
   const clip = selected.length === 1 ? selected[0] : null;
-  const trackColor = useSession((state) => (clip ? selectTrackColor(state, clip.trackId) : null));
-  const [drafts, setDrafts] = useState<AudioClipDrafts | null>(
+  const trackColor = useMirror((mirror) => (clip ? selectTrackColor(mirror, clip.trackId) : null));
+  const [drafts, setDrafts] = useState<AudioClipDrafts | null>(() =>
     clip ? createAudioClipDrafts(clip) : null,
   );
   const [message, setMessage] = useState<string | null>(null);
-
-  // Re-seed drafts when the selected clip identity changes. We do NOT reseed
-  // on every value change, so the user can finish typing before a blur fires
-  // even if the canonical session updates from another source.
-  useEffect(() => {
-    setMessage(null);
-    if (clip) setDrafts(createAudioClipDrafts(clip));
-    else setDrafts(null);
-  }, [clip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const commit = (operation: Promise<ArrangementMutationResult>, afterSuccess?: () => void) => {
     setMessage(null);

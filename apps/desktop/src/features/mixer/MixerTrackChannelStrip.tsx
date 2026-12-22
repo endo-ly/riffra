@@ -2,15 +2,19 @@ import { resolveTrackColor } from '@/model/track-color';
 import type { AutomationLane, Track } from '@/model/generated';
 import { MIX_GAIN_DB, MIX_PAN } from '@/model/mix';
 import { formatGainDb, formatPan } from '@/model/mix';
-import { selectTrackWork } from '@/session/selectors';
-import { useSession, useSessionContext } from '@/session/session-context';
+import {
+  selectTrackWork,
+  useChannelMixValue,
+  useMirror,
+  useSessionApi,
+  useSessionCommand,
+} from '@/session';
 import { Icon } from '@/shared/ui/Icon';
 import { ValueSlider } from '@/shared/ui/ValueSlider';
 import { useState, type CSSProperties } from 'react';
-import { useChannelMixValue } from '@/session/hooks/useChannelMixValue';
 import styles from './Mixer.module.css';
 import { MixerEffectSlots } from './MixerEffectSlots';
-import { MixerMeter } from './MixerMeter';
+import { TrackMixerMeter } from './MixerMeter';
 interface MixerTrackChannelStripProps {
   sessionId: string;
   track: Track;
@@ -29,9 +33,10 @@ interface MixerTrackChannelStripProps {
   disabled?: boolean;
 }
 export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
-  const { api, commit: sessionCommit } = useSessionContext();
+  const api = useSessionApi();
+  const sessionCommit = useSessionCommand();
   const { track } = props;
-  const trackWork = useSession((state) => selectTrackWork(state, track.id));
+  const trackWork = useMirror((mirror) => selectTrackWork(mirror, track.id));
   const [pendingSwitch, setPendingSwitch] = useState<'muted' | 'solo' | 'armed' | null>(null);
   const gain = useChannelMixValue(track, 'gainDb', {
     sessionId: props.sessionId,
@@ -122,7 +127,7 @@ export function MixerTrackChannelStrip(props: MixerTrackChannelStripProps) {
       </label>
 
       <div className={styles.mixControl}>
-        <MixerMeter owner={{ kind: 'track', id: track.id }} />
+        <TrackMixerMeter trackId={track.id} />
 
         <label className={styles.faderControl}>
           <span className={styles.faderLabel}>

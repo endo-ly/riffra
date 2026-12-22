@@ -1,8 +1,9 @@
-import { useSession } from '@/session/session-context';
+import { useMirror, useSessionActions } from '@/session';
 import { Notice } from '@/shared/ui/message/Notice';
 
 export function UpdateNotice() {
-  const appUpdate = useSession((state) => state.appUpdate);
+  const appUpdate = useMirror((mirror) => mirror.appUpdate);
+  const { install, postpone } = useSessionActions().appUpdate;
   const version = appUpdate.availableVersion;
   if (!version || appUpdate.postponed) return null;
   return (
@@ -13,12 +14,12 @@ export function UpdateNotice() {
       actions={[
         {
           label: appUpdate.installing ? 'Installing…' : 'Update & restart',
-          onClick: () => void appUpdate.install(),
+          onClick: () => void install(),
           disabled: appUpdate.installing,
         },
         {
           label: 'Later',
-          onClick: appUpdate.postpone,
+          onClick: postpone,
           disabled: appUpdate.installing,
         },
       ]}
