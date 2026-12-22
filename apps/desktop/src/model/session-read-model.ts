@@ -1,9 +1,11 @@
 import type {
   AudioClip,
+  ClipId,
   CreativeSession,
   EffectDevice,
   MidiClip,
   Track,
+  TrackId,
   Vst3Plugin,
 } from './generated';
 
@@ -15,18 +17,18 @@ export interface TrackClips {
 /** Read-only indexes derived from the accepted canonical session. */
 export interface SessionReadModel {
   readonly session: CreativeSession;
-  readonly tracksById: ReadonlyMap<string, Track>;
-  readonly midiClipsById: ReadonlyMap<string, MidiClip>;
-  readonly clipsByTrack: ReadonlyMap<string, TrackClips>;
+  readonly tracksById: ReadonlyMap<TrackId, Track>;
+  readonly midiClipsById: ReadonlyMap<ClipId, MidiClip>;
+  readonly clipsByTrack: ReadonlyMap<TrackId, TrackClips>;
   readonly dependencyKey: string;
 }
 
 function groupClips(
   audio: readonly AudioClip[],
   midi: readonly MidiClip[],
-  previous?: ReadonlyMap<string, TrackClips>,
+  previous?: ReadonlyMap<TrackId, TrackClips>,
 ) {
-  const grouped = new Map<string, { audio: AudioClip[]; midi: MidiClip[] }>();
+  const grouped = new Map<TrackId, { audio: AudioClip[]; midi: MidiClip[] }>();
   for (const clip of audio) {
     const group = grouped.get(clip.trackId) ?? { audio: [], midi: [] };
     group.audio.push(clip);
@@ -37,7 +39,7 @@ function groupClips(
     group.midi.push(clip);
     grouped.set(clip.trackId, group);
   }
-  const result = new Map<string, TrackClips>();
+  const result = new Map<TrackId, TrackClips>();
   for (const [id, group] of grouped) {
     const old = previous?.get(id);
     const equal =

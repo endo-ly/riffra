@@ -4,6 +4,7 @@ import type {
   AutomationPoint,
   AutomationTarget,
   CreativeSession,
+  DeviceId,
   DeviceParameterInfo,
   EffectDevice,
   EffectDeviceSource,
@@ -80,7 +81,7 @@ export function automationOwner(
 }
 
 interface AutomationDevice {
-  id: string;
+  id: DeviceId;
   name: string;
   bypassed: boolean;
   source: EffectDeviceSource;
@@ -102,7 +103,7 @@ function effectChain(arrangement: Arrangement, owner: EffectOwner): readonly Eff
 export function effectDevice(
   arrangement: Arrangement,
   owner: EffectOwner,
-  deviceId: string,
+  deviceId: DeviceId,
 ): EffectDevice | undefined {
   return effectChain(arrangement, owner).find((effect) => effect.id === deviceId);
 }
@@ -129,7 +130,7 @@ export function automationDevices(session: CreativeSession, owner: EffectOwner) 
 
 export function sidechainTargetName(
   arrangement: Arrangement,
-  deviceId: string,
+  deviceId: DeviceId,
 ): string | undefined {
   for (const track of arrangement.tracks) {
     const effect = track.effects.find((effect) => effect.id === deviceId);
@@ -252,14 +253,15 @@ export function automationValueAt(
   fallback: number,
   timebase: ProjectTimebase,
 ): number {
-  if (points.length === 0) return fallback;
-  if (tick <= points[0].tick) return points[0].value;
+  const first = points[0];
+  if (!first) return fallback;
+  if (tick <= first.tick) return first.value;
   if (typeof interpolation === 'object') {
     const duration = interpolation.linearAmplitude.durationSeconds;
     const seconds = ticksToSeconds(tick, timebase);
-    let start = 10 ** (points[0].value / 20);
+    let start = 10 ** (first.value / 20);
     let target = start;
-    let boundary = ticksToSeconds(points[0].tick, timebase) - duration;
+    let boundary = ticksToSeconds(first.tick, timebase) - duration;
     for (const point of points.slice(1)) {
       const nextBoundary = ticksToSeconds(point.tick, timebase);
       if (seconds < nextBoundary) break;
@@ -272,13 +274,15 @@ export function automationValueAt(
     return amplitude > 0 ? 20 * Math.log10(amplitude) : -1000;
   }
 
-  for (let index = 1; index < points.length; index += 1) {
-    const right = points[index];
-    if (tick >= right.tick) continue;
-    const left = points[index - 1];
+  let left = first;
+  for (const right of points.slice(1)) {
+    if (tick >= right.tick) {
+      left = right;
+      continue;
+    }
     if (interpolation === 'step') return left.value;
     const amount = (tick - left.tick) / (right.tick - left.tick);
     return left.value + (right.value - left.value) * amount;
   }
-  return points.at(-1)!.value;
+  return left.value;
 }

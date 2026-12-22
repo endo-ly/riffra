@@ -1,4 +1,4 @@
-import type { AssetId, TrackKind } from './generated';
+import type { AssetId, TrackId, TrackKind } from './generated';
 
 /** Something the Browser can put into the Arrangement. */
 export type BrowserPlacement =
@@ -9,7 +9,7 @@ export type BrowserPlacement =
   | { kind: 'midiAsset'; assetId: AssetId; name: string };
 
 interface PlacementTrack {
-  id: string;
+  id: TrackId;
   kind: TrackKind;
 }
 
@@ -19,7 +19,7 @@ interface PlacementTrack {
  * a new or automatically chosen Track instead of failing.
  */
 type PlacementTarget =
-  | { kind: 'track'; trackId: string }
+  | { kind: 'track'; trackId: TrackId }
   | { kind: 'newTrack' }
   | { kind: 'auto' }
   | { kind: 'invalid'; reason: string };

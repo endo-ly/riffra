@@ -9,20 +9,20 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 import {
+  HostBridge,
   HostConnectionChangedError,
   NativeCommandError,
-  dispatchLatestControl,
   invoke,
-  invokeHost,
-  adoptHostConnection,
 } from '@/native/invoke';
+import { asTrackId } from '@/model/ids';
 
 const mute = (muted: boolean) =>
-  ({ command: 'track.update', params: { trackId: 'track:1', muted } }) as const;
+  ({ command: 'track.update', params: { trackId: asTrackId('track:1'), muted } }) as const;
 
+let bridge: HostBridge;
 let generation = 0;
 function advanceHost() {
-  adoptHostConnection({
+  bridge.adoptHostConnection({
     mode: 'attached',
     generation: ++generation,
     dataRoot: null,
@@ -36,6 +36,7 @@ describe('native invoke bridge', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     tauriInvoke.mockReset();
+    bridge = new HostBridge();
     advanceHost();
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
       configurable: true,
@@ -51,8 +52,8 @@ describe('native invoke bridge', () => {
   it('sends only the latest payload in one click burst', async () => {
     tauriInvoke.mockResolvedValue({ revision: 7 });
 
-    const first = dispatchLatestControl(mute(true), 'track:mute');
-    const second = dispatchLatestControl(mute(false), 'track:mute');
+    const first = bridge.dispatchLatestControl(mute(true), 'track:mute');
+    const second = bridge.dispatchLatestControl(mute(false), 'track:mute');
 
     await vi.advanceTimersByTimeAsync(20);
     await expect(Promise.all([first, second])).resolves.toEqual([{ revision: 7 }, { revision: 7 }]);
@@ -97,7 +98,7 @@ describe('native invoke bridge', () => {
               outcome === 'success' ? resolve({ revision: 7 }) : reject('native failure');
           }),
       );
-      const pending = invokeHost('dispatch_control', mute(true));
+      const pending = bridge.invokeHost('dispatch_control', mute(true));
       const rejection = expect(pending).rejects.toBeInstanceOf(HostConnectionChangedError);
 
       advanceHost();
@@ -117,15 +118,17 @@ describe('native invoke bridge', () => {
       pid: null,
       reason: 'stale',
     };
-    expect(adoptHostConnection(stale)).toBe(false);
+    expect(bridge.adoptHostConnection(stale)).toBe(false);
     tauriInvoke.mockResolvedValue('ok');
-    await expect(invokeHost('dispatch_control')).resolves.toBe('ok');
-    expect(adoptHostConnection({ ...stale, generation })).toBe(true);
-    await expect(invokeHost('dispatch_control')).rejects.toBeInstanceOf(HostConnectionChangedError);
+    await expect(bridge.invokeHost('dispatch_control')).resolves.toBe('ok');
+    expect(bridge.adoptHostConnection({ ...stale, generation })).toBe(true);
+    await expect(bridge.invokeHost('dispatch_control')).rejects.toBeInstanceOf(
+      HostConnectionChangedError,
+    );
   });
 
   it('does not send a coalesced update to a newer Host generation', async () => {
-    const pending = dispatchLatestControl(mute(true), 'track:mute');
+    const pending = bridge.dispatchLatestControl(mute(true), 'track:mute');
     const rejection = expect(pending).rejects.toBeInstanceOf(HostConnectionChangedError);
     advanceHost();
 

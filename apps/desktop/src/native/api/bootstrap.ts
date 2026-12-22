@@ -1,27 +1,22 @@
 import type { BootstrapState, RuntimeStartupFinished } from '@/model/generated';
 import { listen } from '@tauri-apps/api/event';
-import { adoptHostConnection, invokeHost } from '@/native/invoke';
+import type { HostBridge } from '@/native/invoke';
 
 export interface BootstrapApi {
   bootstrap(): Promise<BootstrapState>;
   onRuntimeStartupFinished(callback: (event: RuntimeStartupFinished) => void): Promise<() => void>;
 }
 
-async function bootstrap(): Promise<BootstrapState> {
-  const state = await invokeHost<BootstrapState>('get_bootstrap_state');
-  adoptHostConnection(state.hostConnection);
-  return state;
+export function createBootstrapApi(bridge: HostBridge): BootstrapApi {
+  return {
+    async bootstrap() {
+      const state = await bridge.invokeHost<BootstrapState>('get_bootstrap_state');
+      bridge.adoptHostConnection(state.hostConnection);
+      return state;
+    },
+    onRuntimeStartupFinished: (callback) =>
+      listen<RuntimeStartupFinished>('runtime-startup-finished', ({ payload }) =>
+        callback(payload),
+      ),
+  };
 }
-
-async function onRuntimeStartupFinished(
-  callback: (event: RuntimeStartupFinished) => void,
-): Promise<() => void> {
-  return listen<RuntimeStartupFinished>('runtime-startup-finished', ({ payload }) =>
-    callback(payload),
-  );
-}
-
-export const bootstrapApi: BootstrapApi = {
-  bootstrap,
-  onRuntimeStartupFinished,
-};

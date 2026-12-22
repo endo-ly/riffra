@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { toAssetId } from '@/model/asset-id';
+import { asAssetId, asTrackId } from '@/model/ids';
 import { resolvePlacementTarget, type BrowserPlacement } from '@/model/placement';
 
 const instrument: BrowserPlacement = { kind: 'instrument', instrumentId: 'bass', name: 'Bass' };
 const effect: BrowserPlacement = { kind: 'effectPlugin', pluginPath: 'Verb.vst3', name: 'Verb' };
-const audio: BrowserPlacement = { kind: 'audioAsset', assetId: toAssetId('asset:a'), name: 'Take' };
-const audioTrack = { id: 'track:audio', kind: 'audio' as const };
-const instrumentTrack = { id: 'track:keys', kind: 'instrument' as const };
+const audio: BrowserPlacement = { kind: 'audioAsset', assetId: asAssetId('asset:a'), name: 'Take' };
+const audioTrack = { id: asTrackId('track:audio'), kind: 'audio' as const };
+const instrumentTrack = { id: asTrackId('track:keys'), kind: 'instrument' as const };
 
 describe('resolvePlacementTarget', () => {
   it('treats a selected Track as a hint but a drop target as a requirement', () => {

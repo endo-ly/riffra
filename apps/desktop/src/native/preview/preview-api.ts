@@ -25,6 +25,7 @@ type BrowserPreviewReads = Pick<
   | 'listInstruments'
   | 'listInstrumentCategories'
   | 'listInstrumentCollections'
+  | 'listPlugins'
   | 'listRecordings'
   | 'getVisualSnapshot'
   | 'searchLibrary'
@@ -70,6 +71,7 @@ const reads: BrowserPreviewReads = {
   listInstruments: async () => [],
   listInstrumentCategories: async () => [],
   listInstrumentCollections: async () => [],
+  listPlugins: async () => [],
   listRecordings: async () => [],
   getVisualSnapshot: async () => null,
   searchLibrary: async () => [],
@@ -87,6 +89,7 @@ const reads: BrowserPreviewReads = {
   onRecordingFinalized: noop,
   onScoreSyncStatusChanged: noop,
   onRigStateChanged: noop,
+  onJobStatusChanged: noop,
 };
 
 export function createBrowserPreviewApi(): NativeApi {

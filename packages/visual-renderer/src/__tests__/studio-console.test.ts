@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { VisualSnapshot } from '../generated';
+import type { TrackId, VisualSnapshot } from '../generated';
 import { createStudioConsoleTheme } from '../themes/studio-console';
 import { STUDIO_CONSOLE_STYLES } from '../themes/studio-console/styles';
 import type { ColorMode, ViewState } from '../types';
@@ -73,7 +73,7 @@ function buildFixture(overrides: Partial<VisualSnapshot> = {}): VisualSnapshot {
     ],
     tracks: [
       {
-        id: 'piano',
+        id: 'piano' as TrackId,
         name: 'Grand Piano',
         category: 'lead',
         notes: [
@@ -276,7 +276,7 @@ describe('studio-console theme', () => {
     const snapshot = buildFixture({
       drumLanes: [
         {
-          trackId: 'drums',
+          trackId: 'drums' as TrackId,
           pitch: 36,
           label: 'kick',
           hits: [{ t: 0, bar: 1, step: 0, velocity: 120, accent: true }],

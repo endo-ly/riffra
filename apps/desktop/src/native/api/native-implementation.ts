@@ -1,55 +1,56 @@
+import { HostBridge } from '@/native/invoke';
 import type { NativeApi } from '@/native/native-api';
-import { analysisApi } from './analysis';
-import { audioApi } from './audio';
-import { auditionApi } from './audition';
-import { automationApi } from './automation';
-import { bootstrapApi } from './bootstrap';
-import { clipsApi } from './clips';
-import { deviceApi } from './devices';
+import { createAnalysisApi } from './analysis';
+import { createAudioApi } from './audio';
+import { createAuditionApi } from './audition';
+import { createAutomationApi } from './automation';
+import { createBootstrapApi } from './bootstrap';
+import { createClipApi } from './clips';
+import { createDeviceApi } from './devices';
 import { eventApi } from './events';
-import { hostConnectionApi } from './host-connection';
-import { instrumentLibraryApi } from './instruments';
-import { jobsApi } from './jobs';
-import { libraryApi } from './library';
-import { midiNoteApi } from './midi-notes';
-import { missingDependencyApi } from './missing';
-import { mixerApi } from './mixer';
-import { projectApi } from './project';
-import { recordingApi } from './recording';
-import { renderApi } from './render';
-import { rigApi } from './rig';
-import { takesApi } from './takes';
-import { timelineApi } from './timeline';
-import { tracksApi } from './tracks';
-import { transportApi } from './transport';
+import { createHostConnectionApi } from './host-connection';
+import { createInstrumentLibraryApi } from './instruments';
+import { createJobApi } from './jobs';
+import { createLibraryApi } from './library';
+import { createMidiNoteApi } from './midi-notes';
+import { createMissingDependencyApi } from './missing';
+import { createMixerApi } from './mixer';
+import { createProjectApi } from './project';
+import { createRecordingApi } from './recording';
+import { createRenderApi } from './render';
+import { createRigApi } from './rig';
+import { createTakeApi } from './takes';
+import { createTimelineApi } from './timeline';
+import { createTrackApi } from './tracks';
+import { createTransportApi } from './transport';
 import { updaterApi } from './updater';
 
-export function createNativeApi(): NativeApi {
+export function createNativeApi(bridge = new HostBridge()): NativeApi {
   return {
-    ...clipsApi,
-    ...tracksApi,
-    ...timelineApi,
-    ...midiNoteApi,
-    ...takesApi,
-    ...automationApi,
-    ...mixerApi,
-    ...deviceApi,
-    ...libraryApi,
-    ...instrumentLibraryApi,
-    ...projectApi,
-    ...audioApi,
-    ...auditionApi,
-    ...bootstrapApi,
-    ...analysisApi,
-    ...jobsApi,
-    ...missingDependencyApi,
-    ...rigApi,
-    ...recordingApi,
-    ...renderApi,
-    ...transportApi,
+    ...createClipApi(bridge),
+    ...createTrackApi(bridge),
+    ...createTimelineApi(bridge),
+    ...createMidiNoteApi(bridge),
+    ...createTakeApi(bridge),
+    ...createAutomationApi(bridge),
+    ...createMixerApi(bridge),
+    ...createDeviceApi(bridge),
+    ...createLibraryApi(bridge),
+    ...createInstrumentLibraryApi(bridge),
+    ...createProjectApi(bridge),
+    ...createAudioApi(bridge),
+    ...createAuditionApi(bridge),
+    ...createBootstrapApi(bridge),
+    ...createAnalysisApi(bridge),
+    ...createJobApi(bridge),
+    ...createMissingDependencyApi(bridge),
+    ...createRigApi(bridge),
+    ...createRecordingApi(bridge),
+    ...createRenderApi(bridge),
+    ...createTransportApi(bridge),
     ...updaterApi,
     ...eventApi,
-    ...hostConnectionApi,
+    ...createHostConnectionApi(bridge),
   };
 }
 

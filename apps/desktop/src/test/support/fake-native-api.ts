@@ -29,6 +29,7 @@ import type {
 } from '@/model/generated';
 import { defaultHistory, defaultSession, defaultWork } from '@/native/preview/fixtures';
 import type { NativeApi } from '@/native/native-api';
+import { asDeviceId } from '@/model/ids';
 import { nativeApiMethodNames } from '@/native/api/native-implementation';
 import type { HostConnectionBootstrap } from '@/native/api/host-connection';
 import type { HostConnectionChangedEvent } from '@/native/api/host-connection';
@@ -185,6 +186,7 @@ interface EventPayloads {
   onScoreSyncStatusChanged: ScoreSyncStatus;
   onRigStateChanged: RigState;
   onAuditionStatusChanged: AuditionStatus;
+  onJobStatusChanged: BackgroundJobStatus;
 }
 
 class FakeNativeControls {
@@ -329,6 +331,10 @@ class FakeNativeControls {
     this.recordCall('onAuditionStatusChanged');
     return this.subscribe('onAuditionStatusChanged', callback);
   }
+  onJobStatusChanged(callback: Parameters<NativeApi['onJobStatusChanged']>[0]) {
+    this.recordCall('onJobStatusChanged');
+    return this.subscribe('onJobStatusChanged', callback);
+  }
   private recordCall(name: keyof NativeApi): void {
     this.calls.push(String(name));
   }
@@ -466,6 +472,26 @@ class FakeNativeControls {
   }
 
   dispatch(name: keyof NativeApi, arguments_: unknown[]): Promise<unknown> {
+    const response = this.respond(name, arguments_);
+    // The Host announces these changes itself, whichever command caused them.
+    if (audioStatusCommandNames.has(name))
+      return response.then((value) => {
+        const status =
+          name === 'stopArrangeRecording'
+            ? (value as { audio: AudioStatus } | undefined)?.audio
+            : (value as AudioStatus | undefined);
+        if (status) this.emitAudioStatus(status);
+        return value;
+      });
+    if (name === 'startAudition' || name === 'stopAudition')
+      return response.then((value) => {
+        this.emitAuditionStatus(value as AuditionStatus);
+        return value;
+      });
+    return response;
+  }
+
+  private respond(name: keyof NativeApi, arguments_: unknown[]): Promise<unknown> {
     this.recordCall(name);
     const failure = this.failures.get(name);
     if (failure) return Promise.reject(failure);
@@ -481,6 +507,8 @@ class FakeNativeControls {
     switch (name) {
       case 'bootstrap':
         return Promise.resolve(this.bootstrapState);
+      case 'listPlugins':
+        return Promise.resolve(this.plugins);
       case 'listInstruments':
         return Promise.resolve(this.instruments);
       case 'setInstrumentFavorite': {
@@ -566,17 +594,14 @@ class FakeNativeControls {
       }
       case 'previewInstrument':
         this.audio = { ...this.audio, previewing: true, instrumentPreviewing: true };
-        this.emitAudioStatus(this.audio);
         return Promise.resolve(this.audio);
       case 'stopInstrumentPreview':
         this.audio = { ...this.audio, instrumentPreviewing: false };
-        this.emitAudioStatus(this.audio);
         return Promise.resolve(this.audio);
       case 'openPluginAudition':
         return Promise.resolve(this.audio);
       case 'stopPreview':
         this.audio = { ...this.audio, previewing: false, instrumentPreviewing: false };
-        this.emitAudioStatus(this.audio);
         return Promise.resolve(this.audio);
       case 'getHostConnectionState':
         return Promise.resolve(this.hostConnectionState);
@@ -660,7 +685,7 @@ class FakeNativeControls {
             (project) => project.projectId !== projectId,
           ),
         };
-        this.bootstrapState = { ...this.bootstrapState, projectState };
+        this.emitProjectStateChanged(projectState);
         return Promise.resolve(projectState);
       }
       case 'createProject':
@@ -731,7 +756,7 @@ class FakeNativeControls {
           name: `${source.name} copy`,
           effects: source.effects.map((effect, index) => ({
             ...effect,
-            id: `effect:test-${this.rigSequence}-${index}`,
+            id: asDeviceId(`effect:test-${this.rigSequence}-${index}`),
           })),
         };
         this.rigState = { ...this.rigState, rigs: [...this.rigState.rigs, duplicate] };
@@ -757,7 +782,7 @@ class FakeNativeControls {
         const added: EffectDevice =
           'pluginPath' in source
             ? {
-                id: `effect:test-${++this.rigSequence}`,
+                id: asDeviceId(`effect:test-${++this.rigSequence}`),
                 name: source.pluginPath.replace(/^.*[\\/]/, '').replace(/\.vst3$/i, ''),
                 bypassed: false,
                 source: {
@@ -768,7 +793,7 @@ class FakeNativeControls {
                 },
               }
             : {
-                id: `effect:test-${++this.rigSequence}`,
+                id: asDeviceId(`effect:test-${++this.rigSequence}`),
                 name: source.native.name ?? nativeEffectName(source.native.effectType),
                 bypassed: false,
                 source: {
@@ -950,8 +975,6 @@ class FakeNativeControls {
         return Promise.resolve(this.audio);
       case 'startScanJob':
         return Promise.resolve(this.completedJob('scan', { plugins: this.plugins, issues: [] }));
-      case 'getBackgroundJob':
-        return Promise.resolve(this.jobs.get(String(arguments_[0])) ?? null);
       case 'startAudition': {
         const { revision, range } = arguments_[0] as AuditionStartParams;
         if (typeof revision !== 'number') {
@@ -1029,6 +1052,7 @@ class FakeNativeControls {
       result,
     } as BackgroundJobStatus;
     this.jobs.set(id, job);
+    this.emit('onJobStatusChanged', job);
     return job;
   }
 }
@@ -1136,6 +1160,27 @@ const audioMethodNames = new Set<keyof NativeApi>([
   'disableMidiListening',
   'startArrangeRecording',
   'recordAnotherTake',
+  'startTakeComparison',
+  'switchTakeComparisonVariant',
+  'stopTakeComparison',
+]);
+
+const audioStatusCommandNames = new Set<keyof NativeApi>([
+  'recoverAudioDevice',
+  'retryStartupRuntime',
+  'setAudioDriver',
+  'setEmergencyMute',
+  'resetFeedbackProtection',
+  'previewAsset',
+  'stopPreview',
+  'previewInstrument',
+  'stopInstrumentPreview',
+  'openPluginAudition',
+  'enableMidiListening',
+  'disableMidiListening',
+  'startArrangeRecording',
+  'recordAnotherTake',
+  'stopArrangeRecording',
   'startTakeComparison',
   'switchTakeComparisonVariant',
   'stopTakeComparison',

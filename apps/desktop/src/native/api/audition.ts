@@ -1,5 +1,5 @@
 import type { AuditionStartParams, AuditionStatus } from '@/model/generated';
-import { dispatchControl } from '@/native/invoke';
+import type { HostBridge } from '@/native/invoke';
 
 export interface AuditionApi {
   /** Plays a revision's song in the current work state without committing it. */
@@ -8,15 +8,17 @@ export interface AuditionApi {
   stopAudition(): Promise<AuditionStatus>;
 }
 
-async function startAudition(params: AuditionStartParams): Promise<AuditionStatus> {
-  return dispatchControl({ command: 'audition.start', params });
-}
+export function createAuditionApi(bridge: HostBridge): AuditionApi {
+  async function startAudition(params: AuditionStartParams): Promise<AuditionStatus> {
+    return bridge.dispatchControl({ command: 'audition.start', params });
+  }
 
-async function stopAudition(): Promise<AuditionStatus> {
-  return dispatchControl({ command: 'audition.stop', params: {} });
-}
+  async function stopAudition(): Promise<AuditionStatus> {
+    return bridge.dispatchControl({ command: 'audition.stop', params: {} });
+  }
 
-export const auditionApi: AuditionApi = {
-  startAudition,
-  stopAudition,
-};
+  return {
+    startAudition,
+    stopAudition,
+  };
+}
