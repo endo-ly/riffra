@@ -3,4 +3,4 @@
 /**
  * Stable identifier of a timeline Track.
  */
-export type TrackId = string;
+export type TrackId = string & { readonly __brand: 'TrackId' };

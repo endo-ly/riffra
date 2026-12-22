@@ -3,4 +3,4 @@
 /**
  * Stable identifier of a Recording Session.
  */
-export type RecordingSessionId = string;
+export type RecordingSessionId = string & { readonly __brand: 'RecordingSessionId' };

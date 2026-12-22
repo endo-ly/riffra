@@ -3,4 +3,4 @@
 /**
  * Stable identifier of a parallel Send.
  */
-export type SendId = string;
+export type SendId = string & { readonly __brand: 'SendId' };
