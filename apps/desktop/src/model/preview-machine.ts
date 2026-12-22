@@ -158,6 +158,8 @@ export function reducePreview(state: PreviewState, event: PreviewEvent): Preview
       if (event.value === phase.canonical) return quiet(state);
       if (phase.kind === 'dragging')
         return quiet({ ...state, phase: { ...phase, canonical: event.value } });
+      if (phase.kind === 'committing' && event.value === phase.draft)
+        return quiet({ ...state, phase: { ...phase, canonical: event.value } });
       const version = state.version + 1;
       return {
         nextState: {

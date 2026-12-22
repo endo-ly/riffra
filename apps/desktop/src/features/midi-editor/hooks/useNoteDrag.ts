@@ -75,8 +75,9 @@ export function useNoteDrag({
       return;
     }
     const canonicalMatches = previews.every((preview) => {
-      const canonical = canonicalNotes.get(preview.id)!;
+      const canonical = canonicalNotes.get(preview.id);
       return (
+        canonical !== undefined &&
         canonical.note === preview.note &&
         canonical.startTick === preview.startTick &&
         canonical.durationTicks === preview.durationTicks &&
@@ -93,6 +94,8 @@ export function useNoteDrag({
     note: MidiNote,
     mode: NoteDragMode,
   ) => {
+    if (!clip) return;
+    const activeClip = clip;
     editorRef.current?.focus();
     event.stopPropagation();
     setLastNoteLength(note.durationTicks);
@@ -100,7 +103,7 @@ export function useNoteDrag({
     const originY = event.clientY;
     const copying = mode === 'move' && (event.ctrlKey || event.metaKey);
     const movingNoteIds = selectedNoteIds.has(note.id) ? selectedNoteIds : new Set([note.id]);
-    const originNotes = clip!.notes.filter((candidate) => movingNoteIds.has(candidate.id));
+    const originNotes = activeClip.notes.filter((candidate) => movingNoteIds.has(candidate.id));
     let preview = note;
     let previewNotes = Object.fromEntries(
       originNotes.map((candidate) => [candidate.id, candidate]),
@@ -176,7 +179,7 @@ export function useNoteDrag({
       if (copying) {
         operation = selectAddedNotes(
           onInsertNotes(
-            clip!.id,
+            activeClip.id,
             edits.map(({ next }) => {
               return {
                 ...(next.lyric === undefined ? {} : { lyric: next.lyric }),
@@ -191,7 +194,7 @@ export function useNoteDrag({
         );
       } else if (originNotes.length > 1) {
         operation = onUpdateNotes(
-          clip!.id,
+          activeClip.id,
           edits.map(({ candidate, next }) => {
             return {
               noteId: candidate.id,
@@ -205,7 +208,7 @@ export function useNoteDrag({
           }),
         );
       } else {
-        operation = onUpdateNote(clip!.id, preview);
+        operation = onUpdateNote(activeClip.id, preview);
       }
       setDragging((current) =>
         current?.gestureId === gestureId

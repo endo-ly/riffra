@@ -164,13 +164,16 @@ function RecordingTakes({
 
   useEffect(() => {
     if (!props.recordingActive && !props.recordingCommandPending) return;
+    if (auditionRef.current === null) return;
     resetAudition();
     void stopNativeAudition().catch(() => undefined);
   }, [props.recordingActive, props.recordingCommandPending, resetAudition, stopNativeAudition]);
 
   useEffect(
     () => () => {
-      if (selectHostReady(snapshot().mirror)) void stopNativeAudition().catch(() => undefined);
+      auditionRequest.current += 1;
+      if (auditionRef.current !== null && selectHostReady(snapshot().mirror))
+        void stopNativeAudition().catch(() => undefined);
     },
     [snapshot, stopNativeAudition],
   );

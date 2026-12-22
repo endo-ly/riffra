@@ -47,9 +47,13 @@ export function automationOwner(
 ): EffectOwner | null {
   switch (target.kind) {
     case 'trackMix':
-      return { kind: 'track', id: target.trackId };
+      return arrangement.tracks.some((track) => track.id === target.trackId)
+        ? { kind: 'track', id: target.trackId }
+        : null;
     case 'busMix':
-      return { kind: 'bus', id: target.busId };
+      return arrangement.mixer.buses.some((bus) => bus.id === target.busId)
+        ? { kind: 'bus', id: target.busId }
+        : null;
     case 'masterGain':
       return { kind: 'master' };
     case 'sendLevel': {

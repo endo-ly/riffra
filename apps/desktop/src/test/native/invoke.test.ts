@@ -127,6 +127,20 @@ describe('native invoke bridge', () => {
     );
   });
 
+  it('cancels pending coalesced commands when disposed', async () => {
+    // Arrange
+    const pending = bridge.dispatchLatestControl(mute(true), 'track:mute');
+    const rejection = expect(pending).rejects.toBeInstanceOf(HostConnectionChangedError);
+
+    // Act
+    bridge.dispose();
+
+    // Assert
+    await rejection;
+    await vi.advanceTimersByTimeAsync(20);
+    expect(tauriInvoke).not.toHaveBeenCalled();
+  });
+
   it('does not send a coalesced update to a newer Host generation', async () => {
     const pending = bridge.dispatchLatestControl(mute(true), 'track:mute');
     const rejection = expect(pending).rejects.toBeInstanceOf(HostConnectionChangedError);

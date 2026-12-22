@@ -126,6 +126,31 @@ it('keeps a local seek and newer audio events when initial reads finish late', a
   expect(mirror().audioStatus.message).toBe('new event');
 });
 
+it('reloads the initial Host state after reconnecting on the same Host', async () => {
+  // Arrange
+  const { api, session } = setup();
+  const enableMidi = vi.spyOn(api, 'enableMidiListening');
+  let audioReads = 0;
+  api.setResponse('getAudioStatus', () => {
+    audioReads += 1;
+    return api.audio;
+  });
+  unbind = bindSessionRuntime(session);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(enableMidi).toHaveBeenCalledTimes(1);
+  const initialReads = audioReads;
+
+  // Act: the same Host becomes ready again
+  session.store.dispatchHostEvent({ type: 'hostReconnectingChanged', reconnecting: true });
+  await vi.advanceTimersByTimeAsync(0);
+  session.store.dispatchHostEvent({ type: 'hostReconnectingChanged', reconnecting: false });
+  await vi.advanceTimersByTimeAsync(200);
+
+  // Assert
+  expect(enableMidi).toHaveBeenCalledTimes(2);
+  expect(audioReads).toBeGreaterThan(initialReads);
+});
+
 it('mirrors the audition the Host reports', () => {
   // Arrange
   const { api, session, mirror } = setup();

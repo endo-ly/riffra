@@ -76,6 +76,8 @@ pub struct AudioSupervisor {
     binaries: Arc<RuntimeBinaries>,
     data_root: Option<std::path::PathBuf>,
     events: SharedHostEventSink,
+    #[cfg(any(test, feature = "test-support"))]
+    simulated_commands: Arc<std::sync::atomic::AtomicBool>,
     audio_environment_revision: Arc<AtomicU64>,
     projection_duration_ms: Arc<AtomicU64>,
     protocol_errors: Arc<AtomicU64>,

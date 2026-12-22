@@ -109,6 +109,12 @@ export class AudioMetersStore {
     this.apply(initialMeters);
   }
 
+  /** Cancels a pending notification when the owning session unmounts. */
+  dispose(): void {
+    if (this.notification !== null) clearTimeout(this.notification);
+    this.notification = null;
+  }
+
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

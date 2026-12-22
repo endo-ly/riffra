@@ -51,7 +51,17 @@ function layerImportPatterns(fromLayer, forbiddenLayers) {
 
 /** `app` and `features` reach the session only through its public entry. */
 const SESSION_INTERNAL_PATTERN = {
-  group: ['@/session/*', '**/../session/*'],
+  group: [
+    '@/session/*',
+    '@/session/**',
+    '../session',
+    '../session/*',
+    '../session/**',
+    '**/../session',
+    '**/../session/*',
+    '**/../session/**',
+    '/../session/**',
+  ],
   message: 'Import the session through @/session.',
 };
 
@@ -66,6 +76,9 @@ function crossFeaturePattern(feature) {
     group: FEATURE_NAMES.filter((name) => name !== feature).flatMap((name) => [
       `@/features/${name}`,
       `@/features/${name}/**`,
+      `../${name}`,
+      `../${name}/**`,
+      `**/../${name}`,
       `**/../${name}/**`,
     ]),
     message: `the ${feature} feature must not import another feature.`,

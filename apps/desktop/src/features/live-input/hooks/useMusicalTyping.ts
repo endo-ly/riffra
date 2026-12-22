@@ -81,7 +81,7 @@ export function useMusicalTyping({
       event.preventDefault();
       if (event.repeat) return;
 
-      if (octaveKey) {
+      if (semitone === undefined) {
         const currentOctave = paramsRef.current.octave;
         const delta = key === MUSICAL_TYPING_OCTAVE_DOWN_KEY ? -1 : 1;
         const next = currentOctave + delta;
@@ -92,7 +92,7 @@ export function useMusicalTyping({
 
       if (heldKeysRef.current.has(key)) return;
       const { octave: oc } = paramsRef.current;
-      const note = baseNoteForOctave(oc) + semitone!;
+      const note = baseNoteForOctave(oc) + semitone;
       heldKeysRef.current.add(key);
       noteOn(note);
     };

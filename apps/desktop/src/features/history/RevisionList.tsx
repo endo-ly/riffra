@@ -90,7 +90,8 @@ export function RevisionList({
                 </li>
               );
             }
-            const groupedChild = row.kind === 'single' && row.runKey !== null;
+            const runKey = row.runKey;
+            const groupedChild = row.kind === 'single' && runKey !== null;
             const originText = originLabel(row.origin);
             return (
               <li
@@ -122,13 +123,13 @@ export function RevisionList({
                   </span>
                   <span className={styles.timestamp}>{formatTime(row.revision.createdAtMs)}</span>
                 </button>
-                {row.isRunStart && row.runCount > 1 && row.runKey !== null && (
+                {row.isRunStart && row.runCount > 1 && runKey !== null && (
                   <button
                     type="button"
                     className={styles.toggleButton}
                     aria-expanded={row.expanded}
                     aria-label={`${row.expanded ? 'Collapse' : 'Expand'} ${row.runCount} ${originText} revisions`}
-                    onClick={() => onToggleRun(row.runKey!)}
+                    onClick={() => onToggleRun(runKey)}
                   >
                     {row.expanded ? `▾ ${row.runCount}` : `▸ ${row.runCount}`}
                   </button>

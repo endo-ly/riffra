@@ -88,8 +88,9 @@ export function AutomationLaneView(props: AutomationLaneViewProps) {
   const valueFromY = (clientY: number, top: number) => {
     if (max === min) return min;
     const amount = Math.min(1, Math.max(0, 1 - (clientY - top) / HEIGHT));
-    if (props.option.discrete && (props.option.steps ?? 0) >= 2) {
-      const steps = props.option.steps! - 1;
+    const optionSteps = props.option.steps;
+    if (props.option.discrete && optionSteps !== undefined && optionSteps >= 2) {
+      const steps = optionSteps - 1;
       const snapped = Math.round(amount * steps) / steps;
       return min + snapped * (max - min);
     }

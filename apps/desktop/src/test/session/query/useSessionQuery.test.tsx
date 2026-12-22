@@ -403,3 +403,75 @@ it('does not rerender a Host query when only the History head advances', async (
   // Assert
   expect(renders).toBe(settled);
 });
+
+it('stays idle while disabled and loads when enabled', async () => {
+  // Arrange
+  const { api, wrapper } = setup();
+  const listPlugins = vi.spyOn(api, 'listPlugins');
+  const { result, rerender } = renderHook(
+    ({ enabled }) => useSessionQuery('catalogPlugins', { enabled }),
+    { initialProps: { enabled: false }, wrapper },
+  );
+
+  // Act / Assert: disabled query does not load or report loading
+  await act(async () => undefined);
+  expect(result.current.loading).toBe(false);
+  expect(result.current.data).toBeNull();
+  expect(listPlugins).not.toHaveBeenCalled();
+
+  // Act / Assert: enabling starts the read once
+  rerender({ enabled: true });
+  await waitFor(() => expect(result.current.data).not.toBeNull());
+  expect(result.current.loading).toBe(false);
+  expect(listPlugins).toHaveBeenCalledOnce();
+});
+
+it('does not refetch when an equivalent custom request object is recreated', async () => {
+  // Arrange
+  const { wrapper } = setup();
+  const load = vi.fn().mockResolvedValue('ok');
+  const { result, rerender } = renderHook(
+    ({ revision }: { revision: number }) => {
+      const request = { key: 'unstable', inputs: ['same'], load };
+      return useSessionQuery(revision >= 0 ? request : null);
+    },
+    { initialProps: { revision: 0 }, wrapper },
+  );
+  await waitFor(() => expect(result.current.data).toBe('ok'));
+
+  // Act
+  rerender({ revision: 1 });
+  await act(async () => undefined);
+
+  // Assert
+  expect(load).toHaveBeenCalledOnce();
+  expect(result.current.data).toBe('ok');
+});
+
+it('keeps the previous data while another custom query key loads', async () => {
+  // Arrange
+  const { wrapper } = setup();
+  const first = deferred<string>();
+  const second = deferred<string>();
+  const load = vi.fn((key: string) => (key === 'first' ? first.promise : second.promise));
+  const { result, rerender } = renderHook(
+    ({ key }: { key: string }) =>
+      useSessionQuery(
+        useMemo(() => ({ key, inputs: [], load: () => load(key) }), [key]),
+        { keepPrevious: true },
+      ),
+    { initialProps: { key: 'first' }, wrapper },
+  );
+  await waitFor(() => expect(load).toHaveBeenCalledWith('first'));
+  await act(async () => first.resolve('old'));
+
+  // Act
+  rerender({ key: 'second' });
+
+  // Assert: previous data stays visible and the new key is loading
+  expect(result.current.data).toBe('old');
+  expect(result.current.loading).toBe(true);
+  await act(async () => second.resolve('new'));
+  await waitFor(() => expect(result.current.data).toBe('new'));
+  expect(result.current.loading).toBe(false);
+});

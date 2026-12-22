@@ -186,12 +186,9 @@ export function createWorkspaceActions(update: UpdateView) {
     closeTrackAutomation(id: TrackId) {
       update((view) => {
         const { automation } = view.workspace;
-        return withWorkspace(view, {
-          automation: {
-            ...automation,
-            trackTargets: { ...automation.trackTargets, [id]: undefined },
-          },
-        });
+        const trackTargets = { ...automation.trackTargets };
+        delete trackTargets[id];
+        return withWorkspace(view, { automation: { ...automation, trackTargets } });
       });
     },
     closeMixerAutomation() {

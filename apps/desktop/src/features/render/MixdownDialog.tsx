@@ -157,7 +157,9 @@ export function MixdownDialog(props: Props) {
       if (render) {
         const renderRange: RenderRange =
           range === 'loopRange' ? { kind: range } : { kind: 'entireArrangement' };
-        const start = stems
+        const start: () => Promise<
+          Extract<BackgroundJobStatus, { kind: 'render' | 'renderStems' }>
+        > = stems
           ? () =>
               api.startStemRenderJob({
                 allTracks: !trackId,

@@ -897,12 +897,15 @@ describe('DevicesPanel', () => {
     // Assert: the late response is not shown.
     expect(screen.queryByLabelText('Level')).not.toBeInTheDocument();
 
-    // Act: the device returns and its inspection fails.
+    // Act: the device returns with changed parameters and its inspection fails.
     api.listDeviceParameters = vi.fn().mockRejectedValue(new Error('Inspection unavailable'));
+    const returned = structuredClone(session);
+    const returnedEffect = returned.arrangement.tracks[0]!.effects[0]!;
+    if (returnedEffect.source.type === 'vst3') returnedEffect.source.parameterValues = [0.6, 0];
     act(() => {
       testSession.store.dispatchHostEvent({
         type: 'canonicalChanged',
-        canonical: api.mutationResult(structuredClone(session)).canonical,
+        canonical: api.mutationResult(returned).canonical,
       });
     });
     fireEvent.click(screen.getByRole('button', { name: 'Test Effect' }));

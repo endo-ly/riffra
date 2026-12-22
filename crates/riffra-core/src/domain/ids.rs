@@ -22,6 +22,8 @@ fn validate_id(kind: &str, value: &str) -> Result<(), DomainError> {
     Ok(())
 }
 
+// ts-rs 12 accepts only a string literal in `#[ts(type = ...)]`, so each ID
+// supplies its full TypeScript brand expression.
 macro_rules! define_id {
     ($(#[$meta:meta])* $name:ident, $kind:literal, $ts_type:literal) => {
         $(#[$meta])*

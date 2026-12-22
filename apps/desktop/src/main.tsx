@@ -4,7 +4,9 @@ import App from '@/app/App';
 import '@/styles/tokens.css';
 import '@/styles/styles.css';
 
-createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root');
+if (!root) throw new Error('Root element was not found.');
+createRoot(root).render(
   <StrictMode>
     <App />
   </StrictMode>,

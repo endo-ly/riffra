@@ -256,13 +256,13 @@ export function DeviceChain(props: DeviceChainProps) {
                         device.role === 'instrument' ? 'Clear instrument' : `Remove ${device.name}`
                       }
                       title={device.role === 'instrument' ? 'Clear' : 'Remove'}
-                      onClick={() =>
-                        props.commit(
-                          device.role === 'instrument'
-                            ? api.clearTrackInstrument(track!.id)
-                            : api.removeEffect(owner, device.id),
-                        )
-                      }
+                      onClick={() => {
+                        if (device.role === 'instrument') {
+                          if (track) props.commit(api.clearTrackInstrument(track.id));
+                        } else {
+                          props.commit(api.removeEffect(owner, device.id));
+                        }
+                      }}
                     >
                       <Icon name="trash" />
                     </button>

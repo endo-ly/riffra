@@ -1,4 +1,5 @@
 import { audioStatusEqual } from '@/model/audio-status';
+import { isTerminalJobState } from '@/model/job-state';
 import type {
   BootstrapState,
   ClientCanonicalState,
@@ -169,8 +170,7 @@ function reduceEvent(state: HostMirrorState, event: HostMirrorEvent): HostMirror
     case 'scoreSyncChanged': {
       const activeProjectId = selectBoot(state)?.projectState.activeProjectId;
       const { projectId } = event.status;
-      if (!activeProjectId || (projectId !== undefined && projectId !== activeProjectId))
-        return state;
+      if (!activeProjectId || projectId !== activeProjectId) return state;
       return { ...state, scoreSync: event.status };
     }
     case 'auditionChanged':
@@ -267,10 +267,25 @@ function reduceEvent(state: HostMirrorState, event: HostMirrorEvent): HostMirror
         : { ...state, transportDisplayTick: event.tick };
     case 'rigStateChanged':
       return { ...state, rigState: event.state };
-    case 'jobStatusChanged':
-      return { ...state, jobsById: { ...state.jobsById, [event.status.id]: event.status } };
-    case 'foregroundJobChanged':
+    case 'jobStatusChanged': {
+      const previous = state.jobsById[event.status.id];
+      if (previous && isTerminalJobState(previous.state)) return state;
+      return {
+        ...state,
+        jobsById: { ...state.jobsById, [event.status.id]: event.status },
+        ...(event.status.kind === 'audition' && state.foregroundJobId === event.status.id
+          ? { foregroundJobId: null }
+          : {}),
+      };
+    }
+    case 'foregroundJobChanged': {
+      if (
+        state.foregroundJobId === event.jobId ||
+        (event.jobId !== null && state.jobsById[event.jobId]?.kind === 'audition')
+      )
+        return state;
       return { ...state, foregroundJobId: event.jobId };
+    }
     case 'appUpdateChanged':
       return { ...state, appUpdate: { ...state.appUpdate, ...event.patch } };
   }

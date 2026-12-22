@@ -9,7 +9,7 @@ export type ScoreSyncStatus = { state: ScoreSyncState,
 /**
  * Project whose Score is synchronized.
  */
-projectId?: string, 
+projectId: string, 
 /**
  * Absolute path of the linked Score file.
  */

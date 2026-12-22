@@ -3438,7 +3438,10 @@ mod tests {
         let state = HostState::for_test(
             &data_root,
             riffra_core::CreativeSession::new(1),
-            riffra_engine::AudioSupervisor::offline_with_events("test", supervisor_events.clone()),
+            riffra_engine::AudioSupervisor::offline_with_simulated_status_commands(
+                "test",
+                supervisor_events.clone(),
+            ),
             true,
         );
         let subscription = state.subscribe_events().unwrap();
@@ -3462,7 +3465,17 @@ mod tests {
         }
         assert!(published().is_empty());
 
-        // Act and assert: both results that carry a changed status publish one
+        // Act and assert: state-changing Runtime commands publish one status each
+        for (command, params) in [
+            ("audio.emergency-mute", serde_json::json!({"muted": true})),
+            ("audio.feedback-protection.reset", serde_json::json!({})),
+        ] {
+            let response = state.dispatch_request(native_request(&state, command, params));
+            assert!(response.ok, "{command}: {:?}", response.error);
+            assert_eq!(published(), ["audio-status"]);
+        }
+
+        // Both output kinds that carry a changed status publish one
         let status = state.audio.query().status().unwrap();
         state.publish_audio_status(&ControlOutput::AudioStatus(Box::new(status.clone())));
         assert_eq!(published(), ["audio-status"]);

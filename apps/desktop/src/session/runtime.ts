@@ -157,6 +157,7 @@ export function bindSessionRuntime({ api, store, meters, queries, actions }: Ses
           meters.markUnavailable();
           clearPendingAudio();
           rigLoaded = null;
+          initiallyLoaded = null;
           return;
         }
         if (projectId !== null) {

@@ -15,8 +15,10 @@ export interface RenderApi {
   exportRender(renderId: string, outputPath: string): Promise<RenderExportResult>;
   cleanRender(renderId: string): Promise<RenderDeleteResult>;
   setRenderSettings(settings: RenderSettingsPatch): Promise<ArrangementMutationResult>;
-  startRenderJob(options: RenderOptions): Promise<BackgroundJobStatus>;
-  startStemRenderJob(params: RenderStemsParams): Promise<BackgroundJobStatus>;
+  startRenderJob(options: RenderOptions): Promise<Extract<BackgroundJobStatus, { kind: 'render' }>>;
+  startStemRenderJob(
+    params: RenderStemsParams,
+  ): Promise<Extract<BackgroundJobStatus, { kind: 'renderStems' }>>;
 }
 
 export function createRenderApi(bridge: HostBridge): RenderApi {

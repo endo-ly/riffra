@@ -1,11 +1,10 @@
-import type { BackgroundJobStatus, JobState } from '@/model/generated';
+import type { BackgroundJobStatus } from '@/model/generated';
+import { isTerminalJobState } from '@/model/job-state';
 import type { NativeApi } from '@/native/native-api';
 import { errorText } from '@/shared/errors';
 import { notify } from '@/shared/notify';
 import type { HostScope } from '../mirror/types';
 import type { SessionStore } from '../store';
-
-const terminal: readonly JobState[] = ['completed', 'failed', 'cancelled'];
 
 /** Runs one user-started job at a time, followed through the Host's job events. */
 export function createJobRunner(api: Pick<NativeApi, 'cancelBackgroundJob'>, store: SessionStore) {
@@ -20,7 +19,7 @@ export function createJobRunner(api: Pick<NativeApi, 'cancelBackgroundJob'>, sto
         const current = mirror();
         const status = current.jobsById[jobId];
         const gone = current.hostScope !== hostScope;
-        if (!gone && !(status && terminal.includes(status.state))) return false;
+        if (!gone && !(status && isTerminalJobState(status.state))) return false;
         unsubscribe?.();
         resolve(gone ? null : (status ?? null));
         return true;
@@ -29,14 +28,14 @@ export function createJobRunner(api: Pick<NativeApi, 'cancelBackgroundJob'>, sto
     });
 
   return {
-    async run<J extends BackgroundJobStatus>(
+    async run<J extends Exclude<BackgroundJobStatus, { kind: 'audition' }>>(
       start: () => Promise<J>,
       onCompleted: (result: NonNullable<J['result']>) => void,
       onFailed: (message: string) => void,
     ): Promise<boolean> {
       const { foregroundJobId, jobsById, hostScope } = mirror();
       const foreground = foregroundJobId ? jobsById[foregroundJobId] : undefined;
-      if (starting || (foreground && !terminal.includes(foreground.state))) return false;
+      if (starting || (foreground && !isTerminalJobState(foreground.state))) return false;
       starting = true;
       let started: J;
       try {
@@ -55,7 +54,7 @@ export function createJobRunner(api: Pick<NativeApi, 'cancelBackgroundJob'>, sto
       const status = await finished(started.id, hostScope);
       if (!status) return false;
       setTimeout(() => {
-        if (mirror().foregroundJobId === status.id)
+        if (mirror().hostScope === hostScope && mirror().foregroundJobId === status.id)
           store.dispatchHostEvent({ type: 'foregroundJobChanged', jobId: null });
       }, 500);
       if (status.state === 'cancelled') return false;

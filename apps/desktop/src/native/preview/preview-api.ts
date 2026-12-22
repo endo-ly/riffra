@@ -47,7 +47,7 @@ const reads: BrowserPreviewReads = {
     nativeAvailable: false,
     dataRoot: 'Browser preview — native persistence is unavailable',
     vst3Root: 'C:\\Program Files\\Common Files\\VST3',
-    scoreSync: { state: 'unlinked' },
+    scoreSync: { state: 'unlinked', projectId: defaultProjectState().activeProjectId },
     hostConnection,
   }),
   listHistory: async () => {

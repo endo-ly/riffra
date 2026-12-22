@@ -69,7 +69,10 @@ describe('host mirror', () => {
       }),
     ).toBe(replaced);
     expect(
-      reduceHostMirror(replaced, { type: 'scoreSyncChanged', status: { state: 'unlinked' } }),
+      reduceHostMirror(replaced, {
+        type: 'scoreSyncChanged',
+        status: { state: 'unlinked', projectId: boot.projectState.activeProjectId },
+      }),
     ).toBe(replaced);
   });
 
@@ -182,6 +185,75 @@ describe('host mirror', () => {
     // Assert
     expect(state.jobsById).toEqual({ render: jobs[0], measure: jobs[2], audition: jobs[3] });
     expect(state.foregroundJobId).toBe('render');
+  });
+
+  it('rejects terminal job rollbacks and keeps auditions out of the foreground', () => {
+    // Arrange: a terminal job and a completed audition
+    const audition: BackgroundJobStatus = {
+      kind: 'audition',
+      id: 'audition:1',
+      state: 'running',
+      progress: null,
+      message: '',
+      result: null,
+    };
+    const completedAudition: BackgroundJobStatus = {
+      ...audition,
+      state: 'completed',
+      progress: 1,
+      result: 'take.wav',
+    };
+    const completedRender: BackgroundJobStatus = {
+      kind: 'render',
+      id: 'render:1',
+      state: 'completed',
+      progress: 1,
+      message: 'done',
+      result: null,
+    };
+    const runningRender: BackgroundJobStatus = {
+      kind: 'render',
+      id: 'render:1',
+      state: 'running',
+      progress: 0.5,
+      message: '',
+      result: null,
+    };
+    const terminalAudition = reduceHostMirror(disconnectedMirrorState(), {
+      type: 'jobStatusChanged',
+      status: completedAudition,
+    });
+    const completedJob = reduceHostMirror(
+      reduceHostMirror(disconnectedMirrorState(), {
+        type: 'jobStatusChanged',
+        status: runningRender,
+      }),
+      { type: 'jobStatusChanged', status: completedRender },
+    );
+    const untrackedForeground = reduceHostMirror(disconnectedMirrorState(), {
+      type: 'foregroundJobChanged',
+      jobId: 'audition:1',
+    });
+    const clearedForeground = reduceHostMirror(untrackedForeground, {
+      type: 'jobStatusChanged',
+      status: audition,
+    });
+
+    // Act / Assert: terminal states cannot roll back and auditions never hold the foreground
+    expect(
+      reduceHostMirror(terminalAudition, {
+        type: 'foregroundJobChanged',
+        jobId: 'audition:1',
+      }),
+    ).toBe(terminalAudition);
+    expect(reduceHostMirror(terminalAudition, { type: 'jobStatusChanged', status: audition })).toBe(
+      terminalAudition,
+    );
+    expect(
+      reduceHostMirror(completedJob, { type: 'jobStatusChanged', status: runningRender }),
+    ).toBe(completedJob);
+    expect(clearedForeground.foregroundJobId).toBeNull();
+    expect(clearedForeground.jobsById['audition:1']).toEqual(audition);
   });
 
   it.each(['project', 'session'] as const)(
@@ -363,7 +435,7 @@ describe('host mirror', () => {
       path: 'C:/music/song/score.yaml',
       sequence: 4,
     });
-    expect(report(synced, { state: 'unlinked' }).scoreSync?.state).toBe('unlinked');
+    expect(report(synced, { state: 'unlinked', projectId }).scoreSync?.state).toBe('unlinked');
   });
 
   it('accepts only newer canonical state for the active project', () => {

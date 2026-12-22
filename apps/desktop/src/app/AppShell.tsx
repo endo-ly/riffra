@@ -35,6 +35,7 @@ export function AppShell() {
   useSessionRuntime();
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [mixdownSessionId, setMixdownSessionId] = useState<string | null>(null);
   useAppShortcuts(setCommandOpen);
   const hostConnected = useMirror(selectHostReady);
   const { checkOnStartup } = useSessionActions().appUpdate;
@@ -47,6 +48,7 @@ export function AppShell() {
     if (!hostConnected) {
       setAudioSettingsOpen(false);
       setCommandOpen(false);
+      setMixdownSessionId(null);
     }
   }, [hostConnected]);
 
@@ -57,6 +59,8 @@ export function AppShell() {
         onAudioSettingsOpenChange={setAudioSettingsOpen}
         commandOpen={commandOpen}
         onCommandOpenChange={setCommandOpen}
+        mixdownSessionId={mixdownSessionId}
+        onMixdownSessionIdChange={setMixdownSessionId}
       />
     </ActiveSessionBoundary>
   );
@@ -87,6 +91,8 @@ interface SessionShellProps {
   onAudioSettingsOpenChange: (open: boolean) => void;
   commandOpen: boolean;
   onCommandOpenChange: (open: boolean) => void;
+  mixdownSessionId: string | null;
+  onMixdownSessionIdChange: (sessionId: string | null) => void;
 }
 
 function SessionShell({
@@ -94,6 +100,8 @@ function SessionShell({
   onAudioSettingsOpenChange,
   commandOpen,
   onCommandOpenChange,
+  mixdownSessionId,
+  onMixdownSessionIdChange,
 }: SessionShellProps) {
   const session = useActiveSession((active) => active.session);
   const work = useActiveSession((active) => active.canonical.work);
@@ -102,8 +110,6 @@ function SessionShell({
   const clean = useView(selectShowcaseClean);
   const { project, workspace, appUpdate } = useSessionActions();
   const { placeAtPlayhead } = usePlaceBrowserItem(useSessionCommand());
-  // The dialog belongs to the Project it was opened on.
-  const [mixdownSessionId, setMixdownSessionId] = useState<string | null>(null);
 
   const commandItems = [
     {
@@ -183,7 +189,7 @@ function SessionShell({
         >
           <section className={shellStyles.workspace}>
             <ProjectBoundRegion>
-              <EditorWorkspace onOpenMixdown={() => setMixdownSessionId(session.sessionId)} />
+              <EditorWorkspace onOpenMixdown={() => onMixdownSessionIdChange(session.sessionId)} />
             </ProjectBoundRegion>
           </section>
         </AppBodyLayout>
@@ -194,7 +200,7 @@ function SessionShell({
           key={session.sessionId}
           session={session}
           work={work}
-          onClose={() => setMixdownSessionId(null)}
+          onClose={() => onMixdownSessionIdChange(null)}
         />
       )}
 

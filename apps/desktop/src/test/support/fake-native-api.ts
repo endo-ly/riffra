@@ -1232,7 +1232,7 @@ function mergeBootstrap(overrides: Partial<BootstrapState> = {}): BootstrapState
     nativeAvailable: true,
     dataRoot: 'C:\\Riffra',
     vst3Root: 'C:\\Program Files\\Common Files\\VST3',
-    scoreSync: { state: 'unlinked' },
+    scoreSync: { state: 'unlinked', projectId: canonical.projectId },
     hostConnection: {
       mode: 'attached',
       generation: 1,

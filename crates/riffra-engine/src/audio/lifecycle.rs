@@ -89,6 +89,8 @@ impl AudioSupervisor {
             )),
             data_root: None,
             events,
+            #[cfg(any(test, feature = "test-support"))]
+            simulated_commands: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             audio_environment_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             projection_duration_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             protocol_errors: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -98,6 +100,19 @@ impl AudioSupervisor {
             quarantine: Arc::new(Mutex::new(super::crash::RuntimeQuarantine::default())),
             restart_breaker: Arc::new(Mutex::new(super::crash::SidecarRestartBreaker::default())),
         }
+    }
+
+    /// Creates an offline supervisor whose status commands succeed locally.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn offline_with_simulated_status_commands(
+        message: impl Into<String>,
+        events: SharedHostEventSink,
+    ) -> Self {
+        let supervisor = Self::offline_with_events(message, events);
+        supervisor
+            .simulated_commands
+            .store(true, std::sync::atomic::Ordering::Release);
+        supervisor
     }
 
     pub fn start(
@@ -153,6 +168,8 @@ impl AudioSupervisor {
             binaries: Arc::new(binaries.clone()),
             data_root: Some(data_root.to_path_buf()),
             events,
+            #[cfg(any(test, feature = "test-support"))]
+            simulated_commands: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             audio_environment_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             projection_duration_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             protocol_errors: Arc::new(std::sync::atomic::AtomicU64::new(0)),

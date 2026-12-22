@@ -6,7 +6,7 @@ use riffra_engine::{HostEvent, NoopHostEventSink, SharedHostEventSink};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::Path,
     sync::{
         Arc, Mutex,
@@ -148,6 +148,7 @@ impl PublishedStatus {
         let same_progress = match (self.progress, status.progress) {
             (Some(published), Some(current)) => {
                 (current - published).abs() < PUBLISHED_PROGRESS_STEP
+                    && !(current >= 1.0 && published < 1.0)
             }
             (published, current) => published == current,
         };
@@ -155,11 +156,17 @@ impl PublishedStatus {
     }
 }
 
+struct PublicationState {
+    covered: PublishedStatus,
+    pending: VecDeque<JobStatus>,
+    draining: bool,
+}
+
 struct JobRecord {
     source_render_id: Option<String>,
-    /// Locked around a transition and its event, so the events of one job
-    /// leave in the order of its transitions. Always taken before `status`.
-    published: Mutex<PublishedStatus>,
+    /// Guards transition snapshots and their pending queue. Lock order is
+    /// `published` before `status`; neither lock is held while emitting.
+    published: Mutex<PublicationState>,
     status: Mutex<JobStatus>,
     cancelled: Arc<AtomicBool>,
     finished_order: AtomicU64,
@@ -231,20 +238,20 @@ impl JobRegistry {
         };
         let record = Arc::new(JobRecord {
             source_render_id,
-            published: Mutex::new(PublishedStatus::of(&status)),
+            published: Mutex::new(PublicationState {
+                covered: PublishedStatus::of(&status),
+                pending: VecDeque::from([status.clone()]),
+                draining: false,
+            }),
             status: Mutex::new(status.clone()),
             cancelled: Arc::new(AtomicBool::new(false)),
             finished_order: AtomicU64::new(0),
         });
-        let _publication = record
-            .published
-            .lock()
-            .expect("job publication lock should not be poisoned");
         self.records
             .lock()
             .expect("job registry lock should not be poisoned")
             .insert(id.clone(), Arc::clone(&record));
-        self.emit_snapshot(status.clone());
+        self.drain_publications(&record);
         (id, status)
     }
 
@@ -513,25 +520,60 @@ impl JobRegistry {
         }
     }
 
-    /// Applies one change to a job and reports the status it produced once the
-    /// status lock is released. Returns `None` when the record is unreadable.
+    /// Applies one change to a job and queues the status it produced. Returns
+    /// `None` when the record is unreadable.
     fn transition<T>(
         &self,
         record: &JobRecord,
         change: impl FnOnce(&mut JobStatus) -> T,
     ) -> Option<T> {
-        let mut published = record.published.lock().ok()?;
-        let (output, snapshot) = {
+        let (output, queued) = {
+            let mut publication = record.published.lock().ok()?;
             let mut status = record.status.lock().ok()?;
             let output = change(&mut status);
-            let snapshot = (!published.covers(&status)).then(|| status.clone());
-            (output, snapshot)
+            let snapshot = (!publication.covered.covers(&status)).then(|| status.clone());
+            let queued = snapshot.is_some();
+            if let Some(snapshot) = snapshot {
+                publication.covered = PublishedStatus::of(&snapshot);
+                publication.pending.push_back(snapshot);
+            }
+            (output, queued)
         };
-        if let Some(snapshot) = snapshot {
-            *published = PublishedStatus::of(&snapshot);
-            self.emit_snapshot(snapshot);
+        if queued {
+            self.drain_publications(record);
         }
         Some(output)
+    }
+
+    /// Emits queued statuses in order without holding any lock during `emit`.
+    fn drain_publications(&self, record: &JobRecord) {
+        {
+            let Ok(mut publication) = record.published.lock() else {
+                return;
+            };
+            if publication.draining || publication.pending.is_empty() {
+                return;
+            }
+            publication.draining = true;
+        }
+        loop {
+            let next = {
+                let Ok(mut publication) = record.published.lock() else {
+                    return;
+                };
+                match publication.pending.pop_front() {
+                    Some(status) => Some(status),
+                    None => {
+                        publication.draining = false;
+                        None
+                    }
+                }
+            };
+            let Some(status) = next else {
+                return;
+            };
+            self.emit_snapshot(status);
+        }
     }
 
     fn emit_snapshot(&self, status: JobStatus) {
@@ -668,6 +710,8 @@ mod tests {
         registry.set_progress(&id, 0.205, "rendering");
         registry.set_progress(&id, 0.5, "rendering");
         registry.set_progress(&id, 0.5, "encoding");
+        registry.set_progress(&id, 0.995, "encoding");
+        registry.set_progress(&id, 1.0, "encoding");
         registry.set_running(&id, "late running");
         registry.complete(&id, serde_json::json!("audition.wav"), "done");
         registry.fail(&id, "late failure");
@@ -682,6 +726,8 @@ mod tests {
                 step(&id, JobState::Running, Some(0.2), "rendering"),
                 step(&id, JobState::Running, Some(0.5), "rendering"),
                 step(&id, JobState::Running, Some(0.5), "encoding"),
+                step(&id, JobState::Running, Some(0.995), "encoding"),
+                step(&id, JobState::Running, Some(1.0), "encoding"),
                 step(&id, JobState::Completed, Some(1.0), "done"),
             ]
         );
@@ -718,6 +764,53 @@ mod tests {
                 (shut_down, JobState::Cancelling),
             ]
         );
+    }
+
+    #[derive(Default)]
+    struct ReentrantSink {
+        events: Mutex<Vec<(String, JobState)>>,
+        registry: Mutex<Option<JobRegistry>>,
+        trigger: AtomicBool,
+    }
+
+    impl HostEventSink for ReentrantSink {
+        fn emit(&self, event: HostEvent) {
+            let HostEvent::JobStatusChanged(status) = event else {
+                panic!("the job registry only reports job status");
+            };
+            let id = status.id().to_owned();
+            let state = status.state();
+            self.events.lock().unwrap().push((id.clone(), state));
+            if self.trigger.swap(false, Ordering::AcqRel)
+                && let Some(registry) = self.registry.lock().unwrap().clone()
+            {
+                registry.cancel(&id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_reentrant_sink_does_not_deadlock_and_keeps_event_order() {
+        // Arrange
+        let sink = Arc::new(ReentrantSink::default());
+        let registry = JobRegistry::new(sink.clone());
+        let (id, _) = registry.start(JobKind::Scan);
+        *sink.registry.lock().unwrap() = Some(registry.clone());
+        sink.trigger.store(true, Ordering::Release);
+
+        // Act
+        registry.set_running(&id, "running");
+
+        // Assert
+        assert_eq!(
+            *sink.events.lock().unwrap(),
+            [
+                (id.clone(), JobState::Queued),
+                (id.clone(), JobState::Running),
+                (id.clone(), JobState::Cancelling),
+            ]
+        );
+        assert_eq!(registry.status(&id).unwrap().state, JobState::Cancelling);
     }
 
     #[test]

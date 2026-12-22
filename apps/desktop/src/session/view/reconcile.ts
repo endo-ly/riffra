@@ -1,4 +1,5 @@
-import type { CreativeSession, HistoryList } from '@/model/generated';
+import { automationOwner } from '@/model/automation';
+import type { AutomationTarget, CreativeSession, HistoryList, TrackId } from '@/model/generated';
 import { buildHistoryRows } from '@/model/revision-rows';
 import { selectCanonical } from '../mirror/selectors';
 import type { HostMirrorState } from '../mirror/types';
@@ -6,6 +7,7 @@ import {
   initialHistoryUi,
   initialProjectWorkspace,
   isHistoryOpen,
+  showsChangeHighlight,
   type HistoryUiState,
   type ViewState,
   type WorkspaceState,
@@ -46,11 +48,36 @@ function reconcileWorkspace(
     if (lower.view === 'midiEditor')
       lower = { ...lower, view: 'closed', collapsed: false, maximized: false };
   }
+  const currentTargets = workspace.automation.trackTargets;
+  const remainingTargets: Partial<Record<TrackId, AutomationTarget>> = {};
+  let targetsChanged = false;
+  for (const [id, target] of Object.entries(currentTargets) as [
+    TrackId,
+    AutomationTarget | undefined,
+  ][]) {
+    if (target && automationOwner(session.arrangement, target)) remainingTargets[id] = target;
+    else targetsChanged = true;
+  }
+  const trackTargets = targetsChanged ? remainingTargets : currentTargets;
+  const { mixerTarget } = workspace.automation;
+  const nextMixerTarget =
+    mixerTarget && automationOwner(session.arrangement, mixerTarget) ? mixerTarget : null;
+  const automationChanged =
+    trackTargets !== workspace.automation.trackTargets || nextMixerTarget !== mixerTarget;
   return selection === workspace.selection &&
     focusedTrackId === workspace.focusedTrackId &&
-    lower === workspace.lower
+    lower === workspace.lower &&
+    !automationChanged
     ? workspace
-    : { ...workspace, selection, focusedTrackId, lower };
+    : {
+        ...workspace,
+        selection,
+        focusedTrackId,
+        lower,
+        ...(automationChanged
+          ? { automation: { trackTargets, mixerTarget: nextMixerTarget } }
+          : {}),
+      };
 }
 
 /** Keeps the local UI consistent with a mirror change. */
@@ -76,10 +103,15 @@ export function reconcileView(
     head.number > previousCanonical.history.head.number &&
     head.origin !== 'person' &&
     !isHistoryOpen(workspace.lower);
+  const leftHighlight =
+    showsChangeHighlight(view.workspace.lower) && !showsChangeHighlight(workspace.lower);
+  const highlighted = leftHighlight
+    ? { ...view.historyUi, selectedGroupIndex: null }
+    : view.historyUi;
   const historyUi =
-    unread && !view.historyUi.hasUnreadRevisions
-      ? { ...view.historyUi, hasUnreadRevisions: true }
-      : view.historyUi;
+    unread && !highlighted.hasUnreadRevisions
+      ? { ...highlighted, hasUnreadRevisions: true }
+      : highlighted;
   return workspace === view.workspace && historyUi === view.historyUi
     ? view
     : { workspace, historyUi };

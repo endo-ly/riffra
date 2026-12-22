@@ -2,7 +2,7 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AudioMeterFrame } from '@/model/generated';
 import { asTrackId } from '@/model/ids';
 import {
@@ -103,6 +103,26 @@ describe('audio meter availability', () => {
     act(() => meters.markUnavailable());
     await waitFor(() => expect(bus.result.current).toBeNull());
     expect(master.result.current).toBeNull();
+  });
+
+  it('cancels a pending meter notification when disposed', () => {
+    // Arrange
+    vi.useFakeTimers();
+    try {
+      const meters = new AudioMetersStore();
+      const listener = vi.fn();
+      meters.subscribe(listener);
+      meters.publish(frame, frame.projectId);
+
+      // Act
+      meters.dispose();
+      vi.advanceTimersByTime(100);
+
+      // Assert
+      expect(listener).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('marks a real frame available and clears it when the runtime stops', async () => {

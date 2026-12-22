@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type {
   AudioDeviceProbe,
   HistoryDiff,
@@ -51,7 +51,7 @@ const unsubscribed = () => () => undefined;
 /**
  * Reads Host data on demand. A named query is read once per scope and again
  * when its inputs change or it is invalidated; a custom request belongs to the
- * Project scope and is read again whenever the request changes.
+ * Project scope and is read once per key and inputs.
  */
 export function useSessionQuery<N extends NamedQuery>(
   target: N | null,
@@ -118,17 +118,19 @@ export function useSessionQuery(
   );
   const getState = () => (definition ? queries.state(scopes, definition) : EMPTY);
   const state = useSyncExternalStore(subscribe, getState, getState);
+  const previousData = useRef<unknown>(null);
 
   useEffect(() => {
     if (!definition || !enabled || !ready) return;
-    if (request) void queries.refresh(scopes, definition);
-    else queries.ensure(scopes, definition);
-  }, [queries, scopes, definition, request, enabled, ready]);
+    queries.ensure(scopes, definition);
+  }, [queries, scopes, definition, enabled, ready]);
 
   const current = !!definition && !!state.inputs && equalInputs(state.inputs, definition.inputs);
+  if (current) previousData.current = state.data;
+  const retainsPrevious = keepPrevious && definition !== null && !current;
   return {
-    data: current || (keepPrevious && definition) ? state.data : null,
+    data: current ? state.data : retainsPrevious ? previousData.current : null,
     error: current ? state.error : null,
-    loading: definition !== null && (!enabled || !current),
+    loading: definition !== null && enabled && ready && !current,
   };
 }

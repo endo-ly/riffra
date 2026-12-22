@@ -28,15 +28,7 @@ const UNPROBED: AudioDeviceProbe = {
 
 export function AudioSettingsDialog({ onClose }: { onClose: () => void }) {
   const { data, error } = useSessionQuery('audioDeviceProbe');
-  return (
-    <AudioSettingsForm
-      // The draft starts from the device list, so the first result starts it over.
-      key={data ? 'probed' : 'unprobed'}
-      probe={data ?? UNPROBED}
-      probeError={error}
-      onClose={onClose}
-    />
-  );
+  return <AudioSettingsForm probe={data ?? UNPROBED} probeError={error} onClose={onClose} />;
 }
 
 function AudioSettingsForm({
@@ -69,9 +61,12 @@ function AudioSettingsForm({
     !safeMode && (audio.state === 'faulted' || audio.state === 'offline' || engineTransitionMuted);
   const recordingActive = audio.recording.active || audio.recording.processing || commandPending;
 
-  const [initialProbe] = useState(() => mergeAudioStatusChannels(probe, audio));
-  const [availableProbe, setAvailableProbe] = useState(initialProbe);
-  const [initialDraft] = useState(() => createAudioSettingsDraft(audio, initialProbe));
+  const [availableProbe, setAvailableProbe] = useState(() =>
+    mergeAudioStatusChannels(probe, audio),
+  );
+  const [initialDraft, setInitialDraft] = useState(() =>
+    createAudioSettingsDraft(audio, availableProbe),
+  );
   const [draft, setDraft] = useState(initialDraft);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -80,6 +75,9 @@ function AudioSettingsForm({
   const inFlightDeviceKeys = useRef(new Set<string>());
   const failedDeviceKeys = useRef(new Set<string>());
   const previousProbe = useRef(probe);
+  const probed = useRef(probe !== UNPROBED);
+  const initialDraftRef = useRef(initialDraft);
+  initialDraftRef.current = initialDraft;
   const audioRef = useRef(audio);
   audioRef.current = audio;
   const firstField = useRef<HTMLSelectElement | null>(null);
@@ -90,7 +88,18 @@ function AudioSettingsForm({
     failedDeviceKeys.current.clear();
     const nextProbe = mergeAudioStatusChannels(probe, audioRef.current);
     setAvailableProbe(nextProbe);
-    setDraft((current) => normalizeAudioSettingsDraft(current, nextProbe));
+    if (!probed.current && probe !== UNPROBED) {
+      probed.current = true;
+      const baseline = createAudioSettingsDraft(audioRef.current, nextProbe);
+      setInitialDraft(baseline);
+      setDraft((current) =>
+        sameAudioSettingsDraft(current, initialDraftRef.current)
+          ? baseline
+          : normalizeAudioSettingsDraft(current, nextProbe),
+      );
+    } else {
+      setDraft((current) => normalizeAudioSettingsDraft(current, nextProbe));
+    }
   }, [probe]);
 
   useEffect(() => {

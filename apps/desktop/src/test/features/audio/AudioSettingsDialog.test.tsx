@@ -92,6 +92,31 @@ describe('AudioSettingsDialog', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it('keeps the dialog mounted and focused while the first probe arrives', async () => {
+    // Arrange
+    let resolveProbe!: (value: AudioDeviceProbe) => void;
+    const pendingProbe = new Promise<AudioDeviceProbe>((resolve) => {
+      resolveProbe = resolve;
+    });
+    const api = createFakeNativeApi({ audio: defaultStatus() });
+    const probeAudioDevices = vi.spyOn(api, 'probeAudioDevices').mockReturnValue(pendingProbe);
+    const testSession = createTestSession(api);
+    const onClose = vi.fn();
+    renderWithSession(<AudioSettingsDialog onClose={onClose} />, { api, session: testSession });
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)));
+    const refreshButton = screen.getByRole('button', { name: 'Refresh devices' });
+    refreshButton.focus();
+    expect(probeAudioDevices).toHaveBeenCalledWith(false);
+
+    // Act
+    await act(async () => resolveProbe(probe));
+
+    // Assert
+    expect(await screen.findByRole('combobox', { name: 'Audio driver' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh devices' })).toBe(refreshButton);
+    expect(document.activeElement).toBe(refreshButton);
+  });
+
   it('requests a fresh device probe from the refresh button', async () => {
     const { api } = await renderDialog();
     const probeAudioDevices = vi.spyOn(api, 'probeAudioDevices');

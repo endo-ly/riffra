@@ -295,6 +295,64 @@ describe('Arrange Inspectors', () => {
     expect(screen.getByRole('button', { name: 'Edit clip gain' })).toHaveTextContent('+0.0 dB');
   });
 
+  it('follows external Audio Clip updates in untouched fields', async () => {
+    // Arrange
+    const session = recordingSession();
+    const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
+    const updated = structuredClone(session);
+    updated.arrangement.audioClips[0]!.name = 'Renamed elsewhere';
+    updated.arrangement.audioClips[0]!.fadeIn = { frames: 480, sampleRate: 48_000 };
+    updated.arrangement.audioClips[0]!.fadeOut = { frames: 960, sampleRate: 48_000 };
+    api.updateAudioClip = vi.fn().mockResolvedValue(api.mutationResult(updated));
+    const props = {
+      selectedClipIds: [asClipId('clip:a')],
+      setSelectedClipIds: () => undefined,
+    };
+    const view = renderWithSession(api, <AudioClipInspector session={session} {...props} />);
+
+    // Act: replace the canonical Clip while the same Clip stays selected
+    view.rerender(
+      <TestSessionProvider api={api} session={createTestSession(api)}>
+        <AudioClipInspector session={updated} {...props} />
+      </TestSessionProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText('Clip name')).toHaveValue('Renamed elsewhere'),
+    );
+    const fades = screen.getAllByRole('spinbutton');
+    expect(fades.map((input) => (input as HTMLInputElement).value)).toEqual(['10', '20']);
+
+    // Act / Assert: editing uses the updated canonical value as the commit baseline
+    fireEvent.change(screen.getByLabelText('Clip name'), { target: { value: 'Edited' } });
+    fireEvent.blur(screen.getByLabelText('Clip name'));
+    await waitFor(() =>
+      expect(api.updateAudioClip).toHaveBeenCalledWith('clip:a', { name: 'Edited' }),
+    );
+  });
+
+  it('does not stop native audition when no take preview is active', () => {
+    // Arrange
+    const session = recordingSession();
+    const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
+    const view = renderWithSession(
+      api,
+      <TakeInspector
+        session={session}
+        selection={{ kind: 'track', trackId: asTrackId('track:audio') }}
+        recordingActive
+        recordingCommandPending={false}
+        onRecordAnotherTake={() => undefined}
+      />,
+    );
+
+    // Act
+    view.unmount();
+
+    // Assert
+    expect(api.calls).not.toContain('stopTakeComparison');
+    expect(api.calls).not.toContain('stopPreview');
+  });
+
   it('changes Raw/Processed source only on the selected Clip', async () => {
     const initial = recordingSession();
     const canonical = structuredClone(initial);

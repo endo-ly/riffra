@@ -99,6 +99,20 @@ export class HostBridge {
     return true;
   }
 
+  /** Releases pending coalesced commands and rejects their callers. */
+  dispose(): void {
+    this.generation += 1;
+    this.connected = false;
+    const error = new HostConnectionChangedError();
+    for (const queue of this.latestQueues.values()) {
+      if (queue.timer !== null) clearTimeout(queue.timer);
+      queue.timer = null;
+      queue.pendingArgs = null;
+      for (const waiter of queue.waiters.splice(0)) waiter.reject(error);
+    }
+    this.latestQueues.clear();
+  }
+
   /** Invokes a command and rejects a response that crossed a Host switch. */
   async invokeHost<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
     if (!this.connected) throw new HostConnectionChangedError();

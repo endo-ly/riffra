@@ -77,4 +77,75 @@ describe('preview machine', () => {
     expect(stale.phase.dirty).toBe(true);
     expect(latest.phase.dirty).toBe(false);
   });
+
+  it('accepts a canonical update that already matches a committing draft without restoring', () => {
+    // Arrange
+    const committing = run([{ type: 'commit', value: 5 }], dragging());
+    const { phase } = committing;
+    if (phase.kind !== 'committing') throw new Error('commit did not start');
+
+    // Act
+    const { nextState, effects } = reducePreview(committing, {
+      type: 'canonicalUpdated',
+      value: 5,
+    });
+
+    // Assert
+    expect(nextState.version).toBe(committing.version);
+    expect(nextState.phase).toEqual({ ...phase, canonical: 5 });
+    expect(effects).toEqual([]);
+    expect(previewValue(nextState)).toBe(5);
+  });
+
+  it('restores a different canonical value received while committing', () => {
+    // Arrange
+    const committing = run([{ type: 'commit', value: 5 }], dragging());
+
+    // Act
+    const { nextState, effects } = reducePreview(committing, {
+      type: 'canonicalUpdated',
+      value: 8,
+    });
+
+    // Assert
+    expect(nextState.phase).toMatchObject({ kind: 'committing', canonical: 8, draft: 8 });
+    expect(effects).toEqual([{ type: 'restorePreview', value: 8, version: nextState.version }]);
+  });
+
+  it('cancels a commit in progress when the edit scope changes', () => {
+    // Arrange
+    const committing = run([{ type: 'commit', value: 5 }], dragging());
+
+    // Act
+    const { nextState, effects } = reducePreview(committing, {
+      type: 'scopeChanged',
+      value: 9,
+    });
+
+    // Assert
+    expect(nextState.phase).toMatchObject({ kind: 'idle', canonical: 9, dirty: true });
+    expect(previewValue(nextState)).toBe(9);
+    expect(effects).toEqual([
+      { type: 'restorePreview', value: canonical, version: nextState.version },
+    ]);
+  });
+
+  it('ignores commitSettled for a different interaction', () => {
+    // Arrange
+    const committing = run([{ type: 'commit', value: 5 }], dragging());
+    const { phase } = committing;
+    if (phase.kind !== 'committing') throw new Error('commit did not start');
+
+    // Act
+    const { nextState, effects } = reducePreview(committing, {
+      type: 'commitSettled',
+      interactionId: phase.interactionId + 1,
+      ok: true,
+      nextCanonical: 5,
+    });
+
+    // Assert
+    expect(nextState).toBe(committing);
+    expect(effects).toEqual([]);
+  });
 });

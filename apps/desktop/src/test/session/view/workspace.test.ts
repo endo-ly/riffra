@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import type { MidiClip, MixBus, Track } from '@/model/generated';
+import type { CreativeSession, MidiClip, MixBus, Track } from '@/model/generated';
 import { asClipId, asTrackId } from '@/model/ids';
 import { createSessionStore } from '@/session/store';
 import { createWorkspaceActions } from '@/session/view/actions';
@@ -177,5 +177,53 @@ describe('workspace', () => {
       },
       historyUi: initialViewState().historyUi,
     });
+  });
+
+  it('drops automation targets and change highlights when their subject disappears', () => {
+    // Arrange
+    const api = createFakeNativeApi();
+    const store = createSessionStore();
+    const workspace = createWorkspaceActions(store.updateView);
+    const base = structuredClone(api.bootstrapState.canonical.session);
+    base.arrangement.tracks = [{ ...track }];
+    base.arrangement.midiClips = [{ ...clip }];
+    base.arrangement.mixer.buses = [{ ...bus }];
+    store.dispatchHostEvent({
+      type: 'bootstrapped',
+      boot: {
+        ...api.bootstrapState,
+        canonical: { ...api.bootstrapState.canonical, session: base },
+      },
+    });
+    workspace.openAutomation({ kind: 'trackMix', trackId: track.id, parameter: 'volume' });
+    workspace.openAutomation({ kind: 'busMix', busId: bus.id, parameter: 'gain' });
+    workspace.openMidiEditor(clip.id);
+    store.updateView((view) => ({
+      ...view,
+      historyUi: { ...view.historyUi, selectedRowId: 'rev:2', selectedGroupIndex: 2 },
+    }));
+    expect(store.getState().view.workspace.automation.trackTargets[track.id]).toBeDefined();
+    expect(store.getState().view.workspace.automation.mixerTarget?.kind).toBe('busMix');
+
+    // Act
+    const emptied: CreativeSession = {
+      ...base,
+      arrangement: {
+        ...base.arrangement,
+        tracks: [],
+        midiClips: [],
+        mixer: { ...base.arrangement.mixer, buses: [] },
+      },
+    };
+    store.dispatchHostEvent({
+      type: 'canonicalChanged',
+      canonical: api.mutationResult(emptied).canonical,
+    });
+
+    // Assert
+    const view = store.getState().view;
+    expect(view.workspace.automation).toEqual({ trackTargets: {}, mixerTarget: null });
+    expect(view.workspace.lower.view).toBe('closed');
+    expect(view.historyUi.selectedGroupIndex).toBeNull();
   });
 });
