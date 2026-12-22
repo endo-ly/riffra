@@ -53,11 +53,18 @@ export function AudioClipInspector(props: AudioClipInspectorProps) {
     setFadeOutDraft(null);
   }, [clipId]);
 
-  const commit = (operation: Promise<ArrangementMutationResult>, afterSuccess?: () => void) => {
+  const applyCommit = (
+    operation: Promise<ArrangementMutationResult>,
+    afterSuccess?: () => void,
+  ) => {
     setMessage(null);
-    void sessionCommit(operation, { onError: setMessage }).then((result) => {
+    return sessionCommit(operation, { onError: setMessage }).then((result) => {
       if (result) afterSuccess?.();
+      return result;
     });
+  };
+  const commit = (operation: Promise<ArrangementMutationResult>, afterSuccess?: () => void) => {
+    void applyCommit(operation, afterSuccess);
   };
 
   if (!clip) {
@@ -70,7 +77,7 @@ export function AudioClipInspector(props: AudioClipInspectorProps) {
     ? props.session.arrangement.takes.find((take) => take.id === clip.recordingTakeId)
     : undefined;
   const patch = (fields: Record<string, unknown>) =>
-    void commit(api.updateAudioClip(clip.id, fields));
+    applyCommit(api.updateAudioClip(clip.id, fields));
 
   const tracks = props.session.arrangement.tracks;
   const trackName = tracks.find((track) => track.id === clip.trackId)?.name;
@@ -113,9 +120,15 @@ export function AudioClipInspector(props: AudioClipInspectorProps) {
             value={nameDraft ?? drafts.name}
             onChange={(event) => setNameDraft(event.currentTarget.value)}
             onBlur={() => {
-              const name = (nameDraft ?? drafts.name).trim();
-              if (name && name !== clip.name) patch({ name });
-              setNameDraft(null);
+              const rawName = nameDraft ?? drafts.name;
+              const name = rawName.trim();
+              if (!name || name === clip.name) {
+                setNameDraft(null);
+                return;
+              }
+              void patch({ name }).then((result) => {
+                if (result) setNameDraft((current) => (current === rawName ? null : current));
+              });
             }}
           />
           <small>Audio clip{trackName && ` · ${trackName}`}</small>
@@ -147,7 +160,7 @@ export function AudioClipInspector(props: AudioClipInspectorProps) {
             kind="position"
             ticks={clip.startTick}
             timebase={props.session.arrangement.timebase}
-            onCommit={(startTick) => patch({ startTick })}
+            onCommit={(startTick) => void patch({ startTick })}
           />
           <div className={clsx(styles.inlineField, styles.readonly)}>
             <span>Length</span>
@@ -209,12 +222,20 @@ export function AudioClipInspector(props: AudioClipInspectorProps) {
               onChange={(event) => setFadeInDraft(event.currentTarget.value)}
               onBlur={() => {
                 const value = fadeInDraft ?? drafts.fadeInMs;
-                if (isFadeMilliseconds(value)) {
-                  const frames = fadeFramesFromMilliseconds(value, clip.sourceSampleRate);
-                  if (frames !== clip.fadeIn.frames)
-                    patch({ fadeIn: { frames, sampleRate: clip.sourceSampleRate } });
+                if (!isFadeMilliseconds(value)) {
+                  setFadeInDraft(null);
+                  return;
                 }
-                setFadeInDraft(null);
+                const frames = fadeFramesFromMilliseconds(value, clip.sourceSampleRate);
+                if (frames === clip.fadeIn.frames) {
+                  setFadeInDraft(null);
+                  return;
+                }
+                void patch({
+                  fadeIn: { frames, sampleRate: clip.sourceSampleRate },
+                }).then((result) => {
+                  if (result) setFadeInDraft((current) => (current === value ? null : current));
+                });
               }}
             />
             <small>ms</small>
@@ -230,12 +251,20 @@ export function AudioClipInspector(props: AudioClipInspectorProps) {
               onChange={(event) => setFadeOutDraft(event.currentTarget.value)}
               onBlur={() => {
                 const value = fadeOutDraft ?? drafts.fadeOutMs;
-                if (isFadeMilliseconds(value)) {
-                  const frames = fadeFramesFromMilliseconds(value, clip.sourceSampleRate);
-                  if (frames !== clip.fadeOut.frames)
-                    patch({ fadeOut: { frames, sampleRate: clip.sourceSampleRate } });
+                if (!isFadeMilliseconds(value)) {
+                  setFadeOutDraft(null);
+                  return;
                 }
-                setFadeOutDraft(null);
+                const frames = fadeFramesFromMilliseconds(value, clip.sourceSampleRate);
+                if (frames === clip.fadeOut.frames) {
+                  setFadeOutDraft(null);
+                  return;
+                }
+                void patch({
+                  fadeOut: { frames, sampleRate: clip.sourceSampleRate },
+                }).then((result) => {
+                  if (result) setFadeOutDraft((current) => (current === value ? null : current));
+                });
               }}
             />
             <small>ms</small>
@@ -251,7 +280,7 @@ export function AudioClipInspector(props: AudioClipInspectorProps) {
               key={shape}
               type="button"
               aria-pressed={(clip.fadeShape ?? 'equalPower') === shape}
-              onClick={() => patch({ fadeShape: shape })}
+              onClick={() => void patch({ fadeShape: shape })}
             >
               {shape === 'linear' ? 'Linear' : shape === 'equalPower' ? 'Equal' : 'Smooth'}
             </button>

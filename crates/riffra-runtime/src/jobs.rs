@@ -162,6 +162,23 @@ struct PublicationState {
     draining: bool,
 }
 
+/// Clears `draining` if a sink panics while emitting a queued status.
+struct PublicationDrain<'a> {
+    published: &'a Mutex<PublicationState>,
+    armed: bool,
+}
+
+impl Drop for PublicationDrain<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        if let Ok(mut publication) = self.published.lock() {
+            publication.draining = false;
+        }
+    }
+}
+
 struct JobRecord {
     source_render_id: Option<String>,
     /// Guards transition snapshots and their pending queue. Lock order is
@@ -556,6 +573,10 @@ impl JobRegistry {
             }
             publication.draining = true;
         }
+        let mut drain = PublicationDrain {
+            published: &record.published,
+            armed: true,
+        };
         loop {
             let next = {
                 let Ok(mut publication) = record.published.lock() else {
@@ -570,6 +591,7 @@ impl JobRegistry {
                 }
             };
             let Some(status) = next else {
+                drain.armed = false;
                 return;
             };
             self.emit_snapshot(status);
@@ -811,6 +833,57 @@ mod tests {
             ]
         );
         assert_eq!(registry.status(&id).unwrap().state, JobState::Cancelling);
+    }
+
+    #[derive(Default)]
+    struct PanicOnceSink {
+        events: Mutex<Vec<JobState>>,
+        panic_next: AtomicBool,
+    }
+
+    impl HostEventSink for PanicOnceSink {
+        fn emit(&self, event: HostEvent) {
+            let HostEvent::JobStatusChanged(status) = event else {
+                panic!("the job registry only reports job status");
+            };
+            self.events.lock().unwrap().push(status.state());
+            if self.panic_next.swap(false, Ordering::AcqRel) {
+                panic!("simulated sink panic");
+            }
+        }
+    }
+
+    #[test]
+    fn a_panicking_sink_does_not_leave_the_publication_drain_stuck() {
+        // Arrange
+        let sink = Arc::new(PanicOnceSink::default());
+        let registry = JobRegistry::new(sink.clone());
+        let (id, _) = registry.start(JobKind::Scan);
+        sink.panic_next.store(true, Ordering::Release);
+
+        // Act: the sink panics while emitting Running
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            registry.set_running(&id, "running");
+        }));
+        registry.complete(
+            &id,
+            serde_json::json!({
+                "root": "C:/VST3",
+                "startedAtMs": 1,
+                "finishedAtMs": 2,
+                "plugins": [],
+                "issues": [],
+            }),
+            "done",
+        );
+
+        // Assert: later events still drain and the job completes
+        assert!(panicked.is_err());
+        assert_eq!(
+            *sink.events.lock().unwrap(),
+            [JobState::Queued, JobState::Running, JobState::Completed]
+        );
+        assert_eq!(registry.status(&id).unwrap().state, JobState::Completed);
     }
 
     #[test]

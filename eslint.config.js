@@ -60,7 +60,6 @@ const SESSION_INTERNAL_PATTERN = {
     '**/../session',
     '**/../session/*',
     '**/../session/**',
-    '/../session/**',
   ],
   message: 'Import the session through @/session.',
 };

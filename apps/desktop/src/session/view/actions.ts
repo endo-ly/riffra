@@ -82,6 +82,15 @@ export function toggleHistoryRun(
   };
 }
 
+function withoutTrackTarget(
+  trackTargets: WorkspaceState['automation']['trackTargets'],
+  id: TrackId,
+) {
+  const next = { ...trackTargets };
+  delete next[id];
+  return next;
+}
+
 export function createWorkspaceActions(update: UpdateView) {
   const patch = (next: Partial<WorkspaceState>) => update((view) => withWorkspace(view, next));
   const lower = (next: Partial<LowerAreaState>) => update((view) => withLower(view, next));
@@ -172,13 +181,15 @@ export function createWorkspaceActions(update: UpdateView) {
     toggleTrackAutomation(id: TrackId) {
       update((view) => {
         const { automation } = view.workspace;
-        const target: AutomationTarget | undefined = automation.trackTargets[id]
-          ? undefined
-          : { kind: 'trackMix', trackId: id, parameter: 'volume' };
         return withWorkspace(view, {
           automation: {
             ...automation,
-            trackTargets: { ...automation.trackTargets, [id]: target },
+            trackTargets: automation.trackTargets[id]
+              ? withoutTrackTarget(automation.trackTargets, id)
+              : {
+                  ...automation.trackTargets,
+                  [id]: { kind: 'trackMix', trackId: id, parameter: 'volume' },
+                },
           },
         });
       });
@@ -186,9 +197,12 @@ export function createWorkspaceActions(update: UpdateView) {
     closeTrackAutomation(id: TrackId) {
       update((view) => {
         const { automation } = view.workspace;
-        const trackTargets = { ...automation.trackTargets };
-        delete trackTargets[id];
-        return withWorkspace(view, { automation: { ...automation, trackTargets } });
+        return withWorkspace(view, {
+          automation: {
+            ...automation,
+            trackTargets: withoutTrackTarget(automation.trackTargets, id),
+          },
+        });
       });
     },
     closeMixerAutomation() {

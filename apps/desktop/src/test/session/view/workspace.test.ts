@@ -196,6 +196,9 @@ describe('workspace', () => {
       },
     });
     workspace.openAutomation({ kind: 'trackMix', trackId: track.id, parameter: 'volume' });
+    workspace.toggleTrackAutomation(track.id);
+    expect(Object.keys(store.getState().view.workspace.automation.trackTargets)).toEqual([]);
+    workspace.toggleTrackAutomation(track.id);
     workspace.openAutomation({ kind: 'busMix', busId: bus.id, parameter: 'gain' });
     workspace.openMidiEditor(clip.id);
     store.updateView((view) => ({

@@ -9,6 +9,7 @@ import type {
 } from '@/model/generated';
 import { useMirror, useSessionContext } from '../session-context';
 import { selectCanonical, selectHostReady } from '../mirror/selectors';
+import type { HostScope, ProjectScope } from '../mirror/types';
 import { equalInputs, type QueryDefinition, type QueryRequest, type QueryState } from './cache';
 import {
   audioDeviceProbeQuery,
@@ -118,7 +119,15 @@ export function useSessionQuery(
   );
   const getState = () => (definition ? queries.state(scopes, definition) : EMPTY);
   const state = useSyncExternalStore(subscribe, getState, getState);
-  const previousData = useRef<unknown>(null);
+  const queryScope: HostScope | ProjectScope | null = definition
+    ? definition.scope === 'host'
+      ? scopes.hostScope
+      : scopes.projectScope
+    : null;
+  const previousData = useRef<{
+    readonly scope: HostScope | ProjectScope;
+    readonly data: unknown;
+  } | null>(null);
 
   useEffect(() => {
     if (!definition || !enabled || !ready) return;
@@ -126,10 +135,25 @@ export function useSessionQuery(
   }, [queries, scopes, definition, enabled, ready]);
 
   const current = !!definition && !!state.inputs && equalInputs(state.inputs, definition.inputs);
-  if (current) previousData.current = state.data;
-  const retainsPrevious = keepPrevious && definition !== null && !current;
+  useEffect(() => {
+    if (!definition || queryScope === null) {
+      previousData.current = null;
+      return;
+    }
+    if (previousData.current?.scope !== queryScope) previousData.current = null;
+    if (current) previousData.current = { scope: queryScope, data: state.data };
+  }, [current, definition, queryScope, state.data]);
+
+  const retained =
+    keepPrevious &&
+    definition !== null &&
+    queryScope !== null &&
+    !current &&
+    previousData.current?.scope === queryScope
+      ? previousData.current.data
+      : null;
   return {
-    data: current ? state.data : retainsPrevious ? previousData.current : null,
+    data: current ? state.data : retained,
     error: current ? state.error : null,
     loading: definition !== null && enabled && ready && !current,
   };

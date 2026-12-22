@@ -4,7 +4,7 @@ import type { ReactElement, ReactNode } from 'react';
 // @vitest-environment jsdom
 
 import type { EditorSelection } from '@/model/editor-selection';
-import type { CreativeSession } from '@/model/generated';
+import type { ArrangementMutationResult, CreativeSession } from '@/model/generated';
 import { canonicalState, defaultSession } from '@/native/preview/fixtures';
 import { asAssetId, asTrackId, asTakeId, asRecordingSessionId, asClipId } from '@/model/ids';
 import {
@@ -351,6 +351,38 @@ describe('Arrange Inspectors', () => {
     // Assert
     expect(api.calls).not.toContain('stopTakeComparison');
     expect(api.calls).not.toContain('stopPreview');
+  });
+
+  it('keeps a typed Audio Clip name while its commit is pending and when it fails', async () => {
+    // Arrange
+    const session = recordingSession();
+    const api = createFakeNativeApi({ bootstrapState: { canonical: canonicalState(session) } });
+    let rejectUpdate: (error: Error) => void = () => undefined;
+    api.updateAudioClip = vi.fn(
+      () =>
+        new Promise<ArrangementMutationResult>((_resolve, reject) => {
+          rejectUpdate = reject;
+        }),
+    );
+    renderWithSession(
+      api,
+      <AudioClipInspector
+        session={session}
+        selectedClipIds={[asClipId('clip:a')]}
+        setSelectedClipIds={() => undefined}
+      />,
+    );
+    const name = screen.getByLabelText('Clip name');
+
+    // Act: blur while the update IPC is still pending
+    fireEvent.change(name, { target: { value: 'Pending name' } });
+    fireEvent.blur(name);
+
+    // Assert: the typed value stays visible until the Host answers
+    expect(name).toHaveValue('Pending name');
+    await act(async () => rejectUpdate(new Error('Update failed')));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Update failed');
+    expect(name).toHaveValue('Pending name');
   });
 
   it('changes Raw/Processed source only on the selected Clip', async () => {

@@ -475,3 +475,80 @@ it('keeps the previous data while another custom query key loads', async () => {
   await waitFor(() => expect(result.current.data).toBe('new'));
   expect(result.current.loading).toBe(false);
 });
+
+it('drops retained data when the Project scope changes', async () => {
+  // Arrange
+  const { session, mirror, wrapper } = setup();
+  const first = deferred<string>();
+  const second = deferred<string>();
+  let loads = 0;
+  const load = vi.fn(() => (++loads === 1 ? first.promise : second.promise));
+  const request = { key: 'scoped', inputs: [], load };
+  const { result } = renderHook(() => useSessionQuery(request, { keepPrevious: true }), {
+    wrapper,
+  });
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  await act(async () => first.resolve('project A data'));
+  await waitFor(() => expect(result.current.data).toBe('project A data'));
+
+  // Act: switch to another Project while its read is pending
+  act(() => {
+    const boot = structuredClone(selectBoot(mirror())!);
+    session.store.dispatchHostEvent({
+      type: 'projectActivated',
+      activation: {
+        canonical: {
+          ...boot.canonical,
+          projectId: 'project:b',
+          sequence: boot.canonical.sequence + 1,
+        },
+        projectState: { ...boot.projectState, activeProjectId: 'project:b' },
+        recovered: boot.recovered,
+      },
+    });
+  });
+
+  // Assert: Project A data never appears in Project B
+  expect(result.current.data).toBeNull();
+  expect(result.current.loading).toBe(true);
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  await act(async () => second.resolve('project B data'));
+  await waitFor(() => expect(result.current.data).toBe('project B data'));
+});
+
+it('drops retained data after a query target becomes null', async () => {
+  // Arrange
+  const { wrapper } = setup();
+  const first = deferred<string>();
+  const second = deferred<string>();
+  const { result, rerender } = renderHook(
+    ({ target }: { target: 'first' | 'second' | null }) => {
+      const request = useMemo(
+        () =>
+          target === null
+            ? null
+            : {
+                key: target,
+                inputs: [],
+                load: () => (target === 'first' ? first.promise : second.promise),
+              },
+        [target],
+      );
+      return useSessionQuery(request, { keepPrevious: true });
+    },
+    { initialProps: { target: 'first' as 'first' | 'second' | null }, wrapper },
+  );
+  await act(async () => first.resolve('old'));
+  await waitFor(() => expect(result.current.data).toBe('old'));
+
+  // Act: close the target, then open a different one
+  rerender({ target: null });
+  expect(result.current.data).toBeNull();
+  rerender({ target: 'second' });
+
+  // Assert: the closed query's data is not shown while the new one loads
+  expect(result.current.data).toBeNull();
+  expect(result.current.loading).toBe(true);
+  await act(async () => second.resolve('new'));
+  await waitFor(() => expect(result.current.data).toBe('new'));
+});
